@@ -17,14 +17,14 @@ const OTHER = "https://bots.example.test";
 const OWN = "https://omb-c-a.fly.dev";
 
 const fixture = vi.hoisted(() => ({
-  autoUpdater: null, handlers: new Map(), home: "", appListeners: new Map(), powerListeners: new Map(),
+  autoUpdater: null, handlers: new Map(), home: "", appListeners: new Map(), powerListeners: new Map(), battery: false,
   blocker: { start: vi.fn(() => 1), stop: vi.fn() },
 }));
 
 vi.mock("electron", () => ({
   app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn(),
     on: (event, listener) => fixture.appListeners.set(event, listener) },
-  powerMonitor: { on: (event, listener) => fixture.powerListeners.set(event, listener) },
+  powerMonitor: { on: (event, listener) => fixture.powerListeners.set(event, listener), isOnBatteryPower: () => fixture.battery },
   powerSaveBlocker: fixture.blocker,
   clipboard: { writeText: vi.fn() },
   ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
@@ -134,6 +134,7 @@ beforeEach(() => {
   fixture.powerListeners.clear();
   fixture.blocker.start.mockClear();
   fixture.blocker.stop.mockClear();
+  fixture.battery = false;
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -428,6 +429,33 @@ it("releases a stalled download's wake lock after an hour and releases a fresh o
   await vi.advanceTimersByTimeAsync(15_000);
   expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
   fixture.appListeners.get("before-quit")();
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("lets the computer sleep while an update downloads on battery, and holds it awake once plugged in", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fixture.battery = true;
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(autoUpdater.downloadUpdate).toHaveBeenCalled();
+  expect(fixture.blocker.start).not.toHaveBeenCalled();
+
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  fixture.battery = true;
+  fixture.powerListeners.get("on-battery")();
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2);
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2 + 15_000);
   expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
 });
 

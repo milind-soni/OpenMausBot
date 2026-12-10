@@ -50,7 +50,7 @@ export const RESUME_UPDATE_CHECK_DELAY_MS = 10_000;
 export const DOWNLOAD_WAKE_LOCK_MAX_MS = 60 * 60 * 1000;
 let suspensionBlocker = null;
 let suspensionTimer = null;
-let suspensionExpired = false;
+let suspensionDeadline = null;
 /** The last error ended a running download (sleep, network loss), so resume retries it in the person's view. */
 let downloadInterrupted = false;
 let watchingPowerResume = false;
@@ -66,9 +66,15 @@ function releaseSuspension() {
   }
 }
 
+function onBattery() {
+  try { return powerMonitor.isOnBatteryPower() === true; } catch { return false; }
+}
+
 function holdDownloadSuspension(active) {
-  if (!active) suspensionExpired = false;
-  const want = active && !suspensionExpired;
+  if (!active) suspensionDeadline = null;
+  else suspensionDeadline ??= Date.now() + DOWNLOAD_WAKE_LOCK_MAX_MS;
+  const left = suspensionDeadline === null ? 0 : suspensionDeadline - Date.now();
+  const want = active && left > 0 && !onBattery();
   if (want === (suspensionBlocker !== null)) return;
   if (!want) {
     releaseSuspension();
@@ -80,10 +86,7 @@ function holdDownloadSuspension(active) {
   } catch {
   }
   if (suspensionBlocker === null) return;
-  suspensionTimer = setTimeout(() => {
-    suspensionExpired = true;
-    releaseSuspension();
-  }, DOWNLOAD_WAKE_LOCK_MAX_MS);
+  suspensionTimer = setTimeout(releaseSuspension, left);
   suspensionTimer.unref?.();
 }
 
@@ -98,6 +101,7 @@ function watchPowerResume() {
       RESUME_UPDATE_CHECK_DELAY_MS);
     timer.unref?.();
   });
+  for (const event of ["on-ac", "on-battery"]) powerMonitor.on(event, () => holdDownloadSuspension(state.status === "downloading"));
 }
 
 function releaseOnQuit() {
