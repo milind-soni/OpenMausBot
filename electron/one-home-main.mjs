@@ -22,6 +22,7 @@ import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
 import { installTeamMove } from "./team-move-main.mjs";
 import { installPlaceMove } from "./place-move-main.mjs";
+import { patience } from "./patient-fetch.mjs";
 import nativeText from "./native-text.cjs";
 
 const MOVE_LABEL = "Move to My Cloud";
@@ -186,7 +187,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
 
   const local = {
-    call: async (method, route, body, timeoutMs = 120_000) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(timeoutMs),
+    call: async (method, route, body, timeoutMs = 120_000) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(timeoutMs), ...patience(timeoutMs),
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })),
     async json(route) {
       const got = await local.call("GET", route);
@@ -212,7 +213,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const backupLocal = {
     // A preview unpacks the whole backup, as long as its upload may take: a big one is not cut short and taken again.
     json: (method, route, body) => local.call(method, route, body, BACKUP_MS),
-    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(BACKUP_MS),
+    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(BACKUP_MS), ...patience(BACKUP_MS),
       headers: { "content-type": "application/octet-stream", "content-length": String(bytes) }, body: Readable.toWeb(createReadStream(file)) })),
   };
   const again = createHomeAgain({
@@ -226,6 +227,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: HOME_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
+    version,
   });
   const keepHome = createHomeAgain({
     async exportGrant() {
@@ -237,6 +239,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: KEEP_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
+    version,
   });
 
   // Two computers moving into one Cloud take turns at the heavy part (server/cloud-send-lease.ts).

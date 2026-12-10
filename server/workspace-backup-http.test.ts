@@ -203,6 +203,21 @@ it("ends an export that runs past its cap, and opens the workspace again", async
   expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD })).status).toBe(202);
 });
 
+it("stops an export job whose session signs out while it runs, and opens the workspace again", async () => {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await listen({ sessionCheckMs: 20 });
+  const starting = heldArchive();
+  expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD })).status).toBe(202);
+  const signal = await starting;
+  expect(maintenance.active).toBe(true);
+  expect((await post("/api/auth/logout", {})).status).toBe(200);
+  await vi.waitFor(() => expect(maintenance.active).toBe(false), { timeout: 10_000 });
+  expect(signal.aborted).toBe(true);
+  const other = sessions.issue({ label: "Another admin session", scopes: ["admin", "client"] });
+  expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD }, other.token)).status).toBe(202);
+});
+
 it("cleans up a completed asynchronous export if the initiating session was revoked", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });

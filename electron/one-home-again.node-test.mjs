@@ -4,19 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createHomeAgain, EXPORT_MAX_MS, POLL_MS } from "./one-home-again.mjs";
+import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, newer, POLL_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
 const BUSY = "Wait for bot turns, approvals, sign-ins, and computer actions to finish before backing up or restoring.";
 
 /** My Cloud's export and this computer's upload, preview and restore, each counted; `restores` is what each restore
- * answers in turn. My Cloud makes its backup as a job (`jobs`: what each poll of it answers in turn, then ready) unless
- * `jobs` is null, as a Cloud from before export jobs; `manifest` is what its manifest answers. */
-function world(restores, { jobs = [], manifest = reply(200, { automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }), download = () => new Response("the backup"), stalledMs } = {}) {
+ * answers in turn. My Cloud makes its backup as a job (`jobs`: what each poll of it answers in turn, then ready;
+ * `starts`: what asks to start one answer before one starts, an Error for an answer lost on the way) unless `jobs` is
+ * null, as a Cloud from before export jobs; `manifest` is what its manifest answers; `version` is this app's. */
+function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
+  download = () => new Response("the backup"), stalledMs, version = "0.1.201" } = {}) {
   const tempRoot = mkdtempSync(join(tmpdir(), "omb-home-again-"));
-  const w = { asked: 0, exports: 0, polls: 0, waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], tempRoot, clock: 0 };
-  let polls = [];
+  const w = { asked: 0, exports: 0, polls: 0, posts: [], waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], tempRoot, clock: 0 };
+  let polls = [], job = null;
+  const pending = [...starts];
   w.again = createHomeAgain({
     async exportGrant() { w.asked++; return { grant: { origin: CLOUD, code: `code-${w.asked}`, expiresAt: Date.now() + 300_000 } }; },
     async open() {
@@ -26,7 +29,15 @@ function world(restores, { jobs = [], manifest = reply(200, { automations: [{ ke
           if (route === "/api/cloud-send/manifest") return manifest;
           if (method === "POST" && route === "/api/workspace-backup/export") { w.exports++; return reply(200, { id: `export-${w.exports}` }); }
           if (jobs && /^\/api\/workspace-backup\/export-jobs\/[\w-]+$/u.test(route)) {
-            if (method === "POST") { w.exports++; polls = [...jobs]; return reply(202, { state: "running" }); }
+            if (method === "POST") {
+              w.posts.push(route);
+              if (route === job) return reply(202, { state: "running" });
+              const answer = pending.shift();
+              if (answer && !(answer instanceof Error)) return answer;
+              w.exports++; polls = [...jobs]; job = route;
+              if (answer instanceof Error) throw answer;
+              return reply(202, { state: "running" });
+            }
             w.polls++;
             const next = polls.shift() ?? reply(200, { state: "ready", id: `export-${w.exports}`, filename: "OpenMausBot.ombbackup", expiresInMs: 3_600_000 });
             if (next instanceof Error) throw next;
@@ -41,6 +52,7 @@ function world(restores, { jobs = [], manifest = reply(200, { automations: [{ ke
     wait: async (ms) => { w.waited.push(ms); w.clock += ms; },
     now: () => w.clock,
     ...(stalledMs ? { stalledMs } : {}),
+    version,
     local: {
       async upload() { w.uploads++; return reply(200, { id: `upload-${w.uploads}` }); },
       async json(method, route, body) {
@@ -98,29 +110,61 @@ test("a backup My Cloud could not make fails the try with what My Cloud said", a
   assert.deepEqual([w.downloads, w.uploads], [0, 0]);
 });
 
-test("a backup My Cloud is already making for something else fails the try: it is asked again later", async (t) => {
-  const w = world([]);
-  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
-  const busy = reply(409, { error: "Another backup operation is in progress. Wait for it to finish." });
-  w.again = createHomeAgain({
-    exportGrant: async () => ({ grant: { origin: CLOUD, code: "code", expiresAt: Date.now() + 300_000 } }),
-    open: async () => ({ call: async (method, route) => (route === "/api/cloud-send/manifest" ? reply(200, { automations: [] }) : busy), fetch: async () => assert.fail("nothing to download"), close: async () => {} }),
-    local: { upload: async () => assert.fail("nothing to upload"), json: async () => assert.fail("nothing to restore") },
-    tempRoot: w.tempRoot,
-    wait: async () => {},
-  });
-  await assert.rejects(w.again.bring(), /Another backup operation is in progress/u);
+test("a My Cloud too busy to back itself up now is asked again in minutes, and nothing is taken meanwhile", async (t) => {
+  const cases = [
+    ["another backup under way", { starts: [reply(409, { error: "Another backup operation is in progress. Wait for it to finish." })] }],
+    ["a turn under way", { jobs: [RUNNING, reply(200, { state: "failed", error: BUSY })] }],
+    ["its workspace paused for another backup", { manifest: reply(503, { error: "A workspace backup is in progress. Try again when it finishes." }) }],
+  ];
+  for (const [name, options] of cases) {
+    const w = world([], options);
+    t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+    assert.deepEqual(await w.again.bring(), { later: CLOUD_BUSY_MS }, name);
+    assert.deepEqual([w.downloads, w.uploads, w.restored], [0, 0, []], name);
+  }
 });
 
-test("a few polls My Cloud doesn't answer are asked again; many in a row fail the try", async (t) => {
+test("My Cloud may go unanswered for minutes while it makes its backup; only a long silence fails the try", async (t) => {
   const lost = () => new Error("The operation was aborted due to timeout");
-  const w = world([], { jobs: [lost(), lost(), RUNNING, lost()] });
+  const flaky = Array.from({ length: 30 }, (_, at) => (at % 2 ? reply(502, { error: "Bad gateway" }) : lost()));
+  const w = world([], { jobs: [...flaky, RUNNING, ...flaky] });
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
   assert.deepEqual(await w.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
-  const gone = world([], { jobs: Array.from({ length: 10 }, lost) });
+  assert.equal(w.exports, 1);
+  const gone = world([], { jobs: Array.from({ length: UNANSWERED_MS / POLL_MS + 5 }, lost) });
   t.after(() => rmSync(gone.tempRoot, { recursive: true, force: true }));
   await assert.rejects(gone.again.bring(), /aborted due to timeout/u);
   assert.equal(gone.downloads, 0);
+  assert.ok(gone.clock >= UNANSWERED_MS, "after minutes of silence, not seconds");
+});
+
+test("a start whose answer is lost is asked again with the same job, which finds the backup already being made", async (t) => {
+  const w = world([], { starts: [new Error("fetch failed")], jobs: [RUNNING] });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  assert.deepEqual(await w.again.bring(), { restored: "staged-1", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.equal(w.exports, 1, "one backup made");
+  assert.equal(w.posts.length, 2);
+  assert.equal(w.posts[0], w.posts[1], "the same job asked again");
+});
+
+test("a My Cloud on a newer app than this one is not asked for a backup this app could not restore", async (t) => {
+  const w = world([], { version: "0.1.201", manifest: reply(200, { appVersion: "0.1.202", automations: [] }) });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  await assert.rejects(w.again.bring(), /newer OpenMausBot \(0\.1\.202\)/u);
+  assert.deepEqual([w.exports, w.downloads], [0, 0]);
+  assert.deepEqual([newer("0.2.0", "0.1.999"), newer("0.1.201", "0.1.201"), newer("0.1.200", "0.1.201"), newer("dev", "0.1.201"), newer("0.1.202", undefined)], [true, false, false, false, false]);
+});
+
+test("a backup staged here long enough that this computer's server may have let it go is taken again, never restored stale", async (t) => {
+  const w = world([]);
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  await w.again.stage();
+  w.clock += STAGED_MS - 1;
+  await w.again.stage();
+  assert.equal(w.exports, 1, "still staged");
+  w.clock += 1;
+  assert.deepEqual(await w.again.bring(), { restored: "staged-2", switches: { "routine:r1": true, "webhook:w1": false } });
+  assert.deepEqual([w.exports, w.restored], [2, ["staged-2"]]);
 });
 
 test("a backup that is still not made after hours fails the try", async (t) => {
@@ -140,9 +184,9 @@ test("a Cloud from before export jobs makes its backup in one request, given as 
 });
 
 test("a manifest My Cloud doesn't give fails the try, so no automation stays on at both places", async (t) => {
-  const w = world([], { manifest: reply(503, { error: "A workspace backup is in progress. Try again when it finishes." }) });
+  const w = world([], { manifest: reply(500, { error: "The manifest could not be read." }) });
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
-  await assert.rejects(w.again.bring(), /A workspace backup is in progress/u);
+  await assert.rejects(w.again.bring(), /The manifest could not be read/u);
   assert.deepEqual([w.exports, w.downloads, w.restored], [0, 0, []]);
   const unreadable = world([], { manifest: reply(200, null) });
   t.after(() => rmSync(unreadable.tempRoot, { recursive: true, force: true }));

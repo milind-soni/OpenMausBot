@@ -290,8 +290,7 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
   const source = new URL("./workspace-backup.worker.ts", import.meta.url);
   // Assign ownership before the worker can create staging, even if it crashes before reporting back.
   const jobId = randomUUID();
-  let worker: Worker | undefined;
-  let completed = false;
+  let worker: Worker | undefined, completed = false; const stop = () => void worker?.terminate();
   try {
     worker = new Worker(existsSync(source) ? source : new URL("./workspace-backup.worker.js", import.meta.url), {
       workerData: { dataDir, options, jobId }, execArgv: [],
@@ -304,12 +303,12 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
         else failed();
       });
       worker!.once("error", failed); worker!.once("exit", failed);
-      const stop = () => void worker!.terminate(); if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
     });
     completed = true;
     return result;
   } finally {
-    await worker?.terminate();
+    signal?.removeEventListener("abort", stop); await worker?.terminate();
     if (!completed && entryExists(join(dataDir, ".backups", jobId))) removeWorkspaceBackupJob(dataDir, jobId);
   }
 }

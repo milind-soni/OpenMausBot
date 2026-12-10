@@ -5,6 +5,7 @@ import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 import { createLoginHandoffClient } from "./cloud-logins.mjs";
 import { BOT_MOVE_LINE, MOVE_LINE, TEAM_MOVE_LINE, resultKey } from "./cloud-send-parts.mjs";
 import { createCloudSend, sendNotice } from "./cloud-send.mjs";
+import { patience as waitsFor } from "./patient-fetch.mjs";
 
 const SESSION_LABEL = "Send to My Cloud";
 const MOVE_LABEL = "Move to My Cloud";
@@ -39,7 +40,7 @@ export async function openOwnerSession(target, fetchImpl, { label = SESSION_LABE
   if (!paired.ok || typeof paired.body?.token !== "string" || !paired.body.token.startsWith("omb_sess_")) throw Object.assign(new Error("This app could not sign in to My Cloud. Try again."), { status: paired.status });
   const token = paired.body.token;
   const request = (method, route, { timeoutMs = REQUEST_MS, signal, ...init }) => fetchImpl(`${target.origin}${route}`, {
-    method, redirect: "error", credentials: "omit", cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), ...init,
+    method, redirect: "error", credentials: "omit", cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), ...waitsFor(timeoutMs), ...init,
     headers: { accept: "application/json", authorization: `Bearer ${token}`, ...quiet, ...init.headers },
   });
   return {

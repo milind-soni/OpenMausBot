@@ -13,15 +13,31 @@ import { pipeline } from "node:stream/promises";
 const STARTING_MS = 15_000;
 const NOT_HELD_MS = 5 * 60_000;
 const BUSY_MS = 5_000;
-/** How often My Cloud is asked whether its backup is ready, and how many asks in a row may go unanswered. */
+/** How often My Cloud is asked whether its backup is ready, and how long it may go unanswered meanwhile (no network, a
+ * lid closed, its proxy answering 5xx) before this try gives up. */
 export const POLL_MS = 5_000;
-const UNANSWERED_POLLS = 6;
+export const UNANSWERED_MS = 10 * 60_000;
+/** A My Cloud too busy to back itself up now (a turn, a routine, another backup) is asked again this soon. */
+export const CLOUD_BUSY_MS = 5 * 60_000;
+/** A backup staged here is taken again after this long: this computer's server keeps a staged backup for an hour. */
+export const STAGED_MS = 45 * 60_000;
 /** The longest My Cloud's backup may take to make, past My Cloud's own cap on it (server/workspace-backup-http.ts). */
 export const EXPORT_MAX_MS = 7 * 60 * 60_000;
 /** A download that brings nothing for this long has stopped; one that goes on is never cut short. */
 export const STALLED_MS = 2 * 60_000;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null);
+/** What My Cloud says when it can't back itself up now but can soon (server/workspace-backup-maintenance.ts,
+ * workspace-backup-http.ts): nothing was made, nothing is held. */
+const BUSY = /^(?:Wait for bot turns|The workspace is still finishing background work|Another backup operation is in progress|A workspace backup is in progress)/u;
+const busy = (message) => Object.assign(new Error(message), { busy: true });
+/** `a` is a newer version than `b`, as a restore compares them (server/workspace-backup.ts); false when either is unknown. */
+export function newer(a, b) {
+  const [x, y] = [a, b].map((version) => /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/u.exec(typeof version === "string" ? version : "")?.slice(1).map(Number));
+  if (!x || !y) return false;
+  for (let at = 0; at < 3; at++) if (x[at] !== y[at]) return x[at] > y[at];
+  return false;
+}
 
 /**
  * @param {{
@@ -33,35 +49,46 @@ const sentence = (value) => (typeof value === "string" && value.trim() ? value.t
  *   wait?: (ms: number) => Promise<void>,
  *   now?: () => number,
  *   stalledMs?: number,
- * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given.
+ *   version?: string,
+ * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given. `version`: this app's,
+ * which a restore here needs My Cloud's to be no newer than.
  */
-export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
+export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS, version }) {
   /** My Cloud's backup, taken and staged here, kept while this computer is too busy to restore it. */
   let staged = null;
 
   /** My Cloud's backup, made as Settings makes it: a job that goes on there by itself, asked after until it is ready. A
    * Cloud from before export jobs makes it while it is asked, for as long as that takes. Its download id. */
   async function exported(session, password) {
-    const job = `/api/workspace-backup/export-jobs/${randomUUID()}`;
-    const started = await session.call("POST", job, { password, clientState: {} });
-    if (started.status === 404) {
-      const made = await session.call("POST", "/api/workspace-backup/export", { password, clientState: {} }, { timeoutMs: EXPORT_MAX_MS });
-      if (!made.ok || typeof made.body?.id !== "string") throw new Error(sentence(made.body?.error) ?? "My Cloud could not make its backup.");
-      return made.body.id;
-    }
+    const job = `/api/workspace-backup/export-jobs/${randomUUID()}`, body = { password, clientState: {} };
     const until = now() + EXPORT_MAX_MS;
-    let state = started, unanswered = 0;
+    // Until My Cloud has answered the start, it is asked again with the same job: a second ask finds the first one.
+    let started = false, lostSince = null, lost = null;
     for (;;) {
-      if (state) {
-        if (!state.ok) throw new Error(sentence(state.body?.error) ?? "My Cloud could not make its backup.");
+      let state = null;
+      try { state = await session.call(started ? "GET" : "POST", job, started ? undefined : body); } catch (error) { lost = error; }
+      if (state && state.status < 500) {
+        lostSince = null;
+        if (!started && state.status === 404) {
+          const made = await session.call("POST", "/api/workspace-backup/export", body, { timeoutMs: EXPORT_MAX_MS });
+          if (made.status === 409 && BUSY.test(made.body?.error ?? "")) throw busy(made.body.error);
+          if (!made.ok || typeof made.body?.id !== "string") throw new Error(sentence(made.body?.error) ?? "My Cloud could not make its backup.");
+          return made.body.id;
+        }
+        const said = sentence(state.body?.error);
+        if (said && BUSY.test(said) && (state.status === 409 || state.body?.state === "failed")) throw busy(said);
+        if (!state.ok) throw new Error(said ?? "My Cloud could not make its backup.");
+        started = true;
         if (state.body?.state === "ready" && typeof state.body.id === "string") return state.body.id;
-        if (state.body?.state === "failed") throw new Error(sentence(state.body.error) ?? "My Cloud could not make its backup.");
+        if (state.body?.state === "failed") throw new Error(said ?? "My Cloud could not make its backup.");
         if (state.body?.state !== "running") throw new Error("My Cloud could not make its backup.");
+      } else {
+        lostSince ??= now();
+        if (state) lost = new Error(sentence(state.body?.error) ?? `My Cloud answered ${state.status}.`);
+        if (now() - lostSince >= UNANSWERED_MS) throw lost;
       }
       if (now() >= until) throw new Error("My Cloud's backup took too long to make.");
       await wait(POLL_MS);
-      try { state = await session.call("GET", job); unanswered = 0; }
-      catch (error) { if (++unanswered >= UNANSWERED_POLLS) throw error; state = null; }
     }
   }
 
@@ -86,8 +113,11 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
     const file = join(tempRoot, `${randomBytes(8).toString("hex")}.ombbackup`);
     try {
       const manifest = await session.call("GET", "/api/cloud-send/manifest");
+      if (BUSY.test(manifest.body?.error ?? "")) throw busy(manifest.body.error);
       // Without My Cloud's automations, none of them would stop there while this computer's came on: no backup either.
       if (!manifest.ok || !record(manifest.body)) throw new Error(sentence(manifest.body?.error) ?? "My Cloud did not say which automations it runs.");
+      // A backup from a newer app can't be restored here: it is not made until this app has updated.
+      if (newer(manifest.body.appVersion, version)) throw new Error(`My Cloud runs a newer OpenMausBot (${manifest.body.appVersion}): this computer's bots come home once this app has updated.`);
       const switches = Object.fromEntries((Array.isArray(manifest.body.automations) ? manifest.body.automations : [])
         .filter((entry) => record(entry) && typeof entry.key === "string").map((entry) => [entry.key, entry.on === true]));
       await save(session, await exported(session, password), file);
@@ -104,12 +134,14 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
 
   /** My Cloud's backup, taken and staged here unless it already is; `switches`: what was on there when it was taken. */
   async function stage() {
+    if (staged && now() - staged.at >= STAGED_MS) staged = null;
     if (!staged) {
       const asked = await exportGrant();
       if ("starting" in asked) return { later: STARTING_MS };
       if ("notHeld" in asked) return { later: NOT_HELD_MS };
       if ("deleted" in asked) return { deleted: true };
-      staged = await take(asked.grant);
+      try { staged = { ...await take(asked.grant), at: now() }; }
+      catch (error) { if (error?.busy) return { later: CLOUD_BUSY_MS }; throw error; }
     }
     return { staged: true, switches: { ...staged.switches } };
   }
@@ -117,8 +149,8 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
   return {
     stage,
     /** `restored`: this computer's restore of My Cloud's backup, ready once the app opens again; `switches`: what was on
-     * there. `later`: My Cloud is still starting or not held yet, or this computer's bots are busy. `deleted`: there is
-     * nothing left to bring. */
+     * there. `later`: My Cloud is still starting, not held yet or too busy to back itself up, or this computer's bots are
+     * busy. `deleted`: there is nothing left to bring. */
     async bring() {
       const ready = await stage();
       if (!("staged" in ready)) return ready;

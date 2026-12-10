@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createOneHome, HOME_RETRY_MS, QUIET_MS } from "./one-home.mjs";
+import { createOneHome, HOME_RETRY_MS, HOME_STOP_MS, QUIET_MS } from "./one-home.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -26,7 +26,7 @@ function world() {
   const make = (id, name, own) => {
     const desk = {
       id, name, journal: null, keep: null, server: { frozen: false, freezes: 0, on: { ...own }, thaws: [] }, carried: {}, passes: 0, restored: 0, restarted: 0,
-      opened: [], localCalls: [], crashOn: null, stageFails: 0,
+      opened: [], localCalls: [], crashOn: null, stageFails: 0, bringFails: 0, ownCopy: true,
       live: () => (desk.server.frozen ? [] : Object.keys(desk.server.on).filter((key) => desk.server.on[key]).sort()),
     };
     desk.make = () => {
@@ -100,6 +100,7 @@ function world() {
       keepHome: {
         stage,
         async bring() {
+          if (desk.bringFails) { desk.bringFails--; throw new Error("This computer could not open My Cloud's backup."); }
           await stage();
           desk.server.on = Object.fromEntries(Object.keys(staged).map((key) => [key, false]));
           staged = null;
@@ -109,6 +110,7 @@ function world() {
         },
       },
       installation: async () => `installation-${id}`,
+      ownCopy: () => desk.ownCopy,
       reportMove: async () => { cloud.moved.push(id); return true; },
       reportKept: async () => { cloud.kept.push(id); return true; },
       phone: { paired: () => false, stop: async () => {}, start: async () => {} },
@@ -255,6 +257,70 @@ test("a come-home that keeps failing says why and waits longer each time, so My 
   assert.equal(w.a.journal.phase, "back", "and it comes home once My Cloud's backup can be taken");
   assert.deepEqual([w.a.journal.error, w.a.journal.tries, w.a.journal.failingSince, w.a.journal.failure], [undefined, undefined, undefined, undefined], "with no failure left behind");
   assert.deepEqual(w.runningOnCloud(), ["routine:b1", "routine:c1"]);
+});
+
+test("a come-home not under way a day after it began stops before taking anything, says so to the Admin, and starts afresh when switched off and on", async () => {
+  const w = world();
+  await w.moved();
+  w.a.stageFails = 1_000;
+  const startedAt = w.now();
+  await w.a.home.keep(true);
+  while (w.now() - startedAt < HOME_STOP_MS) { w.advance(w.a.journal.retryAt - w.now()); await w.tick(w.a); }
+  const { journal } = w.a;
+  assert.deepEqual([journal.phase, journal.failure.code, journal.failure.phase, journal.retryAt], ["keeping", "stopped", "keeping", undefined]);
+  assert.match(journal.error, /did not get under way within a day/u);
+  const tried = 1_000 - w.a.stageFails;
+  for (let launch = 0; launch < 3; launch++) { w.advance(HOME_STOP_MS); await w.a.relaunch().kick(); await w.tick(w.a); }
+  assert.equal(1_000 - w.a.stageFails, tried, "My Cloud is not asked for its backup again");
+  assert.deepEqual([w.a.server.frozen, w.a.restored, w.a.journal.failure.code], [true, 0, "stopped"], "nothing replaced, and the Admin still sees why");
+  assert.deepEqual(w.runningOnCloud(), ["routine:a1", "routine:b1", "routine:c1", "webhook:aw"], "My Cloud goes on as it was");
+
+  // Switched off and on again by the person: it begins again, and comes home.
+  w.a.stageFails = 0;
+  await w.a.home.keep(false);
+  assert.equal(w.a.journal.phase, "done");
+  assert.equal(w.a.journal.failure, undefined);
+  await w.a.home.keep(true);
+  assert.equal(w.a.journal.phase, "back");
+});
+
+test("a come-home left in its way home by an older app a day ago stops at once, before My Cloud makes a backup", async () => {
+  const w = world();
+  await w.moved();
+  w.a.journal = { ...w.a.journal, phase: "keeping", keptFrom: "done", keptAt: w.now() - 2 * HOME_STOP_MS, retryAt: w.now() - 1 };
+  w.a.keep = { v: 1, on: true, at: w.now() - 2 * HOME_STOP_MS };
+  const exports = w.cloud.exports;
+  await w.a.relaunch().kick();
+  assert.deepEqual([w.cloud.exports, w.a.restored, w.a.journal.phase, w.a.journal.failure?.code], [exports, 0, "keeping", "stopped"]);
+});
+
+test("once this computer opened again, a restore that fails is tried again every few minutes, never an hour later", async () => {
+  const w = world();
+  await w.moved();
+  w.a.bringFails = 3;
+  await w.a.home.keep(true);
+  const waits = [];
+  while (w.a.journal.phase === "keeping") {
+    assert.equal(w.a.journal.thawed, true);
+    waits.push(w.a.journal.retryAt - w.now());
+    w.advance(w.a.journal.retryAt - w.now());
+    await w.tick(w.a);
+  }
+  assert.deepEqual(waits, [HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0]]);
+  assert.equal(w.a.journal.phase, "back");
+  assert.equal(w.cloud.exports, 1, "the backup staged once is the one restored");
+});
+
+test("while this computer's own copy is not the one running, My Cloud is not asked for a backup it could not restore", async () => {
+  const w = world();
+  await w.moved();
+  w.a.ownCopy = false;
+  await w.a.home.keep(true);
+  assert.deepEqual([w.cloud.exports, w.a.journal.phase, w.a.journal.tries, w.a.journal.retryAt - w.now()], [0, "keeping", undefined, 60_000]);
+  w.a.ownCopy = true;
+  w.advance(60_000);
+  await w.tick(w.a);
+  assert.equal(w.a.journal.phase, "back");
 });
 
 test("switched off again, this computer moves again at the next quiet moment, and My Cloud runs what is on here then", async () => {

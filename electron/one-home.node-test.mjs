@@ -452,7 +452,7 @@ test("when My Cloud ends after the move, this computer is home again at once, th
   assert.deepEqual(deleted.home.view(), { phase: "back", lost: true });
 });
 
-test("an ended Cloud whose backup can't be taken is asked again later each time, with what failed kept for the Admin", async () => {
+test("an ended Cloud whose backup can't be taken is asked again every few minutes, with what failed kept for the Admin", async () => {
   const w = world();
   await w.home.kick();
   w.cloud.ended = true;
@@ -461,13 +461,14 @@ test("an ended Cloud whose backup can't be taken is asked again later each time,
   const waits = [];
   for (let failure = 1; failure <= 4; failure++) {
     assert.equal(w.journal.phase, "home-again");
-    assert.deepEqual([w.journal.error, w.journal.tries], ["My Cloud's backup could not be downloaded.", failure]);
+    assert.deepEqual([w.journal.error, w.journal.tries, w.journal.failure.phase], ["My Cloud's backup could not be downloaded.", failure, "home_again"]);
     waits.push(w.journal.retryAt - w.now());
     w.advance(w.journal.retryAt - w.now());
     if (failure === 4) w.again = () => ({ restored: "restore-1", switches: {} });
     await w.tick();
   }
-  assert.deepEqual(waits, [HOME_RETRY_MS[0], HOME_RETRY_MS[1], HOME_RETRY_MS[2], HOME_RETRY_MS[2]]);
+  // This computer is open again from the start: its own copy is not left waiting longer each time for what My Cloud had.
+  assert.deepEqual(waits, [HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0]]);
   assert.equal(w.journal.phase, "back");
   assert.deepEqual([w.journal.error, w.journal.tries, w.journal.failingSince, w.journal.failure], [undefined, undefined, undefined, undefined]);
 });
