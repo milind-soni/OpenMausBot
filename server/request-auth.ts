@@ -801,6 +801,32 @@ function secureTokenMatch(actual: string | undefined, expected: string): boolean
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+/** Whether a read-only public endpoint carries valid authentication, without renewing sessions or gating scopes. */
+export function hasAuthenticatedRequest(
+  req: IncomingMessage,
+  options: Pick<ResolveOptions, "sessions" | "cookieName" | "loopbackMutationToken" | "loopbackTrust" | "trustLocalBrowser">,
+): boolean {
+  const bearer = bearerToken(req.headers.authorization);
+  if (bearer?.startsWith("omb_sess_")) {
+    const session = options.sessions.authenticate(bearer);
+    return Boolean(session && !session.cookieOnly);
+  }
+  const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
+  if (cookie) {
+    return Boolean(options.sessions.authenticate(cookie)) && isSameOrigin(req);
+  }
+  if (isProxied(req) || !isLoopbackHost(headerValue(req.headers.host)) || !isAllowedOrigin(headerValue(req.headers.origin))) {
+    return false;
+  }
+  const desktopOwner = options.loopbackMutationToken !== undefined &&
+    secureTokenMatch(headerValue(req.headers[DESKTOP_OWNER_HEADER]), options.loopbackMutationToken) && fromOwnPage(req);
+  if (fromBrowser(req)) {
+    return desktopOwner || (options.trustLocalBrowser === true && options.loopbackTrust !== "service");
+  }
+  // Matches GET /api/health (SERVICE_ALLOW): local CLI and update probes still read runtime info over non-browser loopback.
+  return true;
+}
+
 export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions): RequestAuthResult {
   const method = req.method ?? "GET";
   const path = options.url.pathname;

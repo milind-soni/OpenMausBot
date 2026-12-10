@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { preloadConnectedApps } from "@/lib/connected-apps";
+import { platformLabel } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople } from "@/state/team-people";
@@ -44,6 +45,7 @@ function useGroupedNote(): [boolean, () => void] {
 export function OverviewPage() {
   const { ctx, place, go } = useSettingsShell();
   const team = useStoreSelector((state) => state.config?.team), dispatch = useStoreDispatch();
+  const serverPlatform = platformLabel(useStoreSelector((state) => state.config?.platform));
   const sandboxShown = useStoreSelector((state) => Boolean(state.config?.botSandbox));
   const engines = useStoreSelector((state) => state.instances.filter((instance) => instance.snapshot.state === "available").length);
   const [note, dismiss] = useGroupedNote();
@@ -61,7 +63,7 @@ export function OverviewPage() {
         </div>
       </SettingsRows>
     )}
-    {place.kind === "server" && !ctx.client && !window.ogb?.updater && <SettingsGroup label={t("settings.updates.title")} block="version"><SettingsRows><ServerUpdateRow title={versionLine()} />{ctx.admin && <BotSandboxRow />}</SettingsRows></SettingsGroup>}
+    {place.kind === "server" && !ctx.client && !window.ogb?.updater && <SettingsGroup label={t("settings.updates.title")} block="version"><SettingsRows><ServerUpdateRow title={serverPlatform ? `${versionLine()} · ${serverPlatform}` : versionLine()} />{ctx.admin && <BotSandboxRow />}</SettingsRows></SettingsGroup>}
     {/* Where this app updates itself the Updates group is not shown; an admin still sees the bots' sandbox. */}
     {place.kind === "server" && !ctx.client && window.ogb?.updater && ctx.admin && sandboxShown && <SettingsGroup label={t("settings.updates.title")} block="version"><SettingsRows><BotSandboxRow /></SettingsRows></SettingsGroup>}
     {place.kind === "server" && !ctx.client && ctx.admin && <LicenceCard enabled />}
@@ -91,7 +93,7 @@ function useConnectedAppCount(): number | null {
   const [count, setCount] = useState<number | null>(null);
   useEffect(() => {
     let alive = true;
-    void preloadConnectedApps().then((inventory) => { if (alive) setCount(Object.values(inventory.services).filter((status) => status.connected).length); }).catch(() => {});
+    void preloadConnectedApps().then((inventory) => { if (alive) setCount(Object.values(inventory.services).filter((status) => status.connected).length); }).catch(() => { });
     return () => { alive = false; };
   }, []);
   return count;

@@ -43,11 +43,18 @@ export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeo
     const body = described.ok ? await described.json().catch(() => null) : null;
     if (typeof body?.environmentId !== "string") return { kind: "transient", cause: PROXY_DOWN.has(described.status) ? "proxy" : "notMausBot" };
     const session = await get("/api/auth/session", { credentials: "include", headers: { origin } });
-    await session.body?.cancel?.().catch(() => {});
-    if (session.status === 401 || session.status === 403) return { kind: "blocked", reason: "signedOut" };
-    if (!session.ok) return { kind: "transient", cause: PROXY_DOWN.has(session.status) ? "proxy" : "unreachable" };
+    if (session.status === 401 || session.status === 403) {
+      await session.body?.cancel?.().catch(() => {});
+      return { kind: "blocked", reason: "signedOut" };
+    }
+    if (!session.ok) {
+      await session.body?.cancel?.().catch(() => {});
+      return { kind: "transient", cause: PROXY_DOWN.has(session.status) ? "proxy" : "unreachable" };
+    }
+    const sessionBody = await session.json().catch(() => null);
+    const version = typeof sessionBody?.version === "string" ? sessionBody.version : body.version;
     const install = body.capabilities?.install;
-    return { kind: "ok", version: typeof body.version === "string" ? body.version.slice(0, 32) : null, install: INSTALLS.has(install) ? install : null };
+    return { kind: "ok", version: typeof version === "string" ? version.slice(0, 32) : null, install: INSTALLS.has(install) ? install : null };
   } catch (error) {
     return { kind: "transient", cause: failureKind(error) };
   }

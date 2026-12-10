@@ -36,3 +36,22 @@ it("the pairing page of a saved server, in the app, goes back to This computer o
   back!.click();
   expect(thisComputer).toHaveBeenCalledOnce();
 });
+
+it("shows the neutral server label without version or platform to signed-out visitors", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      environmentId: "e1",
+      label: "MausBot",
+      platform: "linux",
+      version: "0.1.200",
+      capabilities: { remoteSessions: true, selfUpdate: "operator", emailSignIn: true },
+    }),
+  }));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  await vi.waitFor(() => {
+    expect(host.querySelector("h1")?.textContent).toBe("Connect to MausBot");
+  });
+  expect(host.textContent).not.toContain("0.1.200");
+  expect(host.textContent).not.toContain("linux");
+});

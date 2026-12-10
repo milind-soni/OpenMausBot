@@ -48,6 +48,11 @@ test("a check sorts a server into connected, a passing problem, or one that need
   assert.deepEqual(await checkServer("http://203.0.113.9:8799", async () => { asked++; return descriptor(); }), { kind: "blocked", reason: "insecure" });
   assert.equal(asked, 0, "nothing is sent to a public http address");
   assert.equal((await checkServer("http://192.168.1.20:8799", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }))).kind, "ok");
+  const fromSession = await checkServer("https://maus.example.com", fetchFrom({
+    "/.well-known/openmausbot/environment": () => new Response(JSON.stringify({ environmentId: "env", label: "MausBot", capabilities: { install: "docker" } })),
+    "/api/auth/session": () => new Response(JSON.stringify({ kind: "session", version: "0.1.200", platform: "linux" })),
+  }));
+  assert.deepEqual(fromSession, { kind: "ok", version: "0.1.200", install: "docker" });
 });
 
 function clock() {

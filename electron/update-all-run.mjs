@@ -70,10 +70,10 @@ function serverClient(origin, fetchImpl, timeoutMs) {
         return null;
       }
     },
-    /** The version the server's public descriptor reports now: the read-back that confirms an update. */
+    /** The version the server's descriptor reports to this signed-in app: the read-back that confirms an update. */
     async version() {
       try {
-        const response = await send(DESCRIPTOR, { credentials: "omit" });
+        const response = await send(DESCRIPTOR);
         const body = response.ok ? await readJson(response) : null;
         return typeof body?.environmentId === "string" && typeof body.version === "string" ? body.version.slice(0, 32) : null;
       } catch {

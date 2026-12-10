@@ -63,6 +63,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   delete process.env.OMB_APP_VERSION;
   delete process.env.OMB_ENVIRONMENT_LABEL;
+  delete process.env.OMB_SERVER_NAME;
 });
 
 describe("environment identity", () => {
@@ -190,6 +191,18 @@ describe("environment identity", () => {
     const base = { environmentId: "abc", desktopManaged: false, label: "Acme Labs" };
     expect(environmentDescriptor({ ...base, cloudHome: true, cloudTeam: true }).capabilities.cloudTeam).toBe(true);
     expect(environmentDescriptor({ ...base, cloudHome: true }).capabilities).not.toHaveProperty("cloudTeam");
+  });
+
+  it("defaults the label to MausBot instead of the OS hostname and omits runtime fields when requested", () => {
+    delete process.env.OMB_ENVIRONMENT_LABEL;
+    delete process.env.OMB_SERVER_NAME;
+    process.env.OMB_APP_VERSION = "0.1.200";
+    const pub = environmentDescriptor({ environmentId: "abc", desktopManaged: false, includeRuntime: false });
+    expect(pub.label).toBe("MausBot");
+    expect(pub).not.toHaveProperty("version");
+    expect(pub).not.toHaveProperty("platform");
+    process.env.OMB_ENVIRONMENT_LABEL = "Public Box";
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, includeRuntime: false }).label).toBe("Public Box");
   });
 
   it("falls back to the checkout's package.json version, then to unknown", () => {

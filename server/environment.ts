@@ -11,7 +11,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 
 import { cliPrefix } from "./cli-invocation.ts";
@@ -127,7 +126,7 @@ export function serverInstall(env: NodeJS.ProcessEnv = process.env, script = pro
  * /api/auth/session answer, never in the description anyone may read before pairing. */
 export const OWNER_LENDING = Object.freeze({ sharedComputers: true, lendingDetails: true, commandTimeouts: true, longCommands: true, fileEdits: true, lentMcp: true, mcpCaller: true } as const);
 
-export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; botLink?: boolean; label?: string; emailApp?: boolean; hostedApp?: boolean;
+export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; cloudTeam?: boolean; ownHome?: boolean; botLink?: boolean; label?: string; includeRuntime?: boolean; emailApp?: boolean; hostedApp?: boolean;
   /** MausBot's browser link opens here: a place that lends the person's Chrome, never a team Cloud or a hosted workspace. */
   link?: boolean;
   /** MausBot may sign in through this desktop app: it is one, and it trusts some extension ID (OMB_EXTENSION_IDS). */
@@ -136,9 +135,8 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
   extensionTrusted?: boolean }): EnvironmentDescriptor {
   return {
     environmentId: input.environmentId,
-    label: input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim() || hostname(),
-    platform: process.platform,
-    version: serverVersion(),
+    label: input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim() || "MausBot",
+    ...(input.includeRuntime !== false ? { platform: process.platform, version: serverVersion() } : {}),
     capabilities: {
       remoteSessions: true,
       // Never advertise a protocol this server would refuse.

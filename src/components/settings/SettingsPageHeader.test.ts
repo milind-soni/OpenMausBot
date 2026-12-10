@@ -28,6 +28,12 @@ describe("overviewStatus on a Cloud's page in the desktop window", () => {
     expect(line).toContain(appVersion());
     expect(line).not.toContain("9.8.7");
   });
+
+  it("includes the server platform when provided after sign-in", () => {
+    const line = overviewStatus({ name: "My Server", kind: "server", color: null, named: false }, "linux");
+    expect(line).toContain(appVersion());
+    expect(line).toContain("Linux");
+  });
 });
 
 describe("a step inside a page", () => {

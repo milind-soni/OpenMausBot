@@ -5,12 +5,12 @@ export type ServerPlatform = "aix" | "android" | "cygwin" | "darwin" | "freebsd"
 export type ServerInstall = "npx" | "global" | "docker" | "source" | "podman-service";
 
 /** GET /.well-known/openmausbot/environment, served without auth, and the `environment` of a POST /api/auth/pair answer:
- * a saved connection checks it still reaches the same server. */
+ * a saved connection checks it still reaches the same server. `platform` and `version` are omitted when unauthenticated. */
 export interface EnvironmentDescriptor {
   environmentId: string;
   label: string;
-  platform: ServerPlatform;
-  version: string;
+  platform?: ServerPlatform;
+  version?: string;
   capabilities: {
     /** Pairing and sessions are available (this build). */
     remoteSessions: true;

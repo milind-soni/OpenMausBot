@@ -1,4 +1,4 @@
-import type { EnvironmentDescriptor } from "./environment.ts";
+import type { EnvironmentDescriptor, ServerPlatform } from "./environment.ts";
 import type { CompanionEndpoint, PairingE2EDescriptor } from "./pairing-link.ts";
 import type { DepartmentMetaSnapshot } from "./departments.ts";
 import type { BotQueuedMessages, ComputerHelpRef, GroupTask, WireBot, WireGroup, WireMessage, WireTask } from "./wire.ts";
@@ -173,6 +173,8 @@ export interface LoopbackSessionResponse {
   kind: "loopback";
   scopes: ReadonlyArray<"admin" | "client">;
   environmentId: string;
+  platform?: ServerPlatform;
+  version?: string;
   trust?: "service";
   /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
   speaker?: string;
@@ -187,6 +189,8 @@ export interface SignedInSessionResponse {
   expiresAt: number;
   via: "bearer" | "cookie" | "ticket";
   environmentId: string;
+  platform?: ServerPlatform;
+  version?: string;
   email?: string;
   owner?: string;
   hosted?: true;
