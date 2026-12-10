@@ -677,10 +677,16 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       if (picture === undefined || profile.isError) return profile;
     }
     // The picture goes through the Bot picture setting, so its file checks and Undo card are the ones Settings uses.
-    const set = await apiResponse("/api/internal/app-settings", {
-      method: "POST",
-      body: JSON.stringify({ action: "set", id: "bots.picture", value: JSON.stringify({ botId: forBotId || BOT_ID, path: picture }) }),
-    });
+    let set: Awaited<ReturnType<typeof apiResponse>>;
+    try {
+      set = await apiResponse("/api/internal/app-settings", {
+        method: "POST",
+        body: JSON.stringify({ action: "set", id: "bots.picture", value: JSON.stringify({ botId: forBotId || BOT_ID, path: picture }) }),
+      });
+    } catch (error) {
+      if (!profile) throw error;
+      return { text: `${profile.text}\n\nThe picture change could not be confirmed: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+    }
     if (!set.ok) {
       const refusal = String(set.body.error ?? `The picture was not changed (HTTP ${set.status}).`);
       return { text: profile ? `${profile.text}\n\nOnly the picture was not changed: ${refusal}` : refusal, isError: true };

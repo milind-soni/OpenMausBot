@@ -418,6 +418,15 @@ describe("propose_profile picture", () => {
     expect(result.text.split("Only the picture")[0]!.trim()).not.toBe("");
   });
 
+  it("keeps the profile change's result when the picture request fails outright", async () => {
+    const { client } = recorder();
+    client.apiResponse = async () => { throw new Error("connect ECONNREFUSED"); };
+    const result = await callTool("propose_profile", { title: "Designer", picture: "me.png", reason: "New look." }, context({ client }));
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("The picture change could not be confirmed: connect ECONNREFUSED");
+    expect(result.text.split("The picture change")[0]!.trim()).not.toBe("");
+  });
+
   it("offers picture in the schema", () => {
     const tool = availableTools(catalogProfileFromEnv({})).find((one) => one.name === "propose_profile");
     expect(tool?.inputSchema.properties).toHaveProperty("picture");
