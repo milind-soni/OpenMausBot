@@ -5,7 +5,7 @@
 import { availableParallelism } from "node:os";
 import { readFileSync } from "node:fs";
 
-import { engineMemory, readHostMemory, type HostMemory } from "./engine-memory.ts";
+import { engineMemory, memoryFloor, readHostMemory, type HostMemory } from "./engine-memory.ts";
 import { recentLoopDelayMs } from "./perf/loop-stalls.ts";
 import { pressure10 } from "./perf/stall-sample.ts";
 
@@ -62,6 +62,9 @@ export function createMachinePressure(sources: PressureSources = {}) {
   const why = (): string | null => {
     const host = memory();
     if ((host?.fullStall10 ?? 0) >= MEMORY_STALL_PERCENT) return `memory stall ${host!.fullStall10}%`;
+    if (host && host.totalBytes > 0 && host.availableBytes < memoryFloor(host.totalBytes)) {
+      return `low memory ${Math.round(Math.max(0, host.availableBytes) / (1024 * 1024))} MB available`;
+    }
     const cpu = pressure10(read("/sys/fs/cgroup/cpu.pressure") ?? read("/proc/pressure/cpu"), "some");
     if ((cpu ?? 0) >= CPU_STALL_PERCENT) return `cpu stall ${cpu}%`;
     const at = now(), ticks = cpuTicks(read("/proc/stat")), throttled = throttledUs(read("/sys/fs/cgroup/cpu.stat"));

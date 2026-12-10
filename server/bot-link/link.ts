@@ -60,10 +60,14 @@ export { SPOOL_KEEP_MS, SPOOL_MAX_BYTES, type FileTransfer } from "./link-files.
 
 export interface BotLinkDeps {
   dataDir: string;
+  /** This place's identity: a record on disk that another place wrote, or that links this place to itself, is not used. */
+  environmentId?: string;
   /** What this place is: said to the places it links (which decide nothing by it), and how many may ask it. */
   kind?: PlaceKind;
   /** As much as one place's crossing files may wait at (link-files.ts SPOOL_MAX_BYTES). */
   spoolMaxBytes?: number;
+  /** The first wait before a file that could not cross is tried again (link-files.ts FILE_RETRY_MS; tests). */
+  fileRetryMs?: number;
   coordinator(): Coordinator;
   bots(): readonly LocalBot[];
   bot(id: string): LocalBot | null | undefined;
@@ -153,12 +157,12 @@ export function createBotLink(deps: BotLinkDeps) {
   /** A computer's own word, from its dialer, that the Cloud was woken too often this hour for work a person waits on: until when. */
   const wakeLater = new Map<string, number>();
   const log = deps.log ?? (() => {});
-  const table = createLinkPeers({ dataDir: deps.dataDir, now, log, kick: () => deps.kick(), bots: () => deps.bots(), state: () => state });
+  const table = createLinkPeers({ dataDir: deps.dataDir, ...(deps.environmentId ? { environmentId: deps.environmentId } : {}), now, log, kick: () => deps.kick(), bots: () => deps.bots(), state: () => state });
   const { save, roleOf, targetOf, kindOf, peersAs, live, waking, linkOf, isOnline, placeName, setOnline, farName, remoteOf, resolve, candidates, sharedName, prune, readEnded, writeEnded } = table;
   let state: LinkState | null = table.load();
   /** How files cross to each place this one asks, by its key; "" is the first link's. */
   const transfers = new Map<string, FileTransfer>();
-  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}),
+  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}), ...(deps.fileRetryMs ? { retryMs: deps.fileRetryMs } : {}),
     // Security: a link of its own never falls back to the first link's transfer, which would send its files to another place.
     transfer: (peer) => transfers.get(peer) ?? (state?.peers[peer] && !state.peers[peer]!.link ? transfers.get("") ?? null : null) });
   const { retryLater, settled, carry, fetched, sweep, unspool } = spool;

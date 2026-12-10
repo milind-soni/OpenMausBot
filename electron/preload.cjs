@@ -342,6 +342,7 @@ const bridge = {
     stop: () => ipcRenderer.invoke("companion:stop"),
     keepAwake: (enabled) => ipcRenderer.invoke("companion:keep-awake", enabled),
     refreshTailscale: () => ipcRenderer.invoke("companion:refresh-tailscale"),
+    probeTailscale: () => ipcRenderer.invoke("companion:probe-tailscale"),
     setTailscale: (on) => ipcRenderer.invoke("companion:tailscale", on === true),
     setTailscaleComputers: (on) => ipcRenderer.invoke("companion:tailscale-computers", on === true),
     setRoute: (route, on) => ipcRenderer.invoke("companion:route", String(route), on === true),
@@ -559,6 +560,13 @@ const bridge = {
       ipcRenderer.on("update-all:state", handler);
       return () => ipcRenderer.removeListener("update-all:state", handler);
     },
+  },
+
+  /** MausBot, the Chrome extension, signing in through this app: this app's own page only (never REMOTE_SAFE; main checks
+   * the sender again). `connect(id, code)`: the person typed MausBot's code for waiting request `id`; main has the server
+   * check it, then gathers its grants and allows it. */
+  extensionLogin: {
+    connect: (id, code) => ipcRenderer.invoke("extension-login:connect", String(id), String(code ?? "")),
   },
 
   /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender
@@ -817,6 +825,7 @@ const bridge = {
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     noticeSeen: () => ipcRenderer.invoke("cloud-plan:notice-seen"),
+    plans: () => ipcRenderer.invoke("cloud-plan:plans"),
     // The usage meter's Upgrade: both only from the person's click (Upgrade, then the confirm's Upgrade), never by themselves.
     upgradePreview: (plan, source) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-plan:upgrade-preview", String(plan), String(source)) : Promise.reject(new Error("Choose Upgrade to see the price.")),

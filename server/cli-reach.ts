@@ -67,8 +67,16 @@ const NOTE: Record<Route, string> = {
   lan: "this network only, not encrypted",
 };
 
+/** A name this machine's resolver can't find may only be cached as missing: a record made minutes ago can stay "no such name" here until the zone's negative TTL runs out, while other networks already answer. */
+const NO_NAME_HINT = "           This server's DNS may have cached the name as missing from just before the record existed. If the address already opens from another device, wait a few minutes (up to the zone's negative TTL), then check again.";
+
 /** The Reach line (and its fix, when the address doesn't answer as this server). `check` is absent for the LAN. */
 export function reachLines(route: Route, origin: string, port: number, prefix: string, check?: ReachCheck): string[] {
+  const lines = reachProblemLines(route, origin, port, prefix, check);
+  return check && !check.ok && check.kind === "unreachable" && check.reason === "no such name yet" ? [...lines, NO_NAME_HINT] : lines;
+}
+
+function reachProblemLines(route: Route, origin: string, port: number, prefix: string, check?: ReachCheck): string[] {
   if (!check) return [`Reach    ${origin}   ${NOTE[route]}`.trimEnd()];
   if (check.ok) return [`Reach    ${origin}   ✓ answers as this server (${clock(check.at)})${NOTE[route] ? ` · ${NOTE[route]}` : ""}`];
   if (check.kind === "other-server") return [`Reach    ✗ ${origin} answers as a different server.`, `           Check your tunnel or proxy points at this machine's port ${port}.`];

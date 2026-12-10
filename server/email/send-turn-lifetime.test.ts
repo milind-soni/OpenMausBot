@@ -48,7 +48,7 @@ describe.skipIf(!certificate)("mail dispatch after a turn ends", () => {
       imap: { host: "imap.example.test", port: 993, secure: true }, smtp: { host: HOST, port: smtp.port, secure: true } });
     const rows: unknown[] = [];
     const host = createEmailHost({ service, dataDir, bot: () => ({ id: "bot", name: "Bot" }), inRoom: () => false,
-      appendMessage: (_thread, message) => rows.push(message), markOutside() {}, run: { readMessage: async () => {
+      appendMessage: (_thread, message) => rows.push(message), run: { readMessage: async () => {
         await pause();
         return { uid: 1, from: "recipient@example.test", to: [ADDRESS], subject: "Question", date: null, unread: true,
           cc: [], replyTo: [], messageId: "<original@example.test>", text: "Original", truncated: false, attachments: [] };

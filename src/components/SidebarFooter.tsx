@@ -1,8 +1,7 @@
-import { ChevronDown, ChevronRight, FolderOpen, Rocket, Zap } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
+import { useRef } from "react";
 
 import { cn } from "@/lib/cn";
-import { useCloudFilesReady } from "@/lib/cloud-files";
 import { t } from "@/lib/i18n";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -14,9 +13,9 @@ import { endCloudHowTo, useWorkspacePlace, type WorkspacePlace } from "./Desktop
 import { SidebarConnectApps } from "./SidebarConnectApps";
 import { SidebarBottomButtons, SidebarFooterNav, useAutomationsNeedYou } from "./SidebarFooterNav";
 import { phoneSettingsAction, SidebarPhoneButton } from "./SidebarPhoneButton";
-import { SIMPLE_TOP_BUTTON } from "./SidebarSimpleTop";
 import { StorageNotice } from "./StorageNotice";
 import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
+import { SIMPLE_TOP_BUTTON } from "./SidebarSimpleTop";
 import { UpdateIndicator } from "./UpdateIndicator";
 
 export function useSimplePlace(): WorkspacePlace {
@@ -29,6 +28,25 @@ export function SidebarPlaceStatus({ place, className }: { place: WorkspacePlace
   if (place.error) return <p role="alert" className={cn("text-[12px] text-danger", className)}>{place.error}</p>;
   if (place.waking) return <p role="status" data-cloud-waking className={cn("text-[12px] text-ink-secondary", className)}>{place.waking}</p>;
   return null;
+}
+
+function SimpleSkillsButton() {
+  const active = useStoreSelector((state) => state.activeView === "skills");
+  const dispatch = useStoreDispatch();
+  const label = t("sidebar.nav.skills");
+  return (
+    <button
+      type="button"
+      data-sidebar-nav="skills"
+      aria-pressed={active}
+      aria-label={label}
+      title={label}
+      onClick={() => dispatch({ type: "showSkills" })}
+      className={cn(SIMPLE_TOP_BUTTON, active && "bg-raised text-accent-text")}
+    >
+      <Sparkles size={16} aria-hidden="true" />
+    </button>
+  );
 }
 
 function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archived?: ArchivedBots }) {
@@ -46,48 +64,13 @@ function SimpleSidebarFooter({ owner, archived }: { owner: string | null; archiv
       <SidebarPlaceStatus place={place} className="mb-2 px-1" />
       <StorageNotice className="mb-2 px-1" />
       <AccountMoveStatus kind={move.kind} place={move.place} retry={move.retry} onOpen={openAccount} className="ps-1" />
-      <div className="flex items-center gap-1 not-first:mt-2">
+      <div className="flex items-center gap-2 not-first:mt-2">
         <SidebarProfileMenu simple={account} />
-        <SidebarQuietBar automationsNeedYou={account.automationsNeedYou} />
+        <SidebarConnectApps />
+        <SimpleSkillsButton />
+        <UpdateIndicator />
       </div>
     </div>
-  );
-}
-
-function QuietButton({ id, label, tour, active, attention = false, onClick, children }: {
-  id: string; label: string; tour?: string; active: boolean; attention?: boolean; onClick: () => void; children: ReactNode;
-}) {
-  return (
-    <button type="button" data-tour={tour} data-sidebar-quiet={id} aria-label={label} title={label} aria-current={active ? "page" : undefined} onClick={onClick}
-      className={cn(SIMPLE_TOP_BUTTON, active && "bg-ink/[0.06] text-ink")}>
-      {children}
-      {attention && <span aria-hidden="true" className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-danger" />}
-    </button>
-  );
-}
-
-/** Simple's foot beside the account: Apps, Automations and Files (Published apps until files are ready), then an update. */
-export function SidebarQuietBar({ automationsNeedYou, vertical = false }: { automationsNeedYou: boolean; vertical?: boolean }) {
-  const activeView = useStoreSelector((state) => state.activeView);
-  const dispatch = useStoreDispatch();
-  const filesReady = useCloudFilesReady();
-  return (
-    <nav aria-label={t("sidebar.tools")} data-sidebar-quiet-bar="" className={cn("flex items-center gap-1", vertical ? "flex-col" : "min-w-0 flex-1")}>
-      <SidebarConnectApps />
-      <QuietButton id="automations" tour="nav-automations" label={automationsNeedYou ? `${t("sidebar.nav.automations")} · ${t("sidebar.account.automationsNeedYou")}` : t("sidebar.nav.automations")} active={activeView === "routines"} attention={automationsNeedYou} onClick={() => dispatch({ type: "showRoutines", view: "list" })}>
-        <Zap size={16} aria-hidden="true" />
-      </QuietButton>
-      {filesReady ? (
-        <QuietButton id="files" label={t("sidebar.nav.files")} active={activeView === "files"} onClick={() => dispatch({ type: "showFiles" })}>
-          <FolderOpen size={16} aria-hidden="true" />
-        </QuietButton>
-      ) : (
-        <QuietButton id="published-apps" label={t("sidebar.nav.publishedApps")} active={activeView === "published-apps"} onClick={() => dispatch({ type: "showPublishedApps" })}>
-          <Rocket size={16} aria-hidden="true" />
-        </QuietButton>
-      )}
-      <div className={vertical ? "contents" : "ms-auto flex"}><UpdateIndicator /></div>
-    </nav>
   );
 }
 
