@@ -278,3 +278,86 @@ it("in a room, gives the 👍 to the member that asked, by name, and a 👎 to i
     await removeTempDir(scratch);
   }
 }, 90_000);
+
+it("lets a room bot add and remove only its own quiet reaction, scoped by its capability and current thread", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "omb-reaction-bots-"));
+  const promptLog = join(scratch, "prompts.jsonl");
+  const key = "bot-reactions-fixture-capability";
+  const fixture = await launchVerificationServer({
+    FAKE_CLAUDE_REPLIES: JSON.stringify(["The draft is ready."]),
+    FAKE_CLAUDE_TOOL_CALLS: "[]",
+    FAKE_CLAUDE_PROMPTS: promptLog,
+    OMB_TEST_INTERNAL_CAPABILITY_KEY: key,
+  });
+  const evidence: unknown[] = [];
+  const api = client(fixture, evidence);
+  const capability = async (botId: string, threadId: string) => {
+    const response = await fetch(fixture.info.url + "/api/testing/internal-capability", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-openmausbot-test-capability": key },
+      body: JSON.stringify({ botId, threadId, kind: "agents" }),
+    });
+    expect(response.status).toBe(201);
+    return ((await response.json()) as { token: string }).token;
+  };
+  const internal = async (token: string, body: Record<string, unknown>, expected = 200) => {
+    const response = await fetch(fixture.info.url + "/api/internal/reactions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json() as any;
+    evidence.push({ method: "POST", path: "/api/internal/reactions", body, status: response.status, result });
+    expect(response.status, JSON.stringify(result)).toBe(expected);
+    return result;
+  };
+  const promptCount = () => existsSync(promptLog) ? readFileSync(promptLog, "utf8").trim().split("\n").filter(Boolean).length : 0;
+  try {
+    const scout = (await api("POST", "/api/bots", { name: "Scout" }, 201)).bot;
+    const otter = (await api("POST", "/api/bots", { name: "Otter" }, 201)).bot;
+    const room = (await api("POST", "/api/groups", {
+      name: "Launch", memberIds: [scout.id, otter.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: otter.id } },
+    }, 201)).group;
+    const transcript = async (): Promise<any[]> => (await api("GET", `/api/threads/${room.threadId}/messages`)).messages;
+
+    await api("POST", `/api/groups/${room.id}/messages`, { threadId: room.threadId, text: "Draft the launch note." }, 202);
+    await expect.poll(async () => (await transcript()).some((message) => message.text === "The draft is ready."), { timeout: 20_000 }).toBe(true);
+    const target = (await transcript()).find((message) => message.text === "The draft is ready.");
+    await api("POST", `/api/threads/${room.threadId}/messages/${target.id}/reactions`, { emoji: "👀", on: true });
+    const roomToken = await capability(scout.id, room.threadId);
+
+    const added = await internal(roomToken, { messageId: target.id, emoji: "❤️", on: true });
+    expect(added.changed).toBe(true);
+    expect(added.message.reactions).toEqual([
+      { emoji: "👀", by: "user", at: expect.any(Number) },
+      { emoji: "❤️", by: scout.id, name: scout.name, at: expect.any(Number) },
+    ]);
+    const again = await internal(roomToken, { messageId: target.id, emoji: "❤️", on: true });
+    expect(again).toMatchObject({ changed: false, message: added.message });
+    const different = await internal(roomToken, { messageId: target.id, emoji: "🎉", on: false });
+    expect(different).toMatchObject({ changed: false, message: added.message });
+
+    const foreign = (await api("GET", `/api/threads/${scout.threadId}/messages`)).messages[0];
+    expect(foreign).toBeDefined();
+    await internal(roomToken, { messageId: foreign.id, emoji: "❤️", on: true }, 404);
+    const directToken = await capability(scout.id, scout.threadId);
+    await internal(directToken, { messageId: foreign.id, emoji: "❤️", on: true }, 400);
+    await internal(roomToken, { fromBotId: otter.id, messageId: target.id, emoji: "❤️", on: true }, 403);
+    await internal(roomToken, { fromThreadId: scout.threadId, messageId: target.id, emoji: "❤️", on: true }, 403);
+    await internal(roomToken, { messageId: target.id, emoji: "❤️" }, 400);
+
+    const removed = await internal(roomToken, { messageId: target.id, emoji: "❤️", on: false });
+    expect(removed.changed).toBe(true);
+    expect(removed.message.reactions).toEqual([{ emoji: "👀", by: "user", at: expect.any(Number) }]);
+    expect(await internal(roomToken, { messageId: target.id, emoji: "❤️", on: false }))
+      .toMatchObject({ changed: false, message: removed.message });
+    expect((await transcript()).filter((message) => message.id === target.id)[0].reactions).toEqual(removed.message.reactions);
+    expect(promptCount()).toBe(1);
+    expect((await transcript()).filter((message) => message.role === "user")).toHaveLength(1);
+  } finally {
+    try { writeFileSync(`${fixture.info.logPath}.reaction-bots.json`, JSON.stringify(evidence, null, 2)); }
+    catch (error) { console.warn("could not write bot reaction evidence", error); }
+    await fixture.close();
+    await removeTempDir(scratch);
+  }
+}, 90_000);
