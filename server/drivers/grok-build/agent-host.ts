@@ -162,6 +162,15 @@ export class AgentHost {
     return selections?.get(id) ?? { id };
   }
 
+  /** The id the person picks for a model as the SDK reports it: a Fast run of a model offered at both speeds is its
+   * `<id>-fast` entry. */
+  private async pickedModelId(model: ModelSelection): Promise<string> {
+    const fast = `${model.id}-fast`;
+    const selections = await this.selections?.read;
+    const isFast = model.params?.some((param) => param.id === "fast" && param.value === "true");
+    return isFast && selections?.get(fast)?.id === model.id ? fast : model.id;
+  }
+
   private async agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): Promise<AgentOptions> {
     if (!this.apiKey) throw new BridgeError(-32000, "Grok Build is not signed in.", { grokBuild: "auth" });
     const { policy } = this.options;
@@ -209,7 +218,8 @@ export class AgentHost {
     } catch (error) {
       throw asBridgeError(error);
     }
-    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, starting: null, line: Promise.resolve() });
+    const resumedModel = agent.model ? await this.pickedModelId(agent.model) : model;
+    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: resumedModel, mode: "agent", active: null, starting: null, line: Promise.resolve() });
   }
 
   private session(sessionId: unknown): Session {

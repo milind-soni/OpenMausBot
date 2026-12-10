@@ -51,7 +51,7 @@ function fakeSdk(list: () => Promise<ModelListItem[]>) {
     JsonlLocalAgentStore,
     Agent: {
       async create(options) { created.push(options); return agent; },
-      async resume(_agentId, options) { created.push(options as AgentOptions); return agent; },
+      async resume(_agentId, options) { created.push(options as AgentOptions); Object.assign(agent, { model: options?.model }); return agent; },
     },
     Cursor: { models: { async list(options) { listKeys.push(options?.apiKey); return list(); } } },
   };
@@ -88,6 +88,18 @@ describe("AgentHost model selection", () => {
     expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
     expect(fake.sent[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
     expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
+  });
+
+  it("resumes a session on a model's -fast entry at Fast, and on its own id at standard", async () => {
+    for (const [picked, fast] of [["composer-2.5-fast", "true"], ["composer-2.5", "false"]] as const) {
+      const fake = fakeSdk(async () => PLUS_CATALOG);
+      const agents = host(fake.sdk, picked);
+      await agents.loadSession("agent-plus", scratch, []);
+      await agents.prompt("agent-plus", [{ type: "text", text: "hi" }]);
+
+      expect(agents.model("agent-plus")).toBe(picked);
+      expect(fake.sent[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: fast }] });
+    }
   });
 
   it("leaves a model with several other variants, or one the list doesn't name, as the id alone", async () => {
