@@ -8,7 +8,7 @@ vi.mock("./message-history", async (importOriginal) => ({
   threadPagesNewestFirst: () => (async function* () {})(),
 }));
 
-import { besideAfterSwitch, reduceForkPanel, runForkEffect } from "./fork-panel";
+import { besideAfterSwitch, focusComposerAfterSwitchFailed, reduceForkPanel, runForkEffect } from "./fork-panel";
 import { openBesideAction } from "./open-beside";
 import { initialState, reducer, type AppState } from "./store";
 
@@ -122,8 +122,16 @@ it("closes a conflicting beside panel when switching main fails, while keeping n
   expect(failed.bots[0]?.switchingTo).toBeUndefined();
   expect(failed.forkPanel).toBeNull();
 
+  const chat = composer("div"), side = composer("aside", "open");
+  side.querySelector("textarea")!.focus();
+  focusComposerAfterSwitchFailed(withMainBeside, failed);
+  expect(document.activeElement).toBe(chat.querySelector("textarea"));
+
   const withThirdBeside = reduceForkPanel(switching, openBesideAction("bot", "third"));
-  expect(reducer(withThirdBeside, { type: "switchTaskFailed", botId: "bot", threadId: "other" }).forkPanel).toBe(withThirdBeside.forkPanel);
+  const kept = reducer(withThirdBeside, { type: "switchTaskFailed", botId: "bot", threadId: "other" });
+  expect(kept.forkPanel).toBe(withThirdBeside.forkPanel);
+  focusComposerAfterSwitchFailed(withThirdBeside, kept);
+  expect(document.activeElement).toBe(chat.querySelector("textarea"));
 
   const withFork = reduceForkPanel(switching, { type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "open" });
   expect(reducer(withFork, { type: "switchTaskFailed", botId: "bot", threadId: "other" }).forkPanel).toBe(withFork.forkPanel);

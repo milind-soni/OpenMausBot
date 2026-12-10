@@ -5,6 +5,7 @@ import { SIDEBAR_AND_CONVERSATION_LIST_FIT, SIDEBAR_AND_CONVERSATION_LIST_WITH_R
 export const CONVERSATIONS_DISMISSED_KEY = "omb-bot-conversations-dismissed";
 
 let memoryDismissed = false;
+let memoryOverride: boolean | undefined;
 const listeners = new Set<() => void>();
 
 function storage(): Storage | undefined {
@@ -16,6 +17,7 @@ function storage(): Storage | undefined {
 }
 
 export function conversationsDismissed(): boolean {
+  if (memoryOverride !== undefined) return memoryOverride;
   try {
     const store = storage();
     if (!store) return memoryDismissed;
@@ -55,7 +57,9 @@ export function setConversationsDismissed(dismissed: boolean): void {
     if (dismissed) store?.setItem(CONVERSATIONS_DISMISSED_KEY, "1");
     else if (typeof store?.removeItem === "function") store.removeItem(CONVERSATIONS_DISMISSED_KEY);
     else store?.setItem(CONVERSATIONS_DISMISSED_KEY, "0");
+    memoryOverride = undefined;
   } catch {
+    memoryOverride = dismissed;
   }
   notify();
 }

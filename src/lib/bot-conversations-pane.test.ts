@@ -96,6 +96,29 @@ describe("bot conversation list dismissal persistence", () => {
     expect(conversationsDismissed()).toBe(false);
   });
 
+  it("uses the session value after a failed write until a write succeeds", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => { throw new Error("full"); },
+      removeItem: () => { throw new Error("full"); },
+    });
+    setConversationsDismissed(true);
+    expect(conversationsDismissed()).toBe(true);
+    setConversationsDismissed(false);
+    expect(conversationsDismissed()).toBe(false);
+
+    const map = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => { map.set(key, value); },
+      removeItem: (key: string) => { map.delete(key); },
+    });
+    setConversationsDismissed(false);
+    expect(conversationsDismissed()).toBe(false);
+    setConversationsDismissed(true);
+    expect(conversationsDismissed()).toBe(true);
+  });
+
   it("does not throw when window lacks addEventListener", async () => {
     const origWindow = globalThis.window;
     vi.stubGlobal("window", {});

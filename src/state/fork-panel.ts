@@ -173,6 +173,10 @@ export function forkPanelAfterSwitchFailed(state: AppState, botId: string, threa
   return panel?.beside === true && panel.kind === "bot" && panel.ownerId === botId && panel.threadId === bot.threadId ? null : panel;
 }
 
+export function focusComposerAfterSwitchFailed(before: AppState, after: AppState): void {
+  if (before.forkPanel && !after.forkPanel) focusChatComposer();
+}
+
 let panelLoads = 0;
 
 export async function loadForkPanel(threadId: string, loadId: string, rawDispatch: (action: Action) => void,
