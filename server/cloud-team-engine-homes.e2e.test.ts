@@ -11,6 +11,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { audienceHome } from "./engine-homes/layout.ts";
 import { claudeProjectSlug } from "./engine-homes/migrate.ts";
 import { personKey } from "./person-key.ts";
+import { filesHolding } from "./testing/file-scan.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const posix = process.platform !== "win32";
@@ -108,7 +109,7 @@ it.runIf(posix)("each person's private chat runs in their own engine home on the
   const transcript = join(bobHome, ".claude", "projects", claudeProjectSlug(seen.cwd), `${bobSession}.jsonl`);
   expect(readFileSync(transcript, "utf8")).toContain("sardine");
   // Nothing of it in the server's HOME, which every turn's shell could once read.
-  expect(transcriptsUnder(join(team.home, ".claude", "projects")).some((file) => readFileSync(file, "utf8").includes("sardine"))).toBe(false);
+  expect(filesHolding(join(team.home, ".claude", "projects"), "sardine", { include: (file) => file.endsWith(".jsonl") })).toEqual([]);
   // The first start moved what no conversation names out of the server's HOME, to the held folder.
   expect(existsSync(join(team.home, ".claude", "projects", "-srv-old"))).toBe(false);
   const held = readdirSync(join(dataDir, "engine-homes", ".held"));
