@@ -78,8 +78,9 @@ export function PhoneCodeInline({ c, started: asked = false }: { c: PhoneSetupCo
   useEffect(() => {
     if (started.current || phase !== "intro" || !routes) return;
     started.current = true;
-    if (routes.wifi?.on || routes.relay?.on) useLocal();
+    if (routes.wifi?.on) useLocal();
     else if (routes.tailscale?.on) useTailscale();
+    else if (routes.relay?.on) useLocal();
     else start();
   }, [phase, routes, start, useLocal, useTailscale]);
   if (c.phase === "qr" && c.pairingExpired) {

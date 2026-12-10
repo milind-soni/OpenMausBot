@@ -163,6 +163,62 @@ describe("companionPairingRoute", () => {
     ]);
   });
 
+  it("includes the Tailscale endpoint alongside LAN endpoints when the Tailscale route is on", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      tailnetName: "desktop-kpktet4.taila5b7bb.ts.net",
+      routes: { tailscale: { on: true, name: "desktop-kpktet4.taila5b7bb.ts.net" } },
+      lan: "192.168.1.45",
+      hosts: ["192.168.1.45", "192.168.56.1", "openmausbot-b89e6e96.local"],
+      endpoints: [
+        { url: "http://192.168.1.45:8810", kind: "lan", priority: 100 },
+        { url: "http://192.168.56.1:8810", kind: "lan", priority: 200 },
+        { url: "http://openmausbot-b89e6e96.local:8810", kind: "bonjour", priority: 300 },
+      ],
+    }, "local");
+
+    expect(route?.address).toBe("192.168.1.45");
+    expect(route?.hosts).toEqual(["192.168.1.45", "192.168.56.1", "openmausbot-b89e6e96.local"]);
+    const link = phonePairingLink({ ...route!, code: "004209", token });
+    expect(decodedEndpoints(link!)).toEqual([
+      { url: "http://192.168.1.45:8810", kind: "lan", priority: 0 },
+      { url: "http://desktop-kpktet4.taila5b7bb.ts.net:8810", kind: "tailnet", priority: 100 },
+      { url: "http://192.168.56.1:8810", kind: "lan", priority: 200 },
+      { url: "http://openmausbot-b89e6e96.local:8810", kind: "bonjour", priority: 300 },
+    ]);
+  });
+
+  it("prefers the saved Tailscale route name over a stale advertised tailnet endpoint in local mode", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      routes: { tailscale: { on: true, name: "new.tail1234.ts.net" } },
+      endpoints: [
+        { url: "http://old.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+        { url: "http://192.168.1.42:8810", kind: "lan", priority: 200 },
+      ],
+    }, "local");
+
+    expect(route?.endpoints).toEqual([
+      { url: "http://192.168.1.42:8810", kind: "lan", priority: 0 },
+      { url: "http://new.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+    ]);
+  });
+
+  it("omits advertised Tailscale endpoints in local mode when the Tailscale route is switched off", () => {
+    const route = companionPairingRoute({
+      port: 8810,
+      routes: { tailscale: { on: false, name: "mac.tail1234.ts.net" } },
+      endpoints: [
+        { url: "http://mac.tail1234.ts.net:8810", kind: "tailnet", priority: 100 },
+        { url: "http://192.168.1.42:8810", kind: "lan", priority: 200 },
+      ],
+    }, "local");
+
+    expect(route?.endpoints).toEqual([
+      { url: "http://192.168.1.42:8810", kind: "lan", priority: 0 },
+    ]);
+  });
+
   it("keeps an explicitly selected Tailscale route off cleartext LAN fallbacks", () => {
     const route = companionPairingRoute({
       port: 8810,
