@@ -13921,5 +13921,12 @@
   "app.liveHeld.tooManyFiles": "This page stopped updating: its folder has too many files.",
   "app.liveHeld.noIndex": "This page stopped updating: its folder has no index.html.",
   "app.liveHeld.missing": "This page stopped updating: its folder was moved or deleted.",
-  "app.liveHeld.told": "{bot} was asked to fix it."
+  "app.liveHeld.told": "{bot} was asked to fix it.",
+  "routines.model.specific": "Specific model",
+  "routines.model.default": "Bot’s current default",
+  "routines.model.label": "Model for this routine",
+  "routines.model.control": "Routine model",
+  "routines.model.permissions": "New conversations for this routine use this model, which must support the bot’s existing permissions. Continuing a conversation keeps its model.",
+  "routines.model.follows": "New conversations follow the bot’s default, including future changes. Continuing a conversation keeps its model.",
+  "routines.model.cloudUnavailable": "This model is not available on the selected cloud desktop. Choose another model or run on this computer."
 }
