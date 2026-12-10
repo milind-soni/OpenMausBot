@@ -1618,7 +1618,7 @@ describe("the drill-in pages", () => {
     expect(body("memory").html).toContain("Couldn&#x27;t read the memory file just now.");
   });
 
-  it("switches skills, removes one, adds one from a link and browses the library or skills.sh", async () => {
+  it("switches skills, removes one, adds one from a link and opens the Skills page", async () => {
     const off = skill("summarise", false);
     const shared = skill("triage", true, "library");
     fixture.skills.skills = [shared, off];
@@ -1647,12 +1647,10 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout/skills", { method: "POST", body: JSON.stringify({ source: "owner/repo" }) });
 
     click(find(rendered, "data-panel-link", "browse-skills"));
-    expect(fixture.openExternal).toHaveBeenCalledWith("https://skills.sh");
-    fixture.storeState = { ...fixture.storeState, config: { features: { skillsLibrary: true } } };
-    click(find(body("skills"), "data-panel-link", "browse-skills"));
+    expect(fixture.openExternal).not.toHaveBeenCalled();
     expect((fixture.dispatch as ReturnType<typeof vi.fn>).mock.calls.slice(-2)).toEqual([
       [{ type: "toggleSettings", open: false }],
-      [{ type: "toggleAppSettings", open: true, section: "skills" }],
+      [{ type: "showSkills", botId: "scout" }],
     ]);
     fixture.skills.working = "triage";
     expect(row(body("skills"), "skill:summarise").props.disabled).toBe(true);

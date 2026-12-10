@@ -7,12 +7,14 @@ import { SCRIPT_CALLS, answerOf, askOf, textParts } from "../browser/script-tool
 import { SHELL_TIMEOUT_MS, type BrowserStep, type ScriptTools } from "../routine-script.ts";
 import type { Routine } from "../routines.ts";
 import { createExecutors } from "../skill-burger/executors.ts";
+import { publicFetch } from "./routine-script-fetch.ts";
+import { scriptThreadId } from "../routine-script-thread.ts";
 import { burgerTurn, type BurgerHostDeps } from "../skill-burger/turn-host.ts";
 
 const OUTPUT_BYTES = 256 * 1024;
-const FETCH_BYTES = 1024 * 1024;
 const BROWSER_STEP_MS = 25_000;
 const URL_POLL_MS = 200;
+const STOPPED = "The script's run has ended.";
 const NO_VM = "A routine script runs commands in the bot's box only: where: \"vm\" needs a conversation's cloud computer. Return { send: { prompt } } to have the bot do it.";
 
 /** The turn one script run works in. */
@@ -28,11 +30,13 @@ export interface RoutineScriptToolsDeps {
   browser: BurgerHostDeps["browser"];
   /** Where the bot's commands start. */
   folder(botId: string): string;
-  fetch?: typeof fetch;
+  /** The connected apps' toolkits, to tell which app a tool belongs to (routine-script-runner.ts). */
+  toolkits?(): Promise<readonly string[]>;
+  /** For tests: in place of the public-only fetch (routine-script-fetch.ts). */
+  fetch?: ScriptTools["fetch"];
 }
 
-/** The thread a routine's script runs its tools in: never a conversation's, so opening it never ends a live turn. */
-export const scriptThreadId = (routineId: string): string => `routine-script-${routineId}`;
+export { scriptThreadId } from "../routine-script-thread.ts";
 
 const rpcId = () => Math.floor(Math.random() * 1e9);
 const errorOf = (body: Record<string, unknown>, fallback: string): string => {
@@ -58,6 +62,8 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
 
     let chrome: boolean | undefined;
     const call = async (name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string[]> => {
+      // The run has ended: no page step starts after its time is up.
+      if (signal.aborted) throw new Error(STOPPED);
       const answer = await opened().internal("browser", "/api/internal/browser/mcp", { jsonrpc: "2.0", id: rpcId(), method: "tools/call", params: { name, arguments: args } }, signal);
       if (!answer.ok) throw new Error(errorOf(answer.body, "the browser isn't available"));
       const result = answer.body.result as { isError?: unknown } | undefined;
@@ -84,6 +90,7 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
             if (url.includes(step.urlIncludes)) { parts = [url]; break; }
             if (Date.now() + URL_POLL_MS > until) throw new Error(`The address never came to contain ${JSON.stringify(step.urlIncludes)}; it is ${url || "unknown"}.`);
             await new Promise((resolve) => setTimeout(resolve, URL_POLL_MS));
+            if (signal.aborted) throw new Error(STOPPED);
           }
         } else parts = await call(step.tool, step.args, signal);
       }
@@ -103,20 +110,8 @@ export function createRoutineScriptTools(deps: RoutineScriptToolsDeps): (routine
         return done.ok ? { ok: true, output: typeof done.output === "string" ? done.output : JSON.stringify(done.output) } : { ok: false, output: done.error };
       },
       browser,
-      async fetch({ url, method, headers, body, signal }) {
-        const response = await (deps.fetch ?? fetch)(url, { method, headers, ...(body === undefined ? {} : { body }), signal, redirect: "follow" });
-        const reader = response.body?.getReader();
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        while (reader) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > FETCH_BYTES) { await reader.cancel(); throw new Error(`The response is over ${FETCH_BYTES / 1024 / 1024} MB.`); }
-          chunks.push(value);
-        }
-        return { status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.concat(chunks).toString("utf8") };
-      },
+      fetch: (input) => (deps.fetch ?? publicFetch)(input),
+      ...(deps.toolkits ? { toolkits: deps.toolkits } : {}),
       close() {
         if (turn) deps.close(turn);
         turn = null; host = null;
