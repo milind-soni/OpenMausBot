@@ -49,20 +49,27 @@ describe("httpsOrigin", () => {
 
 describe("mcpClientMetadataOrigins and mcpClientMetadataCallbacks", () => {
   it("includes the private origin only when allowPrivate is enabled", () => {
-    expect(mcpClientMetadataOrigins({ publicOrigins: ["https://pub.example"], privateOrigin: "https://box.ts.net", allowPrivate: false })).toEqual(["https://pub.example"]);
-    expect(mcpClientMetadataOrigins({ publicOrigins: ["https://pub.example"], privateOrigin: "https://box.ts.net", allowPrivate: true })).toEqual(["https://pub.example", "https://box.ts.net"]);
+    const override = process.env.OMB_MCP_ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN;
+    delete process.env.OMB_MCP_ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN;
+    try {
+      expect(mcpClientMetadataOrigins({ publicOrigins: ["https://pub.example"], privateOrigin: "https://box.ts.net", allowPrivate: false })).toEqual(["https://pub.example"]);
+      expect(mcpClientMetadataOrigins({ publicOrigins: ["https://pub.example"], privateOrigin: "https://box.ts.net", allowPrivate: true })).toEqual(["https://pub.example", "https://box.ts.net"]);
 
-    let allow = false;
-    const callbacks = mcpClientMetadataCallbacks({
-      cfg: () => ({ mcp: { allowPrivateClientMetadataOrigin: allow } }),
-      publicOrigins: () => ["https://pub.example:443"],
-      privateOrigin: () => "https://box.ts.net",
-    });
-    expect(callbacks.allowPrivateClientMetadataOrigin()).toBe(false);
-    expect(callbacks.clientMetadataOrigins()).toEqual(["https://pub.example:443"]);
-    allow = true;
-    expect(callbacks.allowPrivateClientMetadataOrigin()).toBe(true);
-    expect(callbacks.clientMetadataOrigins()).toEqual(["https://pub.example:443", "https://box.ts.net"]);
+      let allow = false;
+      const callbacks = mcpClientMetadataCallbacks({
+        cfg: () => ({ mcp: { allowPrivateClientMetadataOrigin: allow } }),
+        publicOrigins: () => ["https://pub.example:443"],
+        privateOrigin: () => "https://box.ts.net",
+      });
+      expect(callbacks.allowPrivateClientMetadataOrigin()).toBe(false);
+      expect(callbacks.clientMetadataOrigins()).toEqual(["https://pub.example:443"]);
+      allow = true;
+      expect(callbacks.allowPrivateClientMetadataOrigin()).toBe(true);
+      expect(callbacks.clientMetadataOrigins()).toEqual(["https://pub.example:443", "https://box.ts.net"]);
+    } finally {
+      if (override === undefined) delete process.env.OMB_MCP_ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN;
+      else process.env.OMB_MCP_ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN = override;
+    }
   });
 
   it("normalizes explicit :443 consistently across url, document, and callback origin", () => {

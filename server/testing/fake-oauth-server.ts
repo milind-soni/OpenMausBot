@@ -100,7 +100,7 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
     } catch {
       return false;
     }
-    if (want.protocol !== "http:" || want.port === "") return false;
+    if (want.protocol !== "http:" || want.port === "" || !["127.0.0.1", "[::1]"].includes(want.hostname)) return false;
     return listed.some((entry) => {
       try {
         const have = new URL(entry);

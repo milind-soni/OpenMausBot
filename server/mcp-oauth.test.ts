@@ -48,6 +48,23 @@ async function settled(name: string, flowId: string): Promise<McpSignInStatus> {
   throw new Error("sign-in never settled");
 }
 
+it("allows cross-port published redirects only for loopback IP literals", async () => {
+  const appId = "https://client.example/metadata";
+  oauth = await startFakeOAuth({
+    clientIdMetadataDocument: true,
+    metadataDocuments: { [appId]: { redirect_uris: ["http://app.example/cb", "http://127.0.0.1/cb", "http://[::1]/cb"] } },
+  });
+  const authorize = async (redirectUri: string) => {
+    const url = new URL(`${oauth.issuer}/authorize`);
+    url.search = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, code_challenge: "challenge", state: "state" }).toString();
+    const answer = await fetch(url, { redirect: "manual" });
+    return new URL(answer.headers.get("location")!);
+  };
+  expect((await authorize("http://app.example:8080/cb")).searchParams.get("error")).toBe("unauthorized_client");
+  expect((await authorize("http://127.0.0.1:8080/cb")).searchParams.get("code")).toBeTruthy();
+  expect((await authorize("http://[::1]:8080/cb")).searchParams.get("code")).toBeTruthy();
+});
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "mcp-oauth-"));
   registered = undefined;
