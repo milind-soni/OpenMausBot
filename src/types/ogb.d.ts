@@ -577,6 +577,12 @@ const __APP_VERSION__: string;
         retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
       };
+      /** MausBot, the Chrome extension, signing in through this app, this computer's own page only: `connect(id, code)`
+       * allows waiting request `id` once `code` is the one MausBot shows (the server checks it; a few wrong ones deny it),
+       * with grants main gathers from the saved places. Absent in older desktop builds and on any other page. */
+      extensionLogin?: {
+        connect(id: string, code: string): Promise<{ ok: true } | { ok: false; reason: "gone" | "failed" | "wrong-code"; left?: number }>;
+      };
       /** Add a server over ssh (electron/server-install.mjs), this computer's own page only: the Host names in the
        * person's ssh config, the install's progress, and the tunnels to servers set up this way, by saved-entry id.
        * Absent in older desktop builds and on any other page. */
