@@ -70,7 +70,6 @@ interface Session {
   model: string;
   mode: "agent" | "plan";
   active: ActiveRun | null;
-  /** The prompt still reading its model's settings, before it has a run to cancel. */
   starting: { cancelled: boolean } | null;
   /** Prompts that wait their turn behind the running one: a steer the run gave back, or a run the SDK queued. */
   line: Promise<unknown>;
