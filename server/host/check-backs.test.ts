@@ -76,6 +76,7 @@ describe("check-backs", () => {
     const [lineId] = [...h.lines.keys()];
     expect(h.lines.get(lineId!)).toMatchObject({ status: "pending", dueAt: T0 + 5 * MIN, note: "see if CI passed" });
     await manager.tick();
+    expect(h.started).toEqual([]);
     h.clock = T0 + 5 * MIN;
     await manager.tick();
     await manager.tick();
@@ -201,6 +202,7 @@ describe("check-backs", () => {
     expect([...h.lines.values()][0]).toMatchObject({ status: "cancelled" });
     h.clock += 10 * MIN;
     await manager.tick();
+    expect(h.started).toEqual([]);
     expect(manager.cancel(made.record.id)).toBeNull();
   });
 
@@ -212,6 +214,7 @@ describe("check-backs", () => {
     h.alive.delete("ada:t9");
     h.clock += 10 * MIN;
     await manager.tick();
+    expect(h.started).toEqual([]);
     expect(JSON.parse(readFileSync(join(h.dir, CHECK_BACK_FILE), "utf8")).checkBacks).toEqual([]);
     expect(manager.nextDueAt()).toBeNull();
   });
@@ -222,8 +225,10 @@ describe("check-backs", () => {
     h.busy.add("scout:t1");
     h.clock += 5 * MIN;
     await manager.tick();
+    expect(h.started).toEqual([]);
     h.busy.clear();
     await manager.tick();
+    expect(h.started).toEqual([]);
     h.clock += BUSY_RETRY_MS;
     await manager.tick();
     expect(h.started).toHaveLength(1);
