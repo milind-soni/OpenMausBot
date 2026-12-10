@@ -46,6 +46,8 @@ export type CheckBackRecord = z.infer<typeof recordSchema>;
 
 export interface NewCheckBack {
   botId: string; threadId: string; note: string; condition?: string; dueAt: number; zone: string; origin: WorkOrigin; ownerLine?: string;
+  /** The turn that set it could use the person's lent computer on a server of their own (index.ts sharedComputerPrincipal). */
+  lends?: boolean;
 }
 export type CreateResult = { ok: true; record: CheckBackRecord } | { ok: false; error: string };
 
@@ -195,7 +197,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
       const record: CheckBackRecord = {
         id: randomUUID(), botId: input.botId, threadId: input.threadId, note: input.note.slice(0, NOTE_MAX),
         ...(input.condition ? { condition: input.condition.slice(0, CONDITION_MAX) } : {}),
-        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: origin as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
+        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: (input.lends && origin.kind === "user" && origin.person ? { ...origin, lends: true } : origin) as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
       };
       commit(() => { records.push(record); });
       drawLine(record, lineOf(record, "pending"));
