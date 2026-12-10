@@ -945,6 +945,15 @@ describe("whether someone other than the server's own person has signed in", () 
     expect(registry.hasGuests(), "nobody has signed in yet").toBe(false);
     expect(registry.guestMaySignIn()).toBe(true);
   });
+
+  it("says a guest may sign in through a chat-only code or device not marked as the person's own", () => {
+    registry.openPairing({ scopes: ["admin", "client"], label: "Ada's laptop" });
+    expect(registry.guestMaySignIn(), "a full-access code is the person's own").toBe(false);
+    const opened = registry.openPairing({ scopes: ["client"], label: "CLI client" });
+    expect(registry.guestMaySignIn(), "an open chat-only code").toBe(true);
+    registry.exchange({ code: opened.code, label: "CLI client", source: "cli" });
+    expect(registry.guestMaySignIn(), "a chat-only device that signed in").toBe(true);
+  });
 });
 
 describe("a copy of MausBot (an installation)", () => {
