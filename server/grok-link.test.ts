@@ -96,11 +96,18 @@ describe("the MCP link on My Cloud", () => {
     expect((await move.adopt(SECRET)).outcome).toBe("ended");
     expect(await move.release(url), "the computer it came from hears it was turned off").toBe("ended");
     expect(dials).toHaveLength(1);
+    const making = move.connect();
+    await dialled(2);
+    dials[1]!.events.open();
+    await making;
+    expect((await move.adopt(SECRET)).outcome, "a new link made here since: still ended, so the computer forgets the old one").toBe("ended");
+    expect(readFileSync(keyFile!, "utf8").trim(), "the new link's own secret").not.toBe(SECRET);
+    await move.end();
     writeFileSync(keyFile!, `${SECRET}\n`);
     make();
     await new Promise((soon) => setImmediate(soon));
     await new Promise((soon) => setImmediate(soon));
-    expect(dials, "a kept secret of an ended link never attaches").toHaveLength(1);
+    expect(dials, "a kept secret of an ended link never attaches").toHaveLength(2);
     expect(existsSync(keyFile!)).toBe(false);
   });
 
@@ -111,8 +118,13 @@ describe("the MCP link on My Cloud", () => {
     dials[0]!.events.open();
     const url = (await adopting).connector.link!.url;
     expect(await move.release(`${BASE}${GROK_LINK_PATH_PREFIX}other`)).toBe("none");
+    expect(await move.release(`https://moved.test${GROK_LINK_PATH_PREFIX}${await linkKey(SECRET)}`), "named by its own part, whatever the base").toBe("released");
+    const back = move.adopt(SECRET);
+    await dialled(2);
+    dials[1]!.events.open();
+    await back;
     expect(await move.release(url)).toBe("released");
-    expect(dials[0]!.closed).toBe(true);
+    expect(dials[1]!.closed).toBe(true);
     expect(move.look(0).link).toBeUndefined();
     expect(deleted).toEqual([]);
     expect(existsSync(keyFile!), "forgotten here, so a restart never takes it back").toBe(false);
@@ -122,8 +134,11 @@ describe("the MCP link on My Cloud", () => {
     expect(existsSync(keyFile!)).toBe(false);
     make();
     await new Promise((soon) => setImmediate(soon));
-    expect(dials).toHaveLength(1);
-    expect((await move.adopt(SECRET)).outcome, "a later move hands it over again").not.toBe("ended");
+    expect(dials).toHaveLength(2);
+    const later = move.adopt(SECRET);
+    await dialled(3);
+    dials[2]!.events.open();
+    expect((await later).outcome, "a later move hands it over again").toBe("adopted");
   });
 
   it("answers unavailable where there is no service to hold the link", async () => {
