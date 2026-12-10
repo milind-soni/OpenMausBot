@@ -1,6 +1,7 @@
 import { decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
 export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
+import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
@@ -1045,8 +1046,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             break;
           }
           case "thread/tokenUsage/updated": {
-            // `total` covers this app-server process. Codex uses `last.totalTokens` for active context,
-            // including recomputed estimates; input includes cache, output includes reasoning.
+            // `total` covers this app-server process.
             const t = p.tokenUsage?.total;
             const last = p.tokenUsage?.last;
             const shape = (u: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }) => ({
@@ -1065,16 +1065,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             }
             if (t) {
               const window = p.tokenUsage?.modelContextWindow;
-              const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-              const context = count(last?.totalTokens) ? last.totalTokens
-                : count(last?.inputTokens) && count(last?.outputTokens) ? last.inputTokens + last.outputTokens : undefined;
               emit({
                 ...base(threadId, turnId),
                 type: "thread.token-usage.updated",
                 input: t.inputTokens ?? 0,
                 output: t.outputTokens ?? 0, ...(typeof t.reasoningOutputTokens === "number" ? { reasoning: t.reasoningOutputTokens } : {}),
                 ...(typeof t.cachedInputTokens === "number" ? { cachedInput: t.cachedInputTokens } : {}),
-                ...(count(context) ? { contextTokens: context } : {}),
+                ...codexContextReading(last),
                 ...(typeof window === "number" && window > 0 ? { contextWindow: window } : {}),
               });
             }
