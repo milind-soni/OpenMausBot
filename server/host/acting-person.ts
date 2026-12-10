@@ -146,8 +146,6 @@ export function createActingPeople(deps: ActingPeopleDeps) {
     const line = thread.find((message) => message.id === request.messageId);
     return Boolean(line && line.role === "user" && !line.peerAsk && !line.sender?.id && !line.steered && !line.relayed && onlyTheirs(thread, "", line.at));
   };
-  /** Whom work this turn passes on acts for: the turn's own person, or `lender` for work that `lends` when the turn began
-   * with an unnamed line nobody else joined. */
   const actingFor = (turn: { threadId: string; generation: string }, lends = false, lender?: string): string | null =>
     requester(turn.threadId, turn.generation) ?? (lends && lender && unnamedAlone(turn.threadId, turn.generation) ? lender : null);
   return {
