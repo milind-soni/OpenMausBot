@@ -80,6 +80,9 @@ describe("openmausbot command line", () => {
     expect(parseArgs(["pair", "--phone", "iOS"], {})).toMatchObject({ phone: "ios" });
     expect(parseArgs(["pair", "--phone"], {})).toMatchObject({ phone: "ios" });
     expect(parseArgs(["pair", "--chat-only"], {})).toMatchObject({ client: true });
+    expect(parseArgs(["pair", "--phone", "--full-access"], {})).toMatchObject({ phone: "ios", fullAccess: true });
+    expect(parseArgs(["pair", "--full-access"], {})).toEqual({ error: expect.stringContaining("pair --phone --full-access") });
+    expect(parseArgs(["pair", "--phone", "--full-access", "--chat-only"], {})).toEqual({ error: expect.stringContaining("choose one of --full-access") });
     expect(parseArgs(["pair", "--phone", "blackberry"], {})).toEqual({ error: expect.stringContaining("blackberry") });
     expect(parseArgs(["serve", "--phone", "blackberry"], {})).toEqual({ error: expect.stringContaining("ios or android") });
     expect(parseArgs(["devices", "revoke", "a1"], {})).toMatchObject({ command: "sessions", revoke: "a1" });

@@ -51,7 +51,7 @@ export const USAGE = `openmausbot — your team of AI bots, ready in a few steps
   openmausbot start [the same options as serve]
   openmausbot serve [--port 8799] [--data-dir DIR] [--label NAME]
                     [--public-url https://host | --domain HOST | --tunnel | --tailscale] [--lan] [--relay]
-  openmausbot pair  [--label NAME] [--phone [ios|android]] [--ttl 24h] [--public-url https://host]
+  openmausbot pair  [--label NAME] [--phone [ios|android] [--full-access]] [--ttl 24h] [--public-url https://host]
   openmausbot devices [revoke ID]
   openmausbot --version
   openmausbot account login [--email you@example.com] [--relay] | logout | status
