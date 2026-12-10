@@ -262,7 +262,7 @@ Every other turn is the call described above, unchanged:
 | Compact now, or the automatic 90% threshold | whole transcript, fresh session, the usual line |
 | **Claude Code compacted the session** (`PreCompact`, `SessionStart` with source `compact`) | whole transcript on the same warm session: it holds the CLI's summary now, not the room's lines. Also for a turn that was running when it compacted |
 | **Codex compacted the session** (`context.compacted`) | whole transcript on a new ephemeral session. Also for a turn that was running when it compacted |
-| Its last measured context here is at 80% or more of where the engine compacts (`OMB_CLAUDE_AUTOCOMPACT`, 200,000 tokens by default; the model's window when that is `auto` or `off`) | whole transcript, so no delta is handed to a session about to compact |
+| Its last measured context here is at 80% or more of where the engine compacts (for Claude Code, `OMB_CLAUDE_AUTOCOMPACT`, 200,000 tokens by default or the model's window when that is `auto` or `off`; for Codex, the measured model window, as `OMB_CLAUDE_AUTOCOMPACT` does not control Codex room sessions) | whole transcript, so no delta is handed to a session about to compact |
 | **Its measured context here is lower than after its turn before, in the same native session** | whole transcript. A session's context only grows from one turn's end to the next, so it was compacted, trimmed or replaced, whatever the hooks said |
 | Its last turn here ended more than ten minutes ago (the driver's own idle time, counted from when that turn ended, however long it ran) | whole transcript |
 | It missed more lines than the window holds | whole transcript |
