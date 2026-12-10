@@ -292,8 +292,10 @@ approvals while omitting them from ordinary iOS/Android thread pickers.
 ## Choosing a routine's model
 
 An existing bot's scheduled routine can follow the bot's current default or choose a
-specific model and available effort/variant. The quick composer carries its choice into
-More options; editing an unchanged routine omits its selection, and explicitly switching
+specific model and available effort/variant. The picker sits under the full editor's More
+options (inline in advanced mode), which opens on its own when a routine already has a model;
+the quick composer has no picker, so its routines follow the bot's default. Editing an
+unchanged routine omits its selection, and explicitly switching
 to the default sends `modelSelection: null`. The form is a draft: it does not update a
 bot or its permissions. The existing routine API performs model/permission validation.
 This picker is scoped to single-bot routines. Limit-reset routines and room goals do not
@@ -306,6 +308,6 @@ pnpm exec vitest run src/components/RoutineCalendarPage.simple.test.ts server/ro
 OMB_UI_E2E=1 pnpm exec vitest run scripts/testing/routine-model-ui.e2e.test.ts
 ```
 
-The renderer test uses an isolated fake engine: create a routine with a different
+The renderer test uses an isolated fake engine: open More options, create a routine with a different
 available model, reopen it, return to the default, and verify the bot's model and
 permissions did not change. It also captures Midnight and Daylight screenshots.

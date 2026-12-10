@@ -548,13 +548,28 @@ describe("routine model selection", () => {
   const choose = (tree: Node[], model: unknown) => (picker(tree)!.props.onChange as (value: unknown) => void)(model);
   const savedBody = () => JSON.parse((fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }])[1].body);
   const eventProps = (existing?: Routine) => ({ seed: { ...seed, routine: existing }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() });
+  const openMore = (tree: Node[]) => click(buttons(tree).get("More options"));
+
+  it("keeps the picker under More options in the simple editor and opens it for a saved override", () => {
+    const props = eventProps(); const tree = () => capture(() => EventEditor(props));
+    expect(picker(tree())).toBeUndefined();
+    openMore(tree());
+    expect(picker(tree())?.props.value).toBeNull();
+    fixture.values = [];
+    expect(picker(capture(() => EventEditor(eventProps({ ...routine, modelSelection: alternative }))))?.props.value).toEqual(alternative);
+    fixture.values = [];
+    fixture.advanced = true;
+    expect(picker(capture(() => EventEditor(eventProps())))?.props.value).toBeNull();
+  });
 
   it("new routines follow the bot default unless a specific model is chosen", () => {
     const props = eventProps(); const tree = () => capture(() => EventEditor(props));
+    openMore(tree());
     expect(picker(tree())?.props.value).toBeNull();
     click(buttons(tree()).get("Save"));
     expect(savedBody()).not.toHaveProperty("modelSelection");
     fixture.values = [];
+    openMore(tree());
     choose(tree(), alternative);
     click(buttons(tree()).get("Save"));
     expect(savedBody().modelSelection).toEqual(alternative);
@@ -572,6 +587,7 @@ describe("routine model selection", () => {
   });
 
   it("limits this model picker to one-bot routines, excluding limit reset and room goals", () => {
+    fixture.advanced = true;
     for (const existing of [
       { ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "once", at: null } },
       { ...routine, target: "room-goal" },
@@ -614,14 +630,14 @@ describe("routine model selection", () => {
     expect(tree().some(node => textOf(node.props.children).includes("This model is not available on the selected cloud desktop"))).toBe(true);
   });
 
-  it("quick composer passes a chosen model to More options and to Save", () => {
+  it("leaves the model out of the quick composer, so its routines follow the bot default", () => {
     const onMore = vi.fn();
     const props = { seed, bots: [bot], onClose: vi.fn(), onMore, onSavedRoutine: vi.fn(), onSavedCall: vi.fn() };
     const tree = () => capture(() => QuickComposer(props));
-    choose(tree(), alternative);
+    expect(picker(tree())).toBeUndefined();
     click(buttons(tree()).get("Choose repeating schedules and other options"));
-    expect(onMore).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: alternative }));
+    expect(onMore.mock.calls[0]![0]).not.toHaveProperty("modelSelection");
     click(buttons(tree()).get("Save"));
-    expect(savedBody().modelSelection).toEqual(alternative);
+    expect(savedBody()).not.toHaveProperty("modelSelection");
   });
 });
