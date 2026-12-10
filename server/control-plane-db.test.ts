@@ -199,7 +199,9 @@ describe("control-plane-db", () => {
       try {
         const res = await db.query("SELECT version FROM control_plane_migrations ORDER BY version");
         expect(res.rows).toHaveLength(CONTROL_PLANE_MIGRATIONS.length);
-        expect(res.rows.map((r: any) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        expect(res.rows.map((r: any) => r.version)).toEqual(
+          Array.from({ length: CONTROL_PLANE_MIGRATIONS.length }, (_, i) => i + 1),
+        );
       } finally {
         await db.close();
       }

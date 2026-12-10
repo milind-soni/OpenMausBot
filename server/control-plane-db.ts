@@ -74,6 +74,50 @@ export const CONTROL_PLANE_MIGRATIONS: string[] = [
     thread_id TEXT PRIMARY KEY,
     active_leaf_id TEXT
   )`,
+
+  // Migration 8: notification log
+  `CREATE TABLE IF NOT EXISTS notification_log (
+    id TEXT PRIMARY KEY,
+    at BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    bot_name TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    group_id TEXT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    avatar_url TEXT,
+    read INTEGER NOT NULL DEFAULT 0,
+    for_person TEXT,
+    read_by JSONB DEFAULT '[]'::jsonb,
+    cleared_by JSONB DEFAULT '[]'::jsonb
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_notification_log_at ON notification_log(at DESC)`,
+
+  // Migration 9: command receipts
+  `CREATE TABLE IF NOT EXISTS command_receipts (
+    kind TEXT NOT NULL,
+    key TEXT NOT NULL,
+    at BIGINT NOT NULL,
+    result TEXT NOT NULL,
+    PRIMARY KEY (kind, key)
+  )`,
+
+  // Migration 10: seq on control_plane_messages for stable ordering
+  `ALTER TABLE control_plane_messages ADD COLUMN IF NOT EXISTS seq BIGINT`,
+  `CREATE SEQUENCE IF NOT EXISTS control_plane_messages_seq OWNED BY control_plane_messages.seq`,
+  `ALTER TABLE control_plane_messages ALTER COLUMN seq SET DEFAULT nextval('control_plane_messages_seq')`,
+  `UPDATE control_plane_messages SET seq = nextval('control_plane_messages_seq') WHERE seq IS NULL`,
+  `ALTER TABLE control_plane_messages ALTER COLUMN seq SET NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_cp_messages_seq ON control_plane_messages(thread_id, seq)`,
+
+  // Migration 11: seq on notification_log for stable ordering
+  `ALTER TABLE notification_log ADD COLUMN IF NOT EXISTS seq BIGINT`,
+  `CREATE SEQUENCE IF NOT EXISTS notification_log_seq OWNED BY notification_log.seq`,
+  `ALTER TABLE notification_log ALTER COLUMN seq SET DEFAULT nextval('notification_log_seq')`,
+  `UPDATE notification_log SET seq = nextval('notification_log_seq') WHERE seq IS NULL`,
+  `ALTER TABLE notification_log ALTER COLUMN seq SET NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_notification_log_seq ON notification_log(seq)`,
 ];
 
 // ---------------------------------------------------------------------------
