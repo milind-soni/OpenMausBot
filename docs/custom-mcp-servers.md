@@ -130,7 +130,7 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 
 In Plugins, find **cloro** and click **Connect**. The card uses cloro's
 official hosted MCP endpoint, `https://mcp.cloro.dev/mcp`, and takes an API
-key from the [cloro dashboard](https://dashboard.cloro.dev/api-keys). cloro's
+key from the [cloro dashboard](https://dashboard.cloro.com/api-keys). cloro's
 sign-in server has no dynamic client registration, which browser sign-in
 needs, so the card takes a key. The key goes in the `Authorization: Bearer`
 header, the same as for Vapi and Telnyx, and **Disconnect** deletes it.

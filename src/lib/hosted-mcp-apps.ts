@@ -119,7 +119,7 @@ export const HOSTED_MCP_APPS = [
     label: "cloro",
     url: "https://mcp.cloro.dev/mcp",
     // cloro's sign-in server has no dynamic client registration, which browser sign-in needs, so the card takes a key.
-    key: { url: "https://dashboard.cloro.dev/api-keys" },
+    key: { url: "https://dashboard.cloro.com/api-keys" },
     // cloro publishes no logo licence we have checked, so a neutral glyph stands in.
     icon: { glyph: Radar },
     description: "cloro.description",
