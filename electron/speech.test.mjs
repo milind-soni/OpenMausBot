@@ -259,6 +259,17 @@ describe("Windows speech helper", () => {
     expect(session.args).not.toContain("--finish-on-release");
   });
 
+  it("tells the helper the app's language, and nothing that is not a language tag", async () => {
+    await start({ transcript: () => {}, end: () => {}, replaced: () => {} }, { language: "es" });
+    expect(fixture.launches.at(-1).args.slice(-4)).toEqual(["-EndpointMs", "0", "-Language", "es"]);
+    await start({ transcript: () => {}, end: () => {}, replaced: () => {} }, { language: "pt-br", endpointMs: 900 });
+    expect(fixture.launches.at(-1).args.slice(-4)).toEqual(["-EndpointMs", "900", "-Language", "pt-br"]);
+    for (const language of ["es; Remove-Item C:\\", "-EndpointMs", "", 7]) {
+      await start({ transcript: () => {}, end: () => {}, replaced: () => {} }, { language });
+      expect(fixture.launches.at(-1).args).not.toContain("-Language");
+    }
+  });
+
   it("finishes through the helper's input, and a stop ends the helper without a late result", async () => {
     const session = await launch();
     finishSpeech(session.win);
