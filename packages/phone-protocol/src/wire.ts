@@ -63,6 +63,9 @@ export interface ModelSelection {
   variant?: string;
 }
 
+/** The engine and model one turn ran on. */
+export type RanOn = Pick<ModelSelection, "instanceId" | "model">;
+
 /** Which cloud computer backs computer: "cloud"; absent means Boat. */
 export type CloudBackend = "box" | "vps";
 
@@ -492,6 +495,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   goalRun?: GroupGoalRunCardData;
   /** call rows (kind "call"): the finished Live call this row records. */
   call?: LiveCallRecord;
+  /** activity rows: the thread's AI changed between two turns. `tool.name` carries the same fact in words for clients that draw no row for it. */
+  modelSwitch?: { from: RanOn; to: RanOn };
   /** activity messages: tool name + outcome. */
   tool?: WireTool & {
     clipped?: boolean;
