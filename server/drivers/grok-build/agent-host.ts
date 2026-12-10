@@ -75,25 +75,48 @@ interface Session {
 
 export type Notify = (sessionId: string, update: AcpUpdate) => void;
 
-/** The settings of each model the account allows in exactly one variant: a plan with fixed settings (Plus) refuses the
- * model id alone, so that variant goes with it. Models with a choice are left to the server's own default. */
-export function fixedModelParams(models: readonly ModelListItem[]): Map<string, ModelParameterValue[]> {
-  const fixed = new Map<string, ModelParameterValue[]>();
+const fastParamValue = (params: readonly ModelParameterValue[] | undefined): string | undefined =>
+  params?.find((param) => param.id === "fast")?.value;
+
+/** Model selections resolved from the account's catalog:
+ * - single-variant models (e.g. Plus plan) carry their one required parameter set;
+ * - models with both `fast=false` and `fast=true` variants map `<id>` to explicit `fast=false`
+ *   (because `@cursor/sdk` id-only requests default Composer 2.5 to Fast billing) and `<id>-fast` to `fast=true`.
+ * Other multi-variant models are left to the server's own default. */
+export function catalogModelSelections(models: readonly ModelListItem[]): Map<string, ModelSelection> {
+  const selections = new Map<string, ModelSelection>();
   for (const model of models) {
-    const params = model.variants?.length === 1 ? model.variants[0]!.params : undefined;
-    if (params?.length) fixed.set(model.id, params);
+    const variants = model.variants ?? [];
+    if (variants.length === 1) {
+      const params = variants[0]!.params;
+      if (params?.length) selections.set(model.id, { id: model.id, params });
+      continue;
+    }
+    const standardVariants = variants.filter((variant) => fastParamValue(variant.params) === "false");
+    const fastVariants = variants.filter((variant) => fastParamValue(variant.params) === "true");
+    if (standardVariants.length && fastVariants.length) {
+      const standard = standardVariants.find((variant) => variant.isDefault) ?? standardVariants[0]!;
+      const otherStandard = standard.params.filter((param) => param.id !== "fast");
+      const fast = fastVariants.find((variant) =>
+        otherStandard.every((param) => variant.params.some((candidate) => candidate.id === param.id && candidate.value === param.value))
+      ) ?? fastVariants.find((variant) => variant.isDefault) ?? fastVariants[0]!;
+      selections.set(model.id, { id: model.id, params: standard.params });
+      if (!model.id.endsWith("-fast") && !selections.has(`${model.id}-fast`)) {
+        selections.set(`${model.id}-fast`, { id: model.id, params: fast.params });
+      }
+    }
   }
-  return fixed;
+  return selections;
 }
 
 /** As long as the SDK's own model-catalog check waits for an answer before going ahead with the model unchecked. */
 const MODEL_LIST_TIMEOUT_MS = 10_000;
 
 /** The model list read for this key, or null when it fails or doesn't answer in time. */
-function readFixedModelParams(list: Promise<ModelListItem[]>): Promise<Map<string, ModelParameterValue[]> | null> {
+function readModelSelections(list: Promise<ModelListItem[]>): Promise<Map<string, ModelSelection> | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, MODEL_LIST_TIMEOUT_MS, null); });
-  return Promise.race([list.then(fixedModelParams, () => null), late]).finally(() => clearTimeout(timer));
+  return Promise.race([list.then(catalogModelSelections, () => null), late]).finally(() => clearTimeout(timer));
 }
 
 const STEERED_REPLY = { stopReason: "end_turn", _meta: { grokBuild: { steered: true } } } as const;
@@ -127,7 +150,7 @@ export interface AgentHostOptions {
 
 export class AgentHost {
   private apiKey: string | null = null;
-  private fixedParams: { apiKey: string; read: Promise<Map<string, ModelParameterValue[]> | null> } | null = null;
+  private modelSelections: { apiKey: string; read: Promise<Map<string, ModelSelection> | null> } | null = null;
   private readonly sessions = new Map<string, Session>();
   private readonly options: AgentHostOptions;
 
@@ -145,14 +168,13 @@ export class AgentHost {
     const apiKey = this.apiKey;
     const models = this.options.sdk.Cursor?.models;
     if (!apiKey || typeof models?.list !== "function") return { id };
-    if (this.fixedParams?.apiKey !== apiKey) {
-      this.fixedParams = { apiKey, read: readFixedModelParams(models.list({ apiKey })) };
+    if (this.modelSelections?.apiKey !== apiKey) {
+      this.modelSelections = { apiKey, read: readModelSelections(models.list({ apiKey })) };
     }
-    const entry = this.fixedParams;
-    const fixed = await entry.read;
-    if (!fixed && this.fixedParams === entry) this.fixedParams = null;
-    const params = fixed?.get(id);
-    return params ? { id, params } : { id };
+    const entry = this.modelSelections;
+    const selections = await entry.read;
+    if (!selections && this.modelSelections === entry) this.modelSelections = null;
+    return selections?.get(id) ?? { id };
   }
 
   private async agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): Promise<AgentOptions> {
@@ -202,7 +224,12 @@ export class AgentHost {
     } catch (error) {
       throw asBridgeError(error);
     }
-    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, line: Promise.resolve() });
+    const resumedModel = agent.model?.id
+      ? (fastParamValue(agent.model.params) === "true" && !agent.model.id.endsWith("-fast")
+        ? `${agent.model.id}-fast`
+        : agent.model.id)
+      : model;
+    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: resumedModel, mode: "agent", active: null, line: Promise.resolve() });
   }
 
   private session(sessionId: unknown): Session {

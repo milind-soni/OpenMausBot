@@ -77,6 +77,24 @@ export interface GrokBuildModel {
   label: string;
 }
 
+function fastVariantLabel(variants: unknown, fallbackLabel: string): string | null {
+  if (!Array.isArray(variants) || variants.length < 2) return null;
+  let hasStandard = false;
+  let fastLabel: string | null = null;
+  for (const variant of variants) {
+    const entry = record(variant);
+    const params = Array.isArray(entry?.params) ? entry.params : [];
+    const fast = params.map(record).find((param) => param?.id === "fast");
+    if (fast?.value === "false") hasStandard = true;
+    else if (fast?.value === "true" && fastLabel === null) {
+      fastLabel = typeof entry?.displayName === "string" && entry.displayName.trim()
+        ? entry.displayName.trim().slice(0, 120)
+        : `${fallbackLabel} Fast`;
+    }
+  }
+  return hasStandard ? fastLabel : null;
+}
+
 /** The account's models, in the order the account lists them. */
 export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<GrokBuildModel[]> {
   const body = record(await json(fetchImpl, `${GROK_BUILD_API_URL}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }));
@@ -88,6 +106,11 @@ export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetc
     if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
     const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
     models.push({ id, label });
+    const fastLabel = fastVariantLabel(entry?.variants, label);
+    const fastId = `${id}-fast`;
+    if (fastLabel && !id.endsWith("-fast") && !models.some((model) => model.id === fastId)) {
+      models.push({ id: fastId, label: fastLabel });
+    }
   }
   return models;
 }
