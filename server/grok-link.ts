@@ -344,7 +344,9 @@ export function createGrokMove(options: {
     },
     release: (url) => inTurn(async () => {
       const kept = options.keyFile ? keptSecret(options.keyFile) : null;
-      if (on?.url === url || (!on && kept && url.endsWith(`${GROK_LINK_PATH_PREFIX}${await linkKey(kept)}`))) {
+      // By the address's own part, so a service that moved to another base since still names the same link.
+      const names = async (secret: LinkSecret) => url.endsWith(`${GROK_LINK_PATH_PREFIX}${await linkKey(secret)}`);
+      if (on ? await names(on.secret) : kept && await names(kept)) {
         if (on) drop(on);
         if (options.keyFile) rmSync(options.keyFile, { force: true });
         return "released";
