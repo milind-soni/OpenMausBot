@@ -173,9 +173,10 @@ describe("a schedule's script in the trigger tool", () => {
     await callTool("trigger", { action: "update", trigger_id: "t-1", clear_script: true }, ctx);
     expect(calls[0]!.body).toMatchObject({ action: "update", triggerId: "t-1", changes: { script: null } });
     expect((await callTool("trigger", { action: "create", when: "webhook", name: "A", instructions: "B", script: "return;" }, ctx)).text).toContain("takes no script");
-    expect((await callTool("trigger", { action: "update", trigger_id: "t-1", script_args: { a: 1 } }, ctx)).text).toContain("script_args goes with script");
+    await callTool("trigger", { action: "update", trigger_id: "t-1", script_args: { a: 1 } }, ctx);
+    expect(calls[1]!.body, "args alone keep the saved code").toMatchObject({ action: "update", triggerId: "t-1", changes: { script: { args: { a: 1 } } } });
     expect((await callTool("trigger", { action: "update", trigger_id: "t-1", script: "return;", clear_script: true }, ctx)).text).toContain("not both");
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
   });
 
   it("gives the script API from trigger_info", async () => {

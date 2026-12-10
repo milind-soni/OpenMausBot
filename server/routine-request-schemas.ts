@@ -36,6 +36,8 @@ export const routineToolScheduleSchema = z.discriminatedUnion("type", [
 ]);
 
 const toolScriptSchema = z.object({ code: z.string().max(64 * 1024), args: z.custom<JsonValue>().optional() }).strict();
+/** A change may bring args alone: the saved code stays. */
+const toolScriptChangeSchema = toolScriptSchema.partial({ code: true }).refine((script) => script.code !== undefined || script.args !== undefined, "A script change needs its code or its args");
 const storedScriptSchema = z.object({
   code: z.string().min(1).max(32 * 1024), args: z.custom<JsonValue>().optional(), sha256: z.string().regex(/^[a-f0-9]{64}$/), uses: z.array(z.string().max(200)).max(100),
 }).strict();
@@ -57,7 +59,7 @@ export const routineToolDefinitionSchema = z.object({
 export const routineToolChangesSchema = routineToolDefinitionSchema
   .omit({ timeoutMinutes: true, script: true })
   .partial()
-  .extend({ timeoutMinutes: z.number().nullable().optional(), script: toolScriptSchema.nullable().optional() })
+  .extend({ timeoutMinutes: z.number().nullable().optional(), script: toolScriptChangeSchema.nullable().optional() })
   .strict()
   .refine(
   (changes) => Object.values(changes).some((value) => value !== undefined),
