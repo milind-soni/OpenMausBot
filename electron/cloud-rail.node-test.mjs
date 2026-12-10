@@ -155,6 +155,20 @@ test("the rail's channels: the list only for the rail's own page, a circle only 
   assert.deepEqual(r.sent.slice(2), ["page:workspaces:changed", "rail:workspaces:changed"], "the rail came beside the page (or went): the page reads it again");
 });
 
+test("a place's page learns whether the rail stands beside it as tabs in its top bar, and hears when that changes", async () => {
+  let tabs = true;
+  const r = rail({ tabs: () => tabs });
+  r.w.lists = false;
+  assert.deepEqual(await r.call("workspaces:places"), { places: [], add: { cloud: false, link: false, address: false, organization: false }, beside: true, tabs: true });
+  r.installed.changed();
+  tabs = false;
+  r.installed.changed();
+  assert.equal(r.sent.length, 4, "tabs or the rail at the edge: the page reads it again");
+  r.w.beside = false;
+  tabs = true;
+  assert.deepEqual(await r.call("workspaces:places"), { places: [], add: { cloud: false, link: false, address: false, organization: false } }, "no rail beside it, no tabs either");
+});
+
 test("a circle's click goes through main's list of what is being opened, the rail's page reads it, and it hears when it changes", async () => {
   const asked = [], w = { trusted: true }, sent = [];
   let target = null;

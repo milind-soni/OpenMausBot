@@ -562,7 +562,9 @@ test("in a window whose page draws its top bar, two places or more are tabs in t
   w.state.wanted = true;
   w.page.emit("did-navigate");
   assert.deepEqual(view.bounds, { x: 100, y: 0, width: 300, height: 50 }, "the next document: the tabs stay where they were");
+  const changes = w.state.changes;
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.equal(w.state.changes, changes + 1, "the page beside hears its tabs went: its bar names the place again");
   assert.deepEqual([tabs().at(-1), w.rail.tabs(), w.rail.shown()], [null, null, true], "an older page never says: the rail back at the edge, as beside any page with no button to hide it");
   w.ask("rail:tabs", { x: 80, width: 400, height: 40 });
   w.ask("rail:draws-frame", false);

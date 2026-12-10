@@ -157,11 +157,13 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
   const placeTabs = (next) => {
     stopTabsGrace();
     const moved = JSON.stringify(next) !== JSON.stringify(tabs);
+    const was = shown;
     tabs = next;
     rail.refresh();
     if (!moved) return;
     rail.send("rail:tabs", tabs);
     if (shown) tellPage();
+    if (was && shown) changed();
   };
   const awaitTabs = () => {
     stopTabsGrace();

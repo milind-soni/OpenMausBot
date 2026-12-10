@@ -126,7 +126,7 @@ describe("the window frame's top bar", () => {
   it("leaves the room after the traffic lights to the places' tabs: no rail button, and the place named in the middle until main lays tabs there", async () => {
     fixture.tabs = true;
     let beside = false;
-    Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {}, places: async () => ({ places: [], add: {}, ...(beside ? { beside: true } : {}) }) } } });
+    Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {}, places: async () => ({ places: [], add: {}, ...(beside ? { beside: true, tabs: true } : {}) }) } } });
     await mount(createElement(WindowFrameBar));
     expect(fixture.tabsRoom).toHaveBeenLastCalledWith(true);
     expect(bar()!.className.split(" "), "40px tall").toContain("h-10");
