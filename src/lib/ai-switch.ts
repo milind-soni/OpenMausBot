@@ -99,6 +99,12 @@ function beginSwitch(held: Held, action: SetModel, showError: (message: string) 
     });
 }
 
+/** The conversation a "Switch AI" asked the bot panel's picker to switch, while that intent waits for a pick. */
+export function useAiSwitchPanelThread(botId: string): string | undefined {
+  const current = useSyncExternalStore(subscribe, () => intent, () => intent);
+  return current?.botId === botId && current.place === "panel" ? current.threadId : undefined;
+}
+
 /** For a model picker: the bot and dispatch it should use. Holding the intent, it opens once, opens while the turn
  * runs, and hands a pick of another AI to the switch instead of the store. */
 export function useAiSwitch(input: {
