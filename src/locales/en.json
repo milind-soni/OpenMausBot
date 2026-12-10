@@ -3835,6 +3835,7 @@
   "folder.newIn": "New thread in",
   "folder.none": "No folder",
   "folder.move": "Move to folder",
+  "folder.dropOut": "Remove from folder",
   "folder.moveNamed": "Move {title} to folder",
   "task.noMatch": "Nothing matches “{query}”",
   "model.backTo": "Back to {name} models",
