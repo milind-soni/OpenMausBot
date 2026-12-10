@@ -219,10 +219,10 @@ export function createInternalThreadRoutes(deps: {
     }
     // A pinned thread is one the person keeps at hand, so archive leaves it where it is.
     const archiveNow = archiveAsked && task.archivedAt === undefined && task.pinned !== true;
-    const archived = { archived: archiveNow || task.archivedAt !== undefined, ...(archiveNow ? { archivedNow: true } : {}), ...(archiveAsked && task.pinned === true ? { pinned: true } : {}) };
+    const archived = () => ({ archived: archiveNow || store.taskByThread(owner.id, threadId)?.archivedAt !== undefined, ...(archiveNow ? { archivedNow: true } : {}), ...(archiveAsked && task.pinned === true ? { pinned: true } : {}) });
     if (task.closedBy) {
       if (archiveNow) store.patchTask(owner.id, threadId, { archivedAt: Date.now() });
-      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name, ...archived });
+      return json(res, 200, { closed: true, alreadyClosed: true, threadId, title: task.title, botName: owner.name, closedBy: task.closedBy.name, ...archived() });
     }
     store.appendMessage(threadId, {
       role: "bot",
@@ -234,6 +234,6 @@ export function createInternalThreadRoutes(deps: {
     const closedAt = Date.now();
     store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: closedAt });
     if (archiveNow) store.patchTask(owner.id, threadId, { archivedAt: closedAt });
-    return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, ...archived });
+    return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, ...archived() });
   };
 }
