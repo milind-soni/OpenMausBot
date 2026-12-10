@@ -3490,6 +3490,7 @@
   "model.switchItToo": "Trocar essa também",
   "model.busyThreadKeptModelOne": "O bot está trabalhando em 1 conversa, que manteve o próprio modelo. Tente novamente quando ele terminar.",
   "model.busyThreadsKeptModel": "O bot está trabalhando em {count} conversas, que mantiveram o próprio modelo. Tente novamente quando ele terminar.",
+  "model.switch.botModelKept": "Só esta conversa mudou. O modelo do próprio {name}, que as salas usam, ficou como estava.",
   "model.account": "Conta",
   "model.refreshing": "Atualizando os modelos de {name}",
   "model.refresh": "Atualizar os modelos de {name}",
