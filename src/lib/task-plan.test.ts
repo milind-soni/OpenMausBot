@@ -70,6 +70,15 @@ describe("one plan per turn", () => {
     expect([...planStoppedIds([step("p1", "TodoWrite", "{}"), stopped])]).toEqual([]);
   });
 
+  it("leaves a later turn's stop or failure to that turn, even when no one wrote in between", () => {
+    const stopped = step("stop", STOPPED_TURN_NAME, undefined, { turnId: "turn-2", tool: { name: STOPPED_TURN_NAME, ok: true } });
+    const failure = step("err", "error: The engine stopped answering", undefined, { turnId: "turn-2", tool: { name: "error: The engine stopped answering", ok: false } });
+    const done = text("answer", "bot", { turnId: "turn-1", turnTerminal: true });
+    expect(taskPlans([step("p1", "TodoWrite", DONE), done, stopped])[0]!.stopped).toBeUndefined();
+    expect([...planStoppedIds([step("p1", "TodoWrite", DONE), done, stopped])]).toEqual([]);
+    expect(taskPlans([step("p1", "TodoWrite", DONE), done, failure])[0]!.failed).toBe(false);
+  });
+
   it("stands in the transcript once, outside the folded steps", () => {
     const messages = [text("ask", "user"), step("bash1", "Bash", "ls"), step("p1", "TodoWrite", FIRST), step("bash2", "Bash", "ls"), step("p2", "TodoWrite", DONE), text("answer", "bot", { turnId: "turn-1", turnTerminal: true })];
     const shown = groupTranscript(messages).map((item) => item.kind === "message" ? item.message.id : item.messages.map((one) => one.id));

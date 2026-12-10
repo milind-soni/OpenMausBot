@@ -112,7 +112,7 @@ export function TaskPlanCard({ message }: { message: Message }) {
   const { botName } = useChatRows();
   const messages = use(PeerMessagesContext), liveTools = use(LiveToolsContext), retry = use(PlanRetryContext), viewer = useReactor();
   const plan = useMemo(() => taskPlans(messages).find((one) => one.ids.includes(message.id)), [messages, message.id]);
-  if (!plan || plan.anchorId !== message.id) return null;
+  if (!plan) return null;
   const live = liveTools.has(plan.ids.at(-1)!);
   const card = planCard(plan, live);
   if (!card.total && !live) return null;

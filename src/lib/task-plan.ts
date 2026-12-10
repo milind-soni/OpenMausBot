@@ -41,10 +41,11 @@ export interface TaskPlan {
 export function taskPlans(messages: readonly Message[]): TaskPlan[] {
   const plans = new Map<string, TaskPlan>();
   let asked = 0;
-  let latest: TaskPlan | undefined;
+  let latest: TaskPlan | undefined, latestTurn: string | undefined;
   for (const message of messages) {
     if (message.role === "user") { asked += 1; latest = undefined; continue; }
     if (!isPlanStep(message)) {
+      if (message.turnId && latestTurn && message.turnId !== latestTurn) latest = undefined;
       if (latest && isCancelledTranscriptRow(message)) latest.stopped = message;
       else if (latest && message.tool && failedTurnCause(message.tool.name) !== null) latest.failed = true;
       continue;
@@ -52,6 +53,7 @@ export function taskPlans(messages: readonly Message[]): TaskPlan[] {
     const key = message.turnId ?? `after:${asked}`;
     const steps = planSteps(message.tool!.input) ?? [];
     const plan = plans.get(key);
+    latestTurn = message.turnId;
     if (plan) { plan.ids.push(message.id); plan.steps = steps; latest = plan; }
     else plans.set(key, latest = { anchorId: message.id, ids: [message.id], steps, failed: false });
   }
