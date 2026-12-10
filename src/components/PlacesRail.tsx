@@ -131,14 +131,17 @@ const menuOpener = (place: RailPlace, onMenu: (at: MenuAt) => void) => (event: R
   if (place.paint || place.removable || place.together !== undefined) onMenu({ place, from: event.currentTarget });
 };
 
-/** How far down the rail an element of it sits, in the rail's own units (offsets, not the screen's: the rail's page
- * takes out the zoom it shares with this app's page). */
-export function topWithin(element: HTMLElement, rail: HTMLElement): number {
-  let top = 0;
-  for (let at: HTMLElement | null = element; at && at !== rail; at = at.offsetParent as HTMLElement | null) top += at.offsetTop;
-  for (let up = element.parentElement; up && up !== rail; up = up.parentElement) top -= up.scrollTop;
-  return top;
+/** How far down (or along) the rail an element of it sits, in the rail's own units (offsets, not the screen's: the rail's
+ * page takes out the zoom it shares with this app's page). */
+export function topWithin(element: HTMLElement, rail: HTMLElement, along = false): number {
+  let at = 0;
+  for (let node: HTMLElement | null = element; node && node !== rail; node = node.offsetParent as HTMLElement | null) at += along ? node.offsetLeft : node.offsetTop;
+  for (let up = element.parentElement; up && up !== rail; up = up.parentElement) at -= along ? up.scrollLeft : up.scrollTop;
+  return at;
 }
+
+/** The rail's view's height in the window's points: its page takes this app's zoom back out on its root (electron/preload.cjs). */
+const viewPoints = () => window.innerHeight / (Number(document.documentElement.style.zoom) || 1);
 
 /** A place's tile: its mark, with a pill on the rail's edge for the place on screen (a short one on hover), and its dots,
  * badge and progress round it, all inside the rail. */
@@ -411,8 +414,8 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const [menu, setMenu] = useState<{ place: RailPlace; top: number; left?: number } | null>(null);
   const railTabs = useRailTabs(), strip = chrome ? railTabs : null;
   // While a sheet is open the view covers the window: the tabs stay where they were, from the moment main widened it.
-  const [viewHeight, setViewHeight] = useState(() => window.innerHeight);
-  useEffect(() => { const measure = () => setViewHeight(window.innerHeight); window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }, []);
+  const [viewHeight, setViewHeight] = useState(viewPoints);
+  useEffect(() => { const measure = () => setViewHeight(viewPoints()); window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }, []);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
   const [footMenu, setFootMenu] = useState(false);
   const [homeAsk, setHomeAsk] = useState<RailPlace | null>(null);
@@ -478,7 +481,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   // The menu opens next to the tile or row it was asked from (measured now, while that row is there), within the rail.
   const openMenu = ({ place, from }: MenuAt) => {
     const nav = navRef.current;
-    if (strip) setMenu({ place, top: strip.height + 4, left: strip.x + Math.max(0, from.getBoundingClientRect().left - (nav?.getBoundingClientRect().left ?? 0)) });
+    if (strip) setMenu({ place, top: strip.height + 4, left: strip.x + (nav ? Math.max(0, topWithin(from, nav, true)) : 0) });
     else setMenu({ place, top: nav ? Math.max(8, Math.min(topWithin(from, nav) - 6, nav.clientHeight - 200)) : 8 });
   };
   // The window's own rail paints nothing behind it: the page beside paints its frame colour there, or its sidebar's while

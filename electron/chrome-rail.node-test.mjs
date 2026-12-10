@@ -588,6 +588,19 @@ test("tabs only for two places or more: one place has a plain top bar", (t) => {
   win.emit("closed");
 });
 
+test("an older page first in the window never says where tabs go: no rail for its few seconds, then the rail at the edge", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.rail.attach(w.win);
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+  assert.deepEqual([w.rail.shown(), w.made.length], [false, 0], "nothing yet, so this release's page never sees the rail at the edge first");
+  t.mock.timers.tick(1);
+  assert.deepEqual([w.rail.shown(), w.made[0].bounds, w.page.told.at(-1)], [true, { x: 0, y: 0, width: CHROME_RAIL_WIDTH, height: 900 }, CHROME_RAIL_WIDTH]);
+  const off = world({ frame: false });
+  off.rail.attach(off.win);
+  assert.equal(off.rail.shown(), true, "a window made with the frame off has no top bar: the rail at the edge at once");
+});
+
 test("a room for the tabs is a thin strip along the window's top, whatever a page sends", () => {
   assert.deepEqual(readTabsRoom({ x: 80, width: 400, height: 40 }), { x: 80, width: 400, height: 40 });
   assert.deepEqual(readTabsRoom({ x: 80.4, width: 400, height: 40, y: 600 }, 2), { x: 161, width: 800, height: 80 }, "at the page's zoom; it never says how far down");

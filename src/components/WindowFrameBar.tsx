@@ -17,8 +17,9 @@ import { WindowPlaceTitle } from "./WindowPlaceTitle";
 /** A button in the frame's top bar: small, quiet, the bar's height and no more. */
 export const FRAME_BAR_BUTTON = "flex size-[22px] shrink-0 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-ink/[0.07] hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
 
-/** The bar's height (h-10), which main centres the traffic lights in (electron/window-chrome.mjs). */
-const BAR_HEIGHT = 40;
+/** The bar's height, which main centres the traffic lights in (electron/window-chrome.mjs): an older app, which has no
+ * tabs, keeps them where its 28px bar had them. */
+const barHeight = (tabs: boolean) => (tabs ? 40 : 28);
 
 /** The window frame's top bar (windowFramed): the traffic lights sit in it on macOS (main puts them there), the caption
  * buttons on Windows (WindowCaptionButtons, drawn over its right end). After them, the room for the places' tabs, which
@@ -33,10 +34,10 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
   const { capabilities } = useDesktopCapabilities();
   const dispatch = useStoreDispatch();
   const frameable = windowFrameable(capabilities), framed = windowFramed(capabilities);
-  const tabsHere = framed && railTabsSupported();
+  const tabsSupported = railTabsSupported(), tabsHere = framed && tabsSupported;
   const tabsRoom = useTabsRoom(tabsHere);
   const tabsShown = tabsHere && usePlaces().beside === true;
-  useEffect(() => { if (frameable) sayFrameDrawn(framed, BAR_HEIGHT); }, [frameable, framed]);
+  useEffect(() => { if (frameable) sayFrameDrawn(framed, barHeight(tabsSupported)); }, [frameable, framed, tabsSupported]);
   if (!framed) return null;
   const mac = capabilities.windowChrome === "mac-inset";
   const { dragProps } = captionChrome(capabilities.windowChrome);
@@ -44,7 +45,7 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
     <div
       data-window-frame-bar
       {...dragProps}
-      className="ml-[calc(-1*var(--rail-beside,0px))] grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center bg-frame"
+      className={cn("ml-[calc(-1*var(--rail-beside,0px))] grid shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center bg-frame", tabsSupported ? "h-10" : "h-7")}
     >
       {/* macOS: the traffic lights span 12-72px of the window, so the first button starts at 80px. */}
       <div data-frame-bar-start className={cn("flex min-w-0 items-center gap-0.5", mac ? "pl-20" : "pl-[calc(var(--rail-beside,0px)+8px)]")}>

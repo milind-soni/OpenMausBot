@@ -110,3 +110,20 @@ it("back at the window's edge once main says there is no room in the bar", async
   expect(tabs()).toBeNull();
   expect(host.querySelector("[data-rail-place]")).not.toBeNull();
 });
+
+it("zoomed out, the strip still reads as the strip: the tabs stay at its left, not where they sit over a covered window", async () => {
+  const inner = Object.getOwnPropertyDescriptor(window, "innerHeight");
+  // At 80%, the rail's 40-point view is 50 CSS pixels tall, and its page puts 1.25 back on its root.
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 50 });
+  document.documentElement.style.zoom = "1.25";
+  try {
+    await mount();
+    expect(host.querySelector<HTMLElement>("[data-rail-tabs]")!.style.left).toBe("0px");
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    expect(host.querySelector<HTMLElement>("[data-rail-tabs]")!.style.left, "covering the window: where the room is").toBe("80px");
+  } finally {
+    document.documentElement.style.zoom = "";
+    if (inner) Object.defineProperty(window, "innerHeight", inner);
+  }
+});

@@ -75,7 +75,7 @@ describe("the window frame's top bar", () => {
   it("is drawn on macOS, as thin as the traffic lights allow, and drags the window; its first button starts after the lights", async () => {
     await mount(createElement(WindowFrameBar));
     const classes = bar()!.className.split(" ");
-    expect(classes).toEqual(expect.arrayContaining(["h-10", "bg-frame", "grid"]));
+    expect(classes, "an older app's 28px bar: it has no tabs").toEqual(expect.arrayContaining(["h-7", "bg-frame", "grid"]));
     expect(bar()!.hasAttribute("data-window-drag"), "the drag region every header marks (window-drag-regions.test.ts)").toBe(true);
     expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-20");
     const buttons = [...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
@@ -129,6 +129,8 @@ describe("the window frame's top bar", () => {
     Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {}, places: async () => ({ places: [], add: {}, ...(beside ? { beside: true } : {}) }) } } });
     await mount(createElement(WindowFrameBar));
     expect(fixture.tabsRoom).toHaveBeenLastCalledWith(true);
+    expect(bar()!.className.split(" "), "40px tall").toContain("h-10");
+    expect(fixture.frameDrawn, "and main centres the lights in it").toHaveBeenLastCalledWith(true, 40);
     const room = bar()!.querySelector("[data-frame-bar-start] [data-frame-tabs-room]")!;
     expect(room.className.split(" "), "the bar's start, up to its middle, and the bar's height").toEqual(expect.arrayContaining(["flex-1", "h-10", "min-w-28"]));
     expect(room.nextElementSibling?.hasAttribute("data-frame-pinned-pages") ?? true, "pinned pages follow the room").toBe(true);
@@ -170,7 +172,7 @@ describe("the window frame's top bar", () => {
   it("tells main it draws the frame, so the traffic lights move into its bar; a window with its own title bar says nothing", async () => {
     await mount(createElement(WindowFrameBar));
     expect(fixture.frameDrawn).toHaveBeenCalledTimes(1);
-    expect(fixture.frameDrawn, "with its 40px height, which the lights are centred in").toHaveBeenCalledWith(true, 40);
+    expect(fixture.frameDrawn, "with its height, which the lights are centred in").toHaveBeenCalledWith(true, 28);
     await act(async () => root!.unmount());
     fixture.windowChrome = "native";
     await mount(createElement(WindowFrameBar));
@@ -181,11 +183,11 @@ describe("the window frame's top bar", () => {
     fixture.windowFrame = false;
     await mount(createElement(WindowFrameBar));
     expect(bar()).toBeNull();
-    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(false, 40);
+    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(false, 28);
     fixture.windowFrame = true;
     await act(async () => root!.render(createElement(WindowFrameBar)));
     expect(bar()).not.toBeNull();
-    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(true, 40);
+    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(true, 28);
   });
 
   it("opens the app's settings", async () => {
