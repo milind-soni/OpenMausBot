@@ -63,7 +63,7 @@ export function useSidebarThreadDrag({ tasks, folderIds, onMove }: {
     into: (folderId: string) => landing === folderId,
     /** Shown only while a filed thread is dragged: somewhere to drop it out of its folder, even when no thread sits outside one. */
     slot: moving?.from ? (
-      <div data-thread-drop-unfiled="" className={cn("mx-2 my-1 flex h-9 items-center justify-center rounded-[8px] border border-dashed text-[13px] leading-[18px]",
+      <div data-thread-drop-unfiled="" className={cn("mx-2 my-1 flex h-9 items-center justify-center rounded-lg border border-dashed text-[13px] leading-[18px]",
         landing === null ? "border-accent bg-accent/10 text-ink" : "border-ink/20 text-ink-secondary")}>{t("folder.dropOut")}</div>
     ) : null,
   };
