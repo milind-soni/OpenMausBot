@@ -1,8 +1,9 @@
 // Routine reconciliation and export for `openmausbot team apply` / `team export`.
+import { fitsOnOneLine } from "../../shared/bot-profile.ts";
 import { lineDiff } from "../../shared/line-diff.ts";
 import { EXIT, HeadlessError } from "./args.ts";
 import type { HeadlessClient } from "./client.ts";
-import type { DesiredRoutine, DesiredTeam } from "./team-file.ts";
+import { ROUTINE_NAME_MAX_CHARS, type DesiredRoutine, type DesiredTeam } from "./team-file.ts";
 
 type Rec = Record<string, any>;
 const enc = encodeURIComponent;
@@ -77,10 +78,18 @@ export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<vo
 
   // Validate every target bot, rename collision, and redacted create before writing any routine.
   const resolved: Array<{ desired: DesiredRoutine; targetBotId: string; existing?: Rec }> = [];
+  const claimedIds = new Map<string, string>();
   for (const desired of deps.routines) {
     const targetBotId = deps.botId(desired.bot) ?? (!deps.apply && deps.createdBots.has(key(desired.bot)) ? `new:${desired.bot}` : undefined);
     if (!targetBotId) {
       throw new HeadlessError(`routine "${desired.name}": no bot named "${desired.bot}"`, EXIT.failed);
+    }
+    if (deps.deletedBotIds.has(targetBotId)) {
+      throw new HeadlessError(
+        `routine "${desired.name}": bot "${desired.bot}" is scheduled for deletion by --prune`,
+        EXIT.failed,
+        `list "${desired.bot}" under bots: or remove the routine from the file`,
+      );
     }
     const isNewBot = targetBotId.startsWith("new:");
     const old = !isNewBot && desired.was ? findRoutine(existingRoutines, targetBotId, desired.was) : undefined;
@@ -93,6 +102,17 @@ export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<vo
       );
     }
     const existing = old ?? taken;
+    if (existing) {
+      const prior = claimedIds.get(existing.id);
+      if (prior !== undefined) {
+        throw new HeadlessError(
+          `routine "${desired.name}" for "${desired.bot}": matches the same existing routine "${existing.name}" as "${prior}"`,
+          EXIT.failed,
+          "give each routine a distinct target or remove the duplicate was: rename",
+        );
+      }
+      claimedIds.set(existing.id, desired.name);
+    }
     if (!existing && desired.prompt === undefined) {
       throw new HeadlessError(
         `routine "${desired.name}" for "${desired.bot}": its prompt has a secret taken out («redacted …»), so it cannot be created`,
@@ -166,11 +186,13 @@ export function exportRoutines(
   skipped: string[],
 ): Rec[] {
   const byId = new Map(exportedBots.map((bot) => [bot.id as string, bot.name as string]));
+  const seen = new Set<string>();
   const entries: Rec[] = [];
   for (const routine of allRoutines) {
     if (!byId.has(routine.botId)) continue;
     const botName = byId.get(routine.botId)!;
-    const label = `routine "${routine.name}" for "${botName}"`;
+    const rawName = String(routine.name ?? "");
+    const label = `routine "${rawName.replace(/[\r\n]+/g, " ")}" for "${botName}"`;
     if (routine.target !== "bot") {
       skipped.push(`${label}: target "${routine.target}" is not exported in a team file`);
       continue;
@@ -179,12 +201,35 @@ export function exportRoutines(
       skipped.push(`${label}: ${routine.schedule?.type ?? "unknown"} schedule is not exported in a team file`);
       continue;
     }
-    if (routine.botIds?.length || routine.script || routine.checks?.length || routine.attachments?.length || routine.modelSelection) {
+    if (
+      routine.botIds?.length ||
+      routine.script ||
+      routine.checks?.length ||
+      routine.accounts ||
+      routine.attachments?.length ||
+      routine.modelSelection ||
+      routine.access ||
+      routine.deliver ||
+      routine.computer ||
+      routine.useLentComputer ||
+      routine.continuity ||
+      routine.runOnStartup
+    ) {
       skipped.push(`${label}: uses fields not yet exported in a team file`);
       continue;
     }
+    if (!rawName.trim() || !fitsOnOneLine(rawName) || rawName.length > ROUTINE_NAME_MAX_CHARS) {
+      skipped.push(`${label}: name is not valid in a team file (must be one line, 1-${ROUTINE_NAME_MAX_CHARS} chars)`);
+      continue;
+    }
+    const dedupeKey = `${key(botName)}\0${key(rawName)}`;
+    if (seen.has(dedupeKey)) {
+      skipped.push(`${label}: duplicate case-insensitive routine name for "${botName}" is not exported in a team file`);
+      continue;
+    }
+    seen.add(dedupeKey);
     entries.push({
-      name: routine.name,
+      name: rawName,
       bot: botName,
       schedule: { type: "cron", expression: routine.schedule.expression, timeZone: routine.schedule.timeZone },
       prompt: clean(String(routine.prompt ?? ""), `${label} prompt`),

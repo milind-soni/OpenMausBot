@@ -342,11 +342,18 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     }
   }
 
+  const effectiveBots = options.apply ? (current.bots ?? []) : (current.bots ?? []).map((bot: Rec) => {
+    const desired = file.bots.find((candidate) => existingFor(candidate)?.id === bot.id);
+    if (!desired) return bot;
+    const section = teamOf(desired);
+    return { ...bot, name: desired.name, ...(section !== undefined ? { section } : {}) };
+  });
+
   await reconcileRoutines({
     client,
     routines: file.routines,
     teams: file.teams,
-    currentBots: current.bots ?? [],
+    currentBots: effectiveBots,
     createdBots: created,
     botId,
     sectionNamed,

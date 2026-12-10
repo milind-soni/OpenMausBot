@@ -364,6 +364,35 @@ describe("team apply", () => {
     const collide: DesiredRoutine = { name: "New", was: "Old", bot: "Room Lead", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "Hi" };
     await expect(reconcile(client, file({ bots: [lead], rooms: [], routines: [collide] }), options({ apply: false })))
       .rejects.toThrow('routine "New" for "Room Lead": both "Old" (its was:) and "New" exist');
+    const duplicateClaim: DesiredRoutine[] = [
+      { name: "Renamed A", was: "Old", bot: "Room Lead", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "a" },
+      { name: "Renamed B", was: "Old", bot: "Room Lead", schedule: { type: "cron", expression: "0 10 * * *", timeZone: "UTC" }, prompt: "b" },
+    ];
+    await expect(reconcile(client, file({ bots: [lead], rooms: [], routines: duplicateClaim }), options({ apply: false })))
+      .rejects.toThrow('routine "Renamed B" for "Room Lead": matches the same existing routine "Old" as "Renamed A"');
+    expect(writes).toEqual([]);
+  });
+
+  it("plans routine pruning using a bot's target team when moving into a prune: true team, and rejects routines targeting a pruned bot", async () => {
+    const { client, writes } = workspace({
+      sections: ["Old Team", "Launch Room"],
+      bots: [
+        { id: "b1", name: "Room Lead", section: "Old Team" },
+        { id: "b2", name: "Doomed Bot", section: "Launch Room" },
+      ],
+      routines: [
+        { id: "r1", target: "bot", botId: "b1", name: "Legacy check", prompt: "a", enabled: false, schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } },
+      ],
+    });
+    // Moving Room Lead from Old Team into Launch Room (prune: true): dry-run must plan deleting its unlisted routine.
+    const plan = await reconcile(client, file({ bots: [lead], rooms: [], routines: [] }), options({ apply: false, prune: true }));
+    expect(plan.lines).toContain('routine "Legacy check" for "Room Lead": delete (not in file)');
+    expect(writes).toEqual([]);
+
+    // Targeting Doomed Bot while --prune schedules it for deletion must fail during planning before any writes.
+    const onDoomed: DesiredRoutine = { name: "Ping", bot: "Doomed Bot", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "Hi" };
+    await expect(reconcile(client, file({ bots: [lead], rooms: [], routines: [onDoomed] }), options({ apply: false, prune: true })))
+      .rejects.toThrow('routine "Ping": bot "Doomed Bot" is scheduled for deletion by --prune');
     expect(writes).toEqual([]);
   });
 });
@@ -496,6 +525,12 @@ describe("team export", () => {
         schedule: { type: "cron", expression: "0 9 * * 1", timeZone: "UTC" } },
       { id: "r3", target: "bot", botId: "bot-1", name: "Interval poll", prompt: "Poll", enabled: true, runOn: "maus",
         schedule: { type: "interval", everyMinutes: 30 } },
+      { id: "r4", target: "bot", botId: "bot-1", name: "Confined check", prompt: "Draft", enabled: true, runOn: "maus", access: "read-and-draft",
+        schedule: { type: "cron", expression: "0 10 * * *", timeZone: "UTC" } },
+      { id: "r5", target: "bot", botId: "bot-1", name: "weekly triage", prompt: "Duplicate case", enabled: false, runOn: "maus",
+        schedule: { type: "cron", expression: "0 11 * * *", timeZone: "UTC" } },
+      { id: "r6", target: "bot", botId: "bot-1", name: "Daily\nreport", prompt: "Multiline name", enabled: false, runOn: "maus",
+        schedule: { type: "cron", expression: "0 12 * * *", timeZone: "UTC" } },
     );
     const dir = mkdtempSync(join(tmpdir(), "omb-team-export-routines-"));
     try {
@@ -506,7 +541,12 @@ describe("team export", () => {
       const exported = await teamExportVerb(ctx);
       expect(exported.result).toMatchObject({ routines: 2 });
       expect((exported.result as Rec).redacted).toContain('routine "Secret check" for "Room Lead" prompt');
-      expect((exported.result as Rec).skipped).toContain('routine "Interval poll" for "Room Lead": interval schedule is not exported in a team file');
+      expect((exported.result as Rec).skipped).toEqual(expect.arrayContaining([
+        'routine "Interval poll" for "Room Lead": interval schedule is not exported in a team file',
+        'routine "Confined check" for "Room Lead": uses fields not yet exported in a team file',
+        'routine "weekly triage" for "Room Lead": duplicate case-insensitive routine name for "Room Lead" is not exported in a team file',
+        'routine "Daily report" for "Room Lead": name is not valid in a team file (must be one line, 1-80 chars)',
+      ]));
       expect(readFileSync(out, "utf8")).not.toContain(KEY);
 
       const back = loadTeamFile(out);
