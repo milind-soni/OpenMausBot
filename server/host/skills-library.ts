@@ -177,15 +177,17 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const liveAssigned = (bot: BotRecord) => store.bot(bot.id)?.assignedSkills ?? bot.assignedSkills ?? [];
   const conversationSkills = (bot: BotRecord, threadId: string): string[] | undefined =>
     skillsLibraryEnabled(cfg) ? conversationAssignedSkills(bot.id, liveAssigned(bot), conversationStartedAt(threadId)) : undefined;
+  // Antigravity reads only the skill files staged here, and a typed `/name` quotes its file even when
+  // disable-model-invocation hides it from the model, so gated skills stay in this list.
   const turnSkillFiles = (bot: BotRecord, threadId: string, instance?: TurnInstance): string[] => {
     const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
     const resolved = resolveBotSkills(liveBot(bot), assigned);
-    const names = modelInvocableSkills(resolved.filter((skill) => skill.enabled)).map((skill) => skill.name);
+    const names = resolved.filter((skill) => skill.enabled).map((skill) => skill.name);
     const ws = workspaceSkillsForBot(wsBot(bot), new Set(resolved.map((skill) => skill.name)));
     return [...new Set([...enabledSkillFiles(liveBot(bot), names, assigned).values(),
       ...ws.map((skill) => skill.file),
-      ...modelInvocableSkills(importsFor(bot, conversationSkills(bot, threadId), instance)).map((skill) => skill.file),
-      ...modelInvocableSkills(importsFor(bot, assigned, instance)).map((skill) => skill.file)])];
+      ...importsFor(bot, conversationSkills(bot, threadId), instance).map((skill) => skill.file),
+      ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
   };
 
   const engineOf = (instance: TurnInstance | undefined): SkillTurnEngine | undefined => {
