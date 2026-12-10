@@ -13,7 +13,9 @@ import { speakerIn, type AgentCardResult, type AgentCardStore } from "./chat-wid
 import { compileJsxPage } from "./jsx-compile.ts";
 import { appDocRefs } from "./message-db.ts";
 import { createPageFiles, type PageFilesViewer } from "./page-files.ts";
-import { pageSignature, PageBundleError, readBotPageBundle, readPageBundle, skippedNote, stillReadable, type BotFolders, type PageBundle, type PageFile } from "./pages/bundle.ts";
+import {
+  pageSignature, PageBundleError, readBotPageBundle, readPageBundle, skippedNote, stillReadable, type BotFolders, type PageBundle, type PageFile, type PageRefusal,
+} from "./pages/bundle.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { Message, StoreChange } from "./store.ts";
 import { userError, type UserError } from "./user-errors.ts";
@@ -63,13 +65,17 @@ function pageText(value: { html?: string; jsx?: string }, title: string): MadePa
   return { ok: true, page: { html: page.html, ...(value.jsx !== undefined ? { format: "jsx" as const } : {}) }, title: page.title, masked: page.masked };
 }
 
+type NotAPage = { ok: false; error: string; refusal: PageRefusal };
+
 /** A folder page from a bundle: its index.html is the page, scrubbed like any other, and the rest are its files. */
-export function bundlePage(bundle: PageBundle, title: string): MadePage | { ok: false; error: string } {
+export function bundlePage(bundle: PageBundle, title: string): MadePage | NotAPage {
   const index = bundle.files.find((file) => file.path === "index.html");
-  if (!index) return { ok: false, error: "path: needs an index.html at the top of the folder." };
+  if (!index) return { ok: false, refusal: "no-index", error: "The folder needs an index.html at its top." };
   const html = index.data.toString("utf8");
-  if (utf8Bytes(html) > APP_LIMITS.htmlBytes) {
-    return { ok: false, error: `path: index.html is over the ${APP_LIMITS.htmlBytes}-byte limit; move data into files beside it.` };
+  const bytes = utf8Bytes(html);
+  if (bytes > APP_LIMITS.pageIndexBytes) {
+    return { ok: false, refusal: "page-too-large", error: `index.html is ${bytes} bytes, over the ${APP_LIMITS.pageIndexBytes}-byte limit for a page's index.html. `
+      + "Keep the data out of it: save it in files beside index.html and fetch them from the page by relative path." };
   }
   const page = scrubbed(html, title);
   const videos = bundle.videos && Object.keys(bundle.videos).length ? { videos: bundle.videos } : {};
@@ -81,7 +87,7 @@ export function bundlePage(bundle: PageBundle, title: string): MadePage | { ok: 
 async function folderPage(path: string, title: string, folders: BotFolders): Promise<MadePage | { ok: false; status: 400 | 403 | 404; error: string }> {
   try {
     const made = bundlePage(await readBotPageBundle(path, folders), title);
-    return made.ok ? made : { ...made, status: 400 };
+    return made.ok ? made : { ok: false, status: 400, error: `path: ${made.error}` };
   } catch (error) {
     if (!(error instanceof PageBundleError)) throw error;
     const status = error.status === 403 || error.status === 404 ? error.status : 400;

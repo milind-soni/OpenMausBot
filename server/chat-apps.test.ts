@@ -689,6 +689,20 @@ describe("a live folder page", () => {
     return { apps, base, dash, live, show, row, rows: () => fake.rows(THREAD), patch: fake.store.patchMessage };
   }
 
+  it("shows and reloads a folder page whose index.html is past the 256 KB inline limit, up to 2 MB", async () => {
+    const { apps, dash, show, row } = liveSetup();
+    const big = (fill: string) => `<h1>Dash</h1><script>const rows = "${fill.repeat(300 * 1024)}";</script>`;
+    writeFileSync(join(dash, "index.html"), big("a"));
+    expect(await show({ path: "dash", live: true })).toEqual({ ok: true, messageId: "m1" });
+    await apps.refreshLive();
+    writeFileSync(join(dash, "index.html"), big("b"));
+    expect(await apps.refreshLive()).toBe(1);
+    expect(apps.docs.read(row("m1").app!.doc)!.html).toBe(big("b"));
+    writeFileSync(join(dash, "index.html"), "x".repeat(2 * 1024 * 1024 + 1));
+    expect(await show({ path: "dash" })).toEqual({ ok: false, status: 400,
+      error: "path: index.html is 2097153 bytes, over the 2097152-byte limit for a page's index.html. Keep the data out of it: save it in files beside index.html and fetch them from the page by relative path." });
+  });
+
   it("is marked live only when asked, and only for a page from a folder", async () => {
     const { show, row } = liveSetup();
     expect(await show({ path: "dash", live: true })).toEqual({ ok: true, messageId: "m1" });

@@ -10,6 +10,8 @@ export const APP_EXTENSION_KEY = "io.modelcontextprotocol/ui";
 export const APP_LIMITS = {
   /** show_html `html` or `jsx`, UTF-8 bytes after trimming. */
   htmlBytes: 256 * 1024,
+  /** A folder page's index.html (show_html `path`), UTF-8 bytes: as much as an MCP server's UI, which every client loads. */
+  pageIndexBytes: 2 * 1024 * 1024,
   title: 80,
   fallback: 1_500,
   fallbackExcerpt: 600,
