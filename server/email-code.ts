@@ -77,6 +77,14 @@ export function bodyText(raw: string): string {
 
 export type Extracted = { kind: "code"; code: string } | { kind: "none" } | { kind: "ambiguous" };
 
+/** True when a code word on this line directly names the year that follows (e.g. "code is 2026"), not a year later on the line. */
+function yearShapedCodeLabeled(before: string): boolean {
+  let last: RegExpMatchArray | null = null;
+  for (const match of before.matchAll(new RegExp(CODE_WORD.source, "giu"))) last = match;
+  if (!last || last.index === undefined) return false;
+  return /^\s*(?:is|é|:|=|：|为|是|為)?\s*[:：]?\s*$/iu.test(before.slice(last.index + last[0].length));
+}
+
 /** The one code in a message, named as one: a run of digits, or capitals with digits, next to a word for a code. */
 export function extractCode(subject: string, body: string, boxes?: number): Extracted {
   const fixedLength = boxes !== undefined && boxes > 1 ? boxes : undefined;
@@ -87,10 +95,15 @@ export function extractCode(subject: string, body: string, boxes?: number): Extr
   for (const match of text.matchAll(CANDIDATE)) {
     const code = match[1]!.replace(/[- ]/gu, "");
     if (!/^\d+$/u.test(code) && !(/\d/u.test(code) && /[A-Z]/u.test(code))) continue;
-    if (/^(?:19|20)\d{2}$/u.test(code) && fixedLength !== 4) continue;
     if (fixedLength !== undefined && code.length !== fixedLength) continue;
     const around = text.slice(Math.max(0, match.index - NEAR_BEFORE), match.index + match[0].length + NEAR_AFTER).replace(NOT_A_CODE_WORD, " ");
     if (!CODE_WORD.test(around)) continue;
+    // Year-shaped digits only when the code word names them (e.g. "code is 2026"), not a year elsewhere on the line.
+    if (/^(?:19|20)\d{2}$/u.test(code) && fixedLength !== 4) {
+      const lineStart = text.lastIndexOf("\n", Math.max(0, match.index! - 1)) + 1;
+      const before = text.slice(lineStart, match.index).replace(NOT_A_CODE_WORD, " ");
+      if (!yearShapedCodeLabeled(before)) continue;
+    }
     found.add(code);
     if (++seen > MAX_CANDIDATES) return { kind: "ambiguous" };
   }

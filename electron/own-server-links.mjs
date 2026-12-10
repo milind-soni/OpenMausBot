@@ -68,6 +68,8 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   const saidDown = new Set();
   /** The servers whose link held at the last look, listed, ready and asked now: the ones that may link My Cloud too. */
   let ready = [];
+  /** Why each place's last pairing did not link it, by its key, until one does. */
+  const refusedAs = new Map();
 
   async function flagOn() {
     if (now() - flagAt < FLAG_EVERY_MS) return flag;
@@ -207,8 +209,9 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   async function tryPair(place, entry) {
     let refused;
     try { refused = await pair(place, entry); } catch (error) { refused = { error: error?.message ?? String(error), retry: SERVER_UNREACHED_MS }; }
-    if (!refused) { retryAt.delete(place.key); return; }
+    if (!refused) { retryAt.delete(place.key); refusedAs.delete(place.key); return; }
     if (refused.retry > 0) retryAt.set(place.key, now() + refused.retry);
+    refusedAs.set(place.key, refused.error);
     log(`bot link: a server of your own is not linked (${refused.error})`);
   }
 
@@ -237,6 +240,16 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     linked: () => known.length,
     /** The servers whose link held at the last look and asks them now (server-cloud-links.mjs). */
     ready: () => ready.filter((one) => known.some((link) => keyOf(link) === one.key)),
+    /** How a listed server's link stands, by its place key, for Settings to say: `linked`, `held` (its SSH tunnel is
+     * down), `pairing` (asked again soon), or why the last pairing did not link it (`outdated`, `refused`, `unreached`,
+     * `other-server`, `tunnel-down`, `no-server`); null while it was never asked. Never an address or a sign-in. */
+    status(key) {
+      const link = known.find((one) => keyOf(one) === key);
+      if (link) return link.held ? "held" : link.needsPairing ? refusedAs.get(key) ?? "pairing" : "linked";
+      return refusedAs.get(key) ?? null;
+    },
+    /** Every status above at once, to tell when one changed. */
+    said: () => JSON.stringify([known.map((link) => [link.key, link.held === true, link.needsPairing === true]), [...refusedAs]]),
     /** The flags as last read: `on` placesWorkTogether, `list` allPlaces; null until read. */
     flags: () => ({ on: flag, list: listOn }),
   };

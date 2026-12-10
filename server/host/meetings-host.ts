@@ -12,7 +12,7 @@ import { createMeetings, type MeetingRecord } from "../meetings/manager.ts";
 import { createMeetingRoutes, type MeetingRouteContext, type MeetingRouteDeps } from "../meetings/routes.ts";
 import { MEETINGS_NEED_CLOUD_COMPUTER } from "../meetings/prompt.ts";
 import { speechSource } from "../meetings/speech.ts";
-import { OUTSIDE, type WorkOrigin } from "../peer-provenance.ts";
+import { OUTSIDE_EVENT, type WorkOrigin } from "../peer-provenance.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
@@ -64,8 +64,7 @@ export function createMeetingsHost(deps: MeetingsHostDeps, routeDeps: () => Meet
       if (Date.now() > until) throw new Error("the conversation stayed busy");
       await new Promise((resolve) => setTimeout(resolve, 2_000));
     }
-    routeDeps().markOutside(record.threadId);
-    await deps.startTurn(record.botId, prompt, { threadId: record.threadId, unattended: true, cardContinuation: true, origin: OUTSIDE });
+    await deps.startTurn(record.botId, prompt, { threadId: record.threadId, unattended: true, cardContinuation: true, origin: OUTSIDE_EVENT });
   }
 
   const meetings = createMeetings({
@@ -114,7 +113,6 @@ export function createMeetingsHost(deps: MeetingsHostDeps, routeDeps: () => Meet
     folder: (botId, threadId) => routeDeps().folder(botId, threadId),
     outbound: () => routeDeps().outbound(),
     sendsFreely: (botId, threadId) => routeDeps().sendsFreely(botId, threadId),
-    markOutside: (threadId) => routeDeps().markOutside(threadId),
     meetings: () => meetings,
     computerOwner(botId) {
       const bot = store.bot(botId);

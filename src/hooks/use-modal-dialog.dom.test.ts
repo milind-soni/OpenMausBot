@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { useModalDialog } from "./use-modal-dialog";
+import { opensPopupNow, useModalDialog } from "./use-modal-dialog";
 
 function Dialog() {
   const ref = useRef<HTMLDivElement>(null);
@@ -32,6 +32,24 @@ const tab = (shiftKey = false) => {
   return event;
 };
 const named = (text: string) => [...document.querySelectorAll<HTMLElement>("button, a")].find((element) => element.textContent === text)!;
+
+describe("opensPopupNow", () => {
+  it("counts an open Select menu, and an option inside it, as the popup that owns Escape", () => {
+    const menu = document.createElement("div");
+    menu.setAttribute("data-select-menu", "");
+    const option = document.createElement("div");
+    menu.append(option);
+    expect(opensPopupNow(option)).toBe(true);
+    expect(opensPopupNow(document.createElement("div"))).toBe(false);
+
+    const trigger = document.createElement("button");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "true");
+    expect(opensPopupNow(trigger)).toBe(true);
+    trigger.setAttribute("aria-expanded", "false");
+    expect(opensPopupNow(trigger)).toBe(false);
+  });
+});
 
 describe("modal dialog focus trap", () => {
   it("reaches transcript links and skips hidden, inert and untabbable controls", () => {
@@ -74,5 +92,35 @@ describe("modal dialog Escape", () => {
     expect(closed).toBe(0);
     escape("Disclosure");
     expect(closed, "an open disclosure is no popup").toBe(1);
+  });
+});
+
+describe("modal dialog nested Escape", () => {
+  it.each([
+    ["role=dialog", { role: "dialog" }],
+    ["role=alertdialog", { role: "alertdialog" }],
+  ])("leaves Escape inside a nested %s to that dialog", (_name, attrs) => {
+    let closed = 0;
+    function Nested() {
+      const ref = useRef<HTMLDivElement>(null);
+      useModalDialog(ref, () => { closed += 1; });
+      return createElement("div", { ref, role: "dialog", tabIndex: -1 },
+        createElement("button", { type: "button" }, "Outer"),
+        createElement("div", attrs, createElement("button", { type: "button" }, "Inner")),
+      );
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => root!.render(createElement(Nested)));
+    const escape = (text: string) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      named(text).dispatchEvent(event);
+      return event;
+    };
+    expect(escape("Inner").defaultPrevented).toBe(false);
+    expect(closed).toBe(0);
+    escape("Outer");
+    expect(closed).toBe(1);
   });
 });

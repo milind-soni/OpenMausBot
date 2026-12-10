@@ -113,7 +113,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
     };
     this.child = spawn(process.execPath, ["--import", prelude, join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
-      env: { PATH: process.env.PATH, HOME: this.home, USERPROFILE: this.home, OMB_DATA_DIR: this.dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), ...roleEnv, ...this.extraEnv },
+      env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH, HOME: this.home, USERPROFILE: this.home, OMB_DATA_DIR: this.dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1), ...roleEnv, ...this.extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.child.stdout?.on("data", (chunk) => { this.log += chunk; });
@@ -447,6 +447,14 @@ describe("a Starter Cloud", () => {
     expect(opened.body.state).toBe("running");
     await whenStarted(opened.body.threadId);
     expect((await busyThreads(f, botId)).sort(), "parent and child run at once").toEqual([main, opened.body.threadId].sort());
+    // The row that opened it is a spawn of the parent's running turn, and the child knows the thread it came from.
+    const chip = ((await f.api("GET", `/api/threads/${main}/messages?limit=30`)).body.messages as any[]).find((line) => line.threadRef?.threadId === opened.body.threadId);
+    expect(chip).toMatchObject({ spawn: { turnId: expect.any(String) } });
+    expect(chip).not.toHaveProperty("turnId");
+    // It names its parent without the opener's steering right (thread-aware-bots.e2e: a thread that doesn't report back can't be steered).
+    const openedBy = (await botRow(f, botId)).tasks.find((task: any) => task.threadId === opened.body.threadId).openedBy;
+    expect(openedBy).toMatchObject({ botId, parentThreadId: main });
+    expect(openedBy).not.toHaveProperty("threadId");
     // A job the bot opened on itself opens no more (self-threads.e2e): only the person's own request does.
     const grandchild = await startThread(opened.body.threadId, "Own grandchild");
     expect(grandchild.status, JSON.stringify(grandchild.body)).toBe(409);
