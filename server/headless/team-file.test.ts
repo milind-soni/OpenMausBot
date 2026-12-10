@@ -7,7 +7,7 @@ import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile.ts";
 import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
 import { SECTION_CONTEXT_MAX_BYTES } from "../section-context.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { loadTeamFile, ROOM_BRIEF_MAX_CHARS, serverFolder, SKILL_MAX_BYTES, TEAM_BRIEF_MAX_BYTES } from "./team-file.ts";
+import { loadTeamFile, ROOM_BRIEF_MAX_CHARS, ROUTINE_NAME_MAX_CHARS, ROUTINE_PROMPT_MAX_CHARS, serverFolder, SKILL_MAX_BYTES, TEAM_BRIEF_MAX_BYTES } from "./team-file.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "omb-team-file-"));
 afterAll(() => removeTempDir(dir));
@@ -23,8 +23,10 @@ const refused = (text: string) => {
 };
 
 mkdirSync(join(dir, "souls"), { recursive: true });
+mkdirSync(join(dir, "prompts"), { recursive: true });
 mkdirSync(join(dir, "skills", "launch-report"), { recursive: true });
 writeFileSync(join(dir, "souls", "lead.md"), "Lead the rehearsal.\n");
+writeFileSync(join(dir, "prompts", "triage.md"), "Run inbox triage.\n");
 writeFileSync(join(dir, "skills", "launch-report", "SKILL.md"), "---\nname: launch-report\ndescription: Write the report.\n---\nBody.\n");
 mkdirSync(join(dir, "skills", "huge"), { recursive: true });
 writeFileSync(join(dir, "skills", "huge", "SKILL.md"), `---\nname: huge\ndescription: Too big.\n---\n${"x".repeat(SKILL_MAX_BYTES)}\n`);
@@ -60,6 +62,14 @@ bots:
     soul: You are Priya.
 rooms:
   - { name: Rehearsal, members: [Room Lead, Priya], responder: Room Lead }
+routines:
+  - name: Weekly triage
+    bot: Room Lead
+    schedule: { type: cron, expression: "45  8 * * 3", timeZone: Europe/Madrid }
+    prompt: { file: prompts/triage.md }
+    overlap: queue
+    sameConversation: true
+    timeoutMinutes: 15
 `));
     expect(team.bots[0]).toEqual({
       name: "Room Lead", team: "Launch Room", chief: true, manages: ["Support"], soul: "Lead the rehearsal.\n",
@@ -72,6 +82,10 @@ rooms:
     expect(team.bots[1]).not.toHaveProperty("chief");
     expect(team.teams).toEqual([{ name: "Launch Room", brief: "We rehearse.", prune: true }]);
     expect(team.rooms).toEqual([{ name: "Rehearsal", members: ["Room Lead", "Priya"], responder: "Room Lead" }]);
+    expect(team.routines).toEqual([{
+      name: "Weekly triage", bot: "Room Lead", schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" },
+      prompt: "Run inbox triage.\n", overlap: "queue", sameConversation: true, timeoutMinutes: 15,
+    }]);
     expect(team.engines).toEqual([
       { kind: "claude", key: { env: "ANTHROPIC_API_KEY" }, baseUrl: "https://gateway.example", everyClaudeBot: true },
       { kind: "openai-compatible", key: { file: join(dir, "keys", "compat") }, baseUrl: { env: "COMPAT_URL" } },
@@ -131,6 +145,14 @@ rooms:
     ["a team brief too long", `teams: [{ name: T, brief: ${"b".repeat(TEAM_BRIEF_MAX_BYTES + 1)} }]\nbots: [{ name: A }]`, `brief is over ${TEAM_BRIEF_MAX_BYTES} bytes`],
     ["a room brief too long", `bots: [{ name: A }]\nrooms: [{ name: R, members: [A], brief: ${"b".repeat(ROOM_BRIEF_MAX_CHARS + 1)} }]`, `brief is over ${ROOM_BRIEF_MAX_CHARS} characters`],
     ["a skill too big", "bots: [{ name: A, skills: [{ file: skills/huge/SKILL.md }] }]", "skills/huge/SKILL.md is over 256 KiB"],
+    ["a duplicate routine for one bot", 'bots: [{ name: A }]\nroutines:\n  - { name: Sync, bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: Hi }\n  - { name: sync, bot: a, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: Hi }', '"sync" for "a" is listed twice'],
+    ["a routine cron macro", 'bots: [{ name: A }]\nroutines: [{ name: Sync, bot: A, schedule: { type: cron, expression: "@daily", timeZone: UTC }, prompt: Hi }]', "Cron must have five fields"],
+    ["a routine bad timezone", 'bots: [{ name: A }]\nroutines: [{ name: Sync, bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: "+02:00" }, prompt: Hi }]', "Choose an IANA timezone"],
+    ["a routine empty prompt", 'bots: [{ name: A }]\nroutines: [{ name: Sync, bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: "   " }]', "prompt must not be empty"],
+    ["a routine prompt too long", `bots: [{ name: A }]\nroutines: [{ name: Sync, bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: ${"p".repeat(ROUTINE_PROMPT_MAX_CHARS + 1)} }]`, `prompt is over ${ROUTINE_PROMPT_MAX_CHARS} characters`],
+    ["a routine name too long", `bots: [{ name: A }]\nroutines: [{ name: ${"r".repeat(ROUTINE_NAME_MAX_CHARS + 1)}, bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: Hi }]`, `routines[0].name: must be at most ${ROUTINE_NAME_MAX_CHARS} characters`],
+    ["a routine name on two lines", 'bots: [{ name: A }]\nroutines: [{ name: "Line 1\\nLine 2", bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: Hi }]', "a routine name must fit on one line"],
+    ["a routine timeout out of range", 'bots: [{ name: A }]\nroutines: [{ name: Sync, bot: A, schedule: { type: cron, expression: "0 9 * * *", timeZone: UTC }, prompt: Hi, timeoutMinutes: 9999 }]', "routines[0].timeoutMinutes"],
   ])("refuses %s (exit 2)", (_what, body, message) => {
     expect(refused(`version: 1\n${body}\n`)).toEqual({ message: expect.stringContaining(message), exitCode: 2 });
   });

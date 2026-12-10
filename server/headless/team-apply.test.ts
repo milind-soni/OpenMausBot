@@ -10,15 +10,16 @@ import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import type { VerbContext } from "./context.ts";
 import { Output } from "./output.ts";
-import { botPatch, botSkillDirs, reconcile, skillFilePath, teamExportVerb, type ApplyOptions } from "./team-apply.ts";
-import { loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
+import { botPatch, botSkillDirs, reconcile, routinePatch, skillFilePath, teamExportVerb, type ApplyOptions } from "./team-apply.ts";
+import { loadTeamFile, type DesiredBot, type DesiredRoutine, type TeamFile } from "./team-file.ts";
 
 type Rec = Record<string, any>;
 
-function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec } = {}) {
+function workspace(seed: { bots?: Rec[]; groups?: Rec[]; routines?: Rec[]; sections?: string[]; config?: Rec } = {}) {
   const state = {
     bots: (seed.bots ?? []).map((bot) => ({ busy: false, title: "", description: "", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, ...bot })) as Rec[],
     groups: seed.groups ?? [],
+    routines: seed.routines ?? [],
     sections: seed.sections ?? [],
     briefs: {} as Record<string, string>,
     skills: {} as Record<string, Record<string, { text: string; enabled: boolean }>>,
@@ -75,6 +76,25 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
     }
     if (m[1] === "bots" && m[3] === "skill-template") { (state.skills[bot!.id] ??= {})[body.name] = { text: body.text, enabled: body.enabled }; return {}; }
     if (m[1] === "groups" && method === "DELETE") { state.groups = state.groups.filter((group) => group.id !== m[2]); return { ok: true }; }
+    if (url.pathname === "/api/routines" && method === "GET") return { routines: state.routines };
+    if (url.pathname === "/api/routines" && method === "POST") {
+      const routine = { id: `routine-${++ids}`, target: "bot", runOn: "maus", enabled: true, ...body };
+      if (routine.overlap === "skip") delete routine.overlap;
+      if (!routine.sameConversation) delete routine.sameConversation;
+      state.routines.push(routine);
+      return { routine };
+    }
+    if (m[1] === "routines" && m.length === 3 && method === "PATCH") {
+      const routine = state.routines.find((candidate) => candidate.id === m[2]);
+      Object.assign(routine!, body);
+      if (routine!.overlap === "skip") delete routine!.overlap;
+      if (!routine!.sameConversation) delete routine!.sameConversation;
+      return { routine };
+    }
+    if (m[1] === "routines" && m.length === 3 && method === "DELETE") {
+      state.routines = state.routines.filter((routine) => routine.id !== m[2]);
+      return { ok: true };
+    }
     throw new Error(`no route for ${method} ${path}`);
   };
   const client: HeadlessClient = {
@@ -102,6 +122,7 @@ const file = (patch: Partial<TeamFile> = {}): TeamFile => ({
   path: "/files/launch-room.yaml", engines: [], warnings: [],
   teams: [{ name: "Launch Room", brief: "We rehearse a launch.", prune: true }],
   bots: [lead, priya], rooms: [{ name: "Rehearsal", team: "Launch Room", members: ["Room Lead", "Priya"], brief: "The room.", responder: "Room Lead" }],
+  routines: [],
   ...patch,
 });
 const options = (patch: Partial<ApplyOptions> = {}): ApplyOptions => ({ apply: true, prune: false, rotateSecrets: false, waitIdleMs: 0, env: {}, ...patch });
@@ -276,6 +297,92 @@ describe("team apply", () => {
     }
     await expect(reconcile(client, file({ bots: [{ ...lead, effort: "high" }], rooms: [] }), options({ apply: false }))).resolves.toBeDefined();
   });
+
+  it("creates cron routines paused by default, updates changed fields, renames via was:, and prunes only with --prune", async () => {
+    const triage: DesiredRoutine = {
+      name: "Weekly triage",
+      bot: "Room Lead",
+      schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" },
+      prompt: "Run inbox triage.\n",
+    };
+    const { client, writes, state } = workspace();
+    const plan = await reconcile(client, file({ routines: [triage] }), options({ apply: false }));
+    expect(plan.lines).toContain('routine "Weekly triage" for "Room Lead": create (45 8 * * 3 Europe/Madrid, paused)');
+    expect(writes).toEqual([]);
+
+    await reconcile(client, file({ routines: [triage] }), options());
+    expect(state.routines).toHaveLength(1);
+    expect(state.routines[0]).toMatchObject({
+      name: "Weekly triage", target: "bot", botId: "bot-1", enabled: false, prompt: "Run inbox triage.",
+      schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" },
+    });
+
+    // Idempotent second apply
+    writes.length = 0;
+    expect(await reconcile(client, file({ routines: [triage] }), options())).toMatchObject({ lines: [], created: 0, changed: 0, deleted: 0, writes: 0 });
+
+    // Turning it on externally is preserved when the file omits `enabled`
+    state.routines[0]!.enabled = true;
+    writes.length = 0;
+    expect(await reconcile(client, file({ routines: [triage] }), options())).toMatchObject({ lines: [], writes: 0 });
+
+    // Rename + field updates
+    const updated: DesiredRoutine = {
+      ...triage, name: "Wednesday triage", was: "Weekly triage",
+      schedule: { type: "cron", expression: "0 9 * * 3", timeZone: "Europe/Madrid" },
+      prompt: "Run inbox triage.\nInclude active 3.\n", enabled: false, overlap: "queue", sameConversation: true, timeoutMinutes: 20,
+    };
+    const renamed = await reconcile(client, file({ routines: [updated] }), options());
+    expect(renamed.lines).toEqual([
+      'routine "Wednesday triage" for "Room Lead": update renamed from "Weekly triage"; prompt 1 line changed; schedule → 0 9 * * 3 (Europe/Madrid); turn off; overlap skip → queue; same conversation on; timeout default → 20m',
+    ]);
+    expect(writes).toEqual([`PATCH /api/routines/${state.routines[0]!.id}`]);
+
+    // Unlisted routine kept by default, deleted with --prune in a prune: true team
+    writes.length = 0;
+    expect((await reconcile(client, file({ routines: [] }), options())).lines).toEqual([
+      'routine "Wednesday triage" for "Room Lead": not in file (kept; --prune deletes it)',
+    ]);
+    expect(writes).toEqual([]);
+    const pruned = await reconcile(client, file({ routines: [] }), options({ prune: true }));
+    expect(pruned.lines).toEqual(['routine "Wednesday triage" for "Room Lead": delete (not in file)']);
+    expect(state.routines).toEqual([]);
+  });
+
+  it("refuses a routine whose bot does not exist, or whose was: collides with an existing routine", async () => {
+    const { client, writes } = workspace({
+      sections: ["Launch Room"],
+      bots: [{ id: "b1", name: "Room Lead", section: "Launch Room" }],
+      routines: [
+        { id: "r1", target: "bot", botId: "b1", name: "Old", prompt: "a", enabled: false, schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } },
+        { id: "r2", target: "bot", botId: "b1", name: "New", prompt: "b", enabled: false, schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" } },
+      ],
+    });
+    const missingBot: DesiredRoutine = { name: "Ping", bot: "Nobody", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "Hi" };
+    await expect(reconcile(client, file({ bots: [lead], rooms: [], routines: [missingBot] }), options({ apply: false })))
+      .rejects.toThrow('routine "Ping": no bot named "Nobody"');
+    const collide: DesiredRoutine = { name: "New", was: "Old", bot: "Room Lead", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "UTC" }, prompt: "Hi" };
+    await expect(reconcile(client, file({ bots: [lead], rooms: [], routines: [collide] }), options({ apply: false })))
+      .rejects.toThrow('routine "New" for "Room Lead": both "Old" (its was:) and "New" exist');
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("routinePatch", () => {
+  const existing = {
+    id: "r1", target: "bot", botId: "b1", name: "Weekly triage", prompt: "Run triage.", enabled: true, runOn: "maus",
+    schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" },
+  };
+  const base: DesiredRoutine = {
+    name: "Weekly triage", bot: "Room Lead", prompt: "Run triage.\n",
+    schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" },
+  };
+
+  it("finds nothing to change when fields match and leaves omitted optional fields untouched", () => {
+    expect(routinePatch(base, existing)).toEqual({ patch: {}, changes: [] });
+    expect(routinePatch({ ...base, overlap: "skip", sameConversation: false, runOn: "maus" }, existing)).toEqual({ patch: {}, changes: [] });
+    expect(routinePatch({ ...base, prompt: undefined }, existing)).toEqual({ patch: {}, changes: [] });
+  });
 });
 
 describe("botPatch", () => {
@@ -373,6 +480,43 @@ describe("team export", () => {
       writes.length = 0;
       expect(await reconcile(client, back, options())).toMatchObject({ created: 0, changed: 0, deleted: 0, writes: 0 });
       expect(state.bots.find((bot) => bot.name === "Room Lead")!.soul).toContain(KEY);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it.each(["yaml", "json"])("round-trips cron routines in %s export, redacts routine prompt secrets, and skips unsupported routine types", async (extension) => {
+    const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const { client, writes, state } = workspace();
+    await reconcile(client, file(), options());
+    state.routines.push(
+      { id: "r1", target: "bot", botId: "bot-1", name: "Weekly triage", prompt: "Run inbox triage.", enabled: true, overlap: "queue", sameConversation: true, runOn: "maus", timeoutMinutes: 15,
+        schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" } },
+      { id: "r2", target: "bot", botId: "bot-1", name: "Secret check", prompt: `Ping with ${KEY}`, enabled: false, runOn: "maus",
+        schedule: { type: "cron", expression: "0 9 * * 1", timeZone: "UTC" } },
+      { id: "r3", target: "bot", botId: "bot-1", name: "Interval poll", prompt: "Poll", enabled: true, runOn: "maus",
+        schedule: { type: "interval", everyMinutes: 30 } },
+    );
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-routines-"));
+    try {
+      const out = join(dir, `team.${extension}`);
+      const ctx = { verb: "team export", flags: { out }, positionals: [], env: {}, io: { out: () => undefined, err: () => undefined, readStdin: async () => "" },
+        output: new Output({ out: () => undefined, err: () => undefined, readStdin: async () => "" }, {}), client: async () => client,
+        signal: new AbortController().signal, defaultWaitMs: 1_000, botShell: false, saved: null, interactive: false, confirm: async () => false, openBrowser: async () => false } as VerbContext;
+      const exported = await teamExportVerb(ctx);
+      expect(exported.result).toMatchObject({ routines: 2 });
+      expect((exported.result as Rec).redacted).toContain('routine "Secret check" for "Room Lead" prompt');
+      expect((exported.result as Rec).skipped).toContain('routine "Interval poll" for "Room Lead": interval schedule is not exported in a team file');
+      expect(readFileSync(out, "utf8")).not.toContain(KEY);
+
+      const back = loadTeamFile(out);
+      expect(back.routines).toHaveLength(2);
+      expect(back.routines.find((r) => r.name === "Secret check")).not.toHaveProperty("prompt");
+
+      writes.length = 0;
+      const reapplied = await reconcile(client, back, options());
+      expect(reapplied).toMatchObject({ created: 0, changed: 0, deleted: 0, writes: 0 });
+      expect(state.routines.find((r) => r.id === "r2")!.prompt).toContain(KEY);
     } finally {
       await removeTempDir(dir);
     }

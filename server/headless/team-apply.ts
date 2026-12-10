@@ -15,6 +15,9 @@ import { explain, type HeadlessClient } from "./client.ts";
 import type { VerbContext, VerbOutcome } from "./context.ts";
 import { applyEngine, ENGINE_KINDS, readSecret } from "./engine.ts";
 import { everyTool, loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
+import { exportRoutines, reconcileRoutines, routinePatch } from "./team-routines.ts";
+
+export { routinePatch };
 
 type Rec = Record<string, any>;
 const enc = encodeURIComponent;
@@ -320,12 +323,14 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     if (options.apply) await tool("update_channel", { channel_id: existing.id, ...change });
   }
 
+  const deletedBotIds = new Set<string>();
   for (const team of file.teams) {
     const section = sectionNamed(team.name);
     if (!section) continue;
     const listed = new Set(file.bots.flatMap((bot) => [key(bot.name), ...(bot.was ? [key(bot.was)] : [])]));
     for (const bot of (current.bots ?? []).filter((candidate: Rec) => !candidate.hidden && key(candidate.section) === key(section) && !listed.has(key(candidate.name)))) {
       if (!options.prune || !team.prune) { note(`bot "${bot.name}": not in file (kept${team.prune ? "; --prune deletes it" : ""})`, "kept"); continue; }
+      deletedBotIds.add(bot.id);
       note(`bot "${bot.name}": delete (not in file)`, "deleted");
       if (options.apply) await write(`/api/bots/${enc(bot.id)}`, { method: "DELETE" });
     }
@@ -336,6 +341,21 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
       if (options.apply) await write(`/api/groups/${enc(group.id)}`, { method: "DELETE" });
     }
   }
+
+  await reconcileRoutines({
+    client,
+    routines: file.routines,
+    teams: file.teams,
+    currentBots: current.bots ?? [],
+    createdBots: created,
+    botId,
+    sectionNamed,
+    deletedBotIds,
+    apply: options.apply,
+    prune: options.prune,
+    note,
+    write,
+  });
   return tally;
 }
 
@@ -474,6 +494,8 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
         : responder.kind === "member" && byId.has(responder.botId) ? { responder: byId.get(responder.botId) } : {}),
     };
   });
+  const allRoutines: Rec[] = (await client.json<Rec>("/api/routines")).routines ?? [];
+  const routineEntries = exportRoutines(allRoutines, bots, clean, skipped);
   const config = await client.json<Rec>("/api/config");
   const engines: Rec = {};
   for (const [kind, spec] of Object.entries(ENGINE_KINDS)) {
@@ -483,16 +505,16 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
       ...(kind === "claude" && config.anthropic?.everyClaudeBot === false ? { everyClaudeBot: false } : {}) };
   }
   const document = { version: 1, ...(Object.keys(engines).length ? { engines } : {}), ...(teamEntries.length ? { teams: teamEntries } : {}),
-    bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}) };
+    bots: botEntries, ...(roomEntries.length ? { rooms: roomEntries } : {}), ...(routineEntries.length ? { routines: routineEntries } : {}) };
   if (!botEntries.length) throw new HeadlessError("no bots to export", EXIT.failed);
   const serialized = /\.json$/i.test(out)
     ? `${JSON.stringify(document, null, 2)}\n`
     : `# Written by openmausbot team export on ${new Date().toISOString().slice(0, 10)}.\n# Engine keys are placeholders (SET_ME): set them before applying this elsewhere.\n${stringifyYaml(document, { lineWidth: 0 })}`;
   writeFileSync(resolve(out), serialized);
   return {
-    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
+    result: { ok: true, file: resolve(out), teams: teamEntries.length, bots: botEntries.length, rooms: roomEntries.length, routines: routineEntries.length, skills, engines: Object.keys(engines), skipped, redacted },
     exitCode: EXIT.done,
-    human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills.`,
+    human: [`Wrote ${out}: ${teamEntries.length} teams, ${botEntries.length} bots, ${roomEntries.length} rooms, ${skills} skills${routineEntries.length ? `, ${routineEntries.length} routines` : ""}.`,
       ...(Object.keys(engines).length ? ["Engine keys are placeholders (SET_ME): set them before applying it elsewhere."] : []),
       ...(redacted.length ? [`A secret was taken out of: ${redacted.join(", ")} (apply leaves those as they are).`] : []),
       ...skipped.map((line) => `not exported: ${line}`)],

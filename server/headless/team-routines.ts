@@ -1,0 +1,199 @@
+// Routine reconciliation and export for `openmausbot team apply` / `team export`.
+import { lineDiff } from "../../shared/line-diff.ts";
+import { EXIT, HeadlessError } from "./args.ts";
+import type { HeadlessClient } from "./client.ts";
+import type { DesiredRoutine, DesiredTeam } from "./team-file.ts";
+
+type Rec = Record<string, any>;
+const enc = encodeURIComponent;
+const key = (name: string | undefined) => (name ?? "").trim().toLowerCase();
+const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
+
+function changedLines(before: string, after: string): number {
+  const diff = lineDiff(before.trim(), after.trim());
+  return Math.max(diff.filter((line) => line.startsWith("+")).length, diff.filter((line) => line.startsWith("-")).length);
+}
+
+export function routinePatch(desired: DesiredRoutine, existing: Rec): { patch: Rec; changes: string[] } {
+  const patch: Rec = {};
+  const changes: string[] = [];
+  if (existing.name !== desired.name) {
+    patch.name = desired.name;
+    changes.push(`renamed from "${existing.name}"`);
+  }
+  if (desired.prompt !== undefined && String(existing.prompt ?? "").trim() !== desired.prompt.trim()) {
+    patch.prompt = desired.prompt.trim();
+    changes.push(`prompt ${lines(changedLines(String(existing.prompt ?? ""), desired.prompt))} changed`);
+  }
+  const schedule: Rec = existing.schedule ?? {};
+  if (schedule.type !== "cron" || schedule.expression !== desired.schedule.expression || schedule.timeZone !== desired.schedule.timeZone) {
+    patch.schedule = desired.schedule;
+    changes.push(`schedule → ${desired.schedule.expression} (${desired.schedule.timeZone})`);
+  }
+  if (desired.enabled !== undefined && Boolean(existing.enabled) !== desired.enabled) {
+    patch.enabled = desired.enabled;
+    changes.push(desired.enabled ? "turn on" : "turn off");
+  }
+  if (desired.overlap !== undefined && (existing.overlap ?? "skip") !== desired.overlap) {
+    patch.overlap = desired.overlap;
+    changes.push(`overlap ${existing.overlap ?? "skip"} → ${desired.overlap}`);
+  }
+  if (desired.sameConversation !== undefined && Boolean(existing.sameConversation) !== desired.sameConversation) {
+    patch.sameConversation = desired.sameConversation;
+    changes.push(`same conversation ${desired.sameConversation ? "on" : "off"}`);
+  }
+  if (desired.runOn !== undefined && (existing.runOn ?? "maus") !== desired.runOn) {
+    patch.runOn = desired.runOn;
+    changes.push(`run on ${existing.runOn ?? "maus"} → ${desired.runOn}`);
+  }
+  if (desired.timeoutMinutes !== undefined && existing.timeoutMinutes !== desired.timeoutMinutes) {
+    patch.timeoutMinutes = desired.timeoutMinutes;
+    changes.push(`timeout ${existing.timeoutMinutes ?? "default"} → ${desired.timeoutMinutes}m`);
+  }
+  return { patch, changes };
+}
+
+export interface ReconcileRoutinesDeps {
+  client: HeadlessClient;
+  routines: DesiredRoutine[];
+  teams: DesiredTeam[];
+  currentBots: Rec[];
+  createdBots: ReadonlySet<string>;
+  botId(name: string): string | undefined;
+  sectionNamed(name: string): string | undefined;
+  deletedBotIds: ReadonlySet<string>;
+  apply: boolean;
+  prune: boolean;
+  note(line: string, kind: "created" | "changed" | "unchanged" | "deleted" | "kept"): void;
+  write(path: string, init: RequestInit): Promise<any>;
+}
+
+const findRoutine = (routines: Rec[], botId: string, name: string) =>
+  routines.find((routine) => routine.target === "bot" && routine.botId === botId && key(routine.name) === key(name));
+
+export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<void> {
+  if (!deps.routines.length && !deps.teams.length) return;
+  const existingRoutines: Rec[] = (await deps.client.json<Rec>("/api/routines")).routines ?? [];
+
+  // Validate every target bot, rename collision, and redacted create before writing any routine.
+  const resolved: Array<{ desired: DesiredRoutine; targetBotId: string; existing?: Rec }> = [];
+  for (const desired of deps.routines) {
+    const targetBotId = deps.botId(desired.bot) ?? (!deps.apply && deps.createdBots.has(key(desired.bot)) ? `new:${desired.bot}` : undefined);
+    if (!targetBotId) {
+      throw new HeadlessError(`routine "${desired.name}": no bot named "${desired.bot}"`, EXIT.failed);
+    }
+    const isNewBot = targetBotId.startsWith("new:");
+    const old = !isNewBot && desired.was ? findRoutine(existingRoutines, targetBotId, desired.was) : undefined;
+    const taken = !isNewBot ? findRoutine(existingRoutines, targetBotId, desired.name) : undefined;
+    if (old && taken && old.id !== taken.id) {
+      throw new HeadlessError(
+        `routine "${desired.name}" for "${desired.bot}": both "${old.name}" (its was:) and "${taken.name}" exist`,
+        EXIT.failed,
+        "delete or rename one of them, or take was: out of the file",
+      );
+    }
+    const existing = old ?? taken;
+    if (!existing && desired.prompt === undefined) {
+      throw new HeadlessError(
+        `routine "${desired.name}" for "${desired.bot}": its prompt has a secret taken out («redacted …»), so it cannot be created`,
+        EXIT.failed,
+      );
+    }
+    resolved.push({ desired, targetBotId, existing });
+  }
+
+  const keptIds = new Set<string>();
+  for (const { desired, targetBotId, existing } of resolved) {
+    if (!existing) {
+      const enabled = desired.enabled ?? false;
+      deps.note(
+        `routine "${desired.name}" for "${desired.bot}": create (${desired.schedule.expression} ${desired.schedule.timeZone}, ${enabled ? "on" : "paused"})`,
+        "created",
+      );
+      if (deps.apply) {
+        await deps.write("/api/routines", {
+          method: "POST",
+          body: JSON.stringify({
+            name: desired.name,
+            prompt: desired.prompt!.trim(),
+            target: "bot",
+            botId: targetBotId,
+            schedule: desired.schedule,
+            enabled,
+            ...(desired.overlap !== undefined ? { overlap: desired.overlap } : {}),
+            ...(desired.sameConversation !== undefined ? { sameConversation: desired.sameConversation } : {}),
+            ...(desired.runOn !== undefined ? { runOn: desired.runOn } : {}),
+            ...(desired.timeoutMinutes !== undefined ? { timeoutMinutes: desired.timeoutMinutes } : {}),
+          }),
+        });
+      }
+      continue;
+    }
+    keptIds.add(existing.id);
+    const { patch, changes } = routinePatch(desired, existing);
+    if (!changes.length) {
+      deps.note("", "unchanged");
+      continue;
+    }
+    deps.note(`routine "${desired.name}" for "${desired.bot}": update ${changes.join("; ")}`, "changed");
+    if (deps.apply) {
+      await deps.write(`/api/routines/${enc(existing.id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+    }
+  }
+
+  const botById = new Map(deps.currentBots.map((bot) => [bot.id as string, bot]));
+  for (const team of deps.teams) {
+    const section = deps.sectionNamed(team.name);
+    if (!section) continue;
+    for (const routine of existingRoutines) {
+      if (routine.target !== "bot" || keptIds.has(routine.id)) continue;
+      const bot = botById.get(routine.botId);
+      if (!bot || bot.hidden || key(bot.section) !== key(section) || deps.deletedBotIds.has(bot.id)) continue;
+      if (!deps.prune || !team.prune) {
+        deps.note(`routine "${routine.name}" for "${bot.name}": not in file (kept${team.prune ? "; --prune deletes it" : ""})`, "kept");
+        continue;
+      }
+      deps.note(`routine "${routine.name}" for "${bot.name}": delete (not in file)`, "deleted");
+      if (deps.apply) await deps.write(`/api/routines/${enc(routine.id)}`, { method: "DELETE" });
+    }
+  }
+}
+
+export function exportRoutines(
+  allRoutines: Rec[],
+  exportedBots: Rec[],
+  clean: (text: string, where: string) => string,
+  skipped: string[],
+): Rec[] {
+  const byId = new Map(exportedBots.map((bot) => [bot.id as string, bot.name as string]));
+  const entries: Rec[] = [];
+  for (const routine of allRoutines) {
+    if (!byId.has(routine.botId)) continue;
+    const botName = byId.get(routine.botId)!;
+    const label = `routine "${routine.name}" for "${botName}"`;
+    if (routine.target !== "bot") {
+      skipped.push(`${label}: target "${routine.target}" is not exported in a team file`);
+      continue;
+    }
+    if (routine.schedule?.type !== "cron") {
+      skipped.push(`${label}: ${routine.schedule?.type ?? "unknown"} schedule is not exported in a team file`);
+      continue;
+    }
+    if (routine.botIds?.length || routine.script || routine.checks?.length || routine.attachments?.length || routine.modelSelection) {
+      skipped.push(`${label}: uses fields not yet exported in a team file`);
+      continue;
+    }
+    entries.push({
+      name: routine.name,
+      bot: botName,
+      schedule: { type: "cron", expression: routine.schedule.expression, timeZone: routine.schedule.timeZone },
+      prompt: clean(String(routine.prompt ?? ""), `${label} prompt`),
+      enabled: Boolean(routine.enabled),
+      ...(routine.overlap === "queue" ? { overlap: "queue" } : {}),
+      ...(routine.sameConversation ? { sameConversation: true } : {}),
+      ...(routine.runOn && routine.runOn !== "maus" ? { runOn: routine.runOn } : {}),
+      ...(routine.timeoutMinutes !== undefined ? { timeoutMinutes: routine.timeoutMinutes } : {}),
+    });
+  }
+  return entries;
+}
