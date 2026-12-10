@@ -5,7 +5,14 @@ import { createInterface } from "node:readline";
 const dump = (row) => appendFileSync(process.env.FAKE_PI_LIFECYCLE_DUMP, JSON.stringify(row) + "\n");
 const send = (frame) => process.stdout.write(JSON.stringify(frame) + "\n");
 const reply = (command, data) => send({ type: "response", command, success: true, data });
-const model = { provider: "fixture", id: "default" };
+const argv = process.argv.slice(2);
+const asked = argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : null;
+// Like pi 1.8.0 at launch: an unknown --model ends pi; a missing exact id opens its nearest match.
+if (asked === "refused") {
+  process.stderr.write('Error: Model "fixture/refused" not found. Use --list-models to see available models.\n');
+  process.exit(1);
+}
+const model = { provider: "fixture", id: asked === "near" ? "near-match" : asked ?? "default" };
 
 // Like Pi, ends its own tool processes on TERM, which takes a moment, then exits.
 process.on("SIGTERM", () => setTimeout(() => { dump({ terminated: true }); process.exit(143); }, 100));
@@ -13,7 +20,7 @@ setInterval(() => {}, 1_000);
 createInterface({ input: process.stdin }).on("line", (line) => {
   const cmd = JSON.parse(line);
   if (cmd.type === "get_available_models") {
-    process.stdout.write(JSON.stringify({ type: "response", command: cmd.type, success: true, data: { models: [model] } }) + "\n", () => process.exit(0));
+    process.stdout.write(JSON.stringify({ type: "response", command: cmd.type, success: true, data: { models: [{ provider: "fixture", id: "default" }] } }) + "\n", () => process.exit(0));
   }
   if (cmd.type === "get_state") {
     reply(cmd.type, { sessionFile: "fixture-session.jsonl", model });

@@ -45,26 +45,27 @@ function cloudHome(threads: Record<string, any[]>, routines: Array<{ id: string;
 }
 
 describe("settling a Cloud home's people at start (server/cloud-home-settle.ts)", () => {
-  it("finds only the owner, says so once, and marks routines a webhook's run made or changed as from outside", () => {
-    const home = cloudHome({ chat: [line("m1", OWNER)], hook: [line("payload"), card("hooked"), card("changed", "update")], other: [line("m2", OWNER), card("mine"), card("changed")] },
-      [{ id: "hooked", sourceThreadId: "hook" }, { id: "mine", sourceThreadId: "other" }, { id: "changed", sourceThreadId: "other" }],
-      { hooked: NOBODY, mine: NOBODY, changed: NOBODY }, { webhookRuns: ["hook"] });
+  it("finds only the owner, says so once, and marks routines made or changed where a Bot API key wrote as from outside", () => {
+    const home = cloudHome({ chat: [line("m1", OWNER)], keyed: [{ ...line("k1"), via: "api" }, card("viaKey"), card("changed", "update")], other: [line("m2", OWNER), card("mine"), card("changed")] },
+      [{ id: "viaKey", sourceThreadId: "keyed" }, { id: "mine", sourceThreadId: "other" }, { id: "changed", sourceThreadId: "other" }],
+      { viaKey: NOBODY, mine: NOBODY, changed: NOBODY });
     expect(home.settle().solo()).toBe(true);
     expect(home.record()).toMatchObject({ peopleChecked: true });
     expect(home.record()).not.toHaveProperty("sharedSince");
-    expect(home.authors.writer("hooked")).toBe(CLOUD_OUTSIDE_KEY);
+    expect(home.authors.writer("viaKey")).toBe(CLOUD_OUTSIDE_KEY);
     expect(home.authors.writer("changed")).toBe(CLOUD_OUTSIDE_KEY);
     expect(home.authors.writer("mine")).toBe(OWNER);
   });
 
-  it("leaves a routine made in the follow-up of a wait a person's own turn set as it was written, and marks one from a wait nothing vouches for", () => {
-    const home = cloudHome({ chat: [line("m1", OWNER)], owners: [line("follow-up"), card("after-owner")], persons: [line("follow-up"), card("after-person")], unknown: [line("follow-up"), card("after-unknown")] },
-      [{ id: "after-owner", sourceThreadId: "owners" }, { id: "after-person", sourceThreadId: "persons" }, { id: "after-unknown", sourceThreadId: "unknown" }],
-      { "after-owner": NOBODY, "after-person": NOBODY, "after-unknown": NOBODY }, { waitRuns: { owners: "owner", persons: "person", unknown: undefined } });
+  it("leaves a routine a webhook's run, or a wait's follow-up, made as it was written: a webhook leaves no mark on the conversation", () => {
+    const home = cloudHome({ chat: [line("m1", OWNER)], hook: [line("payload"), card("hooked")], unknown: [line("follow-up"), card("after-unknown")],
+      posted: [line("m3", OWNER), { id: "w1", role: "bot", kind: "text", text: "payload", webhookPost: true }, card("after-post")] },
+      [{ id: "hooked", sourceThreadId: "hook" }, { id: "after-unknown", sourceThreadId: "unknown" }, { id: "after-post", sourceThreadId: "posted" }],
+      { hooked: NOBODY, "after-unknown": NOBODY, "after-post": NOBODY }, { webhookRuns: ["hook"], waitRuns: { unknown: undefined } });
     home.settle();
-    expect(home.authors.writer("after-owner")).not.toBe(CLOUD_OUTSIDE_KEY);
-    expect(home.authors.writer("after-person")).not.toBe(CLOUD_OUTSIDE_KEY);
-    expect(home.authors.writer("after-unknown")).toBe(CLOUD_OUTSIDE_KEY);
+    expect(home.authors.writer("hooked")).toBe(NOBODY);
+    expect(home.authors.writer("after-unknown")).toBe(NOBODY);
+    expect(home.authors.writer("after-post")).toBe(OWNER);
   });
 
   it("is shared on any trace of a second person, and the first one after a start that found only the owner keeps what the owner made alone", () => {
@@ -95,7 +96,7 @@ describe("settling a Cloud home's people at start (server/cloud-home-settle.ts)"
     settled.share();
     expect(settled.solo()).toBe(false);
     expect(home.authors.writer("desktop")).toBe(OWNER);
-    expect(home.authors.writer("hooked")).toBe(CLOUD_OUTSIDE_KEY);
+    expect(home.authors.writer("hooked")).toBe(OWNER);
     expect(home.record().sharedSince).toEqual(expect.any(Number));
     expect(home.settle().solo()).toBe(false);
   });
