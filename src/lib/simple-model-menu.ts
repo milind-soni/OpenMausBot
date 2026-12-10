@@ -95,6 +95,8 @@ export interface SimpleMenuInput {
   refreshing?: string | null;
   hiddenSignedOut?: number;
   hiddenSignInForOwn?: ReadonlySet<string>;
+  /** A menu with no reasoning row of its own lists one row per Antigravity thinking level, so the level stays selectable. */
+  expandVariants?: boolean;
 }
 
 export function providerName(instance: InstanceInfo): string {
@@ -104,11 +106,11 @@ export function providerName(instance: InstanceInfo): string {
   return engineDisplayName(instance).replace(/\s*\((?:API key|API|chave de API)\)$/i, "") || engineDisplayName(instance);
 }
 
+/** Antigravity's thinking level, named beside its model: the menu lists each model once and takes the level in its
+ * reasoning row, so the closed picker is where a pick shows. Any other engine keeps the model's name alone. */
 export function variantSuffix(instance: InstanceInfo | undefined, model: string, variant?: string): string {
-  const option = instance?.models.options.find((candidate) => candidate.id === model);
-  if (!instance || !option || variant === undefined) return "";
-  const listed = modelChoices(instance, [option]).some((choice) => choice.variant === variant);
-  const label = listed ? option.variants?.find((candidate) => candidate.id === variant)?.label : undefined;
+  if (instance?.driverKind !== "antigravityAgent" || variant === undefined) return "";
+  const label = instance.models.options.find((candidate) => candidate.id === model)?.variants?.find((candidate) => candidate.id === variant)?.label;
   return label ? ` · ${label}` : "";
 }
 
@@ -125,11 +127,12 @@ export function repeatedModelLabels(options: readonly ModelOption[]): Set<string
   return repeated;
 }
 
-function listedModels(instance: InstanceInfo) {
+function listedModels(instance: InstanceInfo, expandVariants: boolean) {
   const signedOut = !isCustomOnly(instance) && needsSignIn(instance);
-  const own = signedOut ? [] : modelChoices(instance, instance.models.options.filter((option) => !option.custom));
+  const own = signedOut ? [] : instance.models.options.filter((option) => !option.custom);
   const local = partitionCustomModels(instance.models.options.filter((option) => option.custom));
-  return { signedOut, own, all: [...own, ...local.pinned, ...local.rest] };
+  const listed = expandVariants ? modelChoices(instance, own) : own;
+  return { signedOut, own: listed, all: [...listed, ...local.pinned, ...local.rest] };
 }
 
 function localFrom(rows: readonly MenuModelRow[], mixed: boolean): number | null {
@@ -170,8 +173,8 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
 }
 
 export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
-  const { listed, selection, bot, expanded, probing } = input;
-  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance)]));
+  const { listed, selection, bot, expanded, probing, expandVariants = false } = input;
+  const models = new Map(listed.map((instance) => [instance.instanceId, listedModels(instance, expandVariants)]));
   const total = listed.filter((instance) => !instance.policy && !needsCli(instance))
     .reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0);
   const search = total > SIMPLE_SEARCH_AFTER || listed.some((instance) => takesTypedModels(instance) && !instance.policy && !needsCli(instance));

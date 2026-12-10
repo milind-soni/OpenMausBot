@@ -122,6 +122,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
     const built = simpleModelMenu({
       instances: state.instances, listed, selection: current ?? NO_SELECTION,
       bot: { name: bot.name, selection: bot.modelSelection }, query, expanded, probing: NOTHING_PROBED, loading, refreshing,
+      expandVariants: true,
     });
     const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
     const groups = built.groups.map((group) => {

@@ -671,14 +671,23 @@ describe("the model picker in Simple mode", () => {
     expect(render(forBot, { contained: true }).html).toContain(">Gemini 3.8 Flash</span><span class=\"shrink-0 whitespace-pre\"> · Medium</span>");
   });
 
-  it("dispatches a picked Antigravity thinking level from its menu row (#4160)", () => {
+  it("lists an Antigravity model once and takes its thinking level from the thinking row (#4160)", () => {
     const variants = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }];
     fixture.instances = [{ ...engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
       { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", variants },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", variants },
     ]), capabilities: { modelVariants: true } }];
-    pane(open(bot(undefined, "antigravity", "gemini-3.8-flash"), { contained: true }))!.props.onPick(instance("antigravity"), "gemini-3.8-flash", "medium");
+    const opened = open(bot(undefined, "antigravity", "gemini-3.8-flash"));
+    expect(labels(opened, "antigravity")).toEqual(["Gemini 4 Neon"]);
+    pane(opened)!.props.onPick(instance("antigravity"), "gemini-4-neon");
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
-      type: "setModel", selection: expect.objectContaining({ instanceId: "antigravity", model: "gemini-3.8-flash", variant: "medium" }),
+      type: "setModel", selection: { instanceId: "antigravity", model: "gemini-4-neon" },
+    }));
+    const row = (pane(opened)!.props.thinking as { variants: ReactElement<ComponentProps<typeof ModelVariantRow>> }).variants;
+    const select = nodes(ModelVariantRow(row.props)).find((node) => node.type === Select)!;
+    (select.props.onChange as (event: unknown) => void)({ target: { value: "1" } });
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "setModel", selection: { instanceId: "antigravity", model: "gemini-3.8-flash", variant: "medium" },
     }));
   });
 

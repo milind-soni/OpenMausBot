@@ -244,7 +244,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
         <span className="min-w-0 truncate" title={whose}>{whose}</span>
       </div>
       {fullPane || <SimpleModelMenu
-        menu={simpleModelMenu({ instances: engines, listed: engines, selection, bot: { name: profile.name, selection: botSelection, follows }, query, expanded, probing: new Set(), loading: false })}
+        menu={simpleModelMenu({ instances: engines, listed: engines, selection, bot: { name: profile.name, selection: botSelection, follows }, query, expanded, probing: new Set(), loading: false, expandVariants: true })}
         query={query} bot={profile} idPrefix={menuId} thinking={thinking}
         botModel={{ label: modelName(botEngine, botSelection.model, botSelection.variant), title: `${botEngine ? `${engineDisplayName(botEngine)} · ` : ""}${modelName(botEngine, botSelection.model, botSelection.variant)}` }}
         onQuery={setQuery} onPick={pick} onPickCurrent={() => close(true)}

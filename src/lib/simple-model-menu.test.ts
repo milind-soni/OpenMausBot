@@ -32,6 +32,11 @@ const codex = engine("codex", "codex", "Codex", "subscription", [{ id: "gpt-5.6"
 const cursor = engine("cursor", "cursorAgent", "Cursor", "subscription", [{ id: "auto", label: "Auto" }]);
 const openaiKey = engine("openai", "openai-compat", "OpenAI", "api", [{ id: "gpt-5.6", label: "GPT-5.6" }]);
 const claudeKey = engine("claudeApi", "claudeAgent", "Claude (API key)", "api", claudeModels.slice(0, 2));
+const thinkingLevels = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }];
+const antigravity = engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", variants: thinkingLevels },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon", variants: thinkingLevels },
+], { capabilities: { modelVariants: true } });
 const pi = engine("pi", "piAgent", "pi", "custom", [
   { id: "llama", label: "Llama 4", custom: true },
   { id: "gemma", label: "Gemma 4", custom: true, loaded: true },
@@ -69,6 +74,30 @@ describe("a starred model", () => {
     const built = menu([claude()]);
     expect(built.favorites.map((entry) => entry.row.label)).toEqual(["Haiku 5"]);
     expect(rows(built)).toEqual(["Haiku 5", "Fable 5.1", "Fable 5", "Opus 5.5"]);
+  });
+
+  it("carries a star saved on a thinking level over to its model, and leaves the level key", () => {
+    const level = JSON.stringify(["gemini-4-neon", "high"]);
+    stored.set("omb-favorite-models", JSON.stringify([favoriteKey("antigravity", level)]));
+    forgetFavoriteModelsForTest();
+    const built = menu([antigravity]);
+    expect(built.favorites.map((entry) => entry.row.label)).toEqual(["Gemini 4 Neon"]);
+    expect(favoriteModels().has(favoriteKey("antigravity", "gemini-4-neon"))).toBe(true);
+    expect(favoriteModels().has(favoriteKey("antigravity", level))).toBe(true);
+    toggleFavoriteModel("antigravity", "gemini-4-neon");
+    expect(favoriteModels().has(favoriteKey("antigravity", "gemini-4-neon"))).toBe(false);
+    expect(favoriteModels().has(favoriteKey("antigravity", level))).toBe(false);
+  });
+
+  it("lists one row per thinking level for a menu with no reasoning row of its own", () => {
+    const built = menu([antigravity], { expandVariants: true, expanded: new Set(["antigravity"]) });
+    expect(rows(built)).toEqual([
+      "Gemini 3.8 Flash · Low", "Gemini 3.8 Flash · Medium",
+      "Gemini 4 Neon · Low", "Gemini 4 Neon · Medium",
+    ]);
+    expect(body(built)).toMatchObject({ kind: "models", total: 4 });
+    const group = body(built);
+    expect(group.kind === "models" ? group.rows[0] : undefined).toMatchObject({ model: "gemini-3.8-flash", variant: "low" });
   });
 
   it("pins every provider's starred models above the providers, newest first", () => {
@@ -284,17 +313,21 @@ describe("the Simple model menu", () => {
     expect(modelName(cursor, "gone-model")).toBe("gone-model");
   });
 
-  it("names the picked Antigravity thinking level on the current model, as its row in the list does (#4160)", () => {
+  it("lists each Antigravity model once, and names the picked thinking level beside the current model (#4160)", () => {
     const variants = [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }];
     const gemini = engine("antigravity", "antigravityAgent", "Google Gemini", "subscription", [
       { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", variants },
+      { id: "gemini-4-neon", label: "Gemini 4 Neon", variants },
+      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
     ], { capabilities: { modelVariants: true } });
     const picked = menu([gemini], { selection: { instanceId: "antigravity", model: "gemini-3.8-flash", variant: "medium" } });
     expect(picked.current).toMatchObject({ label: "Gemini 3.8 Flash · Medium" });
     expect(picked.current?.title).toBe("Google Gemini · Gemini 3.8 Flash · Medium");
+    expect(rows(picked)).toEqual(["Gemini 4 Neon", "Orchestrator (Carbon)"]);
+    expect(menu([gemini], { selection: { instanceId: "antigravity", model: "gemini-4-neon" } }).groups[0]!.body)
+      .toMatchObject({ kind: "models", total: 3 });
     const pickedLow = menu([gemini], { selection: { instanceId: "antigravity", model: "gemini-3.8-flash", variant: "low" } });
     expect(pickedLow.current).toMatchObject({ label: "Gemini 3.8 Flash · Low" });
-    expect(rows(picked)).toEqual(["Gemini 3.8 Flash · Low"]);
     expect(modelName(gemini, "gemini-3.8-flash")).toBe("Gemini 3.8 Flash");
     expect(modelName(gemini, "gemini-3.8-flash", "gone")).toBe("Gemini 3.8 Flash");
     expect(modelName({ ...gemini, driverKind: "opencodeGo" }, "gemini-3.8-flash", "medium")).toBe("Gemini 3.8 Flash");
