@@ -470,8 +470,7 @@ export async function stopCua({ restarting = false } = {}) {
     }
   }
   if (!startupAbort && connectionStore.get()) {
-    // A restart stops and restarts the host: only a real shutdown reports the host stopped.
-    if (!restarting) persistAndNotify({ mode: "unavailable", reason: "desktop-host-stopped" });
+    persistAndNotify({ mode: "unavailable", reason: restarting ? "desktop-host-restarting" : "desktop-host-stopped" });
   }
 }
 
@@ -481,7 +480,6 @@ function restartCua() {
   const platformLabel = process.platform === "darwin" ? "macOS" : "Windows";
   macRetry ??= (async () => {
     try {
-      // The stop here is half of a restart, not a shutdown: the host is coming straight back.
       const stopping = stopCua({ restarting: true });
       const generation = lifecycleGeneration;
       await stopping;
