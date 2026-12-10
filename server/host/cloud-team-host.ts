@@ -5,7 +5,7 @@
 import type { ThreadAudiences } from "../bot-visibility.ts";
 import { type Audience, baseBotId, layerAudience, layerId, mayRead, memberAudience, audienceMember, threadAudienceFrom } from "../audience.ts";
 import type { CloudTeam, TeamRole } from "../cloud-team.ts";
-import { createPeopleAbout, type PeopleAbout, type PersonProfilePatch, type SeedField } from "../people-about.ts";
+import { ABOUT_ME_MAX, createPeopleAbout, type PeopleAbout, type PersonProfilePatch, type SeedField } from "../people-about.ts";
 import { personKey } from "../person-key.ts";
 import { ensureWorkspace, loadMemory, workspaceDir } from "../workspace.ts";
 import type { EngineHomes } from "../engine-homes/engine-homes.ts";
@@ -49,6 +49,10 @@ export interface CloudTeamHostDeps {
      * typed into the server's profile later, or moved to someone else, would leave a stale record behind and go on
      * reading a conversation as its own when the server's one profile is now the right answer. */
     ownerKey(): string | null;
+    /** Whether this key is one of the server's own devices rather than a member: a live session signed in with no
+     * address, whose key is its session's and so never equal to `ownerKey`. A device paired with a code is the owner's
+     * (host/person-names.ts selfHostedMember), so without this a conversation it started would read as a member's. */
+    ownDevice(person: string): boolean;
   };
 }
 
@@ -130,13 +134,17 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     if (people.profile(person).email !== email) people.saveProfile(person, { email });
     return person;
   };
+  /** Whether a key is the server's own rather than a member's: the address the server's profile names, or one of its
+   * own devices signed in with no address at all. */
+  const selfHostedOwnPerson = (person: string): boolean =>
+    person === deps.selfHosted!.ownerKey() || deps.selfHosted!.ownDevice(person);
   /** Whose About me a turn on a self-hosted server gets: the member whose own conversation this is, which is the person
    * the server already records as its starter (server/thread-starters.ts). Nobody for a room, for a conversation with no
    * recorded starter and for the owner's own, so those get the server's one profile exactly as before. */
   const selfHostedThreadPerson = (threadId: string): string | null => {
     if (team || !deps.selfHosted || deps.store.groupByThread(threadId)) return null;
     const starter = deps.starters.get(threadId);
-    return !starter || deps.markers.has(starter) || starter === deps.selfHosted.ownerKey() ? null : starter;
+    return !starter || deps.markers.has(starter) || selfHostedOwnPerson(starter) ? null : starter;
   };
   /** The member a memory layer belongs to on a self-hosted server, for the facts a turn saved into it. Null off that
    * server, for a bot's own folder, for a room's layer, for a marker and for the owner's. Never gated on a record
@@ -144,7 +152,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   const selfHostedLayerPerson = (layerOrBotId: string): string | null => {
     if (team || !deps.selfHosted) return null;
     const person = audienceMember(layerAudience(layerOrBotId));
-    return !person || deps.markers.has(person) || person === deps.selfHosted.ownerKey() ? null : person;
+    return !person || deps.markers.has(person) || selfHostedOwnPerson(person) ? null : person;
   };
   /** "You" for a member of a self-hosted server: their own About me and picture, the name they chose here, and the
    * address they signed in with. Null for the owner, who keeps the server's one profile, and anywhere on a team. */
@@ -202,6 +210,10 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
       if (!person) return team ? 0 : null;
       const planned = plan(people.read(person));
       if (!planned) return 0;
+      // A member's own About me is kept to ABOUT_ME_MAX (people-about.ts), which is shorter than the plan's own limit,
+      // so a longer one would be cut on the way to disk and the facts reported kept all the same. Refuse it whole
+      // instead, and never offer it to the server's one About me, which is the owner's and not theirs.
+      if (!team && planned.next.trim().length > ABOUT_ME_MAX) return 0;
       people.write(person, planned.next);
       return planned.count;
     },

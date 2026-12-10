@@ -72,10 +72,13 @@ export function createPersonNames(dataDir: string): PersonNames {
  * a pairing code and not signed in by email, so a paired phone still changes the owner's photo), or when its address is
  * the one the server's profile names. Every other signed-in person is a member and keeps a profile of their own,
  * whatever their role: an invited admin too, and their admin rights over settings, keys, providers and the Vault are
- * untouched. With no address in the server's profile, only a request without one is the owner's. */
+ * untouched. With no address in the server's profile the server has not said who its owner is, so nobody is a member
+ * and the one profile stays everyone's, exactly as it was before members had their own: otherwise an admin's save of
+ * the server's profile would go to a profile of their own, the address that names the owner could never be saved from
+ * Settings at all, and that admin's change would leave no entry in the admin activity log. */
 export function selfHostedMember(session: Pick<SessionRecord, "email"> | null | undefined, profileEmail: string | undefined): boolean {
   const email = session?.email?.trim().toLowerCase();
   if (!email) return false;
   const owner = profileEmail?.trim().toLowerCase();
-  return !owner || email !== owner;
+  return Boolean(owner) && email !== owner;
 }

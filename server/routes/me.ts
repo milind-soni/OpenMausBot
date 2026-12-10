@@ -42,8 +42,7 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
       const session = deps.session(auth);
       if (!session) return json(res, 404, { error: "This computer goes by the name in Settings → You and your bots → About you." });
       const { store, shownAs } = deps.names;
-      // A member keeps an About me and a picture of their own here; the name they go by stays in the one store it
-      // already has, so `name` and `displayName` are the same field for them.
+      // `name` and `displayName` are one field for a member: the name they go by stays in the store it already has.
       const own = deps.own?.read(session) ?? null;
       if (method === "PUT") {
         const body = await readBody(req, 64 * 1024);

@@ -34,8 +34,8 @@ export interface BotMemoryRouteDeps {
   /** The caller's About me: the server's profile's, or on a Team Cloud the signed-in person's own. */
   aboutMe(auth: RequestAuth): string;
   /** Whether this caller's About me is their own rather than the server's one: a member of a self-hosted server. The
-   * learned-facts list is the server's one About me (profile-learned.ts keeps no person), so a member is answered with
-   * none instead of the owner's. */
+   * learned-facts list belongs to the server's one About me and is kept for nobody else, so a member is answered with
+   * none of it rather than the owner's. */
   ownAboutMe?(auth: RequestAuth): boolean;
   saveAboutMe(text: string, auth: RequestAuth): void;
   /** Cloud home only. A review may come only from one of the owner's own devices (`owner`). */

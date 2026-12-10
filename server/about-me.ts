@@ -47,7 +47,12 @@ export function createAboutMe(deps: AboutMeDeps) {
       const { plan, facts } = learnPlan(from, texts);
       if (deps.person) {
         const count = deps.person(from.botId, plan);
-        if (count !== null) return count;
+        // Their own About me took them, so the settings screens of that person's own devices are told too. The owner's
+        // list of learned facts stays the owner's: commitLearned is for the one About me only.
+        if (count !== null) {
+          if (count) deps.changed();
+          return count;
+        }
       }
       const planned = plan(deps.read());
       if (!planned) return 0;
@@ -64,7 +69,10 @@ export function createAboutMe(deps: AboutMeDeps) {
         removed = kept.removed;
         return kept.removed.length ? { next: kept.text, count: kept.removed.length } : null;
       };
-      if (deps.person && deps.person(layer, plan) !== null) return removed;
+      if (deps.person && deps.person(layer, plan) !== null) {
+        if (removed.length) deps.changed();
+        return removed;
+      }
       const planned = plan(deps.read());
       if (!planned) return [];
       deps.write(planned.next);

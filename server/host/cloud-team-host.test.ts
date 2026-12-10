@@ -7,6 +7,7 @@ import { layerId, memberAudience, roomAudience } from "../audience.ts";
 import { personKey } from "../person-key.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createCloudTeamHost } from "./cloud-team-host.ts";
+import { ABOUT_ME_MAX } from "../people-about.ts";
 import { selfHostedMember } from "./person-names.ts";
 
 const dirs: string[] = [];
@@ -64,12 +65,12 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
 
   function selfHosted(names = new Map<string, string>()) {
     const dir = mkdtempSync(join(tmpdir(), "omb-self-hosted-profile-")); dirs.push(dir);
-    const starters = new Map([["jo-chat", joKey], ["ray-chat", personKey(RAY)], ["boss-chat", personKey(BOSS)], ["room-chat", joKey], ["nobody-chat", "nobody"]]);
+    const starters = new Map([["jo-chat", joKey], ["ray-chat", personKey(RAY)], ["boss-chat", personKey(BOSS)], ["room-chat", joKey], ["nobody-chat", "nobody"], ["device-chat", personKey(DEVICE)]]);
     return createCloudTeamHost({
       team: null, dataDir: dir,
       store: { groupByThread: (threadId) => (threadId === "room-chat" ? { id: "launch" } : undefined) },
       starters, markers: new Set(["nobody"]),
-      selfHosted: { member: (session) => selfHostedMember(session, OWNER), name: (person) => names.get(person), ownerKey: () => personKey({ id: "", email: OWNER }) },
+      selfHosted: { member: (session) => selfHostedMember(session, OWNER), name: (person) => names.get(person), ownerKey: () => personKey({ id: "", email: OWNER }), ownDevice: (person) => person === personKey(DEVICE) },
     });
   }
 
@@ -114,6 +115,27 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.profileFor("ray-chat", server), "a member who has saved nothing yet is told their own empty one, never the owner's").toEqual({ aboutMe: "" });
   });
 
+  it("refuses a fact that would not fit a member's own About me, rather than cutting it on the way to disk", () => {
+    const host = selfHosted();
+    const nearlyFull = "x".repeat(ABOUT_ME_MAX - 10);
+    host.saveOwnProfile(JO, { aboutMe: nearlyFull });
+    const layer = layerId("scout", memberAudience(joKey));
+    expect(host.learnAbout(layer, (current) => ({ next: `${current}\n- a line that does not fit`, count: 1 })),
+      "zero: nothing was kept, and the owner's About me is not theirs to fall back on").toBe(0);
+    expect(host.ownProfile(JO)!.aboutMe, "their own is left exactly as it was").toBe(nearlyFull);
+    expect(host.learnAbout(layer, () => ({ next: "- a short line", count: 1 })), "a fact that fits still lands").toBe(1);
+    expect(host.ownProfile(JO)!.aboutMe).toBe("- a short line");
+  });
+
+  it("gives a bot the server's profile on the owner's own paired device, which signs in with no address", () => {
+    const server = { aboutMe: "The owner's own notes.", name: "Boss" };
+    const host = selfHosted();
+    expect(host.selfHostedThreadPerson("device-chat")).toBeNull();
+    expect(host.profileFor("device-chat", server)).toBe(server);
+    expect(host.learnAbout(layerId("scout", memberAudience(personKey(DEVICE))), () => ({ next: "the owner's own", count: 1 })),
+      "null sends the fact to the server's one About me").toBeNull();
+  });
+
   it("gives a bot the member's About me with no name when they chose none", () => {
     const host = selfHosted();
     host.saveOwnProfile(JO, { aboutMe: "I keep bees on the roof." });
@@ -143,7 +165,7 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
       store: { groupByThread: () => undefined },
       starters: new Map([["jo-chat", joKey], ["boss-chat", personKey(BOSS)]]),
       markers: new Set(["nobody"]),
-      selfHosted: { member: (session) => selfHostedMember(session, owner), name: () => undefined, ownerKey: () => personKey({ id: "", email: owner }) },
+      selfHosted: { member: (session) => selfHostedMember(session, owner), name: () => undefined, ownerKey: () => personKey({ id: "", email: owner }), ownDevice: () => false },
     });
     const server = { aboutMe: "The owner's own notes." };
     host.saveOwnProfile(JO, { aboutMe: "Jo's own." });
@@ -199,7 +221,7 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     const team = createCloudTeamHost({
       team: { id: "team-acme-1", name: "Acme" }, dataDir: dir, store: { groupByThread: () => undefined },
       starters: new Map([["jo-chat", joKey]]), markers: new Set(["nobody"]),
-      selfHosted: { member: () => true, name: () => "Jo", ownerKey: () => null },
+      selfHosted: { member: () => true, name: () => "Jo", ownerKey: () => null, ownDevice: () => false },
     });
     expect(team.hasOwnProfile(JO)).toBe(false);
     expect(team.ownProfile(JO)).toBeNull();
@@ -222,7 +244,7 @@ describe("the About me a fact noticed in a conversation belongs to", () => {
       store: { groupByThread: (threadId) => (threadId === "room-chat" ? { id: "launch" } : undefined) },
       starters: new Map([["jo-chat", joKey], ["jo-errand", joKey], ["ray-chat", rayKey], ["boss-chat", personKey({ id: "", email: OWNER })], ["room-chat", joKey]]),
       markers: new Set(["nobody"]),
-      selfHosted: { member: (session) => selfHostedMember(session, OWNER), name: () => undefined, ownerKey: () => personKey({ id: "", email: OWNER }) },
+      selfHosted: { member: (session) => selfHostedMember(session, OWNER), name: () => undefined, ownerKey: () => personKey({ id: "", email: OWNER }), ownDevice: () => false },
     });
     host.saveOwnProfile(JO, { aboutMe: "" });
     host.saveOwnProfile(RAY, { aboutMe: "" });

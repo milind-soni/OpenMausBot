@@ -216,6 +216,17 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
     expect((await api("GET", "/api/profile/learned", undefined, RAY)).body.learned, "the learned list is the server's one About me").toEqual([]);
   });
 
+  it("refuses a member's invalid name through Settings, rather than clearing the name they had", async () => {
+    const named = await api("PUT", "/api/config", { profile: { name: "Ray" } }, RAY);
+    expect(named.status, JSON.stringify(named.body)).toBe(200);
+    expect((await api("GET", "/api/me", undefined, RAY)).body.displayName, "a name that fits saves").toBe("Ray");
+    const refused = await api("PUT", "/api/config", { profile: { name: "x".repeat(61) } }, RAY);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect((await api("GET", "/api/me", undefined, RAY)).body.displayName, "the name they had is still theirs").toBe("Ray");
+    expect((await api("PUT", "/api/config", { profile: { name: "" } }, RAY)).status, "a blank name still clears it").toBe(200);
+    expect((await api("GET", "/api/me", undefined, RAY)).body.displayName).toBe("");
+  });
+
   it("keeps the owner's own save on the server's one profile, and a paired device's photo with it", async () => {
     const saved = await api("PUT", "/api/config", { profile: { name: "The Owner", email: BOSS, aboutMe: `${OWNER_ABOUT} Updated.` } }, BOSS);
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
@@ -240,8 +251,6 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
   }, 240_000);
 
   it("sends a member's own profile on their live stream too, never the owner's", async () => {
-    // The whole point of the frame: a client that took the owner's profile from it would send its next save to the
-    // admin-only PUT /api/config, which is the failure this change exists to remove.
     const frames = await configFrames(JO, () => api("PUT", "/api/me", { aboutMe: JO_ABOUT }, JO));
     expect(frames.length, `no config frame reached the member:\n${log.slice(-2_000)}`).toBeGreaterThan(0);
     for (const frame of frames) {

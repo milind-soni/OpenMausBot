@@ -126,13 +126,14 @@ describe("who the one profile in Settings belongs to on a self-hosted server", (
 
   it("every other signed-in person is a member, an invited admin too", () => {
     expect(selfHostedMember({ email: "jo@example.test" }, PROFILE)).toBe(true);
-    expect(selfHostedMember({ email: "jo@example.test" }, "")).toBe(true);
-    expect(selfHostedMember({ email: "jo@example.test" }, undefined)).toBe(true);
     expect(selfHostedMember({ email: "boss@example.test.evil" }, PROFILE), "a lookalike address is not the owner").toBe(true);
   });
 
-  it("with no address in the server's profile, only a request without one is the owner's", () => {
+  it("with no address in the server's profile nobody is a member: the one profile stays everyone's", () => {
     expect(selfHostedMember({}, "")).toBe(false);
-    expect(selfHostedMember({ email: "boss@example.test" }, "")).toBe(true);
+    expect(selfHostedMember({ email: "boss@example.test" }, "")).toBe(false);
+    expect(selfHostedMember({ email: "jo@example.test" }, "")).toBe(false);
+    expect(selfHostedMember({ email: "jo@example.test" }, undefined)).toBe(false);
+    expect(selfHostedMember({ email: "jo@example.test" }, "   ")).toBe(false);
   });
 });

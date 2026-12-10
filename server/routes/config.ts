@@ -1,4 +1,5 @@
 import { liveSavePatch } from "../live-config.ts";
+import { DISPLAY_NAME_MAX } from "../host/person-names.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
@@ -118,8 +119,9 @@ export interface ConfigRouteDeps {
   configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
   /** Settings → Profile saves the signed-in person's own profile, never the server's: every person on a Team Cloud, and
    * a member of a self-hosted server. `"server"`: this caller is the server's owner, so the patch goes on to the one
-   * profile as before. False: nobody signed in to save it for. */
-  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean | "server";
+   * profile as before. `"bad-name"`: the name given is not one a person may go by, and nothing was saved. False:
+   * nobody signed in to save it for. */
+  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean | "server" | "bad-name";
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -189,6 +191,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
         const taken = ownProfile(auth, own);
+        // Checked before anything is written, and by the same rule as PUT /api/me, so a name the store would refuse
+        // never arrives here as a save that quietly clears the name they had.
+        if (taken === "bad-name") return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
         if (!taken) return json(res, 403, { error: "Sign in to this server to have a profile." });
         if (taken !== "server") {
           delete patch.profile;
