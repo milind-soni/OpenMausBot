@@ -729,7 +729,7 @@ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
       name={markdownImageName(src, alt)}
       openUrl={markdownImageOpenUrl(typeof (props as Record<string, unknown>)["data-open-url"] === "string" ? String((props as Record<string, unknown>)["data-open-url"]) : src)}
       filePath={filePath}
-      message={filePath ? message : undefined}
+      message={message}
       sourceOffset={sourceOffset === undefined ? undefined : imageOffsets?.get(sourceOffset) ?? sourceOffset}
     />
   );
