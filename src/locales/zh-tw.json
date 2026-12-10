@@ -3158,6 +3158,8 @@
   "task.bulk.cancel": "取消",
   "task.bulk.delete": "刪除 {count} 個",
   "task.bulk.deleting": "正在刪除…",
+  "task.bulk.archive": "封存 {count} 個",
+  "task.bulk.archiveResult": "已封存：{count}。",
   "task.bulk.rowCheck": "選取 {title}",
   "task.bulk.running": "無法選取執行中的對話",
   "task.bulk.confirmTitle": "要刪除選取的對話（{count} 個）嗎？",

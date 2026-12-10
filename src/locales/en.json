@@ -3730,6 +3730,8 @@
   "task.bulk.cancel": "Cancel",
   "task.bulk.delete": "Delete {count}",
   "task.bulk.deleting": "Deleting…",
+  "task.bulk.archive": "Archive {count}",
+  "task.bulk.archiveResult": "Archived: {count}.",
   "task.bulk.rowCheck": "Select {title}",
   "task.bulk.running": "Running threads cannot be selected",
   "task.bulk.confirmTitle": "Delete selected threads ({count})?",
