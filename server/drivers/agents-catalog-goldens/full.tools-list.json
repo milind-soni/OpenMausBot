@@ -687,7 +687,7 @@
     },
     {
       "name": "show_html",
-      "description": "Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for. Shows a small self-contained web page in this chat, where the person can point at a part to change: a diagram, a mini app, a game, a calculator, a report. Charts, forms and choices go in show_widget. Send `html` (a document or a fragment, with inline style and script), `jsx`, one React component file with a default export (it can import react, lucide-react icons, echarts, and Chart and useTheme from \"mausbot\", and style with Tailwind classes), or `path`, a folder in your working folder with index.html and its files (up to 5 MB). It runs in a locked sandbox: no network requests, storage, popups or form posts; scripts, styles and fonts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com and Google Fonts, images only as data: URLs or from those; embed the data. Theme: --color-text-primary, --color-background-primary, --color-border-primary, --font-sans. In the page, mausbot.send(text) puts text in their message box after they click in it, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data, as localStorage throws here; a room's page gets no uses. At most 256 KB. Call again with its app_id to replace it; it reloads. Never put secrets in it. In rooms everyone sees it, view-only. For a data dashboard, follow the data-dashboards skill. Asked for a claude.ai Artifact? Those need Claude's own claude.ai sign-in and are not available to bots here: say so in one line, then make it with this tool, or publish_page for a public link.",
+      "description": "Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for. Shows a small self-contained web page in this chat, where the person can point at a part to change: a diagram, a mini app, a game, a calculator, a report. Charts, forms and choices go in show_widget. Send `html` (a document or a fragment, with inline style and script), `jsx`, one React component file with a default export (it can import react, lucide-react icons, echarts, and Chart and useTheme from \"mausbot\", and style with Tailwind classes), or `path`, a folder in your working folder with index.html and its files (up to 5 MB). It runs in a locked sandbox: no network requests, storage, popups or form posts; scripts, styles and fonts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com and Google Fonts, images only as data: URLs or from those; embed the data. Theme: --color-text-primary, --color-background-primary, --color-border-primary, --font-sans. In the page, mausbot.send(text) puts text in their message box after they click in it, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data, as localStorage throws here; a room's page gets no uses. html or jsx at most 256 KB, a folder's index.html 2 MB. Call again with its app_id to replace it; it reloads. Never put secrets in it. In rooms everyone sees it, view-only. For a data dashboard, follow the data-dashboards skill. Asked for a claude.ai Artifact? Those need Claude's own claude.ai sign-in and are not available to bots here: say so in one line, then make it with this tool, or publish_page for a public link.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -720,7 +720,7 @@
           },
           "live": {
             "type": "boolean",
-            "description": "With path: true reloads it when its folder changes."
+            "description": "With path: true reloads it when its folder changes; keep its data in files beside index.html."
           },
           "uses": {
             "type": "array",
@@ -1934,7 +1934,7 @@
     },
     {
       "name": "trigger_info",
-      "description": "Read this bot's triggers (was list_triggers / list_trigger_events). list: its routines (schedules), app events and webhooks: ids, when they fire, on or paused, next run or last fire, problems, and the computer's authoritative current time and timezone; trigger_id gives one trigger with its last 10 fires, and with include_address a webhook's private address, to paste into the setup of the app that sends to it. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. events: before a when=app_event trigger, the connected apps you may use, with their accounts and events, and popular apps not connected yet.",
+      "description": "Read this bot's triggers (was list_triggers / list_trigger_events). list: its routines (schedules), app events and webhooks: ids, when they fire, on or paused, next run or last fire, problems, and the computer's authoritative current time and timezone; trigger_id gives one trigger with its last 10 fires, and with include_address a webhook's private address, to paste into the setup of the app that sends to it. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. events: before a when=app_event trigger, the connected apps you may use, with their accounts and events, and popular apps not connected yet. script: how to write a schedule's script.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1943,7 +1943,8 @@
             "type": "string",
             "enum": [
               "list",
-              "events"
+              "events",
+              "script"
             ]
           },
           "trigger_id": {
@@ -2177,6 +2178,18 @@
           "run_on_startup": {
             "type": "boolean",
             "description": "Repeating schedules: also run when OpenMausBot starts."
+          },
+          "script": {
+            "type": "string",
+            "description": "Schedules: JavaScript run on each tick with no AI; it wakes the bot with the instructions only when it returns { send: { prompt } }. For checks that usually find nothing. trigger_info action=script gives its API first."
+          },
+          "script_args": {
+            "type": "object",
+            "description": "With script: JSON the script reads as args."
+          },
+          "clear_script": {
+            "type": "boolean",
+            "description": "Update: true removes the script."
           },
           "app": {
             "type": "string",

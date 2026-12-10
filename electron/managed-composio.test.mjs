@@ -8,6 +8,7 @@ import {
   normalizeManagedComposioBrokerUrl,
   ownComposioKey,
   registerManagedComposio,
+  sameManagedComposioBroker,
 } from "./managed-composio.mjs";
 
 const TOKEN = "a".repeat(64);
@@ -33,6 +34,16 @@ describe("managed Composio desktop registration", () => {
 
   it("keeps the service on mcp.mausbot.com: every Grok Bot link people paste is made from this address", () => {
     expect(DEFAULT_MANAGED_COMPOSIO_BROKER_URL).toBe("https://mcp.mausbot.com");
+  });
+
+  it("takes a token from the service's earlier workers.dev address as the same service's, and no other", () => {
+    const earlier = "https://openmausbot-composio.milindsoni201.workers.dev";
+    expect(sameManagedComposioBroker(earlier, DEFAULT_MANAGED_COMPOSIO_BROKER_URL)).toBe(true);
+    expect(sameManagedComposioBroker(`${DEFAULT_MANAGED_COMPOSIO_BROKER_URL}/`, earlier)).toBe(true);
+    expect(sameManagedComposioBroker("https://broker.example/", "https://broker.example")).toBe(true);
+    expect(sameManagedComposioBroker("https://other.example", DEFAULT_MANAGED_COMPOSIO_BROKER_URL)).toBe(false);
+    expect(sameManagedComposioBroker(earlier, "https://broker.example")).toBe(false);
+    expect(sameManagedComposioBroker("", DEFAULT_MANAGED_COMPOSIO_BROKER_URL)).toBe(false);
   });
 
   it("accepts HTTPS and loopback development brokers but rejects insecure remote URLs", async () => {
