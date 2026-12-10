@@ -96,11 +96,18 @@ describe("the MCP link on My Cloud", () => {
     expect((await move.adopt(SECRET)).outcome).toBe("ended");
     expect(await move.release(url), "the computer it came from hears it was turned off").toBe("ended");
     expect(dials).toHaveLength(1);
+    const making = move.connect();
+    await dialled(2);
+    dials[1]!.events.open();
+    await making;
+    expect((await move.adopt(SECRET)).outcome, "a new link made here since: still ended, so the computer forgets the old one").toBe("ended");
+    expect(readFileSync(keyFile!, "utf8").trim(), "the new link's own secret").not.toBe(SECRET);
+    await move.end();
     writeFileSync(keyFile!, `${SECRET}\n`);
     make();
     await new Promise((soon) => setImmediate(soon));
     await new Promise((soon) => setImmediate(soon));
-    expect(dials, "a kept secret of an ended link never attaches").toHaveLength(1);
+    expect(dials, "a kept secret of an ended link never attaches").toHaveLength(2);
     expect(existsSync(keyFile!)).toBe(false);
   });
 

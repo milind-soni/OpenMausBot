@@ -15,6 +15,9 @@ const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 export const RECHECK_MS = DAY;
 /** A try that never reached My Cloud (no sign-in yet, no network, the Cloud asleep or waking) goes again after these. */
 export const RETRY_MS = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE];
+/** While My Cloud sleeps it is not woken for this: it looks again this often, asking nothing until it is awake. */
+export const ASLEEP_MS = 5 * MINUTE;
+const ASLEEP = Symbol("asleep");
 const SECRET = /^[A-Za-z0-9_-]{43}$/u;
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -87,30 +90,33 @@ export function createLinkHandover({ journal, ended, keyFile, handed, open, asle
     if (moved && awayIn(moved) && ended()) return held() && handed.write(null);
     // On their way home, until this computer's copy opens again: My Cloud keeps the link, so the person switching back loses nothing.
     if (moved?.phase === "keeping" && !moved.thawed) return;
-    // A Cloud asleep is not woken for this: the next launch or sign-in change asks again.
-    if (moved && awayIn(moved) && moved.phase !== "keeping") return asleep() ? undefined : handOver(moved.cloud.origin);
+    if (moved && awayIn(moved) && moved.phase !== "keeping") return asleep() ? ASLEEP : handOver(moved.cloud.origin);
     const kept = held();
     if (!kept) return;
     // Home here, and My Cloud goes on: it lets go, woken if asleep, since a Cloud that kept the link would take it back as
     // it starts. Home after My Cloud ended (it runs frozen), or with no move left: it holds nothing that runs.
-    const goesOn = moved && ((moved.phase === "keeping" && moved.thawed) || (moved.phase === "back" && moved.kept));
+    const goesOn = moved && !ended() && ((moved.phase === "keeping" && moved.thawed) || (moved.phase === "back" && moved.kept));
     return goesOn ? giveBack(kept, moved.cloud.origin) : handed.write(null);
   }
+
+  const later = (ms) => {
+    waitUntil = now() + ms;
+    timers.clear(retry);
+    retry = timers.set(() => { retry = null; waitUntil = 0; return run(); }, ms);
+  };
 
   async function settle() {
     do {
       again = false;
       try {
-        await step();
+        if ((await step()) === ASLEEP) return later(ASLEEP_MS);
         failures = 0;
       } catch (error) {
         failures += 1;
         log(`mcp link: ${error?.message ?? error}`);
         // Waits even when a change asked meanwhile; past the last wait, only the next change or launch tries again.
-        const ms = RETRY_MS[Math.min(failures, RETRY_MS.length) - 1];
-        waitUntil = now() + ms;
-        timers.clear(retry);
-        retry = failures <= RETRY_MS.length ? timers.set(() => { retry = null; waitUntil = 0; return run(); }, ms) : null;
+        if (failures <= RETRY_MS.length) later(RETRY_MS[failures - 1]);
+        else waitUntil = now() + RETRY_MS.at(-1);
         return;
       }
     } while (again);
