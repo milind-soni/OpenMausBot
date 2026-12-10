@@ -40,9 +40,9 @@ function tokensLine(reading: ContextReading): string {
     : t("contextMenu.tokens", { tokens: formatTokens(reading.tokens) });
 }
 
-function Meter({ reading, name, detailed }: { reading: ContextReading; name?: string; detailed: boolean }) {
+function Meter({ reading, name, detailed, historical = false }: { reading: ContextReading; name?: string; detailed: boolean; historical?: boolean }) {
   const tokens = detailed ? tokensLine(reading) : "";
-  const used = reading.percent === undefined ? tokens : t("contextMenu.used", { percent: reading.percent });
+  const used = reading.percent === undefined ? tokens : t(historical ? "contextMenu.lastMeasuredPercent" : "contextMenu.used", { percent: reading.percent });
   return (
     <div data-context-meter={reading.percent ?? ""} className="flex flex-col gap-1.5 px-2 py-1">
       <div className="flex items-baseline gap-3 text-[13px] leading-[18px]">
@@ -154,7 +154,8 @@ function ChatContext({ bot, reading, breakdown, detailed, onDone }: { bot: Bot; 
   return (
     <>
       <div className={MENU_LABEL}>{t("contextMenu.title")}</div>
-      {reading && (detailed || reading.percent !== undefined) ? <Meter reading={reading} detailed={detailed} /> : <p className={WRAP_NOTE}>{t("contextMenu.empty")}</p>}
+      {reading && (detailed || reading.percent !== undefined) ? <Meter reading={reading} detailed={detailed} historical={Boolean(bot.busy)} /> : <p className={WRAP_NOTE}>{t("contextMenu.empty")}</p>}
+      {bot.busy && reading && (detailed || reading.percent !== undefined) && <p className={WRAP_NOTE}>{t("contextMenu.lastMeasuredNote")}</p>}
       {rows && <Breakdown rows={rows} />}
       {breakdown?.autoCompact === true && <p className={WRAP_NOTE}>{t("contextMenu.providerCompacts")}</p>}
       <div className={MENU_SEPARATOR} />
@@ -218,7 +219,7 @@ export function ComposerContextMenu({ bot, group, members, className, handle }: 
   const fullest = group
     ? roomContextReadings(group, members ?? []).map((entry) => entry.reading).sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0))[0]
     : contextReading(breakdown?.tokens, breakdown?.window) ?? contextReading(context?.tokens, context?.window);
-  const name = fullest?.percent === undefined ? t("contextMenu.title") : t("contextMenu.button", { percent: fullest.percent });
+  const name = fullest?.percent === undefined ? t("contextMenu.title") : t(bot?.busy && !group ? "contextMenu.lastMeasuredButton" : "contextMenu.button", { percent: fullest.percent });
   return (
     <span ref={root} data-composer-context className="relative flex shrink-0">
       <button ref={trigger} type="button" aria-label={name} title={name} aria-haspopup="dialog" aria-expanded={open}

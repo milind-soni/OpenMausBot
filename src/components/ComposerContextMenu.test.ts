@@ -124,6 +124,18 @@ describe("the composer's context button", () => {
     expect(panel()!.querySelector<HTMLButtonElement>("[data-context-fresh]")!.disabled).toBe(false);
   });
 
+  it("labels the settled reading as historical while working, then displays the next reported count", async () => {
+    await render({ bot: chat({ tokens: 30_979, window: 1_048_576 }, { busy: true }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context 3% last measured");
+    await press(trigger());
+    expect(words()).toContain("3% last measured");
+    expect(words()).toContain("It may change while the bot works.");
+    await render({ bot: chat({ tokens: 119_823, window: 1_048_576 }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context 11%");
+    expect(words()).toContain("11% used");
+    expect(words()).not.toContain("last measured");
+  });
+
   it("offers neither action while a thread switch is pending", async () => {
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }, { switchingTo: "t2" }) });
     await press(trigger());
@@ -310,7 +322,7 @@ describe("the composer's context button", () => {
     await render({ bot: { ...bot, busy: true } as Bot });
     await press(trigger());
     expect(waiting).toHaveLength(3);
-    expect(words()).toContain("9% used");
+    expect(words()).toContain("9% last measured");
     expect(words()).toContain("18k of 200k tokens");
   });
 
