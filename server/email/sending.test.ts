@@ -103,7 +103,7 @@ describe.skipIf(!certificate)("connecting, checking and sending through the fake
       // Reading is a stand-in; sending is the real client.
       test: { mailbox: (async () => ({ messages: 1 })) as never, sending: testSending },
     });
-    const host = createEmailHost({ service, dataDir, bot: () => ({ id: "b1", name: "Ada", color: "blue" }), inRoom: () => false, appendMessage: () => {}, markOutside: () => {} });
+    const host = createEmailHost({ service, dataDir, bot: () => ({ id: "b1", name: "Ada", color: "blue" }), inRoom: () => false, appendMessage: () => {} });
     const call = (name: string, args: Record<string, unknown>) => host.handle({ method: "tools/call", params: { name, arguments: args } }, { botId: "b1", threadId: "t1" }, () => {}) as Promise<EmailToolResult>;
     return { service, call };
   }

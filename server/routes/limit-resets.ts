@@ -7,6 +7,7 @@
 import { AFTER_RESET_MS, type LimitResetSchedule } from "../../shared/limit-reset.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { LimitResetClock } from "../limit-resets.ts";
+import { LIMIT_RECHECK_MS } from "../limit-poll.ts";
 import type { RoutineRequestService } from "../routine-requests.ts";
 import type { Routine, RoutineManager } from "../routines.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -88,8 +89,10 @@ export function createLimitResetRoutes(deps: LimitResetRouteDeps): RouteHandler 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/limit-resets" && method === "GET") {
       res.setHeader("cache-control", "no-store");
-      const fresh = deps.clock.ensureFresh();
-      if (url.searchParams.get("refresh") === "1" || deps.clock.report().checkedAt === 0) await fresh;
+      // Check again reads usage again unless it was read moments ago; a background look keeps to the five-minute read.
+      const refresh = url.searchParams.get("refresh") === "1";
+      const fresh = deps.clock.ensureFresh(refresh ? LIMIT_RECHECK_MS : undefined);
+      if (refresh || deps.clock.report().checkedAt === 0) await fresh;
       return json(res, 200, deps.clock.report());
     }
     if (path === "/api/limit-resets/release" && method === "POST") {

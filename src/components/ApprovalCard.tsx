@@ -6,12 +6,13 @@ import { cn } from "@/lib/cn";
 import { activeLocale, t, tFromServer } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { SkillRequestPreview } from "@/components/SkillRequestPreview";
+import { SkillBatchPreview } from "@/components/SkillBatchPreview";
 import { approvalDetailText, composioActionPhrase, outboundSummary } from "@/lib/approval-summary";
 import { niceDate, niceTime, scheduleLabel } from "@/lib/schedule-label";
 import { cronPresetText, cronText } from "@/lib/cron-text";
 import { PROFILE_REQUEST_FIELDS, type ProfileRequestField } from "../../shared/profile-request";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
-import type { RoutineRequestSchedule } from "../../shared/routine-request";
+import { awaitsScriptApproval, type RoutineRequestSchedule } from "../../shared/routine-request";
 import { isSkillSwitchAction, type SkillShareRecord } from "../../shared/skill-request";
 import { cardAutomation } from "@/lib/automations";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -79,8 +80,9 @@ const PROFILE_FIELD_LABEL: Record<ProfileRequestField, LocaleKey> = {
   speakReplies: "approval.applied.field.speakReplies",
 };
 
-/** A routine card no one answered is from before Triggers v2 applied changes on their own: nothing can confirm it now. */
-const staleRoutineCard = (card: OptionCardData) => Boolean(card.routineRequest && !card.answered);
+/** A routine card no one answered is from before Triggers v2 applied changes on their own: nothing can confirm it now.
+ * A bot's routine script is the exception: it waits on its card for the person. */
+const staleRoutineCard = (card: OptionCardData) => Boolean(card.routineRequest && !card.answered && !awaitsScriptApproval(card.routineRequest));
 
 /** Cards whose server-written title and first option say what approving does. */
 export const titledCard = (card: OptionCardData | undefined) =>
@@ -102,6 +104,7 @@ export function approvalCardOutcome(card: OptionCardData): string | undefined {
   const routineAction = card.routineRequest?.operation.action;
   if (routineAction) return t(ROUTINE_SETTLED_LABEL[routineAction]);
   const skillAction = card.skillRequest?.action;
+  if (card.skillBatch) return card.title;
   if (card.skillRequest?.teammates) return t("approval.status.teammateSkills");
   if (skillAction) return t(SKILL_SETTLED_LABEL[skillAction]);
   if (card.profileRequest) return t("approval.status.profileUpdated");
@@ -478,7 +481,7 @@ export function ApprovalCard({
   const via = card.answeredBy?.via;
   const byVoice = via ? <span className="text-ink-tertiary">· {t(via === "call" ? "approval.status.byVoice" : "approval.status.byReaction")}</span> : null;
   const isRoutineRequest = Boolean(card.routineRequest);
-  const isSkillRequest = Boolean(card.skillRequest);
+  const isSkillRequest = Boolean(card.skillRequest || card.skillBatch);
   const isProfileRequest = Boolean(card.profileRequest);
   const titled = titledCard(card);
   const routineAction = card.routineRequest?.operation.action;
@@ -580,6 +583,7 @@ export function ApprovalCard({
       </pre>
 
       {card.skillRequest && <SkillRequestPreview request={card.skillRequest} />}
+      {card.skillBatch && <SkillBatchPreview batch={card.skillBatch} />}
 
       {heldNote && (
         <div className="mt-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">

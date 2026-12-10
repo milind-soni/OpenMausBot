@@ -35,26 +35,14 @@ const CHECKING_AFTER = 2;
 const MAX_ENROLL_SECONDS = 1800;
 const OFFER_MS = 10 * 60_000, OFFER_RETRY_MS = 30_000;
 const CHECKOUT_WATCH_MS = 30 * 60_000, CHECKOUT_KEPT_MS = 24 * 3600_000;
-export const CHECKOUT_SOURCES = Object.freeze(["app_card", "app_howto", "app_menu", "app_settings", "app_routines", "app_pages", "app_whats_new_pro", "app_whats_new_team", "app_onboarding", "update_popup"]);
-export const UPGRADE_SOURCES = Object.freeze(["app_usage", "app_settings", "app_room"]);
+export const CHECKOUT_SOURCES = Object.freeze(["app_card", "app_howto", "app_menu", "app_settings", "app_routines", "app_pages", "app_whats_new_pro", "app_whats_new_team", "app_onboarding", "update_popup", "cloud_popup"]);
+export const UPGRADE_SOURCES = Object.freeze(["app_usage", "app_settings", "app_room", "upgrade_card_wait", "upgrade_card_memory", "upgrade_card_cpu", "upgrade_card_hours", "upgrade_card_disk", "upgrade_popup"]);
 const UPGRADE_TIERS = Object.freeze(["starter", "personal", "pro", "max"]);
 const UPGRADE_REFUSALS = Object.freeze(["payment_failed", "not_subscribed", "already_on_plan", "plan_change_unavailable", "confirmation_required", "price_changed", "rate_limited"]);
 const CONFIRMATION = /^[A-Za-z0-9_-]{43}$/;
-/** The cancel sheet's reasons, as the Admin takes them. */
-export const CLOUD_CANCEL_ANSWERS = Object.freeze(["feature", "price", "setup", "broken", "later", "other"]);
-const SURVEY_TEXT_MAX = 2_000, SURVEY_WAIT_MS = 8_000;
-/**
- * The cancel sheet's survey as main sends it: one reason and each box trimmed, at most 2,000 characters. Words without a
- * reason are kept as `other`; null when nothing was said, and for anything that isn't a survey (it is never sent then).
- */
-export function cancelSurvey(input) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const box = value => typeof value === "string" ? value.trim() : "";
-  const answer = CLOUD_CANCEL_ANSWERS.includes(input.answer) ? input.answer : null, expected = box(input.expected), improve = box(input.improve);
-  if ((input.answer !== undefined && input.answer !== null && !answer) || expected.length > SURVEY_TEXT_MAX || improve.length > SURVEY_TEXT_MAX) return null;
-  if (!answer && !expected && !improve) return null;
-  return { answer: answer ?? "other", ...(expected ? { expected } : {}), ...(improve ? { improve } : {}) };
-}
+export { cancelSurvey, CLOUD_CANCEL_ANSWERS } from "./cloud-cancel-survey.mjs";
+import { cancelSurvey } from "./cloud-cancel-survey.mjs";
+const SURVEY_WAIT_MS = 8_000;
 /** Why the Admin won't open another Cloud's checkout now (POST clouds, 409 `addBlocked`; contract v1). */
 export const ADD_BLOCKS = Object.freeze(["cap", "checkout_open", "rate", "signups_closed"]);
 const ADD_INTERVALS = Object.freeze(["month", "year"]);
@@ -86,6 +74,10 @@ function planHint(value) {
   if (!value || typeof value !== "object" || typeof value.active !== "boolean") return null;
   return { ...(typeof value.tier === "string" && TIER.test(value.tier) ? { tier: value.tier } : {}), active: value.active };
 }
+/** The Admin's refusal of a code for a copy of MausBot removed from the account or from that Cloud: never asked again. */
+export const INSTALLATION_REMOVED = "installation_removed";
+/** A pairing body for a copy of MausBot: `renewal` (asked with no click) lets the Admin and the Cloud refuse a removed copy. */
+const mausbotCopy = (installation, renewal) => (installation ? { installation, ...(renewal ? { renewal: true } : {}) } : {});
 /** Only the Admin's own JSON "invalid_token" ends a sign-in; a 401/403 page from Cloudflare or a proxy does not. */
 const signInEnded = error => [401, 403].includes(error?.status) && error.code === "invalid_token";
 const sameHint = (left, right) => (left?.tier ?? null) === (right?.tier ?? null) && (left?.active ?? null) === (right?.active ?? null);
@@ -682,15 +674,17 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     },
     /** The code goes to main only, for one navigation, and is not kept. `cloudId`: another Cloud of the person's own
      * that the verified session lists (the Admin answers 404 once it is not theirs any more: `gone`); none is My Cloud,
-     * which an older Admin pairs from the same empty body. The grant must be for that Cloud's own address. */
-    async pairHome(cloudId = null) {
+     * which an older Admin pairs from the same empty body. The grant must be for that Cloud's own address. `installation`: a
+     * copy of MausBot the code is for, which only that copy redeems; `renewal`: asked with no click (mausbotCopy). */
+    async pairHome(cloudId = null, installation = null, { renewal = false } = {}) {
+      const forCopy = mausbotCopy(installation, renewal);
       const current = grant;
       if (cloudId !== null) {
         const cloud = otherOwnCloud(cloudId);
         if (!current || !cloud) throw Object.assign(new Error(t("native.cloud.otherGone")), { gone: true });
         if (!cloud.origin || !["ready", "offline"].includes(cloud.status)) throw new Error(t("native.cloud.otherNotReady", { name: cloud.name }));
         let result;
-        try { result = await request("pairing", { method: "POST", body: { cloudId }, token: current.token }); } catch (error) {
+        try { result = await request("pairing", { method: "POST", body: { cloudId, ...forCopy }, token: current.token }); } catch (error) {
           if (error?.status === 404 && !error.opaque) { void refresh().catch(() => {}); throw Object.assign(new Error(t("native.cloud.otherNoLongerYours", { name: cloud.name })), { gone: true }); }
           if (error?.status === 409) throw new Error(t("native.cloud.otherNotRunning", { name: cloud.name }));
           throw error;
@@ -702,8 +696,8 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
       const target = homeTarget();
       if (!target || !current) throw new Error(t("native.cloud.notReady"));
       let result;
-      try { result = await request("pairing", { method: "POST", body: {}, token: current.token }); } catch (error) {
-        const why = error?.status === 429 ? null : cloudUnreachableText(await refresh().catch(() => state()), target.origin); // the Admin's limit: never asked again here
+      try { result = await request("pairing", { method: "POST", body: forCopy, token: current.token }); } catch (error) {
+        const why = error?.status === 429 || error?.code === INSTALLATION_REMOVED ? null : cloudUnreachableText(await refresh().catch(() => state()), target.origin); // the Admin's limit or refusal: never asked again here
         throw why ? Object.assign(new Error(why), { status: error?.status, opaque: error?.opaque, retryAfter: error?.retryAfter }) : error; }
       const pairing = parsePairingGrant(result, target.origin, now());
       if (!pairing) throw new Error("Invalid Cloud pairing response.");
@@ -834,13 +828,13 @@ export function createCloudAccountClient({ store, openBrowser, platform, deviceN
     addDone() { if (adding && !adding.done) { adding = { ...adding, done: true }; publish(value); } },
     /** A one-time code for a team's Cloud, signed by the Admin with this person's membership: main only, for one
      * navigation. The Admin answers 404 once they are no longer in the team (`gone`), 409 while its Cloud isn't running. */
-    async pairTeam(teamId) {
+    async pairTeam(teamId, installation = null, { renewal = false } = {}) {
       const current = grant, team = value.status === "connected" ? value.teams?.find(entry => entry.id === teamId) ?? null : null;
       if (!current || !team) throw Object.assign(new Error("You're no longer in this team."), { gone: true });
       const origin = team.machine?.origin;
       if (!origin || !CLOUD_MACHINE_CONNECTABLE.includes(team.machine.status)) throw new Error(`${team.name} isn't ready to open yet.`);
       let result;
-      try { result = await request(`teams/${encodeURIComponent(teamId)}/pairing`, { method: "POST", body: {}, token: current.token }); } catch (error) {
+      try { result = await request(`teams/${encodeURIComponent(teamId)}/pairing`, { method: "POST", body: mausbotCopy(installation, renewal), token: current.token }); } catch (error) {
         if (error?.status === 404 && !error.opaque) { void refresh().catch(() => {}); throw Object.assign(new Error(`You're no longer in ${team.name}.`), { gone: true }); }
         if (error?.status === 409) throw new Error(`${team.name} isn't running right now.`);
         throw error;

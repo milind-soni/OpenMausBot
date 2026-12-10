@@ -79,6 +79,16 @@ describe("TurnWatchdog", () => {
     expect(stalls).toHaveLength(0);
   });
 
+  it("a subagent update counts as progress, without becoming a parent tool", () => {
+    const { dog, stalls, tick } = rig();
+    dog.watch("t1", "bot1");
+    tick(STALL - 1);
+    dog.observe({ ...base, type: "subagent.updated", agentId: "task-1" });
+    tick(STALL - 1);
+    dog.sweep();
+    expect(stalls).toHaveLength(0);
+  });
+
   it("never stalls a turn waiting on a human while its engine may still run it, however long they take", () => {
     const engines: Array<[string, Pick<ProviderAdapter, "enginePid"> | undefined]> = [
       ["no engine known", undefined],

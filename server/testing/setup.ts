@@ -8,6 +8,9 @@ import { afterAll, afterEach } from "vitest";
 import { removeTempDir } from "./cleanup.ts";
 import { noHostContainerEnv } from "./container-env.ts";
 
+// Every server and fake CLI a test starts compiles the same TypeScript again; a cache shared by all of a run's workers
+// keeps the compiled code (keyed by its source, so a changed file or a clock hook's rewrite compiles afresh).
+process.env.NODE_COMPILE_CACHE ??= join(tmpdir(), "omb-node-compile-cache");
 const home = mkdtempSync(join(tmpdir(), "omb-test-home-"));
 process.env.HOME = home;
 process.env.USERPROFILE = home;
@@ -42,12 +45,14 @@ if ("window" in globalThis) Reflect.deleteProperty(globalThis, "WebSocket");
 // The thread rows' test checks (registry-dual.ts, thread-rows/checks.ts) run in every test.
 process.env.OMB_THREAD_ROWS_CHECK ??= "1";
 
-// Windows will not remove a directory holding an open SQLite database: close it before the reset.
-const { closeMessageDb } = await import("../message-db.ts");
-afterEach(closeMessageDb);
+// Windows will not remove a directory holding an open SQLite database: close it before the reset. message-db.ts
+// registers its close once a test loads it: importing it here would load SQLite (about 0.25 s) in every file, most of
+// which never open it.
 // The same for registry.db (registered by registry-dual.ts once loaded); and a thread-rows check that failed inside a
 // deferred save, which only logs there, fails the test that made it.
-const hooks = globalThis as { ombCloseThreadRows?: () => void; ombThreadRowsCheckFailures?: string[] };
+const hooks = globalThis as { ombCloseMessageDb?: () => void; ombCloseThreadRows?: () => void; ombThreadRowsCheckFailures?: string[] };
+const closeMessageDb = () => hooks.ombCloseMessageDb?.();
+afterEach(closeMessageDb);
 afterEach(() => {
   hooks.ombCloseThreadRows?.();
   const failures = hooks.ombThreadRowsCheckFailures?.splice(0) ?? [];

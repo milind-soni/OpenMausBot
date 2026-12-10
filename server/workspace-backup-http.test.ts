@@ -18,6 +18,7 @@ vi.mock("./workspace-backup.ts", async (original) => ({
   commitPendingWorkspaceRestore: archive.commit, removeWorkspaceBackupJob: archive.remove,
 }));
 import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./workspace-backup-http.ts";
+import { MAX_WORKSPACE_BACKUP_UPLOAD_BYTES } from "./workspace-backup.ts";
 
 const PASSWORD = "fixture password 123";
 let dataDir: string;
@@ -156,6 +157,67 @@ it("finds the original export after a lost response and allows only its own sess
   expect((await get(download, other.token)).status).toBe(404);
 });
 
+/** An archive that runs until its signal stops it, as the worker does; `started` once it runs. */
+function heldArchive() {
+  let started!: (signal: AbortSignal) => void;
+  const starting = new Promise<AbortSignal>((resolve) => { started = resolve; });
+  archive.create.mockImplementationOnce((_dataDir: string, _options: unknown, signal: AbortSignal) => new Promise((_resolve, reject) => {
+    started(signal);
+    const stopped = () => reject(new Error("The backup worker stopped before completing. Try again."));
+    if (signal.aborted) stopped(); else signal.addEventListener("abort", stopped, { once: true });
+  }));
+  return starting;
+}
+
+it("stops an export that answers only once it is made when its client hangs up, and opens the workspace again", async () => {
+  const starting = heldArchive();
+  const body = JSON.stringify({ password: PASSWORD });
+  const connection = request(`${url}/api/workspace-backup/export`, { method: "POST", headers: {
+    authorization: `Bearer ${admin.token}`, "content-type": "application/json", "content-length": Buffer.byteLength(body),
+  } });
+  const closed = new Promise<void>((resolve) => connection.once("close", resolve));
+  connection.on("error", () => {});
+  connection.end(body);
+  const signal = await starting;
+  expect(maintenance.active).toBe(true);
+  expect(signal.aborted).toBe(false);
+  connection.destroy();
+  await closed;
+  await vi.waitFor(() => expect(maintenance.active).toBe(false), { timeout: 10_000 });
+  expect(signal.aborted).toBe(true);
+  // The next export is taken, not refused as "another backup operation is in progress".
+  expect((await post("/api/workspace-backup/export", { password: PASSWORD })).status).toBe(200);
+  expect(archive.create).toHaveBeenCalledTimes(2);
+});
+
+it("ends an export that runs past its cap, and opens the workspace again", async () => {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await listen({ exportMaxMs: 50 });
+  const starting = heldArchive();
+  const path = `/api/workspace-backup/export-jobs/${randomUUID()}`;
+  expect((await post(path, { password: PASSWORD })).status).toBe(202);
+  await starting;
+  await expect.poll(async () => (await get(path)).json(), { timeout: 10_000 }).toEqual({ state: "failed", error: "The backup worker stopped before completing. Try again." });
+  expect(maintenance.active).toBe(false);
+  expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD })).status).toBe(202);
+});
+
+it("stops an export job whose session signs out while it runs, and opens the workspace again", async () => {
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await listen({ sessionCheckMs: 20 });
+  const starting = heldArchive();
+  expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD })).status).toBe(202);
+  const signal = await starting;
+  expect(maintenance.active).toBe(true);
+  expect((await post("/api/auth/logout", {})).status).toBe(200);
+  await vi.waitFor(() => expect(maintenance.active).toBe(false), { timeout: 10_000 });
+  expect(signal.aborted).toBe(true);
+  const other = sessions.issue({ label: "Another admin session", scopes: ["admin", "client"] });
+  expect((await post(`/api/workspace-backup/export-jobs/${randomUUID()}`, { password: PASSWORD }, other.token)).status).toBe(202);
+});
+
 it("cleans up a completed asynchronous export if the initiating session was revoked", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -264,7 +326,7 @@ it("does not broaden maintenance exemptions beyond the three exact session route
 it("keeps a validated stage after rejecting a malformed or oversized upload", async () => {
   const uploaded = await fetch(`${url}/api/workspace-backup/upload`, { method: "POST", headers: { authorization: `Bearer ${admin.token}` }, body: "fixture bytes" }).then((response) => response.json()) as { id: string };
   const preview = await post("/api/workspace-backup/preview", { id: uploaded.id, password: PASSWORD }).then((response) => response.json()) as { id: string };
-  for (const length of ["0", String(11 * 1024 ** 3)]) {
+  for (const length of ["0", String(MAX_WORKSPACE_BACKUP_UPLOAD_BYTES + 1)]) {
     const status = await new Promise<number>((resolve, reject) => {
       const upload = request(`${url}/api/workspace-backup/upload`, { method: "POST", headers: { authorization: `Bearer ${admin.token}`, "content-length": length }, signal: AbortSignal.timeout(5000) }, (response) => { response.resume(); resolve(response.statusCode!); });
       upload.on("error", reject);

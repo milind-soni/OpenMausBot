@@ -179,7 +179,11 @@ describe("Working folder", () => {
     await settle();
     expect(page()).toBe("folder");
     expect($("[data-room-working-folder]")).not.toBeNull();
-    expect($('[data-panel-page-view="folder"] h3')?.textContent).toBe("Working folder");
+    expect($("[data-panel-page-header] h3")?.textContent).toBe("Working folder");
+    expect($("[data-panel-page-header] [data-testid=\"room-more\"]")).not.toBeNull();
+    expect($('[data-panel-page-header] [aria-label="Close settings"]')).not.toBeNull();
+    expect($('[data-panel-page-view="folder"] h3')).toBeNull();
+    expect(document.querySelectorAll("[data-testid=\"room-more\"]")).toHaveLength(1);
   });
 });
 

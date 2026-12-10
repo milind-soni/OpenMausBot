@@ -42,11 +42,16 @@ export interface PageBundle {
 const SKIPPED_FOLDERS = new Set(["node_modules", "__pycache__"]);
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._ ()+@-]{0,99}$/;
 
+/** What about a file or folder keeps it from being a page, whatever words the message uses. */
+export type PageRefusal = "page-too-large" | "folder-too-large" | "too-many-files" | "no-index";
+
 export class PageBundleError extends Error {
   readonly status: number;
-  constructor(message: string, status = 400) {
+  readonly refusal?: PageRefusal;
+  constructor(message: string, status = 400, refusal?: PageRefusal) {
     super(message);
     this.status = status;
+    if (refusal) this.refusal = refusal;
   }
 }
 
@@ -135,13 +140,16 @@ export async function readContained(real: string, root: string): Promise<Buffer 
   }
 }
 
+const tooManyFiles = (limit: number) =>
+  new PageBundleError(`The folder has more than ${limit} files a page can hold. Publish a smaller folder.`, 413, "too-many-files");
+
 /** The page at `requested`: one .html file (published as index.html), or a folder with index.html at its top. */
 export async function readPageBundle(requested: string, roots: readonly string[], limits = { bytes: PAGE_MAX_BYTES, files: PAGE_MAX_FILES }, options: { videos?: boolean; exactRoots?: boolean } = {}): Promise<PageBundle> {
   const { target, root } = await locate(requested, roots, options.exactRoots);
   const info = await stat(target);
   if (info.isFile()) {
     if (!isHtml(target)) throw new PageBundleError("A single file must be an .html page. For anything else, publish a folder with an index.html.");
-    if (info.size > limits.bytes) throw new PageBundleError(`The page is ${info.size} bytes; a page can be at most ${limits.bytes}.`, 413);
+    if (info.size > limits.bytes) throw new PageBundleError(`The page is ${info.size} bytes; a page can be at most ${limits.bytes}.`, 413, "page-too-large");
     const data = await readContained(target, root);
     if (!data) throw new PageBundleError("The page moved while it was being read. Publish it again.");
     return { source: target, files: [{ path: "index.html", data }], bytes: data.byteLength, skipped: [] };
@@ -169,14 +177,14 @@ export async function readPageBundle(requested: string, roots: readonly string[]
       if (!carried(name, options.videos)) { skipped.push({ path, why: isVideo(name) ? "video" : "type" }); continue; }
       if (!pageName(name)) { skipped.push({ path, why: "name" }); continue; }
       if (isVideo(name)) {
-        if (files.length + Object.keys(videos).length >= limits.files) throw new PageBundleError(`The folder has more than ${limits.files} files a page can hold. Publish a smaller folder.`, 413);
+        if (files.length + Object.keys(videos).length >= limits.files) throw tooManyFiles(limits.files);
         const identity = await stat(real, { bigint: true });
         videos[path] = { file: real, bytes: Number(identity.size), dev: String(identity.dev), ino: String(identity.ino), mtimeNs: String(identity.mtimeNs) };
         continue;
       }
-      if (files.length >= limits.files) throw new PageBundleError(`The folder has more than ${limits.files} files a page can hold. Publish a smaller folder.`, 413);
+      if (files.length >= limits.files) throw tooManyFiles(limits.files);
       bytes += entry.size;
-      if (bytes > limits.bytes) throw new PageBundleError(`The folder's files come to more than ${limits.bytes} bytes, a page's limit. Make the images smaller or leave some out.`, 413);
+      if (bytes > limits.bytes) throw new PageBundleError(`The folder's files come to more than ${limits.bytes} bytes, a page's limit. Make the images smaller or leave some out.`, 413, "folder-too-large");
       const data = await readContained(real, root);
       if (!data) { skipped.push({ path, why: "link" }); continue; }
       files.push({ path, data });
@@ -184,7 +192,7 @@ export async function readPageBundle(requested: string, roots: readonly string[]
   };
   await walk(target, 0);
   if (!files.some((file) => file.path === "index.html")) {
-    throw new PageBundleError(`${basename(target)} has no index.html at its top. Name the main page index.html, then publish again.`);
+    throw new PageBundleError(`${basename(target)} has no index.html at its top. Name the main page index.html, then publish again.`, 400, "no-index");
   }
   return { source: target, files, bytes, skipped, ...(options.videos ? { videos } : {}) };
 }

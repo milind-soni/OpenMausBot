@@ -5,10 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cloudConnectedAppsBrokerUrl, CLOUD_CONNECTED_APPS_FILE, startCloudConnectedApps, startCloudHomeConnectedApps, stopCloudHomeConnectedApps, type CloudConnectedAppsOptions } from "./cloud-connected-apps.ts";
 import { brokerAccess, connectionMode, connectorSetup, listToolkits, setManagedBrokerAccess } from "./composio.ts";
-import { PeopleConnections } from "./team-connections.ts";
+import { DEFAULT_MANAGED_COMPOSIO_BROKER_URL } from "../electron/managed-composio.mjs";
+import { PEOPLE_CONNECTIONS_DIR, PeopleConnections } from "./team-connections.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const BROKER = "https://broker.example.test";
+/** The workers.dev address the service shipped with before mcp.mausbot.com, still answering for older desktops. */
+const EARLIER_ADDRESS = "https://openmausbot-composio.milindsoni201.workers.dev";
 const OLD = "a".repeat(64);
 const NEW = "b".repeat(64);
 const NEWER = "c".repeat(64);
@@ -231,6 +234,27 @@ describe("a Cloud home's connected-apps installation", () => {
     expect(stored()).toMatchObject({ brokerUrl: BROKER, token: NEW });
   });
 
+  it("keeps the token it got from the service's earlier address: the same service, so its connected apps stay", async () => {
+    store(OLD, EARLIER_ADDRESS);
+    const broker = fakeBroker({ "GET /v1/me": [json(200, { installationId: "install-old" })] });
+    await start(broker.fetchImpl, { brokerUrl: DEFAULT_MANAGED_COMPOSIO_BROKER_URL }).settled();
+
+    expect(broker.registrations()).toBe(0);
+    expect(broker.calls).toEqual([{ method: "GET", path: "/v1/me", authorization: `Bearer ${OLD}` }]);
+    expect(applied).toEqual([{ url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: OLD }]);
+    expect(stored()).toMatchObject({ installationId: "install-old", token: OLD });
+  });
+
+  it("keeps it too while the Cloud is told the earlier address and the file names the current one", async () => {
+    store(OLD, DEFAULT_MANAGED_COMPOSIO_BROKER_URL);
+    const broker = fakeBroker({ "GET /v1/me": [json(200, { installationId: "install-old" })] });
+    await start(broker.fetchImpl, { brokerUrl: EARLIER_ADDRESS }).settled();
+
+    expect(broker.registrations()).toBe(0);
+    expect(applied).toEqual([{ url: EARLIER_ADDRESS, token: OLD }]);
+    expect(stored().token).toBe(OLD);
+  });
+
   it("a Composio project key the owner saved still wins over the included service", async () => {
     store(OLD);
     await start(fakeBroker({ "GET /v1/me": [json(200, {})] }).fetchImpl).settled();
@@ -412,5 +436,37 @@ describe("a Cloud kept off the managed service", () => {
 
     vi.unstubAllEnvs();
     expect(people.appsAccess(person)).toEqual({ url: BROKER, token: NEW });
+  });
+
+  it("a Team Cloud keeps its members' installations from the service's earlier address, and a newcomer leaves them in place", async () => {
+    const first = `p_${"a".repeat(22)}`, second = `p_${"b".repeat(22)}`, newcomer = `p_${"c".repeat(22)}`;
+    mkdirSync(join(dataDir, PEOPLE_CONNECTIONS_DIR), { recursive: true });
+    writeFileSync(join(dataDir, PEOPLE_CONNECTIONS_DIR, "apps.json"), JSON.stringify({ v: 1, brokerUrl: EARLIER_ADDRESS, people: {
+      [first]: { email: "a@example.test", installationId: "install-a", token: OLD },
+      [second]: { email: "b@example.test", installationId: "install-b", token: NEW },
+    } }));
+    const fetchImpl = vi.fn(async () => json(201, { installationId: "install-c", token: NEWER }));
+    const people = new PeopleConnections({ dataDir, brokerUrl: () => DEFAULT_MANAGED_COMPOSIO_BROKER_URL, clients: () => undefined, isOwnerLive: () => true, fetchImpl: fetchImpl as unknown as typeof fetch });
+
+    expect(people.appsAccess(first)).toEqual({ url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: OLD });
+    await expect(people.ensureAppsAccess(second, "b@example.test")).resolves.toEqual({ url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: NEW });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await expect(people.ensureAppsAccess(newcomer, "c@example.test")).resolves.toEqual({ url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: NEWER });
+    expect(people.appsPeople().map(({ person, access }) => [person, access])).toEqual([
+      [first, { url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: OLD }],
+      [second, { url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: NEW }],
+      [newcomer, { url: DEFAULT_MANAGED_COMPOSIO_BROKER_URL, token: NEWER }],
+    ]);
+  });
+
+  it("a Team Cloud on another service still starts its members afresh there", () => {
+    const person = `p_${"a".repeat(22)}`;
+    mkdirSync(join(dataDir, PEOPLE_CONNECTIONS_DIR), { recursive: true });
+    writeFileSync(join(dataDir, PEOPLE_CONNECTIONS_DIR, "apps.json"), JSON.stringify({ v: 1, brokerUrl: "https://other-broker.example.test", people: {
+      [person]: { email: "a@example.test", installationId: "install-a", token: OLD },
+    } }));
+    const people = new PeopleConnections({ dataDir, brokerUrl: () => BROKER, clients: () => undefined, isOwnerLive: () => true });
+    expect(people.appsAccess(person)).toBeNull();
   });
 });
