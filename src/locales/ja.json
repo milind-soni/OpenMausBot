@@ -13486,5 +13486,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "このページは更新されなくなりました。index.html が 2 MB を超えています。",
+  "app.liveHeld.folderTooLarge": "このページは更新されなくなりました。フォルダが 5 MB を超えています。",
+  "app.liveHeld.tooManyFiles": "このページは更新されなくなりました。フォルダのファイルが多すぎます。",
+  "app.liveHeld.noIndex": "このページは更新されなくなりました。フォルダに index.html がありません。",
+  "app.liveHeld.missing": "このページは更新されなくなりました。フォルダが移動または削除されました。",
+  "app.liveHeld.told": "{bot} に修正を頼みました。"
 }
