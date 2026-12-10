@@ -72,6 +72,7 @@ it("a trial's moved key is saved on My Cloud but unused until the included credi
 
   // While the credit lasts: the key is there but unused, the credit is not turned off by it, and Kit runs on the credit.
   expect(await engine(onCloud, "openrouter")).toMatchObject({ snapshot: { state: "unavailable", reason: TRIAL_KEY_HELD } });
+  await expect.poll(async () => (await engine(onCloud, CLOUD_CREDIT_INSTANCE))?.snapshot.state, { timeout: 30_000, interval: 250 }).toBe("available");
   const credit = await engine(onCloud, CLOUD_CREDIT_INSTANCE);
   expect(credit).toMatchObject({ trialCredit: "active", snapshot: { state: "available" } });
   expect(credit!.snapshot.reason).not.toBe(TRIAL_CREDIT_OWN_AI);

@@ -88,9 +88,9 @@ export async function releaseDataForBackup(engine: Pick<DataEngine, "release">, 
     : userErrorThrown("serverError.backup.dataCloseFailed", { bot, detail: held.detail ?? "" }), { status: 409 });
 }
 
-/** The 10 GB limit's words: how much of it is Data tables when they are most of it, the part a person would look at. */
+/** The 50 GB limit's words: how much of it is Data tables when they are most of it, the part a person would look at. */
 export function tooLargeError(bytes: number, dataBytes: number): Error {
-  if (dataBytes * 2 <= bytes) return new Error("The workspace exceeds the 10 GB backup limit.");
+  if (dataBytes * 2 <= bytes) return new Error("The workspace exceeds the 50 GB backup limit.");
   return userErrorThrown("serverError.backup.tooLargeData", { size: `${(dataBytes / 1024 ** 3).toFixed(1)} GB` });
 }
 
