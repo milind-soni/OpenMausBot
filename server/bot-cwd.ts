@@ -30,8 +30,6 @@ export function folderToFollow(bot: { id: string; cwd?: string }, threadId: stri
   opts: { worksInFolders: boolean; keepsPrivateFolder: boolean }): string | undefined {
   if (!bot.cwd || !opts.worksInFolders || opts.keepsPrivateFolder) return undefined;
   if (isOwnThreadFolder(threadCwd, bot.id, threadId)) return bot.cwd;
-  // A pinned folder that no longer exists can never run a turn again, so the thread follows the bot's folder
-  // and starts a fresh session there. A bot folder gone too is left alone: the spawn error already names it.
   if (threadCwd && !existsSync(threadCwd) && existsSync(bot.cwd)) return bot.cwd;
   return undefined;
 }
