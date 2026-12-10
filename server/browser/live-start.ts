@@ -28,12 +28,17 @@ export function cpuTimes(list: readonly { times: { user: number; nice: number; s
   return { busy, total };
 }
 
-/** Run-queue-like load from two CPU samples: the busy share times the processors. Windows reports no load average
- * (os.loadavg() is always 0 there), so this is what lets a loaded Windows machine get the longer status read. */
+/** Busy shares between which a Windows status read grows from its normal limit to MOST_LOAD_FACTOR times it. */
+const BUSY_SHARE = { calm: 0.5, full: 0.9 };
+
+/** Windows reports no load average (os.loadavg() is always 0 there), and a busy share never exceeds 1, so the share
+ * between two CPU samples maps straight to the status read's factor; this returns the load that gives that factor. */
 export function loadBetween(before: CpuTimes, after: CpuTimes, processors = availableParallelism()): number {
   const total = after.total - before.total;
   if (total <= 0) return 0;
-  return Math.max(0, Math.min(1, (after.busy - before.busy) / total)) * processors;
+  const share = Math.max(0, Math.min(1, (after.busy - before.busy) / total));
+  const toward = Math.max(0, Math.min(1, (share - BUSY_SHARE.calm) / (BUSY_SHARE.full - BUSY_SHARE.calm)));
+  return (1 + (MOST_LOAD_FACTOR - 1) * toward) * Math.max(1, processors);
 }
 
 let lastSample: CpuTimes | undefined;

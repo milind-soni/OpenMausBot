@@ -43,8 +43,14 @@ describe("an engine that left a status read unanswered", () => {
 
 describe("loadBetween", () => {
   it("turns CPU use into a load a status read can scale with, since Windows has no load average", () => {
-    expect(loadBetween({ busy: 0, total: 0 }, { busy: 900, total: 1_000 }, 4)).toBeCloseTo(3.6);
-    expect(statusReadMs(loadBetween({ busy: 0, total: 0 }, { busy: 1_000, total: 1_000 }, 12), 4)).toBe(30_000);
+    const start = { busy: 0, total: 0 };
+    for (const processors of [4, 12]) {
+      const readMs = (busy: number) => statusReadMs(loadBetween(start, { busy, total: 1_000 }, processors), processors);
+      expect(readMs(400)).toBe(10_000);
+      expect(readMs(700)).toBe(20_000);
+      expect(readMs(900)).toBe(30_000);
+      expect(readMs(1_000)).toBe(30_000);
+    }
     expect(loadBetween({ busy: 5, total: 10 }, { busy: 5, total: 10 }, 4)).toBe(0);
   });
 });
