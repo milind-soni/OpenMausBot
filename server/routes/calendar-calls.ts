@@ -8,7 +8,7 @@ export interface CalendarCallRouteDeps {
   /** The audience refusal for a roster, worded once in index.ts and shared with room creation. */
   audienceConflict(body: unknown): string | null;
   /** The room a multi-bot call opens. index.ts also uses it when a call is delivered. */
-  ensureRoom(call: CalendarCall): GroupRecord;
+  ensureRoom(call: CalendarCall): GroupRecord | Promise<GroupRecord>;
   /** The room as this caller may see it. */
   roomView(auth: RequestAuth, group: GroupRecord): object;
   messages(threadId: string): unknown[];
@@ -36,7 +36,7 @@ export function createCalendarCallRoutes(deps: CalendarCallRouteDeps): RouteHand
       if (call.botIds.length < 2) {
         return json(res, 400, { error: "single-bot events open that bot's chat directly" });
       }
-      const group = deps.ensureRoom(call);
+      const group = await deps.ensureRoom(call);
       return json(res, 200, { group: { ...deps.roomView(auth, group), messages: deps.messages(group.threadId) } });
     }
     const calendarCallMatch = path.match(/^\/api\/calendar-calls\/([\w-]+)$/);

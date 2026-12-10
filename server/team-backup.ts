@@ -182,7 +182,7 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
   try {
     // Allocate all bot IDs before remapping any conversation participants.
     for (const source of backup.bots) {
-      const bot = store.createBot({
+      const bot = await store.createBot({
         name: takeImportName(source.name, takenNames), title: source.title, description: source.description, soul: source.soul,
         color: source.color, mascotExpression: source.mascotExpression,
         mascotBody: botBodyId(source.mascotBody),
@@ -194,7 +194,7 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
       }, { seedMessages: false });
       bots.push(bot);
       botIds.set(source.key, bot.id);
-      store.patchBot(bot.id, { composio: false, computer: "off", browser: false, autoApprove: false,
+      await store.patchBot(bot.id, { composio: false, computer: "off", browser: false, autoApprove: false,
         connectorTools: {}, toolScope: source.toolScope, hidden: source.hidden, chiefOfStaff: source.chiefOfStaff, playbooks: source.playbooks,
         ...(source.helperModel === false ? { helperModel: false } : {}) });
       if (source.memory) restoreMemory(bot.id, source.memory);
@@ -217,15 +217,15 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
         return record;
       });
       // Own the task IDs before writing transcripts, so rollback also removes partial history.
-      store.patchBot(bot.id, { tasks, threadId: tasks[source.tasks.findIndex((task) => task.key === source.activeTask)].threadId });
+      await store.patchBot(bot.id, { tasks, threadId: tasks[source.tasks.findIndex((task) => task.key === source.activeTask)].threadId });
       source.tasks.forEach((task, i) => restore(task, tasks[i].threadId));
     }
     for (const source of backup.groups) {
-      const group = store.createGroup(takeImportName(source.name, takenGroups), source.memberIds.map((id) => botIds.get(id)!), source.dm, sectionFor(source.section));
+      const group = await store.createGroup(takeImportName(source.name, takenGroups), source.memberIds.map((id) => botIds.get(id)!), source.dm, sectionFor(source.section));
       groups.push(group);
       groupIds.set(source.key, group.id);
       const responder = source.defaultResponder;
-      store.patchGroup(group.id, {
+      await store.patchGroup(group.id, {
         bulletin: source.bulletin,
         setupCompletedAt: Date.now(),
         ...(source.dm && source.tasks[0]?.turnTimeoutMinutes != null
@@ -235,13 +235,15 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
         responder.kind === "member" ? { kind: "member", botId: botIds.get(responder.botId)! }
           : responder.kind === "auto" ? { kind: "auto", ...(responder.fallbackBotId ? { fallbackBotId: botIds.get(responder.fallbackBotId)! } : {}) }
             : responder });
-      const threads = source.tasks.map((task, i) => {
+      const threadPromises = source.tasks.map(async (task, i) => {
         if (i === 0) {
-          if (!source.dm) store.patchGroupTask(group.id, group.threadId, { title: task.title });
+          if (!source.dm) await store.patchGroupTask(group.id, group.threadId, { title: task.title });
           return group.threadId;
         }
-        return store.createGroupTask(group.id, task.title, false)!.threadId;
+        const created = await store.createGroupTask(group.id, task.title, false);
+        return created!.threadId;
       });
+      const threads = await Promise.all(threadPromises);
       source.tasks.forEach((task, i) => restore(task, threads[i]));
       if (!source.dm) {
         group.tasks = source.tasks.map((task, i) => ({
@@ -251,7 +253,7 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
           ...(task.titleFromFirstMessage ? { titleFromFirstMessage: true } : {}), ...(task.titleMode ? { titleMode: task.titleMode } : {}),
           ...(task.turnTimeoutMinutes != null ? { turnTimeoutMinutes: task.turnTimeoutMinutes } : {}),
         }));
-        store.switchGroupTask(group.id, threads[source.tasks.findIndex((task) => task.key === source.activeTask)]);
+        await store.switchGroupTask(group.id, threads[source.tasks.findIndex((task) => task.key === source.activeTask)]);
       }
     }
     for (const source of backup.routines) {
@@ -262,10 +264,10 @@ export async function importTeamBackup(store: Store, routines: RoutineManager, i
   } catch (error) {
     for (const routine of createdRoutines) await routines.remove(routine.id);
     // createBot/createGroup can throw after persisting, so every fresh ID is swept.
-    for (const group of store.groups) if (!existingGroupIds.has(group.id)) store.deleteGroup(group.id);
-    for (const bot of store.bots) if (!existingBotIds.has(bot.id)) store.deleteBot(bot.id);
+    for (const group of store.groups) if (!existingGroupIds.has(group.id)) await store.deleteGroup(group.id);
+    for (const bot of store.bots) if (!existingBotIds.has(bot.id)) await store.deleteBot(bot.id);
     for (const section of sections.values()) {
-      if (store.sections.includes(section)) store.changeEmptySection(section, null);
+      if (store.sections.includes(section)) await store.changeEmptySection(section, null);
     }
     throw error;
   }

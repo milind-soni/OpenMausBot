@@ -230,12 +230,12 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (kept.id && "error" in keptBotIds(kept, store)) return json(res, 409, { error: "a bot with this id already exists here" });
       // A bot moved in from another computer keeps its own look; a new one named no look starts in a fresh one.
       const look = kept.id || settings.color || settings.mascotBody ? undefined : freshLook(store.bots);
-      const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
+      const bot = await store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
         toolScope: settings.toolScope ?? undefined, color: settings.color ?? look?.color, mascotBody: settings.mascotBody ?? look?.mascotBody,
         ...(deps.team && creator ? { createdBy: creator } : {}), ...(reportsTo ? { reportsTo } : {}),
-        ...(created?.ok ? { visibility: created.visibility } : {}) }, { ...(kept.id ? { ...kept, seedMessages: false } : {}), settle: (made) => {
+        ...(created?.ok ? { visibility: created.visibility } : {}) }, { ...(kept.id ? { ...kept, seedMessages: false } : {}), settle: async (made) => {
         const { chiefOfStaff: _chief, managedSections: _managed, toolScope: _toolScope, ...ordinary } = settings;
-        store.patchBot(made.id, {
+        await store.patchBot(made.id, {
           // Store creation completed the workspace defaults (effort included): the rest of the template must not undo them.
           ...ordinary, name: made.name, section, modelSelection: made.modelSelection,
           mascotExpression: ordinary.mascotExpression ?? undefined,
@@ -284,15 +284,15 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         }
       } catch (error) {
         for (const routine of createdRoutines) await routines!.remove(routine.id);
-        store.deleteBot(bot.id);
+        await store.deleteBot(bot.id);
         throw error;
       }
       // Creation is complete: activation errors must not invite a duplicate retry or delete a bot whose routine may have run.
       const warnings: string[] = [];
       if (settings.chiefOfStaff) {
         try {
-          store.patchBot(bot.id, { managedSections: settings.managedSections ?? [] });
-          deps.chiefChanged?.(store.setChiefOfStaff(bot.id) ?? []);
+          await store.patchBot(bot.id, { managedSections: settings.managedSections ?? [] });
+          deps.chiefChanged?.(await store.setChiefOfStaff(bot.id) ?? []);
         } catch {
           warnings.push("Bot created; review its Chief of Staff setting before delegating work.");
         }

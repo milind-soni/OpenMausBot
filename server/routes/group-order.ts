@@ -28,7 +28,7 @@ export function createGroupOrderRoutes(deps: GroupOrderRouteDeps): RouteHandler 
     for (const id of groupIds as string[]) {
       if (!store.group(id) || !visible.group(id)) return json(res, 400, { error: `unknown room: ${id}` });
     }
-    const groups = store.reorderGroups(groupIds as string[]);
+    const groups = await store.reorderGroups(groupIds as string[]);
     if (!groups) return json(res, 400, { error: INVALID });
     return json(res, 200, { groupIds: groups.filter((group) => visible.group(group.id)).map((group) => group.id) });
   };

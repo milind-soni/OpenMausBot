@@ -266,7 +266,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
       return at.group ? undefined : "That room is gone, or the bot is no longer a member of it.";
     },
 
-    reply(child: HandoffView, parent: HandoffView | undefined, name: string): boolean {
+    async reply(child: HandoffView, parent: HandoffView | undefined, name: string): Promise<boolean> {
       const at = parseRoomWorkThread(child.threadId);
       if (!at || at.linked !== child.botId) return false;
       const turn = kept.turns[child.id];
@@ -288,7 +288,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         const lines = store.activePath(at.threadId).length;
         store.appendMessage(at.threadId, { role: "bot", kind: "text", text: said, from }, { kind: "bot-link.room-reply", key: child.id });
         if (store.activePath(at.threadId).length === lines) return true;
-        store.markGroupThreadUnread(group.id, at.threadId, true);
+        await store.markGroupThreadUnread(group.id, at.threadId, true);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
         if (member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? 3)) {
           try { deps.follow?.(group.id, at.threadId, member, said, hop); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
@@ -330,13 +330,13 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
 
     /** A place's link ended for good (it did not connect for the link's whole term): its bots leave the rooms here, and
      * each room says so once. Turning the link off, or a place being unlinked, removes nobody. */
-    expired(peer: string, placeName: string): void {
+    async expired(peer: string, placeName: string): Promise<void> {
       for (const group of store.groups) {
         if (group.dm) continue;
         const gone = group.memberIds.filter((id) => parseLinked(id)?.peer === peer);
         if (!gone.length) continue;
         const names = gone.map((id) => nameOf(id)).join(", ");
-        store.patchGroup(group.id, { memberIds: group.memberIds.filter((id) => !gone.includes(id)) });
+        await store.patchGroup(group.id, { memberIds: group.memberIds.filter((id) => !gone.includes(id)) });
         store.appendMessage(group.threadId, { role: "bot", kind: "activity", tool: { name: deps.line(group.threadId, "server.rooms.linkedEnded", { bots: names, place: placeName }), ok: false } });
       }
       sync();

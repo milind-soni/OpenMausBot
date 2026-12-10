@@ -790,24 +790,24 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       // Runtime fields keep their fail-closed order; only the profile fields commit atomically.
         const runtimePatch = { ...patch };
         for (const field of Object.keys(profile.patch)) delete runtimePatch[field];
-        if (Object.keys(runtimePatch).length) notifyVpsSwitch(store.patchBot(m[1], runtimePatch));
-        bot = store.patchBotProfile(m[1], profile.patch);
+        if (Object.keys(runtimePatch).length) notifyVpsSwitch(await store.patchBot(m[1], runtimePatch));
+        bot = await store.patchBotProfile(m[1], profile.patch);
       } else {
         if (freshBrowserBot) assertTeamComputerChangeIdle(freshBrowserBot, { ...freshBrowserBot, ...patch } as BotRecord);
-        bot = Object.keys(patch).length ? store.patchBot(m[1], patch) : store.bot(m[1]) ?? null;
+        bot = Object.keys(patch).length ? await store.patchBot(m[1], patch) : store.bot(m[1]) ?? null;
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (typeof body.unread === "boolean") {
         // A mark skips a routine run or an archived conversation for the open main one (task-record.ts).
         const target = unreadTargetTask(bot, store.activeTask(bot.id), body.unread);
-        if (target) store.patchTask(bot.id, target.threadId, { unread: body.unread, heldUnread: body.unread ? heldFrom(store.activePath(target.threadId), store.messagesFor(target.threadId)) : undefined });
-        else if (!bot.tasks?.length) bot = store.patchBot(bot.id, { unread: body.unread }) ?? bot;
+        if (target) await store.patchTask(bot.id, target.threadId, { unread: body.unread, heldUnread: body.unread ? heldFrom(store.activePath(target.threadId), store.messagesFor(target.threadId)) : undefined });
+        else if (!bot.tasks?.length) bot = await store.patchBot(bot.id, { unread: body.unread }) ?? bot;
       }
-      if (body.applyToAllThreads === true && requestedApprovalMode !== "custom") store.setAllThreadApprovalMode(bot.id, requestedApprovalMode);
+      if (body.applyToAllThreads === true && requestedApprovalMode !== "custom") await store.setAllThreadApprovalMode(bot.id, requestedApprovalMode);
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (body.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
-      if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
-      if (normalizedSelection && movedTask) store.patchTask(bot.id, movedTask.threadId, { modelSelection: undefined,
+      if (computerSpecified && requestedComputer !== undefined) await store.clearAutoSurfacePins(m[1], requestedComputer);
+      if (normalizedSelection && movedTask) await store.patchTask(bot.id, movedTask.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(movedTask.modelSelection, normalizedSelection) });
       if (normalizedSelection && existingBot) deps.modelSwitched?.(bot.id, movedTask?.threadId ?? existingBot.threadId, movedTask?.modelSelection ?? existingBot.modelSelection, normalizedSelection, true);
       if (existingBot) {
@@ -816,7 +816,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       const chiefChanges =
         body.chiefOfStaff === true || chiefMovedSections
-          ? store.setChiefOfStaff(bot.id)
+          ? await store.setChiefOfStaff(bot.id)
           : [];
       if (chiefChanges === null) return json(res, 404, { error: "no such bot" });
       if (chiefChanges.length) deps.chiefChanged?.(chiefChanges);

@@ -130,10 +130,10 @@ describe("the card's answers", () => {
   const REPLY = '["Find missing receipts in Stripe", "Draft payment reminders", "Sort my order emails", "Check my weekly sales", "Remind me to pay suppliers"]';
   const basis: SuggestionBasis = { name: "Bookkeeper", otherJobs: [], language: "English", languageCode: "en", canBrowse: true };
 
-  function setup(options: { reply?: () => Promise<string>; enabled?: boolean; canSetUp?: boolean; withinBudget?: boolean; writer?: boolean;
+  async function setup(options: { reply?: () => Promise<string>; enabled?: boolean; canSetUp?: boolean; withinBudget?: boolean; writer?: boolean;
     basis?: SuggestionBasis; apps?: SuggestionApps } = {}) {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }), undefined, undefined, "en");
-    const bot = store.createBot({ name: "Bookkeeper" });
+    const bot = await store.createBot({ name: "Bookkeeper" });
     const calls: Array<{ prompt: string; options?: { signal?: AbortSignal; timeoutMs?: number } }> = [];
     const writer: SideJobText = { via: "engine", generateText: (prompt, callOptions) => {
       calls.push({ prompt, ...(callOptions ? { options: callOptions } : {}) });
@@ -151,7 +151,7 @@ describe("the card's answers", () => {
   }
 
   it("mark the card as waiting at once, then fill it once with the answers", async () => {
-    const s = setup();
+    const s = await setup();
     s.suggestions.personalise(s.bot.id);
     expect(s.greeting().setupChoicesPending).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -165,14 +165,14 @@ describe("the card's answers", () => {
 
   it("keep the fixed answers for an unusable reply, a failure, or a reply after 6 s, which changes nothing", async () => {
     for (const reply of [async () => "I cannot help with that.", async () => { throw new Error("offline"); }]) {
-      const s = setup({ reply });
+      const s = await setup({ reply });
       s.suggestions.personalise(s.bot.id);
       await vi.advanceTimersByTimeAsync(0);
       expect(s.greeting().setupChoicesPending).toBeUndefined();
       expect(s.greeting().setupChoices?.[0]).toBe("Research and digging into topics");
     }
     let answer!: (text: string) => void;
-    const late = setup({ reply: () => new Promise<string>((resolve) => { answer = resolve; }) });
+    const late = await setup({ reply: () => new Promise<string>((resolve) => { answer = resolve; }) });
     late.suggestions.personalise(late.bot.id);
     await vi.advanceTimersByTimeAsync(6000);
     expect(late.calls[0]!.options?.signal?.aborted).toBe(true);
@@ -186,7 +186,7 @@ describe("the card's answers", () => {
   it("count the 6 s from when the writing starts, not while it waits for a free slot behind other bots' background calls", async () => {
     // The writer as side-jobs queues it: told it waits, started 8 s later, answering 2 s after that.
     const started = vi.fn();
-    const s = setup({ reply: () => new Promise<string>((resolve) => {
+    const s = await setup({ reply: () => new Promise<string>((resolve) => {
       const options = s.calls.at(-1)!.options as { waiting?(): void; started?(): void } | undefined;
       options?.waiting?.();
       setTimeout(() => { options?.started?.(); started(); setTimeout(() => resolve(REPLY), 2000); }, 8000);
@@ -200,7 +200,7 @@ describe("the card's answers", () => {
   });
 
   it("drop the answers when the person writes, closes the card or picks first", async () => {
-    const acts: Array<(s: ReturnType<typeof setup>) => void> = [
+    const acts: Array<(s: Awaited<ReturnType<typeof setup>>) => void> = [
       (s) => s.store.appendMessage(s.bot.threadId, { role: "user", kind: "text", text: "hello" }),
       (s) => cancelSetupRequest(s.store, s.bot.id, s.bot.threadId),
       (s) => s.store.patchTask(s.bot.id, s.bot.threadId, { setupRequest: { at: Date.now() } }),
@@ -208,7 +208,7 @@ describe("the card's answers", () => {
     ];
     for (const act of acts) {
       let answer!: (text: string) => void;
-      const s = setup({ reply: () => new Promise<string>((resolve) => { answer = resolve; }) });
+      const s = await setup({ reply: () => new Promise<string>((resolve) => { answer = resolve; }) });
       s.suggestions.personalise(s.bot.id);
       await vi.advanceTimersByTimeAsync(0);
       act(s);
@@ -223,7 +223,7 @@ describe("the card's answers", () => {
     const cases: Array<Parameters<typeof setup>[0]> = [{ enabled: false }, { canSetUp: false }, { withinBudget: false }, { writer: false },
       { basis: { otherJobs: [], language: "English", languageCode: "en", canBrowse: true } }];
     for (const options of cases) {
-      const s = setup(options);
+      const s = await setup(options);
       s.suggestions.personalise(s.bot.id);
       await vi.advanceTimersByTimeAsync(0);
       expect(s.calls, JSON.stringify(options)).toHaveLength(0);
@@ -232,16 +232,16 @@ describe("the card's answers", () => {
   });
 
   it("name the connected apps that arrive within 700 ms, and none after", async () => {
-    const quick = setup({ basis: { otherJobs: [], language: "English", languageCode: "en", canBrowse: true },
+    const quick = await setup({ basis: { otherJobs: [], language: "English", languageCode: "en", canBrowse: true },
       apps: { known: [], later: new Promise((resolve) => { setTimeout(() => resolve(["Gmail"]), 300); }) } });
     quick.suggestions.personalise(quick.bot.id);
     await vi.advanceTimersByTimeAsync(700);
     expect(quick.calls[0]!.prompt).toContain("Connected apps: Gmail");
-    const slow = setup({ apps: { known: [], later: new Promise((resolve) => { setTimeout(() => resolve(["Gmail"]), 900); }) } });
+    const slow = await setup({ apps: { known: [], later: new Promise((resolve) => { setTimeout(() => resolve(["Gmail"]), 900); }) } });
     slow.suggestions.personalise(slow.bot.id);
     await vi.advanceTimersByTimeAsync(1000);
     expect(slow.calls[0]!.prompt).toContain("Connected apps: none");
-    const empty = setup({ basis: { otherJobs: [], language: "English", languageCode: "en", canBrowse: true }, apps: { known: [], later: Promise.resolve([]) } });
+    const empty = await setup({ basis: { otherJobs: [], language: "English", languageCode: "en", canBrowse: true }, apps: { known: [], later: Promise.resolve([]) } });
     empty.suggestions.personalise(empty.bot.id);
     expect(empty.greeting().setupChoicesPending).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -269,9 +269,9 @@ describe("renaming a new bot before its card is answered", () => {
     return { reply: () => reply, answer };
   };
 
-  function setup(options: { name?: string; replies?: Record<string, Reply>; withinBudget?: () => boolean; canSetUp?: () => boolean } = {}) {
+  async function setup(options: { name?: string; replies?: Record<string, Reply>; withinBudget?: () => boolean; canSetUp?: () => boolean } = {}) {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }), undefined, undefined, "en");
-    const bot = store.createBot({ name: options.name ?? "Pepper" });
+    const bot = await store.createBot({ name: options.name ?? "Pepper" });
     const replies: Record<string, Reply> = { Recruiter: replying(RECRUITER), Gardener: replying(GARDENER), "Party Planner": replying(PLANNER), ...options.replies };
     const calls: Array<{ name: string; signal?: AbortSignal }> = [];
     const writer: SideJobText = { via: "engine", generateText: (prompt, callOptions) => {
@@ -295,7 +295,7 @@ describe("renaming a new bot before its card is answered", () => {
   }
 
   it("marks the card busy at once, writes it once the rename settles, and swaps the new answers in with the end of the wait", async () => {
-    const s = setup();
+    const s = await setup();
     await vi.advanceTimersByTimeAsync(0);
     expect(s.calls).toHaveLength(0);
     expect(s.greeting().setupChoices).toEqual(FIXED);
@@ -315,7 +315,7 @@ describe("renaming a new bot before its card is answered", () => {
   });
 
   it("follows a rename by any path, and a new title or department too", async () => {
-    const s = setup();
+    const s = await setup();
     s.store.patchBot(s.bot.id, { name: "Gardener" });
     await s.settle();
     expect(s.greeting().setupChoices).toEqual(GARDENER);
@@ -333,7 +333,7 @@ describe("renaming a new bot before its card is answered", () => {
   });
 
   it("goes back to the fixed answers for a picked or blank name without asking, and does nothing between two picked names", async () => {
-    const s = setup({ name: "Recruiter" });
+    const s = await setup({ name: "Recruiter" });
     await vi.advanceTimersByTimeAsync(0);
     expect(s.greeting().setupChoices).toEqual(RECRUITER);
     s.rename("Pesto");
@@ -355,14 +355,14 @@ describe("renaming a new bot before its card is answered", () => {
   });
 
   it("never writes again once the person has written, picked or closed the card, or the bot has instructions", async () => {
-    const acts: Array<(s: ReturnType<typeof setup>) => void> = [
+    const acts: Array<(s: Awaited<ReturnType<typeof setup>>) => void> = [
       (s) => s.store.appendMessage(s.bot.threadId, { role: "user", kind: "text", text: "hello" }),
       (s) => s.store.patchTask(s.bot.id, s.bot.threadId, { setupRequest: { at: Date.now() } }),
       (s) => cancelSetupRequest(s.store, s.bot.id, s.bot.threadId),
       (s) => s.store.patchBot(s.bot.id, { description: "Hires people." }),
     ];
     for (const act of acts) {
-      const s = setup();
+      const s = await setup();
       act(s);
       const seen = s.patches.length;
       s.rename("Recruiter");
@@ -373,7 +373,7 @@ describe("renaming a new bot before its card is answered", () => {
   });
 
   it("stops a rewrite the person answers while it is on its way, and keeps the answers they saw", async () => {
-    const waiting = setup();
+    const waiting = await setup();
     waiting.rename("Recruiter");
     waiting.store.appendMessage(waiting.bot.threadId, { role: "user", kind: "text", text: "find me a dentist" });
     expect(waiting.greeting().setupChoicesUpdating).toBeUndefined();
@@ -381,7 +381,7 @@ describe("renaming a new bot before its card is answered", () => {
     expect(waiting.calls).toHaveLength(0);
 
     const reply = later();
-    const asked = setup({ replies: { Recruiter: reply.reply } });
+    const asked = await setup({ replies: { Recruiter: reply.reply } });
     asked.rename("Recruiter");
     await asked.settle();
     expect(asked.named()).toEqual(["Recruiter"]);
@@ -394,7 +394,7 @@ describe("renaming a new bot before its card is answered", () => {
   });
 
   it("waits for rapid renames to settle and cancels a stale writing, so the latest name wins", async () => {
-    const s = setup();
+    const s = await setup();
     s.rename("Recruiter");
     await vi.advanceTimersByTimeAsync(RENAME_SETTLE_MS / 2);
     s.rename("Gardener");
@@ -405,7 +405,7 @@ describe("renaming a new bot before its card is answered", () => {
     expect(s.greeting().setupChoices).toEqual(GARDENER);
 
     const stale = later();
-    const t = setup({ replies: { Recruiter: stale.reply } });
+    const t = await setup({ replies: { Recruiter: stale.reply } });
     t.rename("Recruiter");
     await t.settle();
     t.rename("Party Planner");
@@ -422,7 +422,7 @@ describe("renaming a new bot before its card is answered", () => {
 
   it("replaces the first answers' writing when the bot is renamed while the card still waits for them", async () => {
     const first = later();
-    const s = setup({ name: "Max", replies: { Max: first.reply } });
+    const s = await setup({ name: "Max", replies: { Max: first.reply } });
     expect(s.greeting().setupChoicesPending).toBe(true);
     s.rename("Recruiter");
     expect(s.calls[0]!.signal?.aborted).toBe(true);
@@ -438,7 +438,7 @@ describe("renaming a new bot before its card is answered", () => {
   it("keeps the answers it shows, and takes picks again, when the writing fails, is unusable, is late or cannot start", async () => {
     const replies: Reply[] = [async () => { throw new Error("offline"); }, async () => "I cannot help with that.", () => new Promise<string>(() => {})];
     for (const reply of replies) {
-      const s = setup({ name: "Recruiter", replies: { Gardener: reply } });
+      const s = await setup({ name: "Recruiter", replies: { Gardener: reply } });
       await vi.advanceTimersByTimeAsync(0);
       s.rename("Gardener");
       await s.settle();
@@ -448,7 +448,7 @@ describe("renaming a new bot before its card is answered", () => {
       expect(s.greeting().setupChoicesUpdating).toBeUndefined();
     }
     let budget = true;
-    const broke = setup({ name: "Recruiter", withinBudget: () => budget });
+    const broke = await setup({ name: "Recruiter", withinBudget: () => budget });
     await vi.advanceTimersByTimeAsync(0);
     budget = false;
     broke.rename("Gardener");
@@ -456,7 +456,7 @@ describe("renaming a new bot before its card is answered", () => {
     expect(broke.named()).toEqual(["Recruiter"]);
     expect(broke.greeting().setupChoices).toEqual(RECRUITER);
     expect(broke.greeting().setupChoicesUpdating).toBeUndefined();
-    const plain = setup({ canSetUp: () => false });
+    const plain = await setup({ canSetUp: () => false });
     plain.rename("Recruiter");
     await plain.settle();
     expect(plain.calls).toHaveLength(0);

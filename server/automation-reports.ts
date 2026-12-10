@@ -210,18 +210,18 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   };
 
   /** An option card is copied whole and answered through its request; any other card the run waits on is named. */
-  const writeCopy = (line: Extract<Waiting, { kind: "card" }>, target: { bot: BotRecord; threadId: string }) => {
+  const writeCopy = async (line: Extract<Waiting, { kind: "card" }>, target: { bot: BotRecord; threadId: string }) => {
     const original = store.messagesFor(line.threadId).find((message) => message.id === line.messageId);
     const named = original ? waitingCardText(original, deps.threadLanguage?.(target.threadId)) : null;
     if (!original || (!named && !liveCardKind(original.card))) return;
     const automation = lineOf(line.run, { needsYou: true, copyOf: original.id });
     store.appendMessage(target.threadId, named ? { role: "bot", kind: "text", text: named, automation } : { role: "bot", kind: "options", card: { ...original.card! }, automation });
     if (named) deps.wrote(target.bot, target.threadId);
-    store.patchTask(target.bot.id, target.threadId, { unread: true });
+    await store.patchTask(target.bot.id, target.threadId, { unread: true });
   };
 
   /** False while the chat it goes to is busy. */
-  const write = (line: Waiting): boolean => {
+  const write = async (line: Waiting): Promise<boolean> => {
     const { run } = line;
     const target = destination(run);
     if (!target) {
@@ -257,12 +257,19 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     });
     deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: posted.id });
     deps.wrote(target.bot, target.threadId);
-    if (line.kind === "failure" || reply.question !== undefined || routineRunNeedsReview(run)) store.patchTask(target.bot.id, target.threadId, { unread: true });
+    if (line.kind === "failure" || reply.question !== undefined || routineRunNeedsReview(run)) await store.patchTask(target.bot.id, target.threadId, { unread: true });
     if (line.kind === "reply" && !recovered) deps.notify(reply.question ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? reply.text}`, run);
     return true;
   };
 
-  const flush = () => {
+  let pending = Promise.resolve();
+  const track = (work: Promise<void>) => {
+    pending = pending.then(() => work, () => work);
+    pending.catch(() => {});
+    return pending;
+  };
+
+  const flushNow = async () => {
     const manager = deps.routines();
     if (flushing || !manager) return;
     flushing = true;
@@ -276,16 +283,16 @@ export function createAutomationReports(deps: AutomationReportDeps) {
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
         }
       }
-      for (const [key, line] of waiting) if (write(line)) waiting.delete(key);
+      for (const [key, line] of waiting) if (await write(line)) waiting.delete(key);
     } finally {
       flushing = false;
     }
   };
 
-  const hold = (key: string, line: Waiting) => {
+  const hold = async (key: string, line: Waiting) => {
     if (line.kind !== "card") deps.routines()?.noteReport(line.run.id, { state: "pending" });
     waiting.set(key, line);
-    flush();
+    await flushNow();
   };
 
   store.onChange((change) => {
@@ -303,7 +310,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     if (!target) return;
     if (change.type === "message") {
       if (option ? !message.card!.autoApplied : waitingCardText(message)) {
-        hold(`card:${message.id}`, { kind: "card", run, threadId: change.threadId, messageId: message.id });
+        void track(hold(`card:${message.id}`, { kind: "card", run, threadId: change.threadId, messageId: message.id }));
       }
       return;
     }
@@ -321,18 +328,19 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   });
 
   return {
-    flush,
+    flush: () => track(flushNow()),
+    settled: () => pending,
     /** A run's turn ended: once the run is complete, its reply becomes one line in the chat it reports to, or nothing. */
-    runSettled(run: RoutineRun, turnId?: string): void {
+    async runSettled(run: RoutineRun, turnId?: string): Promise<void> {
       if (run.target !== "bot" || run.status !== "completed" || !run.threadId) return;
-      if (run.deliver === "brief") return deps.brief?.(run, turnId);
+      if (run.deliver === "brief") { deps.brief?.(run, turnId); return; }
       const path = store.activePath(run.threadId);
       const said = turnId ? path.findLast((message) => saidLine(message) && message.turnId === turnId) ?? path.findLast((message) => saidLine(message) && message.sentInTurn === turnId)
         : replyOf(run);
       const reply = read(run, said);
       const bot = store.bot(run.botId);
       const target = destination(run);
-      if (target && (!reply.quiet || lastSaidFailed(run, target.threadId) || deps.notes?.has(run.id))) hold(run.id, { kind: "reply", run, messageId: said?.id ?? null });
+      if (target && (!reply.quiet || lastSaidFailed(run, target.threadId) || deps.notes?.has(run.id))) await hold(run.id, { kind: "reply", run, messageId: said?.id ?? null });
       else {
         const noted = withNote(reply, deps.notes?.take(run.id, deps.threadLanguage?.(run.threadId)) ?? null);
         if (noted.quiet) deps.routines()?.noteReport(run.id, { state: "quiet" });
@@ -340,8 +348,8 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       }
     },
     /** A run failed in a way the person is told about: one line says so where its reports go. */
-    runFailed(run: RoutineRun, detail: string): void {
-      if (run.target === "bot" && run.status === "failed" && run.deliver !== "brief" && run.threadId && destination(run)) hold(run.id, { kind: "failure", run, detail });
+    async runFailed(run: RoutineRun, detail: string): Promise<void> {
+      if (run.target === "bot" && run.status === "failed" && run.deliver !== "brief" && run.threadId && destination(run)) await track(hold(run.id, { kind: "failure", run, detail }));
     },
     /** This run's result, questions and failure come to its bot's chat as lines of their own, or through the brief.
      * A missed run, or one that failed before it had a conversation, has no line to say so, and keeps its card,

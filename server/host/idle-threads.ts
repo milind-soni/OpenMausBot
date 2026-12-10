@@ -23,11 +23,11 @@ export function createIdleThreads(deps: IdleThreadsDeps) {
   const engineHolds = (threadId: string) => deps.claims.get(threadId)?.phase === "dispatching" || deps.engineTurn(threadId);
   const held = (threadId: string) => deps.claims.has(threadId) || engineHolds(threadId);
 
-  function free(botId: string, threadId: string): void {
+  async function free(botId: string, threadId: string): Promise<void> {
     if (held(threadId) || !store.taskByThread(botId, threadId)?.busy) return;
     deps.settle(botId, threadId);
     deps.releaseComputer(botId, threadId);
-    store.setTaskActivity(botId, threadId, "idle");
+    await store.setTaskActivity(botId, threadId, "idle");
     deps.drain();
   }
 

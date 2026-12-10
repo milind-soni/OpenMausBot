@@ -15,7 +15,7 @@ const deps = (team: boolean): ConversationShareDeps => ({
   saves: { add, list: () => [], remove: () => "gone", personLeft: () => {} } as never,
   starter: () => undefined, audienceOf: () => "team", sees: () => true, levelOf: () => "edit", levelFor: () => "edit",
   people: () => [], nameOf: (email) => email, language: () => undefined, busy: () => false, routinesIn: () => 0, outside: () => false,
-  audienceChanged: vi.fn(), changed: vi.fn(), inbox: () => ({ keepOne: () => null }), looking: () => false, notify: vi.fn(),
+  audienceChanged: vi.fn(), changed: vi.fn(), inbox: () => ({ keepOne: async () => null }), looking: () => false, notify: vi.fn(),
   botOf: () => "scout", handTo: vi.fn(),
 });
 

@@ -1878,7 +1878,7 @@ describe("LiveCallController record", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
     const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const t = setup({ recordCall: (input) => recordLiveCall({ chatExists: () => true, appendMessage: (_threadId, message) => store.appendMessage(bot.threadId, message) }, input) });
     const forget = addHeldSecretScrubber((text) => text.replaceAll("731942", HELD_SECRET_MASK));
     try {

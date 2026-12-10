@@ -134,8 +134,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
 
   const shareBotsNow = (): ShareBot[] =>
     store.bots.map((bot) => ({ id: bot.id, name: bot.name, section: bot.section, assignedSkills: bot.assignedSkills, visibility: bot.visibility }));
-  const patchAssigned = (botId: string, assignedSkills: string[]) => {
-    store.patchBot(botId, { assignedSkills });
+  const patchAssigned = async (botId: string, assignedSkills: string[]) => {
+    await store.patchBot(botId, { assignedSkills });
   };
   /** The bot's audience, narrowed to the room's (its bots and its floor) when the conversation is a room. */
   const sourceAudience = (bot: { visibility?: unknown }, threadId?: string): unknown => {

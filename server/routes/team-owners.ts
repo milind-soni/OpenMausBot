@@ -128,7 +128,7 @@ export function createTeamOwnerRoutes(deps: TeamOwnerRouteDeps): RouteHandler {
       if (parsed.data.botIds.some((id) => deps.store.bot(id) && !deps.sees(auth, id))) return json(res, 404, userError("serverError.owner.unavailable"));
       const botIds = parsed.data.botIds.filter((id) => !deps.store.bot(id)?.defaultBot?.person);
       const owners = new Map(botIds.map((id) => { const one = deps.store.bot(id); return [id, one && botOwner(one)]; }));
-      const changed = setReportsTo(deps.store, botIds, email);
+      const changed = await setReportsTo(deps.store, botIds, email);
       if (!changed.ok) return changed.reason === "chief-conflict" ? conflict(email) : json(res, 404, userError("serverError.owner.unavailable"));
       for (const updated of changed.bots) recordOwner(auth, updated, owners.get(updated.id));
       return json(res, 200, { bots: changed.bots.map((bot) => deps.publicBot(bot)) });
@@ -147,7 +147,7 @@ export function createTeamOwnerRoutes(deps: TeamOwnerRouteDeps): RouteHandler {
     const { email } = parsed.data;
     if (unknownPerson(email)) return json(res, 400, userError("serverError.owner.choose", { team: team.name }));
     const previous = botOwner(bot);
-    const changed = setReportsTo(deps.store, [bot.id], email);
+    const changed = await setReportsTo(deps.store, [bot.id], email);
     if (!changed.ok) return changed.reason === "chief-conflict" ? conflict(email) : json(res, 404, userError("serverError.bot.missing"));
     recordOwner(auth, changed.bots[0]!, previous);
     return json(res, 200, { bot: deps.publicBot(changed.bots[0]!) });

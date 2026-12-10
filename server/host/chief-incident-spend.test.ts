@@ -66,7 +66,7 @@ function world(botCount: number, failure: (at: number) => string, refuseStart = 
   const routineTurns: string[] = [];
   const manager = new RoutineManager({
     file: join(dir, "routines.json"), now: () => now, botState: () => "ready",
-    createTask: (botId, title) => store.createTask(botId, title),
+    createTask: async (botId, title) => await store.createTask(botId, title),
     startTurn: async (_botId, threadId, prompt) => {
       routineTurns.push(threadId);
       store.appendMessage(threadId, { role: "user", kind: "text", text: prompt });
@@ -84,7 +84,7 @@ function world(botCount: number, failure: (at: number) => string, refuseStart = 
   for (const bot of bots.slice(1)) manager.create({ name: `Sync for ${bot.name}`, prompt: "Read new leads from the CRM and file them", botId: bot.id, schedule: { type: "interval", everyMinutes: 5, anchorAt: START } });
   const running = () => manager.listRuns().filter((run: RoutineRun) => run.status === "running");
   return {
-    routineTurns, chiefTurns, lines, notified, report: notices.reportIncident, bot: (id: string) => store.bot(id), task: (botId: string, title: string) => store.createTask(botId, title),
+    routineTurns, chiefTurns, lines, notified, report: notices.reportIncident, bot: (id: string) => store.bot(id), task: async (botId: string, title: string) => await store.createTask(botId, title),
     /** A scheduler pass every minute up to `to`; each turn the pass before left running fails. */
     async passTo(to: number) {
       while (now < to) {
@@ -137,7 +137,7 @@ describe("a Chief told of a failure a retry cannot fix", () => {
 
 describe("a routine every 5 minutes whose tool server is dead, for a day", () => {
   it("starts 9 routine turns and 2 Chief turns: the first failure, and the one that spaces it out", async () => {
-    const w = world(1, deadTool);
+    const w = await world(1, deadTool);
     await w.passTo(START + 24 * HOUR);
     console.log(`requests in 24 hours: ${w.routineTurns.length} routine turns + ${w.chiefTurns.length} Chief turns`);
     expect(w.routineTurns).toHaveLength(9);
@@ -149,7 +149,7 @@ describe("a routine every 5 minutes whose tool server is dead, for a day", () =>
 describe("a routine every 5 minutes on a server whose engines cannot start, for a day", () => {
   // 9 runs, each started once more 30 s later while it waits for room; nothing reaches the AI until one starts.
   it("tries 18 starts in 9 runs and starts 2 Chief turns", async () => {
-    const w = world(1, spawnRefused, true);
+    const w = await world(1, spawnRefused, true);
     await w.passTo(START + 24 * HOUR);
     console.log(`requests in 24 hours: ${w.routineTurns.length} routine starts tried + ${w.chiefTurns.length} Chief turns`);
     expect(w.routineTurns).toHaveLength(18);
@@ -162,7 +162,7 @@ describe("twenty bots under one Chief whose routines all fail at once", () => {
   it("start no more Chief turns in an hour than OMB_CHIEF_INCIDENT_TURNS_PER_HOUR, and count the rest on one line", async () => {
     vi.stubEnv("OMB_CHIEF_INCIDENT_TURNS_PER_HOUR", "6");
     try {
-      const w = world(20, (at) => `The AI stopped before it answered (${at})`);
+      const w = await world(20, (at) => `The AI stopped before it answered (${at})`);
       await w.passTo(START + INCIDENT_WINDOW_MS - MINUTE);
       console.log(`Chief turns in the first hour with 20 failing routines: ${w.chiefTurns.length}`);
       expect(w.chiefTurns).toHaveLength(6);
@@ -176,12 +176,12 @@ describe("twenty bots under one Chief whose routines all fail at once", () => {
 });
 
 describe("eight teammates' runs that stall within the hour, past a Chief's share of 6", () => {
-  it("tell the person of the 2 the Chief is not started for, and list and link them on its one line", () => {
+  it("tell the person of the 2 the Chief is not started for, and list and link them on its one line", async () => {
     vi.stubEnv("OMB_CHIEF_INCIDENT_TURNS_PER_HOUR", "6");
     try {
-      const w = world(8, () => "");
+      const w = await world(8, () => "");
       for (let i = 0; i < 8; i++) {
-        const { threadId } = w.task(`bot-${i}`, `Job ${i}`);
+        const { threadId } = await w.task(`bot-${i}`, `Job ${i}`);
         w.report({ kind: "stalled", bot: w.bot(`bot-${i}`) as never, threadId, detail: "no activity for 20 minutes" });
       }
       expect(w.chiefTurns).toHaveLength(6);

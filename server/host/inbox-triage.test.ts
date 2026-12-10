@@ -117,13 +117,13 @@ describe("inbox triage on the helper models", () => {
 });
 
 describe("the brief on a non-Claude engine, sorted by the helper models", () => {
-  function world(helpers: { decider: ReturnType<typeof fakeDecider>; extractor: ReturnType<typeof fakeExtractor> } | null) {
+  async function world(helpers: { decider: ReturnType<typeof fakeDecider>; extractor: ReturnType<typeof fakeExtractor> } | null) {
     const dir = mkdtempSync(join(tmpdir(), "omb-inbox-triage-"));
     dirs.push(dir);
     let now = Date.parse("2026-10-22T08:00:00Z");
     const store = new Store(() => ({ instanceId: "codex", model: "gpt-5.5" }));
-    const chief = store.createBot({ name: "Chief" });
-    store.setChiefOfStaff(chief.id);
+    const chief = await store.createBot({ name: "Chief" });
+    await store.setChiefOfStaff(chief.id);
     const inbox: EmailHeader[] = [];
     const runs: RoutineRun[] = [];
     const reads: ConnectedReads = {
@@ -154,7 +154,7 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
 
   it("new mail becomes brief rows with no AI run, and only what is important or needs a reply", async () => {
     const helpers = { decider: fakeDecider({ Dana: "reply", Shop: "skip" }), extractor: fakeExtractor({ Dana: { ask: "confirm the PO number", deadline: null, amount: null, sender: "Dana", needs_reply: true, kind: "work" } }) };
-    const w = world(helpers);
+    const w = await world(helpers);
     await w.brief.active("desktop", "UTC");
     w.inbox.push(email("a", "Shop <deals@shop.example>", "This week's deals", "Save 20%", w.now() - 5 * MINUTE), email("b", "Dana Ruiz <dana@northwind.example>", "PO number?", "Could you confirm it?", w.now() - 3 * MINUTE));
     const result = await w.checks.check(w.routine, { manual: false });
@@ -172,7 +172,7 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
 
   it("when the helper models fail, the mail waits for the next check instead of being dropped", async () => {
     const helpers = { decider: fakeDecider({ Dana: "fail" }), extractor: fakeExtractor() };
-    const w = world(helpers);
+    const w = await world(helpers);
     await w.brief.active("desktop", "UTC");
     w.inbox.push(email("b", "Dana <dana@x.test>", "PO number?", "hi", w.now() - 3 * MINUTE));
     await w.checks.check(w.routine, { manual: false });
@@ -184,7 +184,7 @@ describe("the brief on a non-Claude engine, sorted by the helper models", () => 
   });
 
   it("without any helper model the engine's limit stays as it was: email is not sorted, and the brief says why", async () => {
-    const w = world(null);
+    const w = await world(null);
     await w.brief.active("desktop", "UTC");
     w.inbox.push(email("b", "Dana <dana@x.test>", "PO number?", "hi", w.now() - 3 * MINUTE));
     await w.checks.check(w.routine, { manual: false });

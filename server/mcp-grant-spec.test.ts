@@ -162,13 +162,13 @@ describe("what moving a bot's grants costs", () => {
     expect(keyFor.mock.calls.length, "no key is worked out again").toBe(0);
   });
 
-  it("puts every list back when the one save fails, so a grant is never half moved", () => {
+  it("puts every list back when the one save fails, so a grant is never half moved", async () => {
     const all = tenServers();
     const keys = savedKeys(all);
     const bot = { id: "iris", alwaysAllow: [...keys], tasks: [{ alwaysAllow: [...keys] }, {}] };
-    const store = { rewriteGrants: (_botId: string, rewrite: GrantRewrite) => rewriteGrantLists(bot, rewrite, () => { throw new Error("fixture disk full"); }) };
+    const store = { rewriteGrants: async (_botId: string, rewrite: GrantRewrite) => rewriteGrantLists(bot, rewrite, async () => { throw new Error("fixture disk full"); }) };
     const live = { id: "iris", alwaysAllow: [...keys] };
-    expect(() => moveSavedGrants(store, live, grantMover(all))).toThrow("fixture disk full");
+    await expect(moveSavedGrants(store, live, grantMover(all))).rejects.toThrow("fixture disk full");
     expect(bot).toEqual({ id: "iris", alwaysAllow: keys, tasks: [{ alwaysAllow: keys }, {}] });
     expect(live.alwaysAllow).toEqual(keys);
   });
@@ -182,24 +182,24 @@ describe("what moving a bot's grants costs", () => {
 });
 
 describe("where a bot's moved grants are saved", () => {
-  it("moves the bot's own, each thread's and the starting turn's, and leaves every other bot alone", () => {
+  it("moves the bot's own, each thread's and the starting turn's, and leaves every other bot alone", async () => {
     const saved = earlierKey("claude", "notes", "list_notes", started(4));
     const bots = new Map([
       ["iris", { id: "iris", alwaysAllow: [saved, "Bash:ls"], tasks: [{ threadId: "a", alwaysAllow: [saved] }, { threadId: "b", alwaysAllow: [] as string[] }, { threadId: "c" }] }],
       ["paul", { id: "paul", alwaysAllow: [saved], tasks: [{ threadId: "p", alwaysAllow: [saved] }] }],
     ]);
     const writes: string[] = [];
-    const store = { rewriteGrants: (botId: string, rewrite: GrantRewrite) => Boolean(bots.get(botId) && rewriteGrantLists(bots.get(botId)!, rewrite, () => writes.push(botId))) };
+    const store = { rewriteGrants: async (botId: string, rewrite: GrantRewrite) => Boolean(bots.get(botId) && await rewriteGrantLists(bots.get(botId)!, rewrite, async () => { writes.push(botId); })) };
     const live = { id: "iris", alwaysAllow: [saved] };
     const move = grantMover(servers());
-    moveSavedGrants(store, live, move);
+    await moveSavedGrants(store, live, move);
     const key = now("claude", "list_notes");
     expect(bots.get("iris")).toEqual({ id: "iris", alwaysAllow: [key, "Bash:ls"], tasks: [{ threadId: "a", alwaysAllow: [key] }, { threadId: "b", alwaysAllow: [] }, { threadId: "c" }] });
     expect(live.alwaysAllow).toEqual([key]);
     expect(bots.get("paul"), "another bot's grant is its own to move, in its own turn").toEqual({ id: "paul", alwaysAllow: [saved], tasks: [{ threadId: "p", alwaysAllow: [saved] }] });
     expect(writes).toEqual(["iris"]);
-    moveSavedGrants(store, live, move);
+    await moveSavedGrants(store, live, move);
     expect(writes, "nothing is written when nothing moves").toHaveLength(1);
-    moveSavedGrants(store, { id: "gone" }, move);
+    await moveSavedGrants(store, { id: "gone" }, move);
   });
 });

@@ -10,18 +10,18 @@ const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-
 describe("reordering rooms", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  it("leaves the rooms as they were when the new order cannot be saved", () => {
+  it("leaves the rooms as they were when the new order cannot be saved", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Ada" });
-    for (const name of ["One", "Two", "Three"]) store.createGroup(name, [bot.id]);
+    const bot = await store.createBot({ name: "Ada" });
+    for (const name of ["One", "Two", "Three"]) await store.createGroup(name, [bot.id]);
     const before = store.groups.map((group) => group.id), wanted = [...before].reverse();
-    const write = vi.spyOn(store as unknown as { saveGroups: (...args: unknown[]) => void }, "saveGroups").mockImplementation(() => { throw new Error("disk full"); });
+    const write = vi.spyOn(store as unknown as { saveGroupsAsync: (...args: unknown[]) => Promise<void> }, "saveGroupsAsync").mockRejectedValue(new Error("disk full"));
     try {
-      expect(() => store.reorderGroups(wanted)).toThrow("disk full");
+      await expect(store.reorderGroups(wanted)).rejects.toThrow();
       expect(store.groups.map((group) => group.id)).toEqual(before);
     } finally {
       write.mockRestore();
     }
-    expect(store.reorderGroups(wanted)?.map((group) => group.id)).toEqual(wanted);
+    expect((await store.reorderGroups(wanted))?.map((group) => group.id)).toEqual(wanted);
   });
 });

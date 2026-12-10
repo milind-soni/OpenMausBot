@@ -15,7 +15,7 @@ export interface ThreadModelRouteDeps {
     tasks?: ReadonlyArray<{ threadId: string; modelSelection?: ModelSelection }>;
   } | null | undefined;
   busy(botId: string, threadId: string): boolean;
-  follow(botId: string, threadIds: string[]): string[];
+  follow(botId: string, threadIds: string[]): string[] | Promise<string[]>;
   /** On a Cloud home, only its owner. */
   mayChangeModel(auth: RequestAuth): boolean;
   reply(botId: string): unknown;
@@ -45,7 +45,7 @@ export function createThreadModelRoutes(deps: ThreadModelRouteDeps): RouteHandle
     const own = tasks.filter((task) => (!listed || listed.has(task.threadId)) &&
       task.modelSelection !== undefined && !sameModelSelection(task.modelSelection, bot.modelSelection));
     const busy = own.filter((task) => deps.busy(bot.id, task.threadId));
-    const switched = deps.follow(bot.id, own.filter((task) => !busy.includes(task)).map((task) => task.threadId));
+    const switched = await deps.follow(bot.id, own.filter((task) => !busy.includes(task)).map((task) => task.threadId));
     return json(res, 200, { switched: switched.length, busy: busy.length, bot: deps.reply(bot.id) });
   };
 }

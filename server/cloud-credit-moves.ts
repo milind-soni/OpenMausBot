@@ -99,7 +99,7 @@ export function createCreditMoves(options: CreditMovesOptions) {
     return !engine || !readyToRun(engine, context);
   }
 
-  function onto(target: ModelSelection, instances: readonly SelectableInstance[]) {
+  async function onto(target: ModelSelection, instances: readonly SelectableInstance[]) {
     let moved: Map<string, ModelSelection> | undefined;
     let remembered = false;
     for (const bot of store.bots) {
@@ -111,14 +111,14 @@ export function createCreditMoves(options: CreditMovesOptions) {
       if (own) {
         moved ??= origins();
         if (!moved.has(bot.id)) { moved.set(bot.id, structuredClone(bot.modelSelection)); remembered = true; }
-        store.applyModelDefault(bot.id, target);
+        await store.applyModelDefault(bot.id, target);
       }
-      if (threads.length) store.followBotModel(bot.id, threads);
+      if (threads.length) await store.followBotModel(bot.id, threads);
     }
     if (remembered) remember(moved!);
   }
 
-  function off(own: SelectableInstance[]) {
+  async function off(own: SelectableInstance[]) {
     const replacement = selectDefaultModelSelection(own, undefined, context);
     if (!replacement.instanceId) return;
     if (options.defaults().some(onCredit)) options.saveDefault(replacement);
@@ -133,9 +133,9 @@ export function createCreditMoves(options: CreditMovesOptions) {
       const from = moved.get(bot.id);
       const back = from ? selectDefaultModelSelection(own, from, context) : null;
       const next = back?.instanceId ? back : onCredit(bot.modelSelection) ? replacement : bot.modelSelection;
-      if (onCredit(bot.modelSelection)) store.applyModelDefault(bot.id, next);
+      if (onCredit(bot.modelSelection)) await store.applyModelDefault(bot.id, next);
       const pinned = moving.filter(task => task.modelSelection !== undefined).map(task => task.threadId);
-      if (pinned.length) store.followBotModel(bot.id, pinned);
+      if (pinned.length) await store.followBotModel(bot.id, pinned);
       if (moved.delete(bot.id)) forgot = true;
       const notice = `notice: ${options.engineName(next.instanceId)} is connected, so this conversation uses it now instead of the trial Claude credit.`;
       for (const task of moving) store.appendMessage(task.threadId, { role: "bot", kind: "activity", tool: { name: notice, ok: true } });
@@ -163,16 +163,16 @@ export function createCreditMoves(options: CreditMovesOptions) {
       return everOwn() && !instances.some(instance => !context.company?.(instance.instanceId) && readyToRun(instance, context));
     },
     /** The credit's default model changed (the Admin's list): bots and defaults on the old default follow it. */
-    followDefault(from: string, to: string): void {
+    async followDefault(from: string, to: string): Promise<void> {
       const was = (chosen?: ModelSelection) => onCredit(chosen) && chosen!.model === from;
       const swap = (chosen: ModelSelection): ModelSelection => ({ instanceId: chosen.instanceId, model: to });
       const saved = options.defaults().find(was);
       if (saved) options.saveDefault(swap(saved));
       for (const bot of store.bots) {
         if (!was(bot.modelSelection)) continue;
-        store.applyModelDefault(bot.id, swap(bot.modelSelection));
+        await store.applyModelDefault(bot.id, swap(bot.modelSelection));
         const pinned = store.tasks(bot.id).filter(task => was(task.modelSelection)).map(task => task.threadId);
-        if (pinned.length) store.followBotModel(bot.id, pinned);
+        if (pinned.length) await store.followBotModel(bot.id, pinned);
       }
     },
   };

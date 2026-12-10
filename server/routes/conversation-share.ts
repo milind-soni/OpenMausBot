@@ -173,10 +173,10 @@ export function createConversationSharing(deps: ConversationShareDeps): { routes
   return { routes, personLeft };
 
   /** The one line in `to`'s inbox about this conversation, and one notification linking it when the line is new. */
-  function tell(to: string, bot: BotRecord, threadId: string, titleKey: ServerLineKey, textKey: ServerLineKey, params: Record<string, string>, from: { name: string; email?: string; botId?: string }, reason?: "shared"): void {
+  async function tell(to: string, bot: BotRecord, threadId: string, titleKey: ServerLineKey, textKey: ServerLineKey, params: Record<string, string>, from: { name: string; email?: string; botId?: string }, reason?: "shared"): Promise<void> {
     const language = deps.language(to);
     const heading = serverLine(language, titleKey, params);
-    const kept = deps.inbox().keepOne(to, {
+    const kept = await deps.inbox().keepOne(to, {
       kind: "message", ...(reason ? { reason } : {}), from, origin: { botId: bot.id, threadId },
       text: serverLine(language, textKey, params), title: heading, notify: "mention",
     });

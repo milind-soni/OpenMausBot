@@ -30,44 +30,44 @@ describe("rooms follow their Chief of Staff", () => {
   const former = bot("old");
   const chief = bot("new", true);
 
-  it("hands a room the old Chief led to the new one, added once, with one line saying so", () => {
+  it("hands a room the old Chief led to the new one, added once, with one line saying so", async () => {
     const led = room("led", ["old", "mira"], { kind: "member", botId: "old" });
     const auto = room("auto", ["old", "new"], { kind: "auto", fallbackBotId: "old" });
     const w = world([led, auto]);
-    w.rooms.moved([former, chief]);
+    await w.rooms.moved([former, chief]);
     expect(led).toMatchObject({ memberIds: ["old", "mira", "new"], defaultResponder: { kind: "member", botId: "new" } });
     expect(auto).toMatchObject({ memberIds: ["old", "new"], defaultResponder: { kind: "auto", fallbackBotId: "new" } });
     expect(w.lines.map((line) => line.threadId)).toEqual(["led-thread", "auto-thread"]);
     expect(w.lines[0]!.name).toBe("notice: NEW is the Chief of Staff now, so it leads this room in place of OLD.");
   });
 
-  it("leaves a room the old Chief did not lead alone, and a one-to-one channel out of it", () => {
+  it("leaves a room the old Chief did not lead alone, and a one-to-one channel out of it", async () => {
     const other = room("other", ["old", "mira"], { kind: "member", botId: "mira" });
     const mentions = room("mentions", ["old"], { kind: "mentions" });
     const dm = room("dm", ["old", "mira"], { kind: "member", botId: "old" }, { dm: true });
     const w = world([other, mentions, dm]);
-    w.rooms.moved([former, chief]);
+    await w.rooms.moved([former, chief]);
     expect(w.updates).toEqual([]);
     expect(w.lines).toEqual([]);
     expect(w.published).toEqual(["other", "mentions"]);
   });
 
-  it("skips a room that may not change now, and still publishes it so its line shows", () => {
+  it("skips a room that may not change now, and still publishes it so its line shows", async () => {
     const busy = room("busy", ["old"], { kind: "member", botId: "old" });
     const w = world([busy], new Set(["busy"]));
-    w.rooms.moved([former, chief]);
+    await w.rooms.moved([former, chief]);
     expect(busy.defaultResponder).toEqual({ kind: "member", botId: "old" });
     expect(w.lines).toEqual([]);
     expect(w.published).toEqual(["busy"]);
     expect(chiefAbsentFrom(busy, [former, chief])).toEqual({ botId: "new", name: "NEW" });
   });
 
-  it("does nothing when no Chief changed, and retargets nothing when a department loses its Chief", () => {
+  it("does nothing when no Chief changed, and retargets nothing when a department loses its Chief", async () => {
     const led = room("led", ["old"], { kind: "member", botId: "old" });
     const w = world([led]);
-    w.rooms.moved([]);
+    await w.rooms.moved([]);
     expect(w.published).toEqual([]);
-    w.rooms.moved([former]);
+    await w.rooms.moved([former]);
     expect(w.updates).toEqual([]);
     expect(w.published).toEqual(["led"]);
   });

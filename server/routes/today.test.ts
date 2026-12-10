@@ -16,9 +16,9 @@ beforeEach(() => {
 
 const NOW = new Date(2026, 9, 17, 15, 0).getTime();
 
-function setup() {
+async function setup() {
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-  const bot = store.createBot({ name: "Atlas" });
+  const bot = await store.createBot({ name: "Atlas" });
   store.appendMessage(bot.threadId, { role: "bot", kind: "options", at: NOW - 60_000, card: { title: "Which list?", subtitle: "", options: ["A", "B"], requestType: "question", requestId: "q1" } });
   store.appendMessage(bot.threadId, { role: "bot", kind: "activity", at: NOW - 30_000, tool: { name: "error: Invalid API key · Please run /login", ok: false, setup: true } });
   const route = createTodayRoutes({
@@ -41,7 +41,7 @@ function setup() {
 
 describe("GET /api/today", () => {
   it("answers with the report for the window it is given", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const { status, body } = await call("GET", `/api/today?since=${NOW - 3_600_000}`);
     expect(status).toBe(200);
     expect(body).toMatchObject({ since: NOW - 3_600_000, until: NOW, tiles: [], minutesSaved: 0, routineCount: 0 });
@@ -50,7 +50,7 @@ describe("GET /api/today", () => {
   });
 
   it("refuses a missing window and other methods, and leaves other paths alone", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     expect((await call("GET", "/api/today")).status).toBe(400);
     expect((await call("GET", "/api/today?since=soon")).status).toBe(400);
     expect((await call("POST", `/api/today?since=${NOW}`)).status).toBe(405);
@@ -58,7 +58,7 @@ describe("GET /api/today", () => {
   });
 
   it("gives engine and app fixes only to an admin, and opens the read to a paired client", async () => {
-    const { call } = setup();
+    const { call } = await setup();
     const admin = await call("GET", `/api/today?since=${NOW - 3_600_000}`);
     expect(admin.body.needsYou.map((item: { kind: string }) => item.kind)).toEqual(["signed-out", "question"]);
     expect((await call("GET", `/api/today?since=${NOW - 3_600_000}`, ["client"])).body.needsYou.map((item: { kind: string }) => item.kind)).toEqual(["question"]);

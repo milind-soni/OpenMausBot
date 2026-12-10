@@ -165,7 +165,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
   }
 
   /** Appends the person's goal line and its run card, then works until the bot reports an outcome or the turns run out. */
-  function start(botId: string, threadId: string, text: string, options: OneOnOneGoalStart = {}): Message {
+  async function start(botId: string, threadId: string, text: string, options: OneOnOneGoalStart = {}): Promise<Message> {
     const bot = store.bot(botId);
     if (!bot || !store.taskByThread(botId, threadId)) throw Object.assign(userErrorThrown("serverError.chat.missingConversation"), { status: 404 });
     if (live.has(threadId)) {
@@ -179,7 +179,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       ...(options.sendId ? { sendId: options.sendId } : {}),
       ...(options.sender ? { sender: options.sender } : {}),
     });
-    store.titleTaskFromFirstMessage(botId, text, threadId);
+    await store.titleTaskFromFirstMessage(botId, text, threadId);
     const goal: LiveGoal = {
       run: deps.cards.start(threadId, bot, text, options.runId ?? `goal-${Date.now().toString(36)}-${randomUUID()}`),
       botId,

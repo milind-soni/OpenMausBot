@@ -229,12 +229,12 @@ export interface RoutineManagerOptions {
   botState: (botId: string) => "ready" | "busy" | "missing"; /** The bot works on its team's computer, which every one of its turns uses. */ teamComputer?: (botId: string) => boolean;
   /** Why this bot takes no runs now (or not `run`), in the person's words; null when it does. */ pausedText?: (botId: string, run?: RoutineRun) => string | null; /** The person paused this bot: its runs are let go quietly, not failed into To review. */ held?: (botId: string) => boolean; /** A reached usage cap (host/usage-cap-gate.ts): `capSkip` for a scheduled occurrence, which is counted on one `missed` row per cap and period and never switches the routine off; `capText` for a run already queued. */ capSkip?: (botId: string, routineId: string) => { behind: string; resetsAt: number; words(count: number): RoutineLine } | null; capText?: (botId: string, trigger: RoutineRunTrigger) => string | null;
   goalState?: (groupId: string | undefined, coordinatorBotId: string) => "ready" | "busy" | "missing";
-  createTask: (botId: string, title: string, run?: RoutineRun) => { threadId: string } | null;
+  createTask: (botId: string, title: string, run?: RoutineRun) => { threadId: string } | null | Promise<{ threadId: string } | null>;
   joinConversation?: (run: RoutineRun) => string | null;
-  createGoalTask?: (groupId: string, title: string) => { threadId: string } | null;
+  createGoalTask?: (groupId: string, title: string) => { threadId: string } | null | Promise<{ threadId: string } | null>;
   isResultsThread?: (botId: string, threadId: string) => boolean;
-  resolveResultsThread?: (routine: Routine, forceNew: boolean) => { threadId: string; main?: true } | undefined;
-  eventResultsThread?: (event: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }) => string | undefined;
+  resolveResultsThread?: (routine: Routine, forceNew: boolean) => { threadId: string; main?: true } | undefined | Promise<{ threadId: string; main?: true } | undefined>;
+  eventResultsThread?: (event: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }) => string | undefined | Promise<string | undefined>;
   frozenResultsThread?: (botId: string, threadId: string) => boolean;
   discardResultsThread?: (botId: string, threadId: string) => void;
   startTurn: (
@@ -674,7 +674,7 @@ export class RoutineManager {
         createdAt: at,
         updatedAt: at,
       };
-      const discardResults = this.applyResultsInput(routine, input.resultsThreadId);
+      const discardResults = await this.applyResultsInput(routine, input.resultsThreadId);
       const before = {
         routines: this.routines.map(cloneRoutine),
         runs: this.runs.map(cloneRun),
@@ -770,7 +770,7 @@ export class RoutineManager {
       }
       const destination = { ...routine, ...clean };
       if (destination.botId !== routine.botId) delete destination.resultsThreadId;
-      const discardResults = this.applyResultsInput(destination, patch.resultsThreadId);
+      const discardResults = await this.applyResultsInput(destination, patch.resultsThreadId);
       let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined;
       const before = {
         routines: this.routines.map(cloneRoutine),
@@ -947,7 +947,7 @@ export class RoutineManager {
       const allocations: ResultsThreadAllocation[] = [];
       const previousDestination = routine.resultsThreadId;
       try {
-        run = this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId);
+        run = await this.newRun(routine, this.now(), true, allocations, request?.threadId ?? routine.sourceThreadId);
         if (request) run.sourceThreadId = request.threadId;
         if (request) this.rememberRoutineRequest(request, run.id, this.now());
         this.pendingEventRunIds.add(run.id);
@@ -1004,7 +1004,7 @@ export class RoutineManager {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
-      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
+      resultsThreadId: input.resultsThreadId ?? await Promise.resolve(this.options.eventResultsThread?.(input)), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
     };
     await this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
     return cloneRun(run);
@@ -1320,9 +1320,9 @@ export class RoutineManager {
       try {
         if (decision.run && decision.marker !== undefined) this.startupLaunchId = decision.marker;
         for (const routine of marked) {
-          const startup = () => Object.assign(this.newRun(routine, now, false, allocations), { triggerSource: "startup" as const });
-          if (!decision.run) { runs.push(recordSkip(this.runs, startup, { behind: decision.behind(routine.id), why: "routines.server.part.restartedSoon" }, now, now).row); continue; }
-          runs.push(startup());
+          const startup = async () => Object.assign(await this.newRun(routine, now, false, allocations), { triggerSource: "startup" as const });
+          if (!decision.run) { runs.push((await recordSkip(this.runs, startup, { behind: decision.behind(routine.id), why: "routines.server.part.restartedSoon" }, now, now)).row); continue; }
+          runs.push(await startup());
           if (routine.nextRunAt != null && routine.nextRunAt <= now) this.advancePastOccurrence(routine, now, routine.nextRunAt);
         }
         for (const run of runs) this.pendingEventRunIds.add(run.id);
@@ -1409,10 +1409,10 @@ export class RoutineManager {
               const skipFor = capped ?? (blocker && !(routine.overlap === "queue" && !scheduledQueued) ? { behind: blocker.run.id, why: blocker.why, waitingSince: blocker.waitingSince }
                 : spaced && spaced.until > now ? { behind: spaced.behind, why: spaced.why } : undefined);
               if (!skipFor) {
-                if (plan.older) countedSkips.push(Object.assign(this.newRun(routine, plan.older.scheduledFor, false, allocations), plan.older.fields));
-                scheduledRuns.push(Object.assign(this.newRun(routine, scheduledFor, false, allocations), plan.fields, plan.late ? staggered(now, lateStarts++) : {}));
+                if (plan.older) countedSkips.push(Object.assign(await this.newRun(routine, plan.older.scheduledFor, false, allocations), plan.older.fields));
+                scheduledRuns.push(Object.assign(await this.newRun(routine, scheduledFor, false, allocations), plan.fields, plan.late ? staggered(now, lateStarts++) : {}));
               } else {
-                const skip = recordSkip(this.runs, () => this.newRun(routine, plan.through, false, allocations), skipFor, plan.through, now, plan.count > 1 ? { count: plan.count - 1, scheduledFor: plan.first } : undefined);
+                const skip = await recordSkip(this.runs, async () => await this.newRun(routine, plan.through, false, allocations), skipFor, plan.through, now, plan.count > 1 ? { count: plan.count - 1, scheduledFor: plan.first } : undefined);
                 (skip.tell ? scheduledRuns : countedSkips).push(skip.row);
                 if (!capped) { routine.skippedRuns = Math.min(Number.MAX_SAFE_INTEGER, (routine.skippedRuns ?? 0) + plan.count); routine.lastSkippedAt = plan.through; }
                 else if (once) { if (routine.schedule.type === "once") routine.schedule = { type: "once", at: capped.resetsAt }; routine.nextRunAt = capped.resetsAt; continue; } // a capped once-only run is not used up: it runs when the cap resets
@@ -1509,9 +1509,9 @@ export class RoutineManager {
           ? { threadId: joined }
           : run.target === "room-goal"
           ? run.groupId
-            ? this.options.createGoalTask?.(run.groupId, title) ?? null
-            : this.options.createTask(run.botId, title, run)
-          : this.options.createTask(run.botId, title, run);
+            ? (await this.options.createGoalTask?.(run.groupId, title)) ?? null
+            : await this.options.createTask(run.botId, title, run)
+          : await this.options.createTask(run.botId, title, run);
         if (!task) {
           this.failRun(run, run.target === "room-goal"
             ? "Could not create a room task for this goal"
@@ -1602,7 +1602,7 @@ export class RoutineManager {
       try {
         applyCheckResult(current, result, this.now());
         if (result.run) {
-          run = queued ?? this.newRun(current, this.now(), false, allocations);
+          run = queued ?? await this.newRun(current, this.now(), false, allocations);
           if (queued) Object.assign(run, routineRunDefinition(current), {
             timeoutMinutes: current.timeoutMinutes,
             resultsThreadId: resolveRoutineResultsThread(current, this.options.resolveResultsThread, allocations, this.now(), run.sourceThreadId),
@@ -1796,14 +1796,14 @@ export class RoutineManager {
     return nextOccurrence(schedule, now);
   }
 
-  private newRun(
+  private async newRun(
     routine: Routine,
     scheduledFor: number,
     manual: boolean,
     allocations: ResultsThreadAllocation[],
     sourceThreadId = routine.sourceThreadId,
-  ): RoutineRun {
-    const resultsThreadId = resolveRoutineResultsThread(routine, this.options.resolveResultsThread, allocations, this.now(), sourceThreadId);
+  ): Promise<RoutineRun> {
+    const resultsThreadId = await resolveRoutineResultsThread(routine, this.options.resolveResultsThread, allocations, this.now(), sourceThreadId);
     const run: RoutineRun = {
       id: randomUUID(),
       routineId: routine.id,
@@ -1830,7 +1830,7 @@ export class RoutineManager {
     }
   }
 
-  private applyResultsInput(routine: Routine, value: RoutineInput["resultsThreadId"]) {
+  private async applyResultsInput(routine: Routine, value: RoutineInput["resultsThreadId"]) {
     if (routine.target !== "bot") {
       if (value != null) throw Object.assign(new Error("Results threads are only available for bot routines"), { status: 400 });
       delete routine.resultsThreadId;
@@ -1838,7 +1838,7 @@ export class RoutineManager {
     }
     if (value === undefined) return;
     if (value === null) {
-      const destination = this.options.resolveResultsThread?.(routine, true);
+      const destination = await Promise.resolve(this.options.resolveResultsThread?.(routine, true));
       if (!destination || destination.main) {
         delete routine.resultsThreadId;
         return;

@@ -26,7 +26,7 @@ export interface ReactionDeps {
   /** A 👍 as the person's reply to that message. `repeated`: that reply had reached the bot already. */
   reply(input: ReactionReply): Promise<{ queued: boolean; repeated?: true }>;
   /** A 👍 or 👎 on a line of a person's inbox, passed back as their answer; null for any other line. */
-  inboxAnswer?(input: ReactionReply): Promise<{ queued: boolean; repeated?: true }> | null;
+  inboxAnswer?(input: ReactionReply): Promise<{ queued: boolean; repeated?: true } | null> | null;
   /** Answers the card the way a spoken yes or no on a call does, with the same checks on who may answer. */
   answerCard(input: { auth: RequestAuth; threadId: string; requestId: string } & CardReply): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
   withdraw(threadId: string, owner: BotRecord, sendId: string): void;
@@ -154,6 +154,7 @@ export function createReactions(deps: ReactionDeps) {
     const inbox = deps.inboxAnswer?.(input) ?? null;
     if (!inbox && answer === "no") return "noted";
     const receipt = await (inbox ?? deps.reply(input));
+    if (!receipt) return "noted";
     return receipt.queued ? "queued" : receipt.repeated ? "none" : "started";
   }
 

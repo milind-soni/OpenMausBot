@@ -230,7 +230,7 @@ describe("release files", () => {
 describe("adding from the shelf past five bots", () => {
   it("adds a team to a Cloud that has five already, and refuses one past the workspace's ceiling as no broken package", async () => {
     const app = await installation();
-    for (let i = 0; i < 5; i++) app.store.createBot({ name: `Bot ${i}` });
+    for (let i = 0; i < 5; i++) await app.store.createBot({ name: `Bot ${i}` });
     let maxBots = 7;
     const deps = () => ({ ...app.importDeps, maxBots });
     const library = app.open();
@@ -274,7 +274,7 @@ describe("the relay", () => {
 describe("adding from the shelf", () => {
   it("adds a team with skills on, routines paused, and every record stamped", async () => {
     const app = await installation();
-    app.store.createBot({ name: "Scout" });
+    await app.store.createBot({ name: "Scout" });
     const library = app.open();
     const team = release("full-team.v2.json");
     app.writeBlob(team.bytes);
@@ -442,7 +442,7 @@ describe("adding from the shelf", () => {
 
   it("marks a team removed when only an offered skill it gave another bot is left", async () => {
     const app = await installation();
-    const own = app.store.createBot({ name: "Helper" });
+    const own = await app.store.createBot({ name: "Helper" });
     const library = app.open();
     const team = release("full-team.v2.json");
     app.writeBlob(team.bytes);
@@ -470,7 +470,7 @@ describe("adding from the shelf", () => {
 
   it("switches off an offered skill a removed team left behind when its release is withdrawn, once", async () => {
     const app = await installation();
-    const own = app.store.createBot({ name: "Helper" });
+    const own = await app.store.createBot({ name: "Helper" });
     const library = app.open();
     const team = release("full-team.v2.json");
     app.writeBlob(team.bytes);
@@ -634,7 +634,7 @@ describe("adding from the shelf", () => {
 
   it("registers a library package and offers its skills under Bot → Skills", async () => {
     const app = await installation();
-    const bot = app.store.createBot({ name: "Helper" });
+    const bot = await app.store.createBot({ name: "Helper" });
     const library = app.open();
     const skills = release("library-only.v2.json");
     app.writeBlob(skills.bytes);
@@ -665,7 +665,7 @@ describe("adding from the shelf", () => {
     await library.settled();
     expect(app.readState().installs[installId].status).toBe("installed");
 
-    const other = app.store.createBot({ name: "Other" });
+    const other = await app.store.createBot({ name: "Other" });
     library.addOfferedSkill(other.id, installId, "objection-handling");
     library.applyRelay(relay(catalog([entry(LIBRARY_ID, skills, { release: null, withdrawnReleases: [{ version: "2.0.1", sha256: skills.sha256 }] })])));
     await library.settled();
@@ -675,7 +675,7 @@ describe("adding from the shelf", () => {
 
   it("adopts a skills-only package as a skills-only package after a lost state.json", async () => {
     const app = await installation();
-    const bot = app.store.createBot({ name: "Helper" });
+    const bot = await app.store.createBot({ name: "Helper" });
     let library = app.open();
     const skills = release("library-only.v2.json");
     app.writeBlob(skills.bytes);
@@ -691,7 +691,7 @@ describe("adding from the shelf", () => {
     library.applyRelay(relay(body));
     await library.settled();
     expect(app.readState().installs[installId]).toMatchObject({ kind: "library", status: "installed", bots: {} });
-    app.store.deleteBot(app.store.createBot({ name: "Passing" }).id);
+    await app.store.deleteBot((await app.store.createBot({ name: "Passing" })).id);
     await new Promise((resolve) => setTimeout(resolve, 400));
     await library.settled();
     expect(app.readState().installs[installId]).toMatchObject({ kind: "library", status: "installed" });
@@ -796,7 +796,7 @@ describe("parts the person deleted (removedLocally)", () => {
     app.store.deleteBot(bot("writer").id);
     await afterStoreChange(library);
     expect(install().removedLocally).toEqual(["agent:writer"]);
-    const restored = app.store.createBot({ name: "Writer" });
+    const restored = await app.store.createBot({ name: "Writer" });
     app.store.patchBot(restored.id, { installedPackage: stamp });
     library.applyRelay(relay(body));
     await library.settled();
@@ -807,7 +807,7 @@ describe("parts the person deleted (removedLocally)", () => {
 describe("with no organization", () => {
   it("shows nothing, reads nothing, writes nothing and reports nothing", async () => {
     const app = await installation();
-    app.store.createBot({ name: "Solo" });
+    await app.store.createBot({ name: "Solo" });
     const library = app.open();
     expect(library.list()).toEqual({ organization: null, packages: [] });
     expect(library.offeredSkills()).toEqual({ organization: null, skills: [] });
@@ -832,7 +832,7 @@ describe("presets from the shelf", () => {
     const added = await library.add(TEAM_ID, app.importDeps) as any;
     const installId = added.value.result.installId;
     const [row] = app.importDeps.presets.list();
-    const made = app.store.createBot({ name: "Sky" });
+    const made = await app.store.createBot({ name: "Sky" });
     presets.applyPresetToBot(made.id, app.importDeps.presets.resolve(row!.id)!, app.importDeps);
     expect(app.store.bot(made.id)!.installedPackage).toMatchObject({ source: "org", installId, presetKey: "support" });
     const released = team.document.package.skills.entries.find((skill: { name: string }) => skill.name === "objection-handling").instructions;
@@ -868,7 +868,7 @@ describe("presets from the shelf", () => {
     const installId = (await library.add(LIBRARY_ID, app.importDeps) as any).value.result.installId;
     const indexed = app.readState().installs[installId];
     const [row] = app.importDeps.presets.list();
-    const made = app.store.createBot({ name: "Sky" });
+    const made = await app.store.createBot({ name: "Sky" });
     presets.applyPresetToBot(made.id, app.importDeps.presets.resolve(row!.id)!, app.importDeps);
     expect(app.skills.skillPackageStamps(made.id)).toEqual([expect.objectContaining({ stamp: expect.objectContaining({ installId, release: "2.0.1", via: "preset" }) })]);
 
@@ -940,10 +940,10 @@ describe("presets from the shelf", () => {
     const indexed = app.readState().installs[installId];
     const [row] = app.importDeps.presets.list();
     expect(indexed.presets).toEqual({ support: { presetId: row!.id, r: app.parts.partHash(skills.document.package.presets[0]) } });
-    const made = app.store.createBot({ name: "Sky" });
+    const made = await app.store.createBot({ name: "Sky" });
     presets.applyPresetToBot(made.id, app.importDeps.presets.resolve(row!.id)!, app.importDeps);
     expect(app.skills.listSkills(made.id)).toEqual([expect.objectContaining({ name: "objection-handling", enabled: true, source: "org:acme/sales-skills@2.0.1" })]);
-    const mine = app.store.createBot({ name: "Mine" });
+    const mine = await app.store.createBot({ name: "Mine" });
     presets.applyPresetToBot(mine.id, app.importDeps.presets.resolve(row!.id)!, app.importDeps);
     app.skills.removeSkill(mine.id, "objection-handling");
     app.skills.installSkill(mine.id, "https://example.com/mine", [{ path: "SKILL.md", content: "---\nname: objection-handling\ndescription: Mine.\n---\n\nMine.\n" }]);

@@ -17,10 +17,10 @@ describe("data saved with a peers list, a peer-approval switch or an escalations
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("load without them, and the bot reaches every other bot", () => {
+  it("load without them, and the bot reaches every other bot", async () => {
     const store = new Store(selection);
-    const narrow = store.createBot({ name: "Narrow" });
-    const other = store.createBot({ name: "Other" });
+    const narrow = await store.createBot({ name: "Narrow" });
+    const other = await store.createBot({ name: "Other" });
     const file = join(DATA_DIR, "bots.json");
     const saved: Array<BotRecord & { peers?: string[]; approvePeerComms?: boolean }> = JSON.parse(readFileSync(file, "utf8"));
     const record = saved.find((bot) => bot.id === narrow.id)!;
@@ -37,8 +37,8 @@ describe("data saved with a peers list, a peer-approval switch or an escalations
     expect(JSON.stringify(bot)).not.toMatch(/peers|approvePeerComms/);
   });
 
-  it("leave the saved file on the next load, even when that load has nothing else to rewrite", () => {
-    const narrow = new Store(selection).createBot({ name: "Narrow" });
+  it("leave the saved file on the next load, even when that load has nothing else to rewrite", async () => {
+    const narrow = await new Store(selection).createBot({ name: "Narrow" });
     new Store(selection);
     const file = join(DATA_DIR, "bots.json");
     const saved: Array<BotRecord & { peers?: string[]; approvePeerComms?: boolean }> = JSON.parse(readFileSync(file, "utf8"));
@@ -53,9 +53,9 @@ describe("data saved with a peers list, a peer-approval switch or an escalations
     expect(persisted.find((entry) => entry.id === narrow.id)).not.toHaveProperty("approvePeerComms");
   });
 
-  it("settle a peer card left open, so it cannot lock the composer, and leave every other card alone", () => {
+  it("settle a peer card left open, so it cannot lock the composer, and leave every other card alone", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Asker" });
+    const bot = await store.createBot({ name: "Asker" });
     const card = (tool: string, requestId: string) => store.appendMessage(bot.threadId, { role: "bot", kind: "options",
       card: { title: "A question", subtitle: "", options: ["Allow", "Deny"], requestId, tool } });
     const left = card("delegate_bot", "left-open");
@@ -67,10 +67,10 @@ describe("data saved with a peers list, a peer-approval switch or an escalations
     expect(dismissLeftoverPeerCards(store)).toBe(0);
   });
 
-  it("keep an old Team escalations conversation readable", () => {
+  it("keep an old Team escalations conversation readable", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Chief" });
-    const old = store.createTask(chief.id, "Team escalations", false)!;
+    const chief = await store.createBot({ name: "Chief" });
+    const old = (await store.createTask(chief.id, "Team escalations", false))!;
     store.appendMessage(old.threadId, { role: "user", kind: "text", text: "A teammate waits on a sign-in.", peerAsk: { botId: "fox", name: "Fox", unattended: true, incident: { threadId: "t" } } });
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(chief.id, old.threadId)?.title).toBe("Team escalations");

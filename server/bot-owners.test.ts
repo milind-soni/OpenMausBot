@@ -11,12 +11,12 @@ function storeOf(bots: Array<Partial<BotRecord> & { id: string }>) {
   return {
     get bots() { return list; },
     bot: (id: string) => list.find((bot) => bot.id === id) ?? null,
-    patchBot: (id: string, patch: Partial<BotRecord>) => { const bot = list.find((one) => one.id === id)!; Object.assign(bot, patch); return bot; },
+    patchBot: async (id: string, patch: Partial<BotRecord>) => { const bot = list.find((one) => one.id === id)!; Object.assign(bot, patch); return bot; },
   };
 }
 
 describe("forgetMember", () => {
-  it("takes a member who left off every bot's sharing and Looked after by, and their bots fall to the Admins", () => {
+  it("takes a member who left off every bot's sharing and Looked after by, and their bots fall to the Admins", async () => {
     const store = storeOf([
       { id: "ledger", reportsTo: BOB, createdBy: "olive@acme.test", access: { everyone: "none", people: { [BOB]: "chat", "ben@acme.test": "chat" } }, visibility: { people: [BOB, "ben@acme.test"] } },
       { id: "made", createdBy: BOB },
@@ -25,7 +25,7 @@ describe("forgetMember", () => {
       { id: "mausbot", defaultBot: { person: BOB }, reportsTo: BOB },
     ]);
     const shared: Array<[string, BotAccess]> = [];
-    const handedBack = forgetMember(store, "Bob@Acme.test", (bot, access) => { shared.push([bot.id, access]); store.patchBot(bot.id, { access }); });
+    const handedBack = await forgetMember(store, "Bob@Acme.test", async (bot, access) => { shared.push([bot.id, access]); await store.patchBot(bot.id, { access }); });
     expect(handedBack.map((bot) => bot.id)).toEqual(["ledger", "made"]);
     expect(store.bot("ledger")).toMatchObject({ reportsTo: undefined, createdBy: undefined });
     expect(store.bot("made")?.createdBy).toBeUndefined();
@@ -37,12 +37,12 @@ describe("forgetMember", () => {
     ]);
   });
 
-  it("uncrowns a Chief that would be a second one in its department once nobody owns it", () => {
+  it("uncrowns a Chief that would be a second one in its department once nobody owns it", async () => {
     const store = storeOf([
       { id: "dept-chief", section: "Sales", chiefOfStaff: true },
       { id: "bobs-chief", section: "Sales", chiefOfStaff: true, reportsTo: BOB },
     ]);
-    forgetMember(store, BOB, () => {});
+    await forgetMember(store, BOB, () => {});
     expect(store.bot("bobs-chief")).toMatchObject({ chiefOfStaff: false, reportsTo: undefined });
     expect(store.bot("dept-chief")?.chiefOfStaff).toBe(true);
   });

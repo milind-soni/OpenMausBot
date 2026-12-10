@@ -67,7 +67,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         if (!parsed.success) return json(res, 400, userError("serverError.department.nameLength"));
         nextName = parsed.data.name;
       }
-      const error = nextName === null ? store.deleteSection(section) : store.renameSection(section, nextName, teamComputers);
+      const error = nextName === null ? await store.deleteSection(section) : await store.renameSection(section, nextName, teamComputers);
       if (error) return json(res, error === "No such department" ? 404 : 409, storeRefusal(error));
       deps.renamed?.(section, nextName);
       return json(res, 200, { sections: store.sections });
@@ -84,7 +84,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
           if (bot) assertTeamComputerChangeIdle(bot, { ...bot, section: destination });
         }
       }
-      const result = store.updateTeamMembers(section, parsed.data.addBotIds, parsed.data.removeBotIds);
+      const result = await store.updateTeamMembers(section, parsed.data.addBotIds, parsed.data.removeBotIds);
       if (!result.ok) return json(res, result.reason === "unavailable" ? 404 : 409, result.reason === "chief-conflict" ? userError("serverError.department.moveChiefConflict")
           : result.reason === "membership-changed" ? userError("serverError.department.membershipChanged")
           : { error: "One or more bots are unavailable" });
@@ -105,7 +105,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         const bot = store.bot(botId);
         if (bot) assertTeamComputerChangeIdle(bot, { ...bot, section: name || undefined });
       }
-      const result = store.setBotsSection(botIds, name);
+      const result = await store.setBotsSection(botIds, name);
       if (!result.ok) {
         if (result.reason === "chief-conflict") {
           return json(res, 409, {

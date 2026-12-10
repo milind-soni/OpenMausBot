@@ -21,9 +21,9 @@ describe("pending assistant answers", () => {
     const result = new Promise<string>((resolve) => { finish = resolve; });
     const f = fixture({ representative: { busy: async () => [], timeZone: () => "UTC", generate: async () => { started(); return result; } } });
     if (destination === "person") f.said("scout-main", "@Ben are you free tomorrow?", CLEO);
-    else expect(f.team.pass("scout", destination === "room" ? "room-thread" : "cleo-private", "Ben", "Are you free tomorrow?").status).toBe(200);
+    else expect((await f.team.pass("scout", destination === "room" ? "room-thread" : "cleo-private", "Ben", "Are you free tomorrow?")).status).toBe(200);
     await generating;
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     const row = f.lines(inbox)[0]!;
     const complete = async (answer = '{"answer":"Ben is free tomorrow."}') => {
       finish(answer);
@@ -34,7 +34,7 @@ describe("pending assistant answers", () => {
 
   it.each(['{"answer":"Ben is free tomorrow."}', '{"wait":true}'])("silently drops a result after the person replied (%s)", async (answer) => {
     const { f, inbox, row, complete } = await pending();
-    expect(f.team.replyIn(session(BEN.email), inbox, row.id, "I am busy tomorrow.", { sendId: "manual-1" })?.status).toBe(202);
+    expect((await f.team.replyIn(session(BEN.email), inbox, row.id, "I am busy tomorrow.", { sendId: "manual-1" }))?.status).toBe(202);
     await complete(answer);
     expect(f.continued).toEqual([expect.objectContaining({ relay: expect.objectContaining({ kind: "reply" }), text: expect.stringContaining("I am busy tomorrow.") })]);
     expect(f.lines(inbox)[0]!.inbox!.answers).toEqual([expect.objectContaining({ by: "person", text: "I am busy tomorrow." })]);
@@ -46,7 +46,7 @@ describe("pending assistant answers", () => {
   it("silently drops a result after the person's Chief relayed their answer", async () => {
     const { f, inbox, row, complete } = await pending();
     f.said(inbox, "Tell Cleo I am busy tomorrow.", BEN);
-    expect(f.team.pass("bens-chief", inbox, "Cleo", "I am busy tomorrow.").status).toBe(200);
+    expect((await f.team.pass("bens-chief", inbox, "Cleo", "I am busy tomorrow.")).status).toBe(200);
     await complete();
     expect(f.continued).toHaveLength(1);
     expect(f.lines(inbox).find((line) => line.id === row.id)!.inbox!.answers).toEqual([expect.objectContaining({ by: "person", text: "I am busy tomorrow." })]);
@@ -55,11 +55,11 @@ describe("pending assistant answers", () => {
 
   it.each(["person", "room"] as const)("does not send a stale answer to the asking %s", async (destination) => {
     const { f, inbox, row, complete } = await pending(destination);
-    expect(f.team.replyIn(session(BEN.email), inbox, row.id, "I am busy tomorrow.", {})?.status).toBe(202);
-    const before = f.lines(destination === "person" ? f.inboxOf(CLEO).threadId : "room-thread").slice();
+    expect((await f.team.replyIn(session(BEN.email), inbox, row.id, "I am busy tomorrow.", {}))?.status).toBe(202);
+    const before = f.lines(destination === "person" ? (await f.inboxOf(CLEO))!.threadId : "room-thread").slice();
     const notified = f.notified.slice();
     await complete();
-    expect(f.lines(destination === "person" ? f.inboxOf(CLEO).threadId : "room-thread")).toEqual(before);
+    expect(f.lines(destination === "person" ? (await f.inboxOf(CLEO))!.threadId : "room-thread")).toEqual(before);
     expect(f.notified).toEqual(notified);
     expect(f.lines(inbox)[0]!.inbox!.answers).toEqual([expect.objectContaining({ by: "person", text: "I am busy tomorrow." })]);
   });
@@ -87,7 +87,7 @@ describe("pending assistant answers", () => {
     const unsubscribe = f.store.onChange((change) => {
       if (change.type !== "message.patch" || change.message.id !== row.id || replied || change.message.inbox?.answers?.at(-1)?.by !== "assistant") return;
       replied = true;
-      expect(f.team.replyIn(session(BEN.email), inbox, row.id, "Actually, I am busy tomorrow.", { sendId: "correction-1" })?.status).toBe(202);
+      void f.team.replyIn(session(BEN.email), inbox, row.id, "Actually, I am busy tomorrow.", { sendId: "correction-1" });
     });
     try {
       await complete();
@@ -128,9 +128,9 @@ describe("asks routed to a person", () => {
     f.bots.find((bot) => bot.id === "reporter")!.tasks.push({ threadId: "rep-shared", title: "Weekly numbers" });
     const asked = f.store.appendMessage("rep-shared", { role: "bot", kind: "options", text: "Run a command?", card: card("req-1") });
     const sent = await f.team.route(ask("reporter", "Reporter", "rep-shared"));
-    const inbox = f.inboxOf(BEN);
-    expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
-    const copy = f.lines(inbox.threadId)[0]!;
+    const inbox = await f.inboxOf(BEN);
+    expect(sent).toEqual({ kind: "approval", botId: "bens-chief", botName: "Ben's Chief", threadId: inbox!.threadId, title: "Reporter needs approval", body: "Run: rm -rf ./build", forPerson: key(BEN.email) });
+    const copy = f.lines(inbox!.threadId)[0]!;
     expect(copy).toMatchObject({ kind: "options", card: card("req-1"), inbox: { kind: "ask", from: { name: "Reporter", botId: "reporter" }, origin: { threadId: "rep-shared", title: "Weekly numbers" } } });
     expect(f.team.inbox.answeredIn(inbox.threadId, "req-1")).toBe("rep-shared");
     expect(f.team.inbox.answeredIn(inbox.threadId, "req-other")).toBe(inbox.threadId);
@@ -151,27 +151,27 @@ describe("asks routed to a person", () => {
     expect(await f.team.route(admins)).toBe(admins);
     const done: Notification = { kind: "done", botId: "scout", botName: "Scout", threadId: "scout-main", title: "Scout finished", body: "Done." };
     expect(await f.team.route(done)).toBe(done);
-    expect(f.team.inbox.home(key(BEN.email))).not.toBeNull();
-    expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
+    expect(await f.team.inbox.home(key(BEN.email))).not.toBeNull();
+    expect(f.lines((await f.inboxOf(BEN))!.threadId)).toEqual([]);
   });
 
   it("brings a routine's report and its failures, even from the person's own chat, and labels where they came from", async () => {
     const f = fixture();
     const report: Notification = { kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." };
     const sent = await f.team.route(report, { routine: true });
-    const inbox = f.inboxOf(BEN);
-    expect(sent).toMatchObject({ kind: "done", threadId: inbox.threadId, forPerson: key(BEN.email), title: "Scout finished" });
-    expect(f.lines(inbox.threadId)[0]).toMatchObject({ text: "Daily digest: 3 new leads.", inbox: { kind: "result", origin: { threadId: "ben-private", title: "Ben and Scout" } } });
+    const inbox = await f.inboxOf(BEN);
+    expect(sent).toMatchObject({ kind: "done", threadId: inbox!.threadId, forPerson: key(BEN.email), title: "Scout finished" });
+    expect(f.lines(inbox!.threadId)[0]).toMatchObject({ text: "Daily digest: 3 new leads.", inbox: { kind: "result", origin: { threadId: "ben-private", title: "Ben and Scout" } } });
     await f.team.route({ kind: "routine-failed", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter's routine failed", body: "Timed out" });
-    expect(f.lines(inbox.threadId)[1]).toMatchObject({ inbox: { kind: "notice", from: { name: "Reporter" } } });
+    expect(f.lines(inbox!.threadId)[1]).toMatchObject({ inbox: { kind: "notice", from: { name: "Reporter" } } });
   });
 
   it("brings work handed on from Ben's chat that waits on him, though it runs in a chat of his own", async () => {
     const f = fixture({ handed: { "ben-private": "mc-main" } });
     const sent = await f.team.route(ask("scout", "Scout", "ben-private", "question"));
-    const inbox = f.inboxOf(BEN);
-    expect(sent).toMatchObject({ kind: "question", threadId: inbox.threadId, forPerson: key(BEN.email) });
-    expect(f.lines(inbox.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
+    const inbox = await f.inboxOf(BEN);
+    expect(sent).toMatchObject({ kind: "question", threadId: inbox!.threadId, forPerson: key(BEN.email) });
+    expect(f.lines(inbox!.threadId)[0]).toMatchObject({ inbox: { kind: "ask", from: { name: "Scout" }, origin: { threadId: "ben-private" } } });
   });
 
   it("does nothing off a team", async () => {
@@ -221,7 +221,7 @@ describe("what still waits on the person", () => {
     f.store.patchTask = (botId, threadId, patch) => { if (patch.unread) counted.push(f.team.inbox.openAsks(threadId)); return patchTask(botId, threadId, patch); };
     const approval = await asked(f, "rep-shared", "req-1");
     const choice = await asked(f, "rep-weekly", "req-2", question("req-2"));
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     expect(counted, "the inbox goes out to Ben with each new ask already counted").toEqual([1, 2]);
     expect(f.team.inbox.openAsks(inbox)).toBe(2);
     expect(f.team.inbox.wire(inbox)).toEqual({ inbox: true, openAsks: 2, inboxChangedAt: expect.any(Number) });
@@ -237,10 +237,10 @@ describe("what still waits on the person", () => {
 
   it("never counts what is only news: a message, a routine's report or a failure", async () => {
     const f = fixture();
-    f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
+    await f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
     await f.team.route({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." }, { routine: true });
     await f.team.route({ kind: "routine-failed", botId: "reporter", botName: "Reporter", threadId: "rep-main", title: "Reporter's routine failed", body: "Timed out" });
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     expect(f.lines(inbox)).toHaveLength(3);
     expect(f.team.inbox.openAsks(inbox)).toBe(0);
   });
@@ -251,7 +251,7 @@ describe("what still waits on the person", () => {
     await asked(f, "rep-weekly", "req-2");
     f.store.patchMessage("rep-shared", settled.id, { card: { ...card("req-1"), answered: "deny", dismissed: true } });
     f.restart();
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     expect(f.team.inbox.openAsks(inbox)).toBe(1);
     f.store.patchMessage("rep-weekly", f.lines("rep-weekly")[0]!.id, { card: { ...card("req-2"), answered: "allow" } });
     expect(f.team.inbox.openAsks(inbox), "the copy still follows the card after the restart").toBe(0);
@@ -261,18 +261,18 @@ describe("what still waits on the person", () => {
   it("closes the copy of an ask whose conversation is gone, so nothing in the inbox waits on a card no one can answer", async () => {
     const f = fixture();
     await asked(f, "rep-shared", "req-1");
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     f.deleteThread("rep-shared");
     expect(f.lines(inbox)[0]!.card).toMatchObject({ answered: "unavailable", dismissed: true });
     expect(f.team.inbox.openAsks(inbox)).toBe(0);
     expect(f.changed).toEqual([inbox]);
   });
 
-  it("lets a message answered where it came from leave Needs you and what the Chief is told waits, through a restart", () => {
+  it("lets a message answered where it came from leave Needs you and what the Chief is told waits, through a restart", async () => {
     const f = fixture();
     const reply = f.store.appendMessage("scout-main", { role: "bot", kind: "text", text: "@Ben can you confirm the Q4 numbers?", turnId: "t1" });
     f.store.patchMessage("scout-main", reply.id, { turnSucceeded: true });
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     expect(f.team.needsYou(session(BEN.email))).toEqual([expect.objectContaining({ kind: "message", from: "Scout", threadId: inbox })]);
     expect(f.team.prompt("bens-chief", inbox, true)).toContain('Waiting on "Ben"\'s answer');
     f.said("scout-main", "Cleo here, I'll leave it to Ben.", CLEO);
@@ -300,12 +300,12 @@ describe("the inbox as its panel lists it", () => {
 
   it("puts an open ask under Needs you, news under For your info, and what is settled or done under Done", async () => {
     const f = fixture();
-    f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
-    f.team.pass("reporter", "rep-main", "Ben", "The Q4 draft is ready.");
+    await f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
+    await f.team.pass("reporter", "rep-main", "Ben", "The Q4 draft is ready.");
     await f.team.route({ kind: "done", botId: "scout", botName: "Scout", threadId: "ben-private", title: "Scout finished", body: "Daily digest: 3 new leads." }, { routine: true });
     const approval = await askOf(f, "rep-shared", approve("req-1"));
     askOf(f, "rep-weekly", approve("req-2"));
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     const view = f.team.inbox.view(key(BEN.email))!;
     expect(view).toMatchObject({ botId: "bens-chief", threadId: inbox });
     expect(view.rows.map((row) => row.at)).toEqual(view.rows.map((row) => row.at).sort((a, b) => b - a));
@@ -319,7 +319,7 @@ describe("the inbox as its panel lists it", () => {
 
     f.store.patchMessage("rep-shared", approval.id, { card: { ...approve("req-1"), answered: "allow" } });
     const deck = view.rows.find((row) => row.text === "Can you review the deck?")!;
-    f.team.replyIn(session(BEN.email), inbox, deck.id, "Tonight.", {});
+    await f.team.replyIn(session(BEN.email), inbox, deck.id, "Tonight.", {});
     const report = view.rows.find((row) => row.text === "Daily digest: 3 new leads.")!;
     expect(f.team.inbox.markDone(key(BEN.email), report.id)).toBe("done");
     expect(f.team.inbox.markDone(key(BEN.email), view.rows[0]!.id), "an open ask is settled by answering it").toBe("an ask");
@@ -331,12 +331,12 @@ describe("the inbox as its panel lists it", () => {
     expect(f.team.inbox.openAsks(inbox), "the badge counts what Needs you lists").toBe(1);
   });
 
-  it("marks one line read, and tells the person's client each time what it lists changes", () => {
+  it("marks one line read, and tells the person's client each time what it lists changes", async () => {
     const f = fixture();
-    f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
+    await f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");
     const reply = f.store.appendMessage("scout-main", { role: "bot", kind: "text", text: "@Ben can you confirm the numbers?", turnId: "t1" });
     f.store.patchMessage("scout-main", reply.id, { turnSucceeded: true });
-    const inbox = f.inboxOf(BEN).threadId;
+    const inbox = (await f.inboxOf(BEN))!.threadId;
     const [deck, tag] = f.team.inbox.view(key(BEN.email))!.rows.slice().reverse();
     const stamps = () => f.team.inbox.wire(inbox).inboxChangedAt ?? 0;
     const before = stamps();
@@ -358,27 +358,27 @@ describe("the inbox as its panel lists it", () => {
 });
 
 describe("the inbox itself", () => {
-  it("becomes the chat the person's brief was in, and moves when they crown another Chief", () => {
+  it("becomes the chat the person's brief was in, and moves when they crown another Chief", async () => {
     const f = fixture();
     const chief = f.bots.find((bot) => bot.id === "bens-chief")!;
     chief.tasks.push({ threadId: "brief-chat", title: "Brief" });
     f.starters.set("brief-chat", key(BEN.email));
-    expect(f.inboxOf(BEN)).toMatchObject({ threadId: "brief-chat" });
+    await expect(f.inboxOf(BEN)).resolves.toMatchObject({ threadId: "brief-chat" });
     expect(chief.tasks.find((task) => task.threadId === "brief-chat")!.title).toBe("Inbox");
     expect(f.team.inbox.personOf("brief-chat")).toBe(key(BEN.email));
     chief.chiefOfStaff = false;
     f.bots.find((bot) => bot.id === "reporter")!.chiefOfStaff = true;
     expect(f.team.inbox.personOf("brief-chat")).toBeNull();
-    expect(f.inboxOf(BEN).bot.id).toBe("reporter");
+    expect((await f.inboxOf(BEN))!.bot.id).toBe("reporter");
     expect(JSON.parse(readFileSync(join(f.dataDir, PERSON_INBOX_FILE), "utf8")).homes[key(BEN.email)].botId).toBe("reporter");
   });
 
-  it("forgets a person who left, and a deleted inbox", () => {
+  it("forgets a person who left, and a deleted inbox", async () => {
     const f = fixture();
-    f.team.pass("scout", "scout-main", "Ben", "Hi");
+    await f.team.pass("scout", "scout-main", "Ben", "Hi");
     f.team.inbox.forget(key(BEN.email));
     expect(f.team.inbox.unseen(key(BEN.email))).toEqual([]);
-    expect(f.team.inbox.personOf(f.inboxOf(CLEO).threadId)).toBe(key(CLEO.email));
+    expect(f.team.inbox.personOf((await f.inboxOf(CLEO))!.threadId)).toBe(key(CLEO.email));
   });
 });
 
@@ -395,13 +395,13 @@ describe("what a confined conversation says", () => {
 });
 
 describe("why a line is here", () => {
-  it("follows what a kept line says now: a share, then a message in the same conversation", () => {
+  it("follows what a kept line says now: a share, then a message in the same conversation", async () => {
     const f = fixture();
     const person = key(BEN.email);
     const line = { kind: "message" as const, from: { name: "Cleo", email: CLEO.email }, origin: { botId: "scout", threadId: "scout-main" }, title: "Cleo", notify: "mention" as const };
-    expect(f.team.inbox.keepOne(person, { ...line, reason: "shared", text: "Cleo shared “Launch” with you." })?.created).toBe(true);
+    expect((await f.team.inbox.keepOne(person, { ...line, reason: "shared", text: "Cleo shared “Launch” with you." }))?.created).toBe(true);
     expect(f.team.inbox.view(person)!.rows).toEqual([expect.objectContaining({ reason: "shared" })]);
-    expect(f.team.inbox.keepOne(person, { ...line, text: "Cleo wrote in “Launch”." })?.created).toBe(false);
+    expect((await f.team.inbox.keepOne(person, { ...line, text: "Cleo wrote in “Launch”." }))?.created).toBe(false);
     const [row] = f.team.inbox.view(person)!.rows;
     expect(row).toMatchObject({ text: "Cleo wrote in “Launch”." });
     expect(row!.reason).toBeUndefined();

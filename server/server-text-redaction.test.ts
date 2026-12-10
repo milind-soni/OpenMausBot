@@ -15,9 +15,9 @@ beforeEach(() => {
 });
 
 describe("a notice's params are scrubbed like its English", () => {
-  it("in everything the store keeps", () => {
+  it("in everything the store keeps", async () => {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-    const bot = store.createBot({ name: "Scout", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+    const bot = await store.createBot({ name: "Scout", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
     const limit = claudeLimitError({ window: "five_hour" } as never, `use ${SECRET} instead`, 0, "UTC");
     expect(JSON.stringify(limit)).not.toContain(SECRET);
     const failed = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { ...failedNoticeTool("chat.notice.stalled", { minutes: 20 }), name: `error: ${limit.message}`, nameCode: limit.text!.key, nameParams: limit.text!.params } });

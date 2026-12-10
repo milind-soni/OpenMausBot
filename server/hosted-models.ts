@@ -112,7 +112,7 @@ export function hostedModelPolicy(dataDirectory: string, env: NodeJS.ProcessEnv 
         } },
       };
     },
-    reconcile(store: Store) {
+    async reconcile(store: Store) {
       const marker = join(dataDirectory, "hosted-model-policy.json");
       const identity = JSON.stringify({ version: 1, admin: hosted.admin.origin, workspace: hosted.workspace });
       const changedRoute = !existsSync(marker) || readFileSync(marker, "utf8") !== identity;
@@ -123,12 +123,12 @@ export function hostedModelPolicy(dataDirectory: string, env: NodeJS.ProcessEnv 
           const current = task.modelSelection ?? previousDefault;
           const next = select(current);
           const changed = JSON.stringify(next) !== JSON.stringify(current);
-          if (changed || changedRoute) store.patchTask(bot.id, task.threadId, {
+          if (changed || changedRoute) await store.patchTask(bot.id, task.threadId, {
             ...(task.modelSelection ? { modelSelection: next } : {}), resumeCursors: {}, lastInstanceId: undefined, rewound: true,
             lastContextModel: undefined, appliedCompactionId: undefined,
           });
         }
-        if (JSON.stringify(previousDefault) !== JSON.stringify(nextDefault)) store.patchBot(bot.id, { modelSelection: nextDefault });
+        if (JSON.stringify(previousDefault) !== JSON.stringify(nextDefault)) await store.patchBot(bot.id, { modelSelection: nextDefault });
       }
       writeFileAtomic(marker, identity, { mode: 0o600 });
     },

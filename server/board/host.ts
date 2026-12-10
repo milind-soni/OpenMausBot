@@ -147,7 +147,7 @@ export function createBoard(deps: BoardDeps) {
     },
 
     /** Checks everything first, then opens the thread (when `input.threadId` is absent), then saves the item. */
-    create(input: NewBoardItem, openThread?: (title: string) => string): BoardItem {
+    async create(input: NewBoardItem, openThread?: (title: string) => string | Promise<string>): Promise<BoardItem> {
       const items = live();
       if (!deps.roomBots(input.groupId)) throw new BoardError(404, "board_not_found", "No such room.");
       if (input.threadId && !deps.alive(input.groupId, input.threadId)) throw new BoardError(404, "board_not_found", "No such thread in that room.");
@@ -160,7 +160,7 @@ export function createBoard(deps: BoardDeps) {
       const forBotId = botFor(input.groupId, input.forBotId);
       const needs = boardNeeds(input.needs, items, { threadId: input.threadId ?? "", groupId: input.groupId });
       if (!input.threadId && !openThread) throw new BoardError(400, "board_bad_input", "Name the thread the item is on.");
-      const threadId = input.threadId ?? openThread!(title);
+      const threadId = input.threadId ?? await openThread!(title);
       const at = now();
       const item: BoardItem = {
         threadId, groupId: input.groupId, title, state: startState({ needs }, items), needs, labels,

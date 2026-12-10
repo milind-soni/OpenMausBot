@@ -85,8 +85,8 @@ describe("finishHandedThread", () => {
       record, calls,
       taskByThread: (_botId: string, threadId: string) => threadId === record.threadId ? record : undefined,
       bot: (botId: string) => (botId === "chief" ? { name: "Clive" } : undefined) as never,
-      setTaskClosedBy: (_botId: string, _threadId: string, closedBy: TaskRecord["closedBy"] | null) => { record.closedBy = closedBy ?? undefined; calls.push("closed"); return record; },
-      patchTask: (_botId: string, _threadId: string, patch: Partial<TaskRecord>) => { Object.assign(record, patch); calls.push(`archivedAt=${patch.archivedAt}`); return record; },
+      setTaskClosedBy: async (_botId: string, _threadId: string, closedBy: TaskRecord["closedBy"] | null) => { record.closedBy = closedBy ?? undefined; calls.push("closed"); return record; },
+      patchTask: async (_botId: string, _threadId: string, patch: Partial<TaskRecord>) => { Object.assign(record, patch); calls.push(`archivedAt=${patch.archivedAt}`); return record; },
     };
   };
 
@@ -108,14 +108,14 @@ describe("finishHandedThread", () => {
 
 describe("reopenHandedThread", () => {
   const closedBy = { botId: "chief", name: "Clive", at: 5 };
-  it("takes a one-shot thread out of the archive its ended work put it in, and takes that close off", () => {
+  it("takes a one-shot thread out of the archive its ended work put it in, and takes that close off", async () => {
     const calls: unknown[] = [];
     const store = {
-      patchTask: (_botId: string, _threadId: string, patch: unknown) => { calls.push(patch); return null; },
-      setTaskClosedBy: (_botId: string, _threadId: string, closed: unknown) => { calls.push({ closedBy: closed }); return null; },
+      patchTask: async (_botId: string, _threadId: string, patch: unknown) => { calls.push(patch); return null; },
+      setTaskClosedBy: async (_botId: string, _threadId: string, closed: unknown) => { calls.push({ closedBy: closed }); return null; },
     };
-    reopenHandedThread(store, "lead", { threadId: "t", openedBy: oneShot(), closedBy, archivedAt: 5 });
-    reopenHandedThread(store, "lead", { threadId: "t", openedBy: oneShot() });
+    await reopenHandedThread(store, "lead", { threadId: "t", openedBy: oneShot(), closedBy, archivedAt: 5 });
+    await reopenHandedThread(store, "lead", { threadId: "t", openedBy: oneShot() });
     expect(calls).toEqual([{ archivedAt: undefined }, { closedBy: null }]);
   });
 
@@ -189,9 +189,9 @@ describe("createHandedClose", () => {
       bot: (botId: string) => (botId === "chief" ? { name: "Clive" } : undefined) as never,
       botByThread: (threadId: string) => (threadId === record.threadId ? bots[0] : undefined) as never,
       taskByThread: (_botId: string, threadId: string) => threadId === record.threadId ? record : undefined,
-      setTaskClosedBy: (_botId: string, _threadId: string, closedBy: TaskRecord["closedBy"] | null) => { record.closedBy = closedBy ?? undefined; return changed(); },
-      setTaskOpenedBy: (_botId: string, _threadId: string, openedBy: TaskRecord["openedBy"]) => { record.openedBy = openedBy; return changed(); },
-      patchTask: (_botId: string, _threadId: string, patch: Partial<TaskRecord>) => { Object.assign(record, patch); return changed(); },
+      setTaskClosedBy: async (_botId: string, _threadId: string, closedBy: TaskRecord["closedBy"] | null) => { record.closedBy = closedBy ?? undefined; return changed(); },
+      setTaskOpenedBy: async (_botId: string, _threadId: string, openedBy: TaskRecord["openedBy"]) => { record.openedBy = openedBy; return changed(); },
+      patchTask: async (_botId: string, _threadId: string, patch: Partial<TaskRecord>) => { Object.assign(record, patch); return changed(); },
       onChange: (listener: (change: StoreChange) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
     };
     const start = (more: Partial<HandedCloseDeps> = {}) => { const close = createHandedClose({ store, working: () => live.working, waitArmed: () => live.waitArmed, ...more }); vi.advanceTimersByTime(0); return close; };
@@ -488,16 +488,16 @@ describe("createHandedClose", () => {
 });
 
 describe("keepHandedThread", () => {
-  it("takes the one-shot mark and any due close off a thread a post_to_thread reached, and leaves other threads alone", () => {
+  it("takes the one-shot mark and any due close off a thread a post_to_thread reached, and leaves other threads alone", async () => {
     const tasks: Record<string, Partial<TaskRecord>> = { shot: { openedBy: oneShot({ closesAt: 5 }) }, plain: { openedBy: opened() } };
     const written: unknown[] = [];
     const store = {
       taskByThread: (_botId: string, threadId: string) => tasks[threadId] as TaskRecord | undefined,
-      setTaskOpenedBy: (_botId: string, threadId: string, openedBy: TaskRecord["openedBy"]) => { written.push([threadId, openedBy]); return null; },
+      setTaskOpenedBy: async (_botId: string, threadId: string, openedBy: TaskRecord["openedBy"]) => { written.push([threadId, openedBy]); return null; },
     };
-    keepHandedThread(store, "lead", "shot");
-    keepHandedThread(store, "lead", "plain");
-    keepHandedThread(store, "lead", "gone");
+    await keepHandedThread(store, "lead", "shot");
+    await keepHandedThread(store, "lead", "plain");
+    await keepHandedThread(store, "lead", "gone");
     expect(written).toEqual([["shot", opened()]]);
   });
 });

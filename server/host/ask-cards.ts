@@ -239,11 +239,11 @@ export function createAskCards(deps: AskCardsDeps) {
         ...(node.groupId ? { comm: { groupId: node.groupId, threadId: node.threadId, withBotId: bot.id, withName: bot.name, withColor: bot.color } }
           : { threadRef: { botId: bot.id, threadId: node.threadId, title } }),
       });
-      if (group) store.patchGroup(group.id, { unread: true });
-      else store.patchTask(liveParent.botId, liveParent.threadId, { unread: true });
+      if (group) await store.patchGroup(group.id, { unread: true });
+      else await store.patchTask(liveParent.botId, liveParent.threadId, { unread: true });
     }
-    if (node.groupId) store.patchGroup(node.groupId, { unread: true });
-    else store.patchTask(bot.id, node.threadId, { unread: true });
+    if (node.groupId) await store.patchGroup(node.groupId, { unread: true });
+    else await store.patchTask(bot.id, node.threadId, { unread: true });
     if (node.cards?.length) return;
     const room = node.groupId ? store.group(node.groupId) : undefined;
     notify(buildNotification(asksWithCard ? "question" : "delegation-settled", bot, node.threadId, withDefault(question).question,
@@ -252,7 +252,7 @@ export function createAskCards(deps: AskCardsDeps) {
 
   /** Work handed on has waited a day on the person: one notification says what it needs and when it closes. Its open card
    * is already its row in the inbox, so nothing is added there. */
-  function remind(node: HandoffView, closesAt: number): void {
+  async function remind(node: HandoffView, closesAt: number): Promise<void> {
     const bot = store.bot(node.botId);
     if (!bot) return;
     const days = Math.max(1, Math.ceil((closesAt - now()) / DAY_MS));
@@ -261,8 +261,8 @@ export function createAskCards(deps: AskCardsDeps) {
     const body = node.cards?.length ? serverLine(language, "server.teammates.stillWaitingCard", { days })
       : serverLine(language, "server.teammates.stillWaiting", { days, question: withDefault(node.question ?? "").question.slice(0, 180) });
     notify(buildNotification("question", bot, node.threadId, body, { avatarUrl: bot.avatarUrl, ...(room ? { group: { id: room.id, name: room.name } } : {}) }));
-    if (room) store.patchGroup(room.id, { unread: true });
-    else store.patchTask(bot.id, node.threadId, { unread: true });
+    if (room) await store.patchGroup(room.id, { unread: true });
+    else await store.patchTask(bot.id, node.threadId, { unread: true });
   }
 
   /** A question its requester decided, or that went on with its asker's default: its card says what was picked, and by

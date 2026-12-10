@@ -9,8 +9,8 @@ type CloseStore = Pick<Store, "groupByThread" | "groupTaskByThread" | "patchGrou
  * thread again. Keyed by thread: a room thread has one speaker at a time. */
 const closesAtTurnEnd = new Map<string, RoomThreadCloser>();
 
-export function setRoomThreadClosed(store: Pick<Store, "patchGroupTask">, groupId: string, threadId: string, by: RoomThreadCloser | null) {
-  return store.patchGroupTask(groupId, threadId, { closed: by ? { at: Date.now(), by } : null });
+export async function setRoomThreadClosed(store: Pick<Store, "patchGroupTask">, groupId: string, threadId: string, by: RoomThreadCloser | null) {
+  return await store.patchGroupTask(groupId, threadId, { closed: by ? { at: Date.now(), by } : null });
 }
 
 export function closeRoomThreadAtTurnEnd(threadId: string, bot: { id: string; name: string }): void {

@@ -32,7 +32,7 @@ export function createBotOrderRoutes(deps: BotOrderRouteDeps): RouteHandler {
       if (!store.bot(id) || !visible.bot(id)) return json(res, 400, { error: `unknown bot: ${id}` });
     }
     const person = deps.own?.person(auth) ?? null;
-    const bots = person ? deps.own!.order.reorder(person, store.bots, botIds as string[]) : store.reorderBots(botIds as string[]);
+    const bots = person ? deps.own!.order.reorder(person, store.bots, botIds as string[]) : await store.reorderBots(botIds as string[]);
     if (!bots) return json(res, 400, { error: "botIds must be a non-empty array of distinct bot ids" });
     const shown = bots.filter((bot) => visible.bot(bot.id)).map((bot) => bot.id);
     if (person) deps.own!.told(person, shown);

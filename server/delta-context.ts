@@ -169,7 +169,7 @@ export function sessionStart(order: readonly string[], window: readonly string[]
 export interface HandoffStore {
   order(threadId: string): string[];
   read(botId: string, threadId: string, instanceId: string): HandedState | undefined;
-  write(botId: string, threadId: string, instanceId: string, state: HandedState): void;
+  write(botId: string, threadId: string, instanceId: string, state: HandedState): void | Promise<void>;
   replies(threadId: string, turnId: string): string[];
 }
 
@@ -293,7 +293,7 @@ export class Handoffs {
       pending.replaced = event.sessionId !== pending.resumeCursor;
       pending.rebuilt = event.rebuilt === true;
       // Nothing the old session held is trusted for its replacement.
-      if (pending.replaced) this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
+      if (pending.replaced) void this.store.write(pending.botId, event.threadId, pending.instanceId, { ids: [] });
       return;
     }
     if ((actedOn(event) || (event.type === "turn.completed" && event.ok)) && !pending.accepted) {
@@ -326,12 +326,12 @@ export class Handoffs {
       : existing === undefined ? pending.resumed : undefined;
     if (!start) {
       if (typeof pending.effort === "string" && existing?.session === session && existing.effort !== pending.effort) {
-        this.store.write(pending.botId, threadId, pending.instanceId, { ...existing, effort: pending.effort });
+        void this.store.write(pending.botId, threadId, pending.instanceId, { ...existing, effort: pending.effort });
       }
       this.add(threadId, pending, [...pending.placed, ...pending.carried]);
       return;
     }
-    this.store.write(pending.botId, threadId, pending.instanceId, recordHanded(
+    void this.store.write(pending.botId, threadId, pending.instanceId, recordHanded(
       { session, config: pending.config, ...(pending.effort === undefined ? {} : { effort: pending.effort }),
         ...(start.omitted === undefined ? {} : { omitted: start.omitted }), ids: [] },
       this.store.order(threadId), start.sent));
@@ -342,6 +342,6 @@ export class Handoffs {
     if (session === undefined || received.length === 0) return;
     const existing = this.store.read(pending.botId, threadId, pending.instanceId);
     if (!existing || existing.session !== session) return;
-    this.store.write(pending.botId, threadId, pending.instanceId, recordHanded(existing, this.store.order(threadId), received));
+    void this.store.write(pending.botId, threadId, pending.instanceId, recordHanded(existing, this.store.order(threadId), received));
   }
 }

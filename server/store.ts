@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
 import { writeFileAtomic } from "./atomic.ts"; import { BOTS_FILE, JsonRegistry, persistedPin, type RegistryDurability, type RegistryStore } from "./registry-store.ts"; import { discardNativeLog } from "./drivers/native.ts";
-import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
+import type { ControlPlaneDb } from "./control-plane-db.ts";
+import { PgRegistry } from "./registry-store-pg.ts";
+import { commitRegistryChange, commitRegistryChangeAsync, deferrablePatch, keptRevocation, saveRegistryFor, saveRegistryForAsync, touchesPermissions } from "./registry-save.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
@@ -267,6 +269,14 @@ export class Store {
   private registeringInitialSections = true;
   /** Where bots, rooms and their threads are saved (server/registry-store.ts). */
   private readonly registry: RegistryStore = new JsonRegistry();
+  /** PG-backed registry, set by openPg() when a PG config is used. */
+  private pgRegistry: PgRegistry | null = null;
+  /** The control-plane database handle, set by openPg() when a PG config is used. */
+  private pgDb: ControlPlaneDb | null = null;
+  /** When true, saveBots/saveGroups in PG mode enqueue async migration writes
+   *  instead of writing immediately.  Drained by openPg before returning. */
+  private deferInitialSaves = false;
+  private readonly initialSaves: Array<() => Promise<void>> = [];
   /** A room turn's activity, per room thread: clearing one must not clear another thread's or a task's. */
   readonly roomActivities = new RoomActivities();
 
@@ -279,24 +289,37 @@ export class Store {
     /** The person a new bot's greeting names, read as each bot is created; undefined where no one person owns the
      * server. */
     personName: () => string | undefined = () => undefined,
+    options?: { pgRegistry?: PgRegistry; pgDb?: ControlPlaneDb; deferInitialSaves?: boolean },
   ) {
     this.defaultSelection = defaultSelection;
     this.completeNewBotSelection = completeNewBotSelection;
     this.driverKindOf = driverKindOf;
     this.initialLanguage = initialLanguage;
     this.personName = personName;
+    this.pgRegistry = options?.pgRegistry ?? null;
+    this.pgDb = options?.pgDb ?? null;
+    this.deferInitialSaves = options?.deferInitialSaves ?? false;
     mkdirSync(DATA_DIR, { recursive: true });
     // An unreadable bots.json must never read as "every member was deleted".
     let botsLoaded = false;
-    try {
-      this.bots = this.registry.loadBots(); botsLoaded = Array.isArray(this.bots);
-    } catch {
-      this.bots = [];
+    if (this.pgRegistry) {
+      this.bots = this.pgRegistry.loadBots();
+      botsLoaded = true;
+    } else {
+      try {
+        this.bots = this.registry.loadBots(); botsLoaded = Array.isArray(this.bots);
+      } catch {
+        this.bots = [];
+      }
     }
-    try {
-      this.groups = this.registry.loadGroups();
-    } catch {
-      this.groups = [];
+    if (this.pgRegistry) {
+      this.groups = this.pgRegistry.loadGroups();
+    } else {
+      try {
+        this.groups = this.registry.loadGroups();
+      } catch {
+        this.groups = [];
+      }
     }
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
@@ -542,6 +565,57 @@ export class Store {
     this.registeringInitialSections = false;
   }
 
+  /**
+   * Open the Store with a PG-backed registry.  FIRST opens PgRegistry via
+   * PgRegistry.open(db), THEN constructs Store with the already-open registry
+   * (so no JSON file reads happen in PG mode), THEN drains deferred initial
+   * migration saves before returning.
+   *
+   * Use when controlPlane.db is non-null.  When PG is not configured (JSON
+   * file mode), use the normal `new Store(...)` constructor.
+   */
+  static async openPg(
+    db: ControlPlaneDb,
+    defaultSelection: () => ModelSelection,
+    completeNewBotSelection?: (selection: ModelSelection) => ModelSelection,
+    driverKindOf?: (instanceId: string) => string | undefined,
+    initialLanguage?: string | (() => string),
+    personName?: () => string | undefined,
+  ): Promise<Store> {
+    // 1. Open PG registry FIRST — no JSON reads happen here
+    const pgRegistry = await PgRegistry.open(db);
+
+    // 2. Construct Store with the already-open registry, deferring initial
+    //    migration saves (saveBots/saveGroups called during construction will
+    //    enqueue async writes instead of writing JSON files)
+    const store = new Store(
+      defaultSelection,
+      completeNewBotSelection,
+      driverKindOf,
+      initialLanguage,
+      personName,
+      { pgRegistry, pgDb: db, deferInitialSaves: true },
+    );
+
+    // 3. Drain deferred initial migration saves sequentially before serving.
+    for (const save of store.initialSaves.splice(0)) await save();
+    store.deferInitialSaves = false;
+    await pgRegistry.settled();
+
+    return store;
+  }
+
+  /**
+   * Close the PG registry: drain pending writes and close the DB connection.
+   * No-op in file mode (pgRegistry is null).
+   */
+  async closeRegistry(): Promise<void> {
+    if (this.pgRegistry) {
+      await this.pgRegistry.settled();
+      await this.pgRegistry.close();
+    }
+  }
+
   /** In memory only: message writes must not rewrite bots.json. */
   private noteThreadActivity(threadId: string, at: number, forOrder = false, orderAt = at): void {
     if (!Number.isFinite(at)) return;
@@ -626,22 +700,82 @@ export class Store {
     if (botsDirty) this.saveBots();
   }
 
-  private commitBotChange(bot: BotRecord, action: string, change: () => void, onRollback?: () => void, bookkeeping: boolean | "later" = false) {
-    commitRegistryChange(bot, "bots.json", action, () => this.saveBotThread(bot.id, undefined, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now"), change, onRollback);
+  private async commitBotChange(bot: BotRecord, action: string, change: () => void, onRollback?: () => void, bookkeeping: boolean | "later" = false): Promise<void> {
+    if (this.pgRegistry) {
+      const save = async () => {
+        await this.saveBotThreadAsync(bot.id, undefined, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now");
+      };
+      await commitRegistryChangeAsync(bot, "bots.json", action, save, change, onRollback);
+    } else {
+      commitRegistryChange(bot, "bots.json", action, () => this.saveBotThread(bot.id, undefined, bookkeeping === "later" ? "later" : bookkeeping ? "pass" : "now"), change, onRollback);
+    }
   }
 
-  private commitGroupChange(group: GroupRecord, action: string, change: () => void) {
-    commitRegistryChange(group, "groups.json", action, () => this.registry.upsertThread({ kind: "group", id: group.id }, undefined, "now", () => this.saveGroups()), change);
+  private async commitGroupChange(group: GroupRecord, action: string, change: () => void): Promise<void> {
+    if (this.pgRegistry) {
+      const save = async () => {
+        await this.upsertThreadAsync({ kind: "group", id: group.id }, undefined, "now", async () => { await this.saveGroupsAsync(); });
+      };
+      await commitRegistryChangeAsync(group, "groups.json", action, save, change);
+    } else {
+      commitRegistryChange(group, "groups.json", action, () => this.registry.upsertThread({ kind: "group", id: group.id }, undefined, "now", () => this.saveGroups()), change);
+    }
+  }
+
+  private async upsertThreadAsync(owner: { kind: "bot" | "group"; id: string }, threadId: string | undefined, durability: RegistryDurability, write: () => Promise<void>): Promise<void> {
+    if (this.pgRegistry) {
+      await this.pgRegistry.upsertThread(owner, threadId, durability as "now" | "pass" | "later", write);
+    } else {
+      this.registry.upsertThread(owner as any, threadId, durability, write as any);
+    }
   }
 
   private saveBotThread(botId: string, threadId: string | undefined, durability: RegistryDurability) { this.registry.upsertThread({ kind: "bot", id: botId }, threadId, durability, () => this.saveBots()); }
   private saveBots(bots: BotRecord[] = this.bots, registerSections = true) {
     if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
+    if (this.pgRegistry && this.deferInitialSaves) {
+      // During initial construction in PG mode, enqueue async migration writes
+      // instead of writing JSON files.  Drained by openPg before returning.
+      this.initialSaves.push(() => this.saveBotsAsync(bots, false));
+      return;
+    }
     this.registry.writeBots(bots, bots === this.bots);
+  }
+
+  private async saveBotThreadAsync(botId: string, threadId: string | undefined, durability: RegistryDurability): Promise<void> {
+    if (this.pgRegistry) {
+      await this.pgRegistry.upsertThread({ kind: "bot", id: botId }, threadId, durability as "now" | "pass" | "later", async () => { await this.saveBotsAsync(); });
+    } else {
+      this.registry.upsertThread({ kind: "bot", id: botId }, threadId, durability, () => this.saveBots());
+    }
+  }
+
+  private async saveBotsAsync(bots: BotRecord[] = this.bots, registerSections = true): Promise<void> {
+    if (registerSections) this.rememberSections([...this.bots, ...bots].map((bot) => bot.section));
+    if (this.pgRegistry) {
+      await this.pgRegistry.writeBots(this.pgDb!, bots, bots === this.bots);
+    } else {
+      this.registry.writeBots(bots, bots === this.bots);
+    }
+  }
+
+  private async saveGroupsAsync(groups: GroupRecord[] = this.groups, registerSections = true): Promise<void> {
+    if (registerSections) this.rememberSections(groups.map((group) => group.section));
+    if (this.pgRegistry) {
+      await this.pgRegistry.writeGroups(this.pgDb!, groups);
+    } else {
+      this.registry.writeGroups(groups);
+    }
   }
 
   private saveGroups(groups: GroupRecord[] = this.groups, registerSections = true) {
     if (registerSections) this.rememberSections(groups.map((group) => group.section));
+    if (this.pgRegistry && this.deferInitialSaves) {
+      // During initial construction in PG mode, enqueue async migration writes
+      // instead of writing JSON files.  Drained by openPg before returning.
+      this.initialSaves.push(() => this.saveGroupsAsync(groups, false));
+      return;
+    }
     this.registry.writeGroups(groups);
   }
 
@@ -679,8 +813,8 @@ export class Store {
     let computerChanged = false;
     try {
       // Register the new name only after saving, or the registry's duplicate-name check rejects this rename.
-      this.saveBots(nextBots, false);
-      this.saveGroups(nextGroups, false);
+      saveRegistryFor("bots.json", "the department rename", () => this.saveBots(nextBots, false));
+      saveRegistryFor("groups.json", "the department rename", () => this.saveGroups(nextGroups, false));
       computerChanged = computers?.renameSection(name, nextName) ?? false;
       changeEmptySection(name, nextName);
     } catch (error) {
@@ -711,7 +845,7 @@ export class Store {
     if (revoked.length) {
       const grants = new Map(revoked.map((bot) => [bot.id, bot.managedSections!.filter((section) => sectionKey(section) !== name)]));
       // Revoke durably before freeing the name, so recreating it can never revive its old grants.
-      this.saveBots(this.bots.map((bot) => grants.has(bot.id) ? { ...bot, managedSections: grants.get(bot.id)! } : bot));
+      saveRegistryFor("bots.json", "the section change", () => this.saveBots(this.bots.map((bot) => grants.has(bot.id) ? { ...bot, managedSections: grants.get(bot.id)! } : bot)));
       for (const bot of revoked) bot.managedSections = grants.get(bot.id)!;
       for (const bot of revoked) this.emit({ type: "bot", botId: bot.id });
     }
@@ -736,8 +870,8 @@ export class Store {
     }
     const nextGroups = this.groups.map(group => sectionKey(group.section) === name ? { ...group, section: undefined } : group);
     try {
-      this.saveBots(nextBots);
-      this.saveGroups(nextGroups);
+      saveRegistryFor("bots.json", "the department deletion", () => this.saveBots(nextBots));
+      saveRegistryFor("groups.json", "the department deletion", () => this.saveGroups(nextGroups));
       changeEmptySection(name, null);
     } catch (error) {
       this.saveBots();
@@ -777,7 +911,7 @@ export class Store {
     );
   }
 
-  createGroup(
+  async createGroup(
     name: string,
     memberIds: string[],
     dm = false,
@@ -787,7 +921,7 @@ export class Store {
       defaultResponder?: GroupDefaultResponder;
       completed?: boolean; id?: string; threadId?: string;
     },
-  ): GroupRecord {
+  ): Promise<GroupRecord> {
     this.rememberSections([section]);
     const threadId = setup?.threadId ?? newId();
     const createdAt = Date.now();
@@ -811,7 +945,10 @@ export class Store {
       group.setupCompletedAt = setup?.completed ? createdAt : null;
       group.setupSkippedAt = null;
     }
-    saveRegistryFor("groups.json", dm ? "the new chat" : "the new room", () => this.saveGroups([group, ...this.groups]));
+    await saveRegistryForAsync("groups.json", dm ? "the new chat" : "the new room", async () => {
+      if (this.pgRegistry) await this.saveGroupsAsync([group, ...this.groups]);
+      else this.saveGroups([group, ...this.groups]);
+    });
     this.groups.unshift(group);
     this.emit({ type: "group", groupId: group.id });
     return group;
@@ -823,7 +960,7 @@ export class Store {
     );
   }
 
-  patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages">>): GroupRecord | null {
+  async patchGroup(id: string, patch: Partial<Pick<GroupRecord, "name" | "memberIds" | "defaultResponder" | "bulletin" | "description" | "unread" | "lastReadMessageId" | "busyBotId" | "cwd" | "pinnedMessageId" | "section" | "setupCompletedAt" | "setupSkippedAt" | "audienceFloor" | "installedPackage" | "turnTimeoutMinutes" | "turnsPerMember" | "holds" | "heldMessages">>): Promise<GroupRecord | null> {
     const group = this.group(id);
     if (!group) return null;
     if (Object.prototype.hasOwnProperty.call(patch, "section")) {
@@ -835,7 +972,7 @@ export class Store {
       else if (!busyBotId) delete group.turnStartedAt;
       group.busyBotId = busyBotId ?? null;
     }
-    this.commitGroupChange(group, group.dm ? "the chat's settings" : "the room's settings", () => {
+    await this.commitGroupChange(group, group.dm ? "the chat's settings" : "the room's settings", () => {
       Object.assign(group, stored);
       syncGroupReadPatch(group, stored);
       if (Object.prototype.hasOwnProperty.call(stored, "turnTimeoutMinutes") && stored.turnTimeoutMinutes == null) {
@@ -868,11 +1005,17 @@ export class Store {
     this.emit({ type: "thread.deleted", threadId });
   }
 
-  deleteGroup(id: string): boolean {
+  async deleteGroup(id: string): Promise<boolean> {
     const group = this.group(id);
     if (!group) return false;
     const remaining = this.groups.filter((g) => g.id !== id); this.threadsGoing([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
-    saveRegistryFor("groups.json", group.dm ? "the chat deletion" : "the room deletion", () => this.registry.deleteOwner({ kind: "group", id }, () => this.saveGroups(remaining)));
+    await saveRegistryForAsync("groups.json", group.dm ? "the chat deletion" : "the room deletion", async () => {
+      if (this.pgRegistry) {
+        await this.pgRegistry.deleteOwner({ kind: "group", id }, async () => { await this.saveGroupsAsync(remaining); });
+      } else {
+        this.registry.deleteOwner({ kind: "group", id }, () => this.saveGroups(remaining));
+      }
+    });
     this.groups = remaining;
     for (const threadId of new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)])) {
       this.deleteThreadRecord(threadId);
@@ -933,17 +1076,17 @@ export class Store {
     return groupTaskByThread(this.group(groupId), threadId);
   }
 
-  markGroupThreadUnread(groupId: string, threadId: string, unread: boolean, lastReadMessageId?: string): GroupRecord | null {
+  async markGroupThreadUnread(groupId: string, threadId: string, unread: boolean, lastReadMessageId?: string): Promise<GroupRecord | null> {
     const group = this.group(groupId);
     if (group?.dm && group.threadId === threadId) return this.patchGroup(groupId, { unread, ...(!unread && lastReadMessageId ? { lastReadMessageId } : {}) });
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
-    this.commitGroupChange(group, "the thread's read state", () => setGroupTaskRead(group, task, unread, lastReadMessageId));
+    await this.commitGroupChange(group, "the thread's read state", () => setGroupTaskRead(group, task, unread, lastReadMessageId));
     this.emit({ type: "group", groupId });
     return group;
   }
 
-  createGroupTask(groupId: string, title?: string, activate = true): GroupTaskRecord | null {
+  async createGroupTask(groupId: string, title?: string, activate = true): Promise<GroupTaskRecord | null> {
     const group = this.group(groupId);
     if (!group || group.dm) return null;
     const createdAt = Date.now();
@@ -953,7 +1096,7 @@ export class Store {
       createdAt,
       updatedAt: createdAt,
     };
-    this.commitGroupChange(group, "the new thread", () => {
+    await this.commitGroupChange(group, "the new thread", () => {
       group.tasks = [task, ...(group.tasks ?? [])];
       if (activate) mirrorActiveGroupTask(group, task);
     });
@@ -961,30 +1104,30 @@ export class Store {
     return task;
   }
 
-  forkGroupTask(groupId: string, sourceThreadId: string, messageId: string | undefined): GroupTaskRecord | null {
+  async forkGroupTask(groupId: string, sourceThreadId: string, messageId: string | undefined): Promise<GroupTaskRecord | null> {
     const group = this.group(groupId);
     const source = this.groupTaskByThread(groupId, sourceThreadId);
     if (!group || !source) return null;
-    const task = createGroupFork(source, this.activePath(sourceThreadId), messageId,
-      (created) => this.commitGroupChange(group, "the forked thread", () => { group.tasks = [created, ...(group.tasks ?? [])]; }));
+    const task = await createGroupFork(source, this.activePath(sourceThreadId), messageId,
+      async (created) => { await this.commitGroupChange(group, "the forked thread", () => { group.tasks = [created, ...(group.tasks ?? [])]; }); });
     if (task) this.emit({ type: "group", groupId });
     return task;
   }
 
-  switchGroupTask(groupId: string, threadId: string): GroupRecord | null {
+  async switchGroupTask(groupId: string, threadId: string): Promise<GroupRecord | null> {
     const group = this.group(groupId);
     const task = group?.tasks?.find((candidate) => candidate.threadId === threadId);
     if (!group || group.dm || !task) return null;
-    this.commitGroupChange(group, "the thread switch", () => mirrorActiveGroupTask(group, task));
+    await this.commitGroupChange(group, "the thread switch", () => mirrorActiveGroupTask(group, task));
     this.emit({ type: "group", groupId });
     return group;
   }
 
-  patchGroupTask(groupId: string, threadId: string, patch: GroupTaskPatch): GroupTaskRecord | null {
+  async patchGroupTask(groupId: string, threadId: string, patch: GroupTaskPatch): Promise<GroupTaskRecord | null> {
     const group = this.group(groupId);
     const task = this.groupTaskByThread(groupId, threadId);
     if (!group || !task) return null;
-    this.commitGroupChange(group, "the thread change", () => {
+    await this.commitGroupChange(group, "the thread change", () => {
       if (patch.title !== undefined) Object.assign(task, { title: patch.title.trim().slice(0, 80) || UNTITLED_TASK, titleMode: patch.titleMode ?? "manual" });
       if (patch.pinned) task.pinned = true; else if (patch.pinned === false) delete task.pinned; if (patch.activity) task.activity = patch.activity; else if (patch.activity === null) delete task.activity;
       for (const key of ["turnTimeoutMinutes", "archivedAt"] as const) if (patch[key] === null) delete task[key]; else if (patch[key] !== undefined) task[key] = patch[key];
@@ -994,11 +1137,11 @@ export class Store {
     return task;
   }
 
-  titleGroupTaskFromFirstMessage(groupId: string, text: string, threadId?: string): GroupTaskRecord | null {
+  async titleGroupTaskFromFirstMessage(groupId: string, text: string, threadId?: string): Promise<GroupTaskRecord | null> {
     const group = this.group(groupId), title = titleFromMessage(text);
     const task = threadId ? this.groupTaskByThread(groupId, threadId) : this.activeGroupTask(groupId);
     if (!group || !task || task.titleMode === "manual" || task.titleFromFirstMessage || task.title !== UNTITLED_TASK || title === UNTITLED_TASK) return null;
-    this.commitGroupChange(group, "the thread's title", () => {
+    await this.commitGroupChange(group, "the thread's title", () => {
       task.title = title;
       Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
     });
@@ -1006,19 +1149,19 @@ export class Store {
     return task;
   }
 
-  retitleGroupTask(groupId: string, threadId: string, machineTitle: string, title: string): GroupTaskRecord | null {
+  async retitleGroupTask(groupId: string, threadId: string, machineTitle: string, title: string): Promise<GroupTaskRecord | null> {
     const task = this.groupTaskByThread(groupId, threadId);
     if (!task || task.titleMode === "manual" || task.title !== machineTitle) return null;
     return this.patchGroupTask(groupId, threadId, { title: threadTitleFrom(title), titleMode: "automatic" });
   }
 
-  deleteGroupTask(groupId: string, threadId: string): GroupRecord | null {
-    const result = this.deleteGroupTasks(groupId, [threadId]);
+  async deleteGroupTask(groupId: string, threadId: string): Promise<GroupRecord | null> {
+    const result = await this.deleteGroupTasks(groupId, [threadId]);
     return result?.deleted.length ? result.group : null;
   }
 
   /** Null when nothing may go: no such channel, a bot-to-bot channel, or a request that would leave it with no task. */
-  deleteGroupTasks(groupId: string, threadIds: string[]): { group: GroupRecord; deleted: string[]; missing: string[] } | null {
+  async deleteGroupTasks(groupId: string, threadIds: string[]): Promise<{ group: GroupRecord; deleted: string[]; missing: string[] } | null> {
     const group = this.group(groupId);
     if (!group || group.dm || !group.tasks) return null;
     const present = new Set(group.tasks.map((task) => task.threadId));
@@ -1028,11 +1171,32 @@ export class Store {
     if (deleted.length >= group.tasks.length) return null;
     if (!deleted.length) return { group, deleted, missing };
     const doomed = new Set(deleted); this.threadsGoing(deleted);
-    mdb.deleteThreads(deleted, () => this.commitGroupChange(group, "the thread deletion", () => {
-      group.tasks = group.tasks!.filter((task) => !doomed.has(task.threadId));
-      if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
-      refreshGroupUnread(group);
-    }));
+    // mdb.deleteThreads beforeCommit is synchronous.  In file mode (no PG),
+    // commitGroupChange is effectively sync (commitRegistryChange), so the
+    // beforeCommit callback runs and rolls back atomically with the DB
+    // transaction.  In PG mode, bridge the async commit with an explicitly
+    // awaited Promise: failed first delete rolls back and awaited retry
+    // returns deleted IDs.
+    if (this.pgRegistry) {
+      const commitPromise = new Promise<void>((resolve, reject) => {
+        mdb.deleteThreads(deleted, () => {
+          this.commitGroupChange(group, "the thread deletion", () => {
+            group.tasks = group.tasks!.filter((task) => !doomed.has(task.threadId));
+            if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
+            refreshGroupUnread(group);
+          }).then(resolve, reject);
+        });
+      });
+      await commitPromise;
+    } else {
+      mdb.deleteThreads(deleted, () => {
+        commitRegistryChange(group, "groups.json", "the thread deletion", () => this.registry.upsertThread({ kind: "group", id: group.id }, undefined, "now", () => this.saveGroups()), () => {
+          group.tasks = group.tasks!.filter((task) => !doomed.has(task.threadId));
+          if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
+          refreshGroupUnread(group);
+        });
+      });
+    }
     for (const id of deleted) this.deleteThreadRecord(id, true);
     this.emit({ type: "group", groupId });
     return { group, deleted, missing };
@@ -1250,7 +1414,7 @@ export class Store {
     return this.completeNewBotSelection(requested ?? this.defaultSelection());
   }
 
-  createBot(
+  async createBot(
     profile: Partial<
       Pick<
         BotRecord,
@@ -1259,9 +1423,9 @@ export class Store {
     > = {},
     opts: {
       /** `settle` finishes the new bot's record (patchBot and the like) before its one save; a throw leaves no bot behind. */
-      seedMessages?: boolean; id?: string; threadId?: string; beforeShown?: (bot: BotRecord) => void; settle?: (bot: BotRecord) => void;
+      seedMessages?: boolean; id?: string; threadId?: string; beforeShown?: (bot: BotRecord) => void; settle?: (bot: BotRecord) => void | Promise<void>;
     } = {},
-  ): BotRecord {
+  ): Promise<BotRecord> {
     const toolScope = parseToolScope(profile.toolScope);
     if (!toolScope.ok) throw new Error(toolScope.error);
     this.rememberSections([profile.section]);
@@ -1301,9 +1465,13 @@ export class Store {
       busy: false,
     }];
     // Persist before publishing or greeting, so an interrupted creation cannot inherit tools.
-    try { this.bots.unshift(bot); opts.settle?.(bot); this.saveBots(); } catch (error) {
+    try {
+      this.bots.unshift(bot);
+      await opts.settle?.(bot);
+      await saveRegistryForAsync("bots.json", "the new bot", () => this.saveBotsAsync());
+    } catch (error) {
       const at = this.bots.findIndex((made) => made.id === bot.id); if (at >= 0) this.bots.splice(at, 1);
-      if (opts.settle) try { this.saveBots(); } catch { console.warn(`store: bot ${bot.id} was not finished and may reappear on restart`); } finally { this.emit({ type: "bot.deleted", botId: bot.id }); }
+      if (opts.settle) try { await saveRegistryForAsync("bots.json", "the unfinished bot", () => this.saveBotsAsync()); } catch { console.warn(`store: bot ${bot.id} was not finished and may reappear on restart`); } finally { this.emit({ type: "bot.deleted", botId: bot.id }); }
       throw error;
     }
     try { writeSoulMirror(bot.id, bot.soul ?? "", false); } catch (e) { console.warn(`[bot-folder] could not write SOUL.md mirror for ${bot.id}: ${(e as Error).message}`); }
@@ -1367,7 +1535,7 @@ export class Store {
       nextChief.managedSections = managedSections;
     }
     nextBots[chiefAt] = nextChief;
-    this.saveBots(nextBots);
+    saveRegistryFor("bots.json", "the team setup", () => this.saveBots(nextBots));
     this.bots = nextBots;
     for (const bot of changed) {
       try { writeSoulMirror(bot.id, bot.soul ?? ""); } catch (error) {
@@ -1399,13 +1567,13 @@ export class Store {
     const previous = this.own(id);
     if (!previous) return null;
     const next: BotRecord = { ...previous, modelSelection: structuredClone(modelSelection), newThreadModel: undefined, tasks: this.withDefaultModel(previous, modelSelection) };
-    this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate));
+    saveRegistryFor("bots.json", "the bot's default model", () => this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate)));
     this.bots = this.bots.map((candidate) => candidate.id === id ? next : candidate);
     this.emit({ type: "bot", botId: id });
     return next;
   }
 
-  deleteBot(id: string, setupRequest?: TeamSetupRequest): boolean {
+  async deleteBot(id: string, setupRequest?: TeamSetupRequest): Promise<boolean> {
     const bot = this.own(id);
     if (!bot) return false;
     if (bot.defaultBot) throw Object.assign(new Error(defaultBotRefusal(bot.name)), { status: 409 });
@@ -1419,7 +1587,11 @@ export class Store {
       nextBots = nextBots.map((candidate) => candidate.id === chief.id ? { ...candidate, lastTeamSetupReceipt } : candidate);
     }
     // Persist removal before deleting data: a failed save must leave the bot recoverable.
-    this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
+    if (this.pgRegistry) {
+      await this.pgRegistry.deleteOwner({ kind: "bot", id }, async () => { await this.saveBotsAsync(nextBots); });
+    } else {
+      this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
+    }
     this.bots = nextBots;
     this.roomActivities.forget(id);
     const rooms = this.groups.filter((g) => !g.dm && g.memberIds.includes(id));
@@ -1429,7 +1601,7 @@ export class Store {
       g.defaultResponder = normalizeGroupDefaultResponder(g.defaultResponder, g.memberIds, false);
     }
     if (rooms.length) {
-      try { this.saveGroups(); } catch (error) { console.warn("store: room cleanup will retry on restart", error); }
+      try { await this.saveGroupsAsync(); } catch (error) { console.warn("store: room cleanup will retry on restart", error); }
     }
     for (const threadId of new Set([bot.threadId, ...(bot.tasks ?? []).map((t) => t.threadId)])) {
       this.deleteThreadRecord(threadId);
@@ -1451,7 +1623,7 @@ export class Store {
     return true;
   }
   /** A bot's saved main thread, after saving the one `keep` names for it: no save of its own, it goes with the bot's next one. */ keepMainThread(id: string, keep: (chosen?: string) => string | undefined): string | undefined { const saved = (record?: BotRecord | null) => (record?.mainThreadKept?.id && record.mainThreadKept.under === record.mainThreadChoice ? record.mainThreadKept.id : record?.mainThreadChoice), bot = this.own(id); if (bot?.mainThreadKept && bot.mainThreadKept.under !== bot.mainThreadChoice) { delete bot.mainThreadKept; saveRegistryFor("bots.json", "a main thread saved under an older choice", () => this.saveBotThread(id, undefined, "pass")); } const next = bot && keep(saved(bot)); if (!bot || !next) return saved(this.bot(id)); this.registry.changedInPlace({ kind: "bot", id }); bot.mainThreadKept = { id: next, under: bot.mainThreadChoice }; return next; }
-  patchBot(id: string, patch: Partial<BotRecord>): BotRecord | null {
+  async patchBot(id: string, patch: Partial<BotRecord>): Promise<BotRecord | null> {
     const bot = this.own(id);
     if (!bot) return null; patch = reshowWhenMoved(bot, patch); if (patch.modelSelection) patch = { ...patch, newThreadModel: undefined };
     if (patch.connectorTools !== undefined) {
@@ -1486,9 +1658,9 @@ export class Store {
     if (bot.tasks?.length) bot.unread = bot.tasks.some(taskCountsAsBotUnread);
     if (wideningToolScope) {
       // New authority goes live only after its durable save succeeds.
-      this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate));
+      await saveRegistryForAsync("bots.json", "the tool scope", () => this.saveBotsAsync(this.bots.map((candidate) => candidate === bot ? { ...bot, toolScope: nextToolScope } : candidate)));
       bot.toolScope = nextToolScope;
-    } else this.saveBotThread(id, undefined, "now");
+    } else await this.saveBotThreadAsync(id, undefined, "now");
     this.emit({ type: "bot", botId: id });
     return bot;
   }
@@ -1498,7 +1670,7 @@ export class Store {
     if (!changed.length) return [];
     const next = this.bots.map((bot) =>
       bot.voice === undefined || bot.voice === "" ? bot : { ...bot, voice: undefined });
-    this.saveBots(next);
+    saveRegistryFor("bots.json", "the voice selections", () => this.saveBots(next));
     for (const bot of changed) {
       delete bot.voice;
       this.emit({ type: "bot", botId: bot.id });
@@ -1514,7 +1686,7 @@ export class Store {
       next.soulHash = soulHash(patch.soul);
       next.soulDrift = false;
     }
-    this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate));
+    saveRegistryFor("bots.json", "the bot's profile", () => this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate)));
     Object.assign(bot, next);
     if (patch.soul !== undefined) {
       try { writeSoulMirror(id, patch.soul); } catch (e) {
@@ -1554,7 +1726,7 @@ export class Store {
       return next;
     });
     if (changedIds.size) {
-      this.saveBots(nextBots);
+      saveRegistryFor("bots.json", "the bots' department", () => this.saveBots(nextBots));
       for (const bot of this.bots) {
         const patch = patches.get(bot.id);
         if (patch) Object.assign(bot, patch);
@@ -1581,7 +1753,7 @@ export class Store {
       ? { ...bot, ...reshowWhenMoved(bot, { section: adds.has(bot.id) ? key : undefined }) } : bot);
     if (chiefConflict(next)) return { ok: false, reason: "chief-conflict" };
     if (ids.size) {
-      this.saveBots(next);
+      saveRegistryFor("bots.json", "the team members", () => this.saveBots(next));
       for (let i = 0; i < next.length; i++) if (ids.has(next[i].id)) Object.assign(this.bots[i], next[i]);
       for (const botId of ids) this.emit({ type: "bot", botId });
     }
@@ -1610,7 +1782,7 @@ export class Store {
     else if (!busy) delete task.turnStartedAt;
     if (task.snoozedUntil === 0) {
       task.snoozedUntil = undefined;
-      this.saveBots();
+      saveRegistryFor("bots.json", "the thread's snooze", () => this.saveBots());
     }
     this.refreshBotActivity(bot);
     this.emit({ type: "bot", botId, threadId });
@@ -1650,7 +1822,7 @@ export class Store {
       }
       changed.push(bot);
     }
-    if (changed.length) this.saveBots();
+    if (changed.length) saveRegistryFor("bots.json", "the Chief of Staff", () => this.saveBots());
     for (const bot of changed) this.emit({ type: "bot", botId: bot.id });
     return changed;
   }
@@ -1682,7 +1854,7 @@ export class Store {
       }
       if (dirty) changed.push(bot);
     }
-    if (changed.length) this.saveBots();
+    if (changed.length) saveRegistryFor("bots.json", "the instance rename", () => this.saveBots());
     for (const bot of changed) this.emit({ type: "bot", botId: bot.id });
     return changed.length;
   }
@@ -1763,7 +1935,7 @@ export class Store {
     const next = new Map(changes.map(({ bot, patch, tasks }) => [bot, {
       ...bot, ...patch, tasks: bot.tasks?.map((task, index) => ({ ...task, ...tasks[index] })),
     }]));
-    this.saveBots(this.bots.map(bot => next.get(bot) ?? bot));
+    saveRegistryFor("bots.json", "the retired instances", () => this.saveBots(this.bots.map(bot => next.get(bot) ?? bot)));
     for (const { bot, patch, tasks } of changes) {
       bot.tasks?.forEach((task, index) => Object.assign(task, tasks[index]));
       Object.assign(bot, patch);
@@ -1798,11 +1970,11 @@ export class Store {
     saveRegistryFor("bots.json", "what this conversation handed its engine", () => this.saveBotThread(botId, threadId, "pass"));
   }
 
-  addTaskUsage(
+  async addTaskUsage(
     botId: string,
     threadId: string,
     turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; context?: { tokens?: number; window?: number } },
-  ): TaskUsage | null {
+  ): Promise<TaskUsage | null> {
     const task = this.taskByThread(botId, threadId);
     if (!task) return null;
     const prev: TaskUsage = { input: 0, output: 0, costUsd: null, turns: 0, ...task.usage };
@@ -1832,46 +2004,50 @@ export class Store {
         ? { context: { tokens: contextTokens, ...(contextWindow > 0 ? { window: contextWindow } : {}) } }
         : prev.context ? { context: prev.context } : {}),
     };
-    saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
+    if (this.pgRegistry) {
+      await saveRegistryForAsync("bots.json", "the thread's usage", async () => { await this.saveBotThreadAsync(botId, threadId, "later"); });
+    } else {
+      saveRegistryFor("bots.json", "the thread's usage", () => this.saveBotThread(botId, threadId, "later"));
+    }
     this.emit({ type: "bot", botId, threadId });
     return task.usage;
   }
 
-  unpinTaskCwd(threadId: string): boolean {
+  async unpinTaskCwd(threadId: string): Promise<boolean> {
     const bot = this.botByThread(threadId);
     const task = bot ? this.taskByThread(bot.id, threadId) : undefined;
     if (!bot || !task || task.cwd === undefined) return false;
-    this.commitBotChange(bot, "the thread's folder", () => { delete task.cwd; });
+    await this.commitBotChange(bot, "the thread's folder", () => { delete task.cwd; });
     this.emit({ type: "bot", botId: bot.id });
     return true;
   }
 
-  pinTaskCwd(botId: string, threadId: string, fallbackCwd?: string, opts: { none?: boolean; privateOnly?: boolean } = {}): string | null {
+  async pinTaskCwd(botId: string, threadId: string, fallbackCwd?: string, opts: { none?: boolean; privateOnly?: boolean } = {}): Promise<string | null> {
     const bot = this.own(botId);
     const task = bot ? this.taskByThread(botId, threadId) : undefined;
     if (!bot || !task) return null;
     if (opts.privateOnly && task.cwd === undefined) {
       const cwd = fallbackCwd ?? null;
-      this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; });
+      await this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; });
       this.emit({ type: "bot", botId, threadId });
       return cwd;
     }
     if (opts.none) {
       if (task.cwd !== null) {
-        this.commitBotChange(bot, "the thread's folder", () => { task.cwd = null; });
+        await this.commitBotChange(bot, "the thread's folder", () => { task.cwd = null; });
         this.emit({ type: "bot", botId, threadId });
       }
       return null;
     }
     if (task.cwd !== undefined) return task.cwd;
     const cwd = Object.keys(task.resumeCursors).length === 0 ? (bot.cwd ?? fallbackCwd ?? null) : null;
-    this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; });
+    await this.commitBotChange(bot, "the thread's folder", () => { task.cwd = cwd; });
     this.emit({ type: "bot", botId, threadId });
     return cwd;
   }
 
   /** Pinned, not read live: engines key their sessions and files to the folder a thread starts in. */
-  pinGroupCwd(groupId: string, threadId?: string): string | null {
+  async pinGroupCwd(groupId: string, threadId?: string): Promise<string | null> {
     const group = this.group(groupId);
     if (!group) return null;
     const task = threadId ? this.groupTaskByThread(groupId, threadId) : this.activeGroupTask(groupId);
@@ -1879,13 +2055,13 @@ export class Store {
       if (!group.dm) return null;
       if (group.pinnedCwd !== undefined) return group.pinnedCwd;
       const cwd = group.cwd ?? null;
-      this.commitGroupChange(group, "the chat's folder", () => { group.pinnedCwd = cwd; });
+      await this.commitGroupChange(group, "the chat's folder", () => { group.pinnedCwd = cwd; });
       this.emit({ type: "group", groupId: group.id });
       return cwd;
     }
     if (task.pinnedCwd !== undefined) return task.pinnedCwd;
     const cwd = group.cwd ?? null;
-    this.commitGroupChange(group, "the thread's folder", () => {
+    await this.commitGroupChange(group, "the thread's folder", () => {
       task.pinnedCwd = cwd;
       if (group.threadId === task.threadId) group.pinnedCwd = cwd;
     });
@@ -1905,7 +2081,7 @@ export class Store {
       ...(emoji == null ? {} : { emoji }),
     };
     bot.projects = [...(bot.projects ?? []), project];
-    this.saveBots();
+    saveRegistryFor("bots.json", "the new project", () => this.saveBots());
     this.emit({ type: "bot", botId });
     return project;
   }
@@ -1916,7 +2092,7 @@ export class Store {
     if (patch.name !== undefined) project.name = patch.name.trim().slice(0, 80);
     if (patch.emoji === null) delete project.emoji;
     else if (patch.emoji !== undefined) project.emoji = patch.emoji;
-    this.saveBots();
+    saveRegistryFor("bots.json", "the project", () => this.saveBots());
     this.emit({ type: "bot", botId });
     return project;
   }
@@ -1928,23 +2104,23 @@ export class Store {
     const byId = new Map(projects.map((project) => [project.id, project]));
     if (projectIds.some((id) => !byId.has(id))) return null;
     bot.projects = projectIds.map((id) => byId.get(id)!);
-    this.saveBots();
+    saveRegistryFor("bots.json", "the project order", () => this.saveBots());
     this.emit({ type: "bot", botId });
     return bot.projects;
   }
 
   /** A stable partial reorder of the fleet, or with reorderGroups of the rooms (shared/bot-order.ts): the listed bots take, in the order given, the positions
    * they already share; every other bot stays put. Empty, repeated or unknown ids change nothing and give null. */
-  reorderBots(botIds: string[]): BotRecord[] | null {
+  async reorderBots(botIds: string[]): Promise<BotRecord[] | null> {
     if (!reorderInPlace(this.bots, botIds)) return null;
-    this.saveBots();
+    await saveRegistryForAsync("bots.json", "the bot order", () => this.saveBotsAsync());
     this.emit({ type: "bots.order" });
     return this.bots;
   }
 
-  reorderGroups(groupIds: string[]): GroupRecord[] | null {
+  async reorderGroups(groupIds: string[]): Promise<GroupRecord[] | null> {
     const next = [...this.groups]; if (!reorderInPlace(next, groupIds)) return null; // saved before the live list changes
-    this.saveGroups(next, false); this.groups.splice(0, this.groups.length, ...next); this.emit({ type: "groups.order" }); return this.groups;
+    await saveRegistryForAsync("groups.json", "the room order", () => this.saveGroupsAsync(next, false)); this.groups.splice(0, this.groups.length, ...next); this.emit({ type: "groups.order" }); return this.groups;
   }
 
   deleteProject(botId: string, projectId: string): BotRecord | null {
@@ -1954,7 +2130,7 @@ export class Store {
     for (const task of bot.tasks ?? []) {
       if (task.projectId === projectId) delete task.projectId;
     }
-    this.saveBots();
+    saveRegistryFor("bots.json", "the project deletion", () => this.saveBots());
     this.emit({ type: "bot", botId });
     return bot;
   }
@@ -2001,13 +2177,13 @@ export class Store {
     };
   }
 
-  patchTask(botId: string, threadId: string, patch: TaskPatch, options: { turnEnd?: true } = {}): TaskRecord | null {
+  async patchTask(botId: string, threadId: string, patch: TaskPatch, options: { turnEnd?: true } = {}): Promise<TaskRecord | null> {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     if (patch.projectId !== undefined && !this.project(botId, patch.projectId)) return null;
     const revocation = keptRevocation(threadApproval(task, bot), threadApproval({ ...task, ...patch }, bot), patch);
-    this.commitBotChange(bot, "the thread change", () => {
+    await this.commitBotChange(bot, "the thread change", () => {
       for (const key of TASK_PATCH_FIELDS) if (Object.hasOwn(patch, key)) Object.assign(task, { [key]: structuredClone(patch[key]) });
       if (patch.title !== undefined) { task.titleMode = patch.titleMode ?? "manual"; this.taskTitleChanges.set(task, Symbol()); }
       if (patch.unread !== undefined && !Object.prototype.hasOwnProperty.call(patch, "heldUnread")) delete task.heldUnread;
@@ -2022,18 +2198,18 @@ export class Store {
     return task;
   }
 
-  suggestTaskLink(botId: string, threadId: string, text: string): TaskRecord | null {
+  async suggestTaskLink(botId: string, threadId: string, text: string): Promise<TaskRecord | null> {
     const url = lastChangeRequestUrl(text);
     const task = this.taskByThread(botId, threadId);
     if (!url || !task || task.linkAuto === false || (task.link && !task.linkAuto) || task.link === url) return null;
     return this.patchTask(botId, threadId, { link: url, linkAuto: true });
   }
 
-  clearAutoSurfacePins(botId: string, destination: Destination): number {
+  async clearAutoSurfacePins(botId: string, destination: Destination): Promise<number> {
     const bot = this.own(botId);
     const stale = bot?.tasks?.filter((task) => task.surface !== undefined && task.surfaceSource === "auto" && task.surface !== destination) ?? [];
     if (!bot || !stale.length) return 0;
-    this.commitBotChange(bot, "the threads' destinations", () => {
+    await this.commitBotChange(bot, "the threads' destinations", () => {
       for (const task of stale) {
         task.surface = undefined;
         task.surfaceSource = undefined;
@@ -2044,8 +2220,8 @@ export class Store {
   }
 
   /** One write: never publish a new provider before its approval downgrade. `picked`: an owner's pick, which new threads start on. */
-  switchTaskModel(botId: string, threadId: string, selection: ModelSelection,
-    updateBotDefault: boolean, resetApprovalToAsk: boolean, taskPatch: TaskPatch = {}, picked = false): TaskRecord | null {
+  async switchTaskModel(botId: string, threadId: string, selection: ModelSelection,
+    updateBotDefault: boolean, resetApprovalToAsk: boolean, taskPatch: TaskPatch = {}, picked = false): Promise<TaskRecord | null> {
     const bot = this.own(botId), task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     const approval = resetApprovalToAsk ? structuredClone(ASK_NOW) : {};
@@ -2056,15 +2232,15 @@ export class Store {
     const nextTasks = bot.tasks!.map((candidate, index) => candidate === task ? nextTask : others[index]!);
     const botPatch = updateBotDefault ? { modelSelection: structuredClone(selection), newThreadModel: undefined, ...approval }
       : picked ? { newThreadModel: sameModelSelection(selection, bot.modelSelection) ? undefined : structuredClone(selection) } : {};
-    this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, ...botPatch, tasks: nextTasks } : candidate)); if (taskPatch.title !== undefined) this.taskTitleChanges.set(task, Symbol());
+    await saveRegistryForAsync("bots.json", "the model switch", () => this.saveBotsAsync(this.bots.map((candidate) => candidate === bot ? { ...bot, ...botPatch, tasks: nextTasks } : candidate))); if (taskPatch.title !== undefined) this.taskTitleChanges.set(task, Symbol());
     bot.tasks!.forEach((candidate, index) => Object.assign(candidate, nextTasks[index]));
     Object.assign(bot, botPatch);
     this.emit({ type: "bot", botId });
     return task;
   }
 
-  followBotModel(botId: string, threadIds: readonly string[],
-    reset: (from: ModelSelection, to: ModelSelection) => Partial<TaskRecord> = () => ({})): string[] {
+  async followBotModel(botId: string, threadIds: readonly string[],
+    reset: (from: ModelSelection, to: ModelSelection) => Partial<TaskRecord> = () => ({})): Promise<string[]> {
     const bot = this.own(botId);
     if (!bot?.tasks) return [];
     const listed = new Set(threadIds);
@@ -2076,7 +2252,7 @@ export class Store {
     const moved = bot.tasks.filter((_, index) => patches[index]).map((task) => task.threadId);
     if (!moved.length) return [];
     const nextTasks = bot.tasks.map((task, index) => patches[index] ? { ...task, ...patches[index] } : task);
-    this.saveBots(this.bots.map((candidate) => candidate === bot ? { ...bot, tasks: nextTasks } : candidate));
+    await saveRegistryForAsync("bots.json", "the model follow", () => this.saveBotsAsync(this.bots.map((candidate) => candidate === bot ? { ...bot, tasks: nextTasks } : candidate)));
     bot.tasks.forEach((task, index) => { if (patches[index]) Object.assign(task, patches[index]); });
     const active = bot.tasks.find((task) => task.threadId === bot.threadId);
     if (active) this.mirrorActiveTask(bot, active);
@@ -2084,13 +2260,13 @@ export class Store {
     return moved;
   }
 
-  setAllThreadApprovalMode(botId: string, mode: Exclude<ApprovalMode, "custom">): BotRecord | null {
+  async setAllThreadApprovalMode(botId: string, mode: Exclude<ApprovalMode, "custom">): Promise<BotRecord | null> {
     const bot = this.own(botId);
     if (!bot) return null;
     const patch = { approvalMode: mode, autoApprove: mode === "auto" }; // saved grants stay through Full access, unused there, so a later Ask keeps them
     const tasks = (bot.tasks ?? []).map(task => ({ ...task, ...patch }));
     const next = { ...bot, ...patch, approvalGrant: undefined, tasks };
-    this.saveBots(this.bots.map(candidate => candidate === bot ? next : candidate));
+    await saveRegistryForAsync("bots.json", "the approval mode for all threads", () => this.saveBotsAsync(this.bots.map(candidate => candidate === bot ? next : candidate)));
     bot.tasks?.forEach((task, index) => Object.assign(task, tasks[index]));
     Object.assign(bot, patch, { approvalGrant: undefined });
     this.emit({ type: "bot", botId });
@@ -2098,15 +2274,16 @@ export class Store {
   }
 
   /** Rewrites the bot's own "Always allow" list and each of its threads' in one save (always-allow.ts). */
-  rewriteGrants(botId: string, rewrite: GrantRewrite, removal = false): boolean {
+  async rewriteGrants(botId: string, rewrite: GrantRewrite, removal = false): Promise<boolean> {
     const bot = this.own(botId);
-    if (!bot || !rewriteGrantLists(bot, rewrite, () => this.saveBots(), removal)) return false;
+    if (!bot) return false;
+    const saved = await rewriteGrantLists(bot, rewrite, () => saveRegistryForAsync("bots.json", "the grant rewrite", () => this.saveBotsAsync()), removal);
+    if (!saved) return false;
     this.emit({ type: "bot", botId });
     return true;
   }
 
-  /** An uncommitted grant is ignored, so a refresh cannot copy the temporary Ask mask. */
-  refreshTaskPermissions(botId: string, threadId: string): TaskRecord | null {
+  async refreshTaskPermissions(botId: string, threadId: string): Promise<TaskRecord | null> {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
@@ -2125,13 +2302,13 @@ export class Store {
     bot.pinnedMessageId = task.pinnedMessageId;
   }
 
-  createTask(botId: string, title?: string, activate = true, projectId?: string, openedBy?: TaskOpenedBy, approvalMode?: NewThreadLevel,
-    modelSelection?: ModelSelection, cwd?: string, beforeShown?: (task: TaskRecord) => void): TaskRecord | null {
+  async createTask(botId: string, title?: string, activate = true, projectId?: string, openedBy?: TaskOpenedBy, approvalMode?: NewThreadLevel,
+    modelSelection?: ModelSelection, cwd?: string, beforeShown?: (task: TaskRecord) => void): Promise<TaskRecord | null> {
     const bot = this.own(botId);
     if (!bot) return null;
     if (projectId !== undefined && !this.project(botId, projectId)) return null;
     const task = buildTask(bot, title, projectId, openedBy, approvalMode, modelSelection, cwd);
-    this.commitBotChange(bot, "the new thread", () => {
+    await this.commitBotChange(bot, "the new thread", () => {
       bot.tasks = [task, ...(bot.tasks ?? [])];
       if (activate) this.mirrorActiveTask(bot, task);
     });
@@ -2139,42 +2316,46 @@ export class Store {
     return task;
   }
 
-  forkTask(botId: string, sourceThreadId: string, messageId: string | undefined, branchLeafId?: string): TaskRecord | null {
+  async forkTask(botId: string, sourceThreadId: string, messageId: string | undefined, branchLeafId?: string): Promise<TaskRecord | null> {
     const bot = this.own(botId);
     const source = this.taskByThread(botId, sourceThreadId);
     if (!bot || !source) return null;
     const sourceView = this.projectBotForTask(botId, sourceThreadId)!;
-    const task = createBotFork(bot, source, this.activePath(sourceThreadId, branchLeafId), messageId,
+    const task = await createBotFork(bot, source, this.activePath(sourceThreadId, branchLeafId), messageId,
       { mode: approvalModeFor(sourceView), alwaysAllow: sourceView.alwaysAllow ?? [] },
-      (created) => this.commitBotChange(bot, "the forked thread", () => { bot.tasks = [created, ...(bot.tasks ?? [])]; }));
+      async (created) => { await this.commitBotChange(bot, "the forked thread", () => { bot.tasks = [created, ...(bot.tasks ?? [])]; }); });
     if (task) this.emit({ type: "bot", botId });
     return task;
   }
 
-  setTaskOpenedBy(botId: string, threadId: string, openedBy: TaskOpenedBy): TaskRecord | null {
+  async setTaskOpenedBy(botId: string, threadId: string, openedBy: TaskOpenedBy): Promise<TaskRecord | null> {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
-    this.commitBotChange(bot, "who opened the thread", () => { task.openedBy = structuredClone(openedBy); });
+    await this.commitBotChange(bot, "who opened the thread", () => { task.openedBy = structuredClone(openedBy); });
     this.emit({ type: "bot", botId });
     return task;
   }
 
-  setTaskAskedAt(botId: string, threadId: string, at: number): TaskRecord | null {
+  async setTaskAskedAt(botId: string, threadId: string, at: number): Promise<TaskRecord | null> {
     const task = this.taskByThread(botId, threadId);
     if (!task || !Number.isFinite(at) || (task.askedAt ?? -1) >= at) return task ?? null;
     task.askedAt = at;
-    saveRegistryFor("bots.json", "when you last wrote in this thread", () => this.saveBotThread(botId, threadId, "pass"));
+    if (this.pgRegistry) {
+      await saveRegistryForAsync("bots.json", "when you last wrote in this thread", async () => { await this.saveBotThreadAsync(botId, threadId, "pass"); });
+    } else {
+      saveRegistryFor("bots.json", "when you last wrote in this thread", () => this.saveBotThread(botId, threadId, "pass"));
+    }
     this.emit({ type: "bot", botId, threadId });
     return task;
   }
 
-  setTaskClosedBy(botId: string, threadId: string, closedBy: TaskClosedBy | null): TaskRecord | null {
+  async setTaskClosedBy(botId: string, threadId: string, closedBy: TaskClosedBy | null): Promise<TaskRecord | null> {
     const bot = this.own(botId);
     const task = this.taskByThread(botId, threadId);
     if (!bot || !task) return null;
     if (!closedBy && !task.closedBy) return task;
-    this.commitBotChange(bot, "who closed the thread", () => {
+    await this.commitBotChange(bot, "who closed the thread", () => {
       if (closedBy) task.closedBy = structuredClone(closedBy);
       else delete task.closedBy;
     });
@@ -2182,24 +2363,24 @@ export class Store {
     return task;
   }
 
-  switchTask(botId: string, threadId: string): BotRecord | null {
+  async switchTask(botId: string, threadId: string): Promise<BotRecord | null> {
     const bot = this.own(botId);
     const task = bot?.tasks?.find((t) => t.threadId === threadId);
     if (!bot || !task) return null;
-    this.commitBotChange(bot, "the thread switch", () => this.mirrorActiveTask(bot, task));
+    await this.commitBotChange(bot, "the thread switch", () => this.mirrorActiveTask(bot, task));
     this.emit({ type: "bot", botId });
     return bot;
   }
 
-  renameTask(botId: string, threadId: string, title: string): TaskRecord | null {
+  async renameTask(botId: string, threadId: string, title: string): Promise<TaskRecord | null> {
     return this.patchTask(botId, threadId, { title });
   }
 
-  titleTaskFromFirstMessage(botId: string, text: string, threadId?: string): TaskRecord | null {
+  async titleTaskFromFirstMessage(botId: string, text: string, threadId?: string): Promise<TaskRecord | null> {
     const bot = this.own(botId), title = titleFromMessage(text);
     const task = threadId ? this.taskByThread(botId, threadId) : this.activeTask(botId);
     if (!bot || !task || task.titleMode === "manual" || task.titleFromFirstMessage || (task.title !== UNTITLED_TASK && task.title !== UNTITLED_THREAD) || title === UNTITLED_TASK) return null;
-    this.commitBotChange(bot, "the thread's title", () => {
+    await this.commitBotChange(bot, "the thread's title", () => {
       task.title = title;
       Object.assign(task, { titleFromFirstMessage: true, titleMode: "automatic" });
     }, undefined, true);
@@ -2207,19 +2388,19 @@ export class Store {
     return task;
   }
 
-  retitleTask(botId: string, threadId: string, machineTitle: string, title: string, explicit = false): TaskRecord | null {
+  async retitleTask(botId: string, threadId: string, machineTitle: string, title: string, explicit = false): Promise<TaskRecord | null> {
     const task = this.taskByThread(botId, threadId);
     if (!task || task.title !== machineTitle || (!explicit && task.titleMode === "manual")) return null;
     return this.patchTask(botId, threadId, { title: threadTitleFrom(title), titleMode: explicit ? "manual" : "automatic" });
   }
 
-  deleteTask(botId: string, threadId: string): BotRecord | null {
-    const result = this.deleteTasks(botId, [threadId]);
+  async deleteTask(botId: string, threadId: string): Promise<BotRecord | null> {
+    const result = await this.deleteTasks(botId, [threadId]);
     return result?.deleted.length ? result.bot : null;
   }
 
   /** Transcript rows and bots.json commit together, so either failing leaves every task, log file and subscriber untouched. */
-  deleteTasks(botId: string, threadIds: string[]): { bot: BotRecord; deleted: string[]; missing: string[] } | null {
+  async deleteTasks(botId: string, threadIds: string[]): Promise<{ bot: BotRecord; deleted: string[]; missing: string[] } | null> {
     const bot = this.own(botId);
     if (!bot?.tasks) return null;
     const present = new Set(bot.tasks.map((t) => t.threadId));
@@ -2228,14 +2409,38 @@ export class Store {
     const missing = unique.filter((id) => !present.has(id));
     if (!deleted.length) return { bot, deleted, missing };
     const doomed = new Set(deleted); this.threadsGoing(deleted);
-    mdb.deleteThreads(deleted, () => this.commitBotChange(bot, "the thread deletion", () => {
-      const kept = bot.tasks!.filter((t) => !doomed.has(t.threadId));
-      const visible = nextOpenThread(kept) ?? buildTask(bot);
-      bot.tasks = kept.includes(visible) ? kept : [visible, ...kept];
-      if (doomed.has(bot.threadId) || this.taskByThread(botId, bot.threadId)?.routineRunId) this.mirrorActiveTask(bot, visible);
-      bot.unread = bot.tasks.some(taskCountsAsBotUnread);
-      this.refreshBotActivity(bot);
-    }));
+    // mdb.deleteThreads beforeCommit is synchronous.  In file mode (no PG),
+    // commitBotChange is effectively sync (commitRegistryChange), so the
+    // beforeCommit callback runs and rolls back atomically with the DB
+    // transaction.  In PG mode, bridge the async commit with an explicitly
+    // awaited Promise: failed first delete rolls back and awaited retry
+    // returns deleted IDs.
+    if (this.pgRegistry) {
+      const commitPromise = new Promise<void>((resolve, reject) => {
+        mdb.deleteThreads(deleted, () => {
+          this.commitBotChange(bot, "the thread deletion", () => {
+            const kept = bot.tasks!.filter((t) => !doomed.has(t.threadId));
+            const visible = nextOpenThread(kept) ?? buildTask(bot);
+            bot.tasks = kept.includes(visible) ? kept : [visible, ...kept];
+            if (doomed.has(bot.threadId) || this.taskByThread(botId, bot.threadId)?.routineRunId) this.mirrorActiveTask(bot, visible);
+            bot.unread = bot.tasks.some(taskCountsAsBotUnread);
+            this.refreshBotActivity(bot);
+          }).then(resolve, reject);
+        });
+      });
+      await commitPromise;
+    } else {
+      mdb.deleteThreads(deleted, () => {
+        commitRegistryChange(bot, "bots.json", "the thread deletion", () => this.saveBotThread(bot.id, undefined, "now"), () => {
+          const kept = bot.tasks!.filter((t) => !doomed.has(t.threadId));
+          const visible = nextOpenThread(kept) ?? buildTask(bot);
+          bot.tasks = kept.includes(visible) ? kept : [visible, ...kept];
+          if (doomed.has(bot.threadId) || this.taskByThread(botId, bot.threadId)?.routineRunId) this.mirrorActiveTask(bot, visible);
+          bot.unread = bot.tasks.some(taskCountsAsBotUnread);
+          this.refreshBotActivity(bot);
+        });
+      });
+    }
     for (const id of deleted) this.deleteThreadRecord(id, true);
     this.emit({ type: "bot", botId });
     return { bot, deleted, missing };
@@ -2244,8 +2449,8 @@ export class Store {
   needsSeed() { return this.bots.length === 0; }
 
   /** A new place's first bot is its MausBot and its Chief; a Team Cloud's (`defaultBot: false`) is the team's Chief only. */
-  seedIfEmpty({ defaultBot = true, intro }: { defaultBot?: boolean; intro?: DefaultBotIntro } = {}) {
+  async seedIfEmpty({ defaultBot = true, intro }: { defaultBot?: boolean; intro?: DefaultBotIntro } = {}) {
     if (!this.needsSeed()) return;
-    if (defaultBot) createDefaultBot(this, { chief: (id) => this.setChiefOfStaff(id), ...(intro ? { intro } : {}) }); else this.setChiefOfStaff(this.createBot({ visibility: "everyone" }).id);
+    if (defaultBot) await createDefaultBot(this, { chief: async (id) => { await this.setChiefOfStaff(id); }, ...(intro ? { intro } : {}) }); else await this.setChiefOfStaff((await this.createBot({ visibility: "everyone" })).id);
   }
 }

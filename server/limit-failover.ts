@@ -83,7 +83,7 @@ export interface LimitFailoverDeps {
   /** The thread's model now, or null when the thread is gone. */
   threadModel: (botId: string, threadId: string) => ModelSelection | null;
   /** Switches the thread back; false when that is not allowed now (a busy thread, a permission change). */
-  switchBack: (failover: LimitFailover) => boolean;
+  switchBack: (failover: LimitFailover) => boolean | Promise<boolean>;
   /** One plain line in the conversation. */
   note: (threadId: string, line: string, text?: ServerText) => void;
   engineName: (engine: string) => string;

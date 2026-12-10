@@ -104,7 +104,7 @@ describe("read-only access after transcript cache protections expire", () => {
   });
 });
 
-it("Store reloads an evicted transcript with the same messages and active leaf", () => {
+it("Store reloads an evicted transcript with the same messages and active leaf", async () => {
   rmSync(DATA_DIR, { recursive: true, force: true });
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(START);
@@ -112,9 +112,9 @@ it("Store reloads an evicted transcript with the same messages and active leaf",
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
     const cache = new ThreadCache(() => new Set(), 25_000);
     (store as unknown as { threads: ThreadCache }).threads = cache;
-    const bot = store.createBot({ name: "Cache fixture" }, { seedMessages: false });
-    const second = store.createTask(bot.id, "Second", false)!;
-    const third = store.createTask(bot.id, "Third", false)!;
+    const bot = await store.createBot({ name: "Cache fixture" }, { seedMessages: false });
+    const second = (await store.createTask(bot.id, "Second", false))!;
+    const third = (await store.createTask(bot.id, "Third", false))!;
     for (const thread of [bot.threadId, second.threadId, third.threadId]) {
       store.appendMessage(thread, { role: "user", kind: "text", text: "x".repeat(10_000) });
     }

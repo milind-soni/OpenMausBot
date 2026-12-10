@@ -73,38 +73,38 @@ describe("thread snooze through an isolated HTTP fixture", () => {
 describe("thread snooze wake events in the store", () => {
   const selection = (): ModelSelection => ({ instanceId: "claude", model: "default" });
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
-  const snoozedUntilActivity = () => {
+  const snoozedUntilActivity = async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Snoozed thread", false)!;
-    store.patchTask(bot.id, task.threadId, { snoozedUntil: 0 });
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Snoozed thread", false))!;
+    await store.patchTask(bot.id, task.threadId, { snoozedUntil: 0 });
     return { store, bot, task };
   };
 
-  it("clears the until-activity sentinel when a new message marks the thread unread", () => {
-    const { store, bot, task } = snoozedUntilActivity();
-    store.patchTask(bot.id, task.threadId, { unread: true });
+  it("clears the until-activity sentinel when a new message marks the thread unread", async () => {
+    const { store, bot, task } = await snoozedUntilActivity();
+    await store.patchTask(bot.id, task.threadId, { unread: true });
     expect(store.taskByThread(bot.id, task.threadId)?.snoozedUntil).toBeUndefined();
     expect(new Store(selection).taskByThread(bot.id, task.threadId)?.snoozedUntil).toBeUndefined();
   });
 
-  it("clears the until-activity sentinel on any activity change, including settling back to idle", () => {
-    const { store, bot, task } = snoozedUntilActivity();
-    store.setTaskActivity(bot.id, task.threadId, "working");
+  it("clears the until-activity sentinel on any activity change, including settling back to idle", async () => {
+    const { store, bot, task } = await snoozedUntilActivity();
+    await store.setTaskActivity(bot.id, task.threadId, "working");
     expect(store.taskByThread(bot.id, task.threadId)?.snoozedUntil).toBeUndefined();
-    store.patchTask(bot.id, task.threadId, { snoozedUntil: 0 });
-    store.setTaskActivity(bot.id, task.threadId, "idle");
+    await store.patchTask(bot.id, task.threadId, { snoozedUntil: 0 });
+    await store.setTaskActivity(bot.id, task.threadId, "idle");
     expect(new Store(selection).taskByThread(bot.id, task.threadId)?.snoozedUntil).toBeUndefined();
   });
 
-  it("leaves a time-based snooze to its clock: wake events override it on screen without clearing it", () => {
+  it("leaves a time-based snooze to its clock: wake events override it on screen without clearing it", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Timed thread", false)!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Timed thread", false))!;
     const until = Date.now() + 60_000;
-    store.patchTask(bot.id, task.threadId, { snoozedUntil: until });
-    store.patchTask(bot.id, task.threadId, { unread: true });
-    store.setTaskActivity(bot.id, task.threadId, "working");
+    await store.patchTask(bot.id, task.threadId, { snoozedUntil: until });
+    await store.patchTask(bot.id, task.threadId, { unread: true });
+    await store.setTaskActivity(bot.id, task.threadId, "working");
     expect(store.taskByThread(bot.id, task.threadId)?.snoozedUntil).toBe(until);
   });
 });

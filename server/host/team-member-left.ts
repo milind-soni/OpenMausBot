@@ -79,7 +79,7 @@ export interface TeamMemberLeftDeps {
    * reporting into a chat of `left`, the person who left. */
   handRoutine(id: string, left: string, to: string | null): void;
   /** Takes the address off every bot's sharing and "Looked after by"; how many bots they looked after. */
-  forgetOnBots(email: string): number;
+  forgetOnBots(email: string): number | Promise<number>;
   /** Who looks after the bot (an address), else null. */
   ownerOf(botId: string): string | null;
   /** One row of the team's admin activity. */
@@ -97,7 +97,7 @@ export function createTeamMemberLeft(deps: TeamMemberLeftDeps): (email: string) 
     // First, so nothing of theirs is opened, written or streamed while it goes.
     const sessions = deps.revokeSessions(email);
     const address = email.trim().toLowerCase();
-    const botsHandedBack = deps.forgetOnBots(address);
+    const botsHandedBack = await deps.forgetOnBots(address);
     // Before their chats go: which routine lives in one is read from those chats.
     const everyRoutine = deps.routines();
     const ownRoutines = everyRoutine.filter((routine) => routine.home === person);

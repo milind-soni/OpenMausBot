@@ -70,7 +70,7 @@ export function grokChatMessages(entries: readonly unknown[]): Message[] {
 
 /** Brings a moved Bot's chat into one new thread on `botId`, as a record only: nothing runs, replies or notifies. Asked
  * again, it finds that thread and adds nothing. Null when there is no such bot. */
-export function importGrokHistory(store: GrokHistoryStore, machine: SetupMachine, botId: string, grokName: string): GrokHistoryAnswer | null {
+export async function importGrokHistory(store: GrokHistoryStore, machine: SetupMachine, botId: string, grokName: string): Promise<GrokHistoryAnswer | null> {
   const bot = store.bot(botId);
   if (!bot) return null;
   const earlier = bot.tasks?.find((task) => task.title === GROK_HISTORY_TITLE);
@@ -80,7 +80,7 @@ export function importGrokHistory(store: GrokHistoryStore, machine: SetupMachine
   if ("reason" in chat) return chat;
   const messages = grokChatMessages(chat.entries);
   if (!messages.length) return { reason: "empty" };
-  const task = earlier ?? store.createTask(botId, GROK_HISTORY_TITLE);
+  const task = earlier ?? await store.createTask(botId, GROK_HISTORY_TITLE);
   if (!task) return null;
   store.importTranscript(task.threadId, messages, messages.at(-1)!.id);
   return { messages: messages.length };

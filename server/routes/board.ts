@@ -38,7 +38,7 @@ export interface BoardRouteDeps {
   roomRefusal(groupId: string): string | null;
   /** Opens a room thread without making it the room's current one and writes `text` as the person's first line in it,
    * starting no turn. Returns the new thread's id. */
-  openThread(auth: RequestAuth, groupId: string, title: string, text: string): string;
+  openThread(auth: RequestAuth, groupId: string, title: string, text: string): string | Promise<string>;
 }
 
 const MOVES: Record<BoardPersonMove, (result: string | undefined) => BoardMove> = {
@@ -89,7 +89,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
         if (textProblem || (typeof text === "string" && text.length > BOARD_LIMITS.textMax)) {
           return json(res, 400, { error: textProblem ?? `The first line is at most ${BOARD_LIMITS.textMax} characters.`, code: "board_bad_input" });
         }
-        const item = deps.board.create({
+        const item = await deps.board.create({
           groupId, title: body.title, needs: body.needs, labels: body.labels, forBotId: body.forBotId, threadId,
           createdBy: { kind: "person", id: person.person, name: person.name },
         }, (title) => deps.openThread(auth, groupId, title, typeof text === "string" && text.trim() ? text.trim() : title));

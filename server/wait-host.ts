@@ -135,7 +135,7 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       const bot = store.bot(botId);
       return bot ? bot.busy === true : undefined;
     },
-    post(wait, notice) {
+    async post(wait, notice) {
       const bot = store.bot(wait.botId);
       if (!bot) return true;
       if (deps.threadBusy(wait.botId, wait.threadId)) return false;
@@ -143,7 +143,7 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       if (posted) return true;
       const words = waitNoticeText(wait, notice);
       store.appendMessage(wait.threadId, { role: "bot", kind: "text", text: notice.text, textCode: words?.key, textParams: words?.params && redactParams(words.params), wait: { id: wait.id, status: notice.status } });
-      store.patchTask(wait.botId, wait.threadId, { unread: true });
+      await store.patchTask(wait.botId, wait.threadId, { unread: true });
       deps.wrote(bot, wait.threadId);
       if (notice.status === "fired") deps.notify(buildNotification("wait", bot, wait.threadId, notice.text, { avatarUrl: bot.avatarUrl }));
       return true;

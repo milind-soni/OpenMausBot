@@ -32,7 +32,7 @@ export function grantNewDepartments(store: Pick<Store, "sections" | "bots" | "bo
   if (!chiefs.length) return;
   for (const id of chiefs) waiting.set(id, [...(waiting.get(id) ?? []), ...added]);
   queued.set(store, waiting);
-  void Promise.resolve().then(() => {
+  void Promise.resolve().then(async () => {
     for (const id of chiefs) {
       const rest = waiting.get(id)?.filter((name) => !added.includes(name)) ?? [];
       if (rest.length) waiting.set(id, rest); else waiting.delete(id);
@@ -48,7 +48,7 @@ export function grantNewDepartments(store: Pick<Store, "sections" | "bots" | "bo
       const managedSections = [...new Set([...previous, ...live])];
       if (managedSections.length === previous.length || managedSections.length > MAX_MANAGED) continue;
       try {
-        store.patchBot(chief.id, { managedSections });
+        await store.patchBot(chief.id, { managedSections });
         departmentGrants.getStore()?.push({ id: chief.id, name: chief.name, before: previous, after: managedSections });
       } catch (error) {
         console.warn(`[teams] Could not add the new department to ${chief.name}: ${(error as Error).message}`);

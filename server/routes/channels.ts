@@ -75,7 +75,7 @@ export interface ChannelRouteDeps {
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   publicGroupState(record: GroupRecord): WireGroup;
   groupWithThread(group: GroupRecord): WireGroup;
-  updateChannel(groupId: string, value: unknown): GroupRecord;
+  updateChannel(groupId: string, value: unknown): GroupRecord | Promise<GroupRecord>;
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
@@ -101,7 +101,7 @@ export interface ChannelRouteDeps {
     channelMode: "chat" | "goal",
     queueId: undefined,
     options: { via?: "api"; sender?: ResolvedSender; trigger?: UsageTrigger; threadId?: string; mentions?: string[]; pointed?: RoomPick },
-  ): Message;
+  ): Message | Promise<Message>;
   applyRoomHoldsFromMessage(groupId: string, text: string, mentions?: readonly string[]): void;
   /** A person's chat line in a thread whose board item waits on a person: the line addressed to the bot that asked, and
    * the move that takes the item back to work once it is sent. Null for every other thread (board/wiring.ts). */
@@ -145,9 +145,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     const notYours = cloudThreadRefusal(auth, threadId);
     return notYours ? { status: 403, error: notYours } : null;
   };
-  const deleteGroupTasks = (groupId: string, threadIds: string[]) => {
+  const deleteGroupTasks = async (groupId: string, threadIds: string[]) => {
     const stagedSkillCleanups = new Map(threadIds.map((threadId) => [threadId, stagedSkillCleanupsForThread(threadId)]));
-    const result = store.deleteGroupTasks(groupId, threadIds);
+    const result = await store.deleteGroupTasks(groupId, threadIds);
     for (const threadId of result?.deleted ?? []) {
       lastReply.delete(threadId);
       clearTurnDigestState(threadId);
@@ -175,7 +175,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
       if (groupThreadIsWorking(group.id, m[2])) return json(res, 409, FORK_BUSY);
-      const task = store.forkGroupTask(group.id, m[2], fork.messageId);
+      const task = await store.forkGroupTask(group.id, m[2], fork.messageId);
       if (!task) return json(res, 404, fork.messageId === undefined ? FORK_NO_TEXT : { error: "no such completed message in this conversation" });
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       return json(res, 201, { group: own(groupWithThread(store.group(group.id)!)), task } satisfies RoomTaskCreateResponse);
@@ -195,7 +195,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       const request = createGroupTaskRequestSchema.safeParse(body);
       if (!request.success) return json(res, 400, { error: "title must be text" });
-      const task = store.createGroupTask(group.id, request.data.title, request.data.activate !== false);
+      const task = await store.createGroupTask(group.id, request.data.title, request.data.activate !== false);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       // Who opened it decides who may answer its cards on a shared workspace.
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
@@ -228,7 +228,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         else allowed.push(threadId);
       }
       if (allowed.length >= (group.tasks?.length ?? 1)) return json(res, 400, { error: "a channel keeps at least one task" });
-      const result = deleteGroupTasks(group.id, allowed);
+      const result = await deleteGroupTasks(group.id, allowed);
       if (!result) return json(res, 400, { error: "a channel keeps at least one task" });
       return json(res, 200, { group: own(groupWithThread(result.group)), deleted: result.deleted, refused });
     }
@@ -245,13 +245,13 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       const requestedMessages = url.searchParams.get("messages");
       const switchLimit = pageSize(requestedMessages);
       if (switchLimit === null) return json(res, 400, { error: "messages must be a non-negative whole number" });
-      const switched = store.switchGroupTask(group.id, m[2]);
+      const switched = await store.switchGroupTask(group.id, m[2]);
       if (!switched) return json(res, 404, { error: "no such channel task" });
       deps.threadRead?.(auth, switched.threadId);
       readThreadNotifications(switched.threadId, broadcast, notificationListed(auth));
       const personal = deps.personMarkRoom?.(auth, switched, false, switched.threadId);
-      const read = personal ? switched : store.markGroupThreadUnread(switched.id, switched.threadId, false, readCursor(switched.threadId).lastReadMessageId)!;
-      const switchedSettings = personal ?? own(publicGroupState(read));
+      const read = personal ? switched! : (await store.markGroupThreadUnread(switched.id, switched.threadId, false, readCursor(switched.threadId).lastReadMessageId))!;
+      const switchedSettings = personal ?? own(publicGroupState(read as GroupRecord));
       // "0": settings only (no `messages` key); a positive page: that tail; omitted: the whole transcript.
       const responseGroup = requestedMessages === "0"
         ? switchedSettings
@@ -299,7 +299,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         // Anyone who may post in the room may close or reopen any of its threads; who did comes from the session, never the body.
         ...(closing && body.closed !== (existing.closedAt !== undefined) ? { closed: body.closed ? { at: Date.now(), by: personCloser(auth, m[2]) } : null } : {}),
       };
-      const task = Object.keys(patch).length ? store.patchGroupTask(group.id, m[2], patch) : existing;
+      const task = Object.keys(patch).length ? await store.patchGroupTask(group.id, m[2], patch) : existing;
       if (!task) return json(res, 404, { error: "no such channel task" });
       return json(res, 200, { task } satisfies RoomTaskUpdateResponse);
     }
@@ -309,7 +309,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (group.dm) return json(res, 400, { error: "bot-to-bot channels keep one canonical conversation" });
       const refusal = deleteRefusal(auth, group.id, m[2]);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
-      const updated = deleteGroupTasks(group.id, [m[2]]);
+      const updated = await deleteGroupTasks(group.id, [m[2]]);
       if (!updated?.deleted.length) return json(res, 400, { error: "a channel keeps at least one task" });
       return json(res, 200, { group: own(groupWithThread(updated.group)) });
     }
@@ -329,10 +329,10 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       if (deps.personMarkRoom && auth.kind === "session" && renamed && typeof body?.unread === "boolean") {
         const { unread, ...shared } = body;
-        const group = Object.keys(shared).length ? updateChannel(m[1], shared) : renamed;
+        const group = Object.keys(shared).length ? await updateChannel(m[1], shared) : renamed;
         return json(res, 200, { group: deps.personMarkRoom(auth, group, unread) ?? own(publicGroupState(group)) } satisfies RoomUpdateResponse);
       }
-      const group = updateChannel(m[1], body);
+      const group = await updateChannel(m[1], body);
       return json(res, 200, { group: own(publicGroupState(group)) } satisfies RoomUpdateResponse);
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/read$/);
@@ -351,7 +351,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           sawThread(id);
           deps.threadRead?.(auth, id);
           personal = deps.personMarkRoom?.(auth, room, false, id) ?? null;
-          if (!personal) shared = store.markGroupThreadUnread(room.id, id, false, readCursor(id).lastReadMessageId);
+          if (!personal) shared = await store.markGroupThreadUnread(room.id, id, false, readCursor(id).lastReadMessageId);
           readThreadNotifications(id, broadcast, notificationListed(auth));
         }
         if (personal) return json(res, 200, { group: personal, read: threadIds.length });
@@ -372,17 +372,18 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         readThreadNotifications(threadId, broadcast, notificationListed(auth));
         return json(res, 200, { group: personal });
       }
-      const group = room.dm
-        ? store.patchGroup(room.id, { unread: false, ...readCursor(threadId) })!
-        : store.markGroupThreadUnread(room.id, threadId, false, readCursor(threadId).lastReadMessageId)!;
+      const group = (room.dm
+        ? (await store.patchGroup(room.id, { unread: false, ...readCursor(threadId) }))!
+        : (await store.markGroupThreadUnread(room.id, threadId, false, readCursor(threadId).lastReadMessageId))!);
       readThreadNotifications(threadId, broadcast, notificationListed(auth));
       broadcast({ kind: "group", group: publicGroupState(group) });
       return json(res, 200, { group: own(publicGroupState(group)) });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)$/);
     if (m && method === "DELETE") {
-      const group = store.group(m[1]);
-      if (!group) return json(res, 404, { error: "no such room" });
+      const maybe = store.group(m[1]);
+      if (!maybe) return json(res, 404, { error: "no such room" });
+      const group: GroupRecord = maybe;
       if (phoneSecretSubmissions.hasGroup(group.id)) {
         return json(res, 409, { error: "this channel is securely saving a credential — try again when it finishes" });
       }
@@ -397,7 +398,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         skillReview.dropThread(threadId);
       }
       routines!.disableForGroup(group.id);
-      store.deleteGroup(group.id);
+      await store.deleteGroup(group.id);
       rejectDeletedThreadSkillStages(stagedSkillCleanups);
       return json(res, 200, { ok: true });
     }

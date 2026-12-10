@@ -35,13 +35,13 @@ function fixture(bot: Partial<BotRecord>) {
     people: () => [OLIVE, ADA, BOB],
     profileName: () => undefined,
     inbox: () => ({
-      deliver: (person: string, delivery: Delivery) => {
+      deliver: async (person: string, delivery: Delivery) => {
         const threadId = homes.get(person)!;
         threads.set(threadId, [...threads.get(threadId) ?? [], { id: `line-${threads.get(threadId)?.length ?? 0}`, role: "bot", kind: delivery.card ? "options" : "text", text: delivery.text, at: 0, ...(delivery.card ? { card: delivery.card } : {}) } as Message]);
         return { threadId };
       },
       personOf: (threadId: string) => [...homes].find(([, home]) => home === threadId)?.[0] ?? null,
-      home: (person: string) => (homes.has(person) ? { threadId: homes.get(person)! } : null),
+      home: async (person: string) => (homes.has(person) ? { threadId: homes.get(person)! } : null),
     }),
     visibleTo: (viewer) => ({ level: () => levels[viewer.email ?? ""] ?? "none" }) as unknown as VisibleSet,
     levelOf: (auth) => levels[auth.kind === "session" ? auth.session.email ?? "" : ""] ?? "none",
@@ -66,22 +66,22 @@ describe("asking to chat", () => {
     expect(cards(OLIVE.email)).toHaveLength(1);
     expect(cards(ADA.email)).toHaveLength(1);
     const card = cards(ADA.email)[0]!.card!;
-    expect(requests.resolve(`inbox-${ADA.email}`, card.requestId!, "answer", "Allow")).toMatchObject({ status: 200, body: { outcome: "allowed" } });
+    expect(await requests.resolve(`inbox-${ADA.email}`, card.requestId!, "answer", "Allow")).toMatchObject({ status: 200, body: { outcome: "allowed" } });
     expect(writes).toEqual([{ everyone: "none", people: { [BOB.email]: "chat" } }]);
     // Settings → Activity: who allowed whom, on which bot, and the access it now has.
     expect(audited).toEqual([{ by: ADA.email, row: expect.objectContaining({ category: "visibility", action: "access.allow", target: { kind: "bot", id: "ledger", name: "Ledger" }, after: { access: { everyone: "none", people: { [BOB.email]: "chat" } }, asked: BOB.email } }) }]);
     expect(cards(OLIVE.email)[0]!.card).toMatchObject({ answered: "answer", answeredText: "Allow" });
-    expect(requests.resolve(`inbox-${OLIVE.email}`, cards(OLIVE.email)[0]!.card!.requestId!, "answer", "Allow")?.status).toBe(409);
+    expect((await requests.resolve(`inbox-${OLIVE.email}`, cards(OLIVE.email)[0]!.card!.requestId!, "answer", "Allow"))?.status).toBe(409);
   });
 
   it("asks the owner alone while they are on the team, and Not now gives nothing", async () => {
     const { requests, ask, cards, writes, audited } = fixture({ reportsTo: OLIVE.email });
     expect(await ask(BOB.email)).toMatchObject({ status: 201, body: { asked: [{ email: OLIVE.email }] } });
     expect(cards(ADA.email)).toEqual([]);
-    expect(requests.resolve(`inbox-${OLIVE.email}`, cards(OLIVE.email)[0]!.card!.requestId!, "answer", "Not now")).toMatchObject({ body: { outcome: "declined" } });
+    expect(await requests.resolve(`inbox-${OLIVE.email}`, cards(OLIVE.email)[0]!.card!.requestId!, "answer", "Not now")).toMatchObject({ body: { outcome: "declined" } });
     expect(writes).toEqual([]);
     expect(audited).toEqual([{ by: OLIVE.email, row: expect.objectContaining({ action: "access.decline", after: { asked: BOB.email } }) }]);
-    expect(requests.resolve(`inbox-${OLIVE.email}`, "some-other-card", "answer", "Allow")).toBeNull();
+    expect(await requests.resolve(`inbox-${OLIVE.email}`, "some-other-card", "answer", "Allow")).toBeNull();
   });
 
   it("records the access as it stands when the asker already got more than chat before the Allow", async () => {
@@ -90,7 +90,7 @@ describe("asking to chat", () => {
     const card = cards(OLIVE.email)[0]!.card!;
     const raised = { everyone: "none" as const, people: { [BOB.email]: "edit" as const } };
     record.access = raised;
-    expect(requests.resolve(`inbox-${OLIVE.email}`, card.requestId!, "answer", "Allow")?.status).toBe(200);
+    expect((await requests.resolve(`inbox-${OLIVE.email}`, card.requestId!, "answer", "Allow"))?.status).toBe(200);
     expect(writes).toEqual([]);
     expect(audited[0]!.row.after).toEqual({ access: raised, asked: BOB.email });
   });

@@ -42,66 +42,66 @@ describe("how a new bot is shared", () => {
     expect(teamCreator({ kind: "loopback" } as unknown as RequestAuth)).toEqual({});
   });
 
-  it("off a team a new bot carries no sharing and everyone sees it", () => {
-    const bot = new Store(selection).createBot({ name: "Plain" });
+  it("off a team a new bot carries no sharing and everyone sees it", async () => {
+    const bot = await new Store(selection).createBot({ name: "Plain" });
     expect(bot.access).toBeUndefined();
     expect(bot.visibility).toBeUndefined();
     expect(memberLevel(bot, MARTA)).toBe("chat");
   });
 
-  it("on a team a new bot is Only people added with nobody added, from the record that is first saved", () => {
+  it("on a team a new bot is Only people added with nobody added, from the record that is first saved", async () => {
     const store = teamStore();
     const seen: Array<BotRecord["access"]> = [];
-    const bot = store.createBot({ name: "Quotes", createdBy: ADA }, { beforeShown: (made) => seen.push(made.access) });
+    const bot = await store.createBot({ name: "Quotes", createdBy: ADA }, { beforeShown: (made) => seen.push(made.access) });
     expect(seen).toEqual([PRIVATE]);
     expect(new Store(selection).bot(bot.id)).toMatchObject({ access: PRIVATE, visibility: { people: [ADA] } });
     expect(memberLevel(bot, MARTA)).toBe("none");
     expect(memberLevel(bot, RUI)).toBe("none");
 
-    const handed = store.createBot({ name: "Rui's", createdBy: ADA, reportsTo: RUI });
+    const handed = await store.createBot({ name: "Rui's", createdBy: ADA, reportsTo: RUI });
     expect(handed.visibility).toEqual({ people: [RUI] });
     expect(memberLevel(handed, MARTA)).toBe("none");
 
-    const nobodys = store.createBot({ name: "Imported by the machine" });
+    const nobodys = await store.createBot({ name: "Imported by the machine" });
     expect(nobodys).toMatchObject({ access: PRIVATE, visibility: "admins" });
   });
 
-  it("on a team what the request chose wins, and a member's own MausBot stays theirs alone", () => {
+  it("on a team what the request chose wins, and a member's own MausBot stays theirs alone", async () => {
     const store = teamStore();
-    expect(accessOf(store.createBot({ name: "Open", createdBy: ADA, visibility: "everyone" }))).toEqual({ everyone: "chat", people: {} });
-    expect(memberLevel(store.createBot({ name: "Listed", createdBy: ADA, visibility: { people: [MARTA] } }), MARTA)).toBe("chat");
-    const own = createDefaultBot(store, { person: MARTA, team: "Acme" });
+    expect(accessOf(await store.createBot({ name: "Open", createdBy: ADA, visibility: "everyone" }))).toEqual({ everyone: "chat", people: {} });
+    expect(memberLevel(await store.createBot({ name: "Listed", createdBy: ADA, visibility: { people: [MARTA] } }), MARTA)).toBe("chat");
+    const own = await createDefaultBot(store, { person: MARTA, team: "Acme" });
     expect(own.visibility).toEqual({ people: [MARTA] });
     expect(own.access).toBeUndefined();
   });
 
-  it("a team's first bot, which nobody made, is everyone's", () => {
+  it("a team's first bot, which nobody made, is everyone's", async () => {
     const store = teamStore();
     store.seedIfEmpty({ defaultBot: false });
     expect(accessOf(store.bots[0]!)).toEqual({ everyone: "chat", people: {} });
     expect(memberLevel(store.bots[0]!, MARTA)).toBe("chat");
   });
 
-  it("a bot a Chief makes is shared exactly as the Chief is, so the two can reach each other", () => {
+  it("a bot a Chief makes is shared exactly as the Chief is, so the two can reach each other", async () => {
     const store = teamStore();
-    const mine = store.createBot({ name: "Ada's Chief", section: "Sales", createdBy: ADA });
-    store.patchBot(mine.id, { chiefOfStaff: true });
+    const mine = await store.createBot({ name: "Ada's Chief", section: "Sales", createdBy: ADA });
+    await store.patchBot(mine.id, { chiefOfStaff: true });
     store.applyTeamSetup(setup(store.bot(mine.id)!, "private-helper"));
     expect(store.bot("private-helper")).toMatchObject({ access: PRIVATE, visibility: { people: [ADA] }, createdBy: ADA });
     expect(memberLevel(store.bot("private-helper")!, MARTA)).toBe("none");
 
-    const shared = store.createBot({ name: "Team Chief", section: "Ops", createdBy: RUI, visibility: "everyone" });
-    store.patchBot(shared.id, { chiefOfStaff: true, access: { everyone: "none", people: { [MARTA]: "chat" } }, visibility: { people: [RUI, MARTA] } });
+    const shared = await store.createBot({ name: "Team Chief", section: "Ops", createdBy: RUI, visibility: "everyone" });
+    await store.patchBot(shared.id, { chiefOfStaff: true, access: { everyone: "none", people: { [MARTA]: "chat" } }, visibility: { people: [RUI, MARTA] } });
     store.applyTeamSetup(setup(store.bot(shared.id)!, "shared-helper"));
     expect(store.bot("shared-helper")).toMatchObject({ access: { everyone: "none", people: { [MARTA]: "chat" } }, visibility: { people: [RUI, MARTA] } });
     expect(sharedAsMaker({})).toEqual({});
   });
 
-  it("bots saved before this keep reading from their visibility: nothing shared becomes private", () => {
+  it("bots saved before this keep reading from their visibility: nothing shared becomes private", async () => {
     const before = new Store(selection);
-    const open = before.createBot({ name: "Old open" });
-    const listed = before.createBot({ name: "Old listed", visibility: { people: [MARTA] } });
-    const admins = before.createBot({ name: "Old admins", visibility: "admins" });
+    const open = await before.createBot({ name: "Old open" });
+    const listed = await before.createBot({ name: "Old listed", visibility: { people: [MARTA] } });
+    const admins = await before.createBot({ name: "Old admins", visibility: "admins" });
     const now = Object.assign(new Store(selection), { newBotSharing: privateUntilShared });
     expect(now.bot(open.id)?.access).toBeUndefined();
     expect(accessOf(now.bot(open.id)!)).toEqual({ everyone: "chat", people: {} });

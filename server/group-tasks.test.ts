@@ -24,29 +24,29 @@ afterEach(async () => {
 describe("channel tasks", () => {
   it("gives a user-created channel one task while DMs stay single-threaded", async () => {
     const { store, UNTITLED_TASK } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
-    const dm = store.createGroup("DM", [bot.id], true);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
+    const dm = await store.createGroup("DM", [bot.id], true);
 
     expect(store.groupTasks(channel.id)).toEqual([
       expect.objectContaining({ threadId: channel.threadId, title: UNTITLED_TASK }),
     ]);
     expect(store.groupTasks(dm.id)).toEqual([]);
-    expect(store.createGroupTask(dm.id)).toBeNull();
+    await expect(store.createGroupTask(dm.id)).resolves.toBeNull();
   });
 
   it("keeps transcripts, pins, and folders isolated while switching", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const first = channel.threadId;
     store.appendMessage(first, { role: "user", kind: "text", text: "Plan launch" });
-    store.titleGroupTaskFromFirstMessage(channel.id, "Plan launch", first);
-    store.patchGroup(channel.id, { cwd: "/tmp/product" });
-    expect(store.pinGroupCwd(channel.id, first)).toBe("/tmp/product");
-    store.patchGroup(channel.id, { pinnedMessageId: "launch-pin" });
+    await store.titleGroupTaskFromFirstMessage(channel.id, "Plan launch", first);
+    await store.patchGroup(channel.id, { cwd: "/tmp/product" });
+    await expect(store.pinGroupCwd(channel.id, first)).resolves.toBe("/tmp/product");
+    await store.patchGroup(channel.id, { pinnedMessageId: "launch-pin" });
 
-    const second = store.createGroupTask(channel.id)!;
+    const second = (await store.createGroupTask(channel.id))!;
     expect(second.threadId).not.toBe(first);
     expect(store.group(channel.id)).toMatchObject({ threadId: second.threadId });
     expect(store.group(channel.id)?.pinnedCwd).toBeUndefined();
@@ -54,10 +54,10 @@ describe("channel tasks", () => {
     expect(store.messagesFor(second.threadId)).toEqual([]);
 
     store.appendMessage(second.threadId, { role: "user", kind: "text", text: "Audit onboarding" });
-    store.titleGroupTaskFromFirstMessage(channel.id, "Audit onboarding", second.threadId);
-    store.patchGroup(channel.id, { pinnedMessageId: "audit-pin" });
+    await store.titleGroupTaskFromFirstMessage(channel.id, "Audit onboarding", second.threadId);
+    await store.patchGroup(channel.id, { pinnedMessageId: "audit-pin" });
 
-    expect(store.switchGroupTask(channel.id, first)).toMatchObject({
+    await expect(store.switchGroupTask(channel.id, first)).resolves.toMatchObject({
       threadId: first,
       pinnedCwd: "/tmp/product",
       pinnedMessageId: "launch-pin",
@@ -72,35 +72,35 @@ describe("channel tasks", () => {
 
   it("renames and deletes tasks but never removes the final conversation", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const first = channel.threadId;
-    const second = store.createGroupTask(channel.id)!;
+    const second = (await store.createGroupTask(channel.id))!;
     store.appendMessage(second.threadId, { role: "user", kind: "text", text: "private branch" });
 
-    expect(store.patchGroupTask(channel.id, second.threadId, { title: "  Research  " })?.title).toBe("Research");
-    expect(store.deleteGroupTask(channel.id, second.threadId)).toMatchObject({ threadId: first });
+    expect((await store.patchGroupTask(channel.id, second.threadId, { title: "  Research  " }))?.title).toBe("Research");
+    expect(await store.deleteGroupTask(channel.id, second.threadId)).toMatchObject({ threadId: first });
     expect(store.messagesFor(second.threadId)).toEqual([]);
-    expect(store.deleteGroupTask(channel.id, first)).toBeNull();
+    expect(await store.deleteGroupTask(channel.id, first)).toBeNull();
   });
 
   it("normalizes a supplied task title at the store boundary", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const longTitle = "x".repeat(100);
 
-    expect(store.createGroupTask(channel.id, `  ${longTitle}  `)?.title).toBe(longTitle.slice(0, 80));
+    expect((await store.createGroupTask(channel.id, `  ${longTitle}  `))?.title).toBe(longTitle.slice(0, 80));
   });
 
   it("can create a background task without changing the active conversation", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const activeThreadId = channel.threadId;
-    store.patchGroup(channel.id, { pinnedMessageId: "active-pin" });
+    await store.patchGroup(channel.id, { pinnedMessageId: "active-pin" });
 
-    const background = store.createGroupTask(channel.id, "Daily team goal", false)!;
+    const background = (await store.createGroupTask(channel.id, "Daily team goal", false))!;
 
     expect(background.threadId).not.toBe(activeThreadId);
     expect(store.groupTaskByThread(channel.id, background.threadId)).toEqual(background);
@@ -112,9 +112,9 @@ describe("channel tasks", () => {
 
   it("fails durable working goal cards after a process restart", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
-    const background = store.createGroupTask(channel.id, "Scheduled goal", false)!;
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
+    const background = (await store.createGroupTask(channel.id, "Scheduled goal", false))!;
     const working = store.appendMessage(background.threadId, {
       role: "bot",
       kind: "goal.run",
@@ -163,47 +163,47 @@ describe("channel tasks", () => {
 
   it("keeps a longer turn limit on one conversation and reloads it", async () => {
     const { store, Store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const original = channel.threadId;
-    const sibling = store.createGroupTask(channel.id)!;
-    expect(store.patchGroupTask(channel.id, original, { turnTimeoutMinutes: 30 })?.turnTimeoutMinutes).toBe(30);
+    const sibling = (await store.createGroupTask(channel.id))!;
+    expect((await store.patchGroupTask(channel.id, original, { turnTimeoutMinutes: 30 }))?.turnTimeoutMinutes).toBe(30);
     expect(store.groupTaskByThread(channel.id, sibling.threadId)?.turnTimeoutMinutes).toBeUndefined();
-    const dm = store.createGroup("DM", [bot.id], true);
-    expect(store.patchGroup(dm.id, { turnTimeoutMinutes: 30 })?.turnTimeoutMinutes).toBe(30);
+    const dm = await store.createGroup("DM", [bot.id], true);
+    expect((await store.patchGroup(dm.id, { turnTimeoutMinutes: 30 }))?.turnTimeoutMinutes).toBe(30);
 
     const reloaded = new Store(() => ({ instanceId: "claude", model: "m" }));
     expect(reloaded.groupTaskByThread(channel.id, original)?.turnTimeoutMinutes).toBe(30);
     expect(reloaded.groupTaskByThread(channel.id, sibling.threadId)?.turnTimeoutMinutes).toBeUndefined();
     expect(reloaded.group(dm.id)?.turnTimeoutMinutes).toBe(30);
-    expect(reloaded.patchGroupTask(channel.id, original, { turnTimeoutMinutes: null })?.turnTimeoutMinutes).toBeUndefined();
-    expect(reloaded.patchGroup(dm.id, { turnTimeoutMinutes: null })?.turnTimeoutMinutes).toBeUndefined();
+    expect((await reloaded.patchGroupTask(channel.id, original, { turnTimeoutMinutes: null }))?.turnTimeoutMinutes).toBeUndefined();
+    expect((await reloaded.patchGroup(dm.id, { turnTimeoutMinutes: null }))?.turnTimeoutMinutes).toBeUndefined();
   });
 
   it("archives a channel thread, keeps it on reload, and unarchives it", async () => {
     const { store, Store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const original = channel.threadId;
-    const sibling = store.createGroupTask(channel.id)!;
-    expect(store.patchGroupTask(channel.id, sibling.threadId, { archivedAt: 1234 })?.archivedAt).toBe(1234);
+    const sibling = (await store.createGroupTask(channel.id))!;
+    expect((await store.patchGroupTask(channel.id, sibling.threadId, { archivedAt: 1234 }))?.archivedAt).toBe(1234);
     expect(store.groupTaskByThread(channel.id, original)?.archivedAt).toBeUndefined();
 
     const reloaded = new Store(() => ({ instanceId: "claude", model: "m" }));
     expect(reloaded.groupTaskByThread(channel.id, sibling.threadId)?.archivedAt).toBe(1234);
-    expect(reloaded.patchGroupTask(channel.id, sibling.threadId, { archivedAt: null })).not.toHaveProperty("archivedAt");
+    expect(await reloaded.patchGroupTask(channel.id, sibling.threadId, { archivedAt: null })).not.toHaveProperty("archivedAt");
   });
 
   it("adopts a legacy channel thread without losing its folder or pin", async () => {
     const { store, Store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Legacy", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Legacy", [bot.id]);
     store.appendMessage(channel.threadId, { role: "user", kind: "text", text: "Prepare the report" });
     const legacy = store.group(channel.id)!;
     delete legacy.tasks;
     legacy.pinnedCwd = "/tmp/legacy";
     legacy.pinnedMessageId = "legacy-pin";
-    store.patchGroup(channel.id, { name: "Legacy saved" });
+    await store.patchGroup(channel.id, { name: "Legacy saved" });
 
     const reloaded = new Store(() => ({ instanceId: "claude", model: "m" }));
     expect(reloaded.groupTasks(channel.id)).toEqual([
@@ -218,17 +218,17 @@ describe("channel tasks", () => {
 
   it("deleteGroupTasks removes several tasks in one pass with one group event", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const first = channel.threadId;
-    const b = store.createGroupTask(channel.id)!;
-    const c = store.createGroupTask(channel.id)!;
-    const d = store.createGroupTask(channel.id)!;
+    const b = (await store.createGroupTask(channel.id))!;
+    const c = (await store.createGroupTask(channel.id))!;
+    const d = (await store.createGroupTask(channel.id))!;
     for (const t of [b, c]) store.appendMessage(t.threadId, { role: "user", kind: "text", text: "x" });
     const events: Array<{ type: string; threadId?: string }> = [];
     store.onChange((change) => events.push(change as { type: string; threadId?: string }));
 
-    const result = store.deleteGroupTasks(channel.id, [b.threadId, c.threadId, c.threadId, "nope"])!;
+    const result = (await store.deleteGroupTasks(channel.id, [b.threadId, c.threadId, c.threadId, "nope"]))!;
 
     expect(result.deleted).toEqual([b.threadId, c.threadId]);
     expect(result.missing).toEqual(["nope"]);
@@ -241,25 +241,25 @@ describe("channel tasks", () => {
 
   it("deleteGroupTasks moves the active conversation to a survivor and refuses to delete every task", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const channel = store.createGroup("Product", [bot.id]);
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Product", [bot.id]);
     const first = channel.threadId;
-    const second = store.createGroupTask(channel.id)!;
+    const second = (await store.createGroupTask(channel.id))!;
     expect(store.group(channel.id)!.threadId).toBe(second.threadId);
 
-    expect(store.deleteGroupTasks(channel.id, [first, second.threadId])).toBeNull();
+    expect(await store.deleteGroupTasks(channel.id, [first, second.threadId])).toBeNull();
     expect(store.groupTasks(channel.id)).toHaveLength(2);
 
-    const result = store.deleteGroupTasks(channel.id, [second.threadId])!;
+    const result = (await store.deleteGroupTasks(channel.id, [second.threadId]))!;
     expect(result.deleted).toEqual([second.threadId]);
     expect(store.group(channel.id)!.threadId).toBe(first);
   });
 
   it("deleteGroupTasks ignores direct-message groups and unknown groups", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const dm = store.createGroup("DM", [bot.id], true);
-    expect(store.deleteGroupTasks(dm.id, [dm.threadId])).toBeNull();
-    expect(store.deleteGroupTasks("no-such-group", ["a"])).toBeNull();
+    const bot = await store.createBot();
+    const dm = await store.createGroup("DM", [bot.id], true);
+    expect(await store.deleteGroupTasks(dm.id, [dm.threadId])).toBeNull();
+    expect(await store.deleteGroupTasks("no-such-group", ["a"])).toBeNull();
   });
 });

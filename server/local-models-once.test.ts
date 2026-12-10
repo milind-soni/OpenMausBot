@@ -83,11 +83,11 @@ describe("list_models with the Other engine on Ollama", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("changes only the bot's list, and still lists the bot's own model and the current one", () => {
+  it("changes only the bot's list, and still lists the bot's own model and the current one", async () => {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const mine: ModelSelection = { instanceId: "codex", model: "ollama::gemma4:26b" };
-    store.patchBot(bot.id, { modelSelection: mine });
+    await store.patchBot(bot.id, { modelSelection: mine });
     const engines = [claude, codex] as unknown as MenuEngine[];
     const own = createOwnThreads({ store, registry: { instances: () => engines, cliTarget: () => null }, node: () => undefined,
       current: () => undefined, proposalRefusal: () => null, givesWay: () => null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),

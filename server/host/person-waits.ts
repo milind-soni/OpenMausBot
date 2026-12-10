@@ -43,18 +43,18 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     return wait && now() - wait.at < NEEDS_YOU_WINDOW_MS ? wait : undefined;
   };
 
-  function show(threadId: string, wait: PersonWait | undefined): void {
+  async function show(threadId: string, wait: PersonWait | undefined): Promise<void> {
     const group = store.groupByThread(threadId);
     if (group) {
       const task = store.groupTaskByThread(group.id, threadId);
-      if (task && Boolean(task.activity) !== Boolean(wait)) store.patchGroupTask(group.id, threadId, { activity: wait ? "waiting-on-you" : null });
+      if (task && Boolean(task.activity) !== Boolean(wait)) await store.patchGroupTask(group.id, threadId, { activity: wait ? "waiting-on-you" : null });
       return;
     }
     const bot = store.botByThread(threadId);
     const task = bot ? store.taskByThread(bot.id, threadId) : null;
     if (!bot || !task || task.busy) return;
-    if (wait && (task.activity ?? "idle") === "idle") store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
-    else if (!wait && task.activity === "waiting-on-you") store.setTaskActivity(bot.id, threadId, "idle");
+    if (wait && (task.activity ?? "idle") === "idle") await store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
+    else if (!wait && task.activity === "waiting-on-you") await store.setTaskActivity(bot.id, threadId, "idle");
   }
 
   function refresh(threadId: string): void {
@@ -122,8 +122,8 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
 
   return {
     /** Nothing is running after a restart: what rested on the person still does. */
-    boot(): void {
-      for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) store.patchGroupTask(group.id, task.threadId, { activity: null });
+    async boot(): Promise<void> {
+      for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) await store.patchGroupTask(group.id, task.threadId, { activity: null });
       for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
         withCards.add(threadId);
         refresh(threadId);

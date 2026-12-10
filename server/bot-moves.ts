@@ -40,7 +40,7 @@ export const personalTeam = (id: string) => id === MY_CLOUD_TEAM || (id.startsWi
 export const HOLD_LAPSE_MS = 30 * 60_000;
 
 export interface BotMovesDeps {
-  store: { bot(id: string): BotRecord | null | undefined; patchBot(id: string, patch: Partial<BotRecord>): BotRecord | null;
+  store: { bot(id: string): BotRecord | null | undefined; patchBot(id: string, patch: Partial<BotRecord>): BotRecord | null | Promise<BotRecord | null>;
     bots?: readonly BotRecord[]; groups?: ReadonlyArray<Pick<GroupRecord, "id" | "memberIds" | "dm">>; patchGroup?(id: string, patch: { memberIds: string[] }): unknown };
   routines(): Pick<RoutineManager, "listRoutines" | "update" | "removeForBot"> | null;
   webhooks(): Pick<WebhookManager, "list" | "update"> | null;
@@ -144,8 +144,8 @@ export function createBotMoves(deps: BotMovesDeps) {
     }, deps.lapseCheckMs);
     timer.unref?.();
   };
-  const set = (botId: string, movedTo: Held | undefined, more: Partial<BotRecord> = {}) => {
-    const patched = deps.store.patchBot(botId, { movedTo, ...more } as Partial<BotRecord>);
+  const set = async (botId: string, movedTo: Held | undefined, more: Partial<BotRecord> = {}) => {
+    const patched = await deps.store.patchBot(botId, { movedTo, ...more } as Partial<BotRecord>);
     syncTimer();
     return patched;
   };
@@ -155,18 +155,18 @@ export function createBotMoves(deps: BotMovesDeps) {
     for (const room of deps.store.groups ?? []) {
       if (room.dm || !room.memberIds.includes(botId)) continue;
       if (room.memberIds.every((id) => id === botId || deps.store.bot(id)?.movedTo || deps.store.bot(id)?.defaultBot)) continue;
-      deps.store.patchGroup?.(room.id, { memberIds: room.memberIds.filter((id) => id !== botId) });
+      void deps.store.patchGroup?.(room.id, { memberIds: room.memberIds.filter((id) => id !== botId) });
     }
   };
 
   /** The bot comes back here: its line is held as returning; a bot live here with this id is not taken over. */
-  function holdReturning(bot: BotRecord, held: Held | undefined, team: Team): HoldAnswer {
+  async function holdReturning(bot: BotRecord, held: Held | undefined, team: Team): Promise<HoldAnswer> {
     if (held?.back) return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
     if (held?.state === "moved") {
       if (held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       const { lapseAt: _lapse, ...kept } = held;
       const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: bot.mcpServers ? [...bot.mcpServers] : null } };
-      set(bot.id, next, { hidden: true });
+      await set(bot.id, next, { hidden: true });
       return { movedTo: next };
     }
     if (held) return { refused: botMoveRefusal(bot)! };
@@ -190,7 +190,7 @@ export function createBotMoves(deps: BotMovesDeps) {
   const switchOffServers = (bot: BotRecord, off: readonly string[]) => {
     if (!off.length) return;
     const gone = new Set(off);
-    deps.store.patchBot(bot.id, { mcpServers: (bot.mcpServers ?? deps.mcp?.(bot.id).all ?? []).filter((name) => !gone.has(name)) });
+    void deps.store.patchBot(bot.id, { mcpServers: (bot.mcpServers ?? deps.mcp?.(bot.id).all ?? []).filter((name) => !gone.has(name)) });
   };
 
   /** What arriving does here, decided once and kept before any of it is done. */
@@ -221,7 +221,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       // Past its time, a hold is let go of first: holding again is a new hold, with a new `at`.
       if (lapsed(movedOf(bot)) && ready(movedOf(bot)!.held ?? [])) await moves.release(botId);
       const held = movedOf(deps.store.bot(botId) ?? bot);
-      if (back) return holdReturning(deps.store.bot(botId) ?? bot, held, team);
+      if (back) return await holdReturning(deps.store.bot(botId) ?? bot, held, team);
       lapse &&= !deps.computer;
       if (held?.back) return { refused: botMoveRefusal(bot)! };
       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
@@ -229,12 +229,12 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (!held && deps.busy(botId)) return { busy: bot.name };
       const off = held?.held ?? [];
       const next: Held = { team, state: "moving", at: held?.at ?? now(), held: off, ...lapsing(lapse) };
-      set(botId, next);
+      await set(botId, next);
       for (const automation of automations(botId)) {
         if (!automation.on) continue;
         // Kept before it is switched off, so a stop half-way still switches it back on.
         if (!off.includes(automation.key)) off.push(automation.key);
-        set(botId, { ...next, held: [...off] });
+        await set(botId, { ...next, held: [...off] });
         await switchTo(automation.key, false);
       }
       cancelWaits(botId);
@@ -250,11 +250,11 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (held.back) {
         // What it had here before stays known, so a later try still tells what is new here.
         const { back: _back, arrival: _arrival, archived: _archived, lapseAt: _lapse, ...kept } = held;
-        set(botId, { ...kept, state: "moved" }, { hidden: true });
+        await set(botId, { ...kept, state: "moved" }, { hidden: true });
         return { released: true };
       }
       for (const key of held.held ?? []) await switchTo(key, true);
-      set(botId, undefined);
+      await set(botId, undefined);
       return { released: true };
     },
     /** The bot lives in the team now: archived here as the line that opens it there, its routines and waits gone from here.
@@ -268,7 +268,7 @@ export function createBotMoves(deps: BotMovesDeps) {
         if (personalTeam(team.id)) leaveRooms(botId); else await deps.routines()?.removeForBot(botId);
         cancelWaits(botId);
         const { lapseAt: _lapse, ...kept } = held;
-        set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });
+        await set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });
       }
       const stays = team.id.startsWith(COMPUTER_TEAM_PREFIX) ? deps.stays?.(botId) : undefined;
       return { movedTo: movedOf(deps.store.bot(botId))!, ...(stays ? { stays } : {}) };
@@ -289,11 +289,11 @@ export function createBotMoves(deps: BotMovesDeps) {
       for (const routine of facts.on.routines) await switchTo(`routine:${routine.id}`, true);
       for (const hook of facts.on.webhooks) await switchTo(`webhook:${hook.id}`, true);
       for (const trigger of facts.on.appEvents) await switchTo(`app-event:${trigger.id}`, true);
-      set(botId, undefined, { hidden: held.archived ?? false });
+      await set(botId, undefined, { hidden: held.archived ?? false });
       return { arrived: facts };
     },
     /** My Cloud ended: a bot that moved there is here again as it was when it went, its automations left off. */
-    back(botId: string): { released: true } | { refused: string } {
+    async back(botId: string): Promise<{ released: true } | { refused: string }> {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held) return { released: true };
@@ -301,7 +301,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       // A try to bring it back that stopped left the newer side's fields on its line: command servers it did not use here
       // before stay off.
       if (deps.computer) switchOffServers(bot, newCommandServers(bot, held.had));
-      set(botId, undefined, { hidden: false });
+      await set(botId, undefined, { hidden: false });
       return { released: true };
     },
     /** The bot's hold, or its line, as this server keeps it (`holding`: a hold or line that still holds), and what its last

@@ -104,10 +104,13 @@ export function askToUseYourComputer(
     });
     if (bot) {
       const task = store.projectBotForTask(bot.id, owner.threadId);
-      if (task?.busy) store.setTaskActivity(bot.id, owner.threadId, "waiting-on-you");
-      bus.notify?.(buildNotification("approval", bot, owner.threadId, title, {
+      const notify = () => bus.notify?.(buildNotification("approval", bot, owner.threadId, title, {
         avatarUrl: bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
       }));
+      if (task?.busy) {
+        store.setTaskActivity(bot.id, owner.threadId, "waiting-on-you");
+      }
+      notify();
     }
   });
 }

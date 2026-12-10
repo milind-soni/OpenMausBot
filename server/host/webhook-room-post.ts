@@ -38,7 +38,7 @@ export interface RoomPostDeps {
   /** Undo a staged save so a failed delivery leaves no orphaned bytes. */
   removeStaged(path: string): void;
   /** Return the thread actually appended to if the room moved while staging. */
-  appendRoomPost(trigger: WebhookTrigger, botId: string, room: RoomPostRoom, content: RoomPostContent): string | void;
+  appendRoomPost(trigger: WebhookTrigger, botId: string, room: RoomPostRoom, content: RoomPostContent): string | void | Promise<string>;
 }
 
 export interface RoomPostResult {
@@ -145,10 +145,10 @@ export async function postWebhookToRoom(
       const saved = deps.saveImage(payload.imageBytes[index]!, payload.imageMimes[index]!);
       attachments.push({ kind: "image", path: saved.path, mime: saved.mime });
     }
-    postedThreadId = deps.appendRoomPost(trigger, trigger.botId, room, {
+    postedThreadId = (await deps.appendRoomPost(trigger, trigger.botId, room, {
       text: payload.text,
       ...(attachments.length ? { attachments } : {}),
-    }) ?? room.threadId;
+    })) ?? room.threadId;
   } catch (error) {
     for (const attachment of attachments) deps.removeStaged(attachment.path);
     throw error;

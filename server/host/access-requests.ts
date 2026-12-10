@@ -13,7 +13,7 @@ import type { CloudTeam, TeamRole } from "../cloud-team.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import type { BotRecord, Store } from "../store.ts";
+import type { BotRecord, Message, Store } from "../store.ts";
 import { userError } from "../user-errors.ts";
 import type { Delivery } from "./person-inbox.ts";
 
@@ -29,13 +29,13 @@ export interface AccessRequestDeps {
   profileName(email: string): string | undefined;
   /** Every person's inbox, made after this host. */
   inbox(): {
-    deliver(person: string, delivery: Delivery): { threadId: string } | null;
+    deliver(person: string, delivery: Delivery): Promise<{ threadId: string } | null>;
     personOf(threadId: string): string | null;
-    home(person: string): { threadId: string } | null | undefined;
+    home(person: string): Promise<{ threadId: string } | null | undefined>;
   };
   visibleTo(viewer: Viewer): VisibleSet;
   levelOf(auth: RequestAuth, botId: string): BotAccessLevel;
-  writeAccess(bot: BotRecord, access: ReturnType<typeof accessOf>): BotRecord | null;
+  writeAccess(bot: BotRecord, access: ReturnType<typeof accessOf>): BotRecord | null | Promise<BotRecord | null>;
   /** Settings → Activity, as the person who answered from their inbox. */
   record?(row: Omit<AdminActionRow, "at" | "actor">, by: string): void;
 }
@@ -56,14 +56,16 @@ export function createAccessRequests(deps: AccessRequestDeps) {
   }
 
   /** The open asks for this bot from this person, in the inbox of each admin and of the bot's owner. */
-  function openAsks(bot: BotRecord, email: string) {
+  async function openAsks(bot: BotRecord, email: string) {
     const owner = botOwner(bot);
-    return deps.people().filter((person) => person.role !== "member" || person.email === owner).flatMap((person) => {
-      const home = deps.inbox().home(personKeyOf(person.email));
+    const results: Array<{ person: { email: string; role: TeamRole }; threadId: string; line: Message }> = [];
+    for (const person of deps.people().filter((p) => p.role !== "member" || p.email === owner)) {
+      const home = await deps.inbox().home(personKeyOf(person.email));
       const line = home ? deps.store().messagesFor(home.threadId).find((message) =>
         message.card?.accessRequest?.botId === bot.id && message.card.accessRequest.email === email && !message.card.answered && !message.card.dismissed) : undefined;
-      return home && line ? [{ person, threadId: home.threadId, line }] : [];
-    });
+      if (home && line) results.push({ person, threadId: home.threadId, line });
+    }
+    return results;
   }
 
   const routes: RouteHandler = async ({ res, path, method, auth, json }) => {
@@ -73,7 +75,7 @@ export function createAccessRequests(deps: AccessRequestDeps) {
     const email = sessionEmail(auth);
     if (!deps.team || !bot || !email) return json(res, 404, userError("serverError.bot.missing"));
     if (deps.levelOf(auth, bot.id) !== "view") return json(res, 409, { error: `You can already chat with ${bot.name}.` });
-    const asked = openAsks(bot, email);
+    const asked = await openAsks(bot, email);
     if (asked.length) return json(res, 200, { asked: asked.map(({ person }) => ({ email: person.email, name: nameOf(person.email) })) });
     const name = nameOf(email);
     const card: OptionCardData = {
@@ -82,16 +84,19 @@ export function createAccessRequests(deps: AccessRequestDeps) {
       options: [...ACCESS_REQUEST_OPTIONS], fixedOptions: true, requestType: "question",
       accessRequest: { botId: bot.id, botName: bot.name, email, name },
     };
-    const reached = deciders(bot).filter((person) => deps.inbox().deliver(personKeyOf(person.email), {
-      kind: "ask", from: { name, email }, text: card.subtitle, title: card.title, notify: "question", card: { ...card, requestId: `access-${randomUUID()}` },
-    }));
+    const reached: Array<{ email: string; role: TeamRole }> = [];
+    for (const person of deciders(bot)) {
+      if (await deps.inbox().deliver(personKeyOf(person.email), {
+        kind: "ask", from: { name, email }, text: card.subtitle, title: card.title, notify: "question", card: { ...card, requestId: `access-${randomUUID()}` },
+      })) reached.push(person);
+    }
     if (!reached.length) return json(res, 409, { error: `Nobody who can let you in has an inbox here yet. Ask an admin of ${deps.team.name}.` });
     return json(res, 201, { asked: reached.map((person) => ({ email: person.email, name: nameOf(person.email) })) });
   };
 
   /** Answers one of these cards, and the same ask in every other inbox; null for any other card. The person answering
    * is the inbox's own. */
-  function resolve(threadId: string, requestId: string, behavior: string, message: unknown): { status: number; body: unknown } | null {
+  async function resolve(threadId: string, requestId: string, behavior: string, message: unknown): Promise<{ status: number; body: unknown } | null> {
     const line = deps.store().messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId && candidate.card.accessRequest);
     const ask = line?.card?.accessRequest;
     if (!line?.card || !ask) return null;
@@ -105,15 +110,15 @@ export function createAccessRequests(deps: AccessRequestDeps) {
       const access = accessOf(bot);
       const raised = !atLeast(access.people[ask.email], "chat");
       const after = raised ? { everyone: access.everyone, people: { ...access.people, [ask.email]: "chat" as const } } : access;
-      if (raised) deps.writeAccess(bot, after);
+      if (raised) await deps.writeAccess(bot, after);
       deps.record?.({ category: "visibility", action: "access.allow", target: { kind: "bot", id: bot.id, name: bot.name }, before: { access, asked: ask.email }, after: { access: after, asked: ask.email } }, person.email);
-      deps.inbox().deliver(personKeyOf(ask.email), {
+      await deps.inbox().deliver(personKeyOf(ask.email), {
         kind: "notice", reason: "shared", from: { name: nameOf(person.email), email: person.email },
         text: `${nameOf(person.email)} let you chat with ${bot.name}.`, title: `You can chat with ${bot.name}`, notify: "done",
       });
     }
     if (!allow && bot && person) deps.record?.({ category: "visibility", action: "access.decline", target: { kind: "bot", id: bot.id, name: bot.name }, after: { asked: ask.email } }, person.email);
-    for (const open of [{ threadId, line }, ...(bot ? openAsks(bot, ask.email).filter((other) => other.threadId !== threadId) : [])]) {
+    for (const open of [{ threadId, line }, ...(bot ? (await openAsks(bot, ask.email)).filter((other) => other.threadId !== threadId) : [])]) {
       deps.store().patchMessage(open.threadId, open.line.id, { card: { ...open.line.card!, answered: "answer", answeredText: allow ? ACCESS_REQUEST_OPTIONS[0] : ACCESS_REQUEST_OPTIONS[1] } });
     }
     return { status: 200, body: { ok: true, outcome: allow ? "allowed" : "declined" } };

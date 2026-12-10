@@ -120,7 +120,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
 
   return {
     /** The one card for this line of the owner's. "declined": they said Not now to it, so nothing is asked again until their next line. */
-    raise(input: { botId: string; threadId: string; requestMessageId: string; memoryChanged: boolean; outside: boolean; botOpened?: boolean }): "open" | "declined" {
+    async raise(input: { botId: string; threadId: string; requestMessageId: string; memoryChanged: boolean; outside: boolean; botOpened?: boolean }): Promise<"open" | "declined"> {
       const { botId, threadId, requestMessageId, memoryChanged, outside } = input;
       const botOpened = outside && input.botOpened === true;
       const bot = store.bot(botId);
@@ -146,7 +146,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
         card: { title, subtitle: subtitle(threadId, botId, memory, outside, botOpened), options: [serverLine(language, "server.lendingLift.allow"), serverLine(language, "server.lendingLift.notNow")], requestId, requestType: "permission", tool: TOOL, lendingLift: lift },
       });
       deps.decide({ threadId, requestId, botId, botName: bot?.name, tool: TOOL, summary: title, decision: "card-shown", source: "question" });
-      if (store.projectBotForTask(botId, threadId)?.busy) store.setTaskActivity(botId, threadId, "waiting-on-you");
+      if (store.projectBotForTask(botId, threadId)?.busy) await store.setTaskActivity(botId, threadId, "waiting-on-you");
       if (bot) deps.notify(buildNotification("approval", bot, threadId, title));
       return "open";
     },
@@ -174,7 +174,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
     },
 
     /** The person's answer; null when the request is not one of these cards. */
-    resolve(threadId: string, requestId: string, behavior: string): { status: number; body: Record<string, unknown> } | null {
+    async resolve(threadId: string, requestId: string, behavior: string): Promise<{ status: number; body: Record<string, unknown> } | null> {
       const message = store.messagesFor(threadId).find((line) => line.card?.requestId === requestId && line.card.lendingLift);
       const card = message?.card, lift = card?.lendingLift;
       if (!message || !card || !lift) return null;
@@ -193,7 +193,7 @@ export function createLendingLifts(deps: LendingLiftDeps) {
       // When they allowed it: work handed in after this shuts it again.
       store.patchMessage(threadId, message.id, { card: { ...card, answered: allowed ? "allow" : "deny", ...(allowed ? { lendingLift: { ...lift, allowedAt: now() } } : {}) } });
       deps.decide({ threadId, requestId, botId, botName: bot?.name, tool: TOOL, summary: card.title, decision: allowed ? "user-approved" : "user-denied", source: "user" });
-      if (turnWaitedOnPerson(store.taskByThread(botId, threadId))) store.setTaskActivity(botId, threadId, "working");
+      if (turnWaitedOnPerson(store.taskByThread(botId, threadId))) await store.setTaskActivity(botId, threadId, "working");
       if (allowed && store.groupByThread(threadId)) {
         store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.lendingLift.askAgain"), ok: true } });
       } else if (allowed) carryOn(botId, threadId, lift.requestMessageId, now());

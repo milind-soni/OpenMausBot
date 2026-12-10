@@ -39,51 +39,51 @@ function harness(dir = mkdtempSync(join(tmpdir(), "omb-board-host-"))) {
     expect(title).toBeTruthy();
     return threadId;
   };
-  const add = (over: Partial<NewBoardItem> = {}) => board.create({ groupId: "g1", title: "Item", createdBy: MIRA, ...over }, open(over.groupId ?? "g1"));
+  const add = async (over: Partial<NewBoardItem> = {}) => board.create({ groupId: "g1", title: "Item", createdBy: MIRA, ...over }, open(over.groupId ?? "g1"));
   return { h, board, add };
 }
 
 describe("the board", () => {
-  it("makes an item on a new thread, saves it, and tells listeners", () => {
+  it("makes an item on a new thread, saves it, and tells listeners", async () => {
     const { h, add } = harness();
-    const item = add({ title: "Write the brief", labels: { area: "billing" }, forBotId: "scout" });
+    const item = await add({ title: "Write the brief", labels: { area: "billing" }, forBotId: "scout" });
     expect(item).toMatchObject({ threadId: "new1", groupId: "g1", title: "Write the brief", state: "ready", needs: [], labels: { area: "billing" }, forBotId: "scout", attempts: 0, createdBy: MIRA, createdAt: T0 });
     expect(h.changes).toEqual([{ groupId: "g1", threadId: "new1", item }]);
     expect(JSON.parse(readFileSync(join(h.dir, BOARD_FILE), "utf8")).items).toEqual([item]);
     expect(createBoard({ dataDir: h.dir, alive: () => true, roomBots: () => [] }).get("new1")).toEqual(item);
   });
 
-  it("makes an item of a thread the room has, once", () => {
+  it("makes an item of a thread the room has, once", async () => {
     const { board, add } = harness();
-    expect(add({ threadId: "t1" }).threadId).toBe("t1");
-    expect(() => add({ threadId: "t1" })).toThrow(expect.objectContaining({ status: 409, code: "board_exists" }));
-    expect(() => add({ threadId: "u1" })).toThrow(expect.objectContaining({ status: 404 }));
-    expect(() => add({ groupId: "nope" })).toThrow(expect.objectContaining({ status: 404 }));
-    expect(() => board.create({ groupId: "g1", title: "x", createdBy: MIRA })).toThrow(expect.objectContaining({ code: "board_bad_input" }));
+    expect((await add({ threadId: "t1" })).threadId).toBe("t1");
+    try { await add({ threadId: "t1" }); expect.unreachable(); } catch (e: any) { expect(e).toMatchObject({ status: 409, code: "board_exists" }); }
+    try { await add({ threadId: "u1" }); expect.unreachable(); } catch (e: any) { expect(e).toMatchObject({ status: 404 }); }
+    try { await add({ groupId: "nope" }); expect.unreachable(); } catch (e: any) { expect(e).toMatchObject({ status: 404 }); }
+    try { await board.create({ groupId: "g1", title: "x", createdBy: MIRA }); expect.unreachable(); } catch (e: any) { expect(e).toMatchObject({ code: "board_bad_input" }); }
   });
 
-  it("checks everything before it opens a thread", () => {
+  it("checks everything before it opens a thread", async () => {
     const { h, add } = harness();
     for (const bad of [{ title: "" }, { labels: { Bad: "x" } }, { forBotId: "notes" }, { needs: ["missing"] }]) {
-      expect(() => add(bad), JSON.stringify(bad)).toThrow(expect.objectContaining({ status: 400 }));
+      await expect(add(bad), JSON.stringify(bad)).rejects.toThrow(expect.objectContaining({ status: 400 }));
     }
     expect(h.opened).toBe(0);
   });
 
-  it("refuses the 201st open item in a room but not a settled one's place", () => {
+  it("refuses the 201st open item in a room but not a settled one's place", async () => {
     const { board, add } = harness();
-    for (let i = 0; i < BOARD_LIMITS.openPerRoom; i += 1) add();
-    expect(() => add()).toThrow(expect.objectContaining({ status: 409, code: "board_full" }));
-    expect(add({ groupId: "g2" }).groupId).toBe("g2");
+    for (let i = 0; i < BOARD_LIMITS.openPerRoom; i += 1) await add();
+    await expect(add()).rejects.toThrow(expect.objectContaining({ status: 409, code: "board_full" }));
+    await expect(add({ groupId: "g2" })).resolves.toMatchObject({ groupId: "g2" });
     board.move(board.list({ groupId: "g1" })[0]!.threadId, { move: "cancel" }, PERSON);
-    expect(add().state).toBe("ready");
+    await expect(add()).resolves.toMatchObject({ state: "ready" });
   });
 
-  it("readies a waiting item when its last need is done, and says so", () => {
+  it("readies a waiting item when its last need is done, and says so", async () => {
     const { h, board, add } = harness();
-    const a = add({ title: "A" });
-    const b = add({ title: "B" });
-    const c = add({ title: "C", needs: [a.threadId, b.threadId] });
+    const a = await add({ title: "A" });
+    const b = await add({ title: "B" });
+    const c = await add({ title: "C", needs: [a.threadId, b.threadId] });
     expect(c.state).toBe("waiting");
     board.move(a.threadId, { move: "done" }, PERSON);
     expect(board.get(c.threadId)!.state).toBe("waiting");
@@ -94,10 +94,11 @@ describe("the board", () => {
     expect(h.changes.map((change) => [change.threadId, change.item?.state])).toEqual([[b.threadId, "done"], [c.threadId, "ready"]]);
   });
 
-  it("a failed or cancelled need leaves its dependent waiting", () => {
+  it("a failed or cancelled need leaves its dependent waiting", async () => {
     const { board, add } = harness();
-    const a = add({ title: "A" });
-    const c = add({ title: "C", needs: [a.threadId] });
+    const a = await add({ title: "A" });
+    const c = await add({ title: "C", needs: [a.threadId] });
+    expect(c.state).toBe("waiting");
     board.move(a.threadId, { move: "take", botId: "scout" }, { kind: "dispatcher" });
     board.move(a.threadId, { move: "failed", result: "No access" }, { kind: "bot", botId: "scout" });
     expect(board.get(c.threadId)!.state).toBe("waiting");
@@ -106,10 +107,10 @@ describe("the board", () => {
     expect(board.get(c.threadId)!.state).toBe("waiting");
   });
 
-  it("changes fields: title, labels, the bot, needs before a bot takes it, a settled item's result", () => {
+  it("changes fields: title, labels, the bot, needs before a bot takes it, a settled item's result", async () => {
     const { board, add } = harness();
-    const a = add({ title: "A" });
-    const b = add({ title: "B" });
+    const a = await add({ title: "A" });
+    const b = await add({ title: "B" });
     const patched = board.patch(b.threadId, { title: "B2", labels: { area: "ops" }, forBotId: "payroll", needs: [a.threadId] }, PERSON);
     expect(patched).toMatchObject({ title: "B2", labels: { area: "ops" }, forBotId: "payroll", needs: [a.threadId], state: "waiting" });
     expect(board.patch(b.threadId, { forBotId: null, needs: [] }, PERSON)).toMatchObject({ state: "ready", needs: [] });
@@ -124,9 +125,9 @@ describe("the board", () => {
     expect(() => board.move("missing", { move: "cancel" }, PERSON)).toThrow(expect.objectContaining({ status: 404 }));
   });
 
-  it("a refused change saves nothing and says nothing", () => {
+  it("a refused change saves nothing and says nothing", async () => {
     const { h, board, add } = harness();
-    const a = add();
+    const a = await add();
     h.changes.length = 0;
     const before = readFileSync(join(h.dir, BOARD_FILE), "utf8");
     expect(() => board.patch(a.threadId, { title: "Fine", labels: { BAD: "x" } }, PERSON)).toThrow();
@@ -135,10 +136,10 @@ describe("the board", () => {
     expect(h.changes).toEqual([]);
   });
 
-  it("removing an item leaves its thread and frees what needed it", () => {
+  it("removing an item leaves its thread and frees what needed it", async () => {
     const { h, board, add } = harness();
-    const a = add({ title: "A" });
-    const c = add({ title: "C", needs: [a.threadId] });
+    const a = await add({ title: "A" });
+    const c = await add({ title: "C", needs: [a.threadId] });
     h.changes.length = 0;
     expect(board.remove(a.threadId)!.threadId).toBe(a.threadId);
     expect(board.get(c.threadId)).toMatchObject({ needs: [], state: "ready" });
@@ -147,11 +148,11 @@ describe("the board", () => {
     expect(board.remove(a.threadId)).toBeNull();
   });
 
-  it("drops the items of a deleted thread or room when it next reads the board", () => {
+  it("drops the items of a deleted thread or room when it next reads the board", async () => {
     const { h, board, add } = harness();
-    const a = add({ title: "A" });
-    const c = add({ title: "C", needs: [a.threadId] });
-    const other = add({ groupId: "g2", title: "Elsewhere" });
+    const a = await add({ title: "A" });
+    const c = await add({ title: "C", needs: [a.threadId] });
+    const other = await add({ groupId: "g2", title: "Elsewhere" });
     h.rooms.get("g1")!.threads.delete(a.threadId);
     h.changes.length = 0;
     expect(board.list().map((item) => item.threadId)).toEqual([c.threadId, other.threadId]);
@@ -162,31 +163,31 @@ describe("the board", () => {
     expect(JSON.parse(readFileSync(join(h.dir, BOARD_FILE), "utf8")).items.map((item: { threadId: string }) => item.threadId)).toEqual([c.threadId]);
   });
 
-  it("lists oldest first, by room and state", () => {
+  it("lists oldest first, by room and state", async () => {
     const { h, board, add } = harness();
-    const a = add({ title: "A" });
+    const a = await add({ title: "A" });
     h.clock += 1;
-    const b = add({ title: "B", groupId: "g2" });
+    const b = await add({ title: "B", groupId: "g2" });
     h.clock += 1;
-    const c = add({ title: "C", needs: [a.threadId] });
+    const c = await add({ title: "C", needs: [a.threadId] });
     expect(board.list().map((item) => item.title)).toEqual(["A", "B", "C"]);
     expect(board.list({ groupId: "g1" }).map((item) => item.threadId)).toEqual([a.threadId, c.threadId]);
     expect(board.list({ state: "waiting" }).map((item) => item.threadId)).toEqual([c.threadId]);
     expect(b.groupId).toBe("g2");
   });
 
-  it("starts empty from a corrupt file and writes a good one on the next change", () => {
+  it("starts empty from a corrupt file and writes a good one on the next change", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-board-host-"));
     writeFileSync(join(dir, BOARD_FILE), "{oops");
     const { board, add } = harness(dir);
     expect(board.list()).toEqual([]);
-    add();
+    await add();
     expect(JSON.parse(readFileSync(join(dir, BOARD_FILE), "utf8")).items).toHaveLength(1);
   });
 
-  it("hands out copies: changing one changes nothing on the board", () => {
+  it("hands out copies: changing one changes nothing on the board", async () => {
     const { board, add } = harness();
-    const a = add({ labels: { area: "ops" } });
+    const a = await add({ labels: { area: "ops" } });
     a.labels.area = "changed";
     board.get(a.threadId)!.needs.push("x");
     expect(board.get(a.threadId)).toMatchObject({ labels: { area: "ops" }, needs: [] });

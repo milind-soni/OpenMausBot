@@ -13,7 +13,7 @@ export interface GroupRouteDeps {
   visibleFor(auth: RequestAuth): VisibleSet;
   actorKey(auth: RequestAuth & { kind: "session" }): string;
   threadStarters: Pick<ThreadStarters, "set">;
-  createChannel(value: unknown): GroupRecord;
+  createChannel(value: unknown): GroupRecord | Promise<GroupRecord>;
   publicGroupState(record: GroupRecord): WireGroup;
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
@@ -52,7 +52,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       const body = await readBody(req);
       const hiddenMember = Array.isArray(body?.memberIds) ? body.memberIds.find((id: unknown) => typeof id === "string" && store.bot(id) && !visible.bot(id)) : undefined;
       if (hiddenMember) return json(res, 400, { error: `unknown channel member: ${String(hiddenMember)}` });
-      const group = createChannel(body);
+      const group = await createChannel(body);
       // On a Cloud home whoever opens a room names it (cloudThreadRefusal).
       if (CLOUD_HOME && auth.kind === "session") threadStarters.set(group.threadId, actorKey(auth));
       return json(res, 201, { group: { ...own(publicGroupState(group)), messages: [] } } satisfies RoomCreateResponse);
@@ -88,7 +88,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       } else {
         patch.setupSkippedAt = Date.now();
       }
-      const updated = store.patchGroup(m[1], patch);
+      const updated = await store.patchGroup(m[1], patch);
       if (!updated) return json(res, 404, { error: "no such room" });
       return json(res, 200, { group: own(publicGroupState(updated)) } satisfies RoomUpdateResponse);
     }

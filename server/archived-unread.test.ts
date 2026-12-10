@@ -28,14 +28,14 @@ afterEach(async () => {
 describe("archived threads and bot.unread", () => {
   it("excludes archived threads from bot.unread across patches and reloads, and restores it when unarchived", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const open = bot.threadId;
-    const hidden = store.createTask(bot.id, "Hidden unread", false)!;
+    const hidden = (await store.createTask(bot.id, "Hidden unread", false))!;
 
-    store.patchTask(bot.id, hidden.threadId, { unread: true });
+    await store.patchTask(bot.id, hidden.threadId, { unread: true });
     expect(store.bot(bot.id)!.unread).toBe(true);
 
-    store.patchTask(bot.id, hidden.threadId, { archivedAt: 1_000 });
+    await store.patchTask(bot.id, hidden.threadId, { archivedAt: 1_000 });
     expect(store.bot(bot.id)!.unread).toBe(false);
     expect(store.taskByThread(bot.id, hidden.threadId)!.unread).toBe(true);
 
@@ -43,7 +43,7 @@ describe("archived threads and bot.unread", () => {
     const reloaded = new Store(() => ({ instanceId: "claude", model: "m" }));
     expect(reloaded.bot(bot.id)!.unread).toBe(false);
 
-    reloaded.patchTask(bot.id, hidden.threadId, { archivedAt: undefined });
+    await reloaded.patchTask(bot.id, hidden.threadId, { archivedAt: undefined });
     expect(reloaded.bot(bot.id)!.unread).toBe(true);
     expect(reloaded.bot(bot.id)!.threadId).toBe(open);
   });

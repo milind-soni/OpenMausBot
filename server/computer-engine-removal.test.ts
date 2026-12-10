@@ -54,17 +54,17 @@ describe("moving saved bots off the engine", () => {
    * an OpenAI-compatible endpoint without computer use, like Mistral. */
   const chatOnly = { driverKind: "mistral", canWorkOnCloud: false, keepCloud: (bot: BotRecord) => bot.cloudBackend !== "vps" };
 
-  it("moves the bot's model, each conversation's model and its backups once, and keeps Works on", () => {
+  it("moves the bot's model, each conversation's model and its backups once, and keeps Works on", async () => {
     const store = new Store(newBotDefault);
-    const bot = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    const other = store.createBot({ modelSelection: { instanceId: "codex", model: "codex-model" } }, { seedMessages: false });
-    store.patchBot(bot.id, { computer: "cloud", fallback: [{ instanceId: "computer", model: "sonnet" }, { instanceId: "codex", model: "codex-model" }] });
-    const second = store.createTask(bot.id, "Second", false)!;
-    store.patchTask(bot.id, second.threadId, { modelSelection: { instanceId: "computer", model: "gpt-5.4" } });
-    store.setResumeCursor(bot.id, "computer", "boat-prompt-run", bot.threadId);
-    store.setResumeCursor(bot.id, "codex", "codex-session", bot.threadId);
+    const bot = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    const other = await store.createBot({ modelSelection: { instanceId: "codex", model: "codex-model" } }, { seedMessages: false });
+    await store.patchBot(bot.id, { computer: "cloud", fallback: [{ instanceId: "computer", model: "sonnet" }, { instanceId: "codex", model: "codex-model" }] });
+    const second = (await store.createTask(bot.id, "Second", false))!;
+    await store.patchTask(bot.id, second.threadId, { modelSelection: { instanceId: "computer", model: "gpt-5.4" } });
+    await store.setResumeCursor(bot.id, "computer", "boat-prompt-run", bot.threadId);
+    await store.setResumeCursor(bot.id, "codex", "codex-session", bot.threadId);
 
-    const moves = store.retireInstances(removed, replacement, boat);
+    const moves = await store.retireInstances(removed, replacement, boat);
     expect(moves).toHaveLength(2);
     expect(moves).toEqual(expect.arrayContaining([
       { botId: bot.id, threadId: bot.threadId, scope: "bot", cloud: true, noComputer: false, askNow: false },
@@ -82,15 +82,15 @@ describe("moving saved bots off the engine", () => {
     expect(reloaded.retireInstances(removed, replacement, boat)).toEqual([]);
   });
 
-  it("keeps an Auto bot on its cloud computer, where the removed engine always ran", () => {
+  it("keeps an Auto bot on its cloud computer, where the removed engine always ran", async () => {
     const store = new Store(newBotDefault);
-    const auto = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    const vps = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(vps.id, { cloudBackend: "vps" });
-    const local = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(local.id, { computer: "local" });
+    const auto = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    const vps = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(vps.id, { cloudBackend: "vps" });
+    const local = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(local.id, { computer: "local" });
 
-    const moves = store.retireInstances(removed, replacement, boat);
+    const moves = await store.retireInstances(removed, replacement, boat);
 
     const reloaded = new Store(newBotDefault);
     expect(reloaded.bot(auto.id)?.computer).toBe("cloud");
@@ -101,22 +101,22 @@ describe("moving saved bots off the engine", () => {
     expect(moves.find(move => move.botId === local.id)?.cloud).toBe(false);
   });
 
-  it("leaves an Auto bot on Auto when this server has no cloud computers", () => {
+  it("leaves an Auto bot on Auto when this server has no cloud computers", async () => {
     const store = new Store(newBotDefault);
-    const auto = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    expect(store.retireInstances(removed, replacement, noBoat)).toEqual([
+    const auto = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    expect(await store.retireInstances(removed, replacement, noBoat)).toEqual([
       { botId: auto.id, threadId: auto.threadId, scope: "bot", cloud: false, noComputer: false, askNow: false },
     ]);
     expect(new Store(newBotDefault).bot(auto.id)?.computer).toBeUndefined();
   });
 
-  it("moves only the conversation that was on the engine, and keeps it on the cloud computer", () => {
+  it("moves only the conversation that was on the engine, and keeps it on the cloud computer", async () => {
     const store = new Store(newBotDefault);
-    const bot = store.createBot({ modelSelection: { instanceId: "codex", model: "codex-model" } }, { seedMessages: false });
-    const second = store.createTask(bot.id, "On the engine", false)!;
-    store.patchTask(bot.id, second.threadId, { modelSelection: { instanceId: "computer", model: "gpt-5.4" } });
+    const bot = await store.createBot({ modelSelection: { instanceId: "codex", model: "codex-model" } }, { seedMessages: false });
+    const second = (await store.createTask(bot.id, "On the engine", false))!;
+    await store.patchTask(bot.id, second.threadId, { modelSelection: { instanceId: "computer", model: "gpt-5.4" } });
 
-    expect(store.retireInstances(removed, replacement, boat)).toEqual([
+    expect(await store.retireInstances(removed, replacement, boat)).toEqual([
       { botId: bot.id, threadId: second.threadId, scope: "conversation", cloud: true, noComputer: false, askNow: false },
     ]);
 
@@ -130,16 +130,16 @@ describe("moving saved bots off the engine", () => {
     expect(reloaded.taskByThread(bot.id, bot.threadId)?.surface).toBeUndefined();
   });
 
-  it("carries every level the new engine runs, Full included, as every engine switch does (#2697)", () => {
+  it("carries every level the new engine runs, Full included, as every engine switch does (#2697)", async () => {
     const store = new Store(newBotDefault);
-    const full = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(full.id, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
-    store.patchTask(full.id, full.threadId, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
-    const auto = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(auto.id, { approvalMode: "auto" });
-    store.patchTask(auto.id, auto.threadId, { approvalMode: "auto" });
+    const full = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(full.id, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    await store.patchTask(full.id, full.threadId, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    const auto = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(auto.id, { approvalMode: "auto" });
+    await store.patchTask(auto.id, auto.threadId, { approvalMode: "auto" });
 
-    const moves = store.retireInstances(removed, replacement, noBoat);
+    const moves = await store.retireInstances(removed, replacement, noBoat);
 
     const reloaded = new Store(newBotDefault);
     expect(reloaded.bot(full.id)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
@@ -150,15 +150,15 @@ describe("moving saved bots off the engine", () => {
     expect(moves.find(move => move.botId === auto.id)?.askNow).toBe(false);
   });
 
-  it("keeps the bot's Full and the level of a conversation on another engine when the bot moves", () => {
+  it("keeps the bot's Full and the level of a conversation on another engine when the bot moves", async () => {
     const store = new Store(newBotDefault);
-    const bot = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(bot.id, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
+    const bot = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(bot.id, { approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
     const elsewhere = bot.threadId;
-    store.patchTask(bot.id, elsewhere, { modelSelection: { instanceId: "codex", model: "codex-model" } });
+    await store.patchTask(bot.id, elsewhere, { modelSelection: { instanceId: "codex", model: "codex-model" } });
     expect(store.projectBotForTask(bot.id, elsewhere)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
 
-    const moves = store.retireInstances(removed, replacement, noBoat);
+    const moves = await store.retireInstances(removed, replacement, noBoat);
 
     const reloaded = new Store(newBotDefault);
     expect(reloaded.bot(bot.id)).toMatchObject({ modelSelection: replacement, approvalMode: "full", alwaysAllow: ["Bash(ls:*)"] });
@@ -170,29 +170,29 @@ describe("moving saved bots off the engine", () => {
     ]);
   });
 
-  it("leaves a moved conversation that follows the bot's level at Full, with nothing to ask", () => {
+  it("leaves a moved conversation that follows the bot's level at Full, with nothing to ask", async () => {
     const store = new Store(newBotDefault);
-    const bot = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(bot.id, { approvalMode: "full" });
+    const bot = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(bot.id, { approvalMode: "full" });
     const first = bot.threadId;
-    store.createTask(bot.id, "Newer", true);
+    await store.createTask(bot.id, "Newer", true);
 
-    const moves = store.retireInstances(removed, replacement, noBoat);
+    const moves = await store.retireInstances(removed, replacement, noBoat);
 
     expect(moves.find(move => move.threadId === first)).toMatchObject({ scope: "conversation", askNow: false });
     expect(new Store(newBotDefault).projectBotForTask(bot.id, first)).toMatchObject({ approvalMode: "full" });
   });
 
-  it("keeps a bot on Auto when the new engine can't use a computer, and says so", () => {
+  it("keeps a bot on Auto when the new engine can't use a computer, and says so", async () => {
     const store = new Store(newBotDefault);
-    const auto = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    const local = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(local.id, { computer: "local" });
-    const mixed = store.createBot({ modelSelection: { instanceId: "codex", model: "codex-model" } }, { seedMessages: false });
-    const mixedConversation = store.createTask(mixed.id, "On the engine", false)!;
-    store.patchTask(mixed.id, mixedConversation.threadId, { modelSelection: { instanceId: "computer", model: "gpt-5.4" } });
+    const auto = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    const local = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(local.id, { computer: "local" });
+    const mixed = await store.createBot({ modelSelection: { instanceId: "codex", model: "codex-model" } }, { seedMessages: false });
+    const mixedConversation = (await store.createTask(mixed.id, "On the engine", false))!;
+    await store.patchTask(mixed.id, mixedConversation.threadId, { modelSelection: { instanceId: "computer", model: "gpt-5.4" } });
 
-    const moves = store.retireInstances(removed, replacement, chatOnly);
+    const moves = await store.retireInstances(removed, replacement, chatOnly);
 
     const reloaded = new Store(newBotDefault);
     expect(reloaded.bot(auto.id)?.computer).toBeUndefined();
@@ -202,14 +202,14 @@ describe("moving saved bots off the engine", () => {
     expect(moves.find(move => move.botId === local.id)).toMatchObject({ cloud: false, noComputer: false });
   });
 
-  it("tells a Cloud the person chose apart from Auto when the new engine can't use a computer", () => {
+  it("tells a Cloud the person chose apart from Auto when the new engine can't use a computer", async () => {
     const store = new Store(newBotDefault);
-    const cloud = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(cloud.id, { computer: "cloud" });
-    const pinned = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchTask(pinned.id, pinned.threadId, { surface: "cloud", surfaceSource: "user" });
+    const cloud = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(cloud.id, { computer: "cloud" });
+    const pinned = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchTask(pinned.id, pinned.threadId, { surface: "cloud", surfaceSource: "user" });
 
-    const moves = store.retireInstances(removed, replacement, chatOnly);
+    const moves = await store.retireInstances(removed, replacement, chatOnly);
 
     const reloaded = new Store(newBotDefault);
     expect(reloaded.bot(cloud.id)?.computer).toBe("cloud");
@@ -219,17 +219,17 @@ describe("moving saved bots off the engine", () => {
     expect(moves.find(move => move.botId === pinned.id)).toMatchObject({ scope: "bot", cloud: false, noComputer: "pin" });
   });
 
-  it("clears a moved conversation's Auto-recorded cloud pin when the new engine can't use a computer", () => {
+  it("clears a moved conversation's Auto-recorded cloud pin when the new engine can't use a computer", async () => {
     const store = new Store(newBotDefault);
-    const auto = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchTask(auto.id, auto.threadId, { surface: "cloud", surfaceSource: "auto" });
-    const cloud = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
-    store.patchBot(cloud.id, { computer: "cloud" });
-    store.patchTask(cloud.id, cloud.threadId, { surface: "cloud", surfaceSource: "auto" });
-    const kept = store.createTask(auto.id, "On Codex", false)!;
-    store.patchTask(auto.id, kept.threadId, { modelSelection: { instanceId: "codex", model: "codex-model" }, surface: "cloud", surfaceSource: "auto" });
+    const auto = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchTask(auto.id, auto.threadId, { surface: "cloud", surfaceSource: "auto" });
+    const cloud = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    await store.patchBot(cloud.id, { computer: "cloud" });
+    await store.patchTask(cloud.id, cloud.threadId, { surface: "cloud", surfaceSource: "auto" });
+    const kept = (await store.createTask(auto.id, "On Codex", false))!;
+    await store.patchTask(auto.id, kept.threadId, { modelSelection: { instanceId: "codex", model: "codex-model" }, surface: "cloud", surfaceSource: "auto" });
 
-    const moves = store.retireInstances(removed, replacement, chatOnly);
+    const moves = await store.retireInstances(removed, replacement, chatOnly);
 
     const reloaded = new Store(newBotDefault);
     const place = (botId: string, threadId: string) => {
@@ -243,19 +243,19 @@ describe("moving saved bots off the engine", () => {
     expect(place(auto.id, kept.threadId)).toEqual({ surface: "cloud", surfaceSource: "auto" });
   });
 
-  it("changes nothing when the save fails, so the next try moves the bot", () => {
+  it("changes nothing when the save fails, so the next try moves the bot", async () => {
     const store = new Store(newBotDefault);
-    const bot = store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
+    const bot = await store.createBot({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } }, { seedMessages: false });
     // An unreadable teams file stops every bots save.
     mkdirSync(DATA_DIR, { recursive: true });
     writeFileSync(SECTION_CONTEXTS_FILE, "not json");
 
-    expect(() => store.retireInstances(removed, replacement, boat)).toThrow();
+    await expect(async () => await store.retireInstances(removed, replacement, boat)).rejects.toThrow();
     expect(store.bot(bot.id)).toMatchObject({ modelSelection: { instanceId: "computer", model: "claude-fable-5" } });
     expect(store.bot(bot.id)?.computer).toBeUndefined();
 
     rmSync(SECTION_CONTEXTS_FILE, { force: true });
-    expect(store.retireInstances(removed, replacement, boat)).toEqual([
+    expect(await store.retireInstances(removed, replacement, boat)).toEqual([
       { botId: bot.id, threadId: bot.threadId, scope: "bot", cloud: true, noComputer: false, askNow: false },
     ]);
     expect(new Store(newBotDefault).bot(bot.id)).toMatchObject({ modelSelection: replacement, computer: "cloud" });

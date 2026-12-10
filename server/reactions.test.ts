@@ -15,9 +15,9 @@ const BOB = { by: "p_bob", name: "bob@example.test" };
 
 beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-function fixture(options: { queued?: boolean; refuse?: Error; inbox?: boolean } = {}) {
+async function fixture(options: { queued?: boolean; refuse?: Error; inbox?: boolean } = {}) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
+  const bot = await store.createBot({ name: "Scout" });
   const calls = { replies: [] as Parameters<ReactionDeps["reply"]>[0][], cards: [] as Parameters<ReactionDeps["answerCard"]>[0][], withdrawn: [] as string[] };
   const deps: ReactionDeps = {
     store,
@@ -47,7 +47,7 @@ function fixture(options: { queued?: boolean; refuse?: Error; inbox?: boolean } 
 
 describe("a reaction on a bot's message", () => {
   it("records a 👍 and hands it to the bot as the person's reply to that message", async () => {
-    const { store, bot, calls, react, say } = fixture();
+    const { store, bot, calls, react, say } = await fixture();
     const asked = say();
     const result = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } });
     expect(result.delivery).toBe("started");
@@ -60,12 +60,12 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("says when the reply waits behind the running turn", async () => {
-    const { bot, react, say } = fixture({ queued: true });
+    const { bot, react, say } = await fixture({ queued: true });
     expect((await react({ auth: OWNER, threadId: bot.threadId, messageId: say().id, emoji: "👍", reactor: { by: "user" } })).delivery).toBe("queued");
   });
 
   it("keeps a 👎 quiet: posts nothing and starts no turn, and takes back a 👍 it replaces that still waits", async () => {
-    const { store, bot, calls, react, say } = fixture({ queued: true });
+    const { store, bot, calls, react, say } = await fixture({ queued: true });
     const asked = say();
     const before = store.messagesFor(bot.threadId).length;
     expect((await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } })).delivery).toBe("queued");
@@ -97,7 +97,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("delivers a double tap once: setting the same reaction again changes nothing", async () => {
-    const { bot, calls, react, say } = fixture();
+    const { bot, calls, react, say } = await fixture();
     const asked = say();
     await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" }, on: true });
     const again = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" }, on: true });
@@ -108,7 +108,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("takes a tap on the same emoji as removing it, and takes a reply still in the queue back", async () => {
-    const { bot, calls, react, say } = fixture({ queued: true });
+    const { bot, calls, react, say } = await fixture({ queued: true });
     const asked = say();
     const set = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } });
     const removed = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } });
@@ -120,7 +120,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("on an inbox line, keeps one reaction per person: 👎 replaces their waiting 👍, withdraws it, and answers no", async () => {
-    const { bot, calls, react, say } = fixture({ queued: true, inbox: true });
+    const { bot, calls, react, say } = await fixture({ queued: true, inbox: true });
     const asked = say();
     await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } });
     const changed = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👎", reactor: { by: "user" } });
@@ -131,7 +131,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("clears only the named emoji when asked to clear one the person does not have", async () => {
-    const { bot, calls, react, say } = fixture();
+    const { bot, calls, react, say } = await fixture();
     const asked = say();
     await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } });
     const kept = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👎", reactor: { by: "user" }, on: false });
@@ -141,7 +141,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("on an inbox line, tells each change of a person's answer once: the same answer again after taking it back is not news", async () => {
-    const { bot, calls, react, say, store } = fixture({ inbox: true });
+    const { bot, calls, react, say, store } = await fixture({ inbox: true });
     const asked = say();
     const tap = (emoji: "👍" | "👎") => react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji, reactor: { by: "user" } });
     const stamps: number[] = [];
@@ -162,7 +162,7 @@ describe("a reaction on a bot's message", () => {
 
   it("on an inbox line, takes back a change that still waits, so the bot keeps the answer the person went back to", async () => {
     const options = { queued: false, inbox: true };
-    const { bot, calls, react, say } = fixture(options);
+    const { bot, calls, react, say } = await fixture(options);
     const asked = say();
     const tap = (emoji: "👍" | "👎") => react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji, reactor: { by: "user" } });
     expect((await tap("👍")).delivery).toBe("started");
@@ -176,7 +176,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("on an inbox line, lets a person change their mind as often as they like while the bot is busy: each change waits once, the last one stands", async () => {
-    const { store, bot, calls, react, say } = fixture({ queued: true, inbox: true });
+    const { store, bot, calls, react, say } = await fixture({ queued: true, inbox: true });
     const asked = say();
     const tap = (emoji: "👍" | "👎") => react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji, reactor: { by: "user" } });
     expect((await tap("👍")).delivery).toBe("queued");
@@ -194,7 +194,7 @@ describe("a reaction on a bot's message", () => {
   it("keeps the answer that waits when a change to it is refused", async () => {
     const refusal = Object.assign(new Error("this workspace has reached its monthly spend limit"), { status: 409, code: "spend_cap" });
     const options: { queued: boolean; refuse?: Error; inbox: boolean } = { queued: true, inbox: true };
-    const { store, bot, calls, react, say } = fixture(options);
+    const { store, bot, calls, react, say } = await fixture(options);
     const asked = say();
     expect((await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } })).delivery).toBe("queued");
     options.refuse = refusal;
@@ -204,7 +204,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("keeps two people's reactions apart, each with their name", async () => {
-    const { bot, calls, react, say } = fixture();
+    const { bot, calls, react, say } = await fixture();
     const asked = say();
     await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: ALICE });
     const both = await react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: BOB });
@@ -219,7 +219,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("starts no turn for a feeling: the bot reads it with its next turn", async () => {
-    const { bot, calls, react, say } = fixture();
+    const { bot, calls, react, say } = await fixture();
     for (const emoji of ["❤️", "😂", "🎉", "👀"] as const) {
       const result = await react({ auth: OWNER, threadId: bot.threadId, messageId: say().id, emoji, reactor: { by: "user" } });
       expect(result.delivery, emoji).toBe("noted");
@@ -228,7 +228,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("reaches no bot from a reaction on a person's message", async () => {
-    const { store, bot, calls, react } = fixture();
+    const { store, bot, calls, react } = await fixture();
     const typed = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Draft it" });
     const result = await react({ auth: OWNER, threadId: bot.threadId, messageId: typed.id, emoji: "👍", reactor: ALICE });
     expect(result.delivery).toBe("none");
@@ -237,14 +237,14 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("refuses a message that is not in the conversation", async () => {
-    const { bot, react } = fixture();
+    const { bot, react } = await fixture();
     await expect(react({ auth: OWNER, threadId: bot.threadId, messageId: "no-such-message", emoji: "👍", reactor: { by: "user" } }))
       .rejects.toMatchObject({ status: 404 });
   });
 
   it("puts the reaction back as it was when the reply is refused", async () => {
     const refusal = Object.assign(new Error("this workspace has reached its monthly spend limit"), { status: 409, code: "spend_cap" });
-    const { store, bot, react, say } = fixture({ refuse: refusal });
+    const { store, bot, react, say } = await fixture({ refuse: refusal });
     const asked = say();
     store.setReaction(bot.threadId, asked.id, "user", { emoji: "❤️", at: 5 });
     await expect(react({ auth: OWNER, threadId: bot.threadId, messageId: asked.id, emoji: "👍", reactor: { by: "user" } }))
@@ -253,7 +253,7 @@ describe("a reaction on a bot's message", () => {
   });
 
   it("never rolls back over a newer reaction the same person made meanwhile", async () => {
-    const { store, bot } = fixture();
+    const { store, bot } = await fixture();
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const { react } = createReactions({
@@ -273,10 +273,10 @@ describe("a reaction on a bot's message", () => {
 
 describe("a reaction in a room", () => {
   it("reaches the member who wrote the message", async () => {
-    const { store, calls } = fixture();
-    const scout = store.createBot({ name: "Scout" });
-    const otter = store.createBot({ name: "Otter" });
-    const room = store.createGroup("Launch", [scout.id, otter.id]);
+    const { store, calls } = await fixture();
+    const scout = await store.createBot({ name: "Scout" });
+    const otter = await store.createBot({ name: "Otter" });
+    const room = await store.createGroup("Launch", [scout.id, otter.id]);
     const from = { botId: otter.id, name: otter.name, color: otter.color };
     const asked = store.appendMessage(room.threadId, { role: "bot", kind: "text", text: "Shall I post it?", from });
     const { react } = createReactions({
@@ -297,7 +297,7 @@ describe("a 👍 or 👎 on an open card", () => {
   const approval: OptionCardData = { title: "Run a command", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" };
 
   it("allows or denies an approval, through the card's own checks", async () => {
-    const { bot, calls, react, say } = fixture();
+    const { bot, calls, react, say } = await fixture();
     const card = say({ kind: "options", text: undefined, card: approval });
     expect((await react({ auth: OWNER, threadId: bot.threadId, messageId: card.id, emoji: "👍", reactor: { by: "user" } })).delivery).toBe("answered");
     expect(calls.cards).toEqual([{ auth: OWNER, threadId: bot.threadId, requestId: "r1", behavior: "allow" }]);
@@ -307,20 +307,20 @@ describe("a 👍 or 👎 on an open card", () => {
   });
 
   it("leaves a card that must be reviewed on screen, a settled card and a room's card alone", async () => {
-    const { store, bot, calls, react, say } = fixture();
+    const { store, bot, calls, react, say } = await fixture();
     const review = say({ kind: "options", text: undefined, card: { ...approval, requestId: "r2", tool: undefined, quotaSwitch: { engines: [] } } });
     const settled = say({ kind: "options", text: undefined, card: { ...approval, requestId: "r3", answered: "allow" } });
     for (const card of [review, settled]) {
       expect((await react({ auth: OWNER, threadId: bot.threadId, messageId: card.id, emoji: "👍", reactor: { by: "user" } })).delivery).toBe("none");
     }
-    const room = store.createGroup("Ops", [bot.id]);
+    const room = await store.createGroup("Ops", [bot.id]);
     const roomCard = store.appendMessage(room.threadId, { role: "bot", kind: "options", card: { ...approval, requestId: "r4" }, from: { botId: bot.id, name: bot.name, color: bot.color } });
     expect((await react({ auth: OWNER, threadId: room.threadId, messageId: roomCard.id, emoji: "👍", reactor: { by: "user" } })).delivery).toBe("none");
     expect(calls.cards).toEqual([]);
   });
 
   it("refuses the reaction, and keeps none, when the card's own checks refuse the answer", async () => {
-    const { store, bot, say } = fixture();
+    const { store, bot, say } = await fixture();
     const card = say({ kind: "options", text: undefined, card: approval });
     const { react } = createReactions({
       store, reply: async () => ({ queued: false }), withdraw: () => {},
@@ -410,12 +410,12 @@ describe("feelings the bot reads with its next turn", () => {
 });
 
 describe("a room member hears of reactions to its lines in its next turn anywhere in the room", () => {
-  function room() {
-    const { store } = fixture();
-    const scout = store.createBot({ name: "Scout" });
-    const otter = store.createBot({ name: "Otter" });
-    const group = store.createGroup("Launch", [scout.id, otter.id]);
-    const task = store.createGroupTask(group.id, "Pricing")!;
+  async function room() {
+    const { store } = await fixture();
+    const scout = await store.createBot({ name: "Scout" });
+    const otter = await store.createBot({ name: "Otter" });
+    const group = await store.createGroup("Launch", [scout.id, otter.id]);
+    const task = (await store.createGroupTask(group.id, "Pricing"))!;
     const notes = createRoomReactionNotes({ store });
     const { react } = createReactions({
       store, noted: notes.noted, reply: async () => ({ queued: false }), answerCard: async () => ({ ok: true }), withdraw: () => {},
@@ -428,7 +428,7 @@ describe("a room member hears of reactions to its lines in its next turn anywher
   }
 
   it("tells the member once, in a turn in another of the room's conversations, and starts no turn", async () => {
-    const { otter, scout, group, notes, said, feel } = room();
+    const { otter, scout, group, notes, said, feel } = await room();
     const posted = said(group.threadId, "Posted the launch note.");
     expect((await feel(group.threadId, posted.id, "🎉")).delivery).toBe("noted");
     expect(notes.take(group.id, scout.id, "Milind")).toBe("");
@@ -438,7 +438,7 @@ describe("a room member hears of reactions to its lines in its next turn anywher
   });
 
   it("takes a 👎 the same way: no post, no turn, one note", async () => {
-    const { store, otter, group, notes, said } = room();
+    const { store, otter, group, notes, said } = await room();
     const posted = said(group.threadId, "Posted the launch note.");
     const replies: unknown[] = [];
     const { react } = createReactions({ store, noted: notes.noted, reply: async (input) => { replies.push(input); return { queued: false }; }, answerCard: async () => ({ ok: true }), withdraw: () => {} });
@@ -450,7 +450,7 @@ describe("a room member hears of reactions to its lines in its next turn anywher
   });
 
   it("says nothing of a reaction taken back", async () => {
-    const { otter, group, task, notes, said, feel } = room();
+    const { otter, group, task, notes, said, feel } = await room();
     const first = said(task.threadId, "Draft one.");
     await feel(task.threadId, first.id, "❤️");
     await feel(task.threadId, first.id, "❤️");
@@ -458,7 +458,7 @@ describe("a room member hears of reactions to its lines in its next turn anywher
   });
 
   it("tells a reaction once even when someone else reacts to the same line afterwards", async () => {
-    const { otter, group, notes, said, feel } = room();
+    const { otter, group, notes, said, feel } = await room();
     const posted = said(group.threadId, "Posted.");
     await feel(group.threadId, posted.id, "❤️", ALICE);
     expect(notes.take(group.id, otter.id, "Milind")).toContain("alice@example.test reacted ❤️");
@@ -467,7 +467,7 @@ describe("a room member hears of reactions to its lines in its next turn anywher
   });
 
   it("keeps each person's reaction apart, by name", async () => {
-    const { otter, group, notes, said, feel } = room();
+    const { otter, group, notes, said, feel } = await room();
     const posted = said(group.threadId, "Posted.");
     await feel(group.threadId, posted.id, "❤️", ALICE);
     await feel(group.threadId, posted.id, "🎉", BOB);

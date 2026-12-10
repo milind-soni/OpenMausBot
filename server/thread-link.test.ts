@@ -60,27 +60,27 @@ describe("suggested thread links in the store", () => {
   const selection = (): ModelSelection => ({ instanceId: "claude", model: "default" });
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  it("follows the newest change request until a person assigns a link", () => {
+  it("follows the newest change request until a person assigns a link", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Ship it", false)!;
-    expect(store.suggestTaskLink(bot.id, task.threadId, "see https://example.com/docs")).toBeNull();
-    store.suggestTaskLink(bot.id, task.threadId, "opened https://github.com/o/r/pull/1 then https://github.com/o/r/pull/2.");
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Ship it", false))!;
+    expect(await store.suggestTaskLink(bot.id, task.threadId, "see https://example.com/docs")).toBeNull();
+    await store.suggestTaskLink(bot.id, task.threadId, "opened https://github.com/o/r/pull/1 then https://github.com/o/r/pull/2.");
     expect(store.taskByThread(bot.id, task.threadId)).toMatchObject({ link: "https://github.com/o/r/pull/2", linkAuto: true });
-    store.suggestTaskLink(bot.id, task.threadId, "moved to https://gitlab.com/g/p/-/merge_requests/3");
+    await store.suggestTaskLink(bot.id, task.threadId, "moved to https://gitlab.com/g/p/-/merge_requests/3");
     expect(store.taskByThread(bot.id, task.threadId)?.link).toBe("https://gitlab.com/g/p/-/merge_requests/3");
-    store.patchTask(bot.id, task.threadId, { link: "https://docs.example.com/plan", linkAuto: undefined });
-    expect(store.suggestTaskLink(bot.id, task.threadId, "https://github.com/o/r/pull/9")).toBeNull();
+    await store.patchTask(bot.id, task.threadId, { link: "https://docs.example.com/plan", linkAuto: undefined });
+    expect(await store.suggestTaskLink(bot.id, task.threadId, "https://github.com/o/r/pull/9")).toBeNull();
     expect(new Store(selection).taskByThread(bot.id, task.threadId)?.link).toBe("https://docs.example.com/plan");
   });
 
-  it("stops suggesting once a person removes the link", () => {
+  it("stops suggesting once a person removes the link", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Removed", false)!;
-    store.suggestTaskLink(bot.id, task.threadId, "https://github.com/o/r/pull/1");
-    store.patchTask(bot.id, task.threadId, { link: undefined, linkAuto: false });
-    expect(store.suggestTaskLink(bot.id, task.threadId, "pushed to https://github.com/o/r/pull/1")).toBeNull();
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Removed", false))!;
+    await store.suggestTaskLink(bot.id, task.threadId, "https://github.com/o/r/pull/1");
+    await store.patchTask(bot.id, task.threadId, { link: undefined, linkAuto: false });
+    expect(await store.suggestTaskLink(bot.id, task.threadId, "pushed to https://github.com/o/r/pull/1")).toBeNull();
     expect(store.taskByThread(bot.id, task.threadId)?.link).toBeUndefined();
   });
 });

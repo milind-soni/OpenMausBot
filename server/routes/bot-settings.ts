@@ -96,7 +96,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       const avatarCrop = initialAvatar.avatarCrop && initialAvatar.avatarCrop !== "mascot"
         ? initialAvatar.avatarCrop
         : "circle";
-      const bot = store.patchBot(current.id, { avatarUrl, avatarCrop });
+      const bot = await store.patchBot(current.id, { avatarUrl, avatarCrop });
       if (!bot) {
         deleteAttachment(saved.path);
         return json(res, 404, { error: "no such bot" });
@@ -121,7 +121,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
         if (changed) return json(res, 403, { error: "On this Cloud only its owner can change a bot's name, title, description, instructions or notifications." });
       }
       const beforeProfile = existingBot ? profileSnapshot(existingBot) : undefined;
-      const bot = store.patchBotProfile(m[1], parsed.patch);
+      const bot = await store.patchBotProfile(m[1], parsed.patch);
       if (!bot) return json(res, 404, { error: "no such bot" });
       if (beforeProfile) recordProfileChange(bot.id, "user", "api", beforeProfile, profileSnapshot(bot));
       const visible = wireBot(bot);
@@ -163,9 +163,9 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
           error: "Changing providers with elevated permissions requires choosing Ask first",
         });
       }
-      const bot = store.patchBot(existing.id, { modelSelection: checked.selection });
+      const bot = await store.patchBot(existing.id, { modelSelection: checked.selection });
       if (!bot) return json(res, 404, { error: "no such bot" });
-      store.patchTask(bot.id, selected.threadId, { modelSelection: undefined,
+      await store.patchTask(bot.id, selected.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(selected.modelSelection, checked.selection) });
       deps.modelSwitched?.(bot.id, selected.threadId, selected.modelSelection, checked.selection, true);
       return json(res, 200, { bot: wireBot(bot) });
@@ -188,7 +188,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       }
       const task = store.taskByThread(current.id, current.threadId), cursor = readCursor(current.threadId);
       const changed = Boolean(task?.unread) || task?.heldUnread !== undefined || (cursor.lastReadMessageId !== undefined && task?.lastReadMessageId !== cursor.lastReadMessageId);
-      if (changed) store.patchTask(current.id, current.threadId, { unread: false, ...cursor });
+      if (changed) await store.patchTask(current.id, current.threadId, { unread: false, ...cursor });
       readThreadNotifications(current.threadId, broadcast, notificationListed(auth));
       const visible = wireBot(store.bot(current.id)!);
       if (changed) broadcast({ kind: "bot", bot: visible });
@@ -241,8 +241,8 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
       if (!botAllow || !taskAllow || (live && !liveAllow)) {
         return json(res, 400, userError("serverError.bot.alwaysAllowFull", { max: MAX_ALWAYS_ALLOW }));
       }
-      store.patchBot(bot.id, { alwaysAllow: botAllow });
-      store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
+      await store.patchBot(bot.id, { alwaysAllow: botAllow });
+      await store.patchTask(bot.id, bot.threadId, { alwaysAllow: taskAllow });
       if (live && liveAllow) live.alwaysAllow = liveAllow;
       const updated = store.bot(bot.id)!;
       const visible = wireBot(updated);

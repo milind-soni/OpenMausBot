@@ -186,7 +186,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     const checked = deps.gate(bot, selection);
     if (!checked.ok) return { why: "switch-refused", detail: checked.error };
     try {
-      store.switchTaskModel(botId, threadId, checked.selection, false, false, deps.reset?.(bot.modelSelection, checked.selection));
+      await store.switchTaskModel(botId, threadId, checked.selection, false, false, deps.reset?.(bot.modelSelection, checked.selection));
     } catch (error) {
       return { why: "switch-refused", detail: error instanceof Error ? error.message : String(error) };
     }
@@ -341,7 +341,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const checked = deps.gate(bot, selection);
       if (!checked.ok) return refuse(`could not switch to ${chosen.name} — ${checked.error}`);
       try {
-        store.switchTaskModel(botId, threadId, checked.selection, false, false, deps.reset?.(bot.modelSelection, checked.selection));
+        await store.switchTaskModel(botId, threadId, checked.selection, false, false, deps.reset?.(bot.modelSelection, checked.selection));
       } catch {
         return refuse(`could not switch to ${chosen.name} — the model switch could not be saved.`);
       }

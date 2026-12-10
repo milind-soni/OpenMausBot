@@ -29,8 +29,8 @@ afterEach(async () => {
 
 async function fixture(extra: Partial<ChatAppRouteDeps> = {}) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
-  const other = store.createBot({ name: "Other" });
+  const bot = await store.createBot({ name: "Scout" });
+  const other = await store.createBot({ name: "Other" });
   const chatApps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false });
   apps.push(chatApps);
   const routes = [createChatAppRoutes({ store, apps: chatApps, ...extra })];
@@ -74,7 +74,7 @@ async function fixture(extra: Partial<ChatAppRouteDeps> = {}) {
     const app: AppPayload = { v: 1, source: "mcp", title: "Get time", doc: stored.doc, rev: 0, bytes: 11, border: true, network: { connect: [], resources: [] }, mcp: { server: "basic", tool: "get-time", resourceUri: "ui://basic/view" } };
     return store.appendMessage(threadId, { role: "bot", kind: "app", text: "Basic · Get time", app }).id;
   };
-  const room = () => store.createGroup("Launch", [bot.id, other.id]);
+  const room = async () => store.createGroup("Launch", [bot.id, other.id]);
   /** A folder page with a data file beside its index.html, shown by `bot` in `threadId`. */
   const folderPage = async (threadId: string) => {
     const base = realpathSync(mkdtempSync(join(tmpdir(), "omb-room-page-")));
@@ -178,7 +178,7 @@ describe("an app shown in a room", () => {
   it("is served to whoever can see the room, view-only, and to nobody else", async () => {
     let roomVisible = true;
     const { bot, get, page, room } = await fixture({ threadVisible: (auth, threadId) => auth.kind !== "session" || (threadId === group.threadId ? roomVisible : true) });
-    const group = room();
+    const group = await room();
     const id = page(group.threadId);
     const seen = await get(`/api/threads/${group.threadId}/messages/${id}/app`, "ann");
     expect(seen.status).toBe(200);
@@ -195,7 +195,7 @@ describe("an app shown in a room", () => {
   it("loads a folder page's files only with the viewer's own token, and only while they can see the room", async () => {
     let annSees = true;
     const { get, room, folderPage, file, base } = await fixture({ threadVisible: (auth) => auth.kind !== "session" || auth.session.id !== "ann" || annSees });
-    const group = room();
+    const group = await room();
     const id = await folderPage(group.threadId);
     const folderOf = async (session: string) => {
       const answer = await get(`/api/threads/${group.threadId}/messages/${id}/app?origin=${encodeURIComponent(base)}`, session);
@@ -213,7 +213,7 @@ describe("an app shown in a room", () => {
 
   it("stops a page's files once the page is gone from its conversation", async () => {
     const { store, get, room, folderPage, file, base } = await fixture();
-    const group = room();
+    const group = await room();
     const id = await folderPage(group.threadId);
     const answer = await get(`/api/threads/${group.threadId}/messages/${id}/app?origin=${encodeURIComponent(base)}`);
     const folder = /<base href="([^"]+)">/.exec(String(answer.body.srcdoc))![1]!;
@@ -226,7 +226,7 @@ describe("an app shown in a room", () => {
   it("refuses its context and its server calls on the server, whatever the page or the client sends", async () => {
     const mcpRpc = vi.fn();
     const { store, bot, post, page, mcpRow, room } = await fixture({ mcpRpc });
-    const group = room();
+    const group = await room();
     const id = page(group.threadId);
     const app = mcpRow(group.threadId);
     expect(await post(`/api/bots/${bot.id}/apps/${id}/context`, { threadId: group.threadId, content: [{ type: "text", text: "Ann is looking at March" }] }))

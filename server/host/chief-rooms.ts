@@ -9,7 +9,7 @@ import type { BotRecord, GroupRecord, Store } from "../store.ts";
 export interface ChiefRoomsDeps {
   store: Pick<Store, "groups" | "appendMessage">;
   /** Changes the room as the person would, with the same refusals; throws when it may not change now. */
-  updateRoom(groupId: string, patch: { memberIds: string[]; defaultResponder: GroupDefaultResponder }): GroupRecord;
+  updateRoom(groupId: string, patch: { memberIds: string[]; defaultResponder: GroupDefaultResponder }): GroupRecord | Promise<GroupRecord>;
   published(group: GroupRecord): void;
 }
 
@@ -31,10 +31,10 @@ export function chiefAbsentFrom(room: Pick<GroupRecord, "dm" | "section" | "memb
 export function createChiefRooms(deps: ChiefRoomsDeps) {
   const { store } = deps;
 
-  function retarget(room: GroupRecord, from: BotRecord, to: BotRecord): GroupRecord | null {
+  async function retarget(room: GroupRecord, from: BotRecord, to: BotRecord): Promise<GroupRecord | null> {
     const lead: GroupDefaultResponder = room.defaultResponder.kind === "auto" ? { kind: "auto", fallbackBotId: to.id } : { kind: "member", botId: to.id };
     try {
-      const updated = deps.updateRoom(room.id, { memberIds: [...new Set([...room.memberIds, to.id])], defaultResponder: lead });
+      const updated = await deps.updateRoom(room.id, { memberIds: [...new Set([...room.memberIds, to.id])], defaultResponder: lead });
       store.appendMessage(room.threadId, { role: "bot", kind: "activity",
         tool: { name: `notice: ${serverLine(conversationLanguage(room.threadId), "server.rooms.chiefRetargeted", { chief: to.name, former: from.name })}`, ok: true } });
       return updated;
@@ -47,14 +47,14 @@ export function createChiefRooms(deps: ChiefRoomsDeps) {
   return {
     /** `changed`: the bots setChiefOfStaff changed. The new Chief takes over the rooms the old one led, and every room's
      * "no Chief here" line is read again. */
-    moved(changed: readonly BotRecord[]): void {
+    async moved(changed: readonly BotRecord[]): Promise<void> {
       const to = changed.find((bot) => bot.chiefOfStaff);
       const formers = changed.filter((bot) => !bot.chiefOfStaff);
       if (!changed.length) return;
       for (const room of store.groups) {
         if (room.dm) continue;
         const from = to ? formers.find((bot) => ledBy(room, bot.id)) : undefined;
-        deps.published((from && to && retarget(room, from, to)) || room);
+        deps.published((from && to && (await retarget(room, from, to))) || room);
       }
     },
   };

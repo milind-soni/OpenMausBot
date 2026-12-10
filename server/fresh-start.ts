@@ -16,10 +16,10 @@ type FreshStartStore = Pick<Store, "activePath" | "appendMessage" | "patchTask" 
 
 /** Writes the session state first: a divider with the old session still resumable would look fresh and not be. `rewound`
  * makes the next turn send sessionReset, so a process kept warm for this thread is closed rather than reused. */
-export function startFresh(store: FreshStartStore, botId: string, threadId: string): Message | null {
+export async function startFresh(store: FreshStartStore, botId: string, threadId: string): Promise<Message | null> {
   const task = store.taskByThread(botId, threadId);
   if (!task) return null;
-  store.patchTask(botId, threadId, {
+  await store.patchTask(botId, threadId, {
     rewound: true, resumeCursors: {}, appliedCompactionId: undefined, contextFloor: undefined, lastContextModel: undefined,
     ...(task.usage ? { usage: { ...task.usage, context: undefined } } : {}),
   });

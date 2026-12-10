@@ -14,8 +14,8 @@ async function freshRoom() {
   const close = await import("./room-thread-close.ts");
   const { markGroupThreadUnreadAfterTurn } = await import("./group-task-state.ts");
   const store = new Store(() => ({ instanceId: "claude", model: "m" }));
-  const bot = store.createBot();
-  const room = store.createGroup("Launch", [bot.id]);
+  const bot = await store.createBot();
+  const room = await store.createGroup("Launch", [bot.id]);
   return { store, bot, room, thread: room.threadId, close, turnEnds: () => markGroupThreadUnreadAfterTurn(store, room.id, room.threadId, null) };
 }
 
@@ -32,7 +32,7 @@ describe("closing a room thread", () => {
   it("keeps who closed it and when, and a person's line or a bot's reply opens it again", async () => {
     const { store, bot, room, thread, close } = await freshRoom();
     store.appendMessage(thread, { role: "user", kind: "text", text: "Ship it" });
-    const closed = close.setRoomThreadClosed(store, room.id, thread, writer)!;
+    const closed = (await close.setRoomThreadClosed(store, room.id, thread, writer))!;
     expect(closed).toMatchObject({ closedBy: writer, closedAt: expect.any(Number) });
 
     store.appendMessage(thread, { role: "bot", kind: "activity", from: { botId: bot.id, name: bot.name, color: bot.color }, tool: { name: "Read", ok: true } });
@@ -50,7 +50,7 @@ describe("closing a room thread", () => {
 
   it("leaves the thread unread when closing", async () => {
     const { store, room, thread, close } = await freshRoom();
-    store.markGroupThreadUnread(room.id, thread, true);
+    await store.markGroupThreadUnread(room.id, thread, true);
     close.setRoomThreadClosed(store, room.id, thread, writer);
     expect(store.groupTaskByThread(room.id, thread)).toMatchObject({ unread: true, closedAt: expect.any(Number) });
   });
@@ -61,9 +61,9 @@ describe("closing a room thread", () => {
     close.closeRoomThreadAtTurnEnd(thread, bot);
     store.appendMessage(thread, { role: "bot", kind: "text", text: "Fixed.", from: { botId: bot.id, name: bot.name, color: bot.color } });
     expect(store.groupTaskByThread(room.id, thread)?.closedAt).toBeUndefined();
-    turnEnds();
+    await turnEnds();
     expect(store.groupTaskByThread(room.id, thread)).toMatchObject({ closedBy: { kind: "bot", id: bot.id, name: bot.name }, unread: true });
-    turnEnds();
+    await turnEnds();
     expect(store.groupTaskByThread(room.id, thread)?.closedBy?.kind).toBe("bot");
   });
 
@@ -71,7 +71,7 @@ describe("closing a room thread", () => {
     const { store, bot, room, thread, close, turnEnds } = await freshRoom();
     close.closeRoomThreadAtTurnEnd(thread, bot);
     store.appendMessage(thread, { role: "user", kind: "text", text: "Hold on, one more" });
-    turnEnds();
+    await turnEnds();
     expect(store.groupTaskByThread(room.id, thread)?.closedAt).toBeUndefined();
   });
 });

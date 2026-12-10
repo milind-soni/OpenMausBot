@@ -65,7 +65,7 @@ export function createWebhookRoomPost(deps: WebhookRoomDeps): Pick<WebhookManage
       saveAudio,
       saveImage,
       removeStaged: deleteAttachment,
-      appendRoomPost: (_trigger, botId, room, content) => {
+      appendRoomPost: async (_trigger, botId, room, content) => {
         const bot = botRoom(botId);
         const group = store.group(room.id);
         if (!bot) fail(404, "The assigned MAUS no longer exists");
@@ -84,7 +84,7 @@ export function createWebhookRoomPost(deps: WebhookRoomDeps): Pick<WebhookManage
                 attachment.kind === "audio" && attachment.text ? { ...attachment, text: redactSecretsInText(attachment.text) } : attachment) }
             : {}),
         });
-        store.patchGroup(group.id, { unread: true });
+        await store.patchGroup(group.id, { unread: true });
         return threadId;
       },
     }, trigger, payload),

@@ -77,7 +77,7 @@ function response(onHead?: () => void): ServerResponse {
 
 async function fixture() {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+  const bot = await store.createBot({ name: "Scout" }, { seedMessages: false });
   const root = join(DATA_DIR, "task-workspaces", bot.id, bot.threadId);
   mkdirSync(root, { recursive: true });
   const inventory = join(root, "repo-inventory.md");
@@ -143,7 +143,7 @@ describe("POST /api/threads/:threadId/messages/:messageId/file", () => {
 
   it("lets a self-hosted owner open one linked outside-workspace file only on explicit confirmation, never non-owners, hosted workspaces, app data, folders, or unlinked paths", async () => {
     const store = new Store(() => sonnet);
-    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Scout" }, { seedMessages: false });
     const root = join(DATA_DIR, "task-workspaces", bot.id, bot.threadId);
     const outsideDir = join(tmpdir(), `omb-route-outside-${Date.now()}`);
     mkdirSync(root, { recursive: true });

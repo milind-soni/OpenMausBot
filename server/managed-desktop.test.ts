@@ -317,7 +317,7 @@ it("keeps Company models available when moving old references fails", async () =
 
 it("sends new bots to a Company model that can run while enrolled, and disconnecting leaves personal selections untouched", async () => {
   const store = new Store(() => ({ instanceId: "personal", model: "fake-default" }));
-  const { registry, manager } = await setup({ migrate: aliases => { store.renameInstances(new Map(aliases.map(({ from, to }) => [from, to]))); } });
+  const { registry, manager } = await setup({ migrate: async aliases => { await store.renameInstances(new Map(aliases.map(({ from, to }) => [from, to]))); } });
   const value = connection(), companyClaude = companyInstanceId(value, "anthropic");
   const company = (instanceId: string) => manager.owns(instanceId);
   // The personal Claude CLI is installed but signed out, and the local model server is not running.
@@ -329,8 +329,8 @@ it("sends new bots to a Company model that can run while enrolled, and disconnec
   await manager.apply(value);
   expect(selectDefaultModelSelection(await described(), undefined, { company })).toEqual({ instanceId: companyClaude, model: "claude-fixture" });
   expect(selectDefaultModelSelection(await described(true), undefined, { company }).instanceId).toBe("personal");
-  const personalBot = store.createBot({ modelSelection: { instanceId: "personal", model: "fake-default" } }, { seedMessages: false });
-  const companyBot = store.createBot({ modelSelection: { instanceId: companyClaude, model: "claude-fixture" } }, { seedMessages: false });
+  const personalBot = await store.createBot({ modelSelection: { instanceId: "personal", model: "fake-default" } }, { seedMessages: false });
+  const companyBot = await store.createBot({ modelSelection: { instanceId: companyClaude, model: "claude-fixture" } }, { seedMessages: false });
   await manager.migrateIdentity({ portalOrigin: value.portalOrigin, organizationId: value.organizationId, email: value.email, deviceId: value.deviceId });
   await manager.apply(null);
   expect(registry.get(companyClaude)).toBeNull();

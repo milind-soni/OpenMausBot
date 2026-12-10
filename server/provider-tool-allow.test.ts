@@ -60,10 +60,10 @@ describe("provider MCP tool grants", () => {
   it("keeps a saved grant on the bot when a thread starts with an empty list of its own", async () => {
     const { Store } = await import("./store.ts");
     const store = new Store(() => ({ instanceId: "fixture", model: "fixture" }));
-    const bot = store.createBot({ name: "Saved grants fixture" });
+    const bot = await store.createBot({ name: "Saved grants fixture" });
     const key = providerToolAllowKey("fixture", "mcp__composio__COMPOSIO_MULTI_EXECUTE_TOOL", providerToolConfig("composio", {}))!;
-    store.patchBot(bot.id, { alwaysAllow: [key] });
-    const task = store.createTask(bot.id, "Later Ask thread", false, undefined, undefined, "ask");
+    await store.patchBot(bot.id, { alwaysAllow: [key] });
+    const task = await store.createTask(bot.id, "Later Ask thread", false, undefined, undefined, "ask");
     expect(task?.alwaysAllow).toEqual([]);
     expect(savedToolGrant(key, task?.alwaysAllow, store.bot(bot.id)?.alwaysAllow)).toBe(true);
   });

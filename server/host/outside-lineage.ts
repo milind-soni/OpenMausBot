@@ -52,9 +52,9 @@ export function createOutsideLineage(deps: OutsideLineageDeps) {
     return Boolean(bot && store.taskByThread(bot.id, threadId)?.outside);
   };
   /** Once only, and for good: nothing clears it. A room's thread has no record of its own: a payload posted into it is. */
-  const mark = (threadId: string): void => {
+  const mark = async (threadId: string): Promise<void> => {
     const bot = store.botByThread(threadId);
-    if (bot && !store.taskByThread(bot.id, threadId)?.outside) store.patchTask(bot.id, threadId, { outside: true });
+    if (bot && !store.taskByThread(bot.id, threadId)?.outside) await store.patchTask(bot.id, threadId, { outside: true });
   };
 
   /** The conversations that handed this work on, however deep. */

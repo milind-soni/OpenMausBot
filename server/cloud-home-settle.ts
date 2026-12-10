@@ -81,7 +81,7 @@ export function settleCloudHome(deps: CloudHomeSettleDeps): { solo(): boolean; s
       name: (id, person) => authors.wrote(id, person),
       pause: (ids) => { for (const id of ids) deps.routines()?.update(id, { enabled: false }); },
     },
-    unpin: (threadIds) => { for (const threadId of threadIds) store.unpinTaskCwd(threadId); },
+    unpin: async (threadIds) => { for (const threadId of threadIds) await store.unpinTaskCwd(threadId); },
     lines: () => (searched ??= search()),
     ...(deps.restoredNow ? { restoredNow: deps.restoredNow } : {}),
     ...(deps.lastRestore ? { lastRestore: deps.lastRestore } : {}),

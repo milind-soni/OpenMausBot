@@ -48,7 +48,7 @@ function harness(options: { bots?: string[]; on?: boolean } = {}) {
     },
     stoppedResult: () => "Stopped after 3 tries",
   });
-  const add = (title: string, over: { needs?: string[]; forBotId?: string } = {}): BoardItem => {
+  const add = async (title: string, over: { needs?: string[]; forBotId?: string } = {}): Promise<BoardItem> => {
     h.clock += 1;
     return board.create({ groupId: "g1", title, createdBy: MIRA, ...over }, () => {
       const threadId = `t${++h.opened}`;
@@ -67,7 +67,7 @@ function harness(options: { bots?: string[]; on?: boolean } = {}) {
 describe("board dispatcher", () => {
   it("starts nothing in the first two minutes after the server starts, then the oldest ready item", async () => {
     const { h, dispatcher, add, after, state } = harness();
-    const first = add("Draft the post");
+    const first = await add("Draft the post");
     await dispatcher.tick();
     after(BOARD_QUIET_MS - 10);
     await dispatcher.tick();
@@ -81,8 +81,8 @@ describe("board dispatcher", () => {
 
   it("gives one bot one item at a time, and two bots two at once", async () => {
     const one = harness();
-    const a = one.add("A");
-    const b = one.add("B");
+    const a = await one.add("A");
+    const b = await one.add("B");
     one.pastQuiet();
     await one.dispatcher.tick();
     await one.dispatcher.tick();
@@ -94,8 +94,8 @@ describe("board dispatcher", () => {
     expect(one.h.started.map((start) => start.threadId)).toEqual([a.threadId, b.threadId]);
 
     const two = harness({ bots: ["scout", "payroll"] });
-    const c = two.add("C");
-    const d = two.add("D");
+    const c = await two.add("C");
+    const d = await two.add("D");
     two.pastQuiet();
     await two.dispatcher.tick();
     expect(two.h.started.map((start) => [start.threadId, start.botId])).toEqual([[c.threadId, "scout"], [d.threadId, "payroll"]]);
@@ -103,8 +103,8 @@ describe("board dispatcher", () => {
 
   it("gives an item for one bot only to that bot, even when another is free", async () => {
     const { h, dispatcher, add, pastQuiet, end, state, board } = harness({ bots: ["scout", "payroll"] });
-    const busy = add("Busy work", { forBotId: "payroll" });
-    const mine = add("Payroll only", { forBotId: "payroll" });
+    const busy = await add("Busy work", { forBotId: "payroll" });
+    const mine = await add("Payroll only", { forBotId: "payroll" });
     pastQuiet();
     await dispatcher.tick();
     expect(h.started.map((start) => [start.threadId, start.botId])).toEqual([[busy.threadId, "payroll"]]);
@@ -117,7 +117,7 @@ describe("board dispatcher", () => {
 
   it("pauses everything at a spend cap until it lifts, counting no attempt", async () => {
     const { h, dispatcher, add, pastQuiet, after, state } = harness();
-    const item = add("Report");
+    const item = await add("Report");
     pastQuiet();
     h.cap = { resetsAt: h.clock + 3_600_000 };
     await dispatcher.tick();
@@ -135,12 +135,12 @@ describe("board dispatcher", () => {
 
   it("passes over a bot with no model for ten minutes", async () => {
     const { h, dispatcher, add, pastQuiet, after, state } = harness({ bots: ["scout", "payroll"] });
-    const item = add("Report");
+    const item = await add("Report");
     pastQuiet();
     h.noModel.add("scout");
     await dispatcher.tick();
     expect(h.started).toEqual([{ threadId: item.threadId, botId: "payroll", text: "@payroll take Report" }]);
-    const other = add("Other", { forBotId: "scout" });
+    const other = await add("Other", { forBotId: "scout" });
     h.noModel.delete("scout");
     await dispatcher.tick();
     expect(state(other.threadId).state, "scout is still passed over").toBe("ready");
@@ -151,7 +151,7 @@ describe("board dispatcher", () => {
 
   it("hands an item back when its turn ends without settling it, and fails it the third time", async () => {
     const { h, dispatcher, add, pastQuiet, after, end, state } = harness();
-    const item = add("Flaky");
+    const item = await add("Flaky");
     pastQuiet();
     for (let attempt = 1; attempt <= 3; attempt++) {
       await dispatcher.tick();
@@ -170,7 +170,7 @@ describe("board dispatcher", () => {
 
   it("never starts an item twice while its turn runs, and does not reconcile during the quiet minutes", async () => {
     const { h, dispatcher, board, add, after, state } = harness();
-    const item = add("Long");
+    const item = await add("Long");
     board.move(item.threadId, { move: "take", botId: "scout" }, { kind: "dispatcher" });
     after(BOARD_LEASE_MS * 3);
     await dispatcher.tick();
@@ -185,7 +185,7 @@ describe("board dispatcher", () => {
 
   it("looks at nothing off a Team Cloud", async () => {
     const { h, dispatcher, add, pastQuiet } = harness({ on: false });
-    add("Hidden");
+    await add("Hidden");
     pastQuiet();
     await dispatcher.tick();
     expect(h.started).toEqual([]);
@@ -194,13 +194,13 @@ describe("board dispatcher", () => {
 
   it("stays stopped while maintenance or a move holds it, and runs again on start", async () => {
     const { h, dispatcher, add, pastQuiet } = harness();
-    add("Held");
+    await add("Held");
     pastQuiet();
     dispatcher.start();
     dispatcher.stop();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(h.started).toHaveLength(1);
-    const later = add("After the stop");
+    const later = await add("After the stop");
     dispatcher.poke();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(h.started.map((start) => start.threadId)).not.toContain(later.threadId);
@@ -208,8 +208,8 @@ describe("board dispatcher", () => {
 
   it("dispatches a dependent item once what it needs is done", async () => {
     const { h, dispatcher, board, add, pastQuiet, end, state } = harness();
-    const first = add("Write");
-    const second = add("Review", { needs: [first.threadId] });
+    const first = await add("Write");
+    const second = await add("Review", { needs: [first.threadId] });
     expect(second.state).toBe("waiting");
     pastQuiet();
     await dispatcher.tick();
@@ -222,7 +222,7 @@ describe("board dispatcher", () => {
 
   it("hands back an item whose start the server refused, and waits before trying it again", async () => {
     const { h, dispatcher, add, pastQuiet, after, state } = harness();
-    const item = add("Refused");
+    const item = await add("Refused");
     pastQuiet();
     h.refuse = true;
     await dispatcher.tick();
@@ -237,8 +237,8 @@ describe("board dispatcher", () => {
 
   it("frees the bot while its item waits on a person, and takes the item back to work when the person answers", async () => {
     const { h, dispatcher, board, add, pastQuiet, end } = harness();
-    const asked = add("Needs a client");
-    const other = add("Other");
+    const asked = await add("Needs a client");
+    const other = await add("Other");
     pastQuiet();
     await dispatcher.tick();
     board.move(asked.threadId, { move: "ask", question: "Which client?" }, { kind: "bot", botId: "scout" });
@@ -251,8 +251,8 @@ describe("board dispatcher", () => {
 
   it("brings an inbox answer back to the bot that asked once it is free, counting no attempt", async () => {
     const { h, dispatcher, board, add, pastQuiet, end, state } = harness();
-    const asked = add("Needs a client");
-    const other = add("Other");
+    const asked = await add("Needs a client");
+    const other = await add("Other");
     pastQuiet();
     await dispatcher.tick();
     board.move(asked.threadId, { move: "ask", question: "Which client?" }, { kind: "bot", botId: "scout" });
@@ -271,8 +271,8 @@ describe("board dispatcher", () => {
 
   it("wakes an item set aside at its time, to the same bot, which may work on others meanwhile", async () => {
     const { h, dispatcher, board, add, pastQuiet, after, end, state } = harness();
-    const ci = add("Ship");
-    const other = add("Other");
+    const ci = await add("Ship");
+    const other = await add("Other");
     pastQuiet();
     await dispatcher.tick();
     board.move(ci.threadId, { move: "later", at: h.clock + 5 * 60_000, note: "Check CI" }, { kind: "bot", botId: "scout" });
@@ -294,7 +294,7 @@ describe("board dispatcher", () => {
 
   it("hands back an item set aside whose bot left the room", async () => {
     const { h, dispatcher, board, add, pastQuiet, after, end, state } = harness({ bots: ["scout", "payroll"] });
-    const ci = add("Ship", { forBotId: "scout" });
+    const ci = await add("Ship", { forBotId: "scout" });
     pastQuiet();
     await dispatcher.tick();
     board.move(ci.threadId, { move: "later", at: h.clock + 60_000, note: "Check CI" }, { kind: "bot", botId: "scout" });

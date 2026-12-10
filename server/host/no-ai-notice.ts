@@ -29,7 +29,7 @@ export interface NoAiNoticeDeps {
   /** The name a member chose, by their person key. */
   personName(person: string): string | undefined;
   /** Every person's inbox, made after this. */
-  inbox(): { deliver(person: string, delivery: Delivery): { threadId: string } | null };
+  inbox(): { deliver(person: string, delivery: Delivery): Promise<{ threadId: string } | null> };
   /** The language of a line for this person. */
   language: LineLanguage;
   /** The language of a line in this conversation. */
@@ -66,11 +66,11 @@ export function createNoAiNotice(deps: NoAiNoticeDeps) {
   };
 
   /** One inbox line to the owner saying who is waiting; false when the owner can't be reached here yet. */
-  function tellOwner(asker: string): boolean {
+  async function tellOwner(asker: string): Promise<boolean> {
     const owner = teamAiOwner(deps.people(), deps.personName);
     if (!owner) return false;
     const ownerKey = keyOf(owner.email), language = deps.language(ownerKey), name = nameOf(asker);
-    return Boolean(deps.inbox().deliver(ownerKey, {
+    return Boolean(await deps.inbox().deliver(ownerKey, {
       kind: "notice", from: { name, email: asker }, notify: "mention",
       title: serverLine(language, "server.noAi.ownerTitle", { team: deps.team!.name }),
       text: serverLine(language, "server.noAi.ownerLine", { name, team: deps.team!.name }),
@@ -78,9 +78,10 @@ export function createNoAiNotice(deps: NoAiNoticeDeps) {
   }
 
   /** Whoever pressed Send before the owner opened the team is passed on as soon as the owner can be told. */
-  function flush(): void {
+  async function flush(): Promise<void> {
     if (!waiting.length) return;
-    const still = waiting.filter((asker) => !tellOwner(asker));
+    const still: string[] = [];
+    for (const asker of waiting) if (!(await tellOwner(asker))) still.push(asker);
     if (still.length === waiting.length) return;
     for (const asker of waiting) if (!still.includes(asker)) told[keyOf(asker)] = now();
     waiting = still;
@@ -89,7 +90,7 @@ export function createNoAiNotice(deps: NoAiNoticeDeps) {
 
   return {
     /** The refusal for a turn that has no AI on a team, in the words of the conversation's language; null off a team. */
-    refusal(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): NoAiRefusal | null {
+    async refusal(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Promise<NoAiRefusal | null> {
       if (!deps.team || instanceId) return null;
       const language = deps.threadLanguage(threadId);
       const refused = (line: string) => Object.assign(new Error(line), { status: 409, code: "no_ai" as const });
@@ -98,7 +99,7 @@ export function createNoAiNotice(deps: NoAiNoticeDeps) {
       if (asker.role !== "member") return refused(serverLine(language, "server.noAi.admin"));
       const owner = teamAiOwner(deps.people(), deps.personName);
       const key = keyOf(asker.email), last = told[key], recently = last !== undefined && now() - last < DAY_MS;
-      if (owner && (recently || tellOwner(asker.email))) {
+      if (owner && (recently || await tellOwner(asker.email))) {
         if (!recently) { told[key] = now(); save(); }
         return refused(serverLine(language, "server.noAi.member", { owner: owner.name }));
       }

@@ -32,8 +32,8 @@ afterEach(async () => {
 /** `seen`: which conversations a paired person (x-session) can read; the owner on this computer sees everything. */
 async function fixture(seen: (person: string, threadId: string) => boolean = () => true, options: { everything?: boolean; live?: (person: string) => boolean; starters?: StarterSource } = {}) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
-  const other = store.createBot({ name: "Other" });
+  const bot = await store.createBot({ name: "Scout" });
+  const other = await store.createBot({ name: "Other" });
   const chatApps: ChatApps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false, references: () => [...appDocRefs(), ...localAppDocRefs(DATA_DIR)] });
   const localApps: LocalApps = createLocalApps({ chat: store, docs: chatApps.docs, dataDir: DATA_DIR, ...(options.starters ? { starters: options.starters } : {}) });
   closers.push(chatApps, localApps);
@@ -148,10 +148,10 @@ describe("local apps", () => {
 
   it("lives on after its conversation is deleted, folder files and all", async () => {
     const { store, bot, folderPage, save, call, chatApps, base } = await fixture();
-    const thread = store.createTask(bot.id, "Dashboards")!.threadId!;
+    const thread = (await store.createTask(bot.id, "Dashboards"))!.threadId!;
     const messageId = await folderPage(thread);
     const id = (await save(messageId, undefined, thread)).body.app.id;
-    store.deleteTask(bot.id, thread);
+    await store.deleteTask(bot.id, thread);
     expect(chatApps.sweep()).toBe(0);
     const swept = chatApps.docs.sweep([...appDocRefs(), ...localAppDocRefs(DATA_DIR)], Date.now() + APP_DOCS_SWEEP_GRACE_MS + 1_000);
     expect(swept).toBe(0);
@@ -167,9 +167,9 @@ describe("local apps", () => {
 
   it("removing the app lets its documents be swept", async () => {
     const { store, bot, page, save, call, chatApps } = await fixture();
-    const thread = store.createTask(bot.id, "Scratch")!.threadId!;
+    const thread = (await store.createTask(bot.id, "Scratch"))!.threadId!;
     const id = (await save(page("<p>only here</p>", "Scratch", thread), undefined, thread)).body.app.id;
-    store.deleteTask(bot.id, thread);
+    await store.deleteTask(bot.id, thread);
     const later = Date.now() + APP_DOCS_SWEEP_GRACE_MS + 1_000;
     expect(chatApps.docs.sweep([...appDocRefs(), ...localAppDocRefs(DATA_DIR)], later)).toBe(0);
     expect((await call("DELETE", `/api/local-apps/${id}`)).body).toEqual({ ok: true });
@@ -190,7 +190,7 @@ describe("local apps", () => {
     const mcp = store.appendMessage(bot.threadId, { role: "bot", kind: "app", text: "Get time", from: { botId: bot.id },
       app: { v: 1, source: "mcp", title: "Get time", doc: stored.doc, rev: 0, bytes: 11, border: true, network: { connect: [], resources: [] }, mcp: { server: "basic", tool: "get-time", resourceUri: "ui://basic/view" } } } as never).id;
     expect((await save(mcp)).status).toBe(409);
-    const room = store.createGroup("Launch", [bot.id, other.id]);
+    const room = await store.createGroup("Launch", [bot.id, other.id]);
     expect((await save(mine, undefined, room.threadId)).status).toBe(409);
   });
 

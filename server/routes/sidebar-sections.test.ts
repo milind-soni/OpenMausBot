@@ -12,14 +12,14 @@ beforeEach(() => {
 });
 
 describe("a department refusal the store words", () => {
-  it("carries its key, with the store's English unchanged", () => {
+  it("carries its key, with the store's English unchanged", async () => {
     const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-    store.createBot({ name: "Scout", section: "Delivery" });
-    const missing = store.deleteSection("Nowhere")!;
-    expect(storeRefusal(store.renameSection("Nowhere", "Elsewhere")!)).toEqual(storeRefusal(missing));
-    const badName = store.renameSection("Delivery", "Bad\u0001name")!;
-    expect(storeRefusal(missing)).toEqual({ error: "No such department", errorKey: "serverError.department.notFound" });
-    expect(storeRefusal(badName)).toEqual({
+    await store.createBot({ name: "Scout", section: "Delivery" });
+    const missing = store.deleteSection("Nowhere");
+    expect(storeRefusal(store.renameSection("Nowhere", "Elsewhere")!)).toEqual(storeRefusal(missing!));
+    const badName = store.renameSection("Delivery", "Bad\u0001name");
+    expect(storeRefusal(missing!)).toEqual({ error: "No such department", errorKey: "serverError.department.notFound" });
+    expect(storeRefusal(badName!)).toEqual({
       error: "Department name must be 1 to 60 characters without control characters", errorKey: "serverError.department.nameRule",
     });
   });

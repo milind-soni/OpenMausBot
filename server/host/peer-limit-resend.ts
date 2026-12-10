@@ -191,7 +191,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       return false;
     };
     if (deps.generation(threadId) !== turn.generation) return giveUp();
-    setImmediate(() => {
+    setImmediate(async () => {
       // Stop, deletion, a new send, or any replacement generation wins.
       const current = store.projectBotForTask(turn.botId, threadId);
       if (!current || deps.generation(threadId) !== turn.generation || deps.blocked(turn.botId, threadId)
@@ -210,7 +210,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
       if (refusal || !checked.ok) return giveUp(refusal);
       try {
         deps.assertWithinBudget();
-        store.switchTaskModel(turn.botId, threadId, checked.selection, false, false, { ...deps.hostedModels?.resetTask(from, checked.selection), rewound: true });
+        await store.switchTaskModel(turn.botId, threadId, checked.selection, false, false, { ...deps.hostedModels?.resetTask(from, checked.selection), rewound: true });
       } catch (error) {
         return giveUp(error instanceof Error ? error.message : String(error));
       }

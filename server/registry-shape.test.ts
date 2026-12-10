@@ -31,26 +31,26 @@ function normalized(value: unknown, ids = new Map<string, string>()): unknown {
 
 /** A small folder with what a person makes in the first minutes: two bots, extra threads with the bookkeeping a turn
  * leaves on them, a room with two threads and a direct chat. */
-function seedFolder(): { store: Store; ada: string; ben: string } {
+async function seedFolder(): Promise<{ store: Store; ada: string; ben: string }> {
   const store = new Store(selection);
-  const ada = store.createBot({ name: "Ada", title: "Researcher", description: "Reads papers", soul: "Be brief." });
+  const ada = await store.createBot({ name: "Ada", title: "Researcher", description: "Reads papers", soul: "Be brief." });
   vi.advanceTimersByTime(1_000);
-  const ben = store.createBot({ name: "Ben", section: "Engineering" });
+  const ben = await store.createBot({ name: "Ben", section: "Engineering" });
   vi.advanceTimersByTime(1_000);
-  const second = store.createTask(ada.id, "Second thread", false)!;
+  const second = (await store.createTask(ada.id, "Second thread", false))!;
   vi.advanceTimersByTime(1_000);
-  const third = store.createTask(ada.id, "Third thread", true, undefined, undefined, "full")!;
-  store.renameTask(ada.id, second.threadId, "Renamed thread");
+  const third = (await store.createTask(ada.id, "Third thread", true, undefined, undefined, "full"))!;
+  await store.renameTask(ada.id, second.threadId, "Renamed thread");
   store.setResumeCursor(ada.id, "claude", "session-a", ada.threadId);
   store.markTaskDispatched(ada.id, ada.threadId, "claude");
-  store.setTaskAskedAt(ada.id, ada.threadId, START + 500);
-  store.patchTask(ada.id, second.threadId, { pinned: true, unread: true, snoozedUntil: START + 86_400_000 });
-  store.patchTask(ada.id, third.threadId, { archivedAt: START + 3_000 });
+  await store.setTaskAskedAt(ada.id, ada.threadId, START + 500);
+  await store.patchTask(ada.id, second.threadId, { pinned: true, unread: true, snoozedUntil: START + 86_400_000 });
+  await store.patchTask(ada.id, third.threadId, { archivedAt: START + 3_000 });
   vi.advanceTimersByTime(1_000);
-  const room = store.createGroup("Launch", [ada.id, ben.id], false, "Engineering", { bulletin: "Ship on Friday." });
-  const roomThread = store.createGroupTask(room.id, "Room follow-up", false)!;
-  store.patchGroupTask(room.id, roomThread.threadId, { pinned: true });
-  store.createGroup("Ada and Ben", [ada.id, ben.id], true);
+  const room = await store.createGroup("Launch", [ada.id, ben.id], false, "Engineering", { bulletin: "Ship on Friday." });
+  const roomThread = (await store.createGroupTask(room.id, "Room follow-up", false))!;
+  await store.patchGroupTask(room.id, roomThread.threadId, { pinned: true });
+  await store.createGroup("Ada and Ben", [ada.id, ben.id], true);
   return { store, ada: ada.id, ben: ben.id };
 }
 
@@ -66,7 +66,7 @@ describe("the registry as persisted today (format 1)", () => {
   });
 
   it("keeps bots with their threads in bots.json and rooms with theirs in groups.json, in this exact shape", async () => {
-    seedFolder();
+    await seedFolder();
     const ids = new Map<string, string>();
     const registry = readRegistry(DATA_DIR);
     const bots = normalized(registry.bots, ids);
@@ -75,8 +75,8 @@ describe("the registry as persisted today (format 1)", () => {
     await expect(`${JSON.stringify(rooms, null, 2)}\n`).toMatchFileSnapshot(`${GOLDEN}/groups.json`);
   });
 
-  it("writes each file as one line of JSON that the helper reads back unchanged", () => {
-    seedFolder();
+  it("writes each file as one line of JSON that the helper reads back unchanged", async () => {
+    await seedFolder();
     for (const [part, name] of Object.entries(REGISTRY_FILES) as [keyof typeof REGISTRY_FILES, string][]) {
       const text = fileText(name);
       expect(text.includes("\n"), name).toBe(false);
@@ -84,8 +84,8 @@ describe("the registry as persisted today (format 1)", () => {
     }
   });
 
-  it("loads a folder saved today without rewriting either file", () => {
-    const { ada } = seedFolder();
+  it("loads a folder saved today without rewriting either file", async () => {
+    const { ada } = await seedFolder();
     const before = Object.values(REGISTRY_FILES).map(fileText);
     vi.advanceTimersByTime(60_000);
     const reloaded = new Store(selection);

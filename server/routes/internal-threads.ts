@@ -103,7 +103,7 @@ export function createInternalThreadRoutes(deps: {
         return json(res, 409, { error: `#${task.title} holds an automation's results and keeps its name` });
       }
       const previous = task.title;
-      const renamed = store.renameTask(from.id, fromThreadId, threadTitleFrom(title));
+      const renamed = await store.renameTask(from.id, fromThreadId, threadTitleFrom(title));
       if (!renamed) return json(res, 404, { error: "this conversation is not one of your own threads" });
       return json(res, 200, { renamed: true, title: renamed.title, previous });
     }
@@ -115,7 +115,7 @@ export function createInternalThreadRoutes(deps: {
       }
       const body = await deps.readBody() as { mainThreadId?: unknown; clear?: unknown } | null;
       if (body?.clear === true) {
-        store.patchBot(from.id, mainThreadChoicePatch([], null)!);
+        await store.patchBot(from.id, mainThreadChoicePatch([], null)!);
         return json(res, 200, { cleared: true });
       }
       const threadId = typeof body?.mainThreadId === "string" && body.mainThreadId.trim() ? body.mainThreadId.trim() : fromThreadId;
@@ -128,7 +128,7 @@ export function createInternalThreadRoutes(deps: {
         const why = task.routineRunId ? "it holds an automation run" : task.archivedAt !== undefined ? "it is archived" : "it is not one of your conversations that can be main";
         return json(res, 409, { error: `#${task.title} cannot be your main thread: ${why}` });
       }
-      store.patchBot(from.id, choice);
+      await store.patchBot(from.id, choice);
       return json(res, 200, { threadId, title: task.title });
     }
     // chat_folders: a bot lists and creates its own sidebar folders and moves its own threads, under the person's rules.
@@ -155,7 +155,7 @@ export function createInternalThreadRoutes(deps: {
         if (body?.emoji != null && !isProjectEmoji(body.emoji)) return json(res, 400, { error: "emoji must be a single emoji, or left out" });
         const existing = sameName(name)[0];
         if (existing) return json(res, 200, { folder: existing, existed: true });
-        const folder = store.createProject(from.id, name, isProjectEmoji(body?.emoji) ? body.emoji : undefined);
+        const folder = await store.createProject(from.id, name, isProjectEmoji(body?.emoji) ? body.emoji : undefined);
         if (!folder) return json(res, 404, { error: "your bot is gone" });
         return json(res, 200, { folder });
       }
@@ -172,7 +172,7 @@ export function createInternalThreadRoutes(deps: {
       if (wanted && named.length === 0) return json(res, 404, { error: `you have no folder named "${wanted}" — create it first, or call chat_folders with action list` });
       if (named.length > 1) return json(res, 409, { error: `you have ${named.length} folders named "${wanted}" — use the folder id from chat_folders list` });
       const folder = named[0];
-      if (!store.patchTask(from.id, threadId, { projectId: folder?.id })) return json(res, 404, { error: "that thread is gone" });
+      if (!await store.patchTask(from.id, threadId, { projectId: folder?.id })) return json(res, 404, { error: "that thread is gone" });
       return json(res, 200, { threadId, title: task.title, folder: folder ?? null });
     }
     // close_thread folds a thread, never deletes it (a person's confirmed action), and never while it runs.
@@ -211,8 +211,8 @@ export function createInternalThreadRoutes(deps: {
       from: { botId: from.id, name: from.name, color: from.color },
       tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.closedBy", { bot: from.name }), ok: true },
     });
-    if (task.unread) store.patchTask(owner.id, threadId, { unread: false });
-    store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: Date.now() });
+    if (task.unread) await store.patchTask(owner.id, threadId, { unread: false });
+    await store.setTaskClosedBy(owner.id, threadId, { botId: from.id, name: from.name, at: Date.now() });
     return json(res, 200, { closed: true, threadId, title: task.title, botName: owner.name, archived: task.archivedAt !== undefined });
   };
 }

@@ -225,7 +225,7 @@ describe("a moved Bot's chat from the Grok Bot app", () => {
 
   it("brings it into one new thread on the bot, as a record that starts nothing, and a retry adds nothing", async () => {
     const { call, store } = await serve({ home: grokHome() });
-    const bot = store.createBot({ name: "Drew" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Drew" }, { seedMessages: false });
     const first = await call("POST", HISTORY, { body: { botId: bot.id, grokName: "Drew" } });
     expect(first.headers.get("cache-control")).toBe("no-store");
     expect(await first.json()).toEqual({ messages: 3 });
@@ -242,12 +242,12 @@ describe("a moved Bot's chat from the Grok Bot app", () => {
 
   it("says why no chat came over, and makes no thread then", async () => {
     const noApp = await serve();
-    const quiet = noApp.store.createBot({ name: "Drew" }, { seedMessages: false });
+    const quiet = await noApp.store.createBot({ name: "Drew" }, { seedMessages: false });
     expect(await (await noApp.call("POST", HISTORY, { body: { botId: quiet.id, grokName: "Drew" } })).json()).toEqual({ reason: "noApp" });
     expect(threads(noApp.store, quiet.id)).toEqual([]);
 
     const twins = await serve({ home: grokHome([{ id: "1731b8e0-0000-4000-8000-000000000001", name: "New Bot" }, { id: "28ae2014-0000-4000-8000-000000000002", name: "New Bot" }]) });
-    const twin = twins.store.createBot({ name: "New Bot" }, { seedMessages: false });
+    const twin = await twins.store.createBot({ name: "New Bot" }, { seedMessages: false });
     expect(await (await twins.call("POST", HISTORY, { body: { botId: twin.id, grokName: "New Bot" } })).json()).toEqual({ reason: "ambiguous" });
     expect(threads(twins.store, twin.id)).toEqual([]);
     expect(await (await twins.call("POST", HISTORY, { body: { botId: twin.id, grokName: "New Bot 1731b8e0" } })).json()).toEqual({ messages: 3 });
@@ -255,11 +255,11 @@ describe("a moved Bot's chat from the Grok Bot app", () => {
 
   it("answers only the owner's own loopback on the desktop app, and only a POST naming a bot that is here", async () => {
     const local = await serve({ home: grokHome() });
-    const bot = local.store.createBot({ name: "Drew" }, { seedMessages: false });
+    const bot = await local.store.createBot({ name: "Drew" }, { seedMessages: false });
     const body = { botId: bot.id, grokName: "Drew" };
     for (const auth of ["paired", "service"]) expect((await local.call("POST", HISTORY, { auth, body })).status, auth).toBe(403);
     const hosted = await serve({ local: false, home: grokHome() });
-    const hostedBot = hosted.store.createBot({ name: "Drew" }, { seedMessages: false });
+    const hostedBot = await hosted.store.createBot({ name: "Drew" }, { seedMessages: false });
     expect((await hosted.call("POST", HISTORY, { body: { ...body, botId: hostedBot.id } })).status).toBe(403);
     expect((await local.call("GET", HISTORY)).status).toBe(405);
     expect((await local.call("POST", HISTORY, { body: JSON.stringify(body), type: "text/plain" })).status).toBe(415);

@@ -24,7 +24,7 @@ export function createSetupRecovery(store: Pick<Store, "bot" | "setTaskActivity"
       markedAt.set(key(botId, threadId), now());
     },
     /** A turn of the bot completed successfully in this conversation. */
-    succeeded(botId: string, threadId: string, turn: Turn): void {
+    async succeeded(botId: string, threadId: string, turn: Turn): Promise<void> {
       if (turn.replayed || turn.stopped) return;
       const bot = store.bot(botId);
       const done = bot?.tasks?.find((task) => task.threadId === threadId);
@@ -38,7 +38,7 @@ export function createSetupRecovery(store: Pick<Store, "bot" | "setTaskActivity"
         if (task.activity !== "dead" || engineOf(task) !== engine) continue;
         if ((markedAt.get(key(botId, task.threadId)) ?? 0) >= startedAt) continue;
         markedAt.delete(key(botId, task.threadId));
-        store.setTaskActivity(botId, task.threadId, "idle");
+        await store.setTaskActivity(botId, task.threadId, "idle");
       }
     },
   };

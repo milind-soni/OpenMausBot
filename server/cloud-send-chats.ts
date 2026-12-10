@@ -176,8 +176,8 @@ const settingsSchema = z.object({
 
 /** A setting My Cloud's copy of a conversation lacks takes this computer's; one it has stays its own. The audience floor
  * only ever narrows. How many conversations changed. */
-export function adoptConversationSettings(store: CloudSendChatsDeps["store"], conversations: z.infer<typeof settingsSchema>["conversations"],
-  allowed: { instance(id: string): boolean; approval(selection: ModelSelection, mode: ApprovalMode): boolean }): number {
+export async function adoptConversationSettings(store: CloudSendChatsDeps["store"], conversations: z.infer<typeof settingsSchema>["conversations"],
+  allowed: { instance(id: string): boolean; approval(selection: ModelSelection, mode: ApprovalMode): boolean }): Promise<number> {
   let changed = 0;
   for (const { threadId, settings } of conversations) {
     const { bot, room } = ownerOf(store, threadId);
@@ -193,16 +193,16 @@ export function adoptConversationSettings(store: CloudSendChatsDeps["store"], co
       }
       if (task.snoozedUntil === undefined && settings.snoozedUntil !== undefined) patch.snoozedUntil = settings.snoozedUntil;
       if (task.projectId === undefined && settings.projectId && bot.projects?.some((project) => project.id === settings.projectId)) patch.projectId = settings.projectId;
-      if (Object.keys(patch).length && store.patchTask(bot.id, threadId, patch)) changed++;
+      if (Object.keys(patch).length && await store.patchTask(bot.id, threadId, patch)) changed++;
       continue;
     }
     if (!room) continue;
     let touched = false;
     const task = room.tasks?.find((candidate) => candidate.threadId === threadId);
-    if (task && task.turnTimeoutMinutes === undefined && settings.turnTimeoutMinutes !== undefined) touched = Boolean(store.patchGroupTask(room.id, threadId, { turnTimeoutMinutes: settings.turnTimeoutMinutes })) || touched;
+    if (task && task.turnTimeoutMinutes === undefined && settings.turnTimeoutMinutes !== undefined) touched = Boolean(await store.patchGroupTask(room.id, threadId, { turnTimeoutMinutes: settings.turnTimeoutMinutes })) || touched;
     if (settings.audienceFloor !== undefined) {
       const floor = narrowestAudience([room.audienceFloor, settings.audienceFloor]);
-      if (!audienceEquals(floor, room.audienceFloor ?? "everyone")) touched = Boolean(store.patchGroup(room.id, { audienceFloor: floor === "everyone" ? undefined : floor as BotVisibility })) || touched;
+      if (!audienceEquals(floor, room.audienceFloor ?? "everyone")) touched = Boolean(await store.patchGroup(room.id, { audienceFloor: floor === "everyone" ? undefined : floor as BotVisibility })) || touched;
     }
     if (touched) changed++;
   }

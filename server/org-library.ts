@@ -590,7 +590,7 @@ export class OrgLibrary {
       (add.expect.leader === null || store.bot(live.bots[add.expect.leader] ?? "")?.chiefOfStaff === true);
   }
 
-  private discardPartial(installId: string, live: LiveRecords): void {
+  private async discardPartial(installId: string, live: LiveRecords): Promise<void> {
     const { store, routines } = this.deps;
     const botIds = new Set(Object.values(live.bots));
     for (const routine of routines.listRoutines()) {
@@ -611,9 +611,9 @@ export class OrgLibrary {
     const groups = store.groups.filter((group) => group.installedPackage?.installId === installId ||
       (!group.installedPackage && section !== undefined && sectionKey(group.section) === section &&
         group.memberIds.length > 0 && group.memberIds.every((id) => botIds.has(id))));
-    for (const group of groups) store.deleteGroup(group.id);
-    for (const id of botIds) store.deleteBot(id);
-    if (section && store.sections.includes(section)) store.changeEmptySection(section, null);
+    for (const group of groups) await store.deleteGroup(group.id);
+    for (const id of botIds) await store.deleteBot(id);
+    if (section && store.sections.includes(section)) await store.changeEmptySection(section, null);
     console.warn(`[org-library] removed a team that was only partly added when OpenMausBot stopped; it can be added again from the shelf`);
   }
 

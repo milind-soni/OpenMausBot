@@ -24,18 +24,18 @@ describe("what bots.json holds, and when", () => {
   });
 
   /** What a turn's end writes that may wait: its usage, the context reading's model, and the turn's own unread mark. */
-  function turnEnd(store: Store, botId: string, threadId: string): void {
-    store.addTaskUsage(botId, threadId, { input: 100, output: 10, costUsd: null });
-    store.patchTask(botId, threadId, { lastContextModel: "claude:claude-sonnet-5" });
-    store.patchTask(botId, threadId, { unread: true }, { turnEnd: true });
+  async function turnEnd(store: Store, botId: string, threadId: string): Promise<void> {
+    await store.addTaskUsage(botId, threadId, { input: 100, output: 10, costUsd: null });
+    await store.patchTask(botId, threadId, { lastContextModel: "claude:claude-sonnet-5" });
+    await store.patchTask(botId, threadId, { unread: true }, { turnEnd: true });
   }
 
   it("writes the harmless end-of-turn changes once, a bounded moment later, however many turns end together", async () => {
     const store = new Store(selection);
-    const bots = Array.from({ length: 6 }, (_, i) => store.createBot({ name: `Bot ${i}` }, { seedMessages: false }));
+    const bots = await Promise.all(Array.from({ length: 6 }, (_, i) => store.createBot({ name: `Bot ${i}` }, { seedMessages: false })));
     const before = written();
     for (let n = 0; n < 3; n++) {
-      for (const bot of bots) turnEnd(store, bot.id, bot.threadId);
+      for (const bot of bots) await turnEnd(store, bot.id, bot.threadId);
       await vi.advanceTimersByTimeAsync(5);
       expect(written(), "nothing is written while the changes are still arriving").toBe(before);
     }
@@ -52,9 +52,9 @@ describe("what bots.json holds, and when", () => {
     expect(written(), "one write for the lot").toBe(once);
   });
 
-  it("holds everything else before the call returns, with the end-of-turn changes that were waiting", () => {
+  it("holds everything else before the call returns, with the end-of-turn changes that were waiting", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Maus" }, { seedMessages: false }), threadId = bot.threadId;
+    const bot = await store.createBot({ name: "Maus" }, { seedMessages: false }), threadId = bot.threadId;
     const task = (saved: BotRecord) => saved.tasks!.find((candidate) => candidate.threadId === threadId)!;
     const durable: Array<[string, () => void, (saved: BotRecord) => void]> = [
       ["an engine session", () => store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, threadId),
@@ -75,8 +75,8 @@ describe("what bots.json holds, and when", () => {
       ["a new thread", () => store.createTask(bot.id, "Second thread", false), (saved) => expect(saved.tasks!.map((candidate) => candidate.title)).toContain("Second thread")],
       ["the bot's own settings", () => store.patchBot(bot.id, { name: "Renamed" }), (saved) => expect(saved.name).toBe("Renamed")],
     ];
-    durable.forEach(([what, change, check], n) => {
-      turnEnd(store, bot.id, threadId);
+    for (const [n, [what, change, check]] of durable.entries()) {
+      await turnEnd(store, bot.id, threadId);
       expect(waitingSaves(), what).toBe(1);
       change();
       const saved = onDisk(bot.id);
@@ -85,14 +85,14 @@ describe("what bots.json holds, and when", () => {
       const now = written();
       flushLaterSaves();
       expect(written(), `${what}: nothing is left waiting`).toBe(now);
-    });
+    }
   });
 
-  it("does not hold back the unread mark that wakes a snoozed thread", () => {
+  it("does not hold back the unread mark that wakes a snoozed thread", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Maus" }, { seedMessages: false });
-    store.patchTask(bot.id, bot.threadId, { snoozedUntil: 0 });
-    store.patchTask(bot.id, bot.threadId, { unread: true });
+    const bot = await store.createBot({ name: "Maus" }, { seedMessages: false });
+    await store.patchTask(bot.id, bot.threadId, { snoozedUntil: 0 });
+    await store.patchTask(bot.id, bot.threadId, { unread: true });
     const now = written();
     flushLaterSaves();
     expect(written(), "nothing of it was left waiting").toBe(now);
@@ -101,30 +101,30 @@ describe("what bots.json holds, and when", () => {
     expect(task.snoozedUntil).toBeUndefined();
   });
 
-  it("writes what is waiting when flushed, as shutdown and a backup do, and at a clean exit but not after a fatal one", () => {
+  it("writes what is waiting when flushed, as shutdown and a backup do, and at a clean exit but not after a fatal one", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Maus" }, { seedMessages: false });
-    turnEnd(store, bot.id, bot.threadId);
+    const bot = await store.createBot({ name: "Maus" }, { seedMessages: false });
+    await turnEnd(store, bot.id, bot.threadId);
     expect(onDisk(bot.id).tasks![0]!.usage).toBeUndefined();
     // 1: an uncaught exception; 70: the crash guard's fatal exit (server/crash-guard.ts).
     for (const fatal of [1, 70]) flushAtCleanExit(fatal);
     expect(onDisk(bot.id).tasks![0]!.usage, "a fatal exit leaves the last whole file").toBeUndefined();
     flushAtCleanExit(RESTART_EXIT_CODE);
     expect(onDisk(bot.id).tasks![0]).toMatchObject({ usage: { turns: 1 } });
-    turnEnd(store, bot.id, bot.threadId);
+    await turnEnd(store, bot.id, bot.threadId);
     flushLaterSaves();
     expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.usage?.turns).toBe(2);
   });
 
-  it("names the changed thread on each bookkeeping event, so its frame can carry that thread alone", () => {
+  it("names the changed thread on each bookkeeping event, so its frame can carry that thread alone", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Maus" }, { seedMessages: false });
-    const second = store.createTask(bot.id, "Second thread")!;
+    const bot = await store.createBot({ name: "Maus" }, { seedMessages: false });
+    const second = (await store.createTask(bot.id, "Second thread"))!;
     const events: unknown[] = [];
     store.onChange((change) => { if (change.type === "bot") events.push(change); });
-    turnEnd(store, bot.id, second.threadId);
+    await turnEnd(store, bot.id, second.threadId);
     store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, second.threadId);
-    store.setTaskAskedAt(bot.id, second.threadId, 1_000);
+    await store.setTaskAskedAt(bot.id, second.threadId, 1_000);
     store.setTaskActivity(bot.id, second.threadId, "working");
     expect(events.length).toBeGreaterThanOrEqual(6);
     for (const event of events) expect(event).toEqual({ type: "bot", botId: bot.id, threadId: second.threadId });

@@ -21,10 +21,10 @@ beforeEach(() => {
 
 type Run = ReturnType<NonNullable<TodaySources["routines"]>["listRuns"]>[number];
 
-function world() {
+async function world() {
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-  const atlas = store.createBot({ name: "Atlas", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
-  const pepper = store.createBot({ name: "Pepper", modelSelection: { instanceId: "codex", model: "gpt-5.5" } });
+  const atlas = await store.createBot({ name: "Atlas", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+  const pepper = await store.createBot({ name: "Pepper", modelSelection: { instanceId: "codex", model: "gpt-5.5" } });
   const runs: Run[] = [];
   const routineList: Array<{ botId: string; groupId?: string }> = [];
   const parked: TodaySources["parked"][number][] = [];
@@ -50,9 +50,9 @@ function world() {
 
 const ADMIN: TodayViewer = { admin: true, thread: () => true, routine: () => true };
 
-function seededDay() {
-  const w = world();
-  const briefing = w.store.createTask(w.atlas.id, "Morning briefing · Oct 17", false)!;
+async function seededDay() {
+  const w = await world();
+  const briefing = (await w.store.createTask(w.atlas.id, "Morning briefing · Oct 17", false))!;
   w.tool(briefing.threadId, at(9, 0, 10), "mcp__composio__GMAIL_FETCH_EMAILS", true, { turnId: "t1" });
   w.tool(briefing.threadId, at(9, 0, 40), "mcp__composio__GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", true, { turnId: "t1" });
   w.tool(briefing.threadId, at(9, 1), "mcp__composio__GMAIL_CREATE_EMAIL_DRAFT", true, { turnId: "t1" });
@@ -66,7 +66,7 @@ function seededDay() {
   w.tool(w.atlas.threadId, at(10, 1, 20), "mcp__composio__GMAIL_SEND_EMAIL", false, { turnId: "t2", output: "Error: invalid recipient" });
   w.digest(w.atlas.threadId, w.atlas.id, at(10, 2), "t2", "**Sent** the refund reply to Sam. It went out at 10:01.", true, asked.id);
 
-  const sweep = w.store.createTask(w.pepper.id, "Lead list", false)!;
+  const sweep = (await w.store.createTask(w.pepper.id, "Lead list", false))!;
   const peer = w.say(sweep.threadId, { role: "user", kind: "text", text: "Post the lead list", at: at(11), peerAsk: { botId: w.atlas.id, name: "Atlas" } });
   w.tool(sweep.threadId, at(11, 2), "COMPOSIO_MULTI_EXECUTE_TOOL", true, { turnId: "t3",
     input: JSON.stringify({ tools: [{ tool_slug: "SLACK_SEND_MESSAGE", arguments: {} }, { tool_slug: "HUBSPOT_CREATE_CONTACT", arguments: {} }] }) });
@@ -77,7 +77,7 @@ function seededDay() {
   w.digest(w.pepper.threadId, w.pepper.id, at(12, 20, 5), "t4", "", false, api.id);
   w.fail(w.pepper.threadId, at(13), "turn interrupted — OpenMausBot restarted");
 
-  const digestTask = w.store.createTask(w.pepper.id, "Inbox digest", false)!;
+  const digestTask = (await w.store.createTask(w.pepper.id, "Inbox digest", false))!;
   w.runs.push({ id: "run-digest", routineId: "r-digest", routineName: "Inbox digest", botId: w.pepper.id, status: "completed", manual: true,
     triggerSource: "manual", threadId: digestTask.threadId, scheduledFor: at(14), startedAt: at(14), finishedAt: at(14, 0, 30) });
   w.runs.push({ id: "run-leads", routineId: "r-leads", routineName: "Lead sweep", botId: w.pepper.id, status: "failed", manual: false,
@@ -95,8 +95,8 @@ function seededDay() {
 }
 
 describe("today's report", () => {
-  it("counts finished outcomes once, routines OK and failed, and the minutes they stand for", () => {
-    const w = seededDay();
+  it("counts finished outcomes once, routines OK and failed, and the minutes they stand for", async () => {
+    const w = await seededDay();
     const report = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);
     expect(report.tiles).toEqual([
       { category: "emailRead", count: 2 }, { category: "draft", count: 1 }, { category: "emailSent", count: 1 },
@@ -109,8 +109,8 @@ describe("today's report", () => {
     expect(report.until).toBe(NOW);
   });
 
-  it("lists each finished piece of work once, newest first, with who started it and what it produced", () => {
-    const w = seededDay();
+  it("lists each finished piece of work once, newest first, with who started it and what it produced", async () => {
+    const w = await seededDay();
     const { lines, moreLines } = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);
     expect(lines.map(({ id: _id, ...line }) => line)).toEqual([
       { at: at(14, 0, 30), botId: w.pepper.id, threadId: w.digestTask.threadId, routineId: "r-digest", title: "Inbox digest", ok: true, startedBy: "manual", outcomes: { report: 1 } },
@@ -125,8 +125,8 @@ describe("today's report", () => {
     expect(moreLines).toBe(0);
   });
 
-  it("opens a run where it reported, and lists no run that found nothing new", () => {
-    const w = seededDay();
+  it("opens a run where it reported, and lists no run that found nothing new", async () => {
+    const w = await seededDay();
     const brief = w.runs.find((run) => run.id === "run-brief")!;
     brief.report = { state: "posted", threadId: w.atlas.threadId, messageId: "report-line" };
     w.runs.find((run) => run.id === "run-digest")!.report = { state: "quiet" };
@@ -136,8 +136,8 @@ describe("today's report", () => {
     expect(report.routines).toEqual({ ok: 2, failed: 2 });
   });
 
-  it("reads a longer window back to its start, and never further than eight days", () => {
-    const w = seededDay();
+  it("reads a longer window back to its start, and never further than eight days", async () => {
+    const w = await seededDay();
     const week = todayReport(w.sources(), ADMIN, MIDNIGHT - 6 * 24 * HOUR, NOW);
     expect(week.tiles).toContainEqual({ category: "doc", count: 1 });
     expect(week.lines.at(-1)).toMatchObject({ title: "Filed the weekly notes in Notion.", outcomes: { doc: 1 } });
@@ -145,9 +145,9 @@ describe("today's report", () => {
     expect(todayReport(w.sources(), ADMIN, NOW + HOUR, NOW).since).toBe(NOW);
   });
 
-  it("shows a member only the bots they can see", () => {
-    const w = seededDay();
-    w.store.patchBot(w.pepper.id, { visibility: "admins" });
+  it("shows a member only the bots they can see", async () => {
+    const w = await seededDay();
+    await w.store.patchBot(w.pepper.id, { visibility: "admins" });
     const visible = new VisibleSet(w.store.bots, w.store.groups, { kind: "member", email: "ada@example.test" });
     const member: TodayViewer = { admin: false, thread: (id) => visible.thread(id), routine: (run) => routineVisible(run, visible) };
     const report = todayReport(w.sources(), member, MIDNIGHT, NOW);
@@ -159,8 +159,8 @@ describe("today's report", () => {
     expect(todayReport(w.sources(), { ...member, thread: (id) => everyone.thread(id), routine: (run) => routineVisible(run, everyone) }, MIDNIGHT, NOW).lines).toHaveLength(8);
   });
 
-  it("caps the lines it returns and says how many more there were", () => {
-    const w = world();
+  it("caps the lines it returns and says how many more there were", async () => {
+    const w = await world();
     for (let i = 0; i < 305; i++) w.digest(w.atlas.threadId, w.atlas.id, at(10) + i * 1_000, `turn-${i}`, `Answer ${i}.`, true);
     const report = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);
     expect(report.lines).toHaveLength(300);
@@ -172,12 +172,12 @@ describe("today's report", () => {
 describe("needs you", () => {
   const kinds = (items: NeedsYouItem[]) => items.map((item) => [item.kind, "instanceId" in item ? item.instanceId : "app" in item ? item.app : "place" in item ? item.place.state : "credit" in item ? item.credit : item.text]);
 
-  function blocked() {
-    const w = world();
-    const rex = w.store.createBot({ name: "Rex", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
-    const zed = w.store.createBot({ name: "Zed", modelSelection: { instanceId: "grok", model: "grok-5" } });
-    const lou = w.store.createBot({ name: "Lou", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
-    const kai = w.store.createBot({ name: "Kai", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+  async function blocked() {
+    const w = await world();
+    const rex = await w.store.createBot({ name: "Rex", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+    const zed = await w.store.createBot({ name: "Zed", modelSelection: { instanceId: "grok", model: "grok-5" } });
+    const lou = await w.store.createBot({ name: "Lou", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+    const kai = await w.store.createBot({ name: "Kai", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
     w.fail(w.atlas.threadId, at(9), "Invalid API key · Please run /login", { setup: true });
     w.fail(lou.threadId, at(8), "401 Unauthorized: OAuth token has expired");
     w.fail(kai.threadId, at(8, 30), TRIAL_CREDIT_REFUSED.paused);
@@ -188,21 +188,21 @@ describe("needs you", () => {
     w.fail(zed.threadId, at(10, 7), "turn interrupted — OpenMausBot restarted");
     w.tool(w.atlas.threadId, at(11), "mcp__composio__GMAIL_SEND_EMAIL", false, { output: "Error: 401 Unauthorized. The connected account's token has expired; reconnect Gmail." });
     w.tool(w.atlas.threadId, at(11, 1), "mcp__composio__SLACK_SEND_MESSAGE", false, { output: "channel_not_found" });
-    const zedTask = w.store.createTask(zed.id, "Newsletter", false)!;
+    const zedTask = (await w.store.createTask(zed.id, "Newsletter", false))!;
     w.say(zedTask.threadId, { role: "bot", kind: "options", at: at(12), card: { title: "Which list should I send the newsletter to?", subtitle: "", options: ["Customers", "Everyone"], requestType: "question", requestId: "q1" } });
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12, 1), card: { title: "Run a command?", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestType: "permission", requestId: "p1", tool: "Bash" } });
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12, 2), card: { title: "Send now or tomorrow?", subtitle: "", options: ["Now", "Tomorrow"], requestType: "question", requestId: "q2", answered: "Now" } });
     w.say(w.pepper.threadId, { role: "bot", kind: "options", at: at(12, 5), card: { title: "Switch to Claude?", subtitle: "Codex reached its limit", options: ["Switch", "Wait"], quotaSwitch: { engines: [{ instanceId: "claude", name: "Claude" }] } } });
-    const drafts = w.store.createTask(rex.id, "Drafts", false)!;
+    const drafts = (await w.store.createTask(rex.id, "Drafts", false))!;
     w.say(drafts.threadId, { role: "bot", kind: "options", at: at(12, 6), card: { title: "Which draft should go out?", subtitle: "Two drafts are ready", options: ["Short", "Long"] } });
-    const parkedTask = w.store.createTask(w.pepper.id, "Outreach", false)!;
+    const parkedTask = (await w.store.createTask(w.pepper.id, "Outreach", false))!;
     w.parked.push({ id: "a1", botId: w.pepper.id, threadId: parkedTask.threadId, question: "Should I email the whole list or only last month's buyers?", createdAt: at(13) });
     w.engines.push({ instanceId: "grok", snapshot: { state: "available", authenticated: false } }, { instanceId: "claude", snapshot: { state: "available" } });
     return { ...w, rex, zed, lou, zedTask, parkedTask };
   }
 
-  it("lists only what the person can fix, each once, most blocking first", () => {
-    const w = blocked();
+  it("lists only what the person can fix, each once, most blocking first", async () => {
+    const w = await blocked();
     const { needsYou } = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW);
     expect(kinds(needsYou)).toEqual([
       ["signed-out", "grok"],
@@ -221,8 +221,8 @@ describe("needs you", () => {
     expect(needsYou.find((item) => item.kind === "usage-limit")).toMatchObject({ textCode: "chat.notice.usageLimit", textParams: { provider: "Codex", detail: "" } });
   });
 
-  it("drops a failure once the bot finished a turn after it, an engine signed back in, or the app worked again", () => {
-    const w = blocked();
+  it("drops a failure once the bot finished a turn after it, an engine signed back in, or the app worked again", async () => {
+    const w = await blocked();
     w.digest(w.pepper.threadId, w.pepper.id, at(14), "after", "Done.", true);
     w.digest(w.rex.threadId, w.rex.id, at(14), "after-rex", "Done.", true);
     w.engines.splice(0, 2, { instanceId: "grok", snapshot: { state: "available", authenticated: true } }, { instanceId: "claude", snapshot: { state: "available", authenticated: true } });
@@ -234,8 +234,8 @@ describe("needs you", () => {
     ]);
   });
 
-  it.each(["Send the draft", ""])("codes approval titles without changing the English for %j", (title) => {
-    const w = world();
+  it.each(["Send the draft", ""])("codes approval titles without changing the English for %j", async (title) => {
+    const w = await world();
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12), card: { title, subtitle: "", options: ["Allow", "Deny"], requestType: "permission", requestId: "permission" } });
     const items = todayReport(w.sources(), { ...ADMIN, asks: () => true }, MIDNIGHT, NOW).needsYou;
     expect(items).toHaveLength(1);
@@ -243,9 +243,9 @@ describe("needs you", () => {
     if (!title) expect(items[0]).not.toHaveProperty("textCode");
   });
 
-  it("keeps a question nobody answered after its turn ends, until the person answers it, within the week", () => {
-    const w = world();
-    const mia = w.store.createBot({ name: "Mia" });
+  it("keeps a question nobody answered after its turn ends, until the person answers it, within the week", async () => {
+    const w = await world();
+    const mia = await w.store.createBot({ name: "Mia" });
     const card = { title: "Which price?", subtitle: "", options: ["$10", "$20"], requestType: "question" as const, requestId: "q3" };
     const asked = w.say(mia.threadId, { role: "bot", kind: "options", at: at(12, 3), card });
     w.digest(mia.threadId, mia.id, at(12, 18), "rt", "Nobody answered, so I went with $20.", true);
@@ -259,9 +259,9 @@ describe("needs you", () => {
     expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([]);
   });
 
-  it("lists a harness question card by its question, and leaves out one a bot is deciding or decided", () => {
-    const w = world();
-    const mia = w.store.createBot({ name: "Mia" });
+  it("lists a harness question card by its question, and leaves out one a bot is deciding or decided", async () => {
+    const w = await world();
+    const mia = await w.store.createBot({ name: "Mia" });
     const asked = w.say(mia.threadId, { role: "bot", kind: "options", at: at(12, 3),
       card: { title: "Your bot has a question", subtitle: "CSV or Excel?", options: [], requestType: "question", requestId: "needs-input-a1-1" } });
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12, 4), card: { title: "Your bot has a question", subtitle: "Which region?", options: [],
@@ -272,13 +272,13 @@ describe("needs you", () => {
     ]);
   });
 
-  it("drops a question the person closed, and lists a request asked again only where it was asked last", () => {
-    const w = world();
-    const mia = w.store.createBot({ name: "Mia" });
+  it("drops a question the person closed, and lists a request asked again only where it was asked last", async () => {
+    const w = await world();
+    const mia = await w.store.createBot({ name: "Mia" });
     const card = { title: "Which price?", subtitle: "", options: ["$10", "$20"], requestType: "question" as const, requestId: "q3" };
     w.say(mia.threadId, { role: "bot", kind: "options", at: at(12, 3), card: { ...card, dismissed: true } });
     w.say(w.atlas.threadId, { role: "bot", kind: "options", at: at(12, 4), card: { ...card, requestId: "q4" } });
-    const task = w.store.createTask(w.atlas.id, "Pricing", false)!;
+    const task = (await w.store.createTask(w.atlas.id, "Pricing", false))!;
     const again = w.say(task.threadId, { role: "bot", kind: "options", at: at(12, 5), card: { ...card, requestId: "q4" } });
     w.digest(task.threadId, w.atlas.id, at(12, 20), "rt", "Went with $20.", true);
     expect(todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou).toEqual([
@@ -286,16 +286,16 @@ describe("needs you", () => {
     ]);
   });
 
-  it("lists a run's question once, where its copy can be answered, not in the run's own conversation too", () => {
-    const w = blocked();
+  it("lists a run's question once, where its copy can be answered, not in the run's own conversation too", async () => {
+    const w = await blocked();
     const card = { title: "Which list should I send the newsletter to?", subtitle: "", options: ["Customers", "Everyone"], requestType: "question" as const, requestId: "q1" };
     w.say(w.zed.threadId, { role: "bot", kind: "options", at: at(12, 0, 1), card, automation: { routineId: "r", runId: "run", name: "Newsletter", trigger: "schedule", executionThreadId: w.zedTask.threadId, scheduledFor: at(12), needsYou: true } });
     const questions = todayReport(w.sources(), ADMIN, MIDNIGHT, NOW).needsYou.filter((item) => item.kind === "question" && item.text === card.title);
     expect(questions).toEqual([expect.objectContaining({ threadId: w.zed.threadId })]);
   });
 
-  it("looks a week back whatever the window, and gives someone who is not an admin only their bots' questions", () => {
-    const w = blocked();
+  it("looks a week back whatever the window, and gives someone who is not an admin only their bots' questions", async () => {
+    const w = await blocked();
     w.fail(w.zed.threadId, NOW - 6 * 24 * HOUR, "Invalid API key · Please run /login", { setup: true });
     const member = todayReport(w.sources(), { ...ADMIN, admin: false }, NOW - HOUR, NOW);
     expect(member.needsYou.map((item) => item.kind)).toEqual(["question", "question", "question"]);

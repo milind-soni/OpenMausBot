@@ -7,15 +7,15 @@ import type { BotRecord, Store } from "./store.ts";
 type Owners = Pick<Store, "bots" | "bot" | "patchBot">;
 
 /** `null` hands each bot back to whoever created it. Refused when a Chief would become the second one its new owner has. */
-export function setReportsTo(store: Owners, botIds: readonly string[], email: string | null):
-  { ok: true; bots: BotRecord[] } | { ok: false; reason: "unavailable" | "chief-conflict" } {
+export async function setReportsTo(store: Owners, botIds: readonly string[], email: string | null):
+  Promise<{ ok: true; bots: BotRecord[] } | { ok: false; reason: "unavailable" | "chief-conflict" }> {
   const ids = [...new Set(botIds)];
   if (!ids.every((id) => store.bot(id))) return { ok: false, reason: "unavailable" };
   const reportsTo = email === null ? undefined : ownerEmail(email);
   if (chiefConflict(store.bots.map((bot) => (ids.includes(bot.id) ? { ...bot, reportsTo } : bot)))) return { ok: false, reason: "chief-conflict" };
   for (const id of ids) {
     const bot = store.bot(id)!;
-    if (bot.reportsTo !== reportsTo) store.patchBot(id, { reportsTo, ...handedOver(bot, botOwner({ ...bot, reportsTo })) });
+    if (bot.reportsTo !== reportsTo) await store.patchBot(id, { reportsTo, ...handedOver(bot, botOwner({ ...bot, reportsTo })) });
   }
   return { ok: true, bots: ids.map((id) => store.bot(id)!) };
 }
@@ -31,16 +31,16 @@ function handedOver(bot: BotRecord, next: string | null): Pick<BotRecord, "acces
   return { access, visibility: visibilityFromAccess(access, next) };
 }
 
-export function setCreatedBy(store: Owners, botId: string, email: string): void {
+export async function setCreatedBy(store: Owners, botId: string, email: string): Promise<void> {
   const bot = store.bot(botId);
-  if (bot && !bot.createdBy) store.patchBot(botId, { createdBy: ownerEmail(email) });
+  if (bot && !bot.createdBy) await store.patchBot(botId, { createdBy: ownerEmail(email) });
 }
 
 /** A member who left a Team Cloud: no bot is shared with them by name or looked after by them any more, so joining again
  * restores nothing. A bot they looked after is nobody's, whose asks go to the Admins; a Chief that would then be a second
  * one in its department gives up its crown. `share` writes a bot's sharing (and its visibility with it). The bots they
  * looked after. */
-export function forgetMember(store: Owners, email: string, share: (bot: BotRecord, access: BotAccess) => void): BotRecord[] {
+export async function forgetMember(store: Owners, email: string, share: (bot: BotRecord, access: BotAccess) => void): Promise<BotRecord[]> {
   const address = ownerEmail(email);
   const handedBack: BotRecord[] = [];
   for (const bot of store.bots) {
@@ -57,7 +57,7 @@ export function forgetMember(store: Owners, email: string, share: (bot: BotRecor
         ...(looked || bot.createdBy === address ? { createdBy: undefined } : {}),
       };
       if (bot.chiefOfStaff && chiefConflict(store.bots.map((other) => (other.id === bot.id ? { ...other, ...patch } : other)))) patch.chiefOfStaff = false;
-      current = store.patchBot(bot.id, patch) ?? bot;
+      current = await store.patchBot(bot.id, patch) ?? bot;
       if (looked) handedBack.push(current);
     }
     if (added || (looked && bot.access !== undefined) || (looked && typeof bot.visibility === "object")) {

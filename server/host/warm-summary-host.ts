@@ -161,7 +161,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
       return "stale";
     }
     const task = store.taskByThread(botId, threadId);
-    store.patchTask(botId, threadId, { lastContextModel: undefined, ...(task?.usage ? { usage: { ...task.usage, context: undefined } } : {}) });
+    await store.patchTask(botId, threadId, { lastContextModel: undefined, ...(task?.usage ? { usage: { ...task.usage, context: undefined } } : {}) });
     store.appendMessage(threadId, { role: "bot", kind: "compaction", engineCompaction: true });
     deps.log?.(`compact now ${threadId}: compacted in place by the engine`);
     return "done";

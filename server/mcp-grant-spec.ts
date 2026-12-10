@@ -89,12 +89,12 @@ export function grantMover(servers: Record<string, GrantServer>): GrantRewrite {
 /** One list, moved (see grantMover), or null when nothing in it moved. */
 export const movedGrantKeys = (keys: readonly string[], servers: Record<string, GrantServer>): string[] | null => grantMover(servers)(keys);
 
-interface GrantStore { rewriteGrants(botId: string, rewrite: GrantRewrite): boolean }
+interface GrantStore { rewriteGrants(botId: string, rewrite: GrantRewrite): boolean | Promise<boolean> }
 
 /** Applies `move` to everything a bot's grants are read from: the bot and each of its threads, in one save, and the turn
  * now starting. */
-export function moveSavedGrants(store: GrantStore, live: { id: string; alwaysAllow?: string[] }, move: GrantRewrite): void {
-  store.rewriteGrants(live.id, move);
+export async function moveSavedGrants(store: GrantStore, live: { id: string; alwaysAllow?: string[] }, move: GrantRewrite): Promise<void> {
+  await store.rewriteGrants(live.id, move);
   const turn = live.alwaysAllow ? move(live.alwaysAllow) : null;
   if (turn) live.alwaysAllow = turn;
 }

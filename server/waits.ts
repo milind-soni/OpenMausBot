@@ -78,7 +78,7 @@ export interface WaitManagerOptions {
   /** Undefined once that bot no longer exists. */
   botBusy(botId: string): boolean | undefined;
   /** False while a turn runs in the chat: try again next tick. */
-  post(wait: WaitRecord, notice: WaitNotice): boolean;
+  post(wait: WaitRecord, notice: WaitNotice): boolean | Promise<boolean>;
   followUp(wait: WaitRecord & { followUp: string }): Promise<void>;
   showCard(wait: WaitRecord & { followUp: string }): string | undefined;
   settleCard(wait: WaitRecord, how: "fired" | "expired" | "cancelled"): void;
@@ -419,7 +419,7 @@ export class WaitManager {
         // so the condition is not asked again: a file that went away in between cannot lose the work.
         if (wait.followUpRetryAt !== undefined && now < wait.followUpRetryAt) continue;
         let posted = false;
-        try { posted = this.options.post(wait, wait.ending); } catch (error) { console.error(`wait ${wait.id}: could not post`, error); }
+        try { posted = await this.options.post(wait, wait.ending); } catch (error) { console.error(`wait ${wait.id}: could not post`, error); }
         if (!posted) continue;
         const status = wait.ending.status;
         if (status === "fired" && wait.followUp) {
@@ -504,7 +504,7 @@ export class WaitManager {
    * went out under that status, and the host posts one notice per wait id and status, so this one needs another. */
   private followUpLost(wait: WaitRecord): void {
     try {
-      this.options.post(wait, { status: "stopped", text: chatNotice("chat.notice.waitFollowUpLost", { label: wait.label }) });
+      void this.options.post(wait, { status: "stopped", text: chatNotice("chat.notice.waitFollowUpLost", { label: wait.label }) });
     } catch (error) {
       console.error(`wait ${wait.id}: could not post`, error);
     }

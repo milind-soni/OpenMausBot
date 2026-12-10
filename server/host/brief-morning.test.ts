@@ -15,13 +15,13 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const clock = (ms: number, zone: string) => new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 
-function setup(options: { zone: string; start: string; morning?: string; overnight?: string }) {
+async function setup(options: { zone: string; start: string; morning?: string; overnight?: string }) {
   const dir = mkdtempSync(join(tmpdir(), "omb-brief-morning-"));
   dirs.push(dir);
   let now = Date.parse(options.start);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-  const chief = store.createBot({ name: "MausBot" });
-  store.setChiefOfStaff(chief.id);
+  const chief = await store.createBot({ name: "MausBot" });
+  await store.setChiefOfStaff(chief.id);
   const pushed: string[] = [];
   const hooks: { pushed?: () => void } = {};
   const sinces: number[] = [];
@@ -63,14 +63,14 @@ describe("the morning brief", () => {
     ["America/New_York", "2026-03-07T23:35:21.643Z", "2026-03-08T11:50:00Z"],
     ["Asia/Kolkata", "2026-10-29T01:44:21.643Z", "2026-10-29T02:20:00Z"],
   ])("sets an exact morning wake boundary in %s at %s", async (zone, start, wake) => {
-    const s = setup({ zone, start });
+    const s = await setup({ zone, start });
     await s.brief.active("desktop", zone, "en");
     expect(s.brief.nextWakeAt()).toBe(Date.parse(wake));
   });
 
   it("is posted and pushed at 8:00 in the person's own zone, not a minute before, and once a day", async () => {
     // 07:59 in New York is 11:59 UTC in October.
-    const s = setup({ zone: "America/New_York", start: "2026-10-22T11:59:00Z" });
+    const s = await setup({ zone: "America/New_York", start: "2026-10-22T11:59:00Z" });
     await s.brief.active("desktop", "America/New_York", "en");
     await s.brief.report({ routine: {} as never, at: s.now(), meetings: [s.meeting(Date.parse("2026-10-22T14:00:00Z"))], clashes: [] });
     const before = s.cards().length;
@@ -94,7 +94,7 @@ describe("the morning brief", () => {
   });
 
   it("is pushed once even when another edit of the brief comes while it is being posted", async () => {
-    const s = setup({ zone: "UTC", start: "2026-10-22T07:59:00Z" });
+    const s = await setup({ zone: "UTC", start: "2026-10-22T07:59:00Z" });
     await s.brief.active("desktop", "UTC", "en");
     await s.brief.report({ routine: {} as never, at: s.now(), meetings: [s.meeting(Date.parse("2026-10-22T10:00:00Z"))], clashes: [] });
     s.hooks.pushed = () => { s.hooks.pushed = undefined; void s.brief.refresh(); };
@@ -106,7 +106,7 @@ describe("the morning brief", () => {
   });
 
   it("leads with what was done while the person was away, from the counts since they were last here", async () => {
-    const s = setup({ zone: "Europe/Berlin", start: "2026-10-21T20:00:00Z", overnight: "While you slept, I sorted 23 emails, drafted 2 replies and prepped 1 meeting." });
+    const s = await setup({ zone: "Europe/Berlin", start: "2026-10-21T20:00:00Z", overnight: "While you slept, I sorted 23 emails, drafted 2 replies and prepped 1 meeting." });
     await s.brief.active("desktop", "Europe/Berlin", "en");
     const away = s.now();
     s.set("2026-10-22T06:00:00Z");
@@ -120,7 +120,7 @@ describe("the morning brief", () => {
   });
 
   it("has nothing to say about the night when the person was just here", async () => {
-    const s = setup({ zone: "UTC", start: "2026-10-22T07:45:00Z", overnight: "While you slept, I sorted 3 emails." });
+    const s = await setup({ zone: "UTC", start: "2026-10-22T07:45:00Z", overnight: "While you slept, I sorted 3 emails." });
     await s.brief.active("desktop", "UTC", "en");
     s.set("2026-10-22T08:00:00Z");
     await s.brief.report({ routine: {} as never, at: s.now(), meetings: [s.meeting(Date.parse("2026-10-22T10:00:00Z"))], clashes: [] });
@@ -130,7 +130,7 @@ describe("the morning brief", () => {
   });
 
   it("gives a watch run still sorting the night's mail up to 20 minutes, then goes without it", async () => {
-    const s = setup({ zone: "UTC", start: "2026-10-22T08:00:00Z", overnight: "While you slept, I sorted 3 emails." });
+    const s = await setup({ zone: "UTC", start: "2026-10-22T08:00:00Z", overnight: "While you slept, I sorted 3 emails." });
     await s.brief.active("desktop", "UTC", "en");
     await s.brief.report({ routine: {} as never, at: s.now(), meetings: [s.meeting(Date.parse("2026-10-22T10:00:00Z"))], clashes: [] });
     s.runs.push({ id: "w1", routineId: "watch", routineName: "Keep an eye on my day", target: "bot", botId: s.chief.id, runOn: "maus", scheduledFor: s.now(), status: "running", manual: false, createdAt: s.now(), deliver: "brief" });
@@ -144,9 +144,9 @@ describe("the morning brief", () => {
     expect(s.pushed).toEqual(["Your first brief is ready"]);
   });
 
-  it("wakes a sleeping Cloud ten minutes early, for today's 8:00 until it is out and then tomorrow's, through a clock change", () => {
+  it("wakes a sleeping Cloud ten minutes early, for today's 8:00 until it is out and then tomorrow's, through a clock change", async () => {
     // Berlin leaves summer time at 03:00 on Sunday 25 October 2026.
-    const s = setup({ zone: "Europe/Berlin", start: "2026-10-24T18:00:00Z" });
+    const s = await setup({ zone: "Europe/Berlin", start: "2026-10-24T18:00:00Z" });
     void s.brief.active("desktop", "Europe/Berlin", "en");
     const wake = s.brief.nextWakeAt()!;
     expect(wake + MORNING_WAKE_EARLY_MS).toBe(Date.parse("2026-10-25T07:00:00Z"));
@@ -156,7 +156,7 @@ describe("the morning brief", () => {
   });
 
   it("is never pushed where no morning time is set", async () => {
-    const s = setup({ zone: "UTC", start: "2026-10-22T08:05:00Z", morning: "" });
+    const s = await setup({ zone: "UTC", start: "2026-10-22T08:05:00Z", morning: "" });
     await s.brief.active("desktop", "UTC", "en");
     await s.brief.report({ routine: {} as never, at: s.now(), meetings: [s.meeting(Date.parse("2026-10-22T10:00:00Z"))], clashes: [] });
     await s.tick();

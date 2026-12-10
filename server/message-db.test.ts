@@ -124,9 +124,9 @@ describe("message-db", () => {
     expect(imported.activeLeafId).toBeNull();
   });
 
-  it("migrates known legacy transcripts at Store startup so search sees unopened tasks", () => {
+  it("migrates known legacy transcripts at Store startup so search sees unopened tasks", async () => {
     const initial = new Store(selection);
-    const bot = initial.createBot({}, { seedMessages: false });
+    const bot = await initial.createBot({}, { seedMessages: false });
     closeMessageDb();
     for (const suffix of ["", "-wal", "-shm"]) rmSync(join(DATA_DIR, `messages.db${suffix}`), { force: true });
     writeFileSync(legacy(bot.threadId), JSON.stringify([msg("old", "find this unopened legacy conversation")]));
@@ -473,9 +473,9 @@ describe("message-db", () => {
     expect(existsSync(legacy("tail-legacy"))).toBe(false);
   });
 
-  it("lastRowAt reads the time on the row the Store holds last, without loading the conversation", () => {
+  it("lastRowAt reads the time on the row the Store holds last, without loading the conversation", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const lastAt = () => store.messagesFor(bot.threadId).at(-1)?.at;
     expect(lastRowAt("never-written")).toBeUndefined();
     const first = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "first", at: 5_000 });
@@ -491,9 +491,9 @@ describe("message-db", () => {
     expect(lastRowAt(bot.threadId)).toBe(lastAt());
   });
 
-  it("Store round-trips branching through the DB across a restart", () => {
+  it("Store round-trips branching through the DB across a restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "original" });
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "reply" });
     const fork = store.branchMessage(bot.threadId, first.id, "edited")!;

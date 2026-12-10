@@ -257,20 +257,20 @@ export class ProfileRequestService {
     changes: unknown;
     reason: unknown;
     from?: { botId: string; name: string; color: string };
-  }): { requestId: string; messageId: string; title: string; summary: string; detail: string } {
+  }): Promise<{ requestId: string; messageId: string; title: string; summary: string; detail: string }> {
     return this.prepare(args);
   }
 
-  submit(args: Parameters<ProfileRequestService["propose"]>[0]) {
-    const proposal = this.prepare(args, true);
+  async submit(args: Parameters<ProfileRequestService["propose"]>[0]) {
+    const proposal = await this.prepare(args, true);
     return { ...proposal, state: proposal.result ? "applied" as const : "pending" as const };
   }
 
-  private prepare(args: Parameters<ProfileRequestService["propose"]>[0], submitted = false): {
+  private async prepare(args: Parameters<ProfileRequestService["propose"]>[0], submitted = false): Promise<{
     requestId: string; messageId: string; title: string; summary: string; detail: string;
     result?: Extract<ResolveProfileRequestResult, { state: "applied" }>;
     appliedBy?: DirectApply;
-  } {
+  }> {
     const reason = reasonText(args.reason);
     const changes = parseChanges(args.changes);
 
@@ -360,7 +360,7 @@ export class ProfileRequestService {
     const proposal = { requestId, messageId: message.id, title: copy.title, summary: copy.summary, detail: copy.detail };
     if (!automatic) return proposal;
     // The hidden receipt is persisted before the profile changes.
-    const result = this.resolve({ botId: args.botId, threadId: args.threadId, requestId, behavior: "allow" });
+    const result = await this.resolve({ botId: args.botId, threadId: args.threadId, requestId, behavior: "allow" });
     if (result.state === "applied") {
       if (!result.settlementPending) this.recordAutoApplied(args.threadId, message.id, targetBotId, exactBefore);
       return { ...proposal, result, appliedBy: grant! };
@@ -384,7 +384,7 @@ export class ProfileRequestService {
     }
   }
 
-  undo(args: { botId: string; threadId: string; requestId: string }): UndoProfileRequestResult {
+  async undo(args: { botId: string; threadId: string; requestId: string }): Promise<UndoProfileRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.profileRequest);
@@ -423,7 +423,7 @@ export class ProfileRequestService {
       if (!checked.ok) return cannot(checked.error);
       patch.cwd = checked.cwd ?? undefined;
     }
-    const undone = this.store.patchBotProfile(target.id, patch);
+    const undone = await this.store.patchBotProfile(target.id, patch);
     if (!undone) return cannot(NO_SUCH_BOT, 404);
     if (this.browserProfile) settleBrowserChange(undone, browserBefore, this.browserProfile.cleanup);
     recordProfileChange(target.id, "user", `undo:${message.id}`, payload.changes, payload.before);
@@ -432,12 +432,12 @@ export class ProfileRequestService {
   }
 
   /** Claims a card even after it settled, so a duplicate click never re-applies a change. */
-  resolve(args: {
+  async resolve(args: {
     botId: string;
     threadId: string;
     requestId: string;
     behavior: string | undefined;
-  }): ResolveProfileRequestResult {
+  }): Promise<ResolveProfileRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.profileRequest);
@@ -500,7 +500,7 @@ export class ProfileRequestService {
         if (!checked.ok) throw new ProfileRequestError(checked.error, 409, { terminal: true });
         patch.cwd = checked.cwd ?? undefined;
       }
-      const updated = this.store.patchBotProfile(target.id, patch);
+      const updated = await this.store.patchBotProfile(target.id, patch);
       if (!updated) throw new ProfileRequestError(NO_SUCH_BOT, 404);
       if (this.browserProfile) settleBrowserChange(updated, browserBefore, this.browserProfile.cleanup);
       recordProfileChange(target.id, "bot", `card:${message.id}`, payload.before, payload.changes);

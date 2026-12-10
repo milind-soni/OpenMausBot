@@ -22,44 +22,44 @@ describe("threads follow their bot's model", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("a new thread has no model of its own and follows every change of its bot's model", () => {
+  it("a new thread has no model of its own and follows every change of its bot's model", async () => {
     const store = open();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id, "Second")!;
+    const second = (await store.createTask(bot.id, "Second"))!;
     expect(ownModel(store, bot.id, first)).toBeUndefined();
     expect(ownModel(store, bot.id, second.threadId)).toBeUndefined();
     expect(runsOn(store, bot.id, second.threadId)).toEqual(sonnet);
 
-    store.patchBot(bot.id, { modelSelection: opus });
+    await store.patchBot(bot.id, { modelSelection: opus });
     expect(runsOn(store, bot.id, first)).toEqual(opus);
     expect(runsOn(store, bot.id, second.threadId)).toEqual(opus);
     store.applyModelDefault(bot.id, codex);
     expect(runsOn(store, bot.id, second.threadId)).toEqual(codex);
-    store.switchTaskModel(bot.id, first, sonnet, true, false);
+    await store.switchTaskModel(bot.id, first, sonnet, true, false);
     expect(ownModel(store, bot.id, first)).toBeUndefined();
     expect(runsOn(store, bot.id, second.threadId)).toEqual(sonnet);
 
     const reloaded = open();
     expect(ownModel(reloaded, bot.id, first)).toBeUndefined();
     expect(ownModel(reloaded, bot.id, second.threadId)).toBeUndefined();
-    reloaded.patchBot(bot.id, { modelSelection: opus });
+    await reloaded.patchBot(bot.id, { modelSelection: opus });
     expect(runsOn(reloaded, bot.id, second.threadId)).toEqual(opus);
     expect(readRegistry(DATA_DIR).bots[0].tasks
       .every((task: TaskRecord) => !("modelSelection" in task))).toBe(true);
   });
 
-  it("a person's pick in one thread survives every change of the bot's model", () => {
+  it("a person's pick in one thread survives every change of the bot's model", async () => {
     const store = open();
-    const bot = store.createBot();
-    const picked = store.createTask(bot.id, "Picked")!;
-    const follower = store.createTask(bot.id, "Follower")!;
-    store.switchTaskModel(bot.id, picked.threadId, codex, false, false);
+    const bot = await store.createBot();
+    const picked = (await store.createTask(bot.id, "Picked"))!;
+    const follower = (await store.createTask(bot.id, "Follower"))!;
+    await store.switchTaskModel(bot.id, picked.threadId, codex, false, false);
     expect(ownModel(store, bot.id, picked.threadId)).toEqual(codex);
 
-    store.patchBot(bot.id, { modelSelection: opus });
+    await store.patchBot(bot.id, { modelSelection: opus });
     store.applyModelDefault(bot.id, { ...opus, effort: "high" });
-    store.switchTaskModel(bot.id, follower.threadId, sonnet, true, false);
+    await store.switchTaskModel(bot.id, follower.threadId, sonnet, true, false);
     store.applyTeamSetup({ version: 1, requestId: "setup", botId: bot.id, threadId: bot.threadId, reason: "Requested", createdAt: 1,
       requesterRevision: "fixture", newTeams: [], operations: [{ action: "update", botId: bot.id, fields: { modelSelection: opus } }] } as TeamSetupRequest);
     expect(runsOn(store, bot.id, picked.threadId)).toEqual(codex);
@@ -67,45 +67,45 @@ describe("threads follow their bot's model", () => {
     expect(ownModel(open(), bot.id, picked.threadId)).toEqual(codex);
   });
 
-  it("a reasoning level saved as the bot's default from a thread reaches its followers and new threads, not a thread with its own level", () => {
+  it("a reasoning level saved as the bot's default from a thread reaches its followers and new threads, not a thread with its own level", async () => {
     const store = open();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const picked = bot.threadId;
-    const follower = store.createTask(bot.id, "Follower")!;
-    const own = store.createTask(bot.id, "Own level")!;
-    store.switchTaskModel(bot.id, own.threadId, { ...sonnet, effort: "low" }, false, false);
+    const follower = (await store.createTask(bot.id, "Follower"))!;
+    const own = (await store.createTask(bot.id, "Own level"))!;
+    await store.switchTaskModel(bot.id, own.threadId, { ...sonnet, effort: "low" }, false, false);
 
-    store.switchTaskModel(bot.id, picked, { ...sonnet, effort: "high" }, true, false);
+    await store.switchTaskModel(bot.id, picked, { ...sonnet, effort: "high" }, true, false);
     expect(store.bot(bot.id)!.modelSelection).toEqual({ ...sonnet, effort: "high" });
     expect(ownModel(store, bot.id, picked)).toBeUndefined();
     expect(runsOn(store, bot.id, follower.threadId)).toEqual({ ...sonnet, effort: "high" });
     expect(runsOn(store, bot.id, own.threadId)).toEqual({ ...sonnet, effort: "low" });
-    expect(runsOn(store, bot.id, store.createTask(bot.id, "Fresh")!.threadId)).toEqual({ ...sonnet, effort: "high" });
+    expect(runsOn(store, bot.id, (await store.createTask(bot.id, "Fresh"))!.threadId)).toEqual({ ...sonnet, effort: "high" });
     expect(open().bot(bot.id)!.modelSelection).toEqual({ ...sonnet, effort: "high" });
   });
 
-  it("picking the bot's own model in a thread is following the bot", () => {
+  it("picking the bot's own model in a thread is following the bot", async () => {
     const store = open();
-    const bot = store.createBot();
-    store.switchTaskModel(bot.id, bot.threadId, codex, false, false);
-    store.switchTaskModel(bot.id, bot.threadId, sonnet, false, false);
+    const bot = await store.createBot();
+    await store.switchTaskModel(bot.id, bot.threadId, codex, false, false);
+    await store.switchTaskModel(bot.id, bot.threadId, sonnet, false, false);
     expect(ownModel(store, bot.id, bot.threadId)).toBeUndefined();
-    store.patchBot(bot.id, { modelSelection: opus });
+    await store.patchBot(bot.id, { modelSelection: opus });
     expect(runsOn(store, bot.id, bot.threadId)).toEqual(opus);
   });
 
-  it("a thread opened from a thread with its own model starts on that model; one opened from a follower follows", () => {
+  it("a thread opened from a thread with its own model starts on that model; one opened from a follower follows", async () => {
     const store = open();
-    const bot = store.createBot();
-    const child = store.createTask(bot.id, "Child", false, undefined, undefined, undefined, codex)!;
-    const fresh = store.createTask(bot.id, "Fresh", false)!;
+    const bot = await store.createBot();
+    const child = (await store.createTask(bot.id, "Child", false, undefined, undefined, undefined, codex))!;
+    const fresh = (await store.createTask(bot.id, "Fresh", false))!;
     expect(ownModel(store, bot.id, child.threadId)).toEqual(codex);
     expect(ownModel(store, bot.id, fresh.threadId)).toBeUndefined();
-    const same = store.createTask(bot.id, "Same", false, undefined, undefined, undefined, sonnet)!;
+    const same = (await store.createTask(bot.id, "Same", false, undefined, undefined, undefined, sonnet))!;
     expect(ownModel(store, bot.id, same.threadId)).toBeUndefined();
   });
 
-  it("the one-time cleanup clears the copies older builds made and keeps a different model", () => {
+  it("the one-time cleanup clears the copies older builds made and keeps a different model", async () => {
     mkdirSync(DATA_DIR, { recursive: true });
     const task = (threadId: string, modelSelection?: ModelSelection): TaskRecord => ({
       threadId, title: threadId, createdAt: 1, updatedAt: 1, resumeCursors: {}, ...(modelSelection ? { modelSelection } : {}),
@@ -124,10 +124,10 @@ describe("threads follow their bot's model", () => {
     const saved = readRegistry(DATA_DIR).bots[0].tasks as TaskRecord[];
     expect(saved.map((entry) => entry.modelSelection)).toEqual([undefined, codex, { ...sonnet, effort: "high" }]);
 
-    store.patchBot("legacy", { modelSelection: codex });
+    await store.patchBot("legacy", { modelSelection: codex });
     const again = open();
     expect(ownModel(again, "legacy", "different")).toEqual(codex);
-    again.patchBot("legacy", { modelSelection: opus });
+    await again.patchBot("legacy", { modelSelection: opus });
     expect(runsOn(again, "legacy", "different")).toEqual(codex);
     expect(runsOn(again, "legacy", "copy")).toEqual(opus);
   });
@@ -145,21 +145,21 @@ describe("threads follow their bot's model", () => {
     expect(ownModel(open(), "legacy", "copy")).toBeUndefined();
   });
 
-  it("followBotModel clears exactly the listed threads' own model, in one write, and keeps Full across engines (#2697)", () => {
+  it("followBotModel clears exactly the listed threads' own model, in one write, and keeps Full across engines (#2697)", async () => {
     const store = open();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    store.patchBot(bot.id, { modelSelection: codex });
-    const full = store.createTask(bot.id, "Full on Claude")!;
-    const asks = store.createTask(bot.id, "Ask on Claude")!;
-    const same = store.createTask(bot.id, "Full on the same engine")!;
-    const untouched = store.createTask(bot.id, "Not listed")!;
-    store.switchTaskModel(bot.id, full.threadId, sonnet, false, false, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
-    store.switchTaskModel(bot.id, asks.threadId, sonnet, false, false, { approvalMode: "ask" });
-    store.switchTaskModel(bot.id, same.threadId, { ...codex, effort: "high" }, false, false, { approvalMode: "full" });
-    store.switchTaskModel(bot.id, untouched.threadId, opus, false, false);
+    await store.patchBot(bot.id, { modelSelection: codex });
+    const full = (await store.createTask(bot.id, "Full on Claude"))!;
+    const asks = (await store.createTask(bot.id, "Ask on Claude"))!;
+    const same = (await store.createTask(bot.id, "Full on the same engine"))!;
+    const untouched = (await store.createTask(bot.id, "Not listed"))!;
+    await store.switchTaskModel(bot.id, full.threadId, sonnet, false, false, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
+    await store.switchTaskModel(bot.id, asks.threadId, sonnet, false, false, { approvalMode: "ask" });
+    await store.switchTaskModel(bot.id, same.threadId, { ...codex, effort: "high" }, false, false, { approvalMode: "full" });
+    await store.switchTaskModel(bot.id, untouched.threadId, opus, false, false);
     const resets: Array<[ModelSelection, ModelSelection]> = [];
-    const moved = store.followBotModel(bot.id, [full.threadId, asks.threadId, same.threadId, first], (from, to) => {
+    const moved = await store.followBotModel(bot.id, [full.threadId, asks.threadId, same.threadId, first], (from, to) => {
       resets.push([from, to]);
       return { rewound: true };
     });
@@ -176,29 +176,29 @@ describe("threads follow their bot's model", () => {
     expect(ownModel(reloaded, bot.id, untouched.threadId)).toEqual(opus);
   });
 
-  it("a following thread keeps its Full access when the bot moves to another engine that runs it (#2697)", () => {
+  it("a following thread keeps its Full access when the bot moves to another engine that runs it (#2697)", async () => {
     const store = open();
-    const bot = store.createBot();
-    const full = store.createTask(bot.id, "Full")!;
-    store.patchTask(bot.id, full.threadId, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
-    store.patchBot(bot.id, { modelSelection: opus });
+    const bot = await store.createBot();
+    const full = (await store.createTask(bot.id, "Full"))!;
+    await store.patchTask(bot.id, full.threadId, { approvalMode: "full", autoApprove: false, alwaysAllow: ["Bash"] });
+    await store.patchBot(bot.id, { modelSelection: opus });
     expect(store.taskByThread(bot.id, full.threadId)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash"] });
-    store.patchBot(bot.id, { modelSelection: codex });
+    await store.patchBot(bot.id, { modelSelection: codex });
     expect(store.taskByThread(bot.id, full.threadId)).toMatchObject({ approvalMode: "full", alwaysAllow: ["Bash"] });
     expect(open().taskByThread(bot.id, full.threadId)?.approvalMode).toBe("full");
 
-    const other = store.createTask(bot.id, "Full again")!;
-    store.patchTask(bot.id, other.threadId, { approvalMode: "full", autoApprove: false });
+    const other = (await store.createTask(bot.id, "Full again"))!;
+    await store.patchTask(bot.id, other.threadId, { approvalMode: "full", autoApprove: false });
     store.applyModelDefault(bot.id, sonnet);
     expect(store.taskByThread(bot.id, other.threadId)?.approvalMode).toBe("full");
   });
 
-  it("the wire carries the model a thread runs on and whether it follows the bot", () => {
+  it("the wire carries the model a thread runs on and whether it follows the bot", async () => {
     const store = open();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const picked = store.createTask(bot.id, "Picked")!;
-    store.switchTaskModel(bot.id, picked.threadId, codex, false, false);
+    const picked = (await store.createTask(bot.id, "Picked"))!;
+    await store.switchTaskModel(bot.id, picked.threadId, codex, false, false);
     const tasks = store.tasks(bot.id);
     const follower = tasks.find((task) => task.threadId === first)!;
     expect(toWireTask(follower, sonnet)).toMatchObject({ modelSelection: sonnet, followsBotModel: true });
@@ -255,8 +255,8 @@ describe("the cleanup marker", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("is written once the bots are saved", () => {
-    open().createBot();
+  it("is written once the bots are saved", async () => {
+    await open().createBot();
     expect(existsSync(join(DATA_DIR, "thread-model-copies-cleared"))).toBe(true);
   });
 });

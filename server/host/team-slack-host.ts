@@ -276,7 +276,7 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
     const created = threadId === undefined;
     if (threadId === undefined) {
-      const task = store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
+      const task = await store.createTask(bot.id, title(input, person), false, undefined, undefined, undefined, undefined, undefined, (made) => {
         deps.starters.set(made.threadId, person);
         if (input.audience === "team") { if (personal) messages.channel(made.threadId, true); else deps.shareFromSlack(made.threadId, person); }
       });

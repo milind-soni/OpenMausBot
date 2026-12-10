@@ -75,119 +75,119 @@ function harness(options: { autoApply?: DirectApplyCheck; chiefs?: string[] } = 
 }
 
 describe("propose_profile browserProfile", () => {
-  it("lets a Chief set an idle teammate's profile by name, closes its browser view, and Undo puts the old one back", () => {
+  it("lets a Chief set an idle teammate's profile by name, closes its browser view, and Undo puts the old one back", async () => {
     const { store, service, chief, addBot, closeForBot } = harness({ autoApply: fullAccess });
     const peer = addBot("Peer");
-    const applied = service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" });
+    const applied = await service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" });
     expect(applied).toMatchObject({ state: "applied", result: { targetBotId: peer.id, fields: ["browserProfile"] } });
     expect(peer.browserProfile).toBe("work");
     expect(applied.detail).toContain('Browser profile: its own browser → "Work"');
     expect(closeForBot).toHaveBeenCalledWith(peer.id);
 
-    expect(service.undo({ botId: chief.id, threadId: chief.threadId, requestId: applied.requestId })).toMatchObject({ state: "undone" });
+    await expect(service.undo({ botId: chief.id, threadId: chief.threadId, requestId: applied.requestId })).resolves.toMatchObject({ state: "undone" });
     expect(peer.browserProfile).toBeUndefined();
     expect(closeForBot).toHaveBeenCalledTimes(2);
 
-    const byName = service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "shopping" }, reason: "asked" });
+    const byName = await service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "shopping" }, reason: "asked" });
     expect(byName.state).toBe("applied");
     expect(store.bot(peer.id)!.browserProfile).toBe("shop");
   });
 
-  it("applies on confirm when a card is shown, and erases a temporary browser it leaves", () => {
+  it("applies on confirm when a card is shown, and erases a temporary browser it leaves", async () => {
     const { service, chief, addBot, forgetTemporaryBrowser } = harness();
     const peer = addBot("Peer", { browserProfile: "guest" });
-    const { requestId } = service.propose({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "" }, reason: "asked" });
+    const { requestId } = await service.propose({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "" }, reason: "asked" });
     expect(peer.browserProfile).toBe("guest");
-    expect(service.resolve({ botId: chief.id, threadId: chief.threadId, requestId, behavior: "allow" })).toMatchObject({ state: "applied" });
+    await expect(service.resolve({ botId: chief.id, threadId: chief.threadId, requestId, behavior: "allow" })).resolves.toMatchObject({ state: "applied" });
     expect(peer.browserProfile).toBeUndefined();
     expect(forgetTemporaryBrowser).toHaveBeenCalledWith(peer.id);
   });
 
-  it("refuses a busy teammate or one whose browser is under the person's control, at proposal and again at confirm", () => {
+  it("refuses a busy teammate or one whose browser is under the person's control, at proposal and again at confirm", async () => {
     const { service, chief, addBot, held } = harness({ autoApply: fullAccess });
     const busy = addBot("Busy", { busy: true });
-    expect(() => service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: busy.id, changes: { browserProfile: "work" }, reason: "asked" }))
-      .toThrow("@Busy: stop this bot's turn before changing its browser profile");
+    await expect(service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: busy.id, changes: { browserProfile: "work" }, reason: "asked" }))
+      .rejects.toThrow("@Busy: stop this bot's turn before changing its browser profile");
     expect(busy.browserProfile).toBeUndefined();
 
     const controlled = addBot("Controlled");
     held.add(`${controlled.id}:own`);
-    expect(() => service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: controlled.id, changes: { browserProfile: "work" }, reason: "asked" }))
-      .toThrow("Release browser control before changing its profile.");
+    await expect(service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: controlled.id, changes: { browserProfile: "work" }, reason: "asked" }))
+      .rejects.toThrow("Release browser control before changing its profile.");
 
     const idle = harness();
     const later = idle.addBot("Later");
-    const card = idle.service.propose({ botId: idle.chief.id, threadId: idle.chief.threadId, targetBotId: later.id, changes: { browserProfile: "work" }, reason: "asked" });
+    const card = await idle.service.propose({ botId: idle.chief.id, threadId: idle.chief.threadId, targetBotId: later.id, changes: { browserProfile: "work" }, reason: "asked" });
     later.busy = true;
-    expect(idle.service.resolve({ botId: idle.chief.id, threadId: idle.chief.threadId, requestId: card.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "invalid", status: 409 });
+    await expect(idle.service.resolve({ botId: idle.chief.id, threadId: idle.chief.threadId, requestId: card.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "invalid", status: 409 });
     expect(later.browserProfile).toBeUndefined();
     later.busy = false;
-    expect(idle.service.resolve({ botId: idle.chief.id, threadId: idle.chief.threadId, requestId: card.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "applied" });
+    await expect(idle.service.resolve({ botId: idle.chief.id, threadId: idle.chief.threadId, requestId: card.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "applied" });
     expect(later.browserProfile).toBe("work");
   });
 
-  it.each(["a room turn", "a routine run", "a turn just handed to it"])("refuses a teammate that is not marked busy but runs %s, at proposal, at confirm and at Undo", () => {
+  it.each(["a room turn", "a routine run", "a turn just handed to it"])("refuses a teammate that is not marked busy but runs %s, at proposal, at confirm and at Undo", async () => {
     const { service, chief, addBot, running } = harness();
     const peer = addBot("Peer");
     running.add(peer.id);
-    expect(() => service.propose({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" }))
-      .toThrow("@Peer: stop this bot's turn before changing its browser profile");
+    await expect(service.propose({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" }))
+      .rejects.toThrow("@Peer: stop this bot's turn before changing its browser profile");
 
     running.delete(peer.id);
-    const card = service.propose({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" });
+    const card = await service.propose({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" });
     running.add(peer.id);
-    expect(service.resolve({ botId: chief.id, threadId: chief.threadId, requestId: card.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "invalid", status: 409 });
+    await expect(service.resolve({ botId: chief.id, threadId: chief.threadId, requestId: card.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "invalid", status: 409 });
     expect(peer.browserProfile).toBeUndefined();
 
 
     const applying = harness({ autoApply: fullAccess });
     const other = applying.addBot("Other");
-    const applied = applying.service.submit({ botId: applying.chief.id, threadId: applying.chief.threadId, targetBotId: other.id, changes: { browserProfile: "work" }, reason: "asked" });
+    const applied = await applying.service.submit({ botId: applying.chief.id, threadId: applying.chief.threadId, targetBotId: other.id, changes: { browserProfile: "work" }, reason: "asked" });
     applying.running.add(other.id);
-    expect(applying.service.undo({ botId: applying.chief.id, threadId: applying.chief.threadId, requestId: applied.requestId }))
-      .toMatchObject({ state: "invalid", status: 409, error: "stop this bot's turn before changing its browser profile" });
+    await expect(applying.service.undo({ botId: applying.chief.id, threadId: applying.chief.threadId, requestId: applied.requestId }))
+      .resolves.toMatchObject({ state: "invalid", status: 409, error: "stop this bot's turn before changing its browser profile" });
     expect(other.browserProfile).toBe("work");
     applying.running.delete(other.id);
-    expect(applying.service.undo({ botId: applying.chief.id, threadId: applying.chief.threadId, requestId: applied.requestId })).toMatchObject({ state: "undone" });
+    await expect(applying.service.undo({ botId: applying.chief.id, threadId: applying.chief.threadId, requestId: applied.requestId })).resolves.toMatchObject({ state: "undone" });
     expect(other.browserProfile).toBeUndefined();
   });
 
-  it("refuses a profile that does not exist and never creates one", () => {
+  it("refuses a profile that does not exist and never creates one", async () => {
     const { service, chief, addBot, closeForBot } = harness({ autoApply: fullAccess });
     const peer = addBot("Peer");
-    expect(() => service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "Banking" }, reason: "asked" }))
-      .toThrow(/No browser profile is named "Banking"\. Existing profiles: "Work", "Shopping"\./);
+    await expect(service.submit({ botId: chief.id, threadId: chief.threadId, targetBotId: peer.id, changes: { browserProfile: "Banking" }, reason: "asked" }))
+      .rejects.toThrow(/No browser profile is named "Banking"\. Existing profiles: "Work", "Shopping"\./);
     expect(peer.browserProfile).toBeUndefined();
     expect(closeForBot).not.toHaveBeenCalled();
   });
 
-  it("refuses a bot that is not a Chief changing another bot's profile", () => {
+  it("refuses a bot that is not a Chief changing another bot's profile", async () => {
     const { service, addBot } = harness({ autoApply: fullAccess });
     const member = addBot("Member");
     const peer = addBot("Peer");
-    expect(() => service.submit({ botId: member.id, threadId: member.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" }))
-      .toThrow("Only a Chief of Staff can change another bot's profile.");
+    await expect(service.submit({ botId: member.id, threadId: member.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "asked" }))
+      .rejects.toThrow("Only a Chief of Staff can change another bot's profile.");
     expect(peer.browserProfile).toBeUndefined();
   });
 
-  it("refuses a bot's own switch mid-turn, naming its current profile and where the person changes it", () => {
+  it("refuses a bot's own switch mid-turn, naming its current profile and where the person changes it", async () => {
     const { service, chief, store } = harness({ autoApply: fullAccess });
     store.patchBotProfile(chief.id, { browserProfile: "shop" });
-    expect(() => service.submit({ botId: chief.id, threadId: chief.threadId, changes: { browserProfile: "work" }, reason: "asked" }))
-      .toThrow(/can't switch its own browser profile.*uses "Shopping" now.*Browser tab/);
+    await expect(service.submit({ botId: chief.id, threadId: chief.threadId, changes: { browserProfile: "work" }, reason: "asked" }))
+      .rejects.toThrow(/can't switch its own browser profile.*uses "Shopping" now.*Browser tab/);
     expect(chief.browserProfile).toBe("shop");
   });
 
-  it("is refused where no browser rules were given", () => {
+  it("is refused where no browser rules were given", async () => {
     const store = new MemoryStore();
     const bot = { id: "a", threadId: "t", name: "A", title: "", description: "", soul: "" } as unknown as BotRecord;
     const peer = { id: "b", threadId: "u", name: "B", title: "", description: "", soul: "" } as unknown as BotRecord;
     store.bots.set(bot.id, bot).set(peer.id, peer);
     const service = new ProfileRequestService({ store });
-    expect(() => service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "r" }))
-      .toThrow("Browser profiles can't be changed here.");
+    await expect(service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { browserProfile: "work" }, reason: "r" }))
+      .rejects.toThrow("Browser profiles can't be changed here.");
   });
 });

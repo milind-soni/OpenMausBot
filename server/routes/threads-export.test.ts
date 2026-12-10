@@ -52,7 +52,7 @@ async function serve(store: Store): Promise<string> {
 describe("GET /api/threads/:id/export", () => {
   it.each(["```js\nconst answer = 42;", "~~~js\nconst answer = 42;"])("keeps a follow-up outside an unfinished code block: %s", async (text) => {
     const store = new Store(() => sonnet);
-    const bot = store.createBot({ name: "Coder" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Coder" }, { seedMessages: false });
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text });
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Please use Python instead." });
     const base = await serve(store);
@@ -68,7 +68,7 @@ describe("GET /api/threads/:id/export", () => {
 
   it("exports a widget as its text fallback, between the lines around it", async () => {
     const store = new Store(() => sonnet);
-    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Scout" }, { seedMessages: false });
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "What is open?" });
     const shown = createAgentCard({ store, bot, threadId: bot.threadId, input: { tool: "show_widget", widget: WIDGET_SAMPLES.pullRequests } });
     if (!shown.ok) throw new Error(shown.error);

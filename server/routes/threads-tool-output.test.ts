@@ -37,7 +37,7 @@ async function serve(store: Store): Promise<string> {
 describe("GET /api/threads/:threadId/messages/:messageId/tool", () => {
   it("returns a tool step's whole output, and 404s anything else", async () => {
     const store = new Store(() => sonnet);
-    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Scout" }, { seedMessages: false });
     const output = "line of output\n".repeat(500);
     const tool = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: "{}", output } });
     const silent = store.appendMessage(bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: true } });

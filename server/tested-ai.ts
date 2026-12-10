@@ -186,7 +186,7 @@ export function createTestedAi(deps: TestedAiDeps) {
 
   /** Only after a test result: to the default when that AI answered, away from one whose latest test missed or that is signed
    * out or turned off, or up to a better one. */
-  const follow = () => {
+  const follow = async () => {
     const follower = saved.follower;
     const target = lastSelection;
     if (follower && !target) followOwed = true;
@@ -207,7 +207,7 @@ export function createTestedAi(deps: TestedAiDeps) {
     if (tasks.some((task) => deps.threadBusy(bot.id, task.threadId))) return;
     saved.follower = { botId: bot.id, selection: structuredClone(deps.forBot(target)) };
     save();
-    store.applyModelDefault(bot.id, saved.follower.selection);
+    await store.applyModelDefault(bot.id, saved.follower.selection);
   };
 
   /** A fresh test, or the one already under way for this sign-in. Every result reads the default again, then may move the
@@ -313,10 +313,10 @@ export function createTestedAi(deps: TestedAiDeps) {
       return selection;
     },
     /** Replaces store.seedIfEmpty at start: the bot it makes follows the default. */
-    seed(options?: Parameters<Store["seedIfEmpty"]>[0]): void {
+    async seed(options?: Parameters<Store["seedIfEmpty"]>[0]): Promise<void> {
       const store = deps.store();
       const first = store.needsSeed();
-      store.seedIfEmpty(options);
+      await store.seedIfEmpty(options);
       listen();
       const bot = first ? store.bots.find((candidate) => candidate.chiefOfStaff) ?? store.bots[0] : undefined;
       if (!bot) return;

@@ -13,9 +13,9 @@ const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((done) => { resolve = done; }); return { promise, resolve }; };
 beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); restoreSteeredMessages(); });
 
-function harness(queued = true, inbox = false) {
+async function harness(queued = true, inbox = false) {
   const store = new Store(() => ({ instanceId: "fixture", model: "fixture" }));
-  const bot = store.createBot({ name: "Scout" });
+  const bot = await store.createBot({ name: "Scout" });
   const asked = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Shall I send the email?" });
   const entered = deferred(), release = deferred(), sends: string[] = [];
   const replies = createPersonReplies({
@@ -40,7 +40,7 @@ function harness(queued = true, inbox = false) {
 }
 
 it("withdraws a queued answer that finishes after its reaction was cleared", async () => {
-  const h = harness();
+  const h = await harness();
   const first = h.tap("👍");
   await h.entered.promise;
   expect((await h.tap("👍")).delivery).toBe("none");
@@ -54,7 +54,7 @@ it("withdraws a queued answer that finishes after its reaction was cleared", asy
 });
 
 it("retires an older 👍 still on its way when the person switches to a quiet 👎", async () => {
-  const h = harness();
+  const h = await harness();
   const first = h.tap("👍");
   await h.entered.promise;
   expect((await h.tap("👎")).delivery).toBe("noted");
@@ -65,7 +65,7 @@ it("retires an older 👍 still on its way when the person switches to a quiet �
 });
 
 it("does not let another person's quiet 👎 retire this person's 👍", async () => {
-  const h = harness();
+  const h = await harness();
   const first = h.tap("👍", "alice");
   await h.entered.promise;
   expect((await h.tap("👎", "bob")).delivery).toBe("noted");
@@ -75,7 +75,7 @@ it("does not let another person's quiet 👎 retire this person's 👍", async (
 });
 
 it("on an inbox line, keeps a newer opposite answer when the older queued answer finishes last", async () => {
-  const h = harness(true, true);
+  const h = await harness(true, true);
   const first = h.tap("👍");
   await h.entered.promise;
   expect((await h.tap("👎")).delivery).toBe("queued");
@@ -87,7 +87,7 @@ it("on an inbox line, keeps a newer opposite answer when the older queued answer
 });
 
 it("on an inbox line, does not let another person's answer retire this person's answer", async () => {
-  const h = harness(true, true);
+  const h = await harness(true, true);
   const first = h.tap("👍", "alice");
   await h.entered.promise;
   expect((await h.tap("👎", "bob")).delivery).toBe("queued");
@@ -97,7 +97,7 @@ it("on an inbox line, does not let another person's answer retire this person's 
 });
 
 it("still reports an answer that already started as started", async () => {
-  const h = harness(false);
+  const h = await harness(false);
   const first = h.tap("👍");
   await h.entered.promise;
   await h.tap("👍");

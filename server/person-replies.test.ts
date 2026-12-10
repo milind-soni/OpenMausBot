@@ -15,11 +15,11 @@ const OWNER: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 
 beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-function fixture(options: { busy?: boolean; roomWorking?: boolean } = {}) {
+async function fixture(options: { busy?: boolean; roomWorking?: boolean } = {}) {
   const store = new Store(() => sonnet);
-  const scout = store.createBot({ name: "Scout" });
-  const otter = store.createBot({ name: "Otter" });
-  const room = store.createGroup("Launch", [scout.id, otter.id]);
+  const scout = await store.createBot({ name: "Scout" });
+  const otter = await store.createBot({ name: "Otter" });
+  const room = await store.createGroup("Launch", [scout.id, otter.id]);
   const calls = { direct: [] as unknown[][], room: [] as unknown[][] };
   const deps: PersonReplyDeps = {
     store,
@@ -51,7 +51,7 @@ function fixture(options: { busy?: boolean; roomWorking?: boolean } = {}) {
 
 describe("a person's one-tap reply", () => {
   it("starts the bot's turn in its own conversation with the reaction as the reply, once per sendId", async () => {
-    const { store, scout, calls, replies, asked } = fixture();
+    const { store, scout, calls, replies, asked } = await fixture();
     const target = { ...asked(scout.threadId), reactedWith: "👍" };
     const reply = { auth: OWNER, threadId: scout.threadId, owner: scout, target, answer: "👍", sendId: "reaction-0123456789abcdef", about: "message" as const };
     expect(await replies.deliver(reply)).toEqual({ queued: false });
@@ -62,7 +62,7 @@ describe("a person's one-tap reply", () => {
   });
 
   it("addresses the writer by name in a room, and waits in the room's queue while it works", async () => {
-    const { otter, room, calls, replies, asked } = fixture({ roomWorking: true });
+    const { otter, room, calls, replies, asked } = await fixture({ roomWorking: true });
     const target = { ...asked(room.threadId, { botId: otter.id, name: otter.name, color: otter.color }), reactedWith: "👎" };
     const sendId = "reaction-fedcba9876543210";
     expect(await replies.deliver({ auth: OWNER, threadId: room.threadId, owner: otter, target, answer: "👎", sendId, about: "message" })).toEqual({ queued: true });
@@ -71,7 +71,7 @@ describe("a person's one-tap reply", () => {
   });
 
   it("starts a room turn addressed to the writer when the room is free", async () => {
-    const { store, otter, room, calls, replies, asked } = fixture();
+    const { store, otter, room, calls, replies, asked } = await fixture();
     const target = { ...asked(room.threadId, { botId: otter.id, name: otter.name, color: otter.color }), reactedWith: "👍" };
     await replies.deliver({ auth: OWNER, threadId: room.threadId, owner: otter, target, answer: "👍", sendId: "reaction-00112233445566778899", about: "message" });
     expect(calls.room[0]!.slice(1, 5)).toEqual(["@Otter: 👍", target, "reaction-00112233445566778899", "chat"]);
@@ -79,15 +79,15 @@ describe("a person's one-tap reply", () => {
   });
 
   it("refuses a reply to a bot that left the room", async () => {
-    const { store, room, replies, asked } = fixture();
-    const loner = store.createBot({ name: "Loner" });
+    const { store, room, replies, asked } = await fixture();
+    const loner = await store.createBot({ name: "Loner" });
     const target = asked(room.threadId, { botId: loner.id, name: loner.name, color: loner.color });
     await expect(replies.deliver({ auth: OWNER, threadId: room.threadId, owner: loner, target, answer: "👍", sendId: "reaction-aabbccddeeff0011", about: "message" }))
       .rejects.toMatchObject({ status: 409, message: "the bot that wrote this message is no longer in this conversation" });
   });
 
   it("takes back a reply that still waits in a queue, in a conversation and in a room", async () => {
-    const { scout, otter, room, replies, asked } = fixture();
+    const { scout, otter, room, replies, asked } = await fixture();
     queueSteeredMessage(scout.id, scout.threadId, "👍", { replyToId: asked(scout.threadId).id, sendId: "reaction-direct-0123456789" });
     queueChannelMessage(room.id, room.threadId, "@Otter: 👍", { sendId: "reaction-room-0123456789", mode: "chat" });
     replies.withdraw(scout.threadId, scout, "reaction-direct-0123456789");
@@ -98,7 +98,7 @@ describe("a person's one-tap reply", () => {
   });
 
   it("keeps a late question answer's own refusal when the card was answered meanwhile", async () => {
-    const { store, scout, replies } = fixture();
+    const { store, scout, replies } = await fixture();
     const card = store.appendMessage(scout.threadId, { role: "bot", kind: "options", card: { title: "Q", subtitle: "Send it?", options: ["Yes", "No"], requestId: "q1", requestType: "question", answered: "Yes" } });
     await expect(replies.deliverLateQuestionAnswer(OWNER, scout.threadId, "q1", "Yes", card, scout))
       .rejects.toMatchObject({ status: 409, message: "this question has already been answered" });
@@ -106,9 +106,9 @@ describe("a person's one-tap reply", () => {
 });
 
 describe("a queued reaction line", () => {
-  it("keeps its reaction when the queue hands it to the next turn", () => {
+  it("keeps its reaction when the queue hands it to the next turn", async () => {
     const store = new Store(() => sonnet);
-    const bot = store.createBot({ name: "Scout" });
+    const bot = await store.createBot({ name: "Scout" });
     queueSteeredMessage(bot.id, bot.threadId, "👍", { replyToId: "m1", sendId: "reaction-queued-0123456789", reaction: "👍" });
     const drained: Message[] = [];
     drainSteeredMessages(store, (_botId, _threadId, _prompt, userMessage) => { drained.push(userMessage); });

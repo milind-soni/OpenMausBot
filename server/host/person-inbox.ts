@@ -161,9 +161,18 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     return store.bots.find((bot) => bot.chiefOfStaff && own(bot)) ?? store.bots.find((bot) => Boolean(bot.defaultBot?.person) && own(bot)) ?? null;
   }
 
+  const homePromises = new Map<string, Promise<{ bot: BotRecord; threadId: string } | null>>();
   /** The person's inbox: the one it was, while its bot still represents them, else their own chat with that bot (the one
    * their brief was in first), else a new one. */
-  function home(person: string): { bot: BotRecord; threadId: string } | null {
+  function home(person: string): Promise<{ bot: BotRecord; threadId: string } | null> {
+    const existing = homePromises.get(person);
+    if (existing) return existing;
+    const promise = homeImpl(person);
+    homePromises.set(person, promise);
+    void promise.then(() => homePromises.delete(person), () => homePromises.delete(person));
+    return promise;
+  }
+  async function homeImpl(person: string): Promise<{ bot: BotRecord; threadId: string } | null> {
     if (!team || !deps.person(person)) return null;
     const email = representativeOf(person) ? undefined : deps.person(person)?.email;
     if (email) deps.ensureOwnBot?.(email);
@@ -172,9 +181,9 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     const standing = standingHome(person, bot);
     if (standing?.kept) return { bot, threadId: standing.threadId };
     let threadId = standing?.threadId;
-    if (standing?.brief) store.patchTask(bot.id, standing.threadId, { title: INBOX_TITLE });
+    if (standing?.brief) await store.patchTask(bot.id, standing.threadId, { title: INBOX_TITLE });
     else if (!standing) {
-      const created = store.createTask(bot.id, INBOX_TITLE, false, undefined, undefined, undefined, undefined, undefined, (task) => deps.starters.set(task.threadId, person));
+      const created = await store.createTask(bot.id, INBOX_TITLE, false, undefined, undefined, undefined, undefined, undefined, (task) => deps.starters.set(task.threadId, person));
       if (!created) return null;
       threadId = created.threadId;
     }
@@ -292,8 +301,8 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     };
   }
 
-  function deliver(to: string, delivery: Delivery): Item | null {
-    const at = home(to);
+  async function deliver(to: string, delivery: Delivery): Promise<Item | null> {
+    const at = await home(to);
     const origin = delivery.origin;
     if (!at) {
       const bot = origin && deps.sees(to, origin.threadId) && !delivery.card ? store.bot(origin.botId) : null;
@@ -323,7 +332,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     save();
     deps.delivered?.(item, delivery);
     mark(at.threadId);
-    store.patchTask(at.bot.id, at.threadId, { unread: true });
+    await store.patchTask(at.bot.id, at.threadId, { unread: true });
     if (delivery.representable && deps.representative) void represent(item, delivery, at.bot);
     else if (!delivery.quiet) notifyItem(item, delivery.title, delivery.notify, delivery.text);
     return item;
@@ -346,14 +355,14 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     if (stopped || !items.includes(item) || item.answered || item.done || settled(item)
       || !deps.person(item.person) || personOf(item.threadId) !== item.person || !isHomeOf(item.threadId, item.person)
       || deps.starters.get(item.threadId) !== item.person) return;
-    if (answer && answerItem(item, answer, "assistant").status === 200) {
+    if (answer && (await answerItem(item, answer, "assistant")).status === 200) {
       if (stopped || line(item)?.inbox?.answers?.at(-1)?.by !== "assistant") return;
       notifyItem(item, serverLine(conversationLanguage(item.threadId), "server.notify.assistantAnswered", { title: delivery.title }), delivery.notify, `${delivery.text} → ${answer}`);
     } else notifyItem(item, delivery.title, delivery.notify, delivery.text);
   }
 
   /** The person answered this line, or their assistant did: the answer goes back where it came from. */
-  function answerItem(item: Item, text: string, by: "person" | "assistant"): Passed {
+  async function answerItem(item: Item, text: string, by: "person" | "assistant"): Promise<Passed> {
     const replier = deps.person(item.person);
     if (!replier) return { status: 410, text: "This inbox's person has left the team." };
     const label = (threadId: string) => serverLine(conversationLanguage(threadId), by === "assistant" ? "server.teammates.personAssistantAnswered" : "server.teammates.personReplied", { name: replier.name });
@@ -368,7 +377,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       }
       if (group) {
         store.appendMessage(threadId, { role: "bot", kind: "text", text: `${label(threadId)}: ${text}`, relay, from: { botId: asker.id, name: asker.name, color: asker.color } });
-        store.patchGroup(group.id, { unread: true });
+        await store.patchGroup(group.id, { unread: true });
       } else {
         const quoted = JSON.stringify(oneLine(item.text, 160));
         deps.continueTurn(botId, threadId, by === "assistant"
@@ -400,7 +409,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
 
   /** An ask, a failure or a routine's report routed to a person reaches their inbox, and the one notification about it
    * comes from there. Anything else, and an ask in the person's own chat where they are, goes out as it is. */
-  function route(notification: Notification, how: { routine?: boolean } = {}): Notification | null {
+  async function route(notification: Notification, how: { routine?: boolean } = {}): Promise<Notification | null> {
     const result = notification.kind === "done" && how.routine === true;
     if (!team || notification.forPerson || (!ASK_NOTIFICATIONS.has(notification.kind) && !result)) return notification;
     const person = deps.askedPerson(notification.botId, notification.threadId);
@@ -411,7 +420,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     const card = notification.kind === "approval" || notification.kind === "question" ? openCard(notification.botId, notification.threadId) : undefined;
     const copied = card && items.find((item) => item.requestId === card.requestId && item.origin?.threadId === notification.threadId && item.person === person);
     const kind: Item["kind"] = card || notification.kind === "approval" || notification.kind === "question" ? "ask" : result ? "result" : "notice";
-    const delivered = copied || deliver(person, {
+    const delivered = copied || await deliver(person, {
       kind, from: { name: notification.botName, botId: notification.botId },
       origin: { botId: notification.botId, threadId: notification.threadId, ...(notification.groupId ? { groupId: notification.groupId } : {}) },
       text: notification.body || notification.title, title: notification.title, notify: notification.kind, ...(card ? { card } : {}), quiet: true,
@@ -462,11 +471,11 @@ export function createPersonInbox(deps: PersonInboxDeps) {
     answer: answerItem,
     /** One line per conversation that waits on this person: while their line about it is not answered or done, a newer
      * one takes its words and its place at the top instead of adding another. `created` when it is a new line. */
-    keepOne(to: string, delivery: Delivery & { origin: Origin }): { item: Item; created: boolean } | null {
+    async keepOne(to: string, delivery: Delivery & { origin: Origin }): Promise<{ item: Item; created: boolean } | null> {
       const open = items.findLast((item) => item.person === to && item.kind === delivery.kind && item.origin?.threadId === delivery.origin.threadId && !item.done && !settled(item));
       const posted = open && line(open);
       if (!open || !posted) {
-        const item = deliver(to, { ...delivery, quiet: true });
+        const item = await deliver(to, { ...delivery, quiet: true });
         return item ? { item, created: true } : null;
       }
       store.patchMessage(open.threadId, open.id, { text: delivery.text, ...(posted.inbox ? { inbox: reasoned({ ...posted.inbox, from: delivery.from, ...(posted.inbox.origin ? { origin: { ...posted.inbox.origin, ...delivery.origin } } : {}) }, delivery.reason) } : {}) });
@@ -474,7 +483,7 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if (delivery.from.email) open.fromEmail = delivery.from.email; else delete open.fromEmail;
       save();
       touch(open.threadId);
-      store.patchTask(open.botId, open.threadId, { unread: true });
+      await store.patchTask(open.botId, open.threadId, { unread: true });
       return { item: open, created: false };
     },
     /** The line in this inbox that `messageId` is, when it waits on an answer. */

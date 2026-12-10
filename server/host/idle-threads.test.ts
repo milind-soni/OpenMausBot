@@ -9,9 +9,9 @@ import { createPersonStop } from "./person-stop.ts";
 
 type Hold = "setup" | "dispatching" | "engine";
 
-function fixture({ routineRun = false } = {}) {
+async function fixture({ routineRun = false } = {}) {
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-  const bot = store.createBot({ name: "Postie" });
+  const bot = await store.createBot({ name: "Postie" });
   const thread = bot.threadId;
   const task = () => store.taskByThread(bot.id, thread)!;
   const claims = new Map<string, { phase: "setup" | "dispatching" }>();
@@ -48,7 +48,7 @@ describe("a conversation shown working with nothing running for it (server/host/
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
   it("is freed by the person's Stop, though no turn ever started there", async () => {
-    const { store, bot, thread, task, settled, released, drains, stop } = fixture();
+    const { store, bot, thread, task, settled, released, drains, stop } = await fixture();
     store.setTaskActivity(bot.id, thread, "working");
     await stop.stopThreadForPerson(bot.id, thread);
     expect(task()).toMatchObject({ activity: "idle", busy: false });
@@ -59,7 +59,7 @@ describe("a conversation shown working with nothing running for it (server/host/
   });
 
   it("is freed at once by a Stop during a setup that never returns, which lets go of its computer", async () => {
-    const { store, bot, thread, task, holds, settled, released, drains, stop } = fixture();
+    const { store, bot, thread, task, holds, settled, released, drains, stop } = await fixture();
     holds.set(thread, "setup");
     store.setTaskActivity(bot.id, thread, "working");
     await stop.stopThreadForPerson(bot.id, thread);
@@ -70,7 +70,7 @@ describe("a conversation shown working with nothing running for it (server/host/
   });
 
   it("is freed by a Stop that cancels a routine run whose setup never returns", async () => {
-    const { store, bot, thread, task, holds, released, cancelledRuns, stop } = fixture({ routineRun: true });
+    const { store, bot, thread, task, holds, released, cancelledRuns, stop } = await fixture({ routineRun: true });
     holds.set(thread, "setup");
     store.setTaskActivity(bot.id, thread, "working");
     await stop.stopThreadForPerson(bot.id, thread);
@@ -81,7 +81,7 @@ describe("a conversation shown working with nothing running for it (server/host/
 
   it.each(["dispatching", "engine"] as const)("a Stop leaves a turn an engine has (%s) to that turn's own end", async (hold) => {
     for (const routineRun of [false, true]) {
-      const { store, bot, thread, task, holds, settled, released, drains, stop } = fixture({ routineRun });
+      const { store, bot, thread, task, holds, settled, released, drains, stop } = await fixture({ routineRun });
       holds.set(thread, hold);
       store.setTaskActivity(bot.id, thread, "working");
       await stop.stopThreadForPerson(bot.id, thread);
@@ -93,7 +93,7 @@ describe("a conversation shown working with nothing running for it (server/host/
   });
 
   it("a Stop never frees a newer turn that began while it interrupted, nor touches that turn's computer", async () => {
-    const { store, bot, thread, task, holds, state, settled, released, stop } = fixture();
+    const { store, bot, thread, task, holds, state, settled, released, stop } = await fixture();
     holds.set(thread, "setup");
     state.newerTurnDuringInterrupt = true;
     store.setTaskActivity(bot.id, thread, "working");
@@ -103,10 +103,10 @@ describe("a conversation shown working with nothing running for it (server/host/
     expect(released).toEqual([]);
   });
 
-  it("lists for the watchdog only what nothing holds, and frees only that", () => {
-    const { store, bot, thread, task, holds, settled, released, idle } = fixture();
-    const other = store.createTask(bot.id, "Other", false)!.threadId;
-    const resting = store.createTask(bot.id, "Resting", false)!.threadId;
+  it("lists for the watchdog only what nothing holds, and frees only that", async () => {
+    const { store, bot, thread, task, holds, settled, released, idle } = await fixture();
+    const other = (await store.createTask(bot.id, "Other", false))!.threadId;
+    const resting = (await store.createTask(bot.id, "Resting", false))!.threadId;
     store.setTaskActivity(bot.id, thread, "working");
     store.setTaskActivity(bot.id, other, "working");
     store.setTaskActivity(bot.id, resting, "waiting-on-you", true);

@@ -79,7 +79,7 @@ export interface WebhookManagerOptions {
   post?: (botId: string, threadId: string, text: string) => void;
   /** Absent, every post delivery fails with 503 rather than falling back to an ambient thread
    *  (https://github.com/milind-soni/OpenMausBot/issues/2071). */
-  resolvePostThread?: (trigger: WebhookTrigger, forceNew: boolean) => string | undefined;
+  resolvePostThread?: (trigger: WebhookTrigger, forceNew: boolean) => string | undefined | Promise<string | undefined>;
   /** delivery:"post" with a groupId: the room sink. Absent, a room delivery fails with 503
    *  rather than downgrading to a thread post. */
   roomPost?: (trigger: WebhookTrigger, payload: JsonValue) => Promise<{ posted: true; attachments: number; threadId: string }>;
@@ -806,7 +806,7 @@ export class WebhookManager {
     if (trigger.delivery === "post") {
       // Never fall through to a task run.
       if (!this.options.post) fail(503, "This server cannot post webhook messages to chat");
-      const threadId = this.options.resolvePostThread?.(trigger, false);
+      const threadId = await Promise.resolve(this.options.resolvePostThread?.(trigger, false));
       if (!threadId) fail(503, "This server could not resolve a destination thread for this delivery");
       if (threadId !== trigger.resultsThreadId) {
         trigger.resultsThreadId = threadId;

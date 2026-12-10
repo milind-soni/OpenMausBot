@@ -31,7 +31,7 @@ export function createOutsideWrites(deps: OutsideWriteDeps) {
   const { store } = deps;
 
   async function apply(write: Write, threadId: string, botId: string | undefined): Promise<string | null> {
-    if (write.kind === "room-bulletin") return store.group(write.roomId) && store.patchGroup(write.roomId, { bulletin: write.bulletin }) ? null : "The room no longer exists.";
+    if (write.kind === "room-bulletin") return store.group(write.roomId) && await store.patchGroup(write.roomId, { bulletin: write.bulletin }) ? null : "The room no longer exists.";
     if (!botId) return "The bot no longer exists.";
     const { kind: _kind, ...change } = write;
     return await deps.writeMemory(botId, threadId, change);

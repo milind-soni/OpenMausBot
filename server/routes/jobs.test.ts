@@ -80,9 +80,9 @@ async function serve(f: Fixture, recheckMs = 60_000): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-function fixture(): Fixture & { botId: string; threadId: string; root: (patch?: Partial<Assignment>) => Assignment } {
+async function fixture(): Promise<Fixture & { botId: string; threadId: string; root: (patch?: Partial<Assignment>) => Assignment }> {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Room Lead" });
+  const bot = await store.createBot({ name: "Room Lead" });
   const root = (patch: Partial<Assignment> = {}): Assignment => ({
     id: "root", rootId: "root", depth: 0, origin: { kind: "person", source: "chat" },
     requester: { kind: "person", threadId: bot.threadId, botId: bot.id },
@@ -104,7 +104,7 @@ describe("GET /api/threads/:id/job", () => {
   });
 
   it("answers with the conversation's job now, and refuses what it cannot read", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.rows = [f.root({ status: "completed" })];
     const base = await serve(f);
     const { status, body } = await get(base, `/api/threads/${f.threadId}/job?since=0`);
@@ -122,7 +122,7 @@ describe("GET /api/threads/:id/job", () => {
   });
 
   it("holds a read until the job changes, waking on the store's change feed", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.rows = [f.root()];
     f.store.setTaskActivity(f.botId, f.threadId, "working");
     const base = await serve(f);
@@ -141,7 +141,7 @@ describe("GET /api/threads/:id/job", () => {
   });
 
   it("answers with the same job when its wait runs out, and looks again for changes the feed does not carry", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.rows = [f.root({ status: "waiting" })];
     const base = await serve(f, 50);
     const first = (await get(base, `/api/threads/${f.threadId}/job?since=0`)).body;
@@ -156,7 +156,7 @@ describe("GET /api/threads/:id/job", () => {
   });
 
   it("answers a held read whose last look fails with that failure, instead of throwing from its timer and never answering", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.rows = [f.root()];
     const base = await serve(f);
     const first = (await get(base, `/api/threads/${f.threadId}/job?since=0`)).body;
@@ -168,7 +168,7 @@ describe("GET /api/threads/:id/job", () => {
   });
 
   it("asks again who is reading before a held read answers: signed out meanwhile is 401, no longer allowed to see it is 404", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.rows = [f.root()];
     f.store.setTaskActivity(f.botId, f.threadId, "working");
     f.session = { live: true };
@@ -195,7 +195,7 @@ describe("GET /api/threads/:id/job", () => {
   });
 
   it("lets go of a held read whose client went away", async () => {
-    const f = fixture();
+    const f = await fixture();
     f.rows = [f.root()];
     const base = await serve(f);
     const first = (await get(base, `/api/threads/${f.threadId}/job?since=0`)).body;
@@ -210,8 +210,8 @@ describe("GET /api/threads/:id/job", () => {
 
 describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
   /** The person's turn in their chat handed work to a helper, which handed some on. */
-  const handedOut = () => {
-    const f = fixture();
+  const handedOut = async () => {
+    const f = await fixture();
     f.stops = [];
     f.nodes = new Map<string, Partial<HandoffView>>([
       ["root", { id: "root", rootId: "root", threadId: f.threadId, botId: f.botId, status: "source" }],
@@ -233,7 +233,7 @@ describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
   });
 
   it("stops a hand-off this conversation made, a deeper one included, and says when it had already ended", async () => {
-    const f = handedOut();
+    const f = await handedOut();
     const base = await serve(f);
     expect(await post(base, `/api/threads/${f.threadId}/job/as-deep/stop`)).toEqual({ status: 200, body: { ok: true, outcome: "stopped" } });
     expect(await post(base, `/api/threads/${f.threadId}/job/as-help/stop`)).toEqual({ status: 200, body: { ok: true, outcome: "stopped" } });
@@ -243,7 +243,7 @@ describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
   });
 
   it("finds nothing to stop outside this conversation's hand-offs: its own turn, room work, another conversation's, an unknown id", async () => {
-    const f = handedOut();
+    const f = await handedOut();
     const base = await serve(f);
     for (const id of ["root", "as-room", "as-other", "missing"]) {
       expect(await post(base, `/api/threads/${f.threadId}/job/${id}/stop`)).toMatchObject({ status: 404 });
@@ -253,7 +253,7 @@ describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
   });
 
   it("finds nothing where the reader may not open the conversation or the helper's thread", async () => {
-    const f = handedOut();
+    const f = await handedOut();
     const base = await serve(f);
     f.hidden.add("helper-work");
     expect(await post(base, `/api/threads/${f.threadId}/job/as-help/stop`)).toMatchObject({ status: 404 });
@@ -264,7 +264,7 @@ describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
   });
 
   it("refuses a reader who may not stop this conversation's work, with the code the client knows", async () => {
-    const f = handedOut();
+    const f = await handedOut();
     f.refusal = "Only Ana can stop this request.";
     const base = await serve(f);
     expect(await post(base, `/api/threads/${f.threadId}/job/as-help/stop`)).toEqual({ status: 403, body: { error: "Only Ana can stop this request.", code: "stop_not_yours" } });
@@ -272,7 +272,7 @@ describe("POST /api/threads/:id/job/:assignmentId/stop", () => {
   });
 
   it("leaves other methods and paths to the routes after it", async () => {
-    const f = handedOut();
+    const f = await handedOut();
     const base = await serve(f);
     expect(await get(base, `/api/threads/${f.threadId}/job/as-help/stop`)).toEqual({ status: 404, body: { from: "inline routes" } });
     expect(await post(base, `/api/threads/${f.threadId}/stop`)).toEqual({ status: 404, body: { from: "inline routes" } });

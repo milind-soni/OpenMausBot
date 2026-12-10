@@ -132,7 +132,7 @@ export function teamInbox(options: { team?: boolean; place?: boolean; named?: Te
   const lines = (threadId: string) => threads.get(threadId) ?? [];
   const said = (threadId: string, text: string, who: { email: string; name: string }, extra: Partial<Message> = {}) =>
     store.appendMessage(threadId, { role: "user", kind: "text", text, sender: { name: who.name, id: key(who.email) }, ...extra });
-  const inboxOf = (who: { email: string }) => team.inbox.home(key(who.email))!;
+  const inboxOf = async (who: { email: string }) => (await team.inbox.home(key(who.email)))!;
   return {
     get team() { return team; },
     store, lines, notified, continued, changed, unread, said, bots, audiences, starters, dataDir, inboxOf,

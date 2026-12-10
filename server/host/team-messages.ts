@@ -172,9 +172,9 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   /** The person of this inbox answers one of its lines: back where it came from, with a chip saying where. */
-  function answerFromInbox(threadId: string, at: Where | null, item: Item, message: string): Passed {
+  async function answerFromInbox(threadId: string, at: Where | null, item: Item, message: string): Promise<Passed> {
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return tooMany();
-    const back = inbox.answer(item, message, "person");
+    const back = await inbox.answer(item, message, "person");
     if (back.status !== 200) return back;
     spend(threadId);
     chip(threadId, at, { name: item.from, ...(item.fromEmail ? { email: item.fromEmail } : {}) }, message);
@@ -182,23 +182,27 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   /** message_person: one message to one teammate's inbox, or, from someone's inbox, their answer back to who sent it. */
-  function pass(botId: string, threadId: string, rawTo: string, message: string): Passed {
+  async function pass(botId: string, threadId: string, rawTo: string, message: string): Promise<Passed> {
     const at = where(botId, threadId);
     if (!at) return { status: 403, text: "This conversation isn't one you speak in." };
     const answering = inbox.personOf(threadId) ? inbox.waitingFrom(threadId, rawTo) : undefined;
-    if (answering) return answerFromInbox(threadId, at, answering, message);
+    if (answering) return await answerFromInbox(threadId, at, answering, message);
     const found = resolve(rawTo);
     if ("error" in found) return { status: found.status, text: found.error };
     const to = found.person;
     const asker = askerOf(threadId);
     if (asker?.key === to.key) return { status: 400, text: `${to.name} is who you are talking with here: tell them in your reply.` };
     const tagged = asker && store.activePath(threadId).findLast((line) => line.role === "user" && !line.peerAsk && line.sender?.id === asker.key);
-    if (tagged && inbox.reached(to.key, threadId, tagged.id)) {
-      return { status: 200, text: `${asker!.name}'s line tagged ${to.name}, so it is already in ${to.name}'s inbox. Don't pass it on again.` };
+    if (tagged) {
+      // Ensure any pending deliveries for this person have completed before checking.
+      await inbox.home(to.key);
+      if (inbox.reached(to.key, threadId, tagged.id)) {
+        return { status: 200, text: `${asker!.name}'s line tagged ${to.name}, so it is already in ${to.name}'s inbox. Don't pass it on again.` };
+      }
     }
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return tooMany();
     if (!deps.sees(to).bot(botId)) return { status: 403, text: `${to.name} can't use ${at.bot.name}, so this can't reach them from here. Tell the person to reach ${to.name} another way.` };
-    const delivered = inbox.deliver(to.key, {
+    const delivered = await inbox.deliver(to.key, {
       kind: "message", from: asker ? { name: asker.name, email: asker.email } : { name: at.bot.name, botId: at.bot.id },
       ...(asker ? { via: { botId: at.bot.id, name: at.bot.name } } : {}), to: "bot", origin: originOf(at, threadId), text: message,
       title: asker ? `Message from ${asker.name} via ${at.bot.name}` : `Message from ${at.bot.name}`, notify: "mention", representable: true,
@@ -212,7 +216,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
 
   /** A board item's bot asks a teammate (by name or address, else by person key) in a room thread: the question reaches
    * their inbox, from the bot, and their answer comes back to that thread. No hourly cap: a bot asks once per item turn. */
-  function ask(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): Passed & { person?: string; name?: string } {
+  async function ask(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): Promise<Passed & { person?: string; name?: string }> {
     const at = where(botId, threadId);
     if (!team || !at?.group) return { status: 403, text: "Only a bot in this room can ask from it." };
     if (deps.confined?.(threadId)) return { status: 403, text: OUTSIDE_REFUSAL };
@@ -221,7 +225,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     const person = found.person;
     if (!person) return { status: 404, text: "Nobody here was named, and nobody made this item: name the person to ask." };
     if (!deps.sees(person).thread(threadId)) return { status: 403, text: `${person.name} can't see this room, so they can't answer here. Ask someone who can.` };
-    const delivered = inbox.deliver(person.key, { kind: "message", reason: "asked", from: { name: at.bot.name, botId: at.bot.id }, to: "bot", origin: originOf(at, threadId), text: question, title, notify: "mention" });
+    const delivered = await inbox.deliver(person.key, { kind: "message", reason: "asked", from: { name: at.bot.name, botId: at.bot.id }, to: "bot", origin: originOf(at, threadId), text: question, title, notify: "mention" });
     if (!delivered) return { status: 409, text: `${person.name} has no inbox here yet, so the question waits in this thread for anyone who sees it.` };
     return { status: 200, text: `Asked ${person.name} in their inbox.`, person: person.key, name: person.name };
   }
@@ -241,7 +245,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   /** A teammate's line tags @Bob: their words reach Bob's inbox, wherever they wrote them; Bob's answer reaches theirs. */
-  function personWrote(threadId: string, line: Message) {
+  async function personWrote(threadId: string, line: Message): Promise<void> {
     const writer = byKey(line.sender?.id);
     if (writer) { inbox.seen(writer.key, threadId); inbox.wrote(writer.key, threadId); }
     const at = owner(threadId);
@@ -251,7 +255,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       const to = byKey(hit.key);
       if (!to || to.key === writer?.key) continue;
       const shown = deps.sees(to).thread(threadId);
-      inbox.deliver(to.key, {
+      await inbox.deliver(to.key, {
         kind: "message", reason: "mentioned", from: writer ? { name: writer.name, email: writer.email } : { name: writerName },
         ...(writer ? { to: "person" as const, asker: writer.key } : {}), origin: originOf(at, threadId, line.id), text: hit.excerpt,
         title: shown ? `${writerName} mentioned you in ${at.group?.name ?? at.bot.name}` : `Message from ${writerName}`, notify: "mention", representable: Boolean(writer),
@@ -260,7 +264,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
   }
 
   /** A bot's settled reply tags @Bob where Bob can see it: it reaches his inbox, and his answer comes back to the bot. */
-  function turnSettled(threadId: string, line: Message) {
+  async function turnSettled(threadId: string, line: Message) {
     const key = `${threadId}:${line.turnId}`;
     if (handledTurns.has(key)) return;
     handledTurns.add(key);
@@ -279,7 +283,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
         const to = byKey(hit.key);
         if (!to || told.has(to.key) || !deps.sees(to).thread(threadId)) continue;
         told.add(to.key);
-        inbox.deliver(to.key, {
+        await inbox.deliver(to.key, {
           kind: "message", reason: "mentioned", from: { name: speaker.name, botId: speaker.id }, to: "bot", origin: originOf(at, threadId, text.id), text: hit.excerpt,
           title: group ? `${speaker.name} mentioned you in ${group.name}` : `${speaker.name} mentioned you`, notify: "mention", representable: true,
         });
@@ -287,13 +291,22 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     }
   }
 
+  const pendingDeliveries = new Set<Promise<unknown>>();
+  const track = (promise: Promise<unknown>) => { pendingDeliveries.add(promise); void promise.then(() => pendingDeliveries.delete(promise), () => pendingDeliveries.delete(promise)); };
+  const drainDeliveries = async () => { while (pendingDeliveries.size) await Promise.all(pendingDeliveries); };
   const unsubscribe = team ? store.onChange((change: StoreChange) => {
     if (change.type === "message") {
       const line = change.message;
-      if (line.role === "user" && line.kind === "text" && !line.peerAsk && line.sender?.id) personWrote(change.threadId, line);
+      if (line.role === "user" && line.kind === "text" && !line.peerAsk && line.sender?.id) {
+        const result = personWrote(change.threadId, line);
+        if (result) track(result);
+      }
     } else if (change.type === "message.patch") {
       const line = change.message;
-      if (line.role === "bot" && line.kind === "text" && line.turnId && line.turnSucceeded !== undefined) turnSettled(change.threadId, line);
+      if (line.role === "bot" && line.kind === "text" && line.turnId && line.turnSucceeded !== undefined) {
+        const result = turnSettled(change.threadId, line);
+        track(result);
+      }
     }
   }) : () => {};
 
@@ -302,7 +315,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
 
   /** A reply this inbox's own person wrote to one of its lines: it goes back where the line came from, and this inbox's
    * bot takes no turn. Null for any other line, which is sent as usual. */
-  function replyIn(auth: RequestAuth, threadId: string, replyToId: string, text: string, line: { sendId?: string; sender?: ResolvedSender; reaction?: string }): { status: number; message?: Message; error?: string } | null {
+  async function replyIn(auth: RequestAuth, threadId: string, replyToId: string, text: string, line: { sendId?: string; sender?: ResolvedSender; reaction?: string }): Promise<{ status: number; message?: Message; error?: string } | null> {
     const me = sessionPerson(auth);
     if (!team || !me || inbox.personOf(threadId) !== me.key) return null;
     const item = inbox.replyable(threadId, replyToId);
@@ -312,7 +325,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     if (recent(threadId).length >= MESSAGE_PERSON_HOURLY) return { status: 429, error: tooMany().text };
     const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId, ...(line.sendId ? { sendId: line.sendId } : {}),
       ...(line.sender ? { sender: line.sender } : {}), ...(line.reaction ? { reaction: line.reaction } : {}) });
-    const back = answerFromInbox(threadId, null, item, text);
+    const back = await answerFromInbox(threadId, null, item, text);
     if (back.status !== 200) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(conversationLanguage(threadId), "server.teammates.notPassed", { name: item.from }), ok: false, output: back.text } });
     return { status: 202, message: posted };
   }
@@ -350,7 +363,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       if (deps.confined?.(ctx.threadId)) return ctx.json(ctx.res, 403, { error: OUTSIDE_REFUSAL });
       const body = bodySchema.safeParse(await ctx.readBody());
       if (!body.success) return ctx.json(ctx.res, 400, { error: `message_person needs to (a teammate's name or email) and message (up to ${MESSAGE_PERSON_MAX} characters).` });
-      const passed = pass(ctx.botId, ctx.threadId, body.data.to, body.data.message);
+      const passed = await pass(ctx.botId, ctx.threadId, body.data.to, body.data.message);
       return ctx.json(ctx.res, passed.status, passed.status === 200 ? { text: passed.text } : { error: passed.text });
     },
     pass,
@@ -388,12 +401,12 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     replyIn,
     /** A 👍 or 👎 this inbox's own person gives one of its lines: their answer, back where the line came from, as a
      * reply would be. Null for any other line, which the reaction reaches as usual. */
-    reactedIn(auth: RequestAuth, threadId: string, messageId: string, emoji: string, line: { sendId: string; sender?: ResolvedSender }): Promise<{ queued: false; repeated?: true }> | null {
+    async reactedIn(auth: RequestAuth, threadId: string, messageId: string, emoji: string, line: { sendId: string; sender?: ResolvedSender }): Promise<{ queued: false; repeated?: true } | null> {
       const repeated = store.messagesFor(threadId).some((message) => message.sendId === line.sendId);
-      const passed = replyIn(auth, threadId, messageId, emoji, { ...line, reaction: emoji });
+      const passed = await replyIn(auth, threadId, messageId, emoji, { ...line, reaction: emoji });
       if (!passed) return null;
       if (passed.status >= 400) return Promise.reject(Object.assign(passed.error ? new Error(passed.error) : userErrorThrown("serverError.inbox.answerNotPassed"), { status: passed.status }));
-      return Promise.resolve(repeated ? { queued: false, repeated: true } : { queued: false });
+      return repeated ? { queued: false, repeated: true } : { queued: false };
     },
     /** The viewer's inbox as its panel lists it; null for someone on a team without one. */
     async view(auth: RequestAuth): Promise<InboxView | null> {
@@ -454,6 +467,10 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     /** A notification about to go out: an ask, a failure or a routine's report routed to a person reaches their inbox. */
     async route(notification: Notification, how: { routine?: boolean; summary?: boolean } = {}): Promise<Notification | null> {
       return !team && deps.place ? deps.place.route(notification, how) : inbox.route(notification, how);
+    },
+    /** Drain any pending deliveries triggered by store changes. Used in tests to ensure async operations complete. */
+    async drain(): Promise<void> {
+      await drainDeliveries();
     },
     stop(): void {
       unsubscribe();

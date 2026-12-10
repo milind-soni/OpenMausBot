@@ -50,7 +50,7 @@ export interface CheckWorkDeps {
    * the audience of `from`, the worker's conversation. */
   openCheck(worker: CheckWorkBot, checker: CheckWorkBot | null, from: string): Promise<(Place & { model: string }) | { error: string }>;
   /** The checks are over: a thread nothing ran in is removed, any other closed. */
-  closeCheck(place: Place, ran: boolean): void;
+  closeCheck(place: Place, ran: boolean): Promise<void> | void;
   /** Starts a harness turn that is no person's message: usage caps and thread limits apply; it throws when refused. */
   run(botId: string, threadId: string, text: string, kind: "check" | "fix", settled: (outcome: HostTurnResult) => void): Promise<unknown>;
   interrupt(botId: string, threadId: string): Promise<void> | void;

@@ -36,7 +36,7 @@ afterAll(async () => { await engine.closeAll(); });
 
 async function fixture(starters?: StarterSource) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
+  const bot = await store.createBot({ name: "Scout" });
   const chatApps: ChatApps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false, references: withLocalAppDocs(DATA_DIR) });
   const localApps: LocalApps = createLocalApps({ chat: store, docs: chatApps.docs, dataDir: DATA_DIR, ...(starters ? { starters } : {}) });
   closers.push(chatApps, localApps);
@@ -63,7 +63,7 @@ async function fixture(starters?: StarterSource) {
   };
   const db = await engine.forBot(bot.id);
   await db.run("CREATE OR REPLACE TABLE sales AS SELECT i AS id, ['north', 'south'][1 + i % 2] AS region, (i * 10)::BIGINT AS amount FROM range(1, 11) t(i)", { connection: "bot" });
-  const thread = store.createTask(bot.id, "Dashboards")!.threadId!;
+  const thread = (await store.createTask(bot.id, "Dashboards"))!.threadId!;
   const show = (input: Record<string, unknown>) => {
     const result = chatApps.createAppCard({ bot, threadId: thread, input: { tool: "show_html", html: "<p>Dash</p>", title: "Sales board", ...input } });
     if (result instanceof Promise || !result.ok) throw new Error("not shown");
@@ -113,7 +113,7 @@ describe("a saved app that reads its bot's data and keeps state", () => {
     const { call, show, rpc, store, bot, thread, save } = await fixture();
     const messageId = show({ uses: ["data", "state"] });
     const app = await save(messageId);
-    store.deleteTask(bot.id, thread);
+    await store.deleteTask(bot.id, thread);
     expect((await call("GET", `/api/local-apps/${app.id}`)).body.app.chat).toBe(false);
     expect((await call("GET", `/api/local-apps/${app.id}/app`)).status).toBe(200);
     expect((await rpc(app, messageId, "mausbot/data/query", { sql: "SELECT 1 AS one" })).status).toBe(404);

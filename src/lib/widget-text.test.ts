@@ -25,8 +25,8 @@ describe("a server card in the person's language", () => {
   it.each([1, 3])("keeps an Ideas caption's English for %i chats through persistence and translates it for the reader", async (count) => {
     const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Chief" });
-    store.setChiefOfStaff(chief.id);
+    const chief = await store.createBot({ name: "Chief" });
+    await store.setChiefOfStaff(chief.id);
     const idea = "<b>Save</b> the Friday checklist as a skill";
     const brief = createBrief({
       store, dataDir: mkdtempSync(join(DATA_DIR, "brief-i18n-")), now: () => at, hosted: false, watching: () => true, mainThread: () => chief.threadId,

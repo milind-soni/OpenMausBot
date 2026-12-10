@@ -30,7 +30,7 @@ afterEach(async () => {
 
 async function fixture(person?: string, teamAiOwnerName?: () => string) {
   const store = new Store(() => sonnet);
-  const maus = createDefaultBot(store, person ? { person } : {});
+  const maus = await createDefaultBot(store, person ? { person } : {});
   const routines = [{ botId: maus.id, enabled: true }, { botId: maus.id, enabled: false }, { botId: "elsewhere", enabled: true }];
   const deps = { store, routines: () => ({ listRoutines: () => routines }), ...(teamAiOwnerName ? { teamAiOwnerName } : {}) } as unknown as BotMessageRouteDeps;
   const routes = [createBotMessageRoutes(deps)];
@@ -58,9 +58,9 @@ async function fixture(person?: string, teamAiOwnerName?: () => string) {
 describe("MausBot's follow-up", () => {
   it("is written once under the intro, as a bot message the model reads, with the server's own counts", async () => {
     const { store, maus, post } = await fixture();
-    store.createBot({ name: "Scout" });
-    store.createBot({ name: "Gone" });
-    store.patchBot(store.bots.find((bot) => bot.name === "Gone")!.id, { hidden: true });
+    await store.createBot({ name: "Scout" });
+    await store.createBot({ name: "Gone" });
+    await store.patchBot(store.bots.find((bot) => bot.name === "Gone")!.id, { hidden: true });
     const first = await post({ ai: "own", apps: ["Gmail", " GitHub\n"] });
     expect(first.status).toBe(201);
     expect(first.body.message?.helperFollowup).toEqual({ ai: "own", apps: ["Gmail", "GitHub"], bots: 1, routines: 1 });
@@ -110,10 +110,10 @@ describe("MausBot's follow-up", () => {
 
   it("refuses another bot, a conversation without the intro, and a body it cannot read", async () => {
     const { store, maus, post } = await fixture();
-    const scout = store.createBot({ name: "Scout" });
+    const scout = await store.createBot({ name: "Scout" });
     expect((await post({ ai: "own" }, OWNER, scout.id)).status).toBe(404);
     expect((await post({ ai: "own", threadId: scout.threadId })).status, "another bot's conversation").toBe(404);
-    const task = store.createTask(maus.id, "Later");
+    const task = await store.createTask(maus.id, "Later");
     expect((await post({ ai: "own", threadId: task!.threadId })).status).toBe(409);
     expect((await post({ ai: "maybe" })).status).toBe(400);
     expect((await post({ ai: "own", apps: ["x".repeat(61)] })).status).toBe(400);

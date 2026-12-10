@@ -18,15 +18,15 @@ afterEach(() => {
 });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup(options: { start?: string; connected?: { gmail?: boolean; googlecalendar?: boolean } } = {}) {
+async function setup(options: { start?: string; connected?: { gmail?: boolean; googlecalendar?: boolean } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-first-hour-"));
   dirs.push(dir);
   let now = Date.parse(options.start ?? "2026-10-27T15:00:00Z");
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
   // The store keeps its bots in the data folder all these tests share: each new Cloud starts with none.
-  for (const id of store.bots.map((bot) => bot.id)) store.deleteBot(id);
-  const chief = store.createBot({ name: "MausBot" }, { seedMessages: false });
-  store.setChiefOfStaff(chief.id);
+  for (const id of store.bots.map((bot) => bot.id)) await store.deleteBot(id);
+  const chief = await store.createBot({ name: "MausBot" }, { seedMessages: false });
+  await store.setChiefOfStaff(chief.id);
   const thread = () => store.bot(chief.id)!.threadId;
   store.appendMessage(thread(), greetingMessage(chief, {}, undefined));
   const world = {
@@ -95,7 +95,7 @@ describe("a new Cloud the person's own bots came to", () => {
 
   it("greets them with the bot that moved in, never offers the inbox unasked, and lets the Chief offer it only when asked", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     s.world.person = { name: "Sam Lee" };
@@ -116,8 +116,8 @@ describe("a new Cloud the person's own bots came to", () => {
     fh.stop();
   });
 
-  it("tells the Chief the bots are there and that the inbox waits until the person brings it up", () => {
-    const s = setup();
+  it("tells the Chief the bots are there and that the inbox waits until the person brings it up", async () => {
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     s.store.createBot({ name: "Coder" }, { seedMessages: false });
@@ -136,7 +136,7 @@ describe("a new Cloud the person's own bots came to", () => {
 
   it("holds the unasked offer while a move runs: a bot that arrives gets the greeting, a move that brings none lets the offer come", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const moved = setup();
+    const moved = await setup();
     const a = moved.make();
     a.begin();
     moved.world.moving = true;
@@ -150,7 +150,7 @@ describe("a new Cloud the person's own bots came to", () => {
     expect(moved.cards()).toEqual([]);
     expect(moved.texts()[0]).toMatch(/^Hi! Coder is here now/u);
     a.stop();
-    const empty = setup();
+    const empty = await setup();
     const b = empty.make();
     b.begin();
     empty.world.moving = true;
@@ -166,8 +166,8 @@ describe("a new Cloud the person's own bots came to", () => {
     b.stop();
   });
 
-  it("names the bots that came, not the computer's own MausBot that came with them, and stops rewriting the greeting after the first day", () => {
-    const s = setup();
+  it("names the bots that came, not the computer's own MausBot that came with them, and stops rewriting the greeting after the first day", async () => {
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     s.store.createBot({ name: "MausBot (MacBook)" }, { seedMessages: false });
@@ -183,8 +183,8 @@ describe("a new Cloud the person's own bots came to", () => {
     expect(s.texts()[0]).toMatch(/^Hi! Coder is here now/u);
   });
 
-  it("changes nothing for a bot that comes after the first day", () => {
-    const s = setup();
+  it("changes nothing for a bot that comes after the first day", async () => {
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     s.advance(25 * HOUR);
@@ -197,7 +197,7 @@ describe("a new Cloud the person's own bots came to", () => {
   });
 
   it("changes nothing for a bot made after the inbox was offered", async () => {
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     await s.answer(fh);
@@ -212,11 +212,11 @@ describe("a new Cloud the person's own bots came to", () => {
 
   it("leaves a Chief that arrived by a move alone: nothing posted in its chat and no first-day words for it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
-    const arrived = s.store.createBot({ name: "MausBot (MacBook)" }, { seedMessages: false });
-    s.store.setChiefOfStaff(arrived.id);
+    const arrived = await s.store.createBot({ name: "MausBot (MacBook)" }, { seedMessages: false });
+    await s.store.setChiefOfStaff(arrived.id);
     s.world.chiefId = arrived.id;
     fh.arrived();
     await vi.advanceTimersByTimeAsync(OFFER_UNASKED_MS);
@@ -232,8 +232,8 @@ describe("a new Cloud the person's own bots came to", () => {
 });
 
 describe("a new Cloud's first hour", () => {
-  it("begins once, on the new Cloud only: its welcome steps end and the Chief opens", () => {
-    const s = setup();
+  it("begins once, on the new Cloud only: its welcome steps end and the Chief opens", async () => {
+    const s = await setup();
     const fh = s.make();
     expect(fh.active()).toBe(false);
     fh.begin();
@@ -246,8 +246,8 @@ describe("a new Cloud's first hour", () => {
     expect(s.world.welcomeDone).toBe(1);
   });
 
-  it("greets by name in the person's language once they arrive, only while nobody has answered", () => {
-    const s = setup();
+  it("greets by name in the person's language once they arrive, only while nobody has answered", async () => {
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     expect(s.texts()[0]).toBe("Hi! I'm MausBot, your Chief of Staff. I live on the Cloud, so I keep working while your computer is off. What do you want off your plate?");
@@ -264,7 +264,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("offers Gmail and Google Calendar once, after the Chief's first answer, with the reason first", async () => {
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     await s.answer(fh);
@@ -277,7 +277,7 @@ describe("a new Cloud's first hour", () => {
 
   it("offers it a second after the Chief's answer ends, not at the next check", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     s.write("My inbox is a mess.");
@@ -290,7 +290,7 @@ describe("a new Cloud's first hour", () => {
 
   it("offers it unasked when the person is here and has not written", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     fh.arrived();
@@ -302,7 +302,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("the moment Gmail is in, gives its first look in the Chief's chat, then says the brief once and offers the phone", async () => {
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     s.world.person = { name: "Sam Lee" };
@@ -329,7 +329,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("carries on without apps when the person sets the cards aside: no first look, no brief line, the phone offered", async () => {
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     await s.answer(fh);
@@ -344,7 +344,7 @@ describe("a new Cloud's first hour", () => {
 
   it("tries a failed first look once more after a short wait, then says which apps are in and how to get the look, and still offers the phone", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const s = setup({ connected: { googlecalendar: true } });
+    const s = await setup({ connected: { googlecalendar: true } });
     const fh = s.make();
     fh.begin();
     s.world.reply = null;
@@ -377,7 +377,7 @@ describe("a new Cloud's first hour", () => {
 
   it("gets the first look on its second try when the first one could not start, and logs the cause in the system's words only", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const s = setup({ connected: { gmail: true, googlecalendar: true } });
+    const s = await setup({ connected: { gmail: true, googlecalendar: true } });
     const fh = s.make();
     fh.begin();
     s.world.refuse = Object.assign(new Error("this provider account is being updated — try again shortly (sam@example.test)"), { status: 409, code: "settling" });
@@ -400,7 +400,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("waits out a move into the Cloud: no look starts while it runs, and a try that fails during it is not counted", async () => {
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     await s.answer(fh);
@@ -430,7 +430,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("never starts again a first look the person stopped, and says nothing about it", async () => {
-    const s = setup({ connected: { gmail: true } });
+    const s = await setup({ connected: { gmail: true } });
     const fh = s.make();
     fh.begin();
     s.world.reply = null;
@@ -445,7 +445,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("does not try again once the person has written in that chat since the first try failed", async () => {
-    const s = setup({ connected: { gmail: true } });
+    const s = await setup({ connected: { gmail: true } });
     const fh = s.make();
     fh.begin();
     s.world.reply = null;
@@ -461,7 +461,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("does not repeat a first look that already wrote a draft: a second try would start its three drafts over", async () => {
-    const s = setup({ connected: { gmail: true } });
+    const s = await setup({ connected: { gmail: true } });
     const fh = s.make();
     fh.begin();
     s.world.reply = null;
@@ -477,7 +477,7 @@ describe("a new Cloud's first hour", () => {
 
   it("does not try again when the bot is paused, and logs a failed turn's stop reason", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const paused = setup({ connected: { gmail: true } });
+    const paused = await setup({ connected: { gmail: true } });
     const first = paused.make();
     first.begin();
     paused.world.refuse = Object.assign(new Error("MausBot is paused."), { status: 409, code: "bot_paused" });
@@ -485,7 +485,7 @@ describe("a new Cloud's first hour", () => {
     expect(first.health()).toMatchObject({ look: "failed", lookFailure: "start", lookTries: 1 });
     expect(paused.world.turns).toHaveLength(1);
     expect(paused.texts().some((text) => text?.includes("first look"))).toBe(false);
-    const failing = setup({ connected: { gmail: true } });
+    const failing = await setup({ connected: { gmail: true } });
     const second = failing.make();
     second.begin();
     failing.world.reply = null;
@@ -496,7 +496,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("pushes the first look to a phone paired after it, once; otherwise the first morning brief says it is the first", async () => {
-    const s = setup();
+    const s = await setup();
     const fh = s.make();
     fh.begin();
     await s.answer(fh);
@@ -512,7 +512,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("fences the first look to three reply drafts, in the Chief's chat and only while it runs; both apps already in, no cards", async () => {
-    const s = setup({ connected: { gmail: true, googlecalendar: true } });
+    const s = await setup({ connected: { gmail: true, googlecalendar: true } });
     const fh = s.make();
     fh.begin();
     expect(fh.look(s.thread())).toBeNull();
@@ -528,7 +528,7 @@ describe("a new Cloud's first hour", () => {
   });
 
   it("recaps on day two, from what was really done, with the time it gave back kept conservative", async () => {
-    const s = setup({ start: "2026-10-27T15:00:00Z" });
+    const s = await setup({ start: "2026-10-27T15:00:00Z" });
     s.world.zone = "America/New_York";
     const fh = s.make();
     fh.begin();
@@ -545,9 +545,9 @@ describe("a new Cloud's first hour", () => {
     expect(fh.tally()).toEqual({ sorted: 40, drafted: 6, prepped: 4, routines: 0 });
   });
 
-  it("points the recap's sorted count to the morning brief card in the same chat, and nowhere else", () => {
-    const recapWith = (sorted: number, card: "here" | "none" | "elsewhere") => {
-      const s = setup({ start: "2026-10-27T09:00:00Z" });
+  it("points the recap's sorted count to the morning brief card in the same chat, and nowhere else", async () => {
+    const recapWith = async (sorted: number, card: "here" | "none" | "elsewhere") => {
+      const s = await setup({ start: "2026-10-27T09:00:00Z" });
       const fh = s.make();
       fh.begin();
       const brief = s.store.appendMessage(s.thread(), { role: "bot", kind: "widget", text: "Your brief: 1 needs you", serverCard: true });
@@ -558,16 +558,16 @@ describe("a new Cloud's first hour", () => {
       fh.tick();
       return { recap: s.rows().findLast((row) => row.text?.startsWith("So far"))!, brief };
     };
-    const linked = recapWith(12, "here");
+    const linked = await recapWith(12, "here");
     expect(linked.recap.text).toBe("So far I've sorted 12 emails for your morning brief and drafted 2 replies: about 20 minutes back.");
     expect(linked.recap.replyToId).toBe(linked.brief.id);
-    expect(recapWith(12, "none").recap.replyToId).toBeUndefined();
-    expect(recapWith(12, "elsewhere").recap.replyToId).toBeUndefined();
-    expect(recapWith(0, "here").recap.replyToId).toBeUndefined();
+    expect((await recapWith(12, "none")).recap.replyToId).toBeUndefined();
+    expect((await recapWith(12, "elsewhere")).recap.replyToId).toBeUndefined();
+    expect((await recapWith(0, "here")).recap.replyToId).toBeUndefined();
   });
 
-  it("holds the recap while the person's newest message is still unanswered, so it never reads as the answer", () => {
-    const s = setup({ start: "2026-10-27T09:00:00Z" });
+  it("holds the recap while the person's newest message is still unanswered, so it never reads as the answer", async () => {
+    const s = await setup({ start: "2026-10-27T09:00:00Z" });
     const fh = s.make();
     fh.begin();
     s.ledger.add("sorted", 29);
@@ -583,8 +583,8 @@ describe("a new Cloud's first hour", () => {
     expect(s.texts().at(-1)).toBe("So far I've sorted 29 emails for your morning brief: about 30 minutes back.");
   });
 
-  it("counts a routine's posted results in the recap, and says nothing at all when nothing was done", () => {
-    const s = setup({ start: "2026-10-27T09:00:00Z" });
+  it("counts a routine's posted results in the recap, and says nothing at all when nothing was done", async () => {
+    const s = await setup({ start: "2026-10-27T09:00:00Z" });
     const fh = s.make();
     fh.begin();
     s.set("2026-10-28T09:00:00Z");
@@ -592,7 +592,7 @@ describe("a new Cloud's first hour", () => {
     expect(s.texts().filter((text) => text?.startsWith("So far"))).toEqual([]);
     expect(fh.health()!.ms.recap).toBeDefined();
 
-    const t = setup({ start: "2026-10-27T09:00:00Z" });
+    const t = await setup({ start: "2026-10-27T09:00:00Z" });
     const other = t.make();
     other.begin();
     t.ledger.add("drafted", 1);
@@ -606,8 +606,8 @@ describe("a new Cloud's first hour", () => {
     expect(t.texts().filter((text) => text?.startsWith("So far"))).toEqual(["So far I've drafted 1 reply and ran 1 routine: about 10 minutes back."]);
   });
 
-  it("tells the Chief about the first day in its own chat only, and only that day", () => {
-    const s = setup();
+  it("tells the Chief about the first day in its own chat only, and only that day", async () => {
+    const s = await setup();
     const fh = s.make();
     expect(fh.prompt(s.chief.id, s.thread())).toBe("");
     fh.begin();
@@ -621,7 +621,7 @@ describe("a new Cloud's first hour", () => {
 });
 
 describe("the name it greets with", () => {
-  it("is the profile's first name, else a plain address's, never a role address or a run-together one", () => {
+  it("is the profile's first name, else a plain address's, never a role address or a run-together one", async () => {
     expect(firstName({ name: "  Sam Lee ", email: "x@y.test" })).toBe("Sam");
     expect(firstName({ email: "sam.lee@example.test" })).toBe("Sam");
     expect(firstName({ email: "maria_garcia@example.test" })).toBe("Maria");

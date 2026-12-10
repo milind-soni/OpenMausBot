@@ -22,11 +22,11 @@ describe("a stopped hand-off thread across a restart", () => {
     vi.useRealTimers();
   });
 
-  it("closes on time from the deadline bots.json holds, in a server that starts from that file", () => {
+  it("closes on time from the deadline bots.json holds, in a server that starts from that file", async () => {
     const before = new Store(selection);
-    const chief = before.createBot({ name: "Clive" }, { seedMessages: false });
-    const lead = before.createBot({ name: "Lee" }, { seedMessages: false });
-    const thread = before.createTask(lead.id, "Work", false, undefined, { botId: chief.id, name: "Clive", threadId: chief.threadId, at: 0, oneShot: true })!;
+    const chief = await before.createBot({ name: "Clive" }, { seedMessages: false });
+    const lead = await before.createBot({ name: "Lee" }, { seedMessages: false });
+    const thread = (await before.createTask(lead.id, "Work", false, undefined, { botId: chief.id, name: "Clive", threadId: chief.threadId, at: 0, oneShot: true }))!;
     const deps = { working: () => false, waitArmed: () => false };
     const running = createHandedClose({ store: before, ...deps });
     vi.advanceTimersByTime(0);

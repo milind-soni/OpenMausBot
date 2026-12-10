@@ -79,10 +79,10 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     store: burstStore,
     limits,
     hasRoom: deps.hasRoom,
-    openThread(burst, child) {
+    async openThread(burst, child): Promise<string | null> {
       const bot = store.bot(burst.botId);
       if (!bot) return null;
-      const task = store.createTask(bot.id, child.title, false, undefined,
+      const task = await store.createTask(bot.id, child.title, false, undefined,
         { botId: bot.id, name: bot.name, threadId: burst.threadId, burstId: burst.id, at: Date.now() }, deps.approval(bot, burst.model, burst.threadId), burst.model);
       if (!task) return null;
       deps.opened(task.threadId, burst.threadId);

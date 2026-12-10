@@ -45,7 +45,7 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
       taskByThread: () => ({} as TaskRecord),
       appendMessage: () => ({ id: "m1" } as Message),
       onChange: (listener) => { botChanged = listener as typeof botChanged; return () => {}; },
-      titleTaskFromFirstMessage: () => null,
+      titleTaskFromFirstMessage: async () => null,
     },
     cards: {
       start: () => run,

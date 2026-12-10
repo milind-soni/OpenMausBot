@@ -14,9 +14,9 @@ import { Store, type Message } from "./store.ts";
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
 const LINE = "Great. Tell me what you'd like help with, in your own words, and I'll set myself up for it. For example: \"sort my inbox every morning\" or \"research our competitors every week\".";
 
-function setup() {
+async function setup() {
   const store = new Store(selection, undefined, undefined, "en");
-  const bot = store.createBot({ name: "Ava" });
+  const bot = await store.createBot({ name: "Ava" });
   const threadId = bot.threadId;
   const say = (text: string, thread = threadId, extra: Partial<Message> = {}) =>
     store.appendMessage(thread, { role: "user", kind: "text", text, ...extra });
@@ -33,42 +33,42 @@ beforeEach(() => {
 });
 
 describe("the Set me up offer", () => {
-  it("is open on a blank bot's greeting until the bot is given a role, in no other conversation", () => {
-    const s = setup();
+  it("is open on a blank bot's greeting until the bot is given a role, in no other conversation", async () => {
+    const s = await setup();
     expect(openSetupOffer(s.store, s.bot.id, s.threadId)?.text).toBe("Hi, I'm Ava. What would you like me to do?");
-    const other = s.store.createTask(s.bot.id, "Another chat", false)!;
+    const other = (await s.store.createTask(s.bot.id, "Another chat", false))!;
     expect(openSetupOffer(s.store, s.bot.id, other.threadId)).toBeNull();
-    s.store.patchBot(s.bot.id, { description: "Files bugs." });
+    await s.store.patchBot(s.bot.id, { description: "Files bugs." });
     expect(openSetupOffer(s.store, s.bot.id, s.threadId)).toBeNull();
   });
 
-  it("lets the person's first line run as typed when nothing was picked, and stays to settle", () => {
-    const s = setup();
+  it("lets the person's first line run as typed when nothing was picked, and stays to settle", async () => {
+    const s = await setup();
     expect(s.take(s.say("What's the weather in Paris?"))).toBe(false);
     expect(s.store.messagesFor(s.threadId)[0]?.setupOffer).toBe(true);
     expect(openSetupOffer(s.store, s.bot.id, s.threadId)).toBeNull();
   });
 
-  it("lets a first line that is a command, or a routine's, run as typed", () => {
-    const command = setup();
+  it("lets a first line that is a command, or a routine's, run as typed", async () => {
+    const command = await setup();
     expect(command.take(command.say("/learn the inbox"))).toBe(false);
-    const routine = setup();
+    const routine = await setup();
     expect(routine.take(routine.say("Run the daily check"), { person: false })).toBe(false);
     expect(routine.take(routine.say("hello"))).toBe(false);
   });
 
-  it("once closed, lets the person's lines run as typed", () => {
-    const s = setup();
+  it("once closed, lets the person's lines run as typed", async () => {
+    const s = await setup();
     expect(cancelSetupRequest(s.store, s.bot.id, s.threadId)).toBe("cleared");
     expect(s.store.messagesFor(s.threadId)[0]?.setupOffer).toBeUndefined();
     expect(s.take(s.say("hello"))).toBe(false);
   });
 
-  it("is closed once anything is written there, even by a routine or another bot", () => {
-    const routine = setup();
+  it("is closed once anything is written there, even by a routine or another bot", async () => {
+    const routine = await setup();
     routine.take(routine.say("Run the daily check"), { person: false });
     expect(openSetupOffer(routine.store, routine.bot.id, routine.threadId)).toBeNull();
-    const peer = setup();
+    const peer = await setup();
     peer.take(peer.say("A teammate asked you to review this", peer.threadId, { peerAsk: { botId: "b2", name: "Kit" } }));
     expect(openSetupOffer(peer.store, peer.bot.id, peer.threadId)).toBeNull();
     expect(askForSetup(peer.store, peer.bot.id, peer.threadId, "en")).toEqual({
@@ -78,8 +78,8 @@ describe("the Set me up offer", () => {
 });
 
 describe("pressing Set me up", () => {
-  it("answers Something else at once with the bot's own line and marks the conversation, keeping the card", () => {
-    const s = setup();
+  it("answers Something else at once with the bot's own line and marks the conversation, keeping the card", async () => {
+    const s = await setup();
     const pressed = askForSetup(s.store, s.bot.id, s.threadId, "en");
     expect(pressed).toMatchObject({ ok: true, message: { role: "bot", kind: "text", text: LINE } });
     const messages = s.store.messagesFor(s.threadId);
@@ -89,14 +89,14 @@ describe("pressing Set me up", () => {
     expect(s.waiting()).toEqual({ at: messages[1]!.at });
   });
 
-  it("records who pressed it where several people share the place", () => {
-    const s = setup();
+  it("records who pressed it where several people share the place", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a");
     expect(s.waiting()).toEqual({ at: expect.any(Number), by: "member-a" });
   });
 
-  it("is kept across a restart, and a second press adds nothing", () => {
-    const s = setup();
+  it("is kept across a restart, and a second press adds nothing", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     const reloaded = new Store(selection, undefined, undefined, "en");
     expect(reloaded.taskByThread(s.bot.id, s.threadId)?.setupRequest).toEqual(expect.objectContaining({ at: expect.any(Number) }));
@@ -105,36 +105,36 @@ describe("pressing Set me up", () => {
     expect(reloaded.messagesFor(s.threadId)).toHaveLength(2);
   });
 
-  it("is refused once the bot has a role or the person has written, and for a conversation it does not own", () => {
-    const s = setup();
-    s.store.patchBot(s.bot.id, { soul: "Only water the garden." });
+  it("is refused once the bot has a role or the person has written, and for a conversation it does not own", async () => {
+    const s = await setup();
+    await s.store.patchBot(s.bot.id, { soul: "Only water the garden." });
     expect(askForSetup(s.store, s.bot.id, s.threadId, "en")).toEqual({
       ok: false, status: 409, error: "This bot already has instructions. To change its job, type /setup and what you'd like it to do.", errorKey: "serverError.setup.hasInstructions",
     });
-    const fresh = setup();
+    const fresh = await setup();
     fresh.take(fresh.say("hello"));
     expect(askForSetup(fresh.store, fresh.bot.id, fresh.threadId, "en")).toMatchObject({ ok: false, status: 409 });
     expect(askForSetup(fresh.store, fresh.bot.id, "not-a-thread", "en")).toMatchObject({ ok: false, status: 404 });
     expect(fresh.store.messagesFor(fresh.threadId).filter((message) => message.role === "bot")).toHaveLength(1);
   });
 
-  it("marks the conversation for a pick without the bot's line, so the pick's words are what comes next", () => {
-    const s = setup();
+  it("marks the conversation for a pick without the bot's line, so the pick's words are what comes next", async () => {
+    const s = await setup();
     expect(askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a", true)).toEqual({ ok: true, picked: true });
     expect(s.store.messagesFor(s.threadId)).toHaveLength(1);
     expect(s.waiting()).toEqual({ at: expect.any(Number), by: "member-a" });
   });
 
-  it("speaks the app's language", () => {
-    const s = setup();
-    const pressed = askForSetup(s.store, s.bot.id, s.threadId, "pt-BR");
+  it("speaks the app's language", async () => {
+    const s = await setup();
+    const pressed = await askForSetup(s.store, s.bot.id, s.threadId, "pt-BR");
     expect(pressed.ok && "message" in pressed && pressed.message.text).toMatch(/^Ótimo\./);
   });
 });
 
 describe("the line after the press", () => {
-  it("runs as a setup request and is marked so, while showing the person's own words; the mark clears", () => {
-    const s = setup();
+  it("runs as a setup request and is marked so, while showing the person's own words; the mark clears", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     const line = s.say("sort my inbox every morning");
     const marked = s.turn(line);
@@ -148,20 +148,20 @@ describe("the line after the press", () => {
     expect(s.take(s.say("and file the receipts"))).toBe(false);
   });
 
-  it("is never a routine's, another bot's, or another conversation's", () => {
-    const s = setup();
+  it("is never a routine's, another bot's, or another conversation's", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     expect(s.take(s.say("Run the daily check"), { person: false })).toBe(false);
     expect(s.take(s.say("Review this diff", s.threadId, { peerAsk: { botId: "b2", name: "Kit" } }))).toBe(false);
     expect(s.take(s.say("Relayed from Slack", s.threadId, { relayed: true }))).toBe(false);
-    const other = s.store.createTask(s.bot.id, "Another chat", false)!;
+    const other = (await s.store.createTask(s.bot.id, "Another chat", false))!;
     expect(s.take(s.say("hello", other.threadId), { thread: other.threadId })).toBe(false);
     expect(s.waiting()).toEqual(expect.objectContaining({ at: expect.any(Number) }));
     expect(s.take(s.say("sort my inbox"))).toBe(true);
   });
 
-  it("clears on cancel, and the next line runs as typed", () => {
-    const s = setup();
+  it("clears on cancel, and the next line runs as typed", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     expect(cancelSetupRequest(s.store, s.bot.id, s.threadId)).toBe("cleared");
     expect(s.waiting()).toBeUndefined();
@@ -169,8 +169,8 @@ describe("the line after the press", () => {
     expect(cancelSetupRequest(s.store, s.bot.id, "not-a-thread")).toBe("unknown");
   });
 
-  it("where several people share the place, is only the presser's: anyone else's line passes through, and only they can cancel", () => {
-    const s = setup();
+  it("where several people share the place, is only the presser's: anyone else's line passes through, and only they can cancel", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a");
     const other = s.say("what's the weather?", s.threadId, { sender: { name: "Bea", id: "member-b" } });
     expect(s.take(other)).toBe(false);
@@ -180,13 +180,13 @@ describe("the line after the press", () => {
     expect(cancelSetupRequest(s.store, s.bot.id, s.threadId, "member-b")).toBe("refused");
     expect(cancelSetupRequest(s.store, s.bot.id, s.threadId)).toBe("refused");
     expect(s.take(s.say("sort my inbox", s.threadId, { sender: { name: "Ann", id: "member-a" } }))).toBe(true);
-    const again = setup();
+    const again = await setup();
     askForSetup(again.store, again.bot.id, again.threadId, "en", "member-a");
     expect(cancelSetupRequest(again.store, again.bot.id, again.threadId, "member-a")).toBe("cleared");
   });
 
-  it("refuses someone else's press while another person's request waits; an owner or admin may clear it", () => {
-    const s = setup();
+  it("refuses someone else's press while another person's request waits; an owner or admin may clear it", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a");
     const refused = { ok: false, status: 409, error: "Someone else is setting this bot up.", errorKey: "serverError.setup.someoneElse" };
     expect(askForSetup(s.store, s.bot.id, s.threadId, "en", "member-b")).toEqual(refused);
@@ -197,38 +197,38 @@ describe("the line after the press", () => {
     expect(s.waiting()).toBeUndefined();
   });
 
-  it("is dropped when its presser leaves the team, and nobody else's goes with it", () => {
-    const s = setup();
+  it("is dropped when its presser leaves the team, and nobody else's goes with it", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a");
-    const other = s.store.createBot({ name: "Kit" });
+    const other = await s.store.createBot({ name: "Kit" });
     askForSetup(s.store, other.id, other.threadId, "en", "member-b");
     expect(forgetSetupPresser(s.store, "member-a")).toBe(1);
     expect(s.waiting()).toBeUndefined();
     expect(s.store.taskByThread(other.id, other.threadId)?.setupRequest).toMatchObject({ by: "member-b" });
   });
 
-  it("with one person, is anyone's next line: a press here and a message from the phone", () => {
-    const s = setup();
+  it("with one person, is anyone's next line: a press here and a message from the phone", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     expect(s.take(s.say("sort my inbox", s.threadId, { sender: { name: "Omkar's iPhone", id: "phone-session" } }))).toBe(true);
   });
 
-  it("clears without setting up when the bot was given instructions after the press", () => {
-    const s = setup();
+  it("clears without setting up when the bot was given instructions after the press", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
-    s.store.patchBot(s.bot.id, { description: "Files bugs." });
+    await s.store.patchBot(s.bot.id, { description: "Files bugs." });
     const line = s.say("sort my inbox");
     expect(s.take(line)).toBe(false);
     expect(s.waiting()).toBeUndefined();
     expect(s.store.messagesFor(s.threadId).find((message) => message.id === line.id)?.setupRequest).toBeUndefined();
   });
 
-  it("clears and runs as typed for a slash command, or on a model that cannot set itself up", () => {
-    const s = setup();
+  it("clears and runs as typed for a slash command, or on a model that cannot set itself up", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     expect(s.take(s.say("/learn how I like reports"))).toBe(false);
     expect(s.waiting()).toBeUndefined();
-    const t = setup();
+    const t = await setup();
     askForSetup(t.store, t.bot.id, t.threadId, "en");
     const line = t.say("sort my inbox");
     expect(t.take(line, { mounted: false })).toBe(false);
@@ -236,8 +236,8 @@ describe("the line after the press", () => {
     expect(t.store.messagesFor(t.threadId).find((message) => message.id === line.id)?.setupRequest).toBeUndefined();
   });
 
-  it("stays a setup request when it runs again: a retry on another model, a computer pick, or the person's edit", () => {
-    const s = setup();
+  it("stays a setup request when it runs again: a retry on another model, a computer pick, or the person's edit", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     const line = s.say("sort my inbox");
     s.take(line);
@@ -252,8 +252,8 @@ describe("the line after the press", () => {
     expect(s.take(editedPlain, { person: false, editedFrom: plain.id })).toBe(false);
   });
 
-  it("is not a setup request when someone other than its author edits it", () => {
-    const s = setup();
+  it("is not a setup request when someone other than its author edits it", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en", "member-a");
     const line = s.say("sort my inbox", s.threadId, { sender: { name: "Ann", id: "member-a" } });
     expect(s.take(line)).toBe(true);
@@ -264,8 +264,8 @@ describe("the line after the press", () => {
     expect(s.take(own, { person: false, editedFrom: line.id })).toBe(true);
   });
 
-  it("is not a setup request once edited into a slash command", () => {
-    const s = setup();
+  it("is not a setup request once edited into a slash command", async () => {
+    const s = await setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     const line = s.say("sort my inbox");
     s.take(line);
@@ -306,11 +306,11 @@ describe("setupCommandText", () => {
 });
 
 describe("a Chief that sets itself up", () => {
-  it("keeps its Chief role whatever a setup turn writes to its profile", () => {
-    const s = setup();
+  it("keeps its Chief role whatever a setup turn writes to its profile", async () => {
+    const s = await setup();
     s.store.setChiefOfStaff(s.bot.id);
     const service = new ProfileRequestService({ store: s.store, autoApply: () => "full-access" });
-    const applied = service.submit({ botId: s.bot.id, threadId: s.threadId, reason: "Set myself up for the inbox", changes: {
+    const applied = await service.submit({ botId: s.bot.id, threadId: s.threadId, reason: "Set myself up for the inbox", changes: {
       name: "Inbox", title: "Inbox helper", description: "Sorts the inbox every morning.",
       soul: "Your only job is sorting the inbox every morning.", notifications: false,
     } });

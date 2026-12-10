@@ -17,12 +17,12 @@ afterEach(() => {
 
 type Services = Record<string, { connected: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; writeDocument?: (document: unknown) => Promise<void> } = {}) {
+async function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; writeDocument?: (document: unknown) => Promise<void> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-  const chief = store.createBot({ name: "Chief" });
-  store.setChiefOfStaff(chief.id);
+  const chief = await store.createBot({ name: "Chief" });
+  await store.setChiefOfStaff(chief.id);
   const reads: string[] = [];
   const accounts: Array<string | undefined> = [];
   const relay = async (_cfg: AppConfig, payload: never) => {
@@ -47,7 +47,7 @@ function setup(options: { team?: boolean; driver?: string; configured?: () => bo
 
 describe("the Chief's default watch", () => {
   it("is made once on a personal install, and never made again once it is deleted", async () => {
-    const s = setup();
+    const s = await setup();
     const watch = (await s.proactive.ensureWatch())!;
     expect(watch).toMatchObject({ name: WATCH_NAME, botId: s.chief.id, checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief", enabled: true });
     await expect(s.proactive.ensureWatch()).resolves.toBeNull();
@@ -59,7 +59,7 @@ describe("the Chief's default watch", () => {
   it("waits for connected apps: none on an install that cannot reach them, and made within a minute once it can", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     let configured = false;
-    const s = setup({ configured: () => configured });
+    const s = await setup({ configured: () => configured });
     await expect(s.proactive.ensureWatch()).resolves.toBeNull();
     s.proactive.start();
     await vi.advanceTimersByTimeAsync(60_000);
@@ -71,13 +71,13 @@ describe("the Chief's default watch", () => {
   });
 
   it("is never made on a hosted team workspace or a Team Cloud", async () => {
-    const s = setup({ team: true });
+    const s = await setup({ team: true });
     await expect(s.proactive.ensureWatch()).resolves.toBeNull();
     expect(s.routines().listRoutines()).toEqual([]);
   });
 
   it("is not made twice when one arrived with the Chief", async () => {
-    const s = setup();
+    const s = await setup();
     await s.routines().create({ name: "Moved watch", prompt: "Watch.", botId: s.chief.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 },
       checks: ["mail"], access: "read-and-draft", deliver: "brief" });
     const watch = (await s.proactive.ensureWatch())!;
@@ -88,7 +88,7 @@ describe("the Chief's default watch", () => {
 
 describe("the watch's checks", () => {
   it("read nothing from an app the Chief may not use", async () => {
-    const s = setup();
+    const s = await setup();
     const watch = (await s.proactive.ensureWatch())!;
     s.store.patchBot(s.chief.id, { connectorScopes: { apps: { googlecalendar: "read" } } });
     await s.proactive.checks.check(watch, { manual: true });
@@ -100,7 +100,7 @@ describe("the watch's checks", () => {
   });
 
   it("read the newest active account of an app with several, and name no account for an app with one", async () => {
-    const s = setup({ services: {
+    const s = await setup({ services: {
       gmail: { connected: true, accounts: [{ id: "ca_expired", status: "EXPIRED" }, { id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] },
       googlecalendar: { connected: true, accounts: [{ id: "ca_cal", status: "ACTIVE" }] },
     } });
@@ -113,12 +113,12 @@ describe("the watch's checks", () => {
   });
 
   it("read only an account the bot's limit allows, and name it even for an app with one account", async () => {
-    const s = setup({ services: {
+    const s = await setup({ services: {
       gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_expired", status: "EXPIRED" }, { id: "ca_older", status: "ACTIVE" }] },
       googlecalendar: { connected: true, accounts: [{ id: "ca_cal", status: "ACTIVE" }] },
     } });
     const limited: ConnectorScopes = { apps: { gmail: "read", googlecalendar: "read" }, accounts: { gmail: ["ca_expired", "ca_older"], googlecalendar: ["ca_cal"] } };
-    s.store.patchBot(s.chief.id, { connectorScopes: limited });
+    await s.store.patchBot(s.chief.id, { connectorScopes: limited });
     const watch1 = (await s.proactive.ensureWatch())!;
     await s.proactive.checks.check(watch1, { manual: true });
     const gmail = s.reads.flatMap((slug, index) => (slug.startsWith("GMAIL_") ? [s.accounts[index]] : []));
@@ -130,9 +130,9 @@ describe("the watch's checks", () => {
   });
 
   it("never read as another account when none of the allowed accounts is active", async () => {
-    const s = setup({ services: { gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] }, googlecalendar: { connected: false } } });
+    const s = await setup({ services: { gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] }, googlecalendar: { connected: false } } });
     const limited: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["ca_gone"] } };
-    s.store.patchBot(s.chief.id, { connectorScopes: limited });
+    await s.store.patchBot(s.chief.id, { connectorScopes: limited });
     const watch2 = (await s.proactive.ensureWatch())!;
     await s.proactive.checks.check(watch2, { manual: true });
     const gmail2 = s.reads.flatMap((slug, index) => (slug.startsWith("GMAIL_") ? [s.accounts[index]] : []));
@@ -142,12 +142,12 @@ describe("the watch's checks", () => {
 
   it("still name an allowed account when the account lookup fails", async () => {
     let calls = 0;
-    const s = setup({ connectedServices: async () => {
+    const s = await setup({ connectedServices: async () => {
       if (calls++) throw new Error("composio down");
       return { gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] }, googlecalendar: { connected: false } };
     } });
     const limited: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["ca_older"] } };
-    s.store.patchBot(s.chief.id, { connectorScopes: limited });
+    await s.store.patchBot(s.chief.id, { connectorScopes: limited });
     const watch3 = (await s.proactive.ensureWatch())!;
     await s.proactive.checks.check(watch3, { manual: true });
     const gmail3 = s.reads.flatMap((slug, index) => (slug.startsWith("GMAIL_") ? [s.accounts[index]] : []));
@@ -157,7 +157,7 @@ describe("the watch's checks", () => {
 
   it("ask for the accounts again after a failed lookup instead of keeping its fallback for the session", async () => {
     let calls = 0;
-    const s = setup({ connectedServices: async () => {
+    const s = await setup({ connectedServices: async () => {
       if (++calls === 2) throw new Error("composio down");
       return {
         gmail: { connected: true, accounts: [{ id: "ca_newest", status: "ACTIVE" }, { id: "ca_older", status: "ACTIVE" }] },
@@ -165,7 +165,7 @@ describe("the watch's checks", () => {
       };
     } });
     const limited: ConnectorScopes = { apps: { gmail: "read", googlecalendar: "read" }, accounts: { gmail: ["ca_older"] } };
-    s.store.patchBot(s.chief.id, { connectorScopes: limited });
+    await s.store.patchBot(s.chief.id, { connectorScopes: limited });
     const watch4 = (await s.proactive.ensureWatch())!;
     await s.proactive.checks.check(watch4, { manual: true });
     const named = (prefix: string) => s.reads.flatMap((slug, index) => (slug.startsWith(prefix) ? [s.accounts[index]] : []));
@@ -174,8 +174,8 @@ describe("the watch's checks", () => {
   });
 
   it("belong to the main agent only: a briefing routine of another bot reads nothing", async () => {
-    const s = setup();
-    const other = s.store.createBot({ name: "Scout" });
+    const s = await setup();
+    const other = await s.store.createBot({ name: "Scout" });
     const routine = await s.routines().create({ name: "Scout brief", prompt: "Watch.", botId: other.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 },
       checks: ["mail"], deliver: "brief" });
     expect(await s.proactive.checks.check(routine, { manual: true })).toEqual({});
@@ -185,7 +185,7 @@ describe("the watch's checks", () => {
 
 describe("the suggestion to add a helper-model key", () => {
   const suggested = async (options: { cloud?: boolean; team?: boolean }) => {
-    const s = setup(options);
+    const s = await setup(options);
     const watch = (await s.proactive.ensureWatch()) ?? { id: "none", botId: s.chief.id, deliver: "brief", checks: ["mail"] } as never;
     await s.proactive.checks.check(watch, { manual: true });
     return s.store.messagesFor(s.store.bot(s.chief.id)!.threadId).filter((message) => message.setupSuggestion);
@@ -210,7 +210,7 @@ describe("proactive lifecycle with deferred writer", () => {
     let resolveHeld: () => void = () => {};
     const heldPromise = new Promise<void>((resolve) => { resolveHeld = resolve; });
     const writes: unknown[] = [];
-    const s = setup({
+    const s = await setup({
       configured: () => configured,
       writeDocument: async (doc) => {
         writes.push(doc);
@@ -245,7 +245,7 @@ describe("proactive lifecycle with deferred writer", () => {
     let configured = false;
     let resolveHeld: () => void = () => {};
     const heldPromise = new Promise<void>((resolve) => { resolveHeld = resolve; });
-    const s = setup({
+    const s = await setup({
       configured: () => configured,
       writeDocument: async () => {
         await heldPromise;
@@ -267,7 +267,7 @@ describe("proactive lifecycle with deferred writer", () => {
   it("no new timer after stop()", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     let configured = false;
-    const s = setup({ configured: () => configured });
+    const s = await setup({ configured: () => configured });
     await s.proactive.ensureWatch();
     s.proactive.start();
     configured = true;
@@ -286,7 +286,7 @@ describe("proactive lifecycle with deferred writer", () => {
     let resolveHeld: () => void = () => {};
     const heldPromise = new Promise<void>((resolve) => { resolveHeld = resolve; });
     const writes: unknown[] = [];
-    const s = setup({
+    const s = await setup({
       configured: () => configured,
       writeDocument: async (doc) => {
         writes.push(doc);
@@ -317,7 +317,7 @@ describe("proactive lifecycle with deferred writer", () => {
     let configured = false;
     let fail = true;
     let callCount = 0;
-    const s = setup({
+    const s = await setup({
       configured: () => configured,
       writeDocument: async () => {
         callCount++;
@@ -344,7 +344,7 @@ describe("proactive lifecycle with deferred writer", () => {
   it("repeated start() is idempotent", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     let configured = false;
-    const s = setup({ configured: () => configured });
+    const s = await setup({ configured: () => configured });
     await s.proactive.ensureWatch();
     s.proactive.start();
     s.proactive.start();
@@ -363,7 +363,7 @@ describe("proactive lifecycle with deferred writer", () => {
     let resolveHeld: () => void = () => {};
     const heldPromise = new Promise<void>((resolve) => { resolveHeld = resolve; });
     const writes: unknown[] = [];
-    const s = setup({
+    const s = await setup({
       configured: () => configured,
       writeDocument: async (doc) => {
         writes.push(doc);
@@ -399,7 +399,7 @@ describe("proactive lifecycle with deferred writer", () => {
     let resolveHeld: () => void = () => {};
     const heldPromise = new Promise<void>((resolve) => { resolveHeld = resolve; });
     const writes: unknown[] = [];
-    const s = setup({
+    const s = await setup({
       writeDocument: async (doc) => {
         writes.push(doc);
         if (held) await heldPromise;
@@ -427,7 +427,7 @@ describe("proactive lifecycle with deferred writer", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => { logged.push(String(args[0])); });
     let configured = false;
     let fail = true;
-    const s = setup({
+    const s = await setup({
       configured: () => configured,
       writeDocument: async () => {
         if (fail) throw new Error("secret-db-token-abc123");

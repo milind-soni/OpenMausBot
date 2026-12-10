@@ -99,7 +99,7 @@ export interface BotLinkDeps {
   model?(bot: LocalBot): string | undefined;
   level(bot: LocalBot): Level;
   /** Opens the thread another place's work runs in, and returns its id. */
-  openThread(bot: LocalBot, title: string, opener: { botId: string; name: string; threadId: string }, brief: string): string | undefined;
+  openThread(bot: LocalBot, title: string, opener: { botId: string; name: string; threadId: string }, brief: string): string | undefined | Promise<string | undefined>;
   hasThread(botId: string, threadId: string): boolean;
   /** Work from the other place reached `botId`'s thread `threadId`: its main chat may say so (server/host/handed-line.ts). */
   handed?(input: { botId: string; threadId: string; from: { botId: string; name: string }; text: string }): void;
@@ -127,7 +127,7 @@ export interface BotLinkDeps {
     /** Why a room turn that waited can no longer go (the room or the thread is gone, the bot left it), or undefined. */
     problem(node: HandoffView): string | undefined;
     /** A room turn ended: its answer is the member's line in the room. True when `child` was a room turn. */
-    reply(child: HandoffView, parent: HandoffView | undefined, name: string): boolean;
+    reply(child: HandoffView, parent: HandoffView | undefined, name: string): boolean | Promise<boolean>;
     /** Whether that bot of another place is a member of this room. */
     member(groupId: string, linked: string): boolean;
     /** On the Cloud: a computer's link ended for good, because it did not connect for the link's whole term. */
@@ -518,7 +518,7 @@ export function createBotLink(deps: BotLinkDeps) {
       const key = `${peer}:${frame.thread}`;
       let threadId = state.threads[key]?.threadId;
       if (!threadId || !deps.hasThread(bot.id, threadId)) {
-        const opened = deps.openThread(bot, `@${frame.from.name} · work`, { botId: address.botId, name: frame.from.name, threadId: address.threadId }, frame.text);
+        const opened = await deps.openThread(bot, `@${frame.from.name} · work`, { botId: address.botId, name: frame.from.name, threadId: address.threadId }, frame.text);
         if (!opened) throw new Error("That bot is no longer here.");
         threadId = opened;
       }

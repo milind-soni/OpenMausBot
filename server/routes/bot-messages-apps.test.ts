@@ -49,7 +49,7 @@ type AcceptInput = Parameters<BotMessageRouteDeps["acceptDirectSend"]>[0];
 
 async function fixture() {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
+  const bot = await store.createBot({ name: "Scout" });
   const threadId = bot.threadId;
   const apps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false });
   opened.push(apps);
@@ -160,7 +160,7 @@ describe("POST /api/bots/:id/messages with appMessage", () => {
     const { store, bot, threadId, post, page, sent } = await fixture();
     const appId = page();
     const text = store.appendMessage(threadId, { role: "bot", kind: "text", text: "hi" }).id;
-    const other = store.createTask(bot.id, "Other")!.threadId;
+    const other = (await store.createTask(bot.id, "Other"))!.threadId;
     const elsewhere = page("Elsewhere", other);
     for (const [appMessage, status] of [
       [{ messageId: text, text: "x" }, 404], [{ messageId: "missing", text: "x" }, 404], [{ messageId: elsewhere, text: "x" }, 404],
@@ -173,8 +173,8 @@ describe("POST /api/bots/:id/messages with appMessage", () => {
 
   it("refuses an app's words and a widget press in a room, so nothing speaks for anyone there", async () => {
     const { store, bot, state, post, page } = await fixture();
-    const other = store.createBot({ name: "Basil" });
-    const room = store.createGroup("Launch", [bot.id, other.id]);
+    const other = await store.createBot({ name: "Basil" });
+    const room = await store.createGroup("Launch", [bot.id, other.id]);
     const appId = page("Booking", room.threadId);
     const widget = createAgentCard({ store, bot, threadId: room.threadId, input: { tool: "show_widget", widget: WIDGET_SAMPLES.pullRequests } });
     if (!widget.ok) throw new Error(widget.error);

@@ -17,9 +17,9 @@ describe("independent bot task state", () => {
   // The shared Vitest setup gives this file its own disposable home.
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  it("keeps a bot's room turns per room thread, so ending one leaves the others running", () => {
+  it("keeps a bot's room turns per room thread, so ending one leaves the others running", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     store.setActivity(bot.id, "working", "room-a");
     store.setActivity(bot.id, "working", "room-b");
     expect(store.roomActivities.busyThreads(bot.id).sort()).toEqual(["room-a", "room-b"]);
@@ -36,18 +36,18 @@ describe("independent bot task state", () => {
     expect(store.busyForRoomThread(bot.id, "room-c")).toBe(true);
   });
 
-  it("applies an explicit bot-wide approval mode without changing history or provider choices", () => {
+  it("applies an explicit bot-wide approval mode without changing history or provider choices", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const other = store.createBot({}, { seedMessages: false });
-    store.patchBot(other.id, { approvalMode: "ask", autoApprove: false });
+    const bot = await store.createBot({}, { seedMessages: false });
+    const other = await store.createBot({}, { seedMessages: false });
+    await store.patchBot(other.id, { approvalMode: "ask", autoApprove: false });
     const first = bot.threadId;
     store.appendMessage(first, { role: "user", kind: "text", text: "Keep this conversation" });
-    const archived = store.createTask(bot.id, "Archived")!;
+    const archived = (await store.createTask(bot.id, "Archived"))!;
     store.patchTask(bot.id, archived.threadId, { archivedAt: Date.now(), modelSelection: { instanceId: "codex", model: "different" } });
     store.setResumeCursor(bot.id, "codex", "keep-session", archived.threadId);
     const history = store.messagesFor(first);
-    store.setAllThreadApprovalMode(bot.id, "full");
+    await store.setAllThreadApprovalMode(bot.id, "full");
     expect(store.tasks(bot.id).every(task => task.approvalMode === "full")).toBe(true);
     const restarted = new Store(selection);
     expect(restarted.bot(bot.id)?.approvalMode).toBe("full");
@@ -56,29 +56,29 @@ describe("independent bot task state", () => {
       archivedAt: archived.archivedAt, modelSelection: { instanceId: "codex", model: "different" }, resumeCursors: { codex: "keep-session" },
     });
     expect(restarted.messagesFor(first)).toEqual(history);
-    expect(restarted.createTask(bot.id)?.approvalMode).toBe("full");
+    expect((await restarted.createTask(bot.id))?.approvalMode).toBe("full");
     expect(approvalModeFor(restarted.bot(other.id)!)).toBe("ask");
-    restarted.setAllThreadApprovalMode(bot.id, "ask");
+    await restarted.setAllThreadApprovalMode(bot.id, "ask");
     expect(new Store(selection).tasks(bot.id).every(task => task.approvalMode === "ask")).toBe(true);
   });
 
-  it("keeps a bot's saved grants through Full access, so going back to Ask does not ask for each again", () => {
+  it("keeps a bot's saved grants through Full access, so going back to Ask does not ask for each again", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const grants = ["provider-tool:claude:linear:list_issues:0123456789abcdef", "provider-tool:claude:notes:get_note:fedcba9876543210"];
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false, alwaysAllow: grants });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false, alwaysAllow: grants });
     const first = bot.threadId;
     store.patchTask(bot.id, first, { alwaysAllow: grants });
-    const sibling = store.createTask(bot.id, "Sibling")!;
+    const sibling = (await store.createTask(bot.id, "Sibling"))!;
     store.patchTask(bot.id, sibling.threadId, { alwaysAllow: [grants[0]!] });
 
-    store.setAllThreadApprovalMode(bot.id, "full");
+    await store.setAllThreadApprovalMode(bot.id, "full");
     expect(approvalModeFor(store.bot(bot.id)!)).toBe("full");
     expect(store.bot(bot.id)?.alwaysAllow, "unused at Full access, but still saved").toEqual(grants);
     expect(savedBots().find((saved) => saved.id === bot.id)?.alwaysAllow).toEqual(grants);
 
     const restarted = new Store(selection);
-    restarted.setAllThreadApprovalMode(bot.id, "ask");
+    await restarted.setAllThreadApprovalMode(bot.id, "ask");
     expect(approvalModeFor(restarted.bot(bot.id)!)).toBe("ask");
     expect(restarted.bot(bot.id)?.alwaysAllow).toEqual(grants);
     expect(restarted.projectBotForTask(bot.id, first)?.alwaysAllow).toEqual(grants);
@@ -86,28 +86,28 @@ describe("independent bot task state", () => {
     expect(new Store(selection).bot(bot.id)?.alwaysAllow).toEqual(grants);
   });
 
-  it("refreshes one thread's permissions from the bot default and leaves the rest", () => {
+  it("refreshes one thread's permissions from the bot default and leaves the rest", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    const bot = await store.createBot({}, { seedMessages: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const first = bot.threadId;
     store.patchTask(bot.id, first, { approvalMode: "ask", autoApprove: false, alwaysAllow: ["Read"] });
     const model = store.projectBotForTask(bot.id, first)?.modelSelection;
     store.appendMessage(first, { role: "user", kind: "text", text: "Keep this conversation" });
     const history = store.messagesFor(first);
-    const sibling = store.createTask(bot.id, "Sibling", false)!;
-    store.patchBot(bot.id, { approvalMode: "auto", autoApprove: true, alwaysAllow: ["Read", "Bash"] });
+    const sibling = (await store.createTask(bot.id, "Sibling", false))!;
+    await store.patchBot(bot.id, { approvalMode: "auto", autoApprove: true, alwaysAllow: ["Read", "Bash"] });
     expect(store.taskByThread(bot.id, first)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: ["Read"] });
     expect(store.projectBotForTask(bot.id, first)?.modelSelection).toEqual(model);
     expect(store.taskByThread(bot.id, sibling.threadId)).toMatchObject({ approvalMode: "ask", alwaysAllow: [] });
 
-    const refreshed = store.refreshTaskPermissions(bot.id, first);
+    const refreshed = await store.refreshTaskPermissions(bot.id, first);
     expect(refreshed).toMatchObject({ approvalMode: "auto", autoApprove: true, alwaysAllow: ["Read", "Bash"] });
     expect(store.projectBotForTask(bot.id, first)?.modelSelection).toEqual(model);
     expect(store.taskByThread(bot.id, sibling.threadId)).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
     expect(store.bot(bot.id)).toMatchObject({ approvalMode: "auto", autoApprove: true, alwaysAllow: ["Read", "Bash"] });
     expect(store.messagesFor(first)).toEqual(history);
-    expect(store.refreshTaskPermissions(bot.id, "missing")).toBeNull();
+    await expect(store.refreshTaskPermissions(bot.id, "missing")).resolves.toBeNull();
 
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, first)).toMatchObject({ approvalMode: "auto", autoApprove: true, alwaysAllow: ["Read", "Bash"] });
@@ -119,32 +119,32 @@ describe("independent bot task state", () => {
       approvalGrant: { requestId: "grant-1", mode: "full", phase: "prepared", threadId: first, threadOnly: true, refreshPermissions: true },
     });
     expect(approvalModeFor(reloaded.bot(bot.id)!)).toBe("ask");
-    const caughtUp = reloaded.refreshTaskPermissions(bot.id, sibling.threadId);
+    const caughtUp = await reloaded.refreshTaskPermissions(bot.id, sibling.threadId);
     expect(caughtUp).toMatchObject({ approvalMode: "full", autoApprove: false, alwaysAllow: ["Read", "Bash"] });
     expect(reloaded.taskByThread(bot.id, first)?.approvalMode).toBe("auto");
     expect(reloaded.bot(bot.id)?.approvalMode).toBe("full");
   });
 
-  it("does not partially elevate any thread when saving the all-threads change fails", () => {
+  it("does not partially elevate any thread when saving the all-threads change fails", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
-    store.createTask(bot.id, "Second thread");
+    const bot = await store.createBot({}, { seedMessages: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.createTask(bot.id, "Second thread");
     const before = JSON.stringify(bot);
-    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots").mockImplementation(() => { throw new Error("fixture disk full"); });
+    const save = vi.spyOn(store as unknown as { saveBotsAsync(): Promise<void> }, "saveBotsAsync").mockRejectedValue(new Error("fixture disk full"));
     try {
-      expect(() => store.setAllThreadApprovalMode(bot.id, "full")).toThrow("fixture disk full");
+      await expect(store.setAllThreadApprovalMode(bot.id, "full")).rejects.toThrow("Couldn't save the approval mode for all threads");
       expect(JSON.stringify(bot)).toBe(before);
       const restarted = new Store(selection);
       expect(restarted.tasks(bot.id).every(task => approvalModeFor(restarted.projectBotForTask(bot.id, task.threadId)!) === "ask")).toBe(true);
     } finally { save.mockRestore(); }
   });
 
-  it("does not let a hidden routine execution hold the bot unread", () => {
+  it("does not let a hidden routine execution hold the bot unread", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const visible = bot.threadId;
-    const execution = store.createTask(bot.id, "Execution", false)!;
+    const execution = (await store.createTask(bot.id, "Execution", false))!;
     store.patchTask(bot.id, execution.threadId, { routineRunId: "run-1", unread: true });
     expect(store.taskByThread(bot.id, execution.threadId)).toMatchObject({ routineRunId: "run-1", unread: false });
     expect(store.taskByThread(bot.id, visible)?.unread).toBe(false);
@@ -156,10 +156,10 @@ describe("independent bot task state", () => {
     expect(bot.unread).toBe(true);
   });
 
-  it("heals a saved hidden routine execution that was left unread", () => {
+  it("heals a saved hidden routine execution that was left unread", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const execution = store.createTask(bot.id, "Execution", false)!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const execution = (await store.createTask(bot.id, "Execution", false))!;
     store.patchTask(bot.id, execution.threadId, { routineRunId: "run-1" });
     const raw = savedBots();
     const saved = raw.find((row) => row.id === bot.id)!;
@@ -175,79 +175,79 @@ describe("independent bot task state", () => {
     expect(persisted.tasks!.find((task) => task.threadId === execution.threadId)?.unread).toBe(false);
   });
 
-  it("persists routine execution identity without sharing context or approval settings", () => {
+  it("persists routine execution identity without sharing context or approval settings", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const first = store.createTask(bot.id, "First run", false)!;
-    const second = store.createTask(bot.id, "Second run", false)!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const first = (await store.createTask(bot.id, "First run", false))!;
+    const second = (await store.createTask(bot.id, "Second run", false))!;
     store.patchTask(bot.id, first.threadId, { routineRunId: "run-1" });
     store.patchTask(bot.id, second.threadId, { routineRunId: "run-2" });
     store.setResumeCursor(bot.id, "claude", "first-session", first.threadId);
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, first.threadId)).toMatchObject({ routineRunId: "run-1", resumeCursors: { claude: "first-session" } });
     expect(reloaded.taskByThread(bot.id, second.threadId)).toMatchObject({ routineRunId: "run-2", resumeCursors: {}, approvalMode: "full", autoApprove: false });
-    reloaded.patchTask(bot.id, first.threadId, { routineRunId: undefined });
+    await reloaded.patchTask(bot.id, first.threadId, { routineRunId: undefined });
     expect(new Store(selection).taskByThread(bot.id, first.threadId)?.routineRunId).toBeUndefined();
   });
 
-  it("never silently switches into an internal run when deleting a visible task", () => {
+  it("never silently switches into an internal run when deleting a visible task", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const original = bot.threadId;
-    const results = store.createTask(bot.id, "Results")!;
-    const execution = store.createTask(bot.id, "Execution", false)!;
+    const results = (await store.createTask(bot.id, "Results"))!;
+    const execution = (await store.createTask(bot.id, "Execution", false))!;
     store.patchTask(bot.id, execution.threadId, { routineRunId: "run-1" });
-    expect(store.deleteTask(bot.id, results.threadId)?.threadId).toBe(original);
-    expect(store.deleteTask(bot.id, original)).not.toBeNull();
+    expect((await store.deleteTask(bot.id, results.threadId))?.threadId).toBe(original);
+    expect(await store.deleteTask(bot.id, original)).not.toBeNull();
     expect(bot.threadId).not.toBe(execution.threadId);
     expect(store.activeTask(bot.id)?.routineRunId).toBeUndefined();
     expect(store.tasks(bot.id).filter((task) => !task.routineRunId)).toHaveLength(1);
     expect(new Store(selection).bot(bot.id)?.threadId).toBe(bot.threadId);
   });
 
-  it("leaves an opened internal run when a different visible task is deleted", () => {
+  it("leaves an opened internal run when a different visible task is deleted", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const original = bot.threadId;
-    const results = store.createTask(bot.id, "Results", false)!;
-    const execution = store.createTask(bot.id, "Execution", false)!;
+    const results = (await store.createTask(bot.id, "Results", false))!;
+    const execution = (await store.createTask(bot.id, "Execution", false))!;
     store.patchTask(bot.id, execution.threadId, { routineRunId: "run-1" });
     store.switchTask(bot.id, execution.threadId);
 
-    expect(store.deleteTask(bot.id, results.threadId)?.threadId).toBe(original);
+    expect((await store.deleteTask(bot.id, results.threadId))?.threadId).toBe(original);
     expect(store.activeTask(bot.id)?.routineRunId).toBeUndefined();
     expect(store.taskByThread(bot.id, execution.threadId)?.routineRunId).toBe("run-1");
     expect(new Store(selection).bot(bot.id)?.threadId).toBe(original);
   });
 
-  it("caps new task titles before persistence and preserves the blank-title fallback", () => {
+  it("caps new task titles before persistence and preserves the blank-title fallback", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, `  ${"t".repeat(120)}  `)!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, `  ${"t".repeat(120)}  `))!;
     expect(task.title).toBe("t".repeat(80));
     expect(new Store(selection).taskByThread(bot.id, task.threadId)?.title).toBe(task.title);
-    expect(store.createTask(bot.id, "  ")?.title).toBe("New thread");
+    expect((await store.createTask(bot.id, "  "))?.title).toBe("New thread");
   });
 
-  it("retains generated and user-selected project files when conversations are deleted", () => {
+  it("retains generated and user-selected project files when conversations are deleted", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const first = ensureTaskWorkspace(bot.id, bot.threadId);
-    const secondTask = store.createTask(bot.id)!;
+    const secondTask = (await store.createTask(bot.id))!;
     const second = ensureTaskWorkspace(bot.id, secondTask.threadId);
     const chosen = join(DATA_DIR, "user-selected-project");
     mkdirSync(chosen);
     for (const folder of [first, second, chosen]) writeFileSync(join(folder, "result.txt"), "Keep my project");
     store.patchBot(bot.id, { cwd: chosen });
-    expect(store.deleteTask(bot.id, secondTask.threadId)).not.toBeNull();
+    expect(await store.deleteTask(bot.id, secondTask.threadId)).not.toBeNull();
     expect(existsSync(join(second, "result.txt"))).toBe(true);
-    expect(store.deleteBot(bot.id)).toBe(true);
+    expect(await store.deleteBot(bot.id)).toBe(true);
     for (const folder of [first, second, chosen]) expect(readFileSync(join(folder, "result.txt"), "utf8")).toBe("Keep my project");
   });
 
-  it("keeps own models, approvals, cursor, rewind and pin snapshots across navigation, deletion and reload; other threads follow the bot's model", () => {
+  it("keeps own models, approvals, cursor, rewind and pin snapshots across navigation, deletion and reload; other threads follow the bot's model", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const first = bot.threadId;
     store.patchTask(bot.id, first, {
       modelSelection: { instanceId: "codex", model: "first", effort: "high" },
@@ -259,12 +259,12 @@ describe("independent bot task state", () => {
     });
     store.setResumeCursor(bot.id, "codex", { session: "first-session" }, first);
     store.appendMessage(first, { role: "user", kind: "text", text: "First conversation" });
-    store.patchBot(bot.id, {
+    await store.patchBot(bot.id, {
       modelSelection: { instanceId: "claude", model: "second-default" },
       approvalMode: "ask",
       alwaysAllow: ["Read"],
     });
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     expect(second).toMatchObject({
       approvalMode: "ask",
       alwaysAllow: ["Read"],
@@ -276,8 +276,8 @@ describe("independent bot task state", () => {
     expect(bot.pinnedMessageId).toBeUndefined();
     store.setResumeCursor(bot.id, "claude", "second-session");
     store.patchTask(bot.id, second.threadId, { pinnedMessageId: "second-pin" });
-    store.patchBot(bot.id, { modelSelection: selection(), alwaysAllow: ["Other"] });
-    const detached = store.createTask(bot.id, "Background", false)!;
+    await store.patchBot(bot.id, { modelSelection: selection(), alwaysAllow: ["Other"] });
+    const detached = (await store.createTask(bot.id, "Background", false))!;
     expect(bot.threadId).toBe(second.threadId);
 
     store.switchTask(bot.id, first);
@@ -296,8 +296,8 @@ describe("independent bot task state", () => {
       modelSelection: selection(),
       alwaysAllow: ["Read"],
     });
-    store.deleteTask(bot.id, detached.threadId);
-    store.deleteTask(bot.id, first);
+    await store.deleteTask(bot.id, detached.threadId);
+    await store.deleteTask(bot.id, first);
     expect(bot).toMatchObject({ threadId: second.threadId, pinnedMessageId: "second-pin", resumeCursors: { claude: "second-session" } });
     expect(bot.rewound).toBeUndefined();
     const reloaded = new Store(selection);
@@ -311,9 +311,9 @@ describe("independent bot task state", () => {
     expect(reloaded.bot(bot.id)?.modelSelection).toEqual(selection());
   });
 
-  it("projects cloned dispatch settings and permits only constrained task fields", () => {
+  it("projects cloned dispatch settings and permits only constrained task fields", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const task = store.activeTask(bot.id)!;
     const modelSelection: ModelSelection = { instanceId: "codex", model: "task" };
     const alwaysAllow = ["Read"];
@@ -335,14 +335,14 @@ describe("independent bot task state", () => {
     expect(task.alwaysAllow).toEqual(["Read"]);
     expect(task.resumeCursors).toEqual({ codex: { session: "original" } });
     expect(store.projectBotForTask(bot.id, "missing")).toBeNull();
-    expect(store.patchTask(bot.id, "missing", { unread: true })).toBeNull();
+    await expect(store.patchTask(bot.id, "missing", { unread: true })).resolves.toBeNull();
   });
 
-  it("aggregates independent task activity without persisting it or clearing another task", () => {
+  it("aggregates independent task activity without persisting it or clearing another task", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id, undefined, false)!;
+    const second = (await store.createTask(bot.id, undefined, false))!;
     const seen: string[] = [];
     store.onChange((change) => seen.push(change.type));
     store.setTaskActivity(bot.id, first, "working");
@@ -363,7 +363,7 @@ describe("independent bot task state", () => {
     expect(bot.busy).toBe(true);
     expect(store.projectBotForTask(bot.id, first)).toMatchObject({ activity: "idle", busy: false });
     store.switchTask(bot.id, second.threadId);
-    store.patchBot(bot.id, { name: "Saved while working" });
+    await store.patchBot(bot.id, { name: "Saved while working" });
     expect(savedBots()[0]).not.toHaveProperty("busy");
     expect(savedBots()[0]).not.toHaveProperty("activity");
     for (const task of savedBots()[0]!.tasks!) {
@@ -374,29 +374,29 @@ describe("independent bot task state", () => {
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)).toMatchObject({ activity: "idle", busy: false });
     expect(reloaded.tasks(bot.id).every((task) => task.activity === "idle" && !task.busy && task.turnStartedAt === undefined)).toBe(true);
-    store.deleteTask(bot.id, second.threadId);
+    await store.deleteTask(bot.id, second.threadId);
     expect(bot).toMatchObject({ activity: "idle", busy: false });
   });
 
   it("stamps a group's busy member turn without persisting it", async () => {
     const store = new Store(selection);
-    const lead = store.createBot({}, { seedMessages: false });
-    const other = store.createBot({}, { seedMessages: false });
-    const group = store.createGroup("Timer group", [lead.id, other.id], false);
+    const lead = await store.createBot({}, { seedMessages: false });
+    const other = await store.createBot({}, { seedMessages: false });
+    const group = await store.createGroup("Timer group", [lead.id, other.id], false);
     expect(group.busyBotId).toBeNull();
     expect(group.turnStartedAt).toBeUndefined();
-    store.patchGroup(group.id, { unread: true });
+    await store.patchGroup(group.id, { unread: true });
     expect(group.turnStartedAt).toBeUndefined();
-    store.patchGroup(group.id, { busyBotId: lead.id });
+    await store.patchGroup(group.id, { busyBotId: lead.id });
     const started = group.turnStartedAt!;
     expect(started).toBeGreaterThan(0);
-    store.patchGroup(group.id, { bulletin: "changed" });
-    store.patchGroup(group.id, { busyBotId: lead.id });
+    await store.patchGroup(group.id, { bulletin: "changed" });
+    await store.patchGroup(group.id, { busyBotId: lead.id });
     expect(group.turnStartedAt).toBe(started);
     await new Promise((done) => setTimeout(done, 3));
-    store.patchGroup(group.id, { busyBotId: other.id });
+    await store.patchGroup(group.id, { busyBotId: other.id });
     expect(group.turnStartedAt!).toBeGreaterThan(started);
-    store.patchGroup(group.id, { busyBotId: null });
+    await store.patchGroup(group.id, { busyBotId: null });
     expect(group.turnStartedAt).toBeUndefined();
     const saved = savedGroups().find((row) => row.id === group.id)!;
     expect(saved).not.toHaveProperty("busyBotId");
@@ -407,30 +407,30 @@ describe("independent bot task state", () => {
     expect(restored.turnStartedAt).toBeUndefined();
   });
 
-  it("keeps background unread after reading the selected task, including across restart", () => {
+  it("keeps background unread after reading the selected task, including across restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id, undefined, false)!;
+    const second = (await store.createTask(bot.id, undefined, false))!;
     store.patchTask(bot.id, first, { unread: true });
     store.patchTask(bot.id, second.threadId, { unread: true });
-    store.patchBot(bot.id, { unread: false });
+    await store.patchBot(bot.id, { unread: false });
     expect(store.taskByThread(bot.id, first)?.unread).toBe(false);
     expect(second.unread).toBe(true);
     expect(bot.unread).toBe(true);
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.unread).toBe(true);
     reloaded.switchTask(bot.id, second.threadId);
-    reloaded.patchBot(bot.id, { unread: false });
+    await reloaded.patchBot(bot.id, { unread: false });
     expect(reloaded.bot(bot.id)?.unread).toBe(false);
   });
 
-  it("migrates legacy model, cursor, pin and unread without losing transcripts or stale active pointers", () => {
+  it("migrates legacy model, cursor, pin and unread without losing transcripts or stale active pointers", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
     store.appendMessage(first, { role: "user", kind: "text", text: "Original conversation" });
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     store.appendMessage(second.threadId, { role: "user", kind: "text", text: "Second conversation" });
     const legacy = savedBots();
     const raw = legacy[0]!;
@@ -462,11 +462,11 @@ describe("independent bot task state", () => {
     expect(savedBots()[0]!.tasks!.every((task) => task.modelSelection === undefined)).toBe(true);
   });
 
-  it("revokes elevated task snapshots along with a stale bot elevation grant", () => {
+  it("revokes elevated task snapshots along with a stale bot elevation grant", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { approvalMode: "full", autoApprove: true });
-    const task = store.createTask(bot.id)!;
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { approvalMode: "full", autoApprove: true });
+    const task = (await store.createTask(bot.id))!;
     expect(approvalModeFor(store.projectBotForTask(bot.id, task.threadId)!)).toBe("full");
     store.patchBot(bot.id, {
       approvalGrant: { requestId: "uncommitted", mode: "full", phase: "prepared" },
@@ -477,14 +477,14 @@ describe("independent bot task state", () => {
     expect(approvalModeFor(reloaded.projectBotForTask(bot.id, task.threadId)!)).toBe("ask");
   });
 
-  it("groups threads in folders without changing models or running state", () => {
+  it("groups threads in folders without changing models or running state", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const legacyThread = bot.threadId;
     expect(bot.projects ?? []).toEqual([]);
     const project = store.createProject(bot.id, "  Website  ")!;
     const other = store.createProject(bot.id, "Research")!;
-    const task = store.createTask(bot.id, "Landing page", true, project.id)!;
+    const task = (await store.createTask(bot.id, "Landing page", true, project.id))!;
     expect(task).toMatchObject({ projectId: project.id });
     expect(store.projectBotForTask(bot.id, task.threadId)?.modelSelection).toEqual(selection());
     store.patchTask(bot.id, task.threadId, { modelSelection: { instanceId: "codex", model: "thread-specific" } });
@@ -496,10 +496,10 @@ describe("independent bot task state", () => {
     store.patchProject(bot.id, project.id, { name: "Site" });
     store.patchTask(bot.id, task.threadId, { projectId: other.id });
     expect(task).toMatchObject({ projectId: other.id, modelSelection: running.modelSelection, busy: true, resumeCursors: { codex: "project-session" }, cwd: null });
-    const next = store.createTask(bot.id, "Next project thread", false, project.id)!;
+    const next = (await store.createTask(bot.id, "Next project thread", false, project.id))!;
     expect(next.modelSelection).toBeUndefined();
     expect(store.activeTask(bot.id)?.threadId).toBe(task.threadId);
-    store.deleteProject(bot.id, other.id);
+    await store.deleteProject(bot.id, other.id);
     expect(task.projectId).toBeUndefined();
     expect(task.busy).toBe(true);
     expect(store.messagesFor(task.threadId).at(-1)?.text).toBe("Keep this conversation");
@@ -511,9 +511,9 @@ describe("independent bot task state", () => {
     expect(reloaded.projectBotForTask(bot.id, task.threadId)?.modelSelection).toEqual(running.modelSelection);
   });
 
-  it("persists folder order and emoji without creating threads or changing their settings", () => {
+  it("persists folder order and emoji without creating threads or changing their settings", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const originalThread = bot.threadId;
     const originalTasks = structuredClone(store.tasks(bot.id));
     const first = store.createProject(bot.id, "Website", "👩🏽‍💻")!;
@@ -540,10 +540,10 @@ describe("independent bot task state", () => {
     expect(reloaded.tasks(bot.id)).toEqual(originalTasks);
   });
 
-  it("rejects invalid folder order and emoji without partially changing saved state", () => {
+  it("rejects invalid folder order and emoji without partially changing saved state", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const sibling = store.createBot();
+    const bot = await store.createBot();
+    const sibling = await store.createBot();
     const first = store.createProject(bot.id, "One", "📁")!;
     const second = store.createProject(bot.id, "Two", "🔬")!;
     const foreign = store.createProject(sibling.id, "Sibling")!;
@@ -555,9 +555,9 @@ describe("independent bot task state", () => {
     expect(store.patchProject(bot.id, first.id, { name: "Should not change", emoji: "📁📁" })).toBeNull();
     expect(store.patchProject(sibling.id, first.id, { emoji: "⭐" })).toBeNull();
     expect(new Store(selection).bot(bot.id)?.projects).toEqual([first, second]);
-    const task = store.createTask(bot.id, "Keep thread", true, first.id)!;
+    const task = (await store.createTask(bot.id, "Keep thread", true, first.id))!;
     store.appendMessage(task.threadId, { role: "user", kind: "text", text: "Keep history" });
-    store.deleteProject(bot.id, first.id);
+    await store.deleteProject(bot.id, first.id);
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.projects).toEqual([second]);
     expect(reloaded.taskByThread(bot.id, task.threadId)?.projectId).toBeUndefined();
@@ -573,15 +573,15 @@ describe("independent bot task state", () => {
     }
   });
 
-  it("discards unshipped folder model defaults without changing saved thread models", () => {
+  it("discards unshipped folder model defaults without changing saved thread models", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const sibling = store.createBot();
+    const bot = await store.createBot();
+    const sibling = await store.createBot();
     const project = store.createProject(bot.id, "General", "⭐")!;
     store.patchTask(bot.id, bot.threadId, { modelSelection: { instanceId: "codex", model: "existing-thread" } });
-    expect(store.createTask(bot.id, undefined, false, project.id)?.modelSelection).toBeUndefined();
-    expect(store.createTask(sibling.id, undefined, false, project.id)).toBeNull();
-    expect(store.patchTask(sibling.id, sibling.threadId, { projectId: project.id })).toBeNull();
+    expect((await store.createTask(bot.id, undefined, false, project.id))?.modelSelection).toBeUndefined();
+    await expect(store.createTask(sibling.id, undefined, false, project.id)).resolves.toBeNull();
+    await expect(store.patchTask(sibling.id, sibling.threadId, { projectId: project.id })).resolves.toBeNull();
     expect(store.deleteProject(sibling.id, project.id)).toBeNull();
     expect(store.patchProject(sibling.id, project.id, { name: "Wrong owner" })).toBeNull();
     const saved = savedBots();
@@ -590,36 +590,36 @@ describe("independent bot task state", () => {
     const reloaded = new Store(selection);
     expect(reloaded.project(bot.id, project.id)).toEqual({ id: project.id, name: "General", emoji: "⭐" });
     expect(reloaded.taskByThread(bot.id, bot.threadId)?.modelSelection).toEqual({ instanceId: "codex", model: "existing-thread" });
-    expect(reloaded.createTask(bot.id, undefined, false, project.id)?.modelSelection).toBeUndefined();
+    expect((await reloaded.createTask(bot.id, undefined, false, project.id))?.modelSelection).toBeUndefined();
   });
 
-  it("pins a thread without storing false, and advances updatedAt from a message without rewriting bots.json", () => {
+  it("pins a thread without storing false, and advances updatedAt from a message without rewriting bots.json", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Pinned later")!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Pinned later"))!;
     const before = readFileSync(join(DATA_DIR, "bots.json"));
     const message = store.appendMessage(task.threadId, { role: "user", kind: "text", text: "still here" });
     expect(store.taskByThread(bot.id, task.threadId)?.updatedAt).toBe(message.at);
     expect(readFileSync(join(DATA_DIR, "bots.json"))).toEqual(before);
-    expect(store.patchTask(bot.id, task.threadId, { pinned: true })?.pinned).toBe(true);
+    expect((await store.patchTask(bot.id, task.threadId, { pinned: true }))?.pinned).toBe(true);
     expect(savedBots().find((entry) => entry.id === bot.id)!.tasks!.find((entry) => entry.threadId === task.threadId)!.pinned).toBe(true);
-    expect(store.patchTask(bot.id, task.threadId, { pinned: false })?.pinned).toBeUndefined();
+    expect((await store.patchTask(bot.id, task.threadId, { pinned: false }))?.pinned).toBeUndefined();
     expect("pinned" in savedBots().find((entry) => entry.id === bot.id)!.tasks!.find((entry) => entry.threadId === task.threadId)!).toBe(false);
-    const group = store.createGroup("Channel", [bot.id], false);
-    const channel = store.createGroupTask(group.id, "Side")!;
-    expect(store.patchGroupTask(group.id, channel.threadId, { pinned: true })?.pinned).toBe(true);
+    const group = await store.createGroup("Channel", [bot.id], false);
+    const channel = (await store.createGroupTask(group.id, "Side"))!;
+    expect((await store.patchGroupTask(group.id, channel.threadId, { pinned: true }))?.pinned).toBe(true);
     expect(savedGroups().find((entry) => entry.id === group.id)!.tasks!.find((entry) => entry.threadId === channel.threadId)!.pinned).toBe(true);
-    store.patchGroupTask(group.id, channel.threadId, { pinned: false });
+    await store.patchGroupTask(group.id, channel.threadId, { pinned: false });
     expect("pinned" in savedGroups().find((entry) => entry.id === group.id)!.tasks!.find((entry) => entry.threadId === channel.threadId)!).toBe(false);
     const restarted = new Store(selection);
     expect(restarted.taskByThread(bot.id, task.threadId)?.updatedAt).toBe(message.at);
   });
 
-  it("orders terminal completion after newer activity and repairs its persisted stamp", () => {
+  it("orders terminal completion after newer activity and repairs its persisted stamp", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Running")!;
-    const other = store.createTask(bot.id, "Other")!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Running"))!;
+    const other = (await store.createTask(bot.id, "Other"))!;
     const at = task.createdAt;
     const reply = store.appendMessage(task.threadId, { role: "bot", kind: "text", text: "Working", turnId: "turn", at: at + 10 });
     store.appendMessage(other.threadId, { role: "user", kind: "text", text: "New", at: at + 20 });
@@ -637,11 +637,11 @@ describe("independent bot task state", () => {
     }
   });
 
-  it.each(["bot", "group"])("keeps %s completion time separate from its visible update time", (kind) => {
+  it.each(["bot", "group"])("keeps %s completion time separate from its visible update time", async (kind) => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const group = store.createGroup("Channel", [bot.id], false);
-    const task = kind === "bot" ? store.createTask(bot.id, "Running")! : store.createGroupTask(group.id, "Running")!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const group = await store.createGroup("Channel", [bot.id], false);
+    const task = kind === "bot" ? (await store.createTask(bot.id, "Running"))! : (await store.createGroupTask(group.id, "Running"))!;
     const readTask = (current: Store) => kind === "bot" ? current.taskByThread(bot.id, task.threadId) : current.groupTaskByThread(group.id, task.threadId);
     const at = task.createdAt;
     store.appendMessage(task.threadId, { role: "bot", kind: "text", text: "Working", turnId: "turn", at: at + 10 });
@@ -655,11 +655,11 @@ describe("independent bot task state", () => {
     }
   });
 
-  it.each(["bot", "group"])("keeps imported %s completion time separate from its visible update time", (kind) => {
+  it.each(["bot", "group"])("keeps imported %s completion time separate from its visible update time", async (kind) => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const group = store.createGroup("Channel", [bot.id], false);
-    const task = kind === "bot" ? store.createTask(bot.id, "Imported")! : store.createGroupTask(group.id, "Imported")!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const group = await store.createGroup("Channel", [bot.id], false);
+    const task = kind === "bot" ? (await store.createTask(bot.id, "Imported"))! : (await store.createGroupTask(group.id, "Imported"))!;
     const readTask = (current: Store) => kind === "bot" ? current.taskByThread(bot.id, task.threadId) : current.groupTaskByThread(group.id, task.threadId);
     const at = task.createdAt;
     store.importTranscript(task.threadId, [{ id: "reply", role: "bot", kind: "text", text: "Done", at: at + 10, turnId: "turn", turnTerminal: true, turnCompletedAt: at + 30, parentId: null }], "reply");
@@ -667,10 +667,10 @@ describe("independent bot task state", () => {
     expect(readTask(new Store(selection))).toMatchObject({ updatedAt: at + 10, lastThreadOrderAt: at + 30 });
   });
 
-  it("tracks completed replies and person messages for thread ordering across restarts", () => {
+  it("tracks completed replies and person messages for thread ordering across restarts", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const task = store.createTask(bot.id, "Notes")!;
+    const bot = await store.createBot({}, { seedMessages: false });
+    const task = (await store.createTask(bot.id, "Notes"))!;
     const at = task.createdAt;
     store.appendMessage(task.threadId, { role: "bot", kind: "text", text: "Thinking", turnId: "turn-1", at: at + 10 });
     store.appendMessage(task.threadId, { role: "user", kind: "text", text: "Peer", peerAsk: { botId: "peer", name: "Peer" }, at: at + 20 });

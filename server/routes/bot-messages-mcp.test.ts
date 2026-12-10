@@ -22,8 +22,8 @@ afterEach(async () => {
 
 it("refuses an MCP card's Turn on from a local browser while a bot is busy, and lets the same answer through once every bot is idle", async () => {
   const store = new Store(() => sonnet);
-  const kiwi = store.createBot({ name: "Kiwi" });
-  const clive = store.createBot({ name: "Clive" });
+  const kiwi = await store.createBot({ name: "Kiwi" });
+  const clive = await store.createBot({ name: "Clive" });
   const apply = vi.fn(async (): Promise<McpApplied> => ({ state: "applied", text: "Turned on MCP server linear." }));
   const cards = new McpRequestService({ store, teamCloud: false, apply, answer: () => true, decide: () => {} });
   const { requestId } = cards.propose({ botId: kiwi.id, threadId: kiwi.threadId, action: "enable", name: "linear", targetHash: "0".repeat(64) }, "https://mcp.linear.app/mcp");
@@ -61,14 +61,14 @@ it("refuses an MCP card's Turn on from a local browser while a bot is busy, and 
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
 
-  store.setTaskActivity(clive.id, clive.threadId, "working");
+  await store.setTaskActivity(clive.id, clive.threadId, "working");
   expect(store.bot(clive.id)?.busy).toBe(true);
   const refused = await allow();
   expect(refused.status).toBe(403);
   expect(String(refused.body.error)).toContain("wait until every bot is idle");
   expect(apply).not.toHaveBeenCalled();
 
-  store.setTaskActivity(clive.id, clive.threadId, "idle");
+  await store.setTaskActivity(clive.id, clive.threadId, "idle");
   expect(await allow()).toMatchObject({ status: 200, body: { ok: true, result: { state: "applied" } } });
   expect(apply).toHaveBeenCalledOnce();
 });

@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 
 /** A real store and the bus as the server wires them; the clock and every slow lookup are the test's. */
-function world(overrides: Partial<CloudHealthDeps> = {}) {
+async function world(overrides: Partial<CloudHealthDeps> = {}) {
   let clock = START;
   const now = () => clock;
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -45,7 +45,7 @@ function world(overrides: Partial<CloudHealthDeps> = {}) {
     engines: () => [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available", authenticated: true, version: "2.1.300" } }],
     connectors: () => null, browser: () => ({ available: true, installing: false, interrupted: 0 }), now, ...overrides,
   });
-  const bot = store.createBot({ name: "Tallyspoon Ops" });
+  const bot = await store.createBot({ name: "Tallyspoon Ops" });
   const emit = (threadId: string, event: { type: string } & Record<string, unknown>, provider = "codex") => {
     for (const listener of listeners) listener({ eventId: randomBytes(4).toString("hex"), provider, threadId, createdAt: new Date(clock).toISOString(), turnId: "t1", ...event } as RuntimeEvent);
   };
@@ -54,7 +54,7 @@ function world(overrides: Partial<CloudHealthDeps> = {}) {
   return { store, bot, health, emit, fail, advance: (ms: number) => { clock += ms; }, now };
 }
 
-const incidents = (w: ReturnType<typeof world>, after?: string) => w.health.report(after).incidents.map(({ kind, code, engine, count }) => ({ kind, code, engine, count }));
+const incidents = (w: Awaited<ReturnType<typeof world>>, after?: string) => w.health.report(after).incidents.map(({ kind, code, engine, count }) => ({ kind, code, engine, count }));
 const place = (state: PlaceRow["state"]): PlaceRow => ({ state, params: { bot: "Tallyspoon Ops", cause: "Boat said: quota exceeded for ada@example.test." }, source: "works-on" });
 
 describe("a Cloud home's storage in its health report", () => {
@@ -64,15 +64,15 @@ describe("a Cloud home's storage in its health report", () => {
     botsRest: { bytes: 0, files: 0, count: 0 }, other: null, skipped: null, linksCapped: false, linksUncheckedBytes: 0, resumes: 0, failed: false,
   });
 
-  it("carries the last breakdown within its own budget, and leaves the field out where it is not measured or its read throws", () => {
-    expect(world({ storage: () => report(2) }).health.report(undefined)).toMatchObject({ storage: { v: 1, volume: { usedBytes: 81e9 }, categories: [{ name: "engine_state" }] } });
-    const big = world({ storage: () => report(200) }).health.report(undefined).storage!;
+  it("carries the last breakdown within its own budget, and leaves the field out where it is not measured or its read throws", async () => {
+    expect((await world({ storage: () => report(2) })).health.report(undefined)).toMatchObject({ storage: { v: 1, volume: { usedBytes: 81e9 }, categories: [{ name: "engine_state" }] } });
+    const big = (await world({ storage: () => report(200) })).health.report(undefined).storage!;
     expect(JSON.stringify(big).length).toBeLessThanOrEqual(STORAGE_HEALTH_MAX_BYTES);
     expect(big.botsRest.count).toBeGreaterThan(0);
-    expect(world().health.report(undefined)).not.toHaveProperty("storage");
-    expect(world({ storage: () => null }).health.report(undefined)).not.toHaveProperty("storage");
+    expect((await world()).health.report(undefined)).not.toHaveProperty("storage");
+    expect((await world({ storage: () => null })).health.report(undefined)).not.toHaveProperty("storage");
     const warned: string[] = [];
-    const broken = world({ storage: () => { throw new RangeError("at /Users/ada/secret"); }, log: (line) => warned.push(line) });
+    const broken = await world({ storage: () => { throw new RangeError("at /Users/ada/secret"); }, log: (line) => warned.push(line) });
     expect(broken.health.report(undefined)).not.toHaveProperty("storage");
     broken.health.report(undefined);
     expect(warned).toEqual(["cloud health: storage left out: RangeError"]);
@@ -93,41 +93,41 @@ describe("a Cloud home's engine sign-ins in its health report", () => {
         await expect(sessions.complete(instance.instanceId, "session-secret", "flow-secret-1", "SHORT")).rejects.toThrow();
         if (attempt < 2) await sessions.cancel(instance.instanceId, "session-secret", "flow-secret-1");
       }
-      const report = world({ signIns: () => trace.summary() }).health.report(undefined);
+      const report = (await world({ signIns: () => trace.summary() })).health.report(undefined);
       expect(report.signIns).toMatchObject({ attempts: 3, open: 1, engines: [{ kind: "claudeAgent", attempts: 3, completed: 0, last: { outcome: "wrong_code", at: START } }] });
       expect(report.signIns!.recent.at(-1)).toEqual({ kind: "claudeAgent", method: "paste-code", outcome: "wrong_code", at: START });
       for (const secret of ["SHORT", "flow-secret", "secret-state", "claude.com", "session-secret", "ada-work"]) expect(JSON.stringify(report)).not.toContain(secret);
     } finally { await removeTempDir(dir); }
-    expect(world().health.report(undefined)).not.toHaveProperty("signIns");
+    expect((await world()).health.report(undefined)).not.toHaveProperty("signIns");
     const warned: string[] = [];
-    const broken = world({ signIns: () => { throw new TypeError("flow-secret-1"); }, log: (line) => warned.push(line) });
+    const broken = await world({ signIns: () => { throw new TypeError("flow-secret-1"); }, log: (line) => warned.push(line) });
     expect(broken.health.report(undefined)).not.toHaveProperty("signIns");
     expect(warned).toEqual(["cloud health: signIns left out: TypeError"]);
   });
 });
 
 describe("a Cloud home's memory pressure in its health report", () => {
-  it("carries the last day's counts where the home watches memory, and null where it does not", () => {
-    expect(world().health.report(undefined)).toMatchObject({ room: null });
+  it("carries the last day's counts where the home watches memory, and null where it does not", async () => {
+    expect((await world()).health.report(undefined)).toMatchObject({ room: null });
     const room = { waits: 3, waitMs: 360_000, stopped: 1, killed: 2, stallMinutes: 4 };
-    expect(world({ room: () => room }).health.report(undefined)).toMatchObject({ room });
+    expect((await world({ room: () => room })).health.report(undefined)).toMatchObject({ room });
   });
 });
 
 describe("the doctor in a Cloud home's health report", () => {
-  it("carries the check ids and counts of this version's first start, and null before it ran", () => {
-    expect(world().health.report(undefined)).toMatchObject({ doctor: null });
+  it("carries the check ids and counts of this version's first start, and null before it ran", async () => {
+    expect((await world()).health.report(undefined)).toMatchObject({ doctor: null });
     writeFileSync(join(DATA_DIR, `config.json.31337.${"0b4d8f7a-3c2e-4f1a-9b6d-5e7c8a9f0d1e"}.tmp`), "{}");
     doctorAtStart(DATA_DIR, "0.1.120", { now: () => START, pidAlive: () => false, log: () => {} });
-    const { doctor } = world().health.report(undefined);
+    const { doctor } = (await world()).health.report(undefined);
     expect(doctor).toMatchObject({ at: START, version: "0.1.120", fixed: expect.arrayContaining(["temp-files"]), problems: [], thisStart: true });
     expect(JSON.stringify(doctor)).not.toContain(DATA_DIR);
   });
 });
 
 describe("a Cloud home's speed in its health report", () => {
-  it("times a person's message to its engine's turn through the store and the bus, in a few numbers and fixed buckets", () => {
-    const w = world();
+  it("times a person's message to its engine's turn through the store and the bus, in a few numbers and fixed buckets", async () => {
+    const w = await world();
     w.store.appendMessage(w.bot.threadId, { role: "user", kind: "text", text: "Sort my inbox, Tallyspoon", at: w.now() });
     w.advance(700);
     w.emit(w.bot.threadId, { type: "turn.started" });
@@ -140,26 +140,26 @@ describe("a Cloud home's speed in its health report", () => {
 });
 
 describe("a new Cloud's first hour in its health report", () => {
-  it("carries the milestones and the Chief's counts, and null where there are none", () => {
-    expect(world().health.report(undefined)).toMatchObject({ firstHour: null, value: null });
+  it("carries the milestones and the Chief's counts, and null where there are none", async () => {
+    expect((await world()).health.report(undefined)).toMatchObject({ firstHour: null, value: null });
     const firstHour = { startedAt: START, ms: { firstMessage: 40_000, firstApp: 95_000 }, apps: ["gmail" as const] };
     const value = { sorted: 3, drafted: 1, prepped: 0, routines: 0, minutes: 8 };
-    expect(world({ firstHour: () => ({ firstHour, value }) }).health.report(undefined)).toMatchObject({ firstHour, value });
+    expect((await world({ firstHour: () => ({ firstHour, value }) })).health.report(undefined)).toMatchObject({ firstHour, value });
   });
 });
 
 describe("the failure code a Cloud home reports", () => {
-  it("names a place that could not be used by its state", () => {
-    const w = world();
+  it("names a place that could not be used by its state", async () => {
+    const w = await world();
     w.fail("Your cloud computer hours are used up.", { place: place("cc-no-hours") });
     w.fail("Tallyspoon Ops' browser stopped.", { place: place("browser-cannot") });
     expect(incidents(w)).toEqual([{ kind: "place", code: "cc-no-hours", engine: null, count: 1 }, { kind: "place", code: "browser-cannot", engine: null, count: 1 }]);
   });
 
-  it("takes the engine's stop reason, unless it is generic and the cause says more", () => {
-    const w = world();
+  it("takes the engine's stop reason, unless it is generic and the cause says more", async () => {
+    const w = await world();
     const started = (threadId: string, provider = "codex") => w.emit(threadId, { type: "turn.started" }, provider);
-    const threads = ["a", "b", "c", "d", "e"].map((title) => w.store.createTask(w.bot.id, title)!.threadId);
+    const threads = await Promise.all(["a", "b", "c", "d", "e"].map(async (title) => (await w.store.createTask(w.bot.id, title))!.threadId));
     started(threads[0]!);
     w.fail("codex app-server exited with signal 9", {}, threads[0]);
     w.emit(threads[0]!, { type: "turn.completed", ok: false, stopReason: "rpc_error" });
@@ -184,16 +184,16 @@ describe("the failure code a Cloud home reports", () => {
     ]);
   });
 
-  it("files a turn a failed tool call stopped under tool_error, not unknown", () => {
-    const w = world();
+  it("files a turn a failed tool call stopped under tool_error, not unknown", async () => {
+    const w = await world();
     w.emit(w.bot.threadId, { type: "turn.started" }, "openai-compat");
     w.fail(toolFailureMessage(["composio_CLARITY_GET_INSIGHTS"], []));
     w.emit(w.bot.threadId, { type: "turn.completed", ok: false, stopReason: "tool_error" }, "openai-compat");
     expect(incidents(w)).toEqual([{ kind: "turn", code: "tool_error", engine: "openai-compat", count: 1 }]);
   });
 
-  it("files a row whose turn never reports a stop under its own class once it has waited", () => {
-    const w = world();
+  it("files a row whose turn never reports a stop under its own class once it has waited", async () => {
+    const w = await world();
     w.emit(w.bot.threadId, { type: "turn.started" });
     w.fail("401 Unauthorized: missing bearer");
     expect(incidents(w)).toEqual([]);
@@ -201,8 +201,8 @@ describe("the failure code a Cloud home reports", () => {
     expect(incidents(w)).toEqual([{ kind: "turn", code: "auth", engine: "codex", count: 1 }]);
   });
 
-  it("names the failures the server writes itself, and a trial credit's refusal", () => {
-    const w = world();
+  it("names the failures the server writes itself, and a trial credit's refusal", async () => {
+    const w = await world();
     w.fail("no activity for 20 minutes — the turn was stopped");
     w.fail("turn interrupted — OpenMausBot restarted");
     w.fail("this thread could not start — the engine is not installed");
@@ -220,8 +220,8 @@ describe("the failure code a Cloud home reports", () => {
     ]);
   });
 
-  it("counts only failed-turn rows, and an engine stop that also wrote one counts once", () => {
-    const w = world();
+  it("counts only failed-turn rows, and an engine stop that also wrote one counts once", async () => {
+    const w = await world();
     w.store.appendMessage(w.bot.threadId, { role: "bot", kind: "activity", tool: { name: "Bash", ok: false } });
     w.store.appendMessage(w.bot.threadId, { role: "bot", kind: "activity", tool: { name: "notice: retrying", ok: true } });
     w.store.appendMessage(w.bot.threadId, { role: "user", kind: "text", text: "error: this is what the person typed" });
@@ -236,8 +236,8 @@ describe("the failure code a Cloud home reports", () => {
 });
 
 describe("the ledger", () => {
-  it("dedupes by kind, code and engine, and a cursor reads only what changed since", () => {
-    const w = world();
+  it("dedupes by kind, code and engine, and a cursor reads only what changed since", async () => {
+    const w = await world();
     for (let i = 0; i < 3; i++) { w.fail("turn interrupted — OpenMausBot restarted"); w.advance(60_000); }
     const first = w.health.report(null);
     expect(first.incidents).toEqual([expect.objectContaining({ code: "restart", count: 3, firstAt: START, lastAt: START + 120_000, botId: w.bot.id, threadId: w.bot.threadId })]);
@@ -266,8 +266,8 @@ describe("the ledger", () => {
     expect(read.incidents.at(-1)!.engine).toBe(`engine${HEALTH_BUCKET_CAP}`);
   });
 
-  it("rates turns over 15 minutes and a day", () => {
-    const w = world();
+  it("rates turns over 15 minutes and a day", async () => {
+    const w = await world();
     for (let i = 0; i < 4; i++) w.emit(w.bot.threadId, { type: "turn.started" });
     w.fail("turn interrupted — OpenMausBot restarted");
     w.advance(20 * 60_000);
@@ -279,11 +279,11 @@ describe("the ledger", () => {
     expect(w.health.report(null).turns).toEqual({ started15m: 0, failed15m: 0, started24h: 0, failed24h: 0, boot: 5 });
   });
 
-  it("files an engine that did not start under why, not as the provider-looking code its words would get; a sign-in keeps its auth code", () => {
-    const w = world(), thread = (name: string) => w.store.createBot({ name }).threadId;
+  it("files an engine that did not start under why, not as the provider-looking code its words would get; a sign-in keeps its auth code", async () => {
+    const w = await world(), thread = async (name: string) => (await w.store.createBot({ name })).threadId;
     const opencode = "Internal error: Internal service failure (session/new, ServiceUnavailableError)";
     // Too busy: the plain line busy-start.ts shows (its notice key), and the process limit's.
-    const busy = thread("busy"), cpu = thread("cpu"), processes = thread("processes"), missing = thread("missing"), provider = thread("provider"), signedOut = thread("signed-out"), other = thread("other");
+    const [busy, cpu, processes, missing, provider, signedOut, other] = await Promise.all([thread("busy"), thread("cpu"), thread("processes"), thread("missing"), thread("provider"), thread("signed-out"), thread("other")]);
     for (const id of [busy, cpu, processes, missing, provider, signedOut, other]) w.emit(id, { type: "turn.started" }, "opencodeGo");
     w.fail(opencode, { text: { key: "chat.notice.cloudBusyStart" } }, busy);
     w.fail(opencode, { text: { key: "chat.notice.cloudOutOfCpu" } }, cpu);
@@ -310,13 +310,13 @@ describe("the ledger", () => {
     w.emit(provider, { type: "turn.completed", ok: false, stopReason: "rpc_error" }, "opencodeGo");
     expect(incidents(w).find((incident) => incident.code === "server_error")).toMatchObject({ count: 3 });
     // Too busy, noted by the start, though the row came without the plain line (startup recovery words it as the engine did).
-    const recovered = thread("recovered");
+    const recovered = await thread("recovered");
     w.emit(recovered, { type: "turn.started" }, "opencodeGo");
     noteStartFailure(recovered, "overloaded", w.now());
     w.fail(opencode, {}, recovered);
     expect(incidents(w).find((incident) => incident.code === "start_overloaded")).toMatchObject({ count: 4 });
     // A provider refusal noted, then the backup AI's start on the same thread refused for sign-in: the row stays an auth failure.
-    const backup = thread("backup");
+    const backup = await thread("backup");
     w.emit(backup, { type: "turn.started" }, "opencodeGo");
     noteStartFailure(backup, "provider", w.now());
     w.fail("Authentication required: not logged in", { setup: true }, backup);
@@ -326,11 +326,11 @@ describe("the ledger", () => {
     expect(Object.values(START_CODES).every((code) => /^[a-z0-9][a-z0-9_-]{0,47}$/.test(code))).toBe(true);
   });
 
-  it("carries the event loop's stalls and the counts since boot in a few dozen bytes, codes and counts only", () => {
+  it("carries the event loop's stalls and the counts since boot in a few dozen bytes, codes and counts only", async () => {
     const room = { waits: 3, waitMs: 360_000, stopped: 1, killed: 2, stallMinutes: 4 };
-    const plain = world({ room: () => room, speed: createCloudSpeed({ read: () => null, loop: () => null }) }).health.report(null);
-    const report = world({ room: () => ({ ...room, boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } }),
-      speed: createCloudSpeed({ read: () => null, loop: () => ({ n: 12, worstMs: 11_234 }) }) }).health.report(null);
+    const plain = (await world({ room: () => room, speed: createCloudSpeed({ read: () => null, loop: () => null }) })).health.report(null);
+    const report = (await world({ room: () => ({ ...room, boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } }),
+      speed: createCloudSpeed({ read: () => null, loop: () => ({ n: 12, worstMs: 11_234 }) }) })).health.report(null);
     expect(report.speed.loop).toEqual({ n: 12, worstMs: 11_234 });
     expect(report.room).toMatchObject({ boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } });
     expect(report.turns.boot).toBe(0);
@@ -338,20 +338,20 @@ describe("the ledger", () => {
     expect(added).toBeLessThanOrEqual(100);
   });
 
-  it("reports each routine's last outcome and failures in a row as the saved run rows give them, so a restart hides none", () => {
+  it("reports each routine's last outcome and failures in a row as the saved run rows give them, so a restart hides none", async () => {
     const rows = [{ routineId: "routine-1", status: "missed" as const, at: START, consecutiveFailures: 2 }, { routineId: "not an id!", status: "failed" as const, at: START, consecutiveFailures: 9 }];
     const caps: number[] = [], none = { ran: 0, failed: 0, missed: 0, late: 0, retried: 0 };
     const schedule = { v: 1 as const, seq: 7, unreadable: true, nextDueAt: null, oldestUnconfirmed: null, lastConfirmed: null, due: { boot: none, day: none }, slowStops: 2 };
     const deps = { routines: (cap: number) => { caps.push(cap); return rows; }, schedule: () => schedule };
-    for (const w of [world(deps), world(deps)]) {
+    for (const w of [await world(deps), await world(deps)]) {
       const report = w.health.report(null);
       expect(report.routines).toEqual([rows[0]]);
       expect(report.schedule).toEqual(schedule);
     }
     expect(caps).toEqual([100, 100]);
-    expect(world().health.report(null)).toMatchObject({ routines: [], schedule: null });
+    expect((await world()).health.report(null)).toMatchObject({ routines: [], schedule: null });
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const broken = world({ routines: () => { throw new Error("Quarterly-Secret-Plan"); }, schedule: () => { throw new Error("Quarterly-Secret-Plan"); } }).health.report(null);
+    const broken = (await world({ routines: () => { throw new Error("Quarterly-Secret-Plan"); }, schedule: () => { throw new Error("Quarterly-Secret-Plan"); } })).health.report(null);
     expect(broken).toMatchObject({ v: 1, routines: [], schedule: null, turns: { started15m: 0 } });
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("Quarterly");
     vi.restoreAllMocks();
@@ -362,13 +362,13 @@ describe("the report", () => {
   it("never carries a failure's words, a name, a title, a prompt, an address, a URL or an engine's account", async () => {
     const planted = ["Tallyspoon Ops", "Secret Merger Plans", "ada.lovelace@example.test", "Quarterly numbers for ACME", "https://intranet.acme.test/q3",
       "Draft the ACME layoffs memo", "owner@example.test", "Ada Org", "acct-7f3a-secret", "sk-ant-api03-planted", "Boat said: quota exceeded"];
-    const w = world({
+    const w = await world({
       engines: () => [{ instanceId: "claude", driverKind: "claudeAgent",
         snapshot: { state: "available", authenticated: false, version: "2.1.300", reason: "Quarterly numbers for ACME", account: { email: "owner@example.test", organization: "Ada Org", method: "login" } } }],
       connectors: () => Promise.resolve({ gmail: { connected: true, accounts: [{ id: "acct-7f3a-secret", alias: "ada.lovelace@example.test" }] }, notion: { connected: false },
         "https://intranet.acme.test/q3": { connected: false } }),
     });
-    const task = w.store.createTask(w.bot.id, "Secret Merger Plans")!;
+    const task = (await w.store.createTask(w.bot.id, "Secret Merger Plans"))!;
     w.store.appendMessage(task.threadId, { role: "user", kind: "text", text: "Draft the ACME layoffs memo" });
     w.emit(task.threadId, { type: "turn.started" });
     w.fail("Quarterly numbers for ACME failed for ada.lovelace@example.test at https://intranet.acme.test/q3 (sk-ant-api03-planted)", {}, task.threadId);
@@ -387,7 +387,7 @@ describe("the report", () => {
   it("answers at once and looks up connected apps in the background, at most every 30 minutes", async () => {
     let lookups = 0;
     let answer: (value: Record<string, { connected: boolean }>) => void = () => {};
-    const w = world({ connectors: () => { lookups++; return new Promise((resolve) => { answer = resolve; }); } });
+    const w = await world({ connectors: () => { lookups++; return new Promise((resolve) => { answer = resolve; }); } });
     expect(w.health.report(null).connectors).toBeNull();
     expect(w.health.report(null).connectors).toBeNull();
     expect(lookups).toBe(1);
@@ -402,10 +402,10 @@ describe("the report", () => {
     expect(lookups).toBe(2);
   });
 
-  it("stays under 64 KB, and the cursor picks up what did not fit", () => {
+  it("stays under 64 KB, and the cursor picks up what did not fit", async () => {
     let clock = START;
     const routines = Array.from({ length: 100 }, (_, i) => `r${String(i).padStart(63, "0")}`);
-    const w = world({ now: () => clock, routines: () => routines.map((routineId) => ({ routineId, status: "failed" as const, at: START, consecutiveFailures: 1 })) });
+    const w = await world({ now: () => clock, routines: () => routines.map((routineId) => ({ routineId, status: "failed" as const, at: START, consecutiveFailures: 1 })) });
     const ledger = w.health.ledger;
     for (let i = 0; i < HEALTH_BUCKET_CAP; i++) {
       const thread = `t${String(i).padStart(63, "0")}`;
@@ -424,7 +424,7 @@ describe("the report", () => {
 });
 
 /** The route as the server runs it, before the session gate. */
-function routes(w: ReturnType<typeof world>) {
+function routes(w: Awaited<ReturnType<typeof world>>) {
   const sessions = new SessionRegistry({ file: join(DATA_DIR, "sessions.json"), now: w.now });
   const handle = createCloudSignedRoutes({ secret, sessions, health: w.health, now: w.now });
   let counter = 0;
@@ -448,7 +448,7 @@ function routes(w: ReturnType<typeof world>) {
 
 describe("GET /api/cloud/health", () => {
   it("answers the Admin's signed read with the report", async () => {
-    const w = world();
+    const w = await world();
     w.fail("turn interrupted — OpenMausBot restarted");
     const { sign, send } = routes(w);
     const target = `${CLOUD_HEALTH_PATH}?after=0`;
@@ -461,7 +461,7 @@ describe("GET /api/cloud/health", () => {
 
   it("still answers 200, with perf null and one warning a minute, when the performance recorder throws", async () => {
     const warned: string[] = [];
-    const w = world({ perf: () => { throw new TypeError("boom at /Users/ada/secret"); }, log: (line) => warned.push(line) });
+    const w = await world({ perf: () => { throw new TypeError("boom at /Users/ada/secret"); }, log: (line) => warned.push(line) });
     const { sign, send } = routes(w);
     const target = `${CLOUD_HEALTH_PATH}?after=0`;
     const answer = await send("GET", target, sign(target));
@@ -472,7 +472,7 @@ describe("GET /api/cloud/health", () => {
   });
 
   it("refuses a wrong key, another path or query, a stale or replayed request, and anything but GET", async () => {
-    const w = world();
+    const w = await world();
     const { sign, send } = routes(w);
     const target = `${CLOUD_HEALTH_PATH}?after=0`;
     expect(await send("GET", target, sign(target, { key: "W".repeat(43) }))).toEqual({ status: 401, body: { error: "invalid_signature" } });
@@ -488,7 +488,7 @@ describe("GET /api/cloud/health", () => {
   });
 
   it("never locks the Admin out of pairing, and a health signature never opens a pairing window", async () => {
-    const w = world();
+    const w = await world();
     const { sign, send, sessions } = routes(w);
     const target = `${CLOUD_HEALTH_PATH}?after=0`;
     for (let i = 0; i < 20; i++) expect((await send("GET", target, sign(target, { key: "W".repeat(43) }))).status).toBe(401);

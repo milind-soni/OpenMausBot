@@ -48,7 +48,7 @@ function fixture(options: { checkWork?: CheckWorkBot["checkWork"]; checkerReplie
     post: (threadId, line) => { posted.push(line); lines(threadId).push({ id: id(), role: "bot", kind: "activity" }); },
     line: (_threadId, key, params) => serverLine("en", key, params),
     openCheck: async (_worker, checker) => ({ botId: checker?.id ?? "w", threadId: `check-${++opened}`, model: "Other model" }),
-    closeCheck: (place, ran) => closed.push([place.threadId, ran]),
+    closeCheck: async (place, ran) => { closed.push([place.threadId, ran]); },
     run: async (botId, threadId, text, kind, settled) => {
       runs.push({ botId, threadId, text, kind });
       const reply = (kind === "check" ? checkerReplies : fixes).shift() ?? { text: kind === "check" ? "pass" : "Fixed." };

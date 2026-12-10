@@ -27,7 +27,7 @@ export interface TeamRoutinesDeps extends RoutineHomeDeps {
   withWriter<T>(writer: string, work: () => T | Promise<T>): Promise<T>;
   tasks(botId: string): ReadonlyArray<Pick<TaskRecord, "threadId" | "title" | "askedAt" | "routineRunId">>;
   /** A new conversation with the bot, opened by (private to) this person. */
-  openChat(botId: string, title: string, person: string): string | undefined;
+  openChat(botId: string, title: string, person: string): string | undefined | Promise<string | undefined>;
   /** Off a team: why this session may not point a routine's results at this conversation (a Cloud home's rule). */
   threadRefusal(auth: RequestAuth, threadId: string): string | null;
 }

@@ -85,9 +85,9 @@ export function seededMausBot(bots: readonly BotRecord[]): BotRecord | undefined
 
 /** Puts the intro where its person sees it next: in its open conversation while nobody has written there, else at the
  * top of a new one, so no earlier message moves. */
-function introduce(store: DefaultBotStore, bot: BotRecord, team?: string | null): void {
+async function introduce(store: DefaultBotStore, bot: BotRecord, team?: string | null): Promise<void> {
   const untouched = !store.messagesFor(bot.threadId).some((message) => message.role === "user");
-  const threadId = untouched ? bot.threadId : store.createTask(bot.id, `What ${bot.name} can do`)?.threadId;
+  const threadId = untouched ? bot.threadId : (await store.createTask(bot.id, `What ${bot.name} can do`))?.threadId;
   if (threadId) store.appendMessage(threadId, helperIntroMessage(bot, team));
 }
 
@@ -95,16 +95,16 @@ function introduce(store: DefaultBotStore, bot: BotRecord, team?: string | null)
 export type DefaultBotIntro = (bot: BotRecord) => Omit<Message, "id" | "at">;
 
 /** A new MausBot, with its intro as its first message. On a Team Cloud it is its member's alone. */
-export function createDefaultBot(store: DefaultBotStore, options: { person?: string; team?: string | null; chief?: (id: string) => void; intro?: DefaultBotIntro; opened?: (bot: BotRecord) => void } = {}): BotRecord {
+export async function createDefaultBot(store: DefaultBotStore, options: { person?: string; team?: string | null; chief?: (id: string) => void; intro?: DefaultBotIntro; opened?: (bot: BotRecord) => void } = {}): Promise<BotRecord> {
   const person = options.person?.trim().toLowerCase() ?? "";
   const taken = new Set(person ? [] : store.bots.map((bot) => bot.name.trim().toLowerCase()));
-  const created = store.createBot({
+  const created = await store.createBot({
     name: takeImportName(DEFAULT_BOT_NAME, taken),
     color: DEFAULT_BOT_COLOR,
     ...(person ? { visibility: { people: [person] } } : {}),
   }, { seedMessages: false, beforeShown: (made) => options.opened?.({ ...made, defaultBot: person ? { person } : {} }) });
   options.chief?.(created.id);
-  const bot = store.patchBot(created.id, { defaultBot: person ? { person } : {} }) ?? created;
+  const bot = (await store.patchBot(created.id, { defaultBot: person ? { person } : {} })) ?? created;
   store.appendMessage(bot.threadId, options.intro?.(bot) ?? helperIntroMessage(bot, options.team));
   return bot;
 }
@@ -114,11 +114,11 @@ export function createDefaultBot(store: DefaultBotStore, options: { person?: str
  * place with no Chief of Staff at all gets MausBot as its Chief, so someone keeps an eye on the day; one that has a
  * Chief keeps it. */
 /** `opened`: a new one, before anyone is told of it, so its person's main chat is theirs from its first frame. */
-export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: string; person?: string; team?: string | null; opened?: (bot: BotRecord) => void }): BotRecord | null {
+export async function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: string; person?: string; team?: string | null; opened?: (bot: BotRecord) => void }): Promise<BotRecord | null> {
   const person = options.person?.trim().toLowerCase() ?? "";
   const marked = store.bots.filter((bot) => bot.defaultBot && defaultBotPerson(bot) === person)
     .sort((a, b) => a.createdAt - b.createdAt);
-  for (const extra of marked.slice(1)) store.patchBot(extra.id, { defaultBot: undefined, sidebarHidden: undefined });
+  for (const extra of marked.slice(1)) await store.patchBot(extra.id, { defaultBot: undefined, sidebarHidden: undefined });
   if (marked[0]) {
     remember(options.dataDir, person, marked[0].id);
     return marked[0];
@@ -128,11 +128,11 @@ export function ensureDefaultBot(store: DefaultBotStore, options: { dataDir: str
   const chief = !person && !store.bots.some((bot) => bot.chiefOfStaff && !bot.hidden) ? (id: string) => store.setChiefOfStaff(id) : undefined;
   let bot: BotRecord;
   if (adoptable) {
-    bot = store.patchBot(adoptable.id, { defaultBot: {}, ...(adoptable.color === STARTER_COLOR ? { color: DEFAULT_BOT_COLOR } : {}) }) ?? adoptable;
+    bot = (await store.patchBot(adoptable.id, { defaultBot: {}, ...(adoptable.color === STARTER_COLOR ? { color: DEFAULT_BOT_COLOR } : {}) })) ?? adoptable;
     chief?.(bot.id);
-    introduce(store, bot, options.team);
+    await introduce(store, bot, options.team);
   } else {
-    bot = createDefaultBot(store, { person, team: options.team, chief, opened: options.opened });
+    bot = await createDefaultBot(store, { person, team: options.team, chief, opened: options.opened });
   }
   remember(options.dataDir, person, bot.id);
   return bot;

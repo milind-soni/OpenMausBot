@@ -42,9 +42,9 @@ beforeEach(() => {
   lifecycleBusy.mockReturnValue(false);
 });
 
-function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
+async function fixture(extra: Partial<BotPatchRouteDeps> = {}) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
+  const bot = await store.createBot({ name: "Scout" });
   const cfg = { vps: { sshAlias: "production-vps" } } as AppConfig;
   const activeVpsThreads = new Set<string>();
   const privateThreads = new Set<string>();
@@ -92,9 +92,9 @@ describe("PATCH /api/bots/:id memory model", () => {
   it("saves a model from the bot's OpenRouter connection and restores Automatic on null", async () => {
     const memoryModel = { instanceId: "router", model: "vendor/memory" };
     const provider = { openRouter: true, enabled: true, models: { options: [{ id: memoryModel.model }] } } as ProviderInstance;
-    const { store, bot, patch } = fixture({ registry: { get: () => provider } });
+    const { store, bot, patch } = await fixture({ registry: { get: () => provider } });
     const chatModel = { instanceId: "router", model: "vendor/chat" };
-    store.patchBot(bot.id, { modelSelection: chatModel });
+    await store.patchBot(bot.id, { modelSelection: chatModel });
 
     expect((await patch(bot.id, { memoryModel: { ...memoryModel, instanceId: "other" } })).status).toBe(400);
     expect((await patch(bot.id, { memoryModel: { ...memoryModel, model: "vendor/unknown" } })).status).toBe(400);
@@ -108,7 +108,7 @@ describe("PATCH /api/bots/:id memory model", () => {
 
 describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   it("skips the guard when pinning a bot to the host it already uses", async () => {
-    const { bot, patch } = fixture();
+    const { bot, patch } = await fixture();
 
     const pinned = await patch(bot.id, { vpsAlias: "production-vps" });
 
@@ -118,8 +118,8 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("skips the guard when clearing an override equal to the default", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { vpsAlias: "production-vps" });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { vpsAlias: "production-vps" });
 
     const cleared = await patch(bot.id, { vpsAlias: null });
 
@@ -129,7 +129,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("still scans a real move and refuses a busy bot before scanning", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
 
     const moved = await patch(bot.id, { vpsAlias: "gamma-vps" });
 
@@ -139,7 +139,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     expect(scan).toHaveBeenCalledTimes(1);
     expect(scan.mock.calls[0]?.[0]).toEqual({ vps: { sshAlias: "production-vps" } });
 
-    store.patchBot(bot.id, { busy: true });
+    await store.patchBot(bot.id, { busy: true });
     const refused = await patch(bot.id, { vpsAlias: "delta-vps" });
 
     expect(refused.status).toBe(409);
@@ -149,7 +149,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("moves a bot off a server that cannot be reached, and says what may be left there", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     scan.mockResolvedValue({
       ...emptyInventory(),
       available: false,
@@ -165,7 +165,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("never lets a member's session or a paired phone choose a bot's server", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Laptop", scopes: ["client"] } } as unknown as RequestAuth;
 
     const fromMember = await patch(bot.id, { vpsAlias: "gamma-vps" }, { auth: member });
@@ -180,7 +180,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("still refuses the move while the bot's computer lives on the old server", async () => {
-    const { bot, patch } = fixture();
+    const { bot, patch } = await fixture();
     scan.mockResolvedValue({
       ...emptyInventory(),
       instances: [{
@@ -201,7 +201,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("refuses while a VPS computer action is still running, before or during the scan", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     lifecycleBusy.mockReturnValue(true);
 
     const before = await patch(bot.id, { vpsAlias: "gamma-vps" });
@@ -223,9 +223,9 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("rescans when the stored alias changes mid-scan", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     scan.mockImplementationOnce(async () => {
-      store.patchBot(bot.id, { vpsAlias: "delta-vps" });
+      await store.patchBot(bot.id, { vpsAlias: "delta-vps" });
       return emptyInventory();
     });
 
@@ -237,9 +237,9 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("refuses when a turn starts mid-scan and keeps the stored alias", async () => {
-    const { store, bot, activeVpsThreads, patch } = fixture();
+    const { store, bot, activeVpsThreads, patch } = await fixture();
     scan.mockImplementationOnce(async () => {
-      store.patchBot(bot.id, { busy: true });
+      await store.patchBot(bot.id, { busy: true });
       activeVpsThreads.add(bot.id);
       return emptyInventory();
     });
@@ -252,11 +252,11 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   });
 
   it("gives up after three unstable attempts", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     let flip = false;
     scan.mockImplementation(async () => {
       flip = !flip;
-      store.patchBot(bot.id, { vpsAlias: flip ? "delta-vps" : "epsilon-vps" });
+      await store.patchBot(bot.id, { vpsAlias: flip ? "delta-vps" : "epsilon-vps" });
       return emptyInventory();
     });
 
@@ -269,7 +269,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
 
   it("notifies vpsServerSwitched only when a committed patch changes the resolved SSH alias", async () => {
     const switched: Array<string | undefined> = [];
-    const { store, bot, patch } = fixture({
+    const { store, bot, patch } = await fixture({
       vpsServerSwitched: (updated) => { switched.push(updated.vpsAlias); },
     });
 
@@ -294,17 +294,17 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     });
     expect((await patch(bot.id, { vpsAlias: "delta-vps" })).status).toBe(409);
     expect((await patch(bot.id, { vpsAlias: "delta-vps", toolsOff: ["browser"] })).status).toBe(400);
-    store.patchBot(bot.id, { busy: true });
+    await store.patchBot(bot.id, { busy: true });
     expect((await patch(bot.id, { vpsAlias: "delta-vps" })).status).toBe(409);
     expect(switched).toEqual(["gamma-vps"]);
 
-    store.patchBot(bot.id, { busy: false });
+    await store.patchBot(bot.id, { busy: false });
     expect((await patch(bot.id, { vpsAlias: null })).status).toBe(200);
     expect(switched).toEqual(["gamma-vps", undefined]);
   });
   it("notifies vpsServerSwitched for a committed alias even when the profile save that follows throws", async () => {
     const switched: Array<string | undefined> = [];
-    const { store, bot, patch } = fixture({
+    const { store, bot, patch } = await fixture({
       vpsServerSwitched: (updated) => { switched.push(updated.vpsAlias); },
     });
     vi.spyOn(store, "patchBotProfile").mockImplementation(() => { throw new Error("saveBots failed"); });
@@ -317,8 +317,8 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
 
 describe("PATCH /api/bots/:id defaultBot: null", () => {
   it("demotes a hidden MausBot to a regular bot that shows in the sidebar again", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { defaultBot: {}, sidebarHidden: true });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { defaultBot: {}, sidebarHidden: true });
     expect((await patch(bot.id, { defaultBot: null })).status).toBe(200);
     expect(store.bot(bot.id)?.defaultBot).toBeUndefined();
     expect(store.bot(bot.id)?.sidebarHidden).toBeUndefined();
@@ -327,7 +327,7 @@ describe("PATCH /api/bots/:id defaultBot: null", () => {
 
 describe("PATCH /api/bots/:id toolsOff", () => {
   it("stores known groups once each in one order, clears them with null or an empty list, and refuses anything else", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     expect((await patch(bot.id, { toolsOff: ["pages", "meetings", "pages"] })).status).toBe(200);
     expect(store.bot(bot.id)?.toolsOff).toEqual(["meetings", "pages"]);
     const refused = await patch(bot.id, { toolsOff: ["browser"] });
@@ -345,10 +345,10 @@ describe("PATCH /api/bots/:id toolsOff", () => {
 
 describe("PATCH /api/bots/:id localVm", () => {
   it("stores keepDesktopRunning, clears it with null, and refuses a malformed value", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     expect((await patch(bot.id, { localVm: { keepDesktopRunning: true } })).status).toBe(200);
     expect(store.bot(bot.id)?.localVm).toEqual({ keepDesktopRunning: true });
-    const other = store.createBot({ name: "Echo" });
+    const other = await store.createBot({ name: "Echo" });
     expect(store.bot(other.id)?.localVm).toBeUndefined();
     expect((await patch(bot.id, { localVm: { keepDesktopRunning: false } })).status).toBe(200);
     expect(store.bot(bot.id)?.localVm).toEqual({ keepDesktopRunning: false });
@@ -362,7 +362,7 @@ describe("PATCH /api/bots/:id localVm", () => {
 
 describe("PATCH /api/bots/:id voicePlaybackRate", () => {
   it("saves a supported per-bot speed, rejects unsupported speeds, and clears back to workspace", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const saved = await patch(bot.id, { voicePlaybackRate: 1.5 });
     expect(saved.status).toBe(200);
     expect(saved.body.bot.voicePlaybackRate).toBe(1.5);
@@ -377,7 +377,7 @@ describe("PATCH /api/bots/:id voicePlaybackRate", () => {
 
 describe("PATCH /api/bots/:id liveVoice", () => {
   it.each(["nuri", "juni", "flitz", "brise", "sillage", "nira", "harema", "shida", "noeul"])("saves %s as the bot's Live call voice", async (liveVoice) => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const response = await patch(bot.id, { liveVoice });
     expect(response.status).toBe(200);
     expect(response.body.bot.liveVoice).toBe(liveVoice);
@@ -385,8 +385,8 @@ describe("PATCH /api/bots/:id liveVoice", () => {
   });
 
   it("gives one bot its own Live call voice, leaves the others on the app's, clears it, and refuses a voice that is not a Live one", async () => {
-    const { store, bot, patch } = fixture();
-    const other = store.createBot({ name: "Echo" });
+    const { store, bot, patch } = await fixture();
+    const other = await store.createBot({ name: "Echo" });
     expect((await patch(bot.id, { liveVoice: "cedar" })).status).toBe(200);
     expect(store.bot(bot.id)?.liveVoice).toBe("cedar");
     expect(store.bot(other.id)?.liveVoice).toBeUndefined();
@@ -408,7 +408,7 @@ describe("PATCH /api/bots/:id liveVoice", () => {
 
 describe("PATCH /api/bots/:id alwaysAllow", () => {
   it("stores the list once each, and refuses a list over the limit instead of cutting it", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const keys = Array.from({ length: 200 }, (_, i) => `tool_${i}`);
     expect((await patch(bot.id, { alwaysAllow: [...keys, keys[0]] })).status).toBe(200);
     expect(store.bot(bot.id)?.alwaysAllow).toEqual(keys);
@@ -421,7 +421,7 @@ describe("PATCH /api/bots/:id alwaysAllow", () => {
 
 describe("PATCH /api/bots/:id phoneApps", () => {
   it("stores phoneApps and clears it with null", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
 
     const stored = await patch(bot.id, { phoneApps: { calendar: "read", location: "write" } });
 
@@ -435,7 +435,7 @@ describe("PATCH /api/bots/:id phoneApps", () => {
   });
 
   it("rejects an unknown capability or grant", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const error = "phoneApps must be { <calendar|reminders|contacts|location|home|messages>: read | write } or null";
 
     const unknownApp = await patch(bot.id, { phoneApps: { camera: "read" } });
@@ -449,9 +449,9 @@ describe("PATCH /api/bots/:id phoneApps", () => {
   });
 
   it("treats a raised phone grant as loosening", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { phoneApps: { calendar: "read" } });
-    store.patchBot(bot.id, { busy: true });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { phoneApps: { calendar: "read" } });
+    await store.patchBot(bot.id, { busy: true });
 
     const raised = await patch(bot.id, { phoneApps: { calendar: "write" } });
     const added = await patch(bot.id, { phoneApps: { calendar: "read", contacts: "read" } });
@@ -466,12 +466,12 @@ describe("PATCH /api/bots/:id phoneApps", () => {
   });
 
   it("treats clearing a narrower grant as loosening on any bot, since the default is every app", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { phoneApps: { calendar: "read" } });
-    store.patchBot(bot.id, { busy: true });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { phoneApps: { calendar: "read" } });
+    await store.patchBot(bot.id, { busy: true });
 
     const cleared = await patch(bot.id, { phoneApps: null });
-    store.patchBot(bot.id, { chiefOfStaff: true });
+    await store.patchBot(bot.id, { chiefOfStaff: true });
     const clearedOnChief = await patch(bot.id, { phoneApps: null });
 
     expect(cleared.status).toBe(409);
@@ -480,8 +480,8 @@ describe("PATCH /api/bots/:id phoneApps", () => {
   });
 
   it("treats switching every app off from the default as tightening", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { busy: true });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { busy: true });
 
     const off = await patch(bot.id, { phoneApps: {} });
 
@@ -490,15 +490,15 @@ describe("PATCH /api/bots/:id phoneApps", () => {
   });
 
   it("refuses an archived conversation, which the main-thread resolver skips", async () => {
-    const { store, bot, patch } = fixture();
-    const archived = store.createTask(bot.id, "Done", false)!;
-    store.patchTask(bot.id, archived.threadId, { archivedAt: Date.now() });
+    const { store, bot, patch } = await fixture();
+    const archived = (await store.createTask(bot.id, "Done", false))!;
+    await store.patchTask(bot.id, archived.threadId, { archivedAt: Date.now() });
     expect((await patch(bot.id, { mainThreadChoice: archived.threadId })).status).toBe(400);
     expect(store.bot(bot.id)?.mainThreadChoice).toBeUndefined();
   });
 
   it("refuses a client session and a paired device", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
 
     const client = await patch(bot.id, { phoneApps: { calendar: "write" } }, { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth });
     const paired = await patch(bot.id, { phoneApps: { calendar: "write" } }, { headers: { "x-openmausbot-companion": "1" } });
@@ -513,8 +513,8 @@ describe("PATCH /api/bots/:id while the bot works", () => {
   const owner = { headers: { origin: "http://localhost:5173" } };
 
   it("saves MCP servers and tool selection for the next turn", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { mcpServers: ["notes"], busy: true });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { mcpServers: ["notes"], busy: true });
 
     const added = await patch(bot.id, { mcpServers: ["notes", "docs"] }, owner);
     const narrowed = await patch(bot.id, { mcpServers: ["docs"] });
@@ -526,8 +526,8 @@ describe("PATCH /api/bots/:id while the bot works", () => {
   });
 
   it("still refuses a local script that widens MCP servers while any bot works", async () => {
-    const { store, bot, patch } = fixture();
-    store.patchBot(bot.id, { mcpServers: ["notes"], busy: true });
+    const { store, bot, patch } = await fixture();
+    await store.patchBot(bot.id, { mcpServers: ["notes"], busy: true });
 
     const widened = await patch(bot.id, { mcpServers: ["notes", "docs"] });
 
@@ -539,13 +539,13 @@ describe("PATCH /api/bots/:id while the bot works", () => {
 describe("PATCH /api/bots/:id connectorScopes", () => {
   it("refuses a local-API widening while another bot works in a room, and still allows narrowing", async () => {
     let roomBotId = "";
-    const { store, bot, patch } = fixture({
+    const { store, bot, patch } = await fixture({
       activeGroupTurnForBot: (botId: string) => (botId === roomBotId ? { group: {} as never, threadId: "room-thread" } : null),
     });
-    roomBotId = store.createBot({ name: "Room worker" }).id;
+    roomBotId = (await store.createBot({ name: "Room worker" })).id;
     const firstAndSecond: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["first", "second"] } };
     const firstOnly: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["first"] } };
-    store.patchBot(bot.id, { connectorScopes: firstAndSecond });
+    await store.patchBot(bot.id, { connectorScopes: firstAndSecond });
 
     const widened = await patch(bot.id, { connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["first", "second", "third"] } } });
 
@@ -560,13 +560,13 @@ describe("PATCH /api/bots/:id connectorScopes", () => {
 
   it("refuses a local-API widening when another bot starts working while the computer change is stopping this one", async () => {
     let otherBotId = "";
-    const { store, bot, patch } = fixture({
-      interruptAllDirectThreads: async () => { store.patchBot(otherBotId, { busy: true }); },
+    const { store, bot, patch } = await fixture({
+      interruptAllDirectThreads: async () => { await store.patchBot(otherBotId, { busy: true }); },
       routines: () => ({ activeBotRunForBot: () => null }),
     } as unknown as Partial<BotPatchRouteDeps>);
-    otherBotId = store.createBot({ name: "Other worker" }).id;
+    otherBotId = (await store.createBot({ name: "Other worker" })).id;
     const firstOnly: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["first"] } };
-    store.patchBot(bot.id, { computer: "local", connectorScopes: firstOnly });
+    await store.patchBot(bot.id, { computer: "local", connectorScopes: firstOnly });
 
     const widened = await patch(bot.id, { computer: "off", connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["first", "second"] } } });
 
@@ -578,17 +578,17 @@ describe("PATCH /api/bots/:id connectorScopes", () => {
     let otherBotId = "";
     let botId = "";
     const secondOnly: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["second"] } };
-    const { store, bot, patch } = fixture({
+    const { store, bot, patch } = await fixture({
       interruptAllDirectThreads: async () => {
-        store.patchBot(botId, { connectorScopes: secondOnly });
-        store.patchBot(otherBotId, { busy: true });
+        await store.patchBot(botId, { connectorScopes: secondOnly });
+        await store.patchBot(otherBotId, { busy: true });
       },
       routines: () => ({ activeBotRunForBot: () => null }),
     } as unknown as Partial<BotPatchRouteDeps>);
     botId = bot.id;
-    otherBotId = store.createBot({ name: "Other worker" }).id;
+    otherBotId = (await store.createBot({ name: "Other worker" })).id;
     const firstAndSecond: ConnectorScopes = { apps: { gmail: "read" }, accounts: { gmail: ["first", "second"] } };
-    store.patchBot(bot.id, { computer: "local", connectorScopes: firstAndSecond });
+    await store.patchBot(bot.id, { computer: "local", connectorScopes: firstAndSecond });
 
     const stale = await patch(bot.id, { computer: "off", connectorScopes: { apps: { gmail: "read" }, accounts: { gmail: ["first"] } } });
 
@@ -599,11 +599,11 @@ describe("PATCH /api/bots/:id connectorScopes", () => {
 
 describe("PATCH /api/bots/:id mainThreadChoice", () => {
   it("stores the conversation the person chose, clears it with null, and refuses a routine run or another bot's thread", async () => {
-    const { store, bot, patch } = fixture();
-    const chosen = store.createTask(bot.id, "Chosen", false)!;
-    const run = store.createTask(bot.id, "Run", false)!;
-    store.patchTask(bot.id, run.threadId, { routineRunId: "run-1" });
-    const other = store.createBot({ name: "Other" });
+    const { store, bot, patch } = await fixture();
+    const chosen = (await store.createTask(bot.id, "Chosen", false))!;
+    const run = (await store.createTask(bot.id, "Run", false))!;
+    await store.patchTask(bot.id, run.threadId, { routineRunId: "run-1" });
+    const other = await store.createBot({ name: "Other" });
 
     expect((await patch(bot.id, { mainThreadChoice: chosen.threadId })).status).toBe(200);
     expect(store.bot(bot.id)?.mainThreadChoice).toBe(chosen.threadId);
@@ -618,8 +618,8 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
   });
 
   it("refuses a conversation the main-thread resolver can't pick, the same way as an unknown id", async () => {
-    const { store, bot, patch, privateThreads } = fixture();
-    const hidden = store.createTask(bot.id, "Private", false)!;
+    const { store, bot, patch, privateThreads } = await fixture();
+    const hidden = (await store.createTask(bot.id, "Private", false))!;
     privateThreads.add(hidden.threadId);
     const refused = await patch(bot.id, { mainThreadChoice: hidden.threadId });
     const unknown = await patch(bot.id, { mainThreadChoice: "missing" });
@@ -629,7 +629,7 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
   });
 
   it("refuses a client session and a paired device", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const client = await patch(bot.id, { mainThreadChoice: bot.threadId }, { auth: { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s-member", email: "member@example.com", label: "Front desk" } } as unknown as RequestAuth });
     const paired = await patch(bot.id, { mainThreadChoice: bot.threadId }, { headers: { "x-openmausbot-companion": "1" } });
     expect(client.status).toBe(403);
@@ -640,7 +640,7 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
 
 describe("PATCH /api/bots/:id unread", () => {
   it("holds a mark made right after a reply was inserted mid-history, until a reply written later comes", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const first = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "First answer." });
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Thanks.", at: 1 });
     store.insertMessageAfter(bot.threadId, first.id, { role: "bot", kind: "text", text: "A late note under the first answer." });
@@ -652,10 +652,10 @@ describe("PATCH /api/bots/:id unread", () => {
   });
 
   it("marks the open main conversation, not a routine run on screen", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     const openThreadId = bot.threadId;
-    const routine = store.createTask(bot.id, "Daily check", true)!;
-    store.patchTask(bot.id, routine.threadId, { routineRunId: "run-1", unread: false });
+    const routine = (await store.createTask(bot.id, "Daily check", true))!;
+    await store.patchTask(bot.id, routine.threadId, { routineRunId: "run-1", unread: false });
     expect(store.bot(bot.id)!.threadId).toBe(routine.threadId);
     expect((await patch(bot.id, { unread: true })).status).toBe(200);
     expect(store.taskByThread(bot.id, routine.threadId)?.unread).toBe(false);
@@ -667,7 +667,7 @@ describe("PATCH /api/bots/:id unread", () => {
 
 describe("PATCH /api/bots/:id memoryLearnAboutMe", () => {
   it("saves the switch for learning into About me only as true or false, and leaves what was saved on a bad value", async () => {
-    const { store, bot, patch } = fixture();
+    const { store, bot, patch } = await fixture();
     expect(store.bot(bot.id)?.memoryLearnAboutMe).toBeUndefined();
     expect((await patch(bot.id, { memoryLearnAboutMe: false })).status).toBe(200);
     expect(store.bot(bot.id)?.memoryLearnAboutMe).toBe(false);
@@ -687,7 +687,7 @@ describe("PATCH /api/bots/:id fallback", () => {
         ? { ok: false as const, status: 400, error: `effort "turbo" is not recognized` }
         : { ok: true as const, selection: { instanceId: row.instanceId, model: row.model.trim(), ...(row.effort ? { effort: row.effort } : {}), ...(row.variant ? { variant: row.variant } : {}) } };
     });
-    const { store, bot, patch } = fixture({ registry: { get: () => engine }, checkedModelSelection } as unknown as Partial<BotPatchRouteDeps>);
+    const { store, bot, patch } = await fixture({ registry: { get: () => engine }, checkedModelSelection } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "codex", model: "gpt-6", effort: "turbo" }] });
     expect(refused.status).toBe(400);
@@ -711,7 +711,7 @@ describe("PATCH /api/bots/:id fallback", () => {
   it("refuses a new backup that cannot take over the bot's workspace", async () => {
     const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
     const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
-    const { store, bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
+    const { store, bot, patch } = await fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }] });
     expect(refused).toEqual({ status: 400, body: { error: "The backup cannot use the same workspace." } });
@@ -723,7 +723,7 @@ describe("PATCH /api/bots/:id fallback", () => {
   it("refuses a new backup that drops a tool the primary uses", async () => {
     const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { composioMcp: true } } } as unknown as ProviderInstance;
     const bare = { instanceId: "other-claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { composioMcp: false } } } as unknown as ProviderInstance;
-    const { bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "other-claude" ? bare : null } } as unknown as Partial<BotPatchRouteDeps>);
+    const { bot, patch } = await fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "other-claude" ? bare : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "other-claude", model: "claude-haiku-5" }] });
     expect(refused).toEqual({ status: 400, body: { error: "The backup does not support all of this AI's tools and attachments." } });
@@ -732,8 +732,8 @@ describe("PATCH /api/bots/:id fallback", () => {
   it("keeps an already-saved incompatible backup editable", async () => {
     const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
     const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
-    const { store, bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
-    store.patchBot(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }] });
+    const { store, bot, patch } = await fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
+    await store.patchBot(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }] });
 
     const saved = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }, { instanceId: "claude", model: "claude-haiku-5" }] });
     expect(saved.status).toBe(200);

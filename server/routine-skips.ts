@@ -36,10 +36,10 @@ export function blockingRun(runs: readonly RoutineRun[], routineId: string): { r
  * shows as not yet seen. Any other skip is on a row already seen: a run that is still working when the next one comes
  * due, or a spacing the owner was told about when it began, asks nothing more of them. A cause
  * that is not one of the `why` parts (a reached usage cap) gives its row's line itself, as `words`. */
-export function recordSkip(runs: readonly RoutineRun[], make: () => RoutineRun, cause: { behind: string; waitingSince?: number } & ({ why: SkipWhy } | { words: (count: number) => RoutineLine }), scheduledFor: number, now: number,
-  earlier?: { count: number; scheduledFor: number }): { row: RoutineRun; added: boolean; tell: boolean } {
+export async function recordSkip(runs: readonly RoutineRun[], make: () => RoutineRun | Promise<RoutineRun>, cause: { behind: string; waitingSince?: number } & ({ why: SkipWhy } | { words: (count: number) => RoutineLine }), scheduledFor: number, now: number,
+  earlier?: { count: number; scheduledFor: number }): Promise<{ row: RoutineRun; added: boolean; tell: boolean }> {
   const found = runs.findLast((run) => run.status === "missed" && run.skipped?.behind === cause.behind);
-  const row = found ?? make(), count = 1 + (earlier?.count ?? 0);
+  const row = found ?? await make(), count = 1 + (earlier?.count ?? 0);
   const skipped: RoutineSkips = found?.skipped
     ? { ...found.skipped, count: found.skipped.count + count, lastAt: Math.max(found.skipped.lastAt, scheduledFor) }
     : { count, firstAt: earlier?.scheduledFor ?? scheduledFor, lastAt: scheduledFor, behind: cause.behind };

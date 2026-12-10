@@ -44,26 +44,26 @@ type FinishStore = Pick<Store, "taskByThread" | "bot" | "setTaskClosedBy" | "pat
 
 /** Closes the standing work thread `openerBotId` handed work to, now that its result is reported. A one-shot thread closes
  * through `createHandedClose`, which waits until nothing holds it. */
-export function finishHandedThread(store: FinishStore, ownerBotId: string, threadId: string, openerBotId: string, now = Date.now()): void {
+export async function finishHandedThread(store: FinishStore, ownerBotId: string, threadId: string, openerBotId: string, now = Date.now()): Promise<void> {
   const task = store.taskByThread(ownerBotId, threadId);
   if (!task || task.openedBy?.kind !== "work" || !closesOnResult(task, openerBotId, ownerBotId)) return;
-  store.setTaskClosedBy(ownerBotId, threadId, { botId: openerBotId, name: store.bot(openerBotId)?.name ?? task.openedBy.name, at: now });
+  await store.setTaskClosedBy(ownerBotId, threadId, { botId: openerBotId, name: store.bot(openerBotId)?.name ?? task.openedBy.name, at: now });
 }
 
 /** A one-shot thread a new message reaches leaves the archive its ended work put it in, and loses that close, so the person
  * sees the work it runs and it can close again when that ends. A thread the person archived stays there. */
-export function reopenHandedThread(store: Pick<Store, "patchTask" | "setTaskClosedBy">, ownerBotId: string, task: Pick<TaskRecord, "threadId" | "openedBy" | "closedBy" | "archivedAt">): void {
+export async function reopenHandedThread(store: Pick<Store, "patchTask" | "setTaskClosedBy">, ownerBotId: string, task: Pick<TaskRecord, "threadId" | "openedBy" | "closedBy" | "archivedAt">): Promise<void> {
   if (!archivedOnResult(task)) return;
-  store.patchTask(ownerBotId, task.threadId, { archivedAt: undefined });
-  store.setTaskClosedBy(ownerBotId, task.threadId, null);
+  await store.patchTask(ownerBotId, task.threadId, { archivedAt: undefined });
+  await store.setTaskClosedBy(ownerBotId, task.threadId, null);
 }
 
 /** A post_to_thread reached this thread: bots go on writing in it, so it is no longer one hand-off's and stays open after its work ends. */
-export function keepHandedThread(store: Pick<Store, "taskByThread" | "setTaskOpenedBy">, ownerBotId: string, threadId: string): void {
+export async function keepHandedThread(store: Pick<Store, "taskByThread" | "setTaskOpenedBy">, ownerBotId: string, threadId: string): Promise<void> {
   const openedBy = store.taskByThread(ownerBotId, threadId)?.openedBy;
   if (!openedBy?.oneShot) return;
   const { oneShot: _oneShot, closesAt: _closesAt, ...kept } = openedBy;
-  store.setTaskOpenedBy(ownerBotId, threadId, kept);
+  await store.setTaskOpenedBy(ownerBotId, threadId, kept);
 }
 
 /** The causes a stop leaves on work that only went down with the request it was for, so whose stop it was is that request's. */
@@ -166,14 +166,14 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
     timer = setTimeout(() => { timer = undefined; look(); arm(); }, next - at);
     timer.unref?.();
   };
-  const unmark = (botId: string, task: TaskRecord) => {
+  const unmark = async (botId: string, task: TaskRecord) => {
     index(botId, task.threadId, false);
     const { closesAt: _closesAt, ...openedBy } = task.openedBy!;
-    store.setTaskOpenedBy(botId, task.threadId, openedBy);
+    await store.setTaskOpenedBy(botId, task.threadId, openedBy);
   };
   const busy = (task: TaskRecord) => deps.working(task.threadId) || task.busy === true || task.activity === "working";
   /** Closes each due thread nothing holds; one that no longer closes (the person pinned it, say) loses the mark. */
-  const look = (botId?: string, threadId?: string) => {
+  const look = async (botId?: string, threadId?: string) => {
     if (looking || !started) return;
     looking = true;
     try {
@@ -193,8 +193,8 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
           }
           if (!archivesOnResult(task, deps.waitArmed(owner, task.threadId))) continue;
           unmark(owner, task);
-          store.setTaskClosedBy(owner, task.threadId, { botId: opener, name: store.bot(opener)?.name ?? task.openedBy!.name, at });
-          store.patchTask(owner, task.threadId, { archivedAt: at });
+          await store.setTaskClosedBy(owner, task.threadId, { botId: opener, name: store.bot(opener)?.name ?? task.openedBy!.name, at });
+          await store.patchTask(owner, task.threadId, { archivedAt: at });
         }
       }
     } finally { looking = false; }
@@ -230,7 +230,7 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
   boot.unref?.();
 
   return {
-    ended(child, parent, problem) {
+    async ended(child, parent, problem) {
       if (child.groupId || (child.status !== "completed" && child.status !== "failed" && child.status !== "cancelled")) return;
       if (child.status === "completed" && problem) return;
       const task = store.taskByThread(child.botId, child.threadId);
@@ -241,7 +241,7 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
         if (child.status === "completed" && !deps.working(child.threadId)) finishHandedThread(store, child.botId, child.threadId, parent.botId, now());
         return;
       }
-      store.setTaskOpenedBy(child.botId, child.threadId, { ...task.openedBy, closesAt: now() + (stopped ? STOP_GRACE_MS : 0) });
+      await store.setTaskOpenedBy(child.botId, child.threadId, { ...task.openedBy, closesAt: now() + (stopped ? STOP_GRACE_MS : 0) });
       index(child.botId, child.threadId, true);
       look(child.botId, child.threadId);
       arm();

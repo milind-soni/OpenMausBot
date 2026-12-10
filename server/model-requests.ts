@@ -155,20 +155,20 @@ export class ModelRequestService {
     selection: unknown;
     reason: unknown;
     from?: { botId: string; name: string; color: string };
-  }): { requestId: string; messageId: string; title: string; summary: string; detail: string } {
+  }): Promise<{ requestId: string; messageId: string; title: string; summary: string; detail: string }> {
     return this.prepare(args);
   }
 
-  submit(args: Parameters<ModelRequestService["propose"]>[0]) {
-    const proposal = this.prepare(args, true);
+  async submit(args: Parameters<ModelRequestService["propose"]>[0]) {
+    const proposal = await this.prepare(args, true);
     return { ...proposal, state: proposal.result ? "applied" as const : "pending" as const };
   }
 
-  private prepare(args: Parameters<ModelRequestService["propose"]>[0], submitted = false): {
+  private async prepare(args: Parameters<ModelRequestService["propose"]>[0], submitted = false): Promise<{
     requestId: string; messageId: string; title: string; summary: string; detail: string;
     result?: Extract<ResolveModelRequestResult, { state: "applied" }>;
     appliedBy?: DirectApply;
-  } {
+  }> {
     const reason = reasonText(args.reason);
     const selection = parseSelection(args.selection);
 
@@ -226,7 +226,7 @@ export class ModelRequestService {
     const message = this.store.appendMessage(args.threadId, messageInput);
     const proposal = { requestId, messageId: message.id, title: copy.title, summary: copy.summary, detail: copy.detail };
     if (!automatic) return proposal;
-    const result = this.resolve({ botId: args.botId, threadId: args.threadId, requestId, behavior: "allow" });
+    const result = await this.resolve({ botId: args.botId, threadId: args.threadId, requestId, behavior: "allow" });
     if (result.state === "applied") {
       if (!result.settlementPending) this.recordAutoApplied(args.threadId, message.id);
       return { ...proposal, result, appliedBy: grant! };
@@ -242,7 +242,7 @@ export class ModelRequestService {
     }
   }
 
-  undo(args: { botId: string; threadId: string; requestId: string }): UndoModelRequestResult {
+  async undo(args: { botId: string; threadId: string; requestId: string }): Promise<UndoModelRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.modelRequest);
@@ -263,17 +263,17 @@ export class ModelRequestService {
       const refusal = this.validateModel(payload.before, target);
       if (refusal) return cannot(refusal);
     }
-    if (!this.store.applyModelDefault(target.id, payload.before)) return cannot(NO_SUCH_BOT, 404);
+    if (!await this.store.applyModelDefault(target.id, payload.before)) return cannot(NO_SUCH_BOT, 404);
     this.store.patchMessage(args.threadId, message.id, { card: { ...card, undone: true } });
     return { claimed: true, state: "undone", targetBotId: target.id };
   }
 
-  resolve(args: {
+  async resolve(args: {
     botId: string;
     threadId: string;
     requestId: string;
     behavior: string | undefined;
-  }): ResolveModelRequestResult {
+  }): Promise<ResolveModelRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.modelRequest);
@@ -317,7 +317,7 @@ export class ModelRequestService {
         const refusal = this.validateModel(payload.selection, target);
         if (refusal) throw new ModelRequestError(refusal, 409);
       }
-      if (!this.store.applyModelDefault(target.id, payload.selection)) throw new ModelRequestError(NO_SUCH_BOT, 404);
+      if (!await this.store.applyModelDefault(target.id, payload.selection)) throw new ModelRequestError(NO_SUCH_BOT, 404);
 
       const appliedAt = this.now();
       const settled = this.store.patchMessage(args.threadId, message.id, {

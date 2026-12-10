@@ -81,32 +81,32 @@ describe("removing a grant in Settings", () => {
   const fixture = () => {
     const bot = { id: "iris", alwaysAllow: ["A", "B", "C"], tasks: [{ alwaysAllow: ["A", "B", "Bash:ls"] }, { alwaysAllow: ["C"] }, { alwaysAllow: [] as string[] }, {}] as Array<{ alwaysAllow?: string[] }> };
     const saves = vi.fn();
-    const store = { bot: (id: string) => (id === "iris" ? bot : null), rewriteGrants: (id: string, rewrite: GrantRewrite, removal?: boolean) => id === "iris" && rewriteGrantLists(bot, rewrite, saves, removal) };
+    const store = { bot: (id: string) => (id === "iris" ? bot : null), rewriteGrants: async (id: string, rewrite: GrantRewrite, removal?: boolean) => id === "iris" && rewriteGrantLists(bot, rewrite, saves, removal) };
     return { bot, saves, store };
   };
 
-  it("takes it from every thread of the bot and its running turns in one save, and from no other bot's turn", () => {
+  it("takes it from every thread of the bot and its running turns in one save, and from no other bot's turn", async () => {
     const { bot, saves, store } = fixture();
     const turns = [{ id: "iris", alwaysAllow: ["B", "C"] }, { id: "paul", alwaysAllow: ["B"] }, { id: "iris" }];
-    dropRemovedGrants(store, turns, "iris", ["A", "C"]);
+    await dropRemovedGrants(store, turns, "iris", ["A", "C"]);
     expect(bot).toEqual({ id: "iris", alwaysAllow: ["A", "C"], tasks: [{ alwaysAllow: ["A", "Bash:ls"] }, { alwaysAllow: ["C"] }, { alwaysAllow: [] }, {}] });
     expect(turns).toEqual([{ id: "iris", alwaysAllow: ["C"] }, { id: "paul", alwaysAllow: ["B"] }, { id: "iris" }]);
     expect(saves).toHaveBeenCalledOnce();
   });
 
-  it("does nothing when the new list only adds or reorders", () => {
+  it("does nothing when the new list only adds or reorders", async () => {
     const { bot, saves, store } = fixture();
-    dropRemovedGrants(store, [], "iris", ["C", "B", "A", "D"]);
-    dropRemovedGrants(store, [], "nobody", []);
+    await dropRemovedGrants(store, [], "iris", ["C", "B", "A", "D"]);
+    await dropRemovedGrants(store, [], "nobody", []);
     expect(bot.tasks[0]!.alwaysAllow).toEqual(["A", "B", "Bash:ls"]);
     expect(saves).not.toHaveBeenCalled();
   });
 
-  it("keeps the removal in force, in threads and running turns, when it could not be saved", () => {
+  it("keeps the removal in force, in threads and running turns, when it could not be saved", async () => {
     const { bot, saves, store } = fixture();
     saves.mockImplementation(() => { throw new Error("fixture disk full"); });
     const turns = [{ id: "iris", alwaysAllow: ["A", "B"] }];
-    expect(() => dropRemovedGrants(store, turns, "iris", ["C"])).toThrow("fixture disk full");
+    await expect(dropRemovedGrants(store, turns, "iris", ["C"])).rejects.toThrow("fixture disk full");
     expect(bot.alwaysAllow).toEqual(["C"]);
     expect(bot.tasks.map((task) => task.alwaysAllow)).toEqual([["Bash:ls"], ["C"], [], undefined]);
     expect(turns[0]!.alwaysAllow).toEqual([]);

@@ -227,7 +227,7 @@ function carryAttachment(data: string, dataDir: string, name: string): boolean {
 }
 
 /** Owners first, so a conversation's rows never exist without its entry in the list. */
-export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
+export async function applyChatMerge(store: ChatStore, plan: ChatMergePlan): Promise<void> {
   const tasks = new Map<string, Array<TaskRecord | GroupTaskRecord>>();
   for (const thread of plan.threads) {
     if (!thread.task) continue;
@@ -237,11 +237,11 @@ export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
   }
   for (const bot of store.bots) {
     const added = tasks.get(`bot:${bot.id}`);
-    if (added) store.patchBot(bot.id, { tasks: [...bot.tasks ?? [], ...added as TaskRecord[]] });
+    if (added) await store.patchBot(bot.id, { tasks: [...bot.tasks ?? [], ...added as TaskRecord[]] });
   }
   for (const group of store.groups) {
     const added = tasks.get(`group:${group.id}`);
-    if (added) { group.tasks = [...group.tasks ?? [], ...added as GroupTaskRecord[]]; store.patchGroup(group.id, {}); }
+    if (added) { group.tasks = [...group.tasks ?? [], ...added as GroupTaskRecord[]]; await store.patchGroup(group.id, {}); }
   }
   const touched = new Map<string, Owner>();
   for (const thread of plan.threads) {
@@ -251,8 +251,8 @@ export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
   }
   // Saves the conversations' new activity times and tells open apps about them; no message frame, so nothing is read aloud or notified.
   for (const owner of touched.values()) {
-    if (owner.kind === "bot") store.patchBot(owner.id, {});
-    else store.patchGroup(owner.id, {});
+    if (owner.kind === "bot") await store.patchBot(owner.id, {});
+    else await store.patchGroup(owner.id, {});
   }
 }
 
@@ -331,12 +331,12 @@ function botSide(store: ChatStore, conversation: SentConversation): ChatsSide | 
   return { bots: [{ id: bot.id, threadId: conversation.task ? bot.threadId : conversation.threadId, tasks }], groups: [], thread: sentThread(conversation) };
 }
 
-function roomSide(store: ChatStore, conversation: SentConversation): ChatsSide | "waiting" | "removed" {
+async function roomSide(store: ChatStore, conversation: SentConversation): Promise<ChatsSide | "waiting" | "removed"> {
   let room = store.group(conversation.room!);
   if (room?.dm) return "waiting";
   if (!room) {
     if (conversation.sent) return "removed";
-    room = openRoom(store, conversation);
+    room = await openRoom(store, conversation);
     if (!room) return "waiting";
   } else if (removedHere(store, conversation, listedIn(room, conversation.threadId))) return "removed";
   const tasks = conversation.task ? [conversation.task as GroupTaskRecord] : [];
@@ -345,16 +345,16 @@ function roomSide(store: ChatStore, conversation: SentConversation): ChatsSide |
 
 /** A room this server lacks and never had from the sender, made under the sender's ids with the members this server
  * has; its first thread is the conversation being sent. None while none of its bots is here. */
-function openRoom(store: ChatStore, conversation: SentConversation): GroupRecord | undefined {
+async function openRoom(store: ChatStore, conversation: SentConversation): Promise<GroupRecord | undefined> {
   const info = conversation.roomInfo;
   const members = (info?.memberIds ?? []).filter((id) => store.bot(id));
   if (!info || !members.length || [...conversations(liveChats(store))].some((entry) => entry.threadId === conversation.threadId)) return undefined;
-  const room = store.createGroup(info.name, members, false, typeof info.section === "string" ? info.section.slice(0, 60) || undefined : undefined,
+  const room = await store.createGroup(info.name, members, false, typeof info.section === "string" ? info.section.slice(0, 60) || undefined : undefined,
     { bulletin: info.bulletin, defaultResponder: info.defaultResponder, completed: info.setupCompletedAt != null, id: conversation.room, threadId: conversation.threadId });
   const first = room.tasks?.find((task) => task.threadId === conversation.threadId);
   if (first && conversation.task) Object.assign(first, Object.fromEntries(GROUP_TASK_KEYS.filter((key) => (conversation.task as GroupTaskRecord)[key] !== undefined)
     .map((key) => [key, structuredClone((conversation.task as GroupTaskRecord)[key])])));
-  store.patchGroup(room.id, info.audienceFloor ? { audienceFloor: info.audienceFloor } : {});
+  await store.patchGroup(room.id, info.audienceFloor ? { audienceFloor: info.audienceFloor } : {});
   return room;
 }
 
@@ -365,13 +365,13 @@ function openRoom(store: ChatStore, conversation: SentConversation): GroupRecord
  * the owner's own session sent them, so the lines and answers its owner wrote, in a bot conversation or a room, arrive as
  * the owner's.
  */
-export function addSentChats(store: ChatStore, dataDir: string, sourceDataDir: string, sent: readonly SentConversation[],
-  { busy, owner = null }: { busy(threadId: string): boolean; owner?: CloudOwner | null }): SentChatsResult {
+export async function addSentChats(store: ChatStore, dataDir: string, sourceDataDir: string, sent: readonly SentConversation[],
+  { busy, owner = null }: { busy(threadId: string): boolean; owner?: CloudOwner | null }): Promise<SentChatsResult> {
   const result: SentChatsResult = { conversations: 0, messages: 0, accepted: [], waiting: [], removed: [] };
   for (const conversation of sent) {
     if (busy(conversation.threadId)) { result.waiting.push(conversation.threadId); continue; }
     const arriving = owner ? { ...conversation, rows: stampOwner(conversation.rows, owner) } : conversation;
-    const from = conversation.room === undefined ? botSide(store, arriving) : roomSide(store, arriving);
+    const from = conversation.room === undefined ? botSide(store, arriving) : await roomSide(store, arriving);
     if (from === "waiting" || from === "removed") { result[from].push(conversation.threadId); continue; }
     const plan = planChatMerge(from, liveChats(store), Number.NEGATIVE_INFINITY, { keepSummaries: true });
     applyFrom(store, dataDir, plan, sourceDataDir);

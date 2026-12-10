@@ -99,7 +99,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
     if (record && record.id === task.appliedCompactionId && floor === undefined && measurement?.tokens) {
       floor = measurement.tokens;
       seededFloor = true;
-      if (!manual) store.patchTask(bot.id, threadId, { contextFloor: floor });
+      if (!manual) await store.patchTask(bot.id, threadId, { contextFloor: floor });
     }
     const engineCompacts = instance.adapter.capabilities.nativeCompaction === true && deps.engineCompactionOn(instance);
     if (!manual && !foldDue({ engineCompacts, configuredCompactAt: settings?.compactAt, contextTokens: measurement?.tokens, estimatedBytes: bytes,
@@ -124,7 +124,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
       }) : "skipped";
       controller.signal.throwIfAborted();
       if (engine !== "skipped") return;
-      if (seededFloor && manual) store.patchTask(bot.id, threadId, { contextFloor: floor });
+      if (seededFloor && manual) await store.patchTask(bot.id, threadId, { contextFloor: floor });
       if (!idle && deps.summarizing) { shown = true; deps.summarizing(threadId, true); }
       const summary = await draftSummary(fold.folded, { signal: controller.signal, threadId, generateText: deps.generateText(bot.id, instance) });
       if (!idle && !deps.claimIsCurrent(bot.id, generation, threadId)) throw deps.cancelled("context summarization stopped");

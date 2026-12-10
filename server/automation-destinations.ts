@@ -32,9 +32,10 @@ export function isOwnResultsChat(routineName: string, task: Pick<TaskRecord, "ti
 
 export function createAutomationDestinations(deps: AutomationDestinationDeps) {
   const { store, cloud } = deps;
-  const chatOfItsOwn = (botId: string, name: string, person?: string) => {
-    return store.createTask(botId, `${name} · Results`, false, undefined, undefined, undefined, undefined, undefined,
-      person ? (created) => cloud?.opened(created.threadId, person) : undefined)?.threadId;
+  const chatOfItsOwn = async (botId: string, name: string, person?: string) => {
+    const task = await store.createTask(botId, `${name} · Results`, false, undefined, undefined, undefined, undefined, undefined,
+      person ? (created) => cloud?.opened(created.threadId, person) : undefined);
+    return task?.threadId;
   };
   return {
     /** The chat of its own an outside event's run reports into on a Cloud: never the person's, and never a wait's, which reports to the chat that set it. */
@@ -42,7 +43,7 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       const task = cloud && run.eventSource !== "wait" && run.resultsThreadId ? store.taskByThread(run.botId, run.resultsThreadId) : undefined;
       return task && legacyResultsThread(run.routineName, task) ? task.threadId : undefined;
     },
-    routine(routine: Routine, forceNew: boolean): { threadId: string; main?: true } | undefined {
+    async routine(routine: Routine, forceNew: boolean): Promise<{ threadId: string; main?: true } | undefined> {
       const bot = store.bot(routine.botId);
       const opener = cloud?.opener(routine.id, routine);
       // A routine outside work wrote reports nowhere a person already works, whatever chat it names.
@@ -51,17 +52,17 @@ export function createAutomationDestinations(deps: AutomationDestinationDeps) {
       const mainAllowed = main && (!cloud || opener === cloud.owner);
       if (chosen && !chosen.routineRunId && !(mainAllowed && legacyResultsThread(routine.name, chosen))) return { threadId: chosen.threadId };
       if (mainAllowed) return { threadId: main, main: true };
-      const threadId = cloud ? chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;
+      const threadId = cloud ? await chatOfItsOwn(routine.botId, routine.name, opener!) : undefined;
       return threadId ? { threadId } : undefined;
     },
-    event({ webhookId, webhookName, botId, eventSource, waitSetBy }: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }): string | undefined {
+    async event({ webhookId, webhookName, botId, eventSource, waitSetBy }: { webhookId: string; webhookName: string; botId: string; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }): Promise<string | undefined> {
       const bot = store.bot(botId);
       if (!bot || bot.hidden) return undefined;
       const earlier = deps.runs().find((run) => run.webhookId === webhookId && run.botId === botId && run.resultsThreadId)?.resultsThreadId;
       const kept = earlier ? store.taskByThread(botId, earlier) : undefined;
       const lines = kept && !kept.routineRunId ? store.messagesFor(kept.threadId) : undefined;
       const stillItsOwn = kept && lines && (cloud ? lines.length === 0 || lines.some(cloud.reportFromOthers) : legacyResultsThread(webhookName, kept));
-      const threadId = stillItsOwn ? kept.threadId : chatOfItsOwn(botId, webhookName, cloud?.owner);
+      const threadId = stillItsOwn ? kept.threadId : await chatOfItsOwn(botId, webhookName, cloud?.owner);
       // The follow-up of a wait a person's own turn set reports that person's work, not an outside event's.
       if (threadId && !(eventSource === "wait" && waitSetBy)) cloud?.outside(threadId);
       return threadId;

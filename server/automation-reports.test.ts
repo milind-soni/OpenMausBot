@@ -79,9 +79,9 @@ describe("what the chat's own session reads", () => {
 });
 
 /** A real Store; the routine runs live in a stand-in for the RoutineManager, which keeps their report states. */
-function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string> } = {}) {
+async function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string> } = {}) {
   const store = new Store(selection);
-  const bot = store.createBot({ name: "Pepper" });
+  const bot = await store.createBot({ name: "Pepper" });
   const main = bot.threadId;
   const runs = new Map<string, RoutineRun>();
   const busy = new Set<string>();
@@ -113,10 +113,10 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const reports = create();
   let serial = 0;
   /** One run of an automation, finished in its own hidden conversation with `said` as its last reply. */
-  const finished = (said: string | null, name = "Inbox brief", extra: Partial<RoutineRun> = {}) => {
+  const finished = async (said: string | null, name = "Inbox brief", extra: Partial<RoutineRun> = {}) => {
     const id = `run-${++serial}`;
-    const threadId = store.createTask(bot.id, `${name} run`, false)!.threadId;
-    store.patchTask(bot.id, threadId, { routineRunId: id });
+    const threadId = (await store.createTask(bot.id, `${name} run`, false))!.threadId;
+    await store.patchTask(bot.id, threadId, { routineRunId: id });
     if (said !== null) store.appendMessage(threadId, { role: "bot", kind: "text", text: said, turnId: `turn-${id}`, turnTerminal: true });
     const run: RoutineRun = {
       id, routineId: `routine-${name}`, routineName: name, target: "bot", botId: bot.id, runOn: "maus", scheduledFor: Date.now(),
@@ -141,9 +141,9 @@ describe("automation reports", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("writes a run's reply into the chat it reports to as one bot line named after the automation", () => {
-    const f = fixture();
-    const run = f.finished("Acme replied about the order.");
+  it("writes a run's reply into the chat it reports to as one bot line named after the automation", async () => {
+    const f = await fixture();
+    const run = await f.finished("Acme replied about the order.");
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a report that needs nothing from the person leaves the chat out of To review").toBe(false);
@@ -158,22 +158,22 @@ describe("automation reports", () => {
     expect(f.store.messagesFor(f.main).some((message) => message.kind === "routine.run")).toBe(false);
   });
 
-  it("ends the person's own unread mark on the chat with a report, and keeps it through a run with nothing new", () => {
-    const f = fixture();
+  it("ends the person's own unread mark on the chat with a report, and keeps it through a run with nothing new", async () => {
+    const f = await fixture();
     const held = () => f.store.taskByThread(f.bot.id, f.main)?.heldUnread;
     f.store.patchTask(f.bot.id, f.main, { unread: true, heldUnread: f.store.activePath(f.main).at(-1)!.id });
-    const quiet = f.finished("NOTHING NEW");
+    const quiet = await f.finished("NOTHING NEW");
     f.reports.runSettled(quiet, `turn-${quiet.id}`);
     expect(held(), "nothing was written").toBeDefined();
-    const run = f.finished("Acme replied about the order.");
+    const run = await f.finished("Acme replied about the order.");
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)).toMatchObject({ unread: true });
     expect(held(), "a report the person has not read yet is news").toBeUndefined();
   });
 
-  it("writes nothing, marks nothing and notifies nobody for a run with nothing new", () => {
-    const f = fixture();
-    const run = f.finished("Checked 14 emails.\nNOTHING NEW");
+  it("writes nothing, marks nothing and notifies nobody for a run with nothing new", async () => {
+    const f = await fixture();
+    const run = await f.finished("Checked 14 emails.\nNOTHING NEW");
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.added()).toEqual([]);
@@ -183,9 +183,9 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
-  it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {
-    const f = fixture();
-    const run = f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");
+  it("asks the person in the chat, as a normal line they can answer, when the run needs them", async () => {
+    const f = await fixture();
+    const run = await f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a question puts the chat under To review").toBe(true);
@@ -193,18 +193,18 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([{ kind: "question", threadId: f.main, detail: "Inbox brief: Should I send it?" }]);
   });
 
-  it("reports the last reply of the turn that finished the run, not an earlier progress note", () => {
-    const f = fixture();
-    const run = f.finished("Looking at the inbox now.");
+  it("reports the last reply of the turn that finished the run, not an earlier progress note", async () => {
+    const f = await fixture();
+    const run = await f.finished("Looking at the inbox now.");
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Two new orders from Acme.", turnId: "final" });
     f.reports.runSettled(run, "final");
     expect(f.lines().map((line) => line.text)).toEqual(["Two new orders from Acme."]);
   });
 
-  it("holds a report while a turn runs in the chat and writes it once, right after that turn", () => {
-    const f = fixture();
+  it("holds a report while a turn runs in the chat and writes it once, right after that turn", async () => {
+    const f = await fixture();
     f.busy.add(f.main);
-    const run = f.finished("Acme replied.");
+    const run = await f.finished("Acme replied.");
     f.reports.runSettled(run, `turn-${run.id}`);
     f.reports.flush();
     expect(f.lines()).toEqual([]);
@@ -219,9 +219,9 @@ describe("automation reports", () => {
     expect(f.notified).toHaveLength(1);
   });
 
-  it("leaves a run that began before reports existed to the status card it already has", () => {
-    const f = fixture();
-    const run = f.finished("Acme replied.");
+  it("leaves a run that began before reports existed to the status card it already has", async () => {
+    const f = await fixture();
+    const run = await f.finished("Acme replied.");
     const card = f.store.appendMessage(f.main, { role: "bot", kind: "routine.run", text: "Routine “Inbox brief” completed", routineRun: { runId: run.id, routineId: run.routineId, routineName: run.routineName, status: "completed" } });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.lines()).toEqual([]);
@@ -229,11 +229,11 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
-  it("writes reports that waited on the same chat in the order their runs finished", () => {
-    const f = fixture();
+  it("writes reports that waited on the same chat in the order their runs finished", async () => {
+    const f = await fixture();
     f.busy.add(f.main);
     for (const said of ["First result.", "Second result.", "Third result."]) {
-      const run = f.finished(said, `Watch ${said.split(" ")[0]}`);
+      const run = await f.finished(said, `Watch ${said.split(" ")[0]}`);
       f.reports.runSettled(run, `turn-${run.id}`);
     }
     f.busy.delete(f.main);
@@ -241,10 +241,10 @@ describe("automation reports", () => {
     expect(f.lines().map((line) => line.text)).toEqual(["First result.", "Second result.", "Third result."]);
   });
 
-  it("writes a report that was still waiting when the server stopped once, after it starts again", () => {
-    const f = fixture();
+  it("writes a report that was still waiting when the server stopped once, after it starts again", async () => {
+    const f = await fixture();
     f.busy.add(f.main);
-    const run = f.finished("Acme replied.");
+    const run = await f.finished("Acme replied.");
     f.reports.runSettled(run, `turn-${run.id}`);
     f.busy.delete(f.main);
     const restarted = f.create();
@@ -256,9 +256,9 @@ describe("automation reports", () => {
     expect(f.runs.get(run.id)!.report).toMatchObject({ state: "posted", messageId: f.lines()[0]!.id });
   });
 
-  it("says once in the chat that a run failed, and stays out of chats a run does not report to", () => {
-    const f = fixture();
-    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Signed out" });
+  it("says once in the chat that a run failed, and stays out of chats a run does not report to", async () => {
+    const f = await fixture();
+    const failed = await f.finished(null, "Inbox brief", { status: "failed", error: "Signed out" });
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runFailed(failed, "This bot's engine is signed out. Sign in again in Settings → Model providers.");
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a failed run puts the chat under To review").toBe(true);
@@ -268,24 +268,24 @@ describe("automation reports", () => {
     })]);
     expect(f.notified).toEqual([]);
     f.reports.runFailed(f.runs.get(failed.id)!, "again");
-    const joined = f.finished("Picked up where I stopped.", "Continue", { threadId: f.main });
+    const joined = await f.finished("Picked up where I stopped.", "Continue", { threadId: f.main });
     f.reports.runSettled(joined);
-    const nowhere = f.finished("Done.", "Orphan", { resultsThreadId: undefined });
+    const nowhere = await f.finished("Done.", "Orphan", { resultsThreadId: undefined });
     f.reports.runSettled(nowhere, `turn-${nowhere.id}`);
-    const quietly = f.finished("NOTHING NEW", "Orphan", { resultsThreadId: undefined });
+    const quietly = await f.finished("NOTHING NEW", "Orphan", { resultsThreadId: undefined });
     f.reports.runSettled(quietly, `turn-${quietly.id}`);
     expect(f.lines()).toHaveLength(1);
     expect(f.notified.map((entry) => entry.threadId)).toEqual([f.main, nowhere.threadId]);
   });
 
-  it("puts the app's own line under a completed run's reply, apart from the bot's words, and says it even when the reply is quiet", () => {
+  it("puts the app's own line under a completed run's reply, apart from the bot's words, and says it even when the reply is quiet", async () => {
     const notes = new Map<string, string>();
-    const f = fixture({ notes });
+    const f = await fixture({ notes });
     const SAID = "\"Inbox brief\" can't use your PC because it isn't confirmed as yours: it was last changed or made outside your own chats. Open it and save it to make it yours again.";
-    const replied = f.finished("No execution environment was mounted, so I couldn't check.");
+    const replied = await f.finished("No execution environment was mounted, so I couldn't check.");
     notes.set(replied.id, SAID);
     f.reports.runSettled(replied, `turn-${replied.id}`);
-    const quiet = f.finished("NOTHING NEW");
+    const quiet = await f.finished("NOTHING NEW");
     notes.set(quiet.id, SAID);
     f.reports.runSettled(quiet, `turn-${quiet.id}`);
     expect(f.lines().map((line) => [line.text, line.automation?.failed])).toEqual([
@@ -293,38 +293,38 @@ describe("automation reports", () => {
       [SAID, undefined],
     ]);
     expect(f.notified.map((entry) => entry.detail)).toEqual([`Inbox brief: No execution environment was mounted, so I couldn't check.\n\n${SAID}`, `Inbox brief: ${SAID}`]);
-    const nowhere = f.finished("Done.", "Orphan", { resultsThreadId: undefined });
+    const nowhere = await f.finished("Done.", "Orphan", { resultsThreadId: undefined });
     notes.set(nowhere.id, SAID);
     f.reports.runSettled(nowhere, `turn-${nowhere.id}`);
     expect(f.notified.at(-1)).toEqual({ kind: "done", threadId: nowhere.threadId, detail: `Done.\n\n${SAID}` });
     expect(notes.size).toBe(0);
   });
 
-  it("says a run whose reply came back but a step failed was partly done, not that it didn't finish", () => {
-    const f = fixture();
-    const partly = f.finished(null, "Inbox brief", { status: "failed", error: "Stopped because the tool call failed.", partial: true });
+  it("says a run whose reply came back but a step failed was partly done, not that it didn't finish", async () => {
+    const f = await fixture();
+    const partly = await f.finished(null, "Inbox brief", { status: "failed", error: "Stopped because the tool call failed.", partial: true });
     f.reports.runFailed(partly, "Stopped because the tool call failed.");
     expect(f.lines()).toEqual([expect.objectContaining({
       text: "This run was partly done: Stopped because the tool call failed.",
       automation: expect.objectContaining({ failed: true, partial: true }),
     })]);
-    const broken = f.finished(null, "Other", { status: "failed", error: "Signed out" });
+    const broken = await f.finished(null, "Other", { status: "failed", error: "Signed out" });
     f.reports.runFailed(broken, "Signed out");
     expect(f.lines()[1]).toMatchObject({ text: "This run didn't finish: Signed out" });
     expect(f.lines()[1]!.automation).not.toHaveProperty("partial");
   });
 
-  it("posts one recovered line when a run with nothing new follows a failed run, and stays quiet after that", () => {
-    const f = fixture();
-    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
+  it("posts one recovered line when a run with nothing new follows a failed run, and stays quiet after that", async () => {
+    const f = await fixture();
+    const failed = await f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
     f.reports.runFailed(failed, "it ran past its 25-minute limit.");
     const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
-    const ok = f.finished("Checked 14 emails.\nNOTHING NEW", "Inbox brief", { finishedAt });
+    const ok = await f.finished("Checked 14 emails.\nNOTHING NEW", "Inbox brief", { finishedAt });
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(ok, `turn-${ok.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a recovered line needs nothing from the person").toBe(false);
     for (let i = 0; i < 3; i++) {
-      const later = f.finished("NOTHING NEW");
+      const later = await f.finished("NOTHING NEW");
       f.reports.runSettled(later, `turn-${later.id}`);
       expect(f.runs.get(later.id)!.report).toEqual({ state: "quiet" });
     }
@@ -339,15 +339,15 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
-  it("says a failed run and its recovery in the language of the chat's person", () => {
+  it("says a failed run and its recovery in the language of the chat's person", async () => {
     const asked = new Set<string>();
-    const f = fixture({ threadLanguage: (threadId) => { asked.add(threadId); return "de"; } });
-    const failed = f.finished(null, "Posteingang", { status: "failed", error: "Timed out" });
+    const f = await fixture({ threadLanguage: (threadId) => { asked.add(threadId); return "de"; } });
+    const failed = await f.finished(null, "Posteingang", { status: "failed", error: "Timed out" });
     f.reports.runFailed(failed, "it ran past its 25-minute limit.");
     const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
-    const ok = f.finished("NOTHING NEW", "Posteingang", { finishedAt });
+    const ok = await f.finished("NOTHING NEW", "Posteingang", { finishedAt });
     f.reports.runSettled(ok, `turn-${ok.id}`);
-    const plain = f.finished(null, "Posteingang", { status: "failed" });
+    const plain = await f.finished(null, "Posteingang", { status: "failed" });
     f.reports.runFailed(plain, "");
     expect(f.lines().map((line) => line.text)).toEqual([
       "Diese Ausführung wurde nicht beendet: it ran past its 25-minute limit.",
@@ -358,31 +358,31 @@ describe("automation reports", () => {
     expect([...asked]).toEqual([f.main]);
   });
 
-  it("says when a recovered run finished, in the host's clock", () => {
+  it("says when a recovered run finished, in the host's clock", async () => {
     expect(recoveredText("PAC flow driver", Date.UTC(2026, 9, 26, 2, 40))).toMatch(/^Recovered: PAC flow driver finished OK at \d{1,2}:\d\d [AP]M \S+$/);
   });
 
-  it("posts no recovered line after another automation's failure, nor for a run with something to say, which posts only its reply", () => {
-    const f = fixture();
-    const other = f.finished(null, "Ops sweep", { status: "failed" });
+  it("posts no recovered line after another automation's failure, nor for a run with something to say, which posts only its reply", async () => {
+    const f = await fixture();
+    const other = await f.finished(null, "Ops sweep", { status: "failed" });
     f.reports.runFailed(other, "");
-    const quiet = f.finished("NOTHING NEW");
+    const quiet = await f.finished("NOTHING NEW");
     f.reports.runSettled(quiet, `turn-${quiet.id}`);
-    const failed = f.finished(null, "Inbox brief", { status: "failed" });
+    const failed = await f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
-    const spoke = f.finished("Acme replied.");
+    const spoke = await f.finished("Acme replied.");
     f.reports.runSettled(spoke, `turn-${spoke.id}`);
-    const after = f.finished("NOTHING NEW");
+    const after = await f.finished("NOTHING NEW");
     f.reports.runSettled(after, `turn-${after.id}`);
     expect(f.lines().map((line) => line.text)).toEqual(["This run didn't finish.", "This run didn't finish.", "Acme replied."]);
     expect(f.lines().some((line) => line.automation?.recovered)).toBe(false);
   });
 
-  it("still recovers when a card a later run copied into the chat came after the failure", () => {
-    const f = fixture();
-    const failed = f.finished(null, "Inbox brief", { status: "failed" });
+  it("still recovers when a card a later run copied into the chat came after the failure", async () => {
+    const f = await fixture();
+    const failed = await f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
-    const run = f.finished(null, "Inbox brief", { status: "running" });
+    const run = await f.finished(null, "Inbox brief", { status: "running" });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { title: "Q", subtitle: "Which?", options: ["A"], requestId: "ask-1", requestType: "question" } });
     f.runs.get(run.id)!.status = "completed";
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "NOTHING NEW", turnId: "last", turnTerminal: true });
@@ -391,12 +391,12 @@ describe("automation reports", () => {
     expect(f.lines().at(-1)!.text).toMatch(/^Recovered: Inbox brief finished OK at /);
   });
 
-  it("recovers from a failure of an overlapping run queued behind this run's own card copy", () => {
-    const f = fixture();
+  it("recovers from a failure of an overlapping run queued behind this run's own card copy", async () => {
+    const f = await fixture();
     f.busy.add(f.main);
-    const slow = f.finished(null, "Inbox brief", { status: "running" });
+    const slow = await f.finished(null, "Inbox brief", { status: "running" });
     f.store.appendMessage(slow.threadId!, { role: "bot", kind: "options", card: { title: "Q", subtitle: "Which?", options: ["A"], requestId: "ask-1", requestType: "question" } });
-    const failed = f.finished(null, "Inbox brief", { status: "failed" });
+    const failed = await f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
     f.runs.get(slow.id)!.status = "completed";
     f.store.appendMessage(slow.threadId!, { role: "bot", kind: "text", text: "NOTHING NEW", turnId: "last", turnTerminal: true });
@@ -408,14 +408,14 @@ describe("automation reports", () => {
     ]);
   });
 
-  it("recovers after a failure that is still waiting on a busy chat, in order, and after a restart", () => {
-    const f = fixture();
+  it("recovers after a failure that is still waiting on a busy chat, in order, and after a restart", async () => {
+    const f = await fixture();
     f.busy.add(f.main);
-    const failed = f.finished(null, "Inbox brief", { status: "failed" });
+    const failed = await f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failed, "");
-    const ok = f.finished("NOTHING NEW");
+    const ok = await f.finished("NOTHING NEW");
     f.reports.runSettled(ok, `turn-${ok.id}`);
-    const failedAgain = f.finished(null, "Inbox brief", { status: "failed" });
+    const failedAgain = await f.finished(null, "Inbox brief", { status: "failed" });
     f.reports.runFailed(failedAgain, "");
     expect(f.runs.get(ok.id)!.report).toEqual({ state: "pending" });
     f.busy.delete(f.main);
@@ -423,16 +423,16 @@ describe("automation reports", () => {
     expect(f.lines().map((line) => [line.automation?.runId, line.automation?.failed ?? false, line.automation?.recovered ?? false])).toEqual([
       [failed.id, true, false], [ok.id, false, true], [failedAgain.id, true, false],
     ]);
-    const quiet = f.finished("NOTHING NEW");
+    const quiet = await f.finished("NOTHING NEW");
     f.runs.get(quiet.id)!.report = { state: "pending" };
     f.create().flush();
     expect(f.lines().at(-1)).toMatchObject({ automation: { runId: quiet.id, recovered: true } });
     expect(f.lines()).toHaveLength(4);
   });
 
-  it("copies a card the run waits on into the chat, routes the answer to the run, and keeps the copy in step", () => {
-    const f = fixture();
-    const run = f.finished(null, "Inbox brief", { status: "running" });
+  it("copies a card the run waits on into the chat, routes the answer to the run, and keeps the copy in step", async () => {
+    const f = await fixture();
+    const run = await f.finished(null, "Inbox brief", { status: "running" });
     const card = { title: "Your bot has a question", subtitle: "Which account?", options: ["Work", "Home"], requestId: "ask-1", requestType: "question" as const };
     const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
     const copy = f.store.messagesFor(f.main).find((message) => message.card?.requestId === "ask-1");
@@ -447,9 +447,9 @@ describe("automation reports", () => {
     expect(f.store.messagesFor(f.main).filter((message) => message.kind === "options")).toHaveLength(1);
   });
 
-  it("names a sign-in, connection or credential card the run waits on, and stops saying it needs the person once that card settles", () => {
-    const f = fixture();
-    const run = f.finished(null, "Dashboard check", { status: "running" });
+  it("names a sign-in, connection or credential card the run waits on, and stops saying it needs the person once that card settles", async () => {
+    const f = await fixture();
+    const run = await f.finished(null, "Dashboard check", { status: "running" });
     const signIn = f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn: { url: "https://example.com", site: "example.com", place: "browser", reason: "the dashboard is behind a login" } });
     const connect = f.store.appendMessage(run.threadId!, { role: "bot", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "resume-key-1" } });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "secret", secret: { target: "xaiApiKey", label: "xAI API key", description: "", placeholder: "", helpUrl: "", requestKey: "secret-1" } });
@@ -472,9 +472,9 @@ describe("automation reports", () => {
     expect(f.lines().at(-1)?.automation).not.toHaveProperty("copyOf");
   });
 
-  it("names a card the run waits on in the language of the chat's person", () => {
-    const f = fixture({ threadLanguage: () => "de" });
-    const run = f.finished(null, "Dashboard check", { status: "running" });
+  it("names a card the run waits on in the language of the chat's person", async () => {
+    const f = await fixture({ threadLanguage: () => "de" });
+    const run = await f.finished(null, "Dashboard check", { status: "running" });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "signin", text: "Sign in", signIn: { url: "https://example.com", site: "example.com", place: "browser", reason: "das Dashboard braucht eine Anmeldung" } });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "connector", connector: { slug: "clarity", label: "Microsoft Clarity", description: "", status: "required", resumeKey: "resume-key-1" } });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "secret", secret: { target: "xaiApiKey", label: "xAI API key", description: "", placeholder: "", helpUrl: "", requestKey: "secret-1" } });
@@ -485,9 +485,9 @@ describe("automation reports", () => {
     ]);
   });
 
-  it("copies a card into a busy chat only after its turn, and not at all once it was answered elsewhere", () => {
-    const f = fixture();
-    const run = f.finished(null, "Inbox brief", { status: "running" });
+  it("copies a card into a busy chat only after its turn, and not at all once it was answered elsewhere", async () => {
+    const f = await fixture();
+    const run = await f.finished(null, "Inbox brief", { status: "running" });
     f.busy.add(f.main);
     const card = { title: "Approval needed", subtitle: "Send the reply", options: ["Allow", "Deny"], requestId: "ask-1", requestType: "permission" as const, tool: "Gmail" };
     const first = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
@@ -499,10 +499,10 @@ describe("automation reports", () => {
     expect(f.added().map((message) => message.card?.requestId)).toEqual(["ask-2"]);
   });
 
-  it("does not copy cards from a conversation the person took over", () => {
-    const f = fixture();
-    const run = f.finished(null, "Inbox brief", { status: "running" });
-    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+  it("does not copy cards from a conversation the person took over", async () => {
+    const f = await fixture();
+    const run = await f.finished(null, "Inbox brief", { status: "running" });
+    await f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { title: "Q", subtitle: "Which?", options: [], requestId: "ask-1", requestType: "question" } });
     expect(f.added()).toEqual([]);
   });
@@ -511,15 +511,15 @@ describe("automation reports", () => {
     { answered: "answer", answeredText: "Work" },
     { dismissed: true },
     { expired: true },
-  ])("settles a copied question after the person took over: %j", (resolution) => {
-    const f = fixture();
-    const run = f.finished(null, "Inbox brief", { status: "waiting" });
+  ])("settles a copied question after the person took over: %j", async (resolution) => {
+    const f = await fixture();
+    const run = await f.finished(null, "Inbox brief", { status: "waiting" });
     const card = { title: "Question", subtitle: "Which account?", options: ["Work"], requestId: "ask-1", requestType: "question" as const };
     const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
     const [copy] = f.lines();
     expect(copy?.automation).toMatchObject({ copyOf: original.id, needsYou: true });
-    f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
-    f.store.patchTask(f.bot.id, f.main, { unread: false });
+    await f.store.patchTask(f.bot.id, run.threadId!, { routineRunId: undefined });
+    await f.store.patchTask(f.bot.id, f.main, { unread: false });
 
     f.store.patchMessage(run.threadId!, original.id, { card: { ...card, ...resolution } });
 
@@ -529,9 +529,9 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
-  it("reconciles only matching, already copied questions on startup", () => {
-    const f = fixture();
-    const run = f.finished(null, "Inbox brief", { status: "waiting" });
+  it("reconciles only matching, already copied questions on startup", async () => {
+    const f = await fixture();
+    const run = await f.finished(null, "Inbox brief", { status: "waiting" });
     const card = { title: "Question", subtitle: "Which account?", options: ["Work"], requestId: "ask-1", requestType: "question" as const };
     const original = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card });
     const stillOpen = f.store.appendMessage(run.threadId!, { role: "bot", kind: "options", card: { ...card, requestId: "ask-2" } });
@@ -558,9 +558,9 @@ describe("automation reports", () => {
     expect(f.notified).toEqual([]);
   });
 
-  it("carries what the run attached with its last reply", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("carries what the run attached with its last reply", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const attachments = [{ kind: "file" as const, path: "report-1.pdf", mime: "application/pdf", name: "Weekly report.pdf" }];
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Here is this week's report.", attachments, turnId: `turn-${run.id}`, turnTerminal: true });
     f.reports.runSettled(run, `turn-${run.id}`);
@@ -572,9 +572,9 @@ describe("automation reports", () => {
   const sent = (store: Store, threadId: string, sentInTurn: string, file: NonNullable<Message["attachments"]>[number]) =>
     store.appendMessage(threadId, { role: "bot", kind: "text", text: "", attachments: [file], sentInTurn });
 
-  it("carries only a reply's own files after a restart when no line of the run names a turn", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("carries only a reply's own files after a restart when no line of the run names a turn", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const attachments = [{ kind: "file" as const, path: "report-1.pdf", mime: "application/pdf", name: "Weekly report.pdf" }];
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "", attachments: [pdf("Earlier")] });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Here is this week's report.", attachments });
@@ -583,9 +583,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "Here is this week's report.", attachments })]);
   });
 
-  it("carries the files the run's last turn sent, in order, and not the images its tools returned", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("carries the files the run's last turn sent, in order, and not the images its tools returned", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const thread = run.threadId!;
     const turn = `turn-${run.id}`;
     const page = { kind: "image" as const, path: "page-1.png", mime: "image/png", fromTool: true as const };
@@ -603,9 +603,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "Your brief.", attachments: [pdf("Brief"), pdf("Audio"), drawn, note, pdf("Slides")] })]);
   });
 
-  it("keeps the files sent before and after a goal asked while the run's turn worked", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("keeps the files sent before and after a goal asked while the run's turn worked", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const thread = run.threadId!;
     const turn = `turn-${run.id}`;
     f.store.appendMessage(thread, { role: "user", kind: "text", text: "Do the Daily brief check." });
@@ -617,9 +617,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "Your brief.", attachments: [pdf("Brief"), pdf("Audio")] })]);
   });
 
-  it("leaves out the files of earlier turns and of a goal that ran before the run resumed", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("leaves out the files of earlier turns and of a goal that ran before the run resumed", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const thread = run.threadId!;
     const turn = `turn-${run.id}`;
     f.store.appendMessage(thread, { role: "user", kind: "text", text: "Do the Stock check." });
@@ -634,9 +634,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "We have 42 boxes in stock.", attachments: [pdf("Stock")] })]);
   });
 
-  it("reports a run whose last turn only sent files, without a word", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("reports a run whose last turn only sent files, without a word", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const thread = run.threadId!;
     f.store.appendMessage(thread, { role: "user", kind: "text", text: "Do the Daily brief check." });
     f.store.appendMessage(thread, { role: "bot", kind: "text", text: "Asked Sam for the numbers.", turnId: "turn-before", turnTerminal: true });
@@ -646,9 +646,9 @@ describe("automation reports", () => {
     expect(f.runs.get(run.id)!.report).toMatchObject({ state: "posted" });
   });
 
-  it("reports what a run's last turn sent after a restart, though that turn wrote no words", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("reports what a run's last turn sent after a restart, though that turn wrote no words", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const thread = run.threadId!;
     sent(f.store, thread, "turn-before", pdf("Earlier"));
     f.store.appendMessage(thread, { role: "bot", kind: "text", text: "Asked Sam to count the stock.", turnId: "turn-before", turnTerminal: true });
@@ -660,9 +660,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "", attachments: [pdf("Stock")] })]);
   });
 
-  it("reports what a run's last turn sent after a restart, though a later turn in the run was cut off mid-reply", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("reports what a run's last turn sent after a restart, though a later turn in the run was cut off mid-reply", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const thread = run.threadId!;
     sent(f.store, thread, `turn-${run.id}`, pdf("Stock"));
     f.store.appendMessage(thread, { role: "user", kind: "text", text: "Count the shelves too." });
@@ -672,9 +672,9 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "", attachments: [pdf("Stock")] })]);
   });
 
-  it("reads a run's words and the file it sent after them again after a restart, without an earlier turn's file", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("reads a run's words and the file it sent after them again after a restart, without an earlier turn's file", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     sent(f.store, run.threadId!, "turn-before", pdf("Earlier"));
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Asked Sam for the numbers.", turnId: "turn-before", turnTerminal: true });
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Your brief.", turnId: `turn-${run.id}`, turnTerminal: true });
@@ -684,12 +684,12 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "Your brief.", attachments: [pdf("Brief")] })]);
   });
 
-  it("says only that an automation recovered when the turn that resumed its run said and sent nothing", () => {
-    const f = fixture();
-    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
+  it("says only that an automation recovered when the turn that resumed its run said and sent nothing", async () => {
+    const f = await fixture();
+    const failed = await f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
     f.reports.runFailed(failed, "it ran past its 25-minute limit.");
     const finishedAt = Date.UTC(2026, 9, 26, 2, 40);
-    const run = f.finished(null, "Inbox brief", { finishedAt });
+    const run = await f.finished(null, "Inbox brief", { finishedAt });
     sent(f.store, run.threadId!, "turn-before", pdf("Earlier"));
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Asked Sam to count the stock.", turnId: "turn-before", turnTerminal: true });
     f.reports.runSettled(run, `turn-${run.id}`);
@@ -697,9 +697,9 @@ describe("automation reports", () => {
     expect(f.lines().at(-1)).not.toHaveProperty("attachments");
   });
 
-  it("still carries the turn's files when the person wrote in the run before its report was written", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("still carries the turn's files when the person wrote in the run before its report was written", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     sent(f.store, run.threadId!, `turn-${run.id}`, pdf("Brief"));
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Your brief.", turnId: `turn-${run.id}`, turnTerminal: true });
     f.busy.add(f.main);
@@ -710,11 +710,11 @@ describe("automation reports", () => {
     expect(f.lines()).toEqual([expect.objectContaining({ text: "Your brief.", attachments: [pdf("Brief")] })]);
   });
 
-  it("says only that an automation recovered, without the files its quiet run sent", () => {
-    const f = fixture();
-    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
+  it("says only that an automation recovered, without the files its quiet run sent", async () => {
+    const f = await fixture();
+    const failed = await f.finished(null, "Inbox brief", { status: "failed", error: "Timed out" });
     f.reports.runFailed(failed, "it ran past its 25-minute limit.");
-    const ok = f.finished(null);
+    const ok = await f.finished(null);
     sent(f.store, ok.threadId!, `turn-${ok.id}`, pdf("Brief"));
     f.store.appendMessage(ok.threadId!, { role: "bot", kind: "text", text: "NOTHING NEW", turnId: `turn-${ok.id}`, turnTerminal: true });
     f.reports.runSettled(ok, `turn-${ok.id}`);
@@ -722,9 +722,9 @@ describe("automation reports", () => {
     expect(f.lines().at(-1)).not.toHaveProperty("attachments");
   });
 
-  it("keeps a run quiet whose last turn, resumed after a hand-off, said and sent nothing", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("keeps a run quiet whose last turn, resumed after a hand-off, said and sent nothing", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     f.store.appendMessage(run.threadId!, { role: "user", kind: "text", text: "Do the Stock check." });
     sent(f.store, run.threadId!, "turn-before", pdf("Earlier"));
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "Asked Sam to count the stock.", turnId: "turn-before", turnTerminal: true });
@@ -733,9 +733,9 @@ describe("automation reports", () => {
     expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
   });
 
-  it("keeps a run quiet that said nothing and sent nothing, though its tools returned images", () => {
-    const f = fixture();
-    const run = f.finished(null);
+  it("keeps a run quiet that said nothing and sent nothing, though its tools returned images", async () => {
+    const f = await fixture();
+    const run = await f.finished(null);
     const page = { kind: "image" as const, path: "page-1.png", mime: "image/png", fromTool: true as const };
     f.store.appendMessage(run.threadId!, { role: "bot", kind: "text", text: "", attachments: [page], turnId: `turn-${run.id}`, turnTerminal: true });
     f.reports.runSettled(run, `turn-${run.id}`);
@@ -743,28 +743,28 @@ describe("automation reports", () => {
     expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
   });
 
-  it("reads a report still waiting after a restart again, and writes nothing if the run's last reply had nothing new", () => {
-    const f = fixture();
-    const run = f.finished("Checked again.\nNOTHING NEW");
+  it("reads a report still waiting after a restart again, and writes nothing if the run's last reply had nothing new", async () => {
+    const f = await fixture();
+    const run = await f.finished("Checked again.\nNOTHING NEW");
     f.runs.get(run.id)!.report = { state: "pending" };
     f.create().flush();
     expect(f.added()).toEqual([]);
     expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
   });
 
-  it("never writes into another run's hidden conversation, even when a routine points there", () => {
-    const f = fixture();
-    const other = f.finished(null, "Other", { status: "running" });
-    const run = f.finished("Acme replied.", "Inbox brief", { resultsThreadId: other.threadId });
+  it("never writes into another run's hidden conversation, even when a routine points there", async () => {
+    const f = await fixture();
+    const other = await f.finished(null, "Other", { status: "running" });
+    const run = await f.finished("Acme replied.", "Inbox brief", { resultsThreadId: other.threadId });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.messagesFor(other.threadId!).some((message) => message.automation)).toBe(false);
     expect(f.notified).toEqual([{ kind: "done", threadId: run.threadId, detail: "Acme replied." }]);
   });
 
-  it("sends the answer to a copied card only to a run of the same bot", () => {
-    const f = fixture();
-    const sam = f.store.createBot({ name: "Sam" });
-    const samsRun = f.store.createTask(sam.id, "Sam's run", false)!.threadId;
+  it("sends the answer to a copied card only to a run of the same bot", async () => {
+    const f = await fixture();
+    const sam = await f.store.createBot({ name: "Sam" });
+    const samsRun = (await f.store.createTask(sam.id, "Sam's run", false))!.threadId;
     f.store.appendMessage(f.main, {
       role: "bot", kind: "options", card: { title: "Q", subtitle: "Which?", options: [], requestId: "ask-9", requestType: "question" },
       automation: { routineId: "r", runId: "x", name: "Inbox brief", trigger: "schedule", executionThreadId: samsRun, scheduledFor: 0, needsYou: true },
@@ -772,28 +772,28 @@ describe("automation reports", () => {
     expect(f.reports.answeredIn(f.main, "ask-9")).toBe(f.main);
   });
 
-  it("leaves a missed run, or one failed before it had a conversation, to its card, since no line can say so", () => {
-    const f = fixture();
-    const missed = f.finished(null, "Inbox brief", { status: "missed", threadId: undefined, error: "This computer was offline" });
-    const missedAfterRequeue = f.finished(null, "Inbox brief", { status: "missed", error: "The routine ended before this run could start" });
-    const unstarted = f.finished(null, "Inbox brief", { status: "failed", threadId: undefined, error: "Could not create a task for this run" });
-    const queued = f.finished(null, "Inbox brief", { status: "queued", threadId: undefined });
-    const failed = f.finished(null, "Inbox brief", { status: "failed", error: "Signed out" });
+  it("leaves a missed run, or one failed before it had a conversation, to its card, since no line can say so", async () => {
+    const f = await fixture();
+    const missed = await f.finished(null, "Inbox brief", { status: "missed", threadId: undefined, error: "This computer was offline" });
+    const missedAfterRequeue = await f.finished(null, "Inbox brief", { status: "missed", error: "The routine ended before this run could start" });
+    const unstarted = await f.finished(null, "Inbox brief", { status: "failed", threadId: undefined, error: "Could not create a task for this run" });
+    const queued = await f.finished(null, "Inbox brief", { status: "queued", threadId: undefined });
+    const failed = await f.finished(null, "Inbox brief", { status: "failed", error: "Signed out" });
     expect([missed, missedAfterRequeue, unstarted, queued, failed].map((run) => f.reports.speaksFor(run))).toEqual([false, false, false, true, true]);
   });
 
-  it("leaves a missed run of a routine that delivers to the brief to the brief, with no card in the chat", () => {
-    const f = fixture();
-    const missed = f.finished(null, "Watch", { status: "missed", threadId: undefined, deliver: "brief", error: "This computer was offline" });
-    const unstarted = f.finished(null, "Watch", { status: "failed", threadId: undefined, deliver: "brief", error: "Could not create a task for this run" });
+  it("leaves a missed run of a routine that delivers to the brief to the brief, with no card in the chat", async () => {
+    const f = await fixture();
+    const missed = await f.finished(null, "Watch", { status: "missed", threadId: undefined, deliver: "brief", error: "This computer was offline" });
+    const unstarted = await f.finished(null, "Watch", { status: "failed", threadId: undefined, deliver: "brief", error: "Could not create a task for this run" });
     expect([missed, unstarted].map((run) => f.reports.speaksFor(run))).toEqual([true, true]);
   });
 
-  it("knows which conversations are a run's own whose last reply goes to another chat", () => {
-    const f = fixture();
-    const own = f.finished(null, "Inbox brief", { status: "running" });
-    const joined = f.finished(null, "Continue", { status: "running", threadId: f.main });
-    const gone = f.finished(null, "Orphan", { status: "running", resultsThreadId: "deleted-thread" });
+  it("knows which conversations are a run's own whose last reply goes to another chat", async () => {
+    const f = await fixture();
+    const own = await f.finished(null, "Inbox brief", { status: "running" });
+    const joined = await f.finished(null, "Continue", { status: "running", threadId: f.main });
+    const gone = await f.finished(null, "Orphan", { status: "running", resultsThreadId: "deleted-thread" });
     expect(f.reports.reportsElsewhere(own.threadId!)).toBe(true);
     expect(f.reports.reportsElsewhere(f.main)).toBe(false);
     expect(f.reports.reportsElsewhere(gone.threadId!)).toBe(false);
@@ -801,10 +801,10 @@ describe("automation reports", () => {
     expect(joined.threadId).toBe(f.main);
   });
 
-  it("starts working through what was waiting once the routines are loaded", () => {
-    const f = fixture();
+  it("starts working through what was waiting once the routines are loaded", async () => {
+    const f = await fixture();
     f.offline();
-    const run = f.finished("Acme replied.");
+    const run = await f.finished("Acme replied.");
     f.runs.get(run.id)!.report = { state: "pending" };
     const reports = f.create();
     reports.flush();

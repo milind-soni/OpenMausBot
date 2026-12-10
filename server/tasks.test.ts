@@ -25,16 +25,16 @@ afterEach(async () => {
 describe("tasks", () => {
   it("gives every new bot one task pointing at its thread", async () => {
     const { store, UNTITLED_THREAD } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(store.tasks(bot.id)).toHaveLength(1);
     expect(store.activeTask(bot.id)).toMatchObject({ threadId: bot.threadId, title: UNTITLED_THREAD });
   });
 
   it("starts a new task on a fresh thread and makes it active", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const firstThread = bot.threadId;
-    const task = store.createTask(bot.id)!;
+    const task = (await store.createTask(bot.id))!;
 
     expect(task.threadId).not.toBe(firstThread);
     expect(store.bot(bot.id)!.threadId).toBe(task.threadId);
@@ -45,9 +45,9 @@ describe("tasks", () => {
 
   it("can create a detached routine task without changing the visible conversation", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const visibleThread = bot.threadId;
-    const routineTask = store.createTask(bot.id, "Morning brief", false)!;
+    const routineTask = (await store.createTask(bot.id, "Morning brief", false))!;
 
     expect(routineTask.threadId).not.toBe(visibleThread);
     expect(store.bot(bot.id)!.threadId).toBe(visibleThread);
@@ -60,24 +60,24 @@ describe("tasks", () => {
 
   it("keeps provider sessions apart — the whole point of a task", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
     store.setResumeCursor(bot.id, "claude", "session-one");
 
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     expect(store.activeTask(bot.id)!.resumeCursors.claude).toBeUndefined();
     store.setResumeCursor(bot.id, "claude", "session-two");
 
-    store.switchTask(bot.id, first);
+    await store.switchTask(bot.id, first);
     expect(store.activeTask(bot.id)!.resumeCursors.claude).toBe("session-one");
-    store.switchTask(bot.id, second.threadId);
+    await store.switchTask(bot.id, second.threadId);
     expect(store.activeTask(bot.id)!.resumeCursors.claude).toBe("session-two");
   });
 
   it("names a task after the first thing you asked it", async () => {
     const { store, UNTITLED_THREAD, titleFromMessage } = await freshStore();
-    const bot = store.createBot();
-    store.createTask(bot.id);
+    const bot = await store.createBot();
+    await store.createTask(bot.id);
     expect(store.activeTask(bot.id)!.title).toBe(UNTITLED_THREAD);
 
     store.titleTaskFromFirstMessage(bot.id, "Audit the payroll spreadsheet\nand flag anything odd");
@@ -90,7 +90,7 @@ describe("tasks", () => {
 
   it("clips first-message titles at complete code points within 48 UTF-16 units", async () => {
     const { store, titleFromMessage } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     for (const [text, expected] of [
       ["中".repeat(44) + "𠮷收尾", "中".repeat(44) + "𠮷收尾"],
       ["中".repeat(45) + "𠮷收尾", "中".repeat(45) + "𠮷…"],
@@ -101,67 +101,67 @@ describe("tasks", () => {
       const title = titleFromMessage(text);
       expect(title).toBe(expected);
       expect(title.length).toBeLessThanOrEqual(48);
-      const task = store.createTask(bot.id)!;
-      expect(store.titleTaskFromFirstMessage(bot.id, text, task.threadId)?.title).toBe(expected);
+      const task = (await store.createTask(bot.id))!;
+      expect((await store.titleTaskFromFirstMessage(bot.id, text, task.threadId))?.title).toBe(expected);
     }
   });
 
   it("returns the task it named, so a caller knows which title it may replace", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const task = store.createTask(bot.id)!;
-    const titled = store.titleTaskFromFirstMessage(bot.id, "Audit the payroll", task.threadId);
+    const bot = await store.createBot();
+    const task = (await store.createTask(bot.id))!;
+    const titled = await store.titleTaskFromFirstMessage(bot.id, "Audit the payroll", task.threadId);
     expect(titled?.threadId).toBe(task.threadId);
     expect(titled?.title).toBe("Audit the payroll");
-    expect(store.titleTaskFromFirstMessage(bot.id, "a second message", task.threadId)).toBeNull();
+    expect(await store.titleTaskFromFirstMessage(bot.id, "a second message", task.threadId)).toBeNull();
   });
 
   it("names a task from the first line as typed; nothing in the words is stripped", async () => {
     const { store, titleFromMessage } = await freshStore();
-    const bot = store.createBot();
-    const task = store.createTask(bot.id)!;
-    expect(store.titleTaskFromFirstMessage(bot.id, "Compare monthly sales\nKeep the chart", task.threadId)?.title).toBe("Compare monthly sales");
+    const bot = await store.createBot();
+    const task = (await store.createTask(bot.id))!;
+    expect((await store.titleTaskFromFirstMessage(bot.id, "Compare monthly sales\nKeep the chart", task.threadId))?.title).toBe("Compare monthly sales");
     const typed = "<data-context>{bad}</data-context>";
     expect(titleFromMessage(`${typed}\nKeep this visible`)).toBe(typed);
   });
 
   it("cannot be re-armed by restoring the sentinel title after the first attempt", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const task = store.createTask(bot.id)!;
-    store.titleTaskFromFirstMessage(bot.id, "Audit the payroll", task.threadId);
-    store.renameTask(bot.id, task.threadId, "New thread");
-    expect(store.titleTaskFromFirstMessage(bot.id, "a follow-up message", task.threadId)).toBeNull();
+    const bot = await store.createBot();
+    const task = (await store.createTask(bot.id))!;
+    await store.titleTaskFromFirstMessage(bot.id, "Audit the payroll", task.threadId);
+    await store.renameTask(bot.id, task.threadId, "New thread");
+    expect(await store.titleTaskFromFirstMessage(bot.id, "a follow-up message", task.threadId)).toBeNull();
     expect(store.activeTask(bot.id)!.title).toBe("New thread");
   });
 
   it("swaps a machine-made title for a generated one, exactly once", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const task = store.createTask(bot.id)!;
-    const snippet = store.titleTaskFromFirstMessage(bot.id, "Audit the payroll", task.threadId)!.title;
-    store.renameTask(bot.id, task.threadId, "Payroll audit");
-    expect(store.retitleTask(bot.id, task.threadId, snippet, "Payroll checks")).toBeNull();
+    const bot = await store.createBot();
+    const task = (await store.createTask(bot.id))!;
+    const snippet = (await store.titleTaskFromFirstMessage(bot.id, "Audit the payroll", task.threadId))!.title;
+    await store.renameTask(bot.id, task.threadId, "Payroll audit");
+    expect(await store.retitleTask(bot.id, task.threadId, snippet, "Payroll checks")).toBeNull();
     expect(store.activeTask(bot.id)!.title).toBe("Payroll audit");
-    const other = store.createTask(bot.id)!;
-    const otherSnippet = store.titleTaskFromFirstMessage(bot.id, "Draft the announcement", other.threadId)!.title;
-    expect(store.retitleTask(bot.id, other.threadId, otherSnippet, "Draft announcement")).toMatchObject({ threadId: other.threadId });
-    expect(store.retitleTask(bot.id, other.threadId, otherSnippet, "A second opinion")).toBeNull();
+    const other = (await store.createTask(bot.id))!;
+    const otherSnippet = (await store.titleTaskFromFirstMessage(bot.id, "Draft the announcement", other.threadId))!.title;
+    expect(await store.retitleTask(bot.id, other.threadId, otherSnippet, "Draft announcement")).toMatchObject({ threadId: other.threadId });
+    expect(await store.retitleTask(bot.id, other.threadId, otherSnippet, "A second opinion")).toBeNull();
     expect(store.taskByThread(bot.id, other.threadId)!.title).toBe("Draft announcement");
   });
 
   it("lets Regenerate title replace a chosen name, unless it was renamed while the title was generating", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const task = store.createTask(bot.id)!;
-    store.renameTask(bot.id, task.threadId, "Payroll audit");
-    expect(store.retitleTask(bot.id, task.threadId, "Payroll audit", "Automatic rename")).toBeNull();
-    expect(store.retitleTask(bot.id, task.threadId, "Payroll audit", "Quarterly payroll export", true)).toMatchObject({ title: "Quarterly payroll export", titleMode: "manual" });
+    const bot = await store.createBot();
+    const task = (await store.createTask(bot.id))!;
+    await store.renameTask(bot.id, task.threadId, "Payroll audit");
+    expect(await store.retitleTask(bot.id, task.threadId, "Payroll audit", "Automatic rename")).toBeNull();
+    expect(await store.retitleTask(bot.id, task.threadId, "Payroll audit", "Quarterly payroll export", true)).toMatchObject({ title: "Quarterly payroll export", titleMode: "manual" });
     const startedFrom = store.taskTitleChanges.get(task);
-    store.renameTask(bot.id, task.threadId, "Quarterly payroll export");
+    await store.renameTask(bot.id, task.threadId, "Quarterly payroll export");
     expect(store.taskTitleChanges.get(task)).not.toBe(startedFrom);
-    store.renameTask(bot.id, task.threadId, "Export checks");
-    expect(store.retitleTask(bot.id, task.threadId, "Quarterly payroll export", "Payroll export review")).toBeNull();
+    await store.renameTask(bot.id, task.threadId, "Export checks");
+    expect(await store.retitleTask(bot.id, task.threadId, "Quarterly payroll export", "Payroll export review")).toBeNull();
     expect(store.taskByThread(bot.id, task.threadId)!.title).toBe("Export checks");
   });
 
@@ -183,23 +183,23 @@ describe("tasks", () => {
 
   it("deletes a task with its transcript and replaces the last one with fresh context", async () => {
     const { store, UNTITLED_THREAD } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     store.appendMessage(second.threadId, { role: "user", kind: "text", text: "secret" });
 
-    expect(store.deleteTask(bot.id, second.threadId)).toBeTruthy();
+    expect(await store.deleteTask(bot.id, second.threadId)).toBeTruthy();
     expect(store.tasks(bot.id)).toHaveLength(1);
     expect(store.bot(bot.id)!.threadId).toBe(first);
     expect(store.messagesFor(second.threadId)).toHaveLength(0);
 
     store.appendMessage(first, { role: "user", kind: "text", text: "Finished work" });
     store.setResumeCursor(bot.id, "claude", "old-session");
-    store.patchTask(bot.id, first, {
+    await store.patchTask(bot.id, first, {
       title: "Finished work", rewound: true, pinnedMessageId: "old-pin", unread: true,
       modelSelection: { instanceId: "codex", model: "thread-only-override" },
     });
-    expect(store.deleteTask(bot.id, first)).toBeTruthy();
+    expect(await store.deleteTask(bot.id, first)).toBeTruthy();
     expect(store.tasks(bot.id)).toHaveLength(1);
     const replacement = store.activeTask(bot.id)!;
     expect(replacement.threadId).not.toBe(first);
@@ -216,7 +216,7 @@ describe("tasks", () => {
     expect(bot.unread).toBe(false);
     expect(store.messagesFor(first)).toHaveLength(0);
     expect(store.messagesFor(replacement.threadId)).toHaveLength(0);
-    expect(store.deleteTask(bot.id, first)).toBeNull();
+    expect(await store.deleteTask(bot.id, first)).toBeNull();
     const { Store } = await import("./store.ts");
     const reloaded = new Store(() => ({ instanceId: "claude", model: "m" }));
     expect(reloaded.bot(bot.id)?.threadId).toBe(replacement.threadId);
@@ -226,9 +226,9 @@ describe("tasks", () => {
 
   it("deletes a task's event logs along with its transcript", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");
     for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
       mkdirSync(dir, { recursive: true });
@@ -236,7 +236,7 @@ describe("tasks", () => {
       writeFileSync(join(dir, `${second.threadId}.ndjson`), "{}\n");
     }
 
-    expect(store.deleteTask(bot.id, second.threadId)).toBeTruthy();
+    expect(await store.deleteTask(bot.id, second.threadId)).toBeTruthy();
 
     for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
       expect(existsSync(join(dir, `${second.threadId}.ndjson`))).toBe(false);
@@ -246,9 +246,9 @@ describe("tasks", () => {
 
   it("deleting a bot removes every member thread's event logs", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const original = bot.threadId;
-    const extra = store.createTask(bot.id)!;
+    const extra = (await store.createTask(bot.id))!;
     const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");
     for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
       mkdirSync(dir, { recursive: true });
@@ -256,7 +256,7 @@ describe("tasks", () => {
       writeFileSync(join(dir, `${extra.threadId}.ndjson`), "{}\n");
     }
 
-    expect(store.deleteBot(bot.id)).toBe(true);
+    expect(await store.deleteBot(bot.id)).toBe(true);
 
     for (const dir of [EVENTS_DIR, NATIVE_DIR]) {
       for (const threadId of [original, extra.threadId]) {
@@ -267,13 +267,13 @@ describe("tasks", () => {
 
   it("adopts a pre-tasks bot's endless thread as its first task", async () => {
     const { store, UNTITLED_TASK } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Plan the offsite" });
     // simulate a record saved before tasks existed
     const legacy = store.bot(bot.id)!;
     delete (legacy as { tasks?: unknown }).tasks;
     // patchBot persists, so what lands on disk is the pre-tasks shape
-    store.patchBot(bot.id, { resumeCursors: { claude: "old-session" } });
+    await store.patchBot(bot.id, { resumeCursors: { claude: "old-session" } });
 
     const { Store } = await import("./store.ts");
     const reloaded = new Store(() => ({ instanceId: "claude", model: "m" }));
@@ -285,11 +285,11 @@ describe("tasks", () => {
 
   it("deleteTasks removes several tasks in one pass with one bot event and per-thread deleted events", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const b = store.createTask(bot.id)!;
-    const c = store.createTask(bot.id)!;
-    const d = store.createTask(bot.id)!;
+    const b = (await store.createTask(bot.id))!;
+    const c = (await store.createTask(bot.id))!;
+    const d = (await store.createTask(bot.id))!;
     for (const t of [b, c, d]) store.appendMessage(t.threadId, { role: "user", kind: "text", text: `msg ${t.threadId}` });
     const { EVENTS_DIR } = await import("./config.ts");
     mkdirSync(EVENTS_DIR, { recursive: true });
@@ -297,7 +297,7 @@ describe("tasks", () => {
     const events: Array<{ type: string; threadId?: string }> = [];
     store.onChange((change) => events.push(change as { type: string; threadId?: string }));
 
-    const result = store.deleteTasks(bot.id, [b.threadId, c.threadId, c.threadId, "no-such-thread"])!;
+    const result = (await store.deleteTasks(bot.id, [b.threadId, c.threadId, c.threadId, "no-such-thread"]))!;
 
     expect(result.deleted).toEqual([b.threadId, c.threadId]);
     expect(result.missing).toEqual(["no-such-thread"]);
@@ -318,12 +318,12 @@ describe("tasks", () => {
 
   it("deleteTasks of every task leaves exactly one fresh active conversation and one bot event", async () => {
     const { store, UNTITLED_THREAD } = await freshStore();
-    const bot = store.createBot();
-    const all = [bot.threadId, store.createTask(bot.id)!.threadId, store.createTask(bot.id)!.threadId];
+    const bot = await store.createBot();
+    const all = [bot.threadId, (await store.createTask(bot.id))!.threadId, (await store.createTask(bot.id))!.threadId];
     const events: Array<{ type: string }> = [];
     store.onChange((change) => events.push(change as { type: string }));
 
-    const result = store.deleteTasks(bot.id, all)!;
+    const result = (await store.deleteTasks(bot.id, all))!;
 
     expect(result.deleted.sort()).toEqual([...all].sort());
     expect(store.tasks(bot.id)).toHaveLength(1);
@@ -332,19 +332,20 @@ describe("tasks", () => {
     expect(fresh).toMatchObject({ title: UNTITLED_THREAD, resumeCursors: {}, busy: false, unread: false, activity: "idle" });
     expect(store.bot(bot.id)!.threadId).toBe(fresh.threadId);
     expect(events.filter((e) => e.type === "bot")).toHaveLength(1);
-    expect(store.deleteTasks(bot.id, all)!.deleted).toEqual([]);
+    const result2 = await store.deleteTasks(bot.id, all);
+    expect(result2!.deleted).toEqual([]);
   });
 
   it("deleteTasks moves the active pointer to a surviving visible task and skips routine-run tasks", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const routine = store.createTask(bot.id, "Morning brief", false)!;
-    store.patchTask(bot.id, routine.threadId, { routineRunId: "run-1" } as never);
-    const active = store.createTask(bot.id)!;
+    const routine = (await store.createTask(bot.id, "Morning brief", false))!;
+    await store.patchTask(bot.id, routine.threadId, { routineRunId: "run-1" } as never);
+    const active = (await store.createTask(bot.id))!;
     expect(store.bot(bot.id)!.threadId).toBe(active.threadId);
 
-    store.deleteTasks(bot.id, [active.threadId]);
+    await store.deleteTasks(bot.id, [active.threadId]);
 
     expect(store.bot(bot.id)!.threadId).toBe(first);
     expect(store.tasks(bot.id).map((t) => t.threadId).sort()).toEqual([first, routine.threadId].sort());
@@ -355,19 +356,19 @@ describe("tasks", () => {
     try {
       const { store } = await freshStore();
       vi.setSystemTime(1_000);
-      const bot = store.createBot();
+      const bot = await store.createBot();
       const first = bot.threadId;
       vi.setSystemTime(2_000);
-      const second = store.createTask(bot.id)!.threadId;
+      const second = (await store.createTask(bot.id))!.threadId;
       vi.setSystemTime(3_000);
-      const newestCreated = store.createTask(bot.id)!.threadId;
+      const newestCreated = (await store.createTask(bot.id))!.threadId;
       vi.setSystemTime(4_000);
       store.appendMessage(first, { role: "user", kind: "text", text: "back to the first one" });
       vi.setSystemTime(5_000);
       store.appendMessage(second, { role: "user", kind: "text", text: "and the second" });
-      store.switchTask(bot.id, second);
+      await store.switchTask(bot.id, second);
 
-      store.deleteTasks(bot.id, [second]);
+      await store.deleteTasks(bot.id, [second]);
 
       expect(store.bot(bot.id)!.threadId).toBe(first);
       expect(store.tasks(bot.id).map((t) => t.threadId)).toEqual([newestCreated, first]);
@@ -381,28 +382,28 @@ describe("tasks", () => {
     try {
       const { store } = await freshStore();
       vi.setSystemTime(1_000);
-      const bot = store.createBot();
+      const bot = await store.createBot();
       const pinned = bot.threadId;
-      store.patchTask(bot.id, pinned, { pinned: true });
+      await store.patchTask(bot.id, pinned, { pinned: true });
       vi.setSystemTime(2_000);
-      const plain = store.createTask(bot.id, "Plain")!.threadId;
+      const plain = (await store.createTask(bot.id, "Plain"))!.threadId;
       vi.setSystemTime(3_000);
-      store.patchTask(bot.id, store.createTask(bot.id, "Archived")!.threadId, { archivedAt: 3_000 });
+      await store.patchTask(bot.id, (await store.createTask(bot.id, "Archived"))!.threadId, { archivedAt: 3_000 });
       vi.setSystemTime(4_000);
-      store.setTaskClosedBy(bot.id, store.createTask(bot.id, "Closed")!.threadId, { botId: bot.id, name: bot.name, at: 4_000 });
+      await store.setTaskClosedBy(bot.id, (await store.createTask(bot.id, "Closed"))!.threadId, { botId: bot.id, name: bot.name, at: 4_000 });
       vi.setSystemTime(5_000);
-      store.createTask(bot.id, "Opened by a bot", true, undefined, { botId: "other", name: "Other", at: 5_000 });
+      await store.createTask(bot.id, "Opened by a bot", true, undefined, { botId: "other", name: "Other", at: 5_000 });
       vi.setSystemTime(5_500);
-      store.patchTask(bot.id, store.createTask(bot.id, "Snoozed")!.threadId, { snoozedUntil: 0 });
+      await store.patchTask(bot.id, (await store.createTask(bot.id, "Snoozed"))!.threadId, { snoozedUntil: 0 });
       vi.setSystemTime(6_000);
-      const open = store.createTask(bot.id, "Open")!.threadId;
+      const open = (await store.createTask(bot.id, "Open"))!.threadId;
 
-      store.deleteTasks(bot.id, [open]);
+      await store.deleteTasks(bot.id, [open]);
       expect(store.bot(bot.id)!.threadId).toBe(pinned);
 
-      store.patchTask(bot.id, pinned, { pinned: undefined });
-      store.switchTask(bot.id, pinned);
-      store.deleteTasks(bot.id, [pinned]);
+      await store.patchTask(bot.id, pinned, { pinned: undefined });
+      await store.switchTask(bot.id, pinned);
+      await store.deleteTasks(bot.id, [pinned]);
       expect(store.bot(bot.id)!.threadId).toBe(plain);
     } finally {
       vi.useRealTimers();
@@ -411,16 +412,16 @@ describe("tasks", () => {
 
   it("deleteTasks returns null for an unknown bot and changes nothing", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    expect(store.deleteTasks("no-such-bot", [bot.threadId])).toBeNull();
+    const bot = await store.createBot();
+    expect(await store.deleteTasks("no-such-bot", [bot.threadId])).toBeNull();
     expect(store.tasks(bot.id)).toHaveLength(1);
   });
 
   it("deleteTasks leaves tasks and files untouched when the database delete fails", async () => {
     const { store } = await freshStore();
-    const bot = store.createBot();
-    const b = store.createTask(bot.id)!;
-    const c = store.createTask(bot.id)!;
+    const bot = await store.createBot();
+    const b = (await store.createTask(bot.id))!;
+    const c = (await store.createTask(bot.id))!;
     for (const t of [b, c]) store.appendMessage(t.threadId, { role: "user", kind: "text", text: "keep me" });
     const { EVENTS_DIR, DATA_DIR } = await import("./config.ts");
     mkdirSync(EVENTS_DIR, { recursive: true });
@@ -433,7 +434,7 @@ describe("tasks", () => {
     const events: Array<{ type: string }> = [];
     store.onChange((change) => events.push(change as { type: string }));
 
-    expect(() => store.deleteTasks(bot.id, [b.threadId, c.threadId])).toThrow("boom");
+    await expect(store.deleteTasks(bot.id, [b.threadId, c.threadId])).rejects.toThrow("boom");
 
     expect(store.tasks(bot.id).map((t) => t.threadId)).toContain(b.threadId);
     expect(store.tasks(bot.id).map((t) => t.threadId)).toContain(c.threadId);

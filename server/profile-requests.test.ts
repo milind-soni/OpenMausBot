@@ -106,7 +106,7 @@ function harness(options: { name: string; chiefOfStaff?: boolean }) {
 }
 
 describe("ProfileRequestService", () => {
-  it("applies Full Access from the source thread without exposing an unanswered card and claims replays", () => {
+  it("applies Full Access from the source thread without exposing an unanswered card and claims replays", async () => {
     const { store, bot } = harness({ name: "Scout" });
     bot.approvalMode = "full";
     const autoApply = vi.fn((_botId: string, threadId: string, _target: string) => (threadId === "full-thread" ? "full-access" as const : null));
@@ -118,59 +118,59 @@ describe("ProfileRequestService", () => {
       return append(threadId, message);
     });
     const patch = vi.spyOn(store, "patchBotProfile");
-    const ask = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Review me" }, reason: "requested" });
+    const ask = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Review me" }, reason: "requested" });
     expect(ask.state).toBe("pending");
     expect(bot.title).toBe("");
     expect(appended[0]).toMatchObject({ options: ["Confirm", "Cancel"] });
 
-    const full = service.submit({ botId: bot.id, threadId: "full-thread", changes: { name: "Kiwi" }, reason: "requested" });
+    const full = await service.submit({ botId: bot.id, threadId: "full-thread", changes: { name: "Kiwi" }, reason: "requested" });
     expect(full).toMatchObject({ state: "applied", result: { state: "applied", targetBotId: bot.id, fields: ["name"] } });
     expect(bot.name).toBe("Kiwi");
     expect(autoApply).toHaveBeenLastCalledWith(bot.id, "full-thread", bot.id);
     expect(appended[1]).toMatchObject({ options: [], dismissed: true });
     expect(store.messagesFor("full-thread")[0]?.card).toMatchObject({ answered: "allow", dismissed: true });
-    expect(service.resolve({ botId: bot.id, threadId: "full-thread", requestId: full.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "already_settled", behavior: "allow" });
+    await expect(service.resolve({ botId: bot.id, threadId: "full-thread", requestId: full.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "already_settled", behavior: "allow" });
     expect(patch).toHaveBeenCalledTimes(1);
   });
 
-  it("retains Full Access validation and reports application failures without a pending approval", () => {
+  it("retains Full Access validation and reports application failures without a pending approval", async () => {
     const { store, bot, addBot } = harness({ name: "Chief" });
     const peer = addBot({ name: "Peer" });
     const service = new ProfileRequestService({ store, autoApply: () => "full-access", validateTarget: () => "Outside your team" });
-    expect(() => service.submit({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { name: "Changed" }, reason: "requested" }))
-      .toThrow("Outside your team");
+    await expect(service.submit({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { name: "Changed" }, reason: "requested" }))
+      .rejects.toThrow("Outside your team");
     expect(store.messagesFor(bot.threadId)).toHaveLength(0);
-    expect(() => service.submit({ botId: bot.id, threadId: bot.threadId, changes: { approvalMode: "full" }, reason: "requested" }))
-      .toThrow("unsupported profile field");
-    expect(() => service.submit({ botId: bot.id, threadId: bot.threadId, changes: { toolScope: null }, reason: "requested" }))
-      .toThrow("unsupported profile field");
+    await expect(service.submit({ botId: bot.id, threadId: bot.threadId, changes: { approvalMode: "full" }, reason: "requested" }))
+      .rejects.toThrow("unsupported profile field");
+    await expect(service.submit({ botId: bot.id, threadId: bot.threadId, changes: { toolScope: null }, reason: "requested" }))
+      .rejects.toThrow("unsupported profile field");
     vi.spyOn(store, "patchBotProfile").mockImplementationOnce(() => { throw new Error("profile write failed"); });
-    expect(() => service.submit({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi" }, reason: "requested" }))
-      .toThrow("profile write failed");
+    await expect(service.submit({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi" }, reason: "requested" }))
+      .rejects.toThrow("profile write failed");
     expect(bot.name).toBe("Chief");
     expect(store.messagesFor(bot.threadId)[0]?.card).toMatchObject({ dismissed: true, options: [] });
   });
 
-  it("reports a committed Full Access profile accurately when its receipt cannot settle", () => {
+  it("reports a committed Full Access profile accurately when its receipt cannot settle", async () => {
     const { store, bot } = harness({ name: "Scout" });
     const service = new ProfileRequestService({ store, autoApply: () => "full-access" });
     const patch = vi.spyOn(store, "patchBotProfile");
     const settle = vi.spyOn(store, "patchMessage").mockImplementation(() => { throw new Error("receipt write failed"); });
-    const result = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi" }, reason: "requested" });
+    const result = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi" }, reason: "requested" });
     expect(result).toMatchObject({ state: "applied", result: { settlementPending: true } });
     expect(result.result?.message).not.toContain("Confirm");
     expect(bot.name).toBe("Kiwi");
     expect(store.messagesFor(bot.threadId)[0]?.card).toMatchObject({ dismissed: true, options: [] });
     settle.mockRestore();
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: result.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "already_settled", behavior: "allow" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: result.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "already_settled", behavior: "allow" });
     expect(patch).toHaveBeenCalledTimes(1);
   });
 
-  it("validates through the profile boundary, pins a revision, and appends a durable card", () => {
+  it("validates through the profile boundary, pins a revision, and appends a durable card", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const result = service.propose({
+    const result = await service.propose({
       botId: bot.id,
       threadId: bot.threadId,
       changes: { name: "Kiwi", title: "Tracker", soul: "File bugs.\nNever noise. sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
@@ -196,47 +196,47 @@ describe("ProfileRequestService", () => {
     expect(card.subtitle).toContain("Changes what Scout is told on every turn. Nothing runs.");
   });
 
-  it("refuses unsupported fields, over-cap values, a missing reason, and empty changes with the boundary's copy", () => {
+  it("refuses unsupported fields, over-cap values, a missing reason, and empty changes with the boundary's copy", async () => {
     const { service, bot } = harness({ name: "Scout" });
     const attempt = (changes: unknown, reason: unknown = "r") =>
-      () => service.propose({ botId: bot.id, threadId: bot.threadId, changes, reason });
-    expect(attempt({ voice: "alloy" })).toThrow("unsupported profile field: voice");
-    expect(attempt({ autoApprove: true })).toThrow("unsupported profile field: autoApprove");
-    expect(attempt({ soul: "x".repeat(24_001) })).toThrow("standing instructions must be at most 24000 bytes");
-    expect(attempt({ name: "Kiwi" }, "")).toThrow("reason is required");
-    expect(attempt({})).toThrow("Choose at least one of name, title, description, soul, cwd, notifications, speakReplies");
-    expect(attempt({ name: "Scout" })).toThrow("Nothing would change");
+      service.propose({ botId: bot.id, threadId: bot.threadId, changes, reason });
+    await expect(attempt({ voice: "alloy" })).rejects.toThrow("unsupported profile field: voice");
+    await expect(attempt({ autoApprove: true })).rejects.toThrow("unsupported profile field: autoApprove");
+    await expect(attempt({ soul: "x".repeat(24_001) })).rejects.toThrow("standing instructions must be at most 24000 bytes");
+    await expect(attempt({ name: "Kiwi" }, "")).rejects.toThrow("reason is required");
+    await expect(attempt({})).rejects.toThrow("Choose at least one of name, title, description, soul, cwd, notifications, speakReplies");
+    await expect(attempt({ name: "Scout" })).rejects.toThrow("Nothing would change");
   });
 
   it("proposes the alert and voice toggles as one-line before-and-after cards that apply on confirm", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const proposed = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { notifications: false }, reason: "r" });
+    const proposed = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { notifications: false }, reason: "r" });
     expect(proposed.summary).toContain("notifications");
     const card = store.messagesFor(bot.threadId).at(-1)!.card!;
     expect(card.subtitle).toContain("Notifications: on → off");
     expect(card.subtitle).toContain("Nothing runs.");
     expect(card.subtitle).not.toContain("Changes what Scout is told");
     expect(card.profileRequest!.before).toEqual({ notifications: true });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" }))
-      .toMatchObject({ claimed: true, state: "applied", fields: ["notifications"] });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ claimed: true, state: "applied", fields: ["notifications"] });
     expect(store.bot(bot.id)!.notifications).toBe(false);
 
-    const spoken = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { speakReplies: true }, reason: "r" });
+    const spoken = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { speakReplies: true }, reason: "r" });
     const spokenCard = store.messagesFor(bot.threadId).at(-1)!.card!;
     expect(spokenCard.subtitle).toContain("Speak replies: off → on");
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: spoken.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "applied" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: spoken.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "applied" });
     expect(store.bot(bot.id)!.speakReplies).toBe(true);
     await flushProfileHistory(bot.id);
     expect(readHistory(bot.id).map((row) => row.field)).toEqual(["speakReplies", "notifications"]);
     expect(readHistory(bot.id)[0].summary).toBe('speakReplies: "off" → "on"');
   });
 
-  it("describes a mixed folder-and-toggle card without the instruction line, and a text-plus-toggle card with it", () => {
+  it("describes a mixed folder-and-toggle card without the instruction line, and a text-plus-toggle card with it", async () => {
     const { service, bot } = harness({ name: "Scout" });
     const dir = mkdtempSync(join(tmpdir(), "omb-cwd-"));
     try {
-      const mixed = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir, notifications: false }, reason: "r" });
+      const mixed = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir, notifications: false }, reason: "r" });
       expect(mixed.detail).toContain(`Working folder: its private workspace → ${dir}`);
       expect(mixed.detail).toContain("Notifications: on → off");
       expect(mixed.detail).toContain("Scout's tools will read and write files in that folder.");
@@ -246,39 +246,39 @@ describe("ProfileRequestService", () => {
       rmSync(dir, { recursive: true, force: true });
     }
 
-    const spoken = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "Tracker", speakReplies: true }, reason: "r" });
+    const spoken = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "Tracker", speakReplies: true }, reason: "r" });
     expect(spoken.detail).toContain('Title: "" → "Tracker"');
     expect(spoken.detail).toContain("Speak replies: off → on");
     expect(spoken.detail).toContain("Changes what Scout is told on every turn. Nothing runs.");
   });
 
-  it("fails a toggle card closed when the toggle moved after the card was prepared", () => {
+  it("fails a toggle card closed when the toggle moved after the card was prepared", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const proposed = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { notifications: false }, reason: "r" });
-    store.patchBot(bot.id, { notifications: false });
-    const stale = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" });
+    const proposed = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { notifications: false }, reason: "r" });
+    await store.patchBot(bot.id, { notifications: false });
+    const stale = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" });
     expect(stale).toMatchObject({ claimed: true, state: "invalid", status: 409 });
     expect(store.bot(bot.id)!.notifications).toBe(false);
   });
 
-  it("re-checks the cap after redaction, since a mask can be longer than the secret it replaces", () => {
+  it("re-checks the cap after redaction, since a mask can be longer than the secret it replaces", async () => {
     const { service, bot } = harness({ name: "Scout" });
     // "token: sk-ant-AAAAAAAA" masks to "token: «redacted 15 chars»" (+6 bytes); the raw value sits exactly at the cap, so only redaction growth pushes it over.
     const secretish = "token: sk-ant-AAAAAAAA";
     const filler = "x".repeat(24_000 - secretish.length - 1);
     const soul = `${filler}\n${secretish}`;
     expect(Buffer.byteLength(soul, "utf8")).toBe(24_000);
-    expect(() => service.propose({ botId: bot.id, threadId: bot.threadId, changes: { soul }, reason: "r" }))
-      .toThrow("standing instructions must be at most 24000 bytes");
+    await expect(service.propose({ botId: bot.id, threadId: bot.threadId, changes: { soul }, reason: "r" }))
+      .rejects.toThrow("standing instructions must be at most 24000 bytes");
   });
 
   it("applies only on confirm, through patchBot and setSoul, records history, and settles the card", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const { requestId } = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Be brief." }, reason: "r" });
+    const { requestId } = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Be brief." }, reason: "r" });
     expect(store.bot(bot.id)!.name).toBe("Scout");
-    const denied = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: "nope", behavior: "allow" });
+    const denied = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: "nope", behavior: "allow" });
     expect(denied).toEqual({ claimed: false, state: "not_found" });
-    const applied = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
+    const applied = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
     expect(applied).toEqual({ claimed: true, state: "applied", targetBotId: bot.id, fields: ["name", "soul"] });
     expect(store.bot(bot.id)).toMatchObject({ name: "Kiwi", soul: "Be brief." });
     expect(store.setSoulCalls).toEqual([]);
@@ -290,19 +290,19 @@ describe("ProfileRequestService", () => {
       ["soul", "bot", `card:${store.messagesFor(bot.threadId).at(-1)!.id}`],
       ["name", "bot", `card:${store.messagesFor(bot.threadId).at(-1)!.id}`],
     ]);
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
-      .toEqual({ claimed: true, state: "already_settled", behavior: "allow" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
+      .resolves.toEqual({ claimed: true, state: "already_settled", behavior: "allow" });
   });
 
-  it("denies without changing anything, and fails closed when the profile moved after the card", () => {
+  it("denies without changing anything, and fails closed when the profile moved after the card", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const a = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: a.requestId, behavior: "deny" }))
-      .toEqual({ claimed: true, state: "denied" });
+    const a = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: a.requestId, behavior: "deny" }))
+      .resolves.toEqual({ claimed: true, state: "denied" });
     expect(store.bot(bot.id)!.title).toBe("");
-    const b = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
-    store.patchBot(bot.id, { description: "changed elsewhere" });
-    const stale = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: b.requestId, behavior: "allow" });
+    const b = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
+    await store.patchBot(bot.id, { description: "changed elsewhere" });
+    const stale = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: b.requestId, behavior: "allow" });
     expect(stale).toMatchObject({ claimed: true, state: "invalid", status: 409 });
     expect((stale as { error: string }).error).toBe("This bot's profile changed after this card was prepared. Ask the bot to review it and propose again.");
     const dead = store.messagesFor(bot.threadId).at(-1)!.card!;
@@ -313,142 +313,142 @@ describe("ProfileRequestService", () => {
     expect(store.bot(bot.id)!.title).toBe("");
   });
 
-  it("never decides an expired card, even after the profile moves back under it", () => {
+  it("never decides an expired card, even after the profile moves back under it", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const proposed = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
-    store.patchBot(bot.id, { description: "changed elsewhere" });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" }))
-      .toMatchObject({ claimed: true, state: "invalid", status: 409 });
+    const proposed = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
+    await store.patchBot(bot.id, { description: "changed elsewhere" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ claimed: true, state: "invalid", status: 409 });
     const dead = store.messagesFor(bot.threadId).at(-1)!.card!;
     expect(dead.expired).toBe(true);
 
-    store.patchBot(bot.id, { description: "" });
+    await store.patchBot(bot.id, { description: "" });
     const expired = "This profile request expired before it was confirmed. Ask for a fresh proposal.";
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" }))
-      .toEqual({ claimed: true, state: "invalid", error: expired, status: 409 });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "deny" }))
-      .toEqual({ claimed: true, state: "invalid", error: expired, status: 409 });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" }))
+      .resolves.toEqual({ claimed: true, state: "invalid", error: expired, status: 409 });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "deny" }))
+      .resolves.toEqual({ claimed: true, state: "invalid", error: expired, status: 409 });
     expect(store.bot(bot.id)!.title).toBe("");
     const card = store.messagesFor(bot.threadId).at(-1)!.card!;
     expect(card).toMatchObject({ expired: true, options: [] });
     expect(card.answered).toBeUndefined();
   });
 
-  it("scrubs existing profile secrets in the returned tool result as well as the card", () => {
+  it("scrubs existing profile secrets in the returned tool result as well as the card", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
     const secret = "sk-ant-api03-SECRETSECRETSECRETSECRETSECRET";
-    store.setSoul(bot.id, `Keep ${secret} private.`);
-    const result = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { soul: "Be brief." }, reason: "r" });
+    await store.setSoul(bot.id, `Keep ${secret} private.`);
+    const result = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { soul: "Be brief." }, reason: "r" });
     expect(JSON.stringify(result)).not.toContain(secret);
     expect(JSON.stringify(store.messagesFor(bot.threadId))).not.toContain(secret);
   });
 
-  it("still cancels a proposal after its target bot was deleted", () => {
+  it("still cancels a proposal after its target bot was deleted", async () => {
     const { service, store, bot, addBot } = harness({ name: "Chief" });
     const peer = addBot({ name: "Peer" });
-    const proposed = service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Tracker" }, reason: "r" });
+    const proposed = await service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Tracker" }, reason: "r" });
     store.bots.delete(peer.id);
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "deny" }))
-      .toEqual({ claimed: true, state: "denied" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "deny" }))
+      .resolves.toEqual({ claimed: true, state: "denied" });
   });
 
-  it("commits profile fields once and can retry a failed card settlement without reapplying", () => {
+  it("commits profile fields once and can retry a failed card settlement without reapplying", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const proposed = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Be brief." }, reason: "r" });
+    const proposed = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Be brief." }, reason: "r" });
     const patch = vi.spyOn(store, "patchBotProfile");
     const settle = vi.spyOn(store, "patchMessage").mockImplementationOnce(() => { throw new Error("card write failed"); });
     const args = { botId: bot.id, threadId: bot.threadId, requestId: proposed.requestId, behavior: "allow" };
-    expect(service.resolve(args)).toMatchObject({ state: "applied", settlementPending: true, message: expect.stringContaining("Profile saved") });
+    await expect(service.resolve(args)).resolves.toMatchObject({ state: "applied", settlementPending: true, message: expect.stringContaining("Profile saved") });
     expect(bot).toMatchObject({ name: "Kiwi", soul: "Be brief.", lastProfileRequestId: proposed.requestId });
     expect(patch).toHaveBeenCalledTimes(1);
     expect(store.messagesFor(bot.threadId).at(-1)?.card?.held).toContain("Confirm again");
-    expect(service.resolve(args)).toMatchObject({ state: "already_settled", behavior: "allow" });
+    await expect(service.resolve(args)).resolves.toMatchObject({ state: "already_settled", behavior: "allow" });
     expect(patch).toHaveBeenCalledTimes(1);
     expect(store.messagesFor(bot.threadId).at(-1)?.card?.answered).toBe("allow");
     settle.mockRestore();
   });
 
-  it("never reapplies an interrupted card after a later proposal restores its original text", () => {
+  it("never reapplies an interrupted card after a later proposal restores its original text", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const a = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Brief." }, reason: "r" });
+    const a = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Brief." }, reason: "r" });
     const patch = vi.spyOn(store, "patchBotProfile");
     vi.spyOn(store, "patchMessage").mockImplementationOnce(() => { throw new Error("card write failed"); });
     const args = { botId: bot.id, threadId: bot.threadId, requestId: a.requestId, behavior: "allow" };
-    expect(service.resolve(args)).toMatchObject({ state: "applied", settlementPending: true });
-    const b = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Scout", soul: "" }, reason: "restore" });
-    expect(service.resolve({ ...args, requestId: b.requestId })).toMatchObject({ state: "applied" });
-    expect(service.resolve(args)).toMatchObject({ state: "invalid", status: 409 });
+    await expect(service.resolve(args)).resolves.toMatchObject({ state: "applied", settlementPending: true });
+    const b = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { name: "Scout", soul: "" }, reason: "restore" });
+    await expect(service.resolve({ ...args, requestId: b.requestId })).resolves.toMatchObject({ state: "applied" });
+    await expect(service.resolve(args)).resolves.toMatchObject({ state: "invalid", status: 409 });
     expect(bot).toMatchObject({ name: "Scout", soul: "", lastProfileRequestId: b.requestId });
     expect(patch).toHaveBeenCalledTimes(2);
   });
 
-  it("pins ownership to the proposing conversation and rejects other behaviors", () => {
+  it("pins ownership to the proposing conversation and rejects other behaviors", async () => {
     const { service, bot } = harness({ name: "Scout" });
-    const { requestId } = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
-    expect(service.resolve({ botId: "other", threadId: bot.threadId, requestId, behavior: "allow" }))
-      .toMatchObject({ claimed: true, state: "invalid", status: 403 });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "answer" }))
-      .toMatchObject({ claimed: true, state: "invalid", status: 400 });
+    const { requestId } = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
+    await expect(service.resolve({ botId: "other", threadId: bot.threadId, requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ claimed: true, state: "invalid", status: 403 });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "answer" }))
+      .resolves.toMatchObject({ claimed: true, state: "invalid", status: 400 });
   });
 
-  it("lets a validated target be another bot, re-checks it at confirm, and applies to the target", () => {
+  it("lets a validated target be another bot, re-checks it at confirm, and applies to the target", async () => {
     const { service, store, bot, addBot } = harness({ name: "Chief", chiefOfStaff: true });
     const peer = addBot({ name: "Peer" });
     let refuse: string | null = null;
     service.validateTarget = () => refuse;
-    const { requestId, title } = service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Analyst" }, reason: "r" });
+    const { requestId, title } = await service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Analyst" }, reason: "r" });
     expect(title).toBe("Update @Peer's profile?");
     const card = store.messagesFor(bot.threadId).at(-1)!.card!;
     expect(card.subtitle.split("\n")[0]).toBe("Whose profile: @Peer");
     refuse = "@Peer is no longer in this section";
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
-      .toMatchObject({ claimed: true, state: "invalid", status: 404 });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ claimed: true, state: "invalid", status: 404 });
     refuse = null;
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
-      .toMatchObject({ claimed: true, state: "invalid", status: 409 });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ claimed: true, state: "invalid", status: 409 });
     expect(store.messagesFor(bot.threadId).at(-1)!.card).toMatchObject({ expired: true, options: [] });
-    const fresh = service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Analyst" }, reason: "r" });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: fresh.requestId, behavior: "allow" }))
-      .toMatchObject({ state: "applied", targetBotId: peer.id });
+    const fresh = await service.propose({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Analyst" }, reason: "r" });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: fresh.requestId, behavior: "allow" }))
+      .resolves.toMatchObject({ state: "applied", targetBotId: peer.id });
     expect(store.bot(peer.id)!.title).toBe("Analyst");
     expect(store.bot(bot.id)!.title).toBe("");
   });
 
-  it("bases isSetup on the target's whole profile, not just the fields this proposal touches", () => {
+  it("bases isSetup on the target's whole profile, not just the fields this proposal touches", async () => {
     const established = harness({ name: "Kiwi" });
-    established.store.patchBot(established.bot.id, { title: "Tracker" });
-    const rename = established.service.propose({ botId: established.bot.id, threadId: established.bot.threadId, changes: { name: "Kiwi2" }, reason: "r" });
+    await established.store.patchBot(established.bot.id, { title: "Tracker" });
+    const rename = await established.service.propose({ botId: established.bot.id, threadId: established.bot.threadId, changes: { name: "Kiwi2" }, reason: "r" });
     expect(rename.title).toBe("Update Kiwi's profile?");
 
     const blank = harness({ name: "Scout" });
-    const first = blank.service.propose({ botId: blank.bot.id, threadId: blank.bot.threadId, changes: { title: "Tracker" }, reason: "r" });
+    const first = await blank.service.propose({ botId: blank.bot.id, threadId: blank.bot.threadId, changes: { title: "Tracker" }, reason: "r" });
     expect(first.title).toBe("Set up Scout?");
 
     const chief = harness({ name: "Chief", chiefOfStaff: true });
     const peer = chief.addBot({ name: "Peer" });
-    const cross = chief.service.propose({ botId: chief.bot.id, threadId: chief.bot.threadId, targetBotId: peer.id, changes: { name: "Peer2" }, reason: "r" });
+    const cross = await chief.service.propose({ botId: chief.bot.id, threadId: chief.bot.threadId, targetBotId: peer.id, changes: { name: "Peer2" }, reason: "r" });
     expect(cross.title).toBe("Update @Peer's profile?");
   });
 
-  it("rejects a payload whose requestId no longer matches its card", () => {
+  it("rejects a payload whose requestId no longer matches its card", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const { requestId, messageId } = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
+    const { requestId, messageId } = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
     const message = store.messagesFor(bot.threadId).find((candidate) => candidate.id === messageId)!;
     const card = message.card!;
     store.patchMessage(bot.threadId, messageId, {
       card: { ...card, profileRequest: { ...card.profileRequest!, requestId: "mismatched" } },
     });
-    expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
-      .toEqual({ claimed: true, state: "invalid", error: "This profile request does not match its card", status: 409 });
+    await expect(service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" }))
+      .resolves.toEqual({ claimed: true, state: "invalid", error: "This profile request does not match its card", status: 409 });
   });
 
-  it("shows the complete proposed instructions when a detailed diff is too large", () => {
+  it("shows the complete proposed instructions when a detailed diff is too large", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
     const before = Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n");
     const after = Array.from({ length: 500 }, (_, i) => `changed ${i}`).join("\n");
-    store.patchBot(bot.id, { title: "already set" });
-    store.setSoul(bot.id, before);
-    const { detail } = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { soul: after }, reason: "r" });
+    await store.patchBot(bot.id, { title: "already set" });
+    await store.setSoul(bot.id, before);
+    const { detail } = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { soul: after }, reason: "r" });
     expect(detail).toContain("complete proposed instructions");
     expect(detail).toContain(after);
     expect(detail).toContain("changed 499");
@@ -457,50 +457,50 @@ describe("ProfileRequestService", () => {
 });
 
 describe("propose_profile working folder (cwd)", () => {
-  it("proposes an existing folder, says where the tools will work, and applies it on confirm", () => {
+  it("proposes an existing folder, says where the tools will work, and applies it on confirm", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
     const dir = mkdtempSync(join(tmpdir(), "omb-cwd-"));
     try {
-      const result = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir }, reason: "You said the site lives there." });
+      const result = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir }, reason: "You said the site lives there." });
       expect(result.detail).toContain(`Working folder: its private workspace → ${dir}`);
       expect(result.detail).toContain("Scout's tools will read and write files in that folder.");
       expect(result.detail).not.toContain("told on every turn");
       expect(result.detail).toContain("Nothing runs.");
       expect(store.bot(bot.id)!.cwd).toBeUndefined();
-      const applied = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: result.requestId, behavior: "allow" });
+      const applied = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: result.requestId, behavior: "allow" });
       expect(applied).toEqual({ claimed: true, state: "applied", targetBotId: bot.id, fields: ["cwd"] });
       expect(store.bot(bot.id)!.cwd).toBe(dir);
 
-      const clear = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: "" }, reason: "r" });
+      const clear = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: "" }, reason: "r" });
       expect(clear.detail).toContain(`Working folder: ${dir} → its private workspace`);
-      service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: clear.requestId, behavior: "allow" });
+      await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId: clear.requestId, behavior: "allow" });
       expect(store.bot(bot.id)!.cwd).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("refuses a missing or relative folder at proposal, and a folder that vanished before confirm", () => {
+  it("refuses a missing or relative folder at proposal, and a folder that vanished before confirm", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const attempt = (cwd: string) => () => service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd }, reason: "r" });
-    expect(attempt("relative/path")).toThrow("working folder must be an absolute path");
-    expect(attempt(join(tmpdir(), "omb-definitely-missing-" + Date.now()))).toThrow(/that folder doesn't exist/);
-    expect(attempt("")).toThrow("Nothing would change");
+    const attempt = (cwd: string) => service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd }, reason: "r" });
+    await expect(attempt("relative/path")).rejects.toThrow("working folder must be an absolute path");
+    await expect(attempt(join(tmpdir(), "omb-definitely-missing-" + Date.now()))).rejects.toThrow(/that folder doesn't exist/);
+    await expect(attempt("")).rejects.toThrow("Nothing would change");
 
     const dir = mkdtempSync(join(tmpdir(), "omb-cwd-"));
-    const { requestId } = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir }, reason: "r" });
+    const { requestId } = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir }, reason: "r" });
     rmSync(dir, { recursive: true, force: true });
-    const result = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
+    const result = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
     expect(result).toMatchObject({ claimed: true, state: "invalid", status: 409 });
     expect(store.bot(bot.id)!.cwd).toBeUndefined();
     expect(store.messagesFor(bot.threadId).at(-1)!.card!).toMatchObject({ expired: true, options: [], held: expect.stringMatching(/that folder doesn't exist/) });
   });
 
-  it("a folder change elsewhere makes an open card stale, since cwd is part of the revision", () => {
+  it("a folder change elsewhere makes an open card stale, since cwd is part of the revision", async () => {
     const { service, store, bot } = harness({ name: "Scout" });
-    const { requestId } = service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
-    store.patchBot(bot.id, { cwd: tmpdir() });
-    const result = service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
+    const { requestId } = await service.propose({ botId: bot.id, threadId: bot.threadId, changes: { title: "T" }, reason: "r" });
+    await store.patchBot(bot.id, { cwd: tmpdir() });
+    const result = await service.resolve({ botId: bot.id, threadId: bot.threadId, requestId, behavior: "allow" });
     expect(result).toMatchObject({ claimed: true, state: "invalid", status: 409 });
   });
 });
@@ -508,31 +508,31 @@ describe("propose_profile working folder (cwd)", () => {
 describe("a bot's profile changes below Full access", () => {
   const rule: DirectApplyCheck = (_botId, threadId) => appliesNow({ fullAccess: false, ownerMustConfirm: threadId === "guest-thread" });
 
-  it("applies its own change and a peer's at Ask, each with an Undo", () => {
+  it("applies its own change and a peer's at Ask, each with an Undo", async () => {
     const { store, bot, addBot } = harness({ name: "Scout" });
     const peer = addBot({ name: "Peer" });
     const service = new ProfileRequestService({ store, autoApply: rule });
-    const own = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Researcher" }, reason: "asked" });
+    const own = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Researcher" }, reason: "asked" });
     expect(own).toMatchObject({ state: "applied", appliedBy: "level" });
     expect(bot.title).toBe("Researcher");
     expect(store.messagesFor(bot.threadId)[0]?.card).toMatchObject({ autoApplied: true, answered: "allow", options: [] });
-    const other = service.submit({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Changed" }, reason: "asked" });
+    const other = await service.submit({ botId: bot.id, threadId: bot.threadId, targetBotId: peer.id, changes: { title: "Changed" }, reason: "asked" });
     expect(other).toMatchObject({ state: "applied", appliedBy: "level" });
     expect(peer.title).toBe("Changed");
     expect(store.messagesFor(bot.threadId)[1]?.card).toMatchObject({ autoApplied: true, answered: "allow", options: [] });
-    expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: other.requestId })).toMatchObject({ state: "undone", targetBotId: peer.id });
+    await expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: other.requestId })).resolves.toMatchObject({ state: "undone", targetBotId: peer.id });
     expect(peer.title).toBe("");
   });
 
-  it("applies its own working folder at Ask, and Undo puts the old one back", () => {
+  it("applies its own working folder at Ask, and Undo puts the old one back", async () => {
     const { store, bot } = harness({ name: "Scout" });
     const service = new ProfileRequestService({ store, autoApply: rule });
     const dir = mkdtempSync(join(tmpdir(), "omb-cwd-"));
     try {
-      const applied = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir, title: "Builder" }, reason: "asked" });
+      const applied = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { cwd: dir, title: "Builder" }, reason: "asked" });
       expect(applied).toMatchObject({ state: "applied", appliedBy: "level" });
       expect(store.bot(bot.id)!.cwd).toBe(dir);
-      expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: applied.requestId })).toMatchObject({ state: "undone" });
+      await expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: applied.requestId })).resolves.toMatchObject({ state: "undone" });
       expect(store.bot(bot.id)!.cwd).toBeUndefined();
       expect(store.bot(bot.id)!.title).toBe("");
     } finally {
@@ -540,44 +540,44 @@ describe("a bot's profile changes below Full access", () => {
     }
   });
 
-  it("is not held back by the open-card budget, which still holds the owner's card", () => {
+  it("is not held back by the open-card budget, which still holds the owner's card", async () => {
     const { store, bot } = harness({ name: "Scout" });
     const canPersist = vi.fn((_botId: string, _threadId: string, opensCard: boolean) =>
       opensCard ? { ok: false as const, status: 429, error: "confirm or cancel an existing proposal first" } : { ok: true as const });
     const service = new ProfileRequestService({ store, autoApply: rule, canPersist });
-    expect(service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Researcher" }, reason: "asked" }).state).toBe("applied");
-    expect(() => service.submit({ botId: bot.id, threadId: "guest-thread", changes: { title: "Changed" }, reason: "asked" }))
-      .toThrow("confirm or cancel an existing proposal first");
+    await expect(service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Researcher" }, reason: "asked" })).resolves.toMatchObject({ state: "applied" });
+    await expect(service.submit({ botId: bot.id, threadId: "guest-thread", changes: { title: "Changed" }, reason: "asked" }))
+      .rejects.toThrow("confirm or cancel an existing proposal first");
     expect(canPersist.mock.calls.map((call) => call[2])).toEqual([false, true]);
   });
 
   it("undoes only the fields it changed, once, and not after the profile moved", async () => {
     const { store, bot } = harness({ name: "Scout" });
     const service = new ProfileRequestService({ store, autoApply: rule });
-    store.patchBot(bot.id, { description: "Keeps this" });
-    const applied = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Be brief." }, reason: "asked" });
+    await store.patchBot(bot.id, { description: "Keeps this" });
+    const applied = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { name: "Kiwi", soul: "Be brief." }, reason: "asked" });
     const undo = () => service.undo({ botId: bot.id, threadId: bot.threadId, requestId: applied.requestId });
-    expect(undo()).toMatchObject({ state: "undone", targetBotId: bot.id });
+    await expect(undo()).resolves.toMatchObject({ state: "undone", targetBotId: bot.id });
     expect(bot).toMatchObject({ name: "Scout", soul: "", description: "Keeps this" });
-    expect(undo()).toMatchObject({ state: "already_undone" });
+    await expect(undo()).resolves.toMatchObject({ state: "already_undone" });
     expect(store.messagesFor(bot.threadId)[0]?.card).toMatchObject({ undone: true });
     await flushProfileHistory(bot.id);
     expect(readHistory(bot.id).some((row) => row.field === "name" && row.summary.includes("Kiwi"))).toBe(true);
 
-    const stale = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Bot's title" }, reason: "asked" });
-    store.patchBot(bot.id, { title: "Person's title" });
-    expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: stale.requestId }))
-      .toMatchObject({ state: "invalid", stale: true, error: "Changed since, so it can't be undone here." });
+    const stale = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { title: "Bot's title" }, reason: "asked" });
+    await store.patchBot(bot.id, { title: "Person's title" });
+    await expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: stale.requestId }))
+      .resolves.toMatchObject({ state: "invalid", stale: true, error: "Changed since, so it can't be undone here." });
     expect(bot.title).toBe("Person's title");
   });
 
-  it("offers no Undo when the old value could not be kept exactly", () => {
+  it("offers no Undo when the old value could not be kept exactly", async () => {
     const { store, bot } = harness({ name: "Scout" });
-    store.patchBot(bot.id, { soul: "Use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH for the API." });
+    await store.patchBot(bot.id, { soul: "Use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH for the API." });
     const service = new ProfileRequestService({ store, autoApply: rule });
-    const applied = service.submit({ botId: bot.id, threadId: bot.threadId, changes: { soul: "Be brief." }, reason: "asked" });
+    const applied = await service.submit({ botId: bot.id, threadId: bot.threadId, changes: { soul: "Be brief." }, reason: "asked" });
     expect(applied.state).toBe("applied");
     expect(store.messagesFor(bot.threadId)[0]?.card?.profileRequest?.undo).toBeUndefined();
-    expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: applied.requestId })).toMatchObject({ state: "invalid", status: 409 });
+    await expect(service.undo({ botId: bot.id, threadId: bot.threadId, requestId: applied.requestId })).resolves.toMatchObject({ state: "invalid", status: 409 });
   });
 });

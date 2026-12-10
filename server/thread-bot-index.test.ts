@@ -93,7 +93,7 @@ describe("Store.botByThread", () => {
   const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
   beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
 
-  it("matches a scan of the bots after creating, forking, switching, deleting, reordering and loading from disk", () => {
+  it("matches a scan of the bots after creating, forking, switching, deleting, reordering and loading from disk", async () => {
     let store = new Store(selection);
     const seen = new Set<string>(["no-such-thread"]);
     const agrees = (when: string) => {
@@ -101,37 +101,37 @@ describe("Store.botByThread", () => {
       for (const group of store.groups) seen.add(group.threadId);
       for (const id of seen) expect(store.botByThread(id), `${when}: ${id}`).toBe(scanBotByThread(store.bots, id));
     };
-    const a = store.createBot({ name: "Ada" }), b = store.createBot({ name: "Bo" }), c = store.createBot({ name: "Cy" });
+    const a = await store.createBot({ name: "Ada" }), b = await store.createBot({ name: "Bo" }), c = await store.createBot({ name: "Cy" });
     agrees("three bots");
-    const first = store.createTask(a.id, "one")!, second = store.createTask(a.id, "two", false)!;
-    const other = store.createTask(b.id, "three")!;
+    const first = (await store.createTask(a.id, "one"))!, second = (await store.createTask(a.id, "two", false))!;
+    const other = (await store.createTask(b.id, "three"))!;
     agrees("new threads");
     expect(store.botByThread(second.threadId)?.id).toBe(a.id);
-    store.switchTask(a.id, second.threadId);
+    await store.switchTask(a.id, second.threadId);
     agrees("switched thread");
     const said = store.appendMessage(first.threadId, { role: "user", kind: "text", text: "hello" });
-    const fork = store.forkTask(a.id, first.threadId, said.id);
+    const fork = await store.forkTask(a.id, first.threadId, said.id);
     agrees("forked thread");
     expect(store.botByThread(fork!.threadId)?.id).toBe(a.id);
-    store.deleteTask(a.id, first.threadId);
+    await store.deleteTask(a.id, first.threadId);
     agrees("deleted thread");
     expect(store.botByThread(first.threadId)).toBeNull();
-    store.reorderBots([c.id, a.id, b.id]);
+    await store.reorderBots([c.id, a.id, b.id]);
     agrees("reordered bots");
-    store.patchBot(b.id, { name: "Bo the second" });
+    await store.patchBot(b.id, { name: "Bo the second" });
     agrees("patched bot");
-    store.createGroup("Room", [a.id, b.id]);
+    await store.createGroup("Room", [a.id, b.id]);
     agrees("a room");
-    store.deleteBot(b.id);
+    await store.deleteBot(b.id);
     agrees("deleted bot");
     expect(store.botByThread(other.threadId)).toBeNull();
-    const d = store.createBot({ name: "Di" });
+    const d = await store.createBot({ name: "Di" });
     agrees("a bot after a delete");
     expect(store.botByThread(d.threadId)?.id).toBe(d.id);
     store = new Store(selection);
     agrees("loaded from disk");
     expect(store.botByThread(second.threadId)?.id).toBe(a.id);
-    store.deleteTasks(a.id, [second.threadId]);
+    await store.deleteTasks(a.id, [second.threadId]);
     agrees("deleted after loading");
   });
 });

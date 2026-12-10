@@ -31,13 +31,13 @@ function openRoutines(store: Store, options: { limitResetAt?: (engine: string) =
 async function fixture(options: { limitResetAt?: (engine: string) => number | null } = {}) {
   const store = new Store(selection);
   const routines = openRoutines(store, options);
-  const chief = store.createBot({ name: "Mira", section: "Engineering", description: "Full instructions\n".repeat(400) }, { seedMessages: false });
+  const chief = await store.createBot({ name: "Mira", section: "Engineering", description: "Full instructions\n".repeat(400) }, { seedMessages: false });
   store.setSoul(chief.id, "  Cite sources.\nRespect the user's current request. 🐭\n");
-  const scout = store.createBot({ name: "Scout", section: "Engineering", mascotBody: "circle", mascotFaceColor: "black", mascotBodyColor: "#12ab9f", mascotMaterial: "fluffy" }, { seedMessages: false });
-  const otherChief = store.createBot({ name: "Ava", section: "Operations" }, { seedMessages: false });
-  const archived = store.createBot({ name: "Archived" }, { seedMessages: false });
-  store.patchBot(archived.id, { hidden: true });
-  store.patchBot(chief.id, { chiefOfStaff: true, autoApprove: true, approvalMode: "full", alwaysAllow: ["Bash"], cwd: "/private/old-workspace", composio: true,
+  const scout = await store.createBot({ name: "Scout", section: "Engineering", mascotBody: "circle", mascotFaceColor: "black", mascotBodyColor: "#12ab9f", mascotMaterial: "fluffy" }, { seedMessages: false });
+  const otherChief = await store.createBot({ name: "Ava", section: "Operations" }, { seedMessages: false });
+  const archived = await store.createBot({ name: "Archived" }, { seedMessages: false });
+  await store.patchBot(archived.id, { hidden: true });
+  await store.patchBot(chief.id, { chiefOfStaff: true, autoApprove: true, approvalMode: "full", alwaysAllow: ["Bash"], cwd: "/private/old-workspace", composio: true,
     playbooks: [{ key: "research", name: "Research", summary: "Find evidence", triggers: ["research"], instructions: "Cite sources" }] });
   store.setChiefOfStaff(otherChief.id);
   const root = store.appendMessage(chief.threadId, { role: "user", kind: "text", text: "Original question", at: 100 });
@@ -46,9 +46,9 @@ async function fixture(options: { limitResetAt?: (engine: string) => number | nu
   store.setActiveLeaf(chief.threadId, answer.id);
   store.renameTask(chief.id, chief.threadId, "First conversation");
   // Created first: tasks are newest-first, and the tests read tasks[0], which must stay the conversation with messages.
-  const strangers = store.createTask(chief.id, "Opened by a deleted bot", false, undefined, { botId: "gone-bot", name: "Gone", at: 98 })!;
+  const strangers = (await store.createTask(chief.id, "Opened by a deleted bot", false, undefined, { botId: "gone-bot", name: "Gone", at: 98 }))!;
   store.setTaskClosedBy(chief.id, strangers.threadId, { botId: "gone-bot", name: "Gone", at: 102 });
-  const active = store.createTask(chief.id, "Second conversation")!;
+  const active = (await store.createTask(chief.id, "Second conversation"))!;
   store.setTaskOpenedBy(chief.id, active.threadId, { botId: scout.id, name: scout.name, delegationId: "do-not-resume-delegation", kind: "pair", at: 99 });
   store.setTaskClosedBy(chief.id, active.threadId, { botId: scout.id, name: scout.name, at: 103 });
   store.appendMessage(active.threadId, { role: "user", kind: "text", text: "Current question", queued: true, queueId: "do-not-replay" });
@@ -56,11 +56,11 @@ async function fixture(options: { limitResetAt?: (engine: string) => number | nu
     title: "Permission request", subtitle: "Old approval", options: ["Allow"], requestId: "do-not-resume", allowKey: "Bash",
   } });
   store.appendMessage(active.threadId, { role: "user", kind: "text", text: "An image", attachments: [{ kind: "image", path: "/private/image.png", mime: "image/png" }] });
-  const group = store.createGroup("Project room", [chief.id, scout.id], false, "Engineering", {
+  const group = await store.createGroup("Project room", [chief.id, scout.id], false, "Engineering", {
     bulletin: "Build carefully", defaultResponder: { kind: "member", botId: chief.id }, completed: true,
   });
   store.appendMessage(group.threadId, { role: "bot", kind: "text", text: "Room answer", from: { botId: scout.id, name: scout.name, color: scout.color }, peerPost: { unattended: true } });
-  store.createGroupTask(group.id, "Second room task", false);
+  await store.createGroupTask(group.id, "Second room task", false);
   await routines.create({ name: "Daily", prompt: "Report progress", botId: chief.id, enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] } });
   await routines.create({ name: "Standup", prompt: "Discuss progress", target: "room-goal", groupId: group.id, botId: chief.id, enabled: true, schedule: { type: "interval", everyMinutes: 30, anchorAt: 0 } });
   return { store, routines, chief, scout, otherChief, archived, group };
@@ -118,7 +118,7 @@ describe("additive portable team backups", () => {
 
   it("backs up and restores a silver bot in silver", async () => {
     const { store, routines } = await fixture();
-    const maus = store.createBot({ name: "MausBot", color: "silver" }, { seedMessages: false });
+    const maus = await store.createBot({ name: "MausBot", color: "silver" }, { seedMessages: false });
     const backup = createTeamBackup(store, routines.listRoutines(), "With MausBot");
     expect(backup.bots.find((bot) => bot.key === maus.id)?.color).toBe("silver");
     const restored = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
@@ -371,7 +371,7 @@ describe("additive portable team backups", () => {
 
   it("carries connector grants in the private backup but lands imported bots grant-less", async () => {
     const { store, routines, chief } = await fixture();
-    store.patchBot(chief.id, { connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL", "GMAIL_SEND_EMAIL"] } } });
+    await store.patchBot(chief.id, { connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL", "GMAIL_SEND_EMAIL"] } } });
     const backup = createTeamBackup(store, routines.listRoutines(), "Granted team");
     expect(backup.bots.find((bot) => bot.key === chief.id)?.connectorTools).toEqual({
       gmail: { tools: ["GMAIL_SEND_EMAIL"] },
@@ -387,8 +387,8 @@ describe("additive portable team backups", () => {
 
   it("keeps a conversation that work from outside reached marked through backup and restore", async () => {
     const { store, routines, chief } = await fixture();
-    const reached = store.createTask(chief.id, "Event chat", false)!.threadId;
-    store.patchTask(chief.id, reached, { outside: true });
+    const reached = (await store.createTask(chief.id, "Event chat", false))!.threadId;
+    await store.patchTask(chief.id, reached, { outside: true });
     const backup = createTeamBackup(store, routines.listRoutines(), "Marked");
     const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const restored = result.bots.find((bot) => bot.name === "Mira 2")!.tasks!;
@@ -398,10 +398,10 @@ describe("additive portable team backups", () => {
 
   it("keeps first-message title markers armed-once through backup and restore", async () => {
     const { store, routines, chief, group } = await fixture();
-    const titled = store.createTask(chief.id, undefined, false)!.threadId;
-    store.titleTaskFromFirstMessage(chief.id, "Audit the payroll export", titled);
-    const channelTask = store.createGroupTask(group.id, undefined, false)!.threadId;
-    store.titleGroupTaskFromFirstMessage(group.id, "Plan the launch review", channelTask);
+    const titled = (await store.createTask(chief.id, undefined, false))!.threadId;
+    await store.titleTaskFromFirstMessage(chief.id, "Audit the payroll export", titled);
+    const channelTask = (await store.createGroupTask(group.id, undefined, false))!.threadId;
+    await store.titleGroupTaskFromFirstMessage(group.id, "Plan the launch review", channelTask);
     const backup = createTeamBackup(store, routines.listRoutines(), "Markers");
     expect(backup.bots.find((bot) => bot.name === "Mira")!.tasks.find((task) => task.key === titled)!.titleFromFirstMessage).toBe(true);
     expect(backup.groups[0].tasks.find((task) => task.key === channelTask)!.titleFromFirstMessage).toBe(true);
@@ -427,9 +427,9 @@ describe("additive portable team backups", () => {
   it("keeps a conversation's longer turn limit through backup and restore", async () => {
     const { store, routines, chief, scout, group } = await fixture();
     const threadId = group.tasks!.find((task) => task.title === "Second room task")!.threadId;
-    store.patchGroupTask(group.id, threadId, { turnTimeoutMinutes: 30 });
-    const dm = store.createGroup("Direct", [chief.id, scout.id], true);
-    store.patchGroup(dm.id, { turnTimeoutMinutes: 45 });
+    await store.patchGroupTask(group.id, threadId, { turnTimeoutMinutes: 30 });
+    const dm = await store.createGroup("Direct", [chief.id, scout.id], true);
+    await store.patchGroup(dm.id, { turnTimeoutMinutes: 45 });
 
     const backup = createTeamBackup(store, routines.listRoutines(), "Limits");
     const roomTask = backup.groups.find((candidate) => candidate.key === group.id)!.tasks.find((task) => task.key === threadId)!;
@@ -527,7 +527,7 @@ describe("additive portable team backups", () => {
 
   it("keeps case-distinct sections and their Chiefs separate", async () => {
     const { store, routines } = await fixture();
-    const second = store.createBot({ name: "Another chief", section: "engineering" }, { seedMessages: false });
+    const second = await store.createBot({ name: "Another chief", section: "engineering" }, { seedMessages: false });
     store.setChiefOfStaff(second.id);
     const imported = await importTeamBackup(store, routines, createTeamBackup(store, routines.listRoutines(), "My team"), selection());
     const chief = imported.bots.find((bot) => bot.name === "Mira 2")!;
@@ -559,9 +559,9 @@ describe("additive portable team backups", () => {
 
   it("backs up room history even when old deletions left dangling memberships and routines", async () => {
     const { store, routines, chief, scout, group } = await fixture();
-    const dm = store.createGroup("Old direct message", [chief.id, scout.id], true);
+    const dm = await store.createGroup("Old direct message", [chief.id, scout.id], true);
     store.appendMessage(dm.threadId, { role: "bot", kind: "text", text: "Keep this old reply", from: { botId: chief.id, name: chief.name, color: chief.color } });
-    store.deleteBot(chief.id);
+    await store.deleteBot(chief.id);
     // Recreate the pre-repair records this legacy-export regression covers.
     Object.assign(group, { memberIds: [chief.id, scout.id], defaultResponder: { kind: "member", botId: chief.id } });
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");

@@ -11,7 +11,7 @@ function place() {
     store: {
       projectBotForTask: (id) => id === "dana" ? { id } as BotRecord : null,
       taskByThread: (id) => id === "dana" ? task : undefined,
-      retitleTask: (_botId, _threadId, machineTitle, next) => {
+      retitleTask: async (_botId, _threadId, machineTitle, next) => {
         if (task.title !== machineTitle) return null;
         task.title = next;
         return task;

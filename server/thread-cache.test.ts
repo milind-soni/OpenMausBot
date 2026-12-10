@@ -31,10 +31,10 @@ describe("Store message cache", () => {
     vi.setSystemTime(now);
   };
 
-  it("lets an idle conversation go and reloads it unchanged", () => {
+  it("lets an idle conversation go and reloads it unchanged", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Idle" });
-    const other = store.createTask(bot.id, "Other", false)!;
+    const bot = await store.createBot({ name: "Idle" });
+    const other = (await store.createTask(bot.id, "Other", false))!;
     const first = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "first" });
     const reply = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "reply" });
     store.patchMessage(bot.threadId, reply.id, { text: "edited reply" });
@@ -51,10 +51,10 @@ describe("Store message cache", () => {
     expect({ messages: after, leaf: store.activeLeaf(bot.threadId), path: store.activePath(bot.threadId) }).toEqual(snapshot);
   });
 
-  it("keeps a conversation someone used within the idle window", () => {
+  it("keeps a conversation someone used within the idle window", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Recent" });
-    const other = store.createTask(bot.id, "Other", false)!;
+    const bot = await store.createBot({ name: "Recent" });
+    const other = (await store.createTask(bot.id, "Other", false))!;
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hello" });
     const before = store.messagesFor(bot.threadId);
 
@@ -66,15 +66,15 @@ describe("Store message cache", () => {
     expect(store.messagesFor(bot.threadId)).toBe(before);
   });
 
-  it("keeps a conversation whose turn is still running, however long it is quiet", () => {
+  it("keeps a conversation whose turn is still running, however long it is quiet", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Busy" });
-    const other = store.createTask(bot.id, "Other", false)!;
-    const room = store.createGroup("Room", [bot.id]);
+    const bot = await store.createBot({ name: "Busy" });
+    const other = (await store.createTask(bot.id, "Other", false))!;
+    const room = await store.createGroup("Room", [bot.id]);
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "long job" });
     store.appendMessage(room.threadId, { role: "user", kind: "text", text: "room job" });
-    store.setTaskActivity(bot.id, bot.threadId, "working");
-    store.patchGroup(room.id, { busyBotId: bot.id });
+    await store.setTaskActivity(bot.id, bot.threadId, "working");
+    await store.patchGroup(room.id, { busyBotId: bot.id });
     const direct = store.messagesFor(bot.threadId);
     const roomLines = store.messagesFor(room.threadId);
 
@@ -85,10 +85,10 @@ describe("Store message cache", () => {
     expect(store.messagesFor(room.threadId)).toBe(roomLines);
   });
 
-  it("writes that land after a reload are kept", () => {
+  it("writes that land after a reload are kept", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Writer" });
-    const other = store.createTask(bot.id, "Other", false)!;
+    const bot = await store.createBot({ name: "Writer" });
+    const other = (await store.createTask(bot.id, "Other", false))!;
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "before" });
 
     later(THREAD_IDLE_MS + 1);
@@ -146,9 +146,9 @@ describe("the transcript cache's count of a thread with live screens", () => {
   beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
   afterEach(() => { closeMessageDb(); });
 
-  it("gives back what pruned screen frames held, so many frames do not fill the cap", () => {
+  it("gives back what pruned screen frames held, so many frames do not fill the cap", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const cache = (store as unknown as { threads: ThreadCache }).threads;
     const frame = "x".repeat(200_000);
     for (let i = 0; i < 50; i++) store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: frame } as never);

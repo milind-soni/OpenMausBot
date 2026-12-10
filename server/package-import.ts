@@ -296,7 +296,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
     const skillByName = new Map((pkg?.skills?.entries ?? []).map((skill) => [skill.name, skill]));
     for (const { member, agent } of members) {
       // importedMemberProfile is the authority boundary: persona fields only.
-      const created = store.createBot(
+      const created = await store.createBot(
         {
           ...importedMemberProfile(member, takenNames),
           modelSelection: selection,
@@ -334,7 +334,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
           }
         : undefined;
       // No connected apps (absence would mean allowed) and no approval level: an imported bot starts at the defaults.
-      store.patchBot(created.id, {
+      await store.patchBot(created.id, {
         composio: false,
         connectorTools: {},
         // The publisher's choice, with no card: recording only keeps evidence in this workspace.
@@ -381,7 +381,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
           connections: [...(written.mcpServers ?? [])].sort(),
           approval: "ask",
         };
-        store.patchBot(created.id, { packageBase: pairs(AGENT_PARTS, agentReleaseValues(agent, playbookByKey), local) });
+        await store.patchBot(created.id, { packageBase: pairs(AGENT_PARTS, agentReleaseValues(agent, playbookByKey), local) });
         orgIndex.bots[member.key] = created.id;
       }
     }
@@ -393,7 +393,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
     const groupIds = new Map<string, string>();
     for (const room of pkg?.rooms ?? []) {
       const ids = room.members.map((key) => botIds.get(key)!);
-      let created = store.createGroup(room.name, ids, false, section);
+      let created = await store.createGroup(room.name, ids, false, section);
       createdGroups.push(created);
       const responder = room.defaultResponder;
       const defaultResponder = responder.kind === "agent"
@@ -401,7 +401,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
         : responder.kind === "auto"
           ? { kind: "auto" as const, ...(responder.agent ? { fallbackBotId: botIds.get(responder.agent)! } : {}) }
           : { kind: responder.kind };
-      created = store.patchGroup(created.id, {
+      created = await store.patchGroup(created.id, {
         bulletin: room.bulletin ?? "",
         defaultResponder,
         setupCompletedAt: Date.now(),
@@ -414,7 +414,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
           members: [...created.memberIds].sort(),
           defaultResponder: created.defaultResponder,
         };
-        created = store.patchGroup(created.id, {
+        created = await store.patchGroup(created.id, {
           installedPackage: { installId: org.installId, key: room.key, memberKeys: [...room.members].sort(), parts: pairs(ROOM_PARTS, roomReleaseValues(room), local) },
         }) ?? created;
         orgIndex.rooms[room.key] = created.id;
@@ -456,7 +456,7 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
       }
     }
 
-    if (section && pkg?.team?.leader) store.setChiefOfStaff(botIds.get(pkg.team.leader)!);
+    if (section && pkg?.team?.leader) await store.setChiefOfStaff(botIds.get(pkg.team.leader)!);
     if (org && pkg?.team) {
       orgIndex.section = section ?? "";
       orgIndex.team.parts = pairs(TEAM_PARTS, {
@@ -475,10 +475,10 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
 
     if (!pkg && options.mode === "project" && importedBots.length > 0) {
       const roomName = options.room?.trim() || name;
-      group = store.createGroup(roomName, importedBots.map((bot) => bot.id), false, section);
+      group = await store.createGroup(roomName, importedBots.map((bot) => bot.id), false, section);
       createdGroups.push(group);
       if (options.cwd) {
-        group = store.patchGroup(group.id, { cwd: options.cwd }) ?? group;
+        group = await store.patchGroup(group.id, { cwd: options.cwd }) ?? group;
       }
     }
 
@@ -505,15 +505,15 @@ async function runImport(source: ImportSource, options: PackageImportOptions, de
     };
   } catch (error) {
     for (const routine of createdRoutines) await deps.routines.remove(routine.id);
-    for (const created of createdGroups) store.deleteGroup(created.id);
-    for (const bot of importedBots) store.deleteBot(bot.id);
+    for (const created of createdGroups) await store.deleteGroup(created.id);
+    for (const bot of importedBots) await store.deleteBot(bot.id);
     deps.presets?.remove(createdPresets);
     if (createdServers.length) {
       const next: Record<string, unknown> = { ...deps.mcp.servers() };
       for (const serverName of createdServers) delete next[serverName];
       deps.mcp.persist(next);
     }
-    if (section && store.sections.includes(section)) store.changeEmptySection(section, null);
+    if (section && store.sections.includes(section)) await store.changeEmptySection(section, null);
     throw error;
   }
 }

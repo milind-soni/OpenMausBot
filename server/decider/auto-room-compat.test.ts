@@ -94,23 +94,23 @@ describe("packages", () => {
 describe("team backups", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  const setup = (defaultResponder: GroupRecord["defaultResponder"]) => {
+  const setup = async (defaultResponder: GroupRecord["defaultResponder"]) => {
     const store = new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
     const routines = new RoutineManager({
       botState: (id) => store.bot(id) ? "ready" : "missing",
       goalState: () => "ready",
-      createTask: (id, title) => store.createTask(id, title),
+      createTask: async (id, title) => await store.createTask(id, title),
       startTurn: async () => { throw new Error("Import must never run a bot"); },
     });
-    const ada = store.createBot({ name: "Ada" }, { seedMessages: false });
-    const bea = store.createBot({ name: "Bea" }, { seedMessages: false });
-    const group = store.createGroup("Room", [ada.id, bea.id], false, undefined, { bulletin: "", defaultResponder, completed: true });
+    const ada = await store.createBot({ name: "Ada" }, { seedMessages: false });
+    const bea = await store.createBot({ name: "Bea" }, { seedMessages: false });
+    const group = await store.createGroup("Room", [ada.id, bea.id], false, undefined, { bulletin: "", defaultResponder, completed: true });
     return { store, routines, ada, bea, group };
   };
 
   it("round-trips an Auto room with its fallback mapped to the imported bot", async () => {
-    const { store, routines, bea } = setup({ kind: "auto", fallbackBotId: "" });
-    store.patchGroup(store.groups[0]!.id, { defaultResponder: { kind: "auto", fallbackBotId: bea.id } });
+    const { store, routines, bea } = await setup({ kind: "auto", fallbackBotId: "" });
+    await store.patchGroup(store.groups[0]!.id, { defaultResponder: { kind: "auto", fallbackBotId: bea.id } });
     const backup = JSON.parse(JSON.stringify(createTeamBackup(store, routines.listRoutines(), "Team")));
     expect(parseTeamBackup(backup).groups[0]!.defaultResponder).toEqual({ kind: "auto", fallbackBotId: bea.id });
     const result = await importTeamBackup(store, routines, backup, { instanceId: "fixture", model: "fixture-model" });
@@ -118,8 +118,8 @@ describe("team backups", () => {
     expect(result.groups[0]!.defaultResponder).toEqual({ kind: "auto", fallbackBotId: importedBea.id });
   });
 
-  it("restores an unknown kind as the first member leading", () => {
-    const { store, routines, ada } = setup({ kind: "everyone" });
+  it("restores an unknown kind as the first member leading", async () => {
+    const { store, routines, ada } = await setup({ kind: "everyone" });
     const backup = JSON.parse(JSON.stringify(createTeamBackup(store, routines.listRoutines(), "Team")));
     backup.groups[0].defaultResponder = { kind: "round-robin" };
     expect(parseTeamBackup(backup).groups[0]!.defaultResponder).toEqual({ kind: "member", botId: ada.id });

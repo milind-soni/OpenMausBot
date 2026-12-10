@@ -49,7 +49,7 @@ type AcceptInput = Parameters<BotMessageRouteDeps["acceptDirectSend"]>[0];
 
 async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>> = {}, desktopManaged = true) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
+  const bot = await store.createBot({ name: "Scout" });
   const threadId = bot.threadId;
   const sequencer = new SendSequencer();
   type StartOpts = NonNullable<Parameters<BotMessageRouteDeps["startTurn"]>[2]>;
@@ -342,7 +342,7 @@ describe("POST /api/bots/:id/messages and who typed it", () => {
     const pressed = await post({ threadId, sendId: SEND, text: words, widgetAction: { messageId: show("routineForm"), ref: "confirm", values: { days: "mon,tue,wed,thu,fri,sat,sun", report: "discord:releases" } } });
     expect(pressed.status, JSON.stringify(pressed.body)).toBe(202);
     expect(typedWords(threadId, [pressed.body.message])).toBe("");
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const relayed = await post({ threadId, sendId: OTHER_SEND, text: words, expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded");
     expect(relayed.status, JSON.stringify(relayed.body)).toBe(202);
     expect(typedWords(threadId, [relayed.body.message])).toBe("");
@@ -397,7 +397,7 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     expect(sent()).toEqual([]);
     state.serverAnswer = "refused";
     expect((await post(press)).status).toBe(403);
-    const other = store.createBot({ name: "Other" });
+    const other = await store.createBot({ name: "Other" });
     const theirs = show("routineForm", other.threadId);
     state.serverPresses.length = 0;
     const crossed = await post({ threadId: other.threadId, widgetAction: { messageId: theirs, ref: "confirm", values: { days: "mon", report: "discord:releases" } } });
@@ -526,7 +526,7 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
   it("answers a press it cannot take with the widget's own sentence, and sends nothing", async () => {
     const { store, bot, threadId, state, post, show } = await fixture();
     const widgetId = show("routineForm");
-    const other = store.createTask(bot.id, "Another thread")!.threadId;
+    const other = (await store.createTask(bot.id, "Another thread"))!.threadId;
     const elsewhere = show("pullRequests", other);
     const press = (widgetAction: unknown, extra: Record<string, unknown> = {}) => post({ threadId, sendId: SEND, widgetAction, ...extra });
 
@@ -630,7 +630,7 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     expect(state.prompts.at(-1)).toBe(typedForm("Merge the two ready"));
     noPress();
 
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const guarded = await post({ threadId, sendId: OTHER_SEND, text: "Merge the two ready", replyToId: widgetId, expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded");
     expect(guarded.status, JSON.stringify(guarded.body)).toBe(202);
     expect(state.started.at(-1)).toMatchObject({ text: "Merge the two ready", opts: { relayed: true, replyTo: { id: widgetId } } });
@@ -789,7 +789,7 @@ describe("POST /api/bots/:id/messages/guarded with a reaction another app relaye
 
   it("sends a Slack 👍 as that person's reply to the bot's message, and shows it on the message as theirs", async () => {
     const { store, bot, threadId, state, post } = await fixture();
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const asked = store.appendMessage(threadId, { role: "bot", kind: "text", text: "I drafted the email to Sam. Shall I send it?" });
     const sent = await post(relay(threadId, asked.id, store.activeLeaf(threadId)), "/guarded");
     expect(sent.status, JSON.stringify(sent.body)).toBe(202);
@@ -813,7 +813,7 @@ describe("POST /api/bots/:id/messages/guarded with a reaction another app relaye
 
   it("refuses a relayed reaction that is no yes or no, names no message or person, or answers a person's line", async () => {
     const { store, bot, threadId, state, post } = await fixture();
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const typed = store.appendMessage(threadId, { role: "user", kind: "text", text: "Draft it" });
     const asked = store.appendMessage(threadId, { role: "bot", kind: "text", text: "Shall I send it?" });
     const leaf = store.activeLeaf(threadId);
@@ -836,7 +836,7 @@ describe("POST /api/bots/:id/messages/guarded with a reaction another app relaye
 describe("POST /api/bots/:id/messages from a registered phone", () => {
   it("notes a phone's send by its id on the plain and guarded routes, and gives one without an id its own", async () => {
     const { store, bot, threadId, state, post } = await fixture();
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     state.fromPhone = true;
     expect((await post({ threadId, sendId: SEND, text: "Remind me at five" })).status).toBe(202);
     const guarded = await post({ threadId, sendId: OTHER_SEND, text: "And at six", expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded");
@@ -890,7 +890,7 @@ describe("POST /api/bots/:id/messages from the desktop app's own window", () => 
     const pressed = await post({ threadId, sendId: SEND, text: words, widgetAction: { messageId: show("routineForm"), ref: "confirm", values: { days: "mon,tue,wed,thu,fri,sat,sun", report: "discord:releases" } } });
     expect(pressed.status, JSON.stringify(pressed.body)).toBe(202);
     expect(ownWindowLine(threadId, pressed.body.message)).toBe(false);
-    store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
+    await store.patchBot(bot.id, { approvalMode: "ask", autoApprove: false });
     const relayed = await post({ threadId, sendId: OTHER_SEND, text: words, expectedActiveLeafId: store.activeLeaf(threadId), expectedApprovalMode: "ask" }, "/guarded");
     expect(relayed.status, JSON.stringify(relayed.body)).toBe(202);
     expect(ownWindowLine(threadId, relayed.body.message)).toBe(false);

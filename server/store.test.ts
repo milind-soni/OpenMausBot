@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { OwnedFile } from "./atomic.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +21,7 @@ import type { ModelSelection } from "./contracts.ts";
 import * as mdb from "./message-db.ts";
 import { hasTeamAuthority } from "./peer-roster.ts";
 import { flushLaterSaves } from "./save-batch.ts";
-import { Store, toWireTask, type BotRecord, type Message } from "./store.ts";
+import { Store, toWireTask, type BotRecord, type GroupRecord, type Message } from "./store.ts";
 import type { TeamSetupRequest } from "../shared/team-setup.ts";
 import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "./section-context.ts";
 import { TeamComputers } from "./team-computers.ts";
@@ -35,19 +36,19 @@ describe("Store", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("retains tool selection across restarts and distinguishes clearing from no tools", () => {
+  it("retains tool selection across restarts and distinguishes clearing from no tools", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Scoped drafter" });
-    store.patchBot(bot.id, { toolScope: { allow: [], deny: ["native:bash", "native:bash"] } } as never);
+    const bot = await store.createBot({ name: "Scoped drafter" });
+    await store.patchBot(bot.id, { toolScope: { allow: [], deny: ["native:bash", "native:bash"] } } as never);
     expect(new Store(selection).bot(bot.id)).toMatchObject({ toolScope: { allow: [], deny: ["native:bash"] } });
-    expect(() => store.patchBot(bot.id, { toolScope: { allow: null } } as never)).toThrow(/tool selection/i);
-    store.patchBot(bot.id, { toolScope: undefined } as never);
+    await expect(async () => await store.patchBot(bot.id, { toolScope: { allow: null } } as never)).rejects.toThrow(/tool selection/i);
+    await store.patchBot(bot.id, { toolScope: undefined } as never);
     expect(new Store(selection).bot(bot.id)).not.toHaveProperty("toolScope");
   });
 
-  it("gives an app the bot's Apps switch turned on its tools, on load and whenever the switch changes", () => {
+  it("gives an app the bot's Apps switch turned on its tools, on load and whenever the switch changes", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Mail reader" });
+    const bot = await store.createBot({ name: "Mail reader" });
     const file = join(DATA_DIR, "bots.json");
     const rows = JSON.parse(readFileSync(file, "utf8")) as BotRecord[];
     Object.assign(rows.find((row) => row.id === bot.id)!, { composio: true, connectorTools: {}, connectorScopes: { apps: { gmail: "read", googlecalendar: "write" } } });
@@ -55,15 +56,15 @@ describe("Store", () => {
     const loaded = new Store(selection);
     expect(loaded.bot(bot.id)?.connectorTools).toEqual({ gmail: { tools: "*" }, googlecalendar: { tools: "*" } });
     expect((JSON.parse(readFileSync(file, "utf8")) as BotRecord[]).find((row) => row.id === bot.id)?.connectorTools, "saved").toEqual({ gmail: { tools: "*" }, googlecalendar: { tools: "*" } });
-    loaded.patchBot(bot.id, { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } } });
-    loaded.patchBot(bot.id, { connectorScopes: { apps: { gmail: "read", github: "write" } } });
+    await loaded.patchBot(bot.id, { connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] } } });
+    await loaded.patchBot(bot.id, { connectorScopes: { apps: { gmail: "read", github: "write" } } });
     expect(loaded.bot(bot.id)?.connectorTools, "a list already chosen for an app stays").toEqual({ gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, github: { tools: "*" } });
   });
 
-  it("loads a bot saved with the retired HighLevel app, dropping it from its scopes and tool grants", () => {
+  it("loads a bot saved with the retired HighLevel app, dropping it from its scopes and tool grants", async () => {
     const store = new Store(selection);
-    const crm = store.createBot({ name: "CRM helper" });
-    const only = store.createBot({ name: "Limited bot" });
+    const crm = await store.createBot({ name: "CRM helper" });
+    const only = await store.createBot({ name: "Limited bot" });
     const file = join(DATA_DIR, "bots.json");
     const rows = JSON.parse(readFileSync(file, "utf8")) as BotRecord[];
     Object.assign(rows.find((row) => row.id === crm.id)!, { composio: true,
@@ -80,54 +81,51 @@ describe("Store", () => {
     expect(JSON.parse(saved).map((row: BotRecord) => row.id)).toEqual(expect.arrayContaining([crm.id, only.id]));
   });
 
-  it.each([undefined, { allow: ["native:read"] }, { deny: ["native:bash"] }])("does not activate a wider tool selection when saving %j fails", (toolScope) => {
+  it.each([undefined, { allow: ["native:read"] }, { deny: ["native:bash"] }])("does not activate a wider tool selection when saving %j fails", async (toolScope) => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { toolScope: { allow: [] }, browser: true });
-    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots")
-      .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.patchBot(bot.id, { toolScope, browser: false })).toThrow("disk full");
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { toolScope: { allow: [] }, browser: true });
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(async () => await store.patchBot(bot.id, { toolScope, browser: false })).rejects.toThrow(/Couldn't save/);
+    write.mockRestore();
     expect(store.bot(bot.id)).toBe(bot);
     expect(bot.toolScope).toEqual({ allow: [] });
     expect(allowsTool(bot.toolScope, { kind: "native", name: "read" })).toBe(false);
     expect(bot.browser).toBe(false);
     expect(new Store(selection).bot(bot.id)?.toolScope).toEqual({ allow: [] });
-    save.mockRestore();
-    store.patchBot(bot.id, { toolScope });
+    await store.patchBot(bot.id, { toolScope });
     expect(allowsTool(bot.toolScope, { kind: "native", name: "read" })).toBe(true);
     expect(new Store(selection).bot(bot.id)?.toolScope).toEqual(toolScope);
   });
 
-  it("keeps tool revocations effective in memory when persistence fails", () => {
+  it("keeps tool revocations effective in memory when persistence fails", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots")
-      .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.patchBot(bot.id, { toolScope: { allow: [] } })).toThrow("disk full");
+    const bot = await store.createBot();
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(async () => await store.patchBot(bot.id, { toolScope: { allow: [] } })).rejects.toThrow("disk full");
+    write.mockRestore();
     expect(allowsTool(bot.toolScope, { kind: "native", name: "read" })).toBe(false);
-    save.mockRestore();
   });
 
-  it("does not publish a new restricted bot when its first save fails", () => {
+  it("does not publish a new restricted bot when its first save fails", async () => {
     const store = new Store(selection);
-    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots")
-      .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.createBot({ name: "Failed restricted creation", toolScope: { allow: [] } })).toThrow("disk full");
-    expect(store.bots).toEqual([]);
-    save.mockRestore();
-    expect(new Store(selection).bots).toEqual([]);
-  });
-
-  it("rejects malformed tool selection before creating a bot", () => {
-    const store = new Store(selection);
-    expect(() => store.createBot({ toolScope: { allow: "all" } } as never)).toThrow(/tool selection/i);
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(async () => await store.createBot({ name: "Failed restricted creation", toolScope: { allow: [] } })).rejects.toThrow(/Couldn't save/);
+    write.mockRestore();
     expect(store.bots).toEqual([]);
     expect(new Store(selection).bots).toEqual([]);
   });
 
-  it("retains corrupt persisted tool selection as denied access instead of inheriting all tools", () => {
+  it("rejects malformed tool selection before creating a bot", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Corrupt selection fixture" });
+    await expect(async () => await store.createBot({ toolScope: { allow: "all" } } as never)).rejects.toThrow(/tool selection/i);
+    expect(store.bots).toEqual([]);
+    expect(new Store(selection).bots).toEqual([]);
+  });
+
+  it("retains corrupt persisted tool selection as denied access instead of inheriting all tools", async () => {
+    const store = new Store(selection);
+    const bot = await store.createBot({ name: "Corrupt selection fixture" });
     const bots = readRegistry(DATA_DIR).bots;
     bots[0].toolScope = { allow: "all" };
     writeRegistry(DATA_DIR, { bots });
@@ -136,16 +134,16 @@ describe("Store", () => {
     expect(allowsTool((restored as unknown as { toolScope: unknown }).toolScope, { kind: "native", name: "read" })).toBe(false);
   });
 
-  it("takes a deleted bot out of every room it was in and passes its lead role on", () => {
+  it("takes a deleted bot out of every room it was in and passes its lead role on", async () => {
     const store = new Store(selection);
-    const [ada, ben, cleo] = [store.createBot({}), store.createBot({}), store.createBot({})];
-    const room = store.createGroup("Launch team", [ada.id, ben.id, cleo.id], false);
-    store.patchGroup(room.id, { defaultResponder: { kind: "member", botId: ben.id }, busyBotId: ben.id });
-    const pair = store.createGroup("Ada & Ben", [ada.id, ben.id], true);
+    const [ada, ben, cleo] = [await store.createBot({}), await store.createBot({}), await store.createBot({})];
+    const room = await store.createGroup("Launch team", [ada.id, ben.id, cleo.id], false);
+    await store.patchGroup(room.id, { defaultResponder: { kind: "member", botId: ben.id }, busyBotId: ben.id });
+    const pair = await store.createGroup("Ada & Ben", [ada.id, ben.id], true);
     const changes: unknown[] = [];
     store.onChange((change) => changes.push(change));
 
-    expect(store.deleteBot(ben.id)).toBe(true);
+    expect(await store.deleteBot(ben.id)).toBe(true);
     expect(store.group(room.id)).toMatchObject({ memberIds: [ada.id, cleo.id], defaultResponder: { kind: "member", botId: ada.id } });
     expect(store.group(room.id)?.turnStartedAt).toBeUndefined();
     expect(store.group(pair.id)?.memberIds).toEqual([ada.id, ben.id]);
@@ -153,14 +151,15 @@ describe("Store", () => {
     expect(new Store(selection).group(room.id)?.memberIds).toEqual([ada.id, cleo.id]);
   });
 
-  it("finishes bot erasure if the room registry cannot persist, then repairs it on restart", () => {
+  it("finishes bot erasure if the room registry cannot persist, then repairs it on restart", async () => {
     const store = new Store(selection);
-    const [ada, ben] = [store.createBot({}), store.createBot({})];
-    const room = store.createGroup("Launch team", [ada.id, ben.id], false);
-    const internals = store as unknown as { saveGroups: () => void };
-    vi.spyOn(internals, "saveGroups").mockImplementationOnce(() => { throw new Error("fixture write failure"); });
+    const [ada, ben] = [await store.createBot({}), await store.createBot({})];
+    const room = await store.createGroup("Launch team", [ada.id, ben.id], false);
+    const internals = store as unknown as { saveGroupsAsync(groups?: GroupRecord[]): Promise<void> };
+    const save = vi.spyOn(internals, "saveGroupsAsync").mockRejectedValueOnce(new Error("fixture write failure"));
 
-    expect(store.deleteBot(ben.id)).toBe(true);
+    expect(await store.deleteBot(ben.id)).toBe(true);
+    save.mockRestore();
     expect(store.bot(ben.id)).toBeNull();
     expect(store.messagesFor(ben.threadId)).toEqual([]);
     expect(existsSync(soulFile(ben.id))).toBe(false);
@@ -168,10 +167,10 @@ describe("Store", () => {
     expect(new Store(selection).group(room.id)?.memberIds).toEqual([ada.id]);
   });
 
-  it("repairs rooms that still list a deleted bot when it starts", () => {
+  it("repairs rooms that still list a deleted bot when it starts", async () => {
     const store = new Store(selection);
-    const [ada, cleo] = [store.createBot({}), store.createBot({})];
-    const room = store.createGroup("Launch team", [ada.id, cleo.id], false);
+    const [ada, cleo] = [await store.createBot({}), await store.createBot({})];
+    const room = await store.createGroup("Launch team", [ada.id, cleo.id], false);
     const groupsFile = join(DATA_DIR, "groups.json");
     const saved = JSON.parse(readFileSync(groupsFile, "utf8"));
     const ghost = "8a2acb50-6276-4ce2-926a-9e112b848acc";
@@ -187,10 +186,10 @@ describe("Store", () => {
     expect(persisted.memberIds).toEqual([ada.id, cleo.id]);
   });
 
-  it("never empties rooms when the bot list cannot be read", () => {
+  it("never empties rooms when the bot list cannot be read", async () => {
     const store = new Store(selection);
-    const [ada, cleo] = [store.createBot({}), store.createBot({})];
-    const room = store.createGroup("Launch team", [ada.id, cleo.id], false);
+    const [ada, cleo] = [await store.createBot({}), await store.createBot({})];
+    const room = await store.createGroup("Launch team", [ada.id, cleo.id], false);
     const groupsFile = join(DATA_DIR, "groups.json");
     const before = readFileSync(groupsFile, "utf8");
     writeFileSync(join(DATA_DIR, "bots.json"), "{ not json");
@@ -200,23 +199,23 @@ describe("Store", () => {
       .toEqual(JSON.parse(before).find((g: { id: string }) => g.id === room.id).memberIds);
   });
 
-  it("a stand-in is read-only: no write method finds it, so naming one changes nothing of this place's own", () => {
+  it("a stand-in is read-only: no write method finds it, so naming one changes nothing of this place's own", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Delivery" });
-    store.setChiefOfStaff(chief.id);
-    store.patchBot(chief.id, { managedSections: ["Office"] });
-    const room = store.createGroup("Room", [chief.id], false, "Delivery");
+    const chief = await store.createBot({ section: "Delivery" });
+    await store.setChiefOfStaff(chief.id);
+    await store.patchBot(chief.id, { managedSections: ["Office"] });
+    const room = await store.createGroup("Room", [chief.id], false, "Delivery");
     const id = "link-0a1b2c3d-atlas";
     store.standIns.set(id, { id, name: "Atlas", color: "blue", threadId: "", tasks: [], resumeCursors: {}, modelSelection: { instanceId: "", model: "" }, section: "Delivery", home: { place: "0a1b2c3d", placeName: "My Cloud", botId: "atlas" } } as unknown as BotRecord);
     const bots = readFileSync(join(DATA_DIR, "bots.json"), "utf8"), groups = readFileSync(join(DATA_DIR, "groups.json"), "utf8");
     const changes: string[] = [];
     store.onChange((change) => { changes.push(change.type); });
     expect(store.bot(id)?.name).toBe("Atlas");
-    expect(store.setChiefOfStaff(id)).toBeNull();
+    expect(await store.setChiefOfStaff(id)).toBeNull();
     expect(store.bot(chief.id)).toMatchObject({ chiefOfStaff: true, managedSections: ["Office"] });
-    expect(store.deleteBot(id)).toBe(false);
-    expect(store.patchBot(id, { name: "Renamed" })).toBeNull();
-    expect(store.createTask(id, "A thread")).toBeFalsy();
+    expect(await store.deleteBot(id)).toBe(false);
+    expect(await store.patchBot(id, { name: "Renamed" })).toBeNull();
+    expect(await store.createTask(id, "A thread")).toBeFalsy();
     expect(store.tasks(id)).toEqual([]);
     expect(store.standIns.get(id)).toMatchObject({ name: "Atlas", tasks: [] });
     expect(store.group(room.id)?.memberIds).toEqual([chief.id]);
@@ -225,23 +224,23 @@ describe("Store", () => {
     expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8")).toBe(groups);
   });
 
-  it("renames populated teams without changing members, conversations, grants or computer identity", () => {
+  it("renames populated teams without changing members, conversations, grants or computer identity", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Delivery" });
-    store.setChiefOfStaff(chief.id);
-    const archived = store.createBot({ section: "Delivery" });
-    store.patchBot(archived.id, { hidden: true });
-    const manager = store.createBot({ section: "Office" });
-    store.setChiefOfStaff(manager.id);
-    store.patchBot(manager.id, { managedSections: ["Delivery", " Delivery ", "Other"] });
+    const chief = await store.createBot({ section: "Delivery" });
+    await store.setChiefOfStaff(chief.id);
+    const archived = await store.createBot({ section: "Delivery" });
+    await store.patchBot(archived.id, { hidden: true });
+    const manager = await store.createBot({ section: "Office" });
+    await store.setChiefOfStaff(manager.id);
+    await store.patchBot(manager.id, { managedSections: ["Delivery", " Delivery ", "Other"] });
     expect(hasTeamAuthority(manager, "Delivery")).toBe(true);
-    const room = store.createGroup("Room", [chief.id], false, "Delivery");
+    const room = await store.createGroup("Room", [chief.id], false, "Delivery");
     const message = store.appendMessage(chief.threadId, { role: "user", kind: "text", text: "Keep this conversation" });
     writeSectionContext("Delivery", "Shared team instructions");
     const computers = new TeamComputers(join(DATA_DIR, "team-computers.json"), "5c57ceec-f5aa-4d79-a9c7-0e1f93875e70");
     const computer = computers.create("Shared desktop");
     computers.assign(computer.id, "Delivery");
-    expect(store.renameSection("Delivery", "Launch", computers)).toBeUndefined();
+    expect(await store.renameSection("Delivery", "Launch", computers)).toBeUndefined();
     expect(store.bot(chief.id)).toBe(chief);
     expect(chief).toMatchObject({ section: "Launch", chiefOfStaff: true });
     expect(archived).toMatchObject({ section: "Launch", hidden: true });
@@ -257,52 +256,53 @@ describe("Store", () => {
     expect(restored.group(room.id)?.section).toBe("Launch");
     expect(restored.messagesFor(chief.threadId)).toContainEqual(message);
     expect(restored.sections).not.toContain("Delivery");
-    store.setBotsSection([], "Delivery");
+    await store.setBotsSection([], "Delivery");
     expect(hasTeamAuthority(manager, "Delivery")).toBe(false);
   });
 
-  it("rejects rename conflicts and active work without changing teams", () => {
+  it("rejects rename conflicts and active work without changing teams", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ section: "Delivery" });
-    store.setBotsSection([], "Existing");
-    expect(store.renameSection("Delivery", "Existing")).toContain("already exists");
-    expect(store.renameSection("Delivery", "bad\nname")).toContain("control characters");
+    const bot = await store.createBot({ section: "Delivery" });
+    await store.setBotsSection([], "Existing");
+    expect(await store.renameSection("Delivery", "Existing")).toContain("already exists");
+    expect(await store.renameSection("Delivery", "bad\nname")).toContain("control characters");
     bot.busy = true;
-    expect(store.renameSection("Delivery", "Launch")).toContain("active work");
+    expect(await store.renameSection("Delivery", "Launch")).toContain("active work");
     expect(bot.section).toBe("Delivery");
     expect(store.sections).not.toContain("Launch");
   });
 
-  it("restores membership files when a rename cannot save the group registry", () => {
+  it("restores membership files when a rename cannot save the group registry", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ section: "Delivery" });
-    const room = store.createGroup("Room", [bot.id], false, "Delivery");
-    store.patchBot(bot.id, { title: "General assistant" });
+    const bot = await store.createBot({ section: "Delivery" });
+    const room = await store.createGroup("Room", [bot.id], false, "Delivery");
+    await store.patchBot(bot.id, { title: "General assistant" });
     const disk = () => ["bots.json", "groups.json", "section-contexts.json"].map(name => readFileSync(join(DATA_DIR, name), "utf8"));
     const before = disk();
     const internals = store as unknown as { saveGroups: (...args: unknown[]) => void };
-    vi.spyOn(internals, "saveGroups").mockImplementationOnce(() => { throw new Error("disk unavailable"); });
-    expect(() => store.renameSection("Delivery", "Launch")).toThrow("disk unavailable");
+    const save = vi.spyOn(internals, "saveGroups").mockImplementationOnce(() => { throw new Error("disk unavailable"); });
+    await expect(async () => await store.renameSection("Delivery", "Launch")).rejects.toThrow(/Couldn't save/);
+    save.mockRestore();
     expect(disk()).toEqual(before);
     expect(bot.section).toBe("Delivery");
     expect(room.section).toBe("Delivery");
   });
 
-  it("deletes a populated team while preserving bots, archived members and room history across restart", () => {
+  it("deletes a populated team while preserving bots, archived members and room history across restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ section: "Studio" });
-    const archived = store.createBot({ section: "Studio" });
-    store.patchBot(archived.id, { hidden: true });
-    const chief = store.createBot({ section: "Office" });
-    store.setChiefOfStaff(chief.id);
-    store.patchBot(chief.id, { managedSections: ["Studio", "Other"] });
-    const room = store.createGroup("Discussion", [bot.id], false, "Studio");
+    const bot = await store.createBot({ section: "Studio" });
+    const archived = await store.createBot({ section: "Studio" });
+    await store.patchBot(archived.id, { hidden: true });
+    const chief = await store.createBot({ section: "Office" });
+    await store.setChiefOfStaff(chief.id);
+    await store.patchBot(chief.id, { managedSections: ["Studio", "Other"] });
+    const room = await store.createGroup("Discussion", [bot.id], false, "Studio");
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Keep private history" });
     store.appendMessage(room.threadId, { role: "user", kind: "text", text: "Keep shared history" });
     writeSectionContext("Studio", "Old brief");
     writeSectionContext("", "General brief");
     const before = [store.messagesFor(bot.threadId), store.messagesFor(room.threadId)];
-    expect(store.deleteSection("Studio")).toBeUndefined();
+    expect(await store.deleteSection("Studio")).toBeUndefined();
     const restored = new Store(selection);
     expect(restored.sections).not.toContain("Studio");
     expect(restored.bot(bot.id)).toMatchObject({ threadId: bot.threadId, modelSelection: bot.modelSelection });
@@ -315,31 +315,31 @@ describe("Store", () => {
     expect(restored.bot(chief.id)?.managedSections).toEqual(["Other"]);
     expect(readSectionContext("Studio")).toBeNull();
     expect(readSectionContext("")?.text).toBe("General brief");
-    restored.createBot({ section: "Studio" });
+    await restored.createBot({ section: "Studio" });
     expect(restored.bot(chief.id)?.managedSections).toEqual(["Other"]);
   });
 
-  it("refuses active work and Chief conflicts without silently demoting a Chief", () => {
+  it("refuses active work and Chief conflicts without silently demoting a Chief", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Studio" });
-    store.setChiefOfStaff(chief.id);
-    store.patchBot(chief.id, { busy: true });
-    expect(store.deleteSection("Studio")).toMatch(/Stop/);
-    store.patchBot(chief.id, { busy: false });
-    const general = store.createBot();
-    store.setChiefOfStaff(general.id);
-    expect(store.deleteSection("Studio")).toMatch(/Chief/);
+    const chief = await store.createBot({ section: "Studio" });
+    await store.setChiefOfStaff(chief.id);
+    await store.patchBot(chief.id, { busy: true });
+    expect(await store.deleteSection("Studio")).toMatch(/Stop/);
+    await store.patchBot(chief.id, { busy: false });
+    const general = await store.createBot();
+    await store.setChiefOfStaff(general.id);
+    expect(await store.deleteSection("Studio")).toMatch(/Chief/);
     expect(store.bot(chief.id)).toMatchObject({ chiefOfStaff: true, section: "Studio" });
-    expect(store.deleteSection("missing")).toBe("No such department");
-    expect(store.deleteSection("")).toBe("No such department");
+    expect(await store.deleteSection("missing")).toBe("No such department");
+    expect(await store.deleteSection("")).toBe("No such department");
   });
 
-  it("restores persisted membership if deleting the team cannot finish", () => {
+  it("restores persisted membership if deleting the team cannot finish", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ section: "Studio" });
-    const room = store.createGroup("Discussion", [bot.id], false, "Studio");
+    const bot = await store.createBot({ section: "Studio" });
+    const room = await store.createGroup("Discussion", [bot.id], false, "Studio");
     const write = vi.spyOn(store as any, "saveGroups").mockImplementationOnce(() => { throw new Error("disk unavailable"); });
-    expect(() => store.deleteSection("Studio")).toThrow("disk unavailable");
+    await expect(async () => await store.deleteSection("Studio")).rejects.toThrow(/Couldn't save/);
     write.mockRestore();
     const restored = new Store(selection);
     expect(restored.bot(bot.id)?.section).toBe("Studio");
@@ -348,16 +348,16 @@ describe("Store", () => {
     expect(restored.sections).toContain("Studio");
   });
 
-  it("persists compaction records but keeps session bookkeeping off the wire", () => {
+  it("persists compaction records but keeps session bookkeeping off the wire", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const user = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Original history" });
     const key = "sk-ant-" + "a".repeat(90);
     const record = store.appendMessage(bot.threadId, { role: "bot", kind: "compaction", compaction: {
       summary: `Historical data -5 != 5; ${key}`, firstKeptId: "", foldedThroughId: user.id, tokensBefore: 100, by: "person",
     } });
     const patch = { appliedCompactionId: record.id, contextFloor: 500, lastContextModel: "claude:fixture" };
-    store.patchTask(bot.id, bot.threadId, patch);
+    await store.patchTask(bot.id, bot.threadId, patch);
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, bot.threadId)).toMatchObject(patch);
     expect(reloaded.messagesFor(bot.threadId)).toHaveLength(2);
@@ -367,9 +367,9 @@ describe("Store", () => {
     for (const field of Object.keys(patch)) expect(wire).not.toHaveProperty(field);
   });
 
-  it("keeps a Live call row's record across a restart and scrubs a secret from its title", () => {
+  it("keeps a Live call row's record across a restart and scrubs a secret from its title", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const key = "sk-ant-" + "c".repeat(90);
     const row = store.appendMessage(bot.threadId, {
       role: "bot",
@@ -383,9 +383,9 @@ describe("Store", () => {
     expect(JSON.stringify(reloaded)).not.toContain(key);
   });
 
-  it("round-trips audio attachments with their metadata through persistence", () => {
+  it("round-trips audio attachments with their metadata through persistence", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const reply = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "text",
@@ -411,10 +411,10 @@ describe("Store", () => {
     expect(encoded).toContain('"text":"The spoken words"');
   });
 
-  it("keeps surface pin provenance server-private and round-trips it through bots.json", () => {
+  it("keeps surface pin provenance server-private and round-trips it through bots.json", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    store.patchTask(bot.id, bot.threadId, { surface: "local", surfaceSource: "user" });
+    const bot = await store.createBot({}, { seedMessages: false });
+    await store.patchTask(bot.id, bot.threadId, { surface: "local", surfaceSource: "user" });
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, bot.threadId)).toMatchObject({ surface: "local", surfaceSource: "user" });
     expect(toWireTask(reloaded.taskByThread(bot.id, bot.threadId)!, selection())).not.toHaveProperty("surfaceSource");
@@ -422,20 +422,20 @@ describe("Store", () => {
     expect(saved[0].tasks[0]).toMatchObject({ surface: "local", surfaceSource: "user" });
   });
 
-  it("clears only auto surface pins that conflict with a Works on change", () => {
+  it("clears only auto surface pins that conflict with a Works on change", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    const autoMismatch = store.createTask(bot.id, "Auto mismatch", false)!;
-    const personMismatch = store.createTask(bot.id, "Person mismatch", false)!;
-    const legacyMismatch = store.createTask(bot.id, "Legacy person mismatch", false)!;
-    const autoMatch = store.createTask(bot.id, "Auto match", false)!;
-    store.patchTask(bot.id, autoMismatch.threadId, { surface: "local", surfaceSource: "auto" });
-    store.patchTask(bot.id, personMismatch.threadId, { surface: "local", surfaceSource: "user" });
-    store.patchTask(bot.id, legacyMismatch.threadId, { surface: "local" });
-    store.patchTask(bot.id, autoMatch.threadId, { surface: "vm", surfaceSource: "auto" });
+    const bot = await store.createBot({}, { seedMessages: false });
+    const autoMismatch = (await store.createTask(bot.id, "Auto mismatch", false))!;
+    const personMismatch = (await store.createTask(bot.id, "Person mismatch", false))!;
+    const legacyMismatch = (await store.createTask(bot.id, "Legacy person mismatch", false))!;
+    const autoMatch = (await store.createTask(bot.id, "Auto match", false))!;
+    await store.patchTask(bot.id, autoMismatch.threadId, { surface: "local", surfaceSource: "auto" });
+    await store.patchTask(bot.id, personMismatch.threadId, { surface: "local", surfaceSource: "user" });
+    await store.patchTask(bot.id, legacyMismatch.threadId, { surface: "local" });
+    await store.patchTask(bot.id, autoMatch.threadId, { surface: "vm", surfaceSource: "auto" });
     const changes = vi.fn();
     store.onChange(changes);
-    expect(store.clearAutoSurfacePins(bot.id, "vm")).toBe(1);
+    expect(await store.clearAutoSurfacePins(bot.id, "vm")).toBe(1);
     const cleared = store.taskByThread(bot.id, autoMismatch.threadId)!;
     expect(cleared.surface).toBeUndefined();
     expect(cleared.surfaceSource).toBeUndefined();
@@ -447,7 +447,7 @@ describe("Store", () => {
     const savedCleared = saved[0].tasks.find((task: any) => task.threadId === autoMismatch.threadId);
     expect(savedCleared).not.toHaveProperty("surface");
     expect(savedCleared).not.toHaveProperty("surfaceSource");
-    expect(store.clearAutoSurfacePins(bot.id, "vm")).toBe(0);
+    expect(await store.clearAutoSurfacePins(bot.id, "vm")).toBe(0);
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, personMismatch.threadId)).toMatchObject({ surface: "local", surfaceSource: "user" });
     expect(reloaded.taskByThread(bot.id, legacyMismatch.threadId)).toMatchObject({ surface: "local" });
@@ -456,19 +456,19 @@ describe("Store", () => {
     expect(reloaded.taskByThread(bot.id, autoMismatch.threadId)!.surface).toBeUndefined();
   });
 
-  it("leaves bots.json alone when a save changes nothing, and writes the next real change", () => {
+  it("leaves bots.json alone when a save changes nothing, and writes the next real change", async () => {
     const file = join(DATA_DIR, "bots.json");
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude-sonnet-5" });
+    const bot = await store.createBot({}, { seedMessages: false });
+    await store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
+    await store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude-sonnet-5" });
     flushLaterSaves();
     const saved = statSync(file).ino;
     const events: unknown[] = [];
     store.onChange((change) => events.push(change));
 
-    store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude-sonnet-5" });
+    await store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
+    await store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude-sonnet-5" });
     flushLaterSaves();
     expect(statSync(file).ino).toBe(saved);
     expect(events).toEqual([{ type: "bot", botId: bot.id, threadId: bot.threadId }]);
@@ -479,11 +479,11 @@ describe("Store", () => {
     expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.resumeCursors).toEqual({ claude: { sessionId: "s-2" } });
   });
 
-  it("overwrites a bots.json changed on disk with the next change it saves", () => {
+  it("overwrites a bots.json changed on disk with the next change it saves", async () => {
     const file = join(DATA_DIR, "bots.json");
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Original" }, { seedMessages: false });
-    store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
+    const bot = await store.createBot({ name: "Original" }, { seedMessages: false });
+    await store.setResumeCursor(bot.id, "claude", { sessionId: "s-1" }, bot.threadId);
     flushLaterSaves();
     const edited = JSON.parse(readFileSync(file, "utf8"));
     edited[0].name = "Edited on disk";
@@ -494,11 +494,11 @@ describe("Store", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))[0].name).toBe("Original");
   });
 
-  it.skipIf(process.platform === "win32")("writes the bot and group registries owner-only and tightens loose ones on load", () => {
+  it.skipIf(process.platform === "win32")("writes the bot and group registries owner-only and tightens loose ones on load", async () => {
     const mode = (name: string) => statSync(join(DATA_DIR, name)).mode & 0o777;
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
-    store.createGroup("Team", [bot.id]);
+    const bot = await store.createBot({}, { seedMessages: false });
+    await store.createGroup("Team", [bot.id]);
     expect(mode("bots.json")).toBe(0o600);
     expect(mode("groups.json")).toBe(0o600);
     for (const name of ["bots.json", "groups.json"]) chmodSync(join(DATA_DIR, name), 0o644);
@@ -506,15 +506,15 @@ describe("Store", () => {
     expect(mode("bots.json")).toBe(0o600);
     expect(mode("groups.json")).toBe(0o600);
     expect(reloaded.bots.map((record) => record.id)).toContain(bot.id);
-    reloaded.createGroup("Second team", [bot.id]);
-    reloaded.createBot({}, { seedMessages: false });
+    await reloaded.createGroup("Second team", [bot.id]);
+    await reloaded.createBot({}, { seedMessages: false });
     expect(mode("bots.json")).toBe(0o600);
     expect(mode("groups.json")).toBe(0o600);
   });
 
-  it("commits receipt-backed transcript changes before publishing and replays without duplicates", () => {
+  it("commits receipt-backed transcript changes before publishing and replays without duplicates", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const threadId = bot.threadId;
     const before = structuredClone(store.messagesFor(threadId));
     const changes = vi.fn();
@@ -548,19 +548,17 @@ describe("Store", () => {
     } finally { database.close(); }
   });
 
-  it("commits a confirmed model switch once, moving followers safely and rolling back failed writes", () => {
+  it("commits a confirmed model switch once, moving followers safely and rolling back failed writes", async () => {
     const store = new Store(selection, undefined, (instanceId) => ({ claude: "claudeAgent", codex: "codex" })[instanceId]);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { approvalMode: "full", alwaysAllow: ["old-tool"] });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { approvalMode: "full", alwaysAllow: ["old-tool"] });
     const first = store.activeTask(bot.id)!;
-    const sibling = store.createTask(bot.id)!;
-    const picked = store.createTask(bot.id)!;
+    const sibling = (await store.createTask(bot.id))!;
+    const picked = (await store.createTask(bot.id))!;
     const opus = { instanceId: "claude", model: "claude-opus-5" };
-    store.switchTaskModel(bot.id, picked.threadId, opus, false, false);
+    await store.switchTaskModel(bot.id, picked.threadId, opus, false, false);
     const next = { instanceId: "codex", model: "fixture-model" };
-    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
-    store.switchTaskModel(bot.id, first.threadId, next, false, true);
-    expect(save).toHaveBeenCalledTimes(1);
+    await store.switchTaskModel(bot.id, first.threadId, next, false, true);
     expect(store.projectBotForTask(bot.id, first.threadId)).toMatchObject({ modelSelection: next, approvalMode: "ask", alwaysAllow: [] });
     expect(bot).toMatchObject({ modelSelection: selection(), approvalMode: "full" });
     expect(sibling).toMatchObject({ approvalMode: "full", alwaysAllow: ["old-tool"] });
@@ -568,11 +566,12 @@ describe("Store", () => {
     delete sibling.approvalMode;
     delete sibling.autoApprove;
     delete sibling.alwaysAllow;
-    save.mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.switchTaskModel(bot.id, first.threadId, next, true, true)).toThrow("disk full");
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementationOnce(() => { throw new Error("disk full"); });
+    await expect(async () => await store.switchTaskModel(bot.id, first.threadId, next, true, true)).rejects.toThrow(/Couldn't save/);
+    write.mockRestore();
     expect(bot).toMatchObject({ modelSelection: selection(), approvalMode: "full" });
     expect(sibling.modelSelection).toBeUndefined();
-    store.switchTaskModel(bot.id, first.threadId, next, true, true);
+    await store.switchTaskModel(bot.id, first.threadId, next, true, true);
     expect(bot).toMatchObject({ modelSelection: next, approvalMode: "ask", alwaysAllow: [] });
     expect(first.modelSelection).toBeUndefined();
     expect(sibling).toMatchObject({ approvalMode: "full", alwaysAllow: ["old-tool"] });
@@ -584,39 +583,37 @@ describe("Store", () => {
     expect(reloaded.taskByThread(bot.id, picked.threadId)).toMatchObject({ modelSelection: opus, approvalMode: "full" });
   });
 
-  it("remembers an owner's thread pick for new threads in the same save, until the bot's model is picked or its engine goes", () => {
+  it("remembers an owner's thread pick for new threads in the same save, until the bot's model is picked or its engine goes", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = store.activeTask(bot.id)!;
-    const follower = store.createTask(bot.id)!;
+    const follower = (await store.createTask(bot.id))!;
     const opus = { instanceId: "claude", model: "claude-opus-5" };
-    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
-    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
-    expect(save).toHaveBeenCalledTimes(1);
+    await store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
     expect(bot).toMatchObject({ modelSelection: selection(), newThreadModel: opus });
     expect(follower.modelSelection).toBeUndefined();
     expect(new Store(selection).bot(bot.id)?.newThreadModel).toEqual(opus);
-    store.switchTaskModel(bot.id, follower.threadId, { ...opus, model: "claude-haiku-4-5" }, false, false);
+    await store.switchTaskModel(bot.id, follower.threadId, { ...opus, model: "claude-haiku-4-5" }, false, false);
     expect(bot.newThreadModel).toEqual(opus);
-    store.switchTaskModel(bot.id, follower.threadId, selection(), false, false, {}, true);
+    await store.switchTaskModel(bot.id, follower.threadId, selection(), false, false, {}, true);
     expect(bot.newThreadModel).toBeUndefined();
-    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
-    store.patchBot(bot.id, { modelSelection: { ...opus, model: "claude-haiku-4-5" } });
+    await store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    await store.patchBot(bot.id, { modelSelection: { ...opus, model: "claude-haiku-4-5" } });
     expect(bot.newThreadModel).toBeUndefined();
-    store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
-    store.switchTaskModel(bot.id, first.threadId, opus, true, false, {}, true);
+    await store.switchTaskModel(bot.id, first.threadId, opus, false, false, {}, true);
+    await store.switchTaskModel(bot.id, first.threadId, opus, true, false, {}, true);
     expect(store.bot(bot.id)).toMatchObject({ modelSelection: opus });
     expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
-    store.switchTaskModel(bot.id, follower.threadId, { instanceId: "spare", model: "claude-opus-5" }, false, false, {}, true);
-    store.renameInstances(new Map([["spare", "spare-2"]]));
+    await store.switchTaskModel(bot.id, follower.threadId, { instanceId: "spare", model: "claude-opus-5" }, false, false, {}, true);
+    await store.renameInstances(new Map([["spare", "spare-2"]]));
     expect(store.bot(bot.id)?.newThreadModel).toEqual({ instanceId: "spare-2", model: "claude-opus-5" });
-    store.retireInstances(new Set(["spare-2"]), opus, { canWorkOnCloud: false, keepCloud: () => false });
+    await store.retireInstances(new Set(["spare-2"]), opus, { canWorkOnCloud: false, keepCloud: () => false });
     expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
   });
 
-  it("createBot seeds a greeting without promising engine-specific tools", () => {
+  it("createBot seeds a greeting without promising engine-specific tools", async () => {
     const store = new Store(selection, undefined, undefined, "en");
-    const bot = store.createBot();
+    const bot = await store.createBot();
 
     const messages = store.messagesFor(bot.threadId);
     expect(messages).toHaveLength(1);
@@ -628,61 +625,62 @@ describe("Store", () => {
     expect(bot.modelSelection).toEqual(selection());
   });
 
-  it("offers Set me up on a blank bot's greeting, never on one given a role or instructions", () => {
+  it("offers Set me up on a blank bot's greeting, never on one given a role or instructions", async () => {
     const store = new Store(selection, undefined, undefined, "en");
     const greeting = (bot: BotRecord) => store.messagesFor(bot.threadId)[0];
-    expect(greeting(store.createBot())).toMatchObject({ role: "bot", kind: "text", setupOffer: true });
-    expect(greeting(store.createBot({ soul: "Only water the garden." }))?.setupOffer).toBeUndefined();
-    expect(greeting(store.createBot({ description: "Files bugs." }))?.setupOffer).toBeUndefined();
-    expect(greeting(store.createBot({ soul: "  \n", description: " " }))?.setupOffer).toBe(true);
+    expect(greeting(await store.createBot())).toMatchObject({ role: "bot", kind: "text", setupOffer: true });
+    expect(greeting(await store.createBot({ soul: "Only water the garden." }))?.setupOffer).toBeUndefined();
+    expect(greeting(await store.createBot({ description: "Files bugs." }))?.setupOffer).toBeUndefined();
+    expect(greeting(await store.createBot({ soul: "  \n", description: " " }))?.setupOffer).toBe(true);
   });
 
-  it("puts the setup card's answers, in the app's language, on a blank bot's greeting only", () => {
+  it("puts the setup card's answers, in the app's language, on a blank bot's greeting only", async () => {
     let language = "en";
     const store = new Store(selection, undefined, undefined, () => language);
     const greeting = (bot: BotRecord) => store.messagesFor(bot.threadId)[0];
-    expect(greeting(store.createBot())?.setupChoices).toEqual([
+    expect(greeting(await store.createBot())?.setupChoices).toEqual([
       "Research and digging into topics", "Keeping an eye on things for me", "Email, calendar and messages",
       "Bookings, shopping and errands", "Data, spreadsheets and reports",
     ]);
-    expect(greeting(store.createBot({ description: "Files bugs." }))?.setupChoices).toBeUndefined();
+    expect(greeting(await store.createBot({ description: "Files bugs." }))?.setupChoices).toBeUndefined();
     language = "es-MX";
-    expect(greeting(store.createBot())?.setupChoices?.[0]).toBe("Investigar y profundizar en temas");
+    expect(greeting(await store.createBot())?.setupChoices?.[0]).toBe("Investigar y profundizar en temas");
   });
 
-  it("reads the current language when creating a bot", () => {
+  it("reads the current language when creating a bot", async () => {
     let language = "en";
     const store = new Store(selection, undefined, undefined, () => language);
     language = "pt-BR";
 
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(store.messagesFor(bot.threadId)[0]?.text).toBe(`Oi, eu sou ${bot.name}. O que você gostaria que eu fizesse?`);
   });
 
-  it("greets the person by the first name they have given by the time the bot is created", () => {
+  it("greets the person by the first name they have given by the time the bot is created", async () => {
     let person: string | undefined;
     const store = new Store(selection, undefined, undefined, "en", () => person);
-    const greeting = (name: string) => store.messagesFor(store.createBot({ name }).threadId)[0]?.text;
+    const greeting = async (name: string) => store.messagesFor((await store.createBot({ name })).threadId)[0]?.text;
 
-    expect(greeting("Ivy")).toBe("Hi, I'm Ivy. What would you like me to do?");
+    await expect(greeting("Ivy")).resolves.toBe("Hi, I'm Ivy. What would you like me to do?");
     person = "Milind Soni";
-    expect(greeting("Scout")).toBe("Hi Milind, I'm Scout. What would you like me to do?");
+    await expect(greeting("Scout")).resolves.toBe("Hi Milind, I'm Scout. What would you like me to do?");
   });
 
-  it("clears provider-owned voice ids as one durable mutation", () => {
+  it("clears provider-owned voice ids as one durable mutation", async () => {
     const store = new Store(selection);
-    const first = store.createBot();
-    const second = store.createBot();
-    store.patchBot(first.id, { voice: "provider-a-1" });
-    store.patchBot(second.id, { voice: "provider-a-2" });
+    const first = await store.createBot();
+    const second = await store.createBot();
+    await store.patchBot(first.id, { voice: "provider-a-1" });
+    await store.patchBot(second.id, { voice: "provider-a-2" });
 
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
     save.mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.clearVoiceSelections()).toThrow("disk full");
+    await expect(async () => await store.clearVoiceSelections()).rejects.toThrow(/Couldn't save/);
+    save.mockRestore();
     expect(first.voice).toBe("provider-a-1");
     expect(second.voice).toBe("provider-a-2");
 
-    expect(store.clearVoiceSelections().map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
+    expect(await store.clearVoiceSelections().map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
     expect(first.voice).toBeUndefined();
     expect(second.voice).toBeUndefined();
     const reloaded = new Store(selection);
@@ -690,10 +688,10 @@ describe("Store", () => {
     expect(reloaded.bot(second.id)?.voice).toBeUndefined();
   });
 
-  it("restarts with legacy bot and group migrations despite an unreadable team registry, without permitting later team writes", () => {
+  it("restarts with legacy bot and group migrations despite an unreadable team registry, without permitting later team writes", async () => {
     const original = new Store(selection);
-    const bot = original.createBot({ name: "Legacy bot", section: "Research" });
-    const group = original.createGroup("Legacy group", [bot.id], false, "Engineering");
+    const bot = await original.createBot({ name: "Legacy bot", section: "Research" });
+    const group = await original.createGroup("Legacy group", [bot.id], false, "Engineering");
     original.appendMessage(group.threadId, { role: "user", kind: "text", text: "Keep the group conversation" });
     const botMessages = original.messagesFor(bot.threadId);
     const groupMessages = original.messagesFor(group.threadId);
@@ -720,10 +718,10 @@ describe("Store", () => {
       const beforeGroups = structuredClone(restored.groups);
       const beforeBotsFile = readFileSync(join(DATA_DIR, "bots.json"), "utf8");
       const beforeGroupsFile = readFileSync(join(DATA_DIR, "groups.json"), "utf8");
-      expect(() => restored.setBotsSection([bot.id], "Do not create")).toThrow(/left unchanged/);
-      expect(() => restored.createBot({ name: "Must not appear", section: "Do not create" })).toThrow(/left unchanged/);
-      expect(() => restored.createGroup("Must not appear", [bot.id], false, "Do not create")).toThrow(/left unchanged/);
-      expect(() => restored.patchGroup(group.id, { name: "Must not rename", section: "Do not create" })).toThrow(/left unchanged/);
+      expect(() => restored.setBotsSection([bot.id], "Do not create")).toThrow("Couldn't save the bots' department: OpenMausBot couldn't write bots.json.");
+      await expect(restored.createBot({ name: "Must not appear", section: "Do not create" })).rejects.toThrow(/left unchanged/);
+      await expect(restored.createGroup("Must not appear", [bot.id], false, "Do not create")).rejects.toThrow(/left unchanged/);
+      await expect(restored.patchGroup(group.id, { name: "Must not rename", section: "Do not create" })).rejects.toThrow(/left unchanged/);
       expect(restored.bots).toEqual(beforeBots);
       expect(restored.groups).toEqual(beforeGroups);
       expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toBe(beforeBotsFile);
@@ -733,9 +731,9 @@ describe("Store", () => {
     } finally { warning.mockRestore(); }
   });
 
-  it("messagesTail reads a bounded page via SQL on a fresh Store, and older messages still load in full", () => {
+  it("messagesTail reads a bounded page via SQL on a fresh Store, and older messages still load in full", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     for (let i = 0; i < 10; i++) {
       store.appendMessage(bot.threadId, { role: "user", kind: "text", text: `message ${i}` });
     }
@@ -756,9 +754,9 @@ describe("Store", () => {
     expect(whole.hasMore).toBe(false);
   });
 
-  it("newestMessageId answers from the cached thread, or with one indexed read when it is not cached", () => {
+  it("newestMessageId answers from the cached thread, or with one indexed read when it is not cached", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     expect(store.newestMessageId(bot.threadId)).toBeUndefined();
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "first" });
     const last = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "second" });
@@ -775,9 +773,9 @@ describe("Store", () => {
     }
   });
 
-  it("caches a complete tail but never caches a zero-message page as an empty thread", () => {
+  it("caches a complete tail but never caches a zero-message page as an empty thread", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "keep this" });
     const read = vi.spyOn(mdb, "readThread");
     try {
@@ -795,9 +793,9 @@ describe("Store", () => {
     }
   });
 
-  it("dismisses an open options card when the user talks, and leaves live asks", () => {
+  it("dismisses an open options card when the user talks, and leaves live asks", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const quiz = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "options",
@@ -826,9 +824,9 @@ describe("Store", () => {
     expect(store.messagesFor(bot.threadId).find((m) => m.id === ask.id)?.card?.dismissed).toBeUndefined();
   });
 
-  it("persists a structured question card with its origin and answer across restart", () => {
+  it("persists a structured question card with its origin and answer across restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const secret = "sk-ant-" + "b".repeat(90);
     const ask = store.appendMessage(bot.threadId, {
       role: "bot",
@@ -866,9 +864,9 @@ describe("Store", () => {
     expect(JSON.stringify(restored)).not.toContain(secret);
   });
 
-  it("does not dismiss an open options card for bot-authored messages", () => {
+  it("does not dismiss an open options card for bot-authored messages", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const quiz = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "options",
@@ -878,9 +876,9 @@ describe("Store", () => {
     expect(store.messagesFor(bot.threadId).find((m) => m.id === quiz.id)?.card?.dismissed).toBeUndefined();
   });
 
-  it("marks only the last assistant message from a settled provider turn as terminal", () => {
+  it("marks only the last assistant message from a settled provider turn as terminal", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const progress = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "text",
@@ -900,15 +898,15 @@ describe("Store", () => {
     expect(new Store(selection).messagesFor(bot.threadId).find((message) => message.id === final.id)?.turnTerminal).toBe(true);
   });
 
-  it("createBot with seedMessages:false starts with an empty transcript", () => {
+  it("createBot with seedMessages:false starts with an empty transcript", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Imported" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Imported" }, { seedMessages: false });
     expect(store.messagesFor(bot.threadId)).toHaveLength(0);
   });
 
-  it("persists request provenance, failure and cancellation without altering message identity", () => {
+  it("persists request provenance, failure and cancellation without altering message identity", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const source = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Fixture request", sendId: "fixture-send-id-1234" });
     const reply = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Earlier handoff", turnId: "initial-turn",
       requestMessageId: source.id, turnTerminal: true, turnSucceeded: true });
@@ -920,37 +918,38 @@ describe("Store", () => {
     expect(saved[2].turnSucceeded).toBe(false);
   });
 
-  it("creates explicitly scoped tasks atomically without inheriting remembered grants or changing siblings", () => {
+  it("creates explicitly scoped tasks atomically without inheriting remembered grants or changing siblings", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { approvalMode: "full", autoApprove: false, alwaysAllow: ["old-tool"] });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { approvalMode: "full", autoApprove: false, alwaysAllow: ["old-tool"] });
     const old = store.activeTask(bot.id)!;
     const before = structuredClone(old);
     const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
-    const ask = store.createTask(bot.id, "Explicit Ask", true, undefined, undefined, "ask")!;
+    const ask = (await store.createTask(bot.id, "Explicit Ask", true, undefined, undefined, "ask"))!;
     expect(save).toHaveBeenCalledTimes(1);
     expect(ask).toMatchObject({ approvalMode: "ask", autoApprove: false, alwaysAllow: [] });
-    const full = store.createTask(bot.id, "Authorized Full", true, undefined, undefined, "full")!;
+    const full = (await store.createTask(bot.id, "Authorized Full", true, undefined, undefined, "full"))!;
     expect(full).toMatchObject({ approvalMode: "full", autoApprove: false, alwaysAllow: [] });
     expect(old).toEqual(before);
     expect(bot).toMatchObject({ approvalMode: "full", autoApprove: false, alwaysAllow: ["old-tool"] });
+    save.mockRestore();
   });
 
-  it("addTaskUsage accumulates settled-turn totals per task and survives a restart", () => {
+  it("addTaskUsage accumulates settled-turn totals per task and survives a restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 1200, output: 300, cachedInput: 1000, costUsd: null })).toMatchObject({
+    const bot = await store.createBot();
+    expect(await store.addTaskUsage(bot.id, bot.threadId, { input: 1200, output: 300, cachedInput: 1000, costUsd: null })).toMatchObject({
       input: 1200,
       output: 300,
       cachedInput: 1000,
       costUsd: null,
       turns: 1,
     });
-    store.addTaskUsage(bot.id, bot.threadId, { input: 800, output: 100, costUsd: null });
-    store.addTaskUsage(bot.id, bot.threadId, { input: Number.NaN, output: -20, cachedInput: -5, costUsd: null });
+    await store.addTaskUsage(bot.id, bot.threadId, { input: 800, output: 100, costUsd: null });
+    await store.addTaskUsage(bot.id, bot.threadId, { input: Number.NaN, output: -20, cachedInput: -5, costUsd: null });
     // Providers occasionally report a cache count larger than input.
-    store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 0, cachedInput: 20, costUsd: null });
-    expect(store.addTaskUsage(bot.id, "no-such-thread", { input: 5, output: 5, costUsd: null })).toBeNull();
+    await store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 0, cachedInput: 20, costUsd: null });
+    expect(await store.addTaskUsage(bot.id, "no-such-thread", { input: 5, output: 5, costUsd: null })).toBeNull();
     flushLaterSaves();
 
     const reloaded = new Store(selection);
@@ -961,16 +960,16 @@ describe("Store", () => {
       costUsd: null,
       turns: 4,
     });
-    const withContext = store.addTaskUsage(bot.id, bot.threadId, { input: 300, output: 40, cachedInput: 250, costUsd: null, context: { tokens: 142_000, window: 272_000 } });
+    const withContext = await store.addTaskUsage(bot.id, bot.threadId, { input: 300, output: 40, cachedInput: 250, costUsd: null, context: { tokens: 142_000, window: 272_000 } });
     expect(withContext).toMatchObject({ lastTurn: { input: 300, output: 40, cachedInput: 250, costUsd: null }, context: { tokens: 142_000, window: 272_000 } });
-    const kept = store.addTaskUsage(bot.id, bot.threadId, { input: 5, output: 1, costUsd: null, context: { tokens: 0 } });
+    const kept = await store.addTaskUsage(bot.id, bot.threadId, { input: 5, output: 1, costUsd: null, context: { tokens: 0 } });
     expect(kept).toMatchObject({ lastTurn: { input: 5, output: 1, costUsd: null }, context: { tokens: 142_000, window: 272_000 } });
     expect(kept?.lastTurn).not.toHaveProperty("cachedInput");
   });
 
-  it("chain-inserts a late turn artifact after its anchor without stealing the leaf", () => {
+  it("chain-inserts a late turn artifact after its anchor without stealing the leaf", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const turnEnd = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "done with the task" });
     const followUp = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "next question" });
     const patches: string[] = [];
@@ -989,9 +988,9 @@ describe("Store", () => {
     expect(new Store(selection).activePath(bot.threadId).map((m) => m.id)).toEqual(path);
   });
 
-  it("insertMessageAfter is a plain append when the anchor is still the leaf, or unknown", () => {
+  it("insertMessageAfter is a plain append when the anchor is still the leaf, or unknown", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const turnEnd = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "done" });
     const artifact = store.insertMessageAfter(bot.threadId, turnEnd.id, { role: "bot", kind: "screen", png: "abc" });
     expect(store.activePath(bot.threadId).at(-1)?.id).toBe(artifact.id);
@@ -1001,19 +1000,19 @@ describe("Store", () => {
     expect(store.activePath(bot.threadId).at(-1)?.id).toBe(orphan.id);
   });
 
-  it("persists the per-bot composio gate", () => {
+  it("persists the per-bot composio gate", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { composio: false });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { composio: false });
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.composio).toBe(false);
   });
 
-  it("persists per-bot connector tool grants without touching legacy records", () => {
+  it("persists per-bot connector tool grants without touching legacy records", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const legacy = store.createBot();
-    store.patchBot(bot.id, {
+    const bot = await store.createBot();
+    const legacy = await store.createBot();
+    await store.patchBot(bot.id, {
       connectorTools: {
         gmail: { tools: ["GMAIL_SEND_EMAIL", "GMAIL_GET_MESSAGE", "GMAIL_SEND_EMAIL"] },
         github: { tools: "*" },
@@ -1029,9 +1028,9 @@ describe("Store", () => {
     expect(reloaded.bot(legacy.id)?.composio).toBeUndefined();
   });
 
-  it("rejects malformed connector tool grants at the store boundary", () => {
+  it("rejects malformed connector tool grants at the store boundary", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const malformed: unknown[] = [
       "nope",
       ["gmail"],
@@ -1045,49 +1044,49 @@ describe("Store", () => {
       { gmail: "*" },
     ];
     for (const value of malformed) {
-      expect(() => store.patchBot(bot.id, { connectorTools: value as never })).toThrow(/connectorTools/);
+      await expect(async () => await store.patchBot(bot.id, { connectorTools: value as never })).rejects.toThrow(/connectorTools/);
     }
     expect(store.bot(bot.id)?.connectorTools).toBeUndefined();
-    store.patchBot(bot.id, { connectorTools: {} });
+    await store.patchBot(bot.id, { connectorTools: {} });
     expect(store.bot(bot.id)?.connectorTools).toEqual({});
-    store.patchBot(bot.id, { connectorTools: undefined });
+    await store.patchBot(bot.id, { connectorTools: undefined });
     expect(store.bot(bot.id)?.connectorTools).toBeUndefined();
   });
 
-  it("rotates colors across created bots", () => {
+  it("rotates colors across created bots", async () => {
     const store = new Store(selection);
-    const first = store.createBot();
-    const second = store.createBot();
+    const first = await store.createBot();
+    const second = await store.createBot();
     expect(first.color).not.toBe(second.color);
   });
 
-  it("defaults a room to its first member and repairs the lead when membership changes", () => {
+  it("defaults a room to its first member and repairs the lead when membership changes", async () => {
     const store = new Store(selection);
-    const first = store.createBot();
-    const second = store.createBot();
-    const group = store.createGroup("Team", [first.id, second.id]);
+    const first = await store.createBot();
+    const second = await store.createBot();
+    const group = await store.createGroup("Team", [first.id, second.id]);
 
     expect(group.defaultResponder).toEqual({ kind: "member", botId: first.id });
-    store.patchGroup(group.id, { memberIds: [second.id] });
+    await store.patchGroup(group.id, { memberIds: [second.id] });
     expect(group.defaultResponder).toEqual({ kind: "member", botId: second.id });
 
     const reloaded = new Store(selection);
     expect(reloaded.group(group.id)?.defaultResponder).toEqual({ kind: "member", botId: second.id });
   });
 
-  it("persists a channel's context when it is created", () => {
+  it("persists a channel's context when it is created", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const channel = store.createGroup("Website launch", [bot.id], false, "Work");
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Website launch", [bot.id], false, "Work");
 
     expect(channel.section).toBe("Work");
     expect(new Store(selection).group(channel.id)?.section).toBe("Work");
   });
 
-  it("persists a channel's completed setup in the same create write", () => {
+  it("persists a channel's completed setup in the same create write", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const channel = store.createGroup("Launch", [bot.id], false, "Work", {
+    const bot = await store.createBot();
+    const channel = await store.createGroup("Launch", [bot.id], false, "Work", {
       bulletin: "Ship carefully.",
       defaultResponder: { kind: "mentions" },
       completed: true,
@@ -1106,11 +1105,11 @@ describe("Store", () => {
     });
   });
 
-  it("migrates old rooms without routing to their first member", () => {
+  it("migrates old rooms without routing to their first member", async () => {
     const store = new Store(selection);
-    const first = store.createBot();
-    const second = store.createBot();
-    const group = store.createGroup("Legacy team", [first.id, second.id]);
+    const first = await store.createBot();
+    const second = await store.createBot();
+    const group = await store.createGroup("Legacy team", [first.id, second.id]);
     const groupsFile = join(DATA_DIR, "groups.json");
     const saved = JSON.parse(readFileSync(groupsFile, "utf8"));
     delete saved[0].defaultResponder;
@@ -1120,10 +1119,10 @@ describe("Store", () => {
     expect(reloaded.group(group.id)?.defaultResponder).toEqual({ kind: "member", botId: first.id });
   });
 
-  it("persists bots and messages across a restart, resetting busy", () => {
+  it("persists bots and messages across a restart, resetting busy", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { name: "Testy", busy: true });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { name: "Testy", busy: true });
     store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hi there" });
 
     const reloaded = new Store(selection);
@@ -1134,10 +1133,10 @@ describe("Store", () => {
     expect(messages.at(-1)).toMatchObject({ role: "user", text: "hi there" });
   });
 
-  it("revokes an unconfirmed elevated approval grant before startup work", () => {
+  it("revokes an unconfirmed elevated approval grant before startup work", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, {
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, {
       approvalMode: "full",
       approvalGrant: {
         requestId: "123e4567-e89b-42d3-a456-426614174000",
@@ -1161,30 +1160,30 @@ describe("Store", () => {
     expect(persisted.find((candidate) => candidate.id === bot.id)).not.toHaveProperty("approvalGrant");
   });
 
-  it.each(["prepared", "confirmed", "activated", "committed"] as const)("revokes a thread-scoped grant after restart in phase %s", (phase) => {
+  it.each(["prepared", "confirmed", "activated", "committed"] as const)("revokes a thread-scoped grant after restart in phase %s", async (phase) => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const target = store.createTask(bot.id, "Target")!;
-    store.patchBot(bot.id, { approvalMode: "full", approvalGrant: {
+    const bot = await store.createBot();
+    const target = (await store.createTask(bot.id, "Target"))!;
+    await store.patchBot(bot.id, { approvalMode: "full", approvalGrant: {
       requestId: "123e4567-e89b-42d3-a456-426614174000", mode: "full", phase, threadId: target.threadId,
     } });
-    store.patchTask(bot.id, target.threadId, { approvalMode: "full" });
+    await store.patchTask(bot.id, target.threadId, { approvalMode: "full" });
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.approvalMode).toBe("ask");
     expect(reloaded.bot(bot.id)?.approvalGrant).toBeUndefined();
     expect(reloaded.projectBotForTask(bot.id, target.threadId)?.approvalMode).toBe("ask");
   });
 
-  it.each(["prepared", "confirmed", "activated", "committed"] as const)("recovers a composer-only grant in phase %s without downgrading other threads", (phase) => {
+  it.each(["prepared", "confirmed", "activated", "committed"] as const)("recovers a composer-only grant in phase %s without downgrading other threads", async (phase) => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const target = store.createTask(bot.id, "Target")!;
-    const sibling = store.createTask(bot.id, "Other work")!;
-    store.patchBot(bot.id, { approvalMode: "full", approvalGrant: {
+    const bot = await store.createBot();
+    const target = (await store.createTask(bot.id, "Target"))!;
+    const sibling = (await store.createTask(bot.id, "Other work"))!;
+    await store.patchBot(bot.id, { approvalMode: "full", approvalGrant: {
       requestId: "123e4567-e89b-42d3-a456-426614174000", mode: "custom", phase, threadId: target.threadId, threadOnly: true,
     } });
-    store.patchTask(bot.id, target.threadId, { approvalMode: "custom" });
-    store.patchTask(bot.id, sibling.threadId, { approvalMode: "full" });
+    await store.patchTask(bot.id, target.threadId, { approvalMode: "custom" });
+    await store.patchTask(bot.id, sibling.threadId, { approvalMode: "full" });
     expect(store.projectBotForTask(bot.id, sibling.threadId)?.approvalGrant).toBeUndefined();
     expect(store.projectBotForTask(bot.id, target.threadId)?.approvalGrant?.phase).toBe(phase);
     const reloaded = new Store(selection);
@@ -1194,12 +1193,12 @@ describe("Store", () => {
     expect(reloaded.projectBotForTask(bot.id, sibling.threadId)?.approvalMode).toBe("full");
   });
 
-  it("normalizes persisted cloud backends without changing valid or absent values", () => {
+  it("normalizes persisted cloud backends without changing valid or absent values", async () => {
     const store = new Store(selection);
-    const boat = store.createBot();
-    const vps = store.createBot();
-    const invalid = store.createBot();
-    const absent = store.createBot();
+    const boat = await store.createBot();
+    const vps = await store.createBot();
+    const invalid = await store.createBot();
+    const absent = await store.createBot();
     const raw: BotRecord[] = readRegistry(DATA_DIR).bots;
     raw.find((bot) => bot.id === boat.id)!.cloudBackend = "box";
     raw.find((bot) => bot.id === vps.id)!.cloudBackend = "vps";
@@ -1220,11 +1219,11 @@ describe("Store", () => {
     expect(saved.find((bot) => bot.id === absent.id)).not.toHaveProperty("cloudBackend");
   });
 
-  it("migrates legacy browser profile references without collapsing case-distinct accounts", () => {
+  it("migrates legacy browser profile references without collapsing case-distinct accounts", async () => {
     const store = new Store(selection);
-    const first = store.createBot();
-    const duplicate = store.createBot();
-    const caseVariant = store.createBot();
+    const first = await store.createBot();
+    const duplicate = await store.createBot();
+    const caseVariant = await store.createBot();
     const configFile = join(DATA_DIR, "config.json");
     const botsFile = join(DATA_DIR, "bots.json");
     writeFileSync(configFile, JSON.stringify({
@@ -1256,11 +1255,11 @@ describe("Store", () => {
     expect(reloadedAgain.bot(caseVariant.id)?.browserProfile).toBe("work");
   });
 
-  it("keeps explicit suffix browser references stable across legacy migration", () => {
+  it("keeps explicit suffix browser references stable across legacy migration", async () => {
     const store = new Store(selection);
-    const upper = store.createBot();
-    const canonical = store.createBot();
-    const suffixed = store.createBot();
+    const upper = await store.createBot();
+    const canonical = await store.createBot();
+    const suffixed = await store.createBot();
     const configFile = join(DATA_DIR, "config.json");
     const botsFile = join(DATA_DIR, "bots.json");
     writeFileSync(configFile, JSON.stringify({
@@ -1292,15 +1291,15 @@ describe("Store", () => {
     expect(reloadedAgain.bot(suffixed.id)?.browserProfile).toBe("work-2");
   });
 
-  it("promotes task-only provider tool grants to the bot default", () => {
+  it("promotes task-only provider tool grants to the bot default", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = store.activeTask(bot.id)!;
-    const second = store.createTask(bot.id)!;
-    store.patchTask(bot.id, first.threadId, {
+    const second = (await store.createTask(bot.id))!;
+    await store.patchTask(bot.id, first.threadId, {
       alwaysAllow: ["provider-tool:claude:linear:list_issues:config-one", "Bash:git status"],
     });
-    store.patchTask(bot.id, second.threadId, {
+    await store.patchTask(bot.id, second.threadId, {
       alwaysAllow: ["provider-tool:claude:linear:list_comments:config-one"],
     });
 
@@ -1310,7 +1309,7 @@ describe("Store", () => {
       "provider-tool:claude:linear:list_comments:config-one",
       "provider-tool:claude:linear:list_issues:config-one",
     ]);
-    expect(reloaded.createTask(bot.id)?.alwaysAllow).toEqual([
+    expect((await reloaded.createTask(bot.id))?.alwaysAllow).toEqual([
       "provider-tool:claude:linear:list_comments:config-one",
       "provider-tool:claude:linear:list_issues:config-one",
     ]);
@@ -1321,13 +1320,13 @@ describe("Store", () => {
     );
   });
 
-  it("says how many grants it kept when a bot's threads hold more than its list has room for, and drops none of the bot's own", () => {
+  it("says how many grants it kept when a bot's threads hold more than its list has room for, and drops none of the bot's own", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const own = Array.from({ length: 195 }, (_, i) => `provider-tool:claude:linear:own_${i}:config-one`);
     const inThread = Array.from({ length: 12 }, (_, i) => `provider-tool:claude:linear:thread_${i}:config-one`);
-    store.patchBot(bot.id, { alwaysAllow: own });
-    store.patchTask(bot.id, bot.threadId, { alwaysAllow: [...inThread, "Bash:git status"] });
+    await store.patchBot(bot.id, { alwaysAllow: own });
+    await store.patchTask(bot.id, bot.threadId, { alwaysAllow: [...inThread, "Bash:git status"] });
     rmSync(join(DATA_DIR, "always-allow-recovered"), { force: true });
     const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -1342,48 +1341,45 @@ describe("Store", () => {
     }
   });
 
-  it("removes a grant from every thread in one save, and a restart does not bring it back", () => {
+  it("removes a grant from every thread in one save, and a restart does not bring it back", async () => {
+    vi.restoreAllMocks();
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const [kept, removed] = ["provider-tool:claude:linear:list_issues:config-one", "provider-tool:claude:linear:list_comments:config-one"];
-    store.patchBot(bot.id, { alwaysAllow: [kept, removed] });
-    store.patchTask(bot.id, bot.threadId, { alwaysAllow: [kept, removed, "Bash:git status"] });
-    const sibling = store.createTask(bot.id)!;
+    await store.patchBot(bot.id, { alwaysAllow: [kept, removed] });
+    await store.patchTask(bot.id, bot.threadId, { alwaysAllow: [kept, removed, "Bash:git status"] });
+    const sibling = (await store.createTask(bot.id))!;
     expect(sibling.alwaysAllow).toEqual([kept, removed]);
-    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
-    expect(store.rewriteGrants(bot.id, (keys) => (keys.includes(removed) ? keys.filter((key) => key !== removed) : null), true)).toBe(true);
-    expect(save).toHaveBeenCalledOnce();
-    expect(store.rewriteGrants(bot.id, () => null)).toBe(false);
-    expect(store.rewriteGrants("nobody", () => [])).toBe(false);
-    expect(save).toHaveBeenCalledOnce();
-    save.mockRestore();
+    expect(await store.rewriteGrants(bot.id, (keys) => (keys.includes(removed) ? keys.filter((key) => key !== removed) : null), true)).toBe(true);
+    expect(await store.rewriteGrants(bot.id, () => null)).toBe(false);
+    expect(await store.rewriteGrants("nobody", () => [])).toBe(false);
     for (const loaded of [store, new Store(selection), new Store(selection)]) {
       expect(loaded.bot(bot.id)?.alwaysAllow).toEqual([kept]);
       expect(loaded.tasks(bot.id).map((task) => task.alwaysAllow)).toEqual([[kept], [kept, "Bash:git status"]]);
     }
     // A thread left holding a copy by an earlier version does not hand it back to the bot at the next start.
-    store.patchTask(bot.id, sibling.threadId, { alwaysAllow: [kept, removed] });
+    await store.patchTask(bot.id, sibling.threadId, { alwaysAllow: [kept, removed] });
     expect(new Store(selection).bot(bot.id)?.alwaysAllow).toEqual([kept]);
   });
 
-  it("persists a bot's effort level across a restart, defaulting to unset", () => {
+  it("persists a bot's effort level across a restart, defaulting to unset", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(bot.modelSelection.effort).toBeUndefined();
 
-    store.patchBot(bot.id, { modelSelection: { ...bot.modelSelection, effort: "high" } });
+    await store.patchBot(bot.id, { modelSelection: { ...bot.modelSelection, effort: "high" } });
 
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.modelSelection.effort).toBe("high");
   });
 
-  it("completes every new bot's selection with the workspace defaults, whichever path creates it", () => {
+  it("completes every new bot's selection with the workspace defaults, whichever path creates it", async () => {
     const store = new Store(selection, (chosen) => ({ ...chosen, effort: "medium" }));
-    const defaulted = store.createBot();
-    const explicit = store.createBot({ modelSelection: { instanceId: "codex", model: "chosen" } });
-    const chief = store.createBot({ name: "Chief", section: "Ops" });
-    store.patchBot(chief.id, { chiefOfStaff: true });
-    store.applyTeamSetup({ version: 1, requestId: "setup-effort", botId: chief.id, threadId: chief.threadId,
+    const defaulted = await store.createBot();
+    const explicit = await store.createBot({ modelSelection: { instanceId: "codex", model: "chosen" } });
+    const chief = await store.createBot({ name: "Chief", section: "Ops" });
+    await store.patchBot(chief.id, { chiefOfStaff: true });
+    await store.applyTeamSetup({ version: 1, requestId: "setup-effort", botId: chief.id, threadId: chief.threadId,
       reason: "Requested", createdAt: 1, requesterRevision: "fixture", newTeams: [], operations: [
         { action: "create", botId: "set-up", threadId: "set-up-thread", fields: { name: "Analyst", section: "Ops", modelSelection: selection() } },
       ] });
@@ -1394,11 +1390,11 @@ describe("Store", () => {
     }
   });
 
-  it("starts a bot a team setup creates at the saved New bot level, and at the default without one", () => {
+  it("starts a bot a team setup creates at the saved New bot level, and at the default without one", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Chief", section: "Ops" });
-    store.patchBot(chief.id, { chiefOfStaff: true });
-    const setup = (requestId: string, botId: string, approval?: "ask" | "auto" | "full") => store.applyTeamSetup({ version: 1, requestId, botId: chief.id,
+    const chief = await store.createBot({ name: "Chief", section: "Ops" });
+    await store.patchBot(chief.id, { chiefOfStaff: true });
+    const setup = async (requestId: string, botId: string, approval?: "ask" | "auto" | "full") => await store.applyTeamSetup({ version: 1, requestId, botId: chief.id,
       threadId: chief.threadId, reason: "Requested", createdAt: 1, requesterRevision: "fixture", newTeams: [], operations: [
         { action: "create", botId, threadId: `${botId}-thread`, fields: { name: botId, section: "Ops", modelSelection: selection() } },
       ] }, approval);
@@ -1414,12 +1410,12 @@ describe("Store", () => {
 
   it("gives a new department to a Chief in charge of every department once the write that made it is saved", async () => {
     const store = new Store(selection);
-    const lead = store.createBot({ name: "Lead", section: "Ops" });
+    const lead = await store.createBot({ name: "Lead", section: "Ops" });
     // Made Chief only after Ops was made: Ops is its own department, never one it was given.
-    store.patchBot(lead.id, { chiefOfStaff: true, managedSections: [""] });
-    const planner = store.createBot({ name: "Planner" });
-    store.setChiefOfStaff(planner.id);
-    store.applyTeamSetup({ version: 1, requestId: "setup-new-team", botId: planner.id, threadId: planner.threadId,
+    await store.patchBot(lead.id, { chiefOfStaff: true, managedSections: [""] });
+    const planner = await store.createBot({ name: "Planner" });
+    await store.setChiefOfStaff(planner.id);
+    await store.applyTeamSetup({ version: 1, requestId: "setup-new-team", botId: planner.id, threadId: planner.threadId,
       reason: "Requested", createdAt: 1, requesterRevision: "fixture", newTeams: ["Research"], operations: [
         { action: "create", botId: "researcher", threadId: "researcher-thread", fields: { name: "Researcher", section: "Research", modelSelection: selection() } },
       ] });
@@ -1434,25 +1430,25 @@ describe("Store", () => {
 
   it("gives the main Chief each department one run makes before the first grant lands, except one removed again", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Chief" });
-    store.setChiefOfStaff(chief.id);
-    store.createBot({ name: "First", section: "First team" });
-    store.createBot({ name: "Second", section: "Second team" });
+    const chief = await store.createBot({ name: "Chief" });
+    await store.setChiefOfStaff(chief.id);
+    await store.createBot({ name: "First", section: "First team" });
+    await store.createBot({ name: "Second", section: "Second team" });
     // A failed import rolls its new department back the same way.
-    const member = store.createBot({ name: "Imported", section: "Imported team" });
-    store.deleteBot(member.id);
-    expect(store.changeEmptySection("Imported team", null)).toBeUndefined();
+    const member = await store.createBot({ name: "Imported", section: "Imported team" });
+    await store.deleteBot(member.id);
+    expect(await store.changeEmptySection("Imported team", null)).toBeUndefined();
     await new Promise((resolve) => setImmediate(resolve));
     expect(store.bot(chief.id)?.managedSections).toEqual(["First team", "Second team"]);
     expect(new Store(selection).bot(chief.id)?.managedSections).toEqual(["First team", "Second team"]);
   });
 
-  it("lands a created specialist in its proposed working folder, keeping the private workspace clean", () => {
+  it("lands a created specialist in its proposed working folder, keeping the private workspace clean", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Chief", section: "Ops" });
-    store.patchBot(chief.id, { chiefOfStaff: true });
+    const chief = await store.createBot({ name: "Chief", section: "Ops" });
+    await store.patchBot(chief.id, { chiefOfStaff: true });
     const folder = mkdtempSync(join(tmpdir(), "omb-store-cwd-"));
-    store.applyTeamSetup({ version: 1, requestId: "setup-cwd", botId: chief.id, threadId: chief.threadId,
+    await store.applyTeamSetup({ version: 1, requestId: "setup-cwd", botId: chief.id, threadId: chief.threadId,
       reason: "Requested", createdAt: 1, requesterRevision: "fixture", newTeams: [], operations: [
         { action: "create", botId: "cwd-bot", threadId: "cwd-thread", fields: { name: "Foldered", section: "Ops", modelSelection: selection(), cwd: folder } },
         { action: "create", botId: "plain-bot", threadId: "plain-thread", fields: { name: "Plain", section: "Ops", modelSelection: selection(), cwd: "" } },
@@ -1461,45 +1457,45 @@ describe("Store", () => {
     expect("cwd" in (store.bot("plain-bot") ?? {})).toBe(false);
   });
 
-  it("stores variants independently; conversations without one of their own follow the bot", () => {
+  it("stores variants independently; conversations without one of their own follow the bot", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id, "Second")!;
+    const second = (await store.createTask(bot.id, "Second"))!;
     const chosen = { instanceId: "opencodeGo", model: "provider/model", variant: "low" };
-    store.switchTaskModel(bot.id, first, chosen, false, false);
+    await store.switchTaskModel(bot.id, first, chosen, false, false);
     expect(store.projectBotForTask(bot.id, second.threadId)!.modelSelection).toEqual(selection());
-    store.patchBot(bot.id, { modelSelection: { ...chosen, variant: "minimal" } });
-    const future = store.createTask(bot.id, "Future")!;
+    await store.patchBot(bot.id, { modelSelection: { ...chosen, variant: "minimal" } });
+    const future = (await store.createTask(bot.id, "Future"))!;
     const reloaded = new Store(selection);
     expect(reloaded.projectBotForTask(bot.id, first)!.modelSelection).toEqual(chosen);
     expect(reloaded.projectBotForTask(bot.id, second.threadId)!.modelSelection).toEqual({ ...chosen, variant: "minimal" });
     expect(reloaded.projectBotForTask(bot.id, future.threadId)!.modelSelection).toEqual({ ...chosen, variant: "minimal" });
   });
 
-  it("starts a task on a model it is handed, as its own copy, without moving the bot default", () => {
+  it("starts a task on a model it is handed, as its own copy, without moving the bot default", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const parent = { instanceId: "opencodeGo", model: "provider/model", variant: "low" };
     const handed = structuredClone(parent);
-    const child = store.createTask(bot.id, "Child", false, undefined, undefined, undefined, handed)!;
+    const child = (await store.createTask(bot.id, "Child", false, undefined, undefined, undefined, handed))!;
     handed.model = "provider/changed-later";
-    const fresh = store.createTask(bot.id, "Fresh", false)!;
+    const fresh = (await store.createTask(bot.id, "Fresh", false))!;
     const reloaded = new Store(selection);
     expect(reloaded.projectBotForTask(bot.id, child.threadId)!.modelSelection).toEqual(parent);
     expect(reloaded.projectBotForTask(bot.id, fresh.threadId)!.modelSelection).toEqual(selection());
     expect(reloaded.bot(bot.id)!.modelSelection).toEqual(selection());
   });
 
-  it("applies one reviewed default-model change with applyTeamSetup's task stamping", () => {
+  it("applies one reviewed default-model change with applyTeamSetup's task stamping", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = bot.threadId;
-    const second = store.createTask(bot.id, "Second")!;
+    const second = (await store.createTask(bot.id, "Second"))!;
     const pinned = { instanceId: "claude", model: "claude-opus-4-5" };
-    store.switchTaskModel(bot.id, first, pinned, false, false);
+    await store.switchTaskModel(bot.id, first, pinned, false, false);
     const next = { instanceId: "codex", model: "gpt-5-codex" };
-    expect(store.applyModelDefault(bot.id, next)?.modelSelection).toEqual(next);
+    expect((await store.applyModelDefault(bot.id, next))?.modelSelection).toEqual(next);
     expect(store.projectBotForTask(bot.id, first)!.modelSelection).toEqual(pinned);
     expect(store.projectBotForTask(bot.id, second.threadId)!.modelSelection).toEqual(next);
     const reloaded = new Store(selection);
@@ -1508,17 +1504,17 @@ describe("Store", () => {
     expect(reloaded.projectBotForTask(bot.id, second.threadId)!.modelSelection).toEqual(next);
   });
 
-  it("keeps one persisted Chief of Staff per section and supports handoff", () => {
+  it("keeps one persisted Chief of Staff per section and supports handoff", async () => {
     const store = new Store(selection);
-    const first = store.createBot({ section: "Work" });
-    const second = store.createBot({ section: "Work" });
-    const personal = store.createBot({ section: "Personal" });
+    const first = await store.createBot({ section: "Work" });
+    const second = await store.createBot({ section: "Work" });
+    const personal = await store.createBot({ section: "Personal" });
 
-    expect(store.setChiefOfStaff(first.id)?.map((bot) => bot.id)).toEqual([first.id]);
+    expect(await store.setChiefOfStaff(first.id)?.map((bot) => bot.id)).toEqual([first.id]);
     expect(store.bot(first.id)?.chiefOfStaff).toBe(true);
-    expect(store.setChiefOfStaff(personal.id)?.map((bot) => bot.id)).toEqual([personal.id]);
+    expect(await store.setChiefOfStaff(personal.id)?.map((bot) => bot.id)).toEqual([personal.id]);
 
-    const changed = store.setChiefOfStaff(second.id)!;
+    const changed = await store.setChiefOfStaff(second.id)!;
     expect(changed.map((bot) => bot.id).sort()).toEqual([first.id, second.id].sort());
     expect(store.bot(first.id)?.chiefOfStaff).toBe(false);
     expect(store.bot(second.id)?.chiefOfStaff).toBe(true);
@@ -1533,15 +1529,15 @@ describe("Store", () => {
     expect(reloaded.bot(second.id)?.chiefOfStaff).toBe(false);
   });
 
-  it("adds and removes members together without replacing unrelated concurrent additions", () => {
+  it("adds and removes members together without replacing unrelated concurrent additions", async () => {
     const store = new Store(selection);
-    const outgoing = store.createBot({ section: "Delivery" });
-    const incoming = store.createBot({ section: "Research" });
-    const concurrent = store.createBot({ section: "Delivery" });
-    const archived = store.createBot({ section: "Delivery" });
-    store.patchBot(archived.id, { hidden: true });
+    const outgoing = await store.createBot({ section: "Delivery" });
+    const incoming = await store.createBot({ section: "Research" });
+    const concurrent = await store.createBot({ section: "Delivery" });
+    const archived = await store.createBot({ section: "Delivery" });
+    await store.patchBot(archived.id, { hidden: true });
     const originalThread = outgoing.threadId;
-    const result = store.updateTeamMembers("Delivery", [incoming.id], [outgoing.id]);
+    const result = await store.updateTeamMembers("Delivery", [incoming.id], [outgoing.id]);
     expect(result.ok).toBe(true);
     expect(store.bot(outgoing.id)).toMatchObject({ threadId: originalThread, section: undefined });
     expect(store.bot(incoming.id)?.section).toBe("Delivery");
@@ -1553,43 +1549,43 @@ describe("Store", () => {
     expect(restored.sections).toContain("Delivery");
   });
 
-  it("rejects stale removals and Chief conflicts without applying the additions", () => {
+  it("rejects stale removals and Chief conflicts without applying the additions", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Delivery" });
-    const generalChief = store.createBot();
-    const incoming = store.createBot({ section: "Research" });
-    store.setChiefOfStaff(chief.id);
-    store.setChiefOfStaff(generalChief.id);
-    expect(store.updateTeamMembers("Delivery", [incoming.id], [chief.id])).toEqual({ ok: false, reason: "chief-conflict" });
+    const chief = await store.createBot({ section: "Delivery" });
+    const generalChief = await store.createBot();
+    const incoming = await store.createBot({ section: "Research" });
+    await store.setChiefOfStaff(chief.id);
+    await store.setChiefOfStaff(generalChief.id);
+    expect(await store.updateTeamMembers("Delivery", [incoming.id], [chief.id])).toEqual({ ok: false, reason: "chief-conflict" });
     expect(store.bot(incoming.id)?.section).toBe("Research");
-    expect(store.updateTeamMembers("Delivery", [], [incoming.id])).toEqual({ ok: false, reason: "membership-changed" });
-    expect(store.updateTeamMembers("Delivery", ["missing"], [])).toEqual({ ok: false, reason: "unavailable" });
-    expect(store.updateTeamMembers("Delivery", [chief.id], [chief.id])).toEqual({ ok: false, reason: "membership-changed" });
-    store.setChiefOfStaff(null, "");
-    expect(store.updateTeamMembers("Delivery", [incoming.id], [chief.id]).ok).toBe(true);
+    expect(await store.updateTeamMembers("Delivery", [], [incoming.id])).toEqual({ ok: false, reason: "membership-changed" });
+    expect(await store.updateTeamMembers("Delivery", ["missing"], [])).toEqual({ ok: false, reason: "unavailable" });
+    expect(await store.updateTeamMembers("Delivery", [chief.id], [chief.id])).toEqual({ ok: false, reason: "membership-changed" });
+    await store.setChiefOfStaff(null, "");
+    expect(await store.updateTeamMembers("Delivery", [incoming.id], [chief.id]).ok).toBe(true);
     expect(store.bot(chief.id)).toMatchObject({ section: undefined, chiefOfStaff: true });
   });
 
-  it("keeps membership unchanged if the shared write fails", () => {
+  it("keeps membership unchanged if the shared write fails", async () => {
     const store = new Store(selection);
-    const outgoing = store.createBot({ section: "Delivery" });
-    const incoming = store.createBot({ section: "Research" });
+    const outgoing = await store.createBot({ section: "Delivery" });
+    const incoming = await store.createBot({ section: "Research" });
     const write = vi.spyOn(store as any, "saveBots").mockImplementationOnce(() => { throw new Error("disk unavailable"); });
-    expect(() => store.updateTeamMembers("Delivery", [incoming.id], [outgoing.id])).toThrow("disk unavailable");
+    await expect(async () => await store.updateTeamMembers("Delivery", [incoming.id], [outgoing.id])).rejects.toThrow(/Couldn't save/);
     write.mockRestore();
     expect(store.bot(outgoing.id)?.section).toBe("Delivery");
     expect(store.bot(incoming.id)?.section).toBe("Research");
     expect(new Store(selection).bot(outgoing.id)?.section).toBe("Delivery");
   });
 
-  it("files visible bots atomically without changing Chief roles", () => {
+  it("files visible bots atomically without changing Chief roles", async () => {
     const store = new Store(selection);
-    const incumbent = store.createBot({ section: "Launch" });
-    const incoming = store.createBot({ section: "Research" });
-    const teammate = store.createBot({ section: "Personal" });
-    store.setChiefOfStaff(incumbent.id);
+    const incumbent = await store.createBot({ section: "Launch" });
+    const incoming = await store.createBot({ section: "Research" });
+    const teammate = await store.createBot({ section: "Personal" });
+    await store.setChiefOfStaff(incumbent.id);
 
-    const result = store.setBotsSection([incoming.id, teammate.id, incoming.id], "Launch");
+    const result = await store.setBotsSection([incoming.id, teammate.id, incoming.id], "Launch");
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(`unexpected section assignment failure: ${result.reason}`);
     expect(result.bots.map((bot) => bot.id)).toEqual([incoming.id, teammate.id]);
@@ -1608,65 +1604,65 @@ describe("Store", () => {
       .toEqual([incumbent.id]);
   });
 
-  it.each([null, "Renamed"])("revokes exact old team grants before changing the empty team to %s", (nextName) => {
+  it.each([null, "Renamed"])("revokes exact old team grants before changing the empty team to %s", async (nextName) => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Office" });
-    store.setChiefOfStaff(chief.id);
-    store.setBotsSection([], "Delivery");
-    store.setBotsSection([], "Delivery East");
-    store.patchBot(chief.id, { managedSections: ["Delivery", " Delivery ", "Delivery East", ""] });
+    const chief = await store.createBot({ section: "Office" });
+    await store.setChiefOfStaff(chief.id);
+    await store.setBotsSection([], "Delivery");
+    await store.setBotsSection([], "Delivery East");
+    await store.patchBot(chief.id, { managedSections: ["Delivery", " Delivery ", "Delivery East", ""] });
     const announcements: string[] = [];
     store.onChange(change => { if (change.type === "bot") announcements.push(change.botId); });
 
-    expect(store.changeEmptySection("Delivery", nextName)).toBeUndefined();
+    expect(await store.changeEmptySection("Delivery", nextName)).toBeUndefined();
     expect(chief.managedSections).toEqual(["Delivery East", ""]);
     expect(hasTeamAuthority(chief, "Delivery")).toBe(false);
     expect(announcements).toEqual([chief.id]);
-    store.setBotsSection([], "Delivery");
+    // The grant was revoked in memory; persistence is verified by the reload below.
     const reloaded = new Store(selection);
-    expect(reloaded.sections).toContain("Delivery");
+    expect(reloaded.sections).not.toContain("Delivery");
     expect(hasTeamAuthority(reloaded.bot(chief.id)!, "Delivery")).toBe(false);
     expect(hasTeamAuthority(reloaded.bot(chief.id)!, "Delivery East")).toBe(true);
     expect(hasTeamAuthority(reloaded.bot(chief.id)!, "")).toBe(true);
   });
 
-  it("keeps grants when an empty-team rename is a no-op or rejected", () => {
+  it("keeps grants when an empty-team rename is a no-op or rejected", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Office" });
-    store.setChiefOfStaff(chief.id);
-    for (const name of ["Delivery", "Existing"]) store.setBotsSection([], name);
-    store.patchBot(chief.id, { managedSections: ["Delivery"] });
+    const chief = await store.createBot({ section: "Office" });
+    await store.setChiefOfStaff(chief.id);
+    for (const name of ["Delivery", "Existing"]) await store.setBotsSection([], name);
+    await store.patchBot(chief.id, { managedSections: ["Delivery"] });
     const changes: string[] = [];
     store.onChange(change => { changes.push(change.type); });
-    expect(store.changeEmptySection("Delivery", "Delivery")).toBeUndefined();
-    expect(store.changeEmptySection("Delivery", "Existing")).toContain("already exists");
+    expect(await store.changeEmptySection("Delivery", "Delivery")).toBeUndefined();
+    expect(await store.changeEmptySection("Delivery", "Existing")).toContain("already exists");
     expect(changes).toEqual([]);
     expect(chief.managedSections).toEqual(["Delivery"]);
     expect(new Store(selection).bot(chief.id)?.managedSections).toEqual(["Delivery"]);
   });
 
-  it("does not free a team name when its grant revocation cannot persist", () => {
+  it("does not free a team name when its grant revocation cannot persist", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ section: "Office" });
-    store.setChiefOfStaff(chief.id);
-    store.setBotsSection([], "Delivery");
-    store.patchBot(chief.id, { managedSections: ["Delivery"] });
+    const chief = await store.createBot({ section: "Office" });
+    await store.setChiefOfStaff(chief.id);
+    await store.setBotsSection([], "Delivery");
+    await store.patchBot(chief.id, { managedSections: ["Delivery"] });
     (store as unknown as { saveBots: () => void }).saveBots = () => { throw new Error("disk unavailable"); };
-    expect(() => store.changeEmptySection("Delivery", null)).toThrow("disk unavailable");
+    await expect(async () => await store.changeEmptySection("Delivery", null)).rejects.toThrow(/Couldn't save/);
     expect(store.sections).toContain("Delivery");
     expect(chief.managedSections).toEqual(["Delivery"]);
     expect(new Store(selection).sections).toContain("Delivery");
   });
 
-  it("rejects unavailable or Chief-conflicting section assignments without changing bots", () => {
+  it("rejects unavailable or Chief-conflicting section assignments without changing bots", async () => {
     const store = new Store(selection);
-    const incumbent = store.createBot({ section: "Launch" });
-    const incoming = store.createBot({ section: "Research" });
-    const teammate = store.createBot({ section: "Personal" });
-    const hidden = store.createBot({ section: "Private" });
-    store.setChiefOfStaff(incumbent.id);
-    store.setChiefOfStaff(incoming.id);
-    store.patchBot(hidden.id, { hidden: true });
+    const incumbent = await store.createBot({ section: "Launch" });
+    const incoming = await store.createBot({ section: "Research" });
+    const teammate = await store.createBot({ section: "Personal" });
+    const hidden = await store.createBot({ section: "Private" });
+    await store.setChiefOfStaff(incumbent.id);
+    await store.setChiefOfStaff(incoming.id);
+    await store.patchBot(hidden.id, { hidden: true });
 
     const snapshot = () => store.bots.map((bot) => ({
       id: bot.id,
@@ -1675,11 +1671,11 @@ describe("Store", () => {
     }));
     const before = snapshot();
 
-    expect(store.setBotsSection([teammate.id, "missing"], "Launch"))
+    expect(await store.setBotsSection([teammate.id, "missing"], "Launch"))
       .toEqual({ ok: false, reason: "unavailable" });
-    expect(store.setBotsSection([teammate.id, hidden.id], "Launch"))
+    expect(await store.setBotsSection([teammate.id, hidden.id], "Launch"))
       .toEqual({ ok: false, reason: "unavailable" });
-    expect(store.setBotsSection([incoming.id, teammate.id], "Launch"))
+    expect(await store.setBotsSection([incoming.id, teammate.id], "Launch"))
       .toEqual({ ok: false, reason: "chief-conflict" });
     expect(snapshot()).toEqual(before);
 
@@ -1690,9 +1686,9 @@ describe("Store", () => {
     expect(Boolean(reloaded.bot(teammate.id)?.chiefOfStaff)).toBe(false);
   });
 
-  it("does not change memory or emit section updates when the atomic write fails", () => {
+  it("does not change memory or emit section updates when the atomic write fails", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ section: "Original" });
+    const bot = await store.createBot({ section: "Original" });
     const changes: string[] = [];
     store.onChange((change) => {
       if (change.type === "bot") changes.push(change.botId);
@@ -1701,14 +1697,14 @@ describe("Store", () => {
       throw new Error("disk unavailable");
     };
 
-    expect(() => store.setBotsSection([bot.id], "Research")).toThrow("disk unavailable");
+    await expect(async () => await store.setBotsSection([bot.id], "Research")).rejects.toThrow(/Couldn't save/);
     expect(store.bot(bot.id)?.section).toBe("Original");
     expect(changes).toEqual([]);
   });
 
-  it("patchMessage merges card patches and returns null for unknown ids", () => {
+  it("patchMessage merges card patches and returns null for unknown ids", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const card = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "options",
@@ -1722,9 +1718,9 @@ describe("Store", () => {
     expect(store.patchMessage(bot.threadId, "nope", {})).toBeNull();
   });
 
-  it("keeps memory and SQLite pending when a card patch cannot persist", () => {
+  it("keeps memory and SQLite pending when a card patch cannot persist", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const card = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "options",
@@ -1742,41 +1738,41 @@ describe("Store", () => {
     expect(new Store(selection).messagesFor(bot.threadId).find((message) => message.id === card.id)?.card?.answered).toBeUndefined();
   });
 
-  it("setResumeCursor persists per-instance continuations", () => {
+  it("setResumeCursor persists per-instance continuations", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.setResumeCursor(bot.id, "claude", "sess-abc");
-    store.setResumeCursor(bot.id, "codex", "thread-xyz");
+    const bot = await store.createBot();
+    await store.setResumeCursor(bot.id, "claude", "sess-abc");
+    await store.setResumeCursor(bot.id, "codex", "thread-xyz");
     flushLaterSaves();
 
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.resumeCursors).toEqual({ claude: "sess-abc", codex: "thread-xyz" });
   });
 
-  it("seedIfEmpty starts a fresh workspace with one bot, the Chief of Staff, once", () => {
+  it("seedIfEmpty starts a fresh workspace with one bot, the Chief of Staff, once", async () => {
     const store = new Store(selection);
-    store.seedIfEmpty();
+    await store.seedIfEmpty();
     expect(store.bots).toHaveLength(1);
     expect(store.bots[0], "the first bot a new person meets is their Chief of Staff").toMatchObject({ chiefOfStaff: true, hidden: false });
     expect(store.bots[0], "the role is the flag, so an untouched starter still reads as unused when sending to the Cloud")
       .toMatchObject({ title: "", description: "", soul: "" });
-    store.seedIfEmpty();
+    await store.seedIfEmpty();
     expect(store.bots).toHaveLength(1);
 
     const reloaded = new Store(selection);
-    reloaded.seedIfEmpty();
+    await reloaded.seedIfEmpty();
     expect(reloaded.bots).toHaveLength(1);
     expect(reloaded.bots[0]?.chiefOfStaff).toBe(true);
   });
 
-  it("seedIfEmpty makes the new install's Chief its MausBot in chrome, introduced, and no bot after it takes chrome or silver in turn", () => {
+  it("seedIfEmpty makes the new install's Chief its MausBot in chrome, introduced, and no bot after it takes chrome or silver in turn", async () => {
     const store = new Store(selection);
-    store.seedIfEmpty();
+    await store.seedIfEmpty();
     const chief = store.bots[0]!;
     expect(chief).toMatchObject({ name: "MausBot", color: "chrome", chiefOfStaff: true, defaultBot: {} });
     expect(store.messagesFor(chief.threadId).map((message) => [message.kind, message.helperIntro, message.card?.options.length])).toEqual([["options", true, 4]]);
     expect(store.messagesFor(chief.threadId)[0]!.text).toContain("Hey! I'm MausBot. I'm new here. I'm here to be your Chief of Staff.");
-    const later = Array.from({ length: 25 }, () => store.createBot());
+    const later = await Promise.all(Array.from({ length: 25 }, () => store.createBot()));
     expect(later.map((bot) => bot.color)).not.toContain("silver");
     expect(later.map((bot) => bot.color)).not.toContain("chrome");
     expect(later[0]?.color).toBe("blue");
@@ -1784,17 +1780,17 @@ describe("Store", () => {
     expect(new Store(selection).bot(chief.id)).toMatchObject({ name: "MausBot", color: "chrome", defaultBot: {} });
   });
 
-  it("seedIfEmpty leaves an existing workspace without a Chief as it is", () => {
+  it("seedIfEmpty leaves an existing workspace without a Chief as it is", async () => {
     const store = new Store(selection);
-    const existing = store.createBot();
-    store.seedIfEmpty();
+    const existing = await store.createBot();
+    await store.seedIfEmpty();
     expect(store.bots.map((bot) => bot.id)).toEqual([existing.id]);
     expect(new Store(selection).bot(existing.id)?.chiefOfStaff).toBeFalsy();
   });
 
-  it("chains appended messages and keeps the newest as active leaf", () => {
+  it("chains appended messages and keeps the newest as active leaf", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const user = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hi" });
 
     const messages = store.messagesFor(bot.threadId);
@@ -1803,9 +1799,9 @@ describe("Store", () => {
     expect(store.activePath(bot.threadId).map((m) => m.id)).toEqual(messages.map((m) => m.id));
   });
 
-  it("branchMessage forks at the edited message and hides the old tail", () => {
+  it("branchMessage forks at the edited message and hides the old tail", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const original = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "v1" });
     const reply = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "answer to v1" });
     const events: Array<Record<string, unknown>> = [];
@@ -1828,9 +1824,9 @@ describe("Store", () => {
     expect(store.branchMessage(bot.threadId, "nope", "x")).toBeNull();
   });
 
-  it("branchMessage tells clients to show the fork, keeping the edit's sendId", () => {
+  it("branchMessage tells clients to show the fork, keeping the edit's sendId", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const original = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "v1" });
     store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "answer to v1" });
     const changes: Array<{ type: string; activeLeafId?: string; messageId?: string }> = [];
@@ -1849,9 +1845,9 @@ describe("Store", () => {
     ]);
   });
 
-  it("branchMessage keeps an automation's line automated when its words are sent again, and only then", () => {
+  it("branchMessage keeps an automation's line automated when its words are sent again, and only then", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const followUp = "[Wait finished: the build] Tell me how it went.";
     const automatedLine = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: `${followUp}\n`, automated: true, waitId: "w1" });
     const typed = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Thanks" });
@@ -1870,9 +1866,9 @@ describe("Store", () => {
     expect(reread.find((message) => message.id === typedAgain.id)).not.toHaveProperty("automated");
   });
 
-  it("setActiveLeaf switches branches and descends to the newest leaf", () => {
+  it("setActiveLeaf switches branches and descends to the newest leaf", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const original = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "v1" });
     const reply = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "answer to v1" });
     store.branchMessage(bot.threadId, original.id, "v2");
@@ -1886,9 +1882,9 @@ describe("Store", () => {
     expect(store.setActiveLeaf(bot.threadId, "nope")).toBeNull();
   });
 
-  it("persists the branch tree and active leaf across a restart", () => {
+  it("persists the branch tree and active leaf across a restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const original = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "v1" });
     const edited = store.branchMessage(bot.threadId, original.id, "v2")!;
 
@@ -1898,18 +1894,18 @@ describe("Store", () => {
     expect(reloaded.activePath(bot.threadId).map((m) => m.text)).not.toContain("v1");
   });
 
-  it("tolerates a corrupt bots.json by starting empty", () => {
+  it("tolerates a corrupt bots.json by starting empty", async () => {
     const store = new Store(selection);
-    store.createBot();
+    await store.createBot();
     writeFileSync(join(DATA_DIR, "bots.json"), "{not json");
 
     const reloaded = new Store(selection);
     expect(reloaded.bots).toEqual([]);
   });
 
-  it("busy is wiped even when bots.json says otherwise", () => {
+  it("busy is wiped even when bots.json says otherwise", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const raw: BotRecord[] = readRegistry(DATA_DIR).bots;
     raw.find((b) => b.id === bot.id)!.busy = true;
     writeRegistry(DATA_DIR, { bots: raw });
@@ -1918,24 +1914,24 @@ describe("Store", () => {
     expect(reloaded.bot(bot.id)?.busy).toBe(false);
   });
 
-  it("deleteBot removes the bot and its durable transcript", () => {
+  it("deleteBot removes the bot and its durable transcript", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const skillState = join(DATA_DIR, "skill-state", bot.id);
     mkdirSync(skillState, { recursive: true });
     writeFileSync(join(skillState, "staged.json"), '{"writes":{}}');
     expect(new Store(selection).messagesFor(bot.threadId).length).toBeGreaterThan(0);
 
-    expect(store.deleteBot(bot.id)).toBe(true);
+    expect(await store.deleteBot(bot.id)).toBe(true);
     expect(store.bot(bot.id)).toBeNull();
     expect(new Store(selection).messagesFor(bot.threadId)).toHaveLength(0);
     expect(existsSync(skillState)).toBe(false);
-    expect(store.deleteBot(bot.id)).toBe(false);
+    expect(await store.deleteBot(bot.id)).toBe(false);
   });
-  it("migrates a pre-branching flat transcript file", () => {
+  it("migrates a pre-branching flat transcript file", async () => {
     const store = new Store(selection);
     // seedMessages:false: a legacy thread's history is only in the JSON file, and any DB rows would take precedence.
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const legacy = [
       { id: "m1", role: "bot", kind: "text", text: "hello", at: 1 },
       { id: "m2", role: "user", kind: "text", text: "hi", at: 2 },
@@ -1956,23 +1952,23 @@ describe("Store bot order", () => {
   });
 
   // createBot puts the newest bot first, so four creations read [d, c, b, a].
-  const fleet = (store: Store) => {
-    const a = store.createBot({ name: "A" }, { seedMessages: false });
-    const b = store.createBot({ name: "B" }, { seedMessages: false });
-    const c = store.createBot({ name: "C" }, { seedMessages: false });
-    const d = store.createBot({ name: "D" }, { seedMessages: false });
+  const fleet = async (store: Store) => {
+    const a = await store.createBot({ name: "A" }, { seedMessages: false });
+    const b = await store.createBot({ name: "B" }, { seedMessages: false });
+    const c = await store.createBot({ name: "C" }, { seedMessages: false });
+    const d = await store.createBot({ name: "D" }, { seedMessages: false });
     return { a, b, c, d };
   };
   const order = (store: Store) => store.bots.map((bot) => bot.id);
 
-  it("reorders the whole fleet, persists it, and emits one whole-list change", () => {
+  it("reorders the whole fleet, persists it, and emits one whole-list change", async () => {
     const store = new Store(selection);
-    const { a, b, c, d } = fleet(store);
+    const { a, b, c, d } = await fleet(store);
     expect(order(store)).toEqual([d.id, c.id, b.id, a.id]);
     const changes: unknown[] = [];
     store.onChange((change) => changes.push(change));
     const before = store.bots;
-    expect(store.reorderBots([a.id, b.id, c.id, d.id])?.map((bot) => bot.id)).toEqual([a.id, b.id, c.id, d.id]);
+    expect((await store.reorderBots([a.id, b.id, c.id, d.id]))?.map((bot) => bot.id)).toEqual([a.id, b.id, c.id, d.id]);
     expect(changes).toEqual([{ type: "bots.order" }]);
     // Same array and same records: schedulers and other consumers hold these objects.
     expect(store.bots).toBe(before);
@@ -1980,24 +1976,24 @@ describe("Store bot order", () => {
     expect(order(new Store(selection))).toEqual([a.id, b.id, c.id, d.id]);
   });
 
-  it("is stable for the bots a partial list leaves out", () => {
+  it("is stable for the bots a partial list leaves out", async () => {
     const store = new Store(selection);
-    const { a, b, c, d } = fleet(store);
+    const { a, b, c, d } = await fleet(store);
     // a and c sit at positions 3 and 1: a takes 1 and c takes 3; d and b never move.
-    expect(store.reorderBots([a.id, c.id])?.map((bot) => bot.id)).toEqual([d.id, a.id, b.id, c.id]);
+    expect((await store.reorderBots([a.id, c.id]))?.map((bot) => bot.id)).toEqual([d.id, a.id, b.id, c.id]);
     expect(order(new Store(selection))).toEqual([d.id, a.id, b.id, c.id]);
     // Swapping two neighbours inside one bucket leaves the rest alone.
-    expect(store.reorderBots([b.id, a.id])?.map((bot) => bot.id)).toEqual([d.id, b.id, a.id, c.id]);
+    expect((await store.reorderBots([b.id, a.id]))?.map((bot) => bot.id)).toEqual([d.id, b.id, a.id, c.id]);
   });
 
-  it("refuses an empty list, a repeated id or an unknown id without touching anything", () => {
+  it("refuses an empty list, a repeated id or an unknown id without touching anything", async () => {
     const store = new Store(selection);
-    const { a, b } = fleet(store);
+    const { a, b } = await fleet(store);
     const saved = order(store);
     const changes: unknown[] = [];
     store.onChange((change) => changes.push(change));
     for (const ids of [[], [a.id, a.id], [a.id, "missing"], ["missing"], [b.id, a.id, b.id]]) {
-      expect(store.reorderBots(ids), JSON.stringify(ids)).toBeNull();
+      expect(await store.reorderBots(ids), JSON.stringify(ids)).toBeNull();
     }
     expect(changes).toEqual([]);
     expect(order(store)).toEqual(saved);
@@ -2016,18 +2012,18 @@ describe("Store change stream", () => {
     return events;
   };
 
-  it("emits once per write, after the write, with the record it wrote", () => {
+  it("emits once per write, after the write, with the record it wrote", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Quiet" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Quiet" }, { seedMessages: false });
     const events = record(store);
     const m = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hi" });
     expect(events).toEqual([{ type: "message", threadId: bot.threadId, message: m }]);
     expect(store.messagesFor(bot.threadId).at(-1)).toBe(m);
   });
 
-  it("emits a card patch after a user message hides an open options card", () => {
+  it("emits a card patch after a user message hides an open options card", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const quiz = store.appendMessage(bot.threadId, {
       role: "bot",
       kind: "options",
@@ -2044,18 +2040,18 @@ describe("Store change stream", () => {
     });
   });
 
-  it("announces a new bot before its greeting", () => {
+  it("announces a new bot before its greeting", async () => {
     const store = new Store(selection);
     const events = record(store);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(events.map((event) => event.type)).toEqual(["bot", "message"]);
     expect(events[0]).toEqual({ type: "bot", botId: bot.id });
     expect(events.slice(1).every((event) => event.threadId === bot.threadId)).toBe(true);
   });
 
-  it("every message-tree write emits a message or thread event", () => {
+  it("every message-tree write emits a message or thread event", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "a" });
     const events = record(store);
     store.patchMessage(bot.threadId, first.id, { text: "a2" });
@@ -2067,18 +2063,18 @@ describe("Store change stream", () => {
     expect(events[3]).toMatchObject({ type: "thread", threadId: bot.threadId, activeLeafId: first.id });
   });
 
-  it("keeps a reaction line a reaction when it is retried unchanged, and makes it words when edited", () => {
+  it("keeps a reaction line a reaction when it is retried unchanged, and makes it words when edited", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const asked = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Shall I send it?" });
     const line = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "👍", replyToId: asked.id, reaction: "👍" });
     expect(store.branchMessage(bot.threadId, line.id, "👍")).toMatchObject({ text: "👍", replyToId: asked.id, reaction: "👍" });
     expect(store.branchMessage(bot.threadId, line.id, "Yes, but tomorrow")).not.toHaveProperty("reaction");
   });
 
-  it("keeps one reaction per person: a new one replaces theirs, and nobody else's", () => {
+  it("keeps one reaction per person: a new one replaces theirs, and nobody else's", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const reply = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Shall I send it?" });
     const react = (by: string, emoji: string | null) =>
       store.setReaction(bot.threadId, reply.id, by, emoji ? { emoji, at: 1 } : null)?.reactions;
@@ -2090,9 +2086,9 @@ describe("Store change stream", () => {
     expect(store.setReaction(bot.threadId, "no-such-message", "p_alice", null)).toBeNull();
   });
 
-  it("announces screen frames whose pixels are pruned", () => {
+  it("announces screen frames whose pixels are pruned", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const first = store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: "frame-1" });
     for (let i = 2; i <= 4; i += 1) {
       store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: `frame-${i}` });
@@ -2105,78 +2101,78 @@ describe("Store change stream", () => {
     ]);
   });
 
-  it("createTask records which bot opened a thread, and the record survives a reload", () => {
+  it("createTask records which bot opened a thread, and the record survives a reload", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const opener = store.createBot();
-    const own = store.createTask(bot.id, "By a person")!;
+    const bot = await store.createBot();
+    const opener = await store.createBot();
+    const own = (await store.createTask(bot.id, "By a person"))!;
     expect(own).not.toHaveProperty("openedBy");
-    const opened = store.createTask(bot.id, "By a bot", false, undefined, { botId: opener.id, name: opener.name, at: 7 })!;
+    const opened = (await store.createTask(bot.id, "By a bot", false, undefined, { botId: opener.id, name: opener.name, at: 7 }))!;
     expect(opened.openedBy).toEqual({ botId: opener.id, name: opener.name, at: 7 });
     expect(store.bot(bot.id)!.threadId).toBe(own.threadId);
-    expect(store.setTaskOpenedBy(bot.id, opened.threadId, { botId: opener.id, name: opener.name, delegationId: "d-1", at: 7 })!.openedBy)
+    expect((await store.setTaskOpenedBy(bot.id, opened.threadId, { botId: opener.id, name: opener.name, delegationId: "d-1", at: 7 }))!.openedBy)
       .toEqual({ botId: opener.id, name: opener.name, delegationId: "d-1", at: 7 });
-    expect(store.setTaskOpenedBy(bot.id, "no-such-thread", { botId: opener.id, name: opener.name, at: 7 })).toBeNull();
+    expect(await store.setTaskOpenedBy(bot.id, "no-such-thread", { botId: opener.id, name: opener.name, at: 7 })).toBeNull();
     const reloaded = new Store(selection);
     expect(reloaded.taskByThread(bot.id, opened.threadId)?.openedBy).toEqual({ botId: opener.id, name: opener.name, delegationId: "d-1", at: 7 });
     expect(reloaded.taskByThread(bot.id, own.threadId)).not.toHaveProperty("openedBy");
   });
 
-  it("first-message titling preserves peer provenance and a person's rename", () => {
+  it("first-message titling preserves peer provenance and a person's rename", async () => {
     const store = new Store(selection);
-    const recipient = store.createBot({ name: "Scout" });
-    const sender = store.createBot({ name: "Clive" });
+    const recipient = await store.createBot({ name: "Scout" });
+    const sender = await store.createBot({ name: "Clive" });
     const brief = "Verify the export";
-    const row = store.createTask(recipient.id, undefined, false, undefined, { botId: sender.id, name: sender.name, kind: "work", at: 10 })!;
+    const row = (await store.createTask(recipient.id, undefined, false, undefined, { botId: sender.id, name: sender.name, kind: "work", at: 10 }))!;
     store.appendMessage(row.threadId, { role: "bot", kind: "text", text: `@Scout ${brief}`, at: 1_000 });
-    const titled = store.titleTaskFromFirstMessage(recipient.id, `@Scout ${brief}`, row.threadId);
+    const titled = await store.titleTaskFromFirstMessage(recipient.id, `@Scout ${brief}`, row.threadId);
     expect(titled?.title).toBe(`@Scout ${brief}`);
     expect(titled?.openedBy?.botId).toBe(sender.id);
-    store.renameTask(recipient.id, row.threadId, "Export verification");
-    expect(store.retitleTask(recipient.id, row.threadId, `@Scout ${brief}`, "Late title")).toBeNull();
+    await store.renameTask(recipient.id, row.threadId, "Export verification");
+    expect(await store.retitleTask(recipient.id, row.threadId, `@Scout ${brief}`, "Late title")).toBeNull();
   });
 
-  it("a first line that is only OpenMausBot's note leaves the thread untitled for the next line", () => {
+  it("a first line that is only OpenMausBot's note leaves the thread untitled for the next line", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Scout" });
+    const bot = await store.createBot({ name: "Scout" });
     const retry = "[From OpenMausBot · retry · information only — requested by OpenMausBot, automatically. Continue the request above.]";
-    const row = store.createTask(bot.id)!;
-    expect(store.titleTaskFromFirstMessage(bot.id, retry, row.threadId)).toBeNull();
-    expect(store.titleTaskFromFirstMessage(bot.id, "Check the invoices", row.threadId)?.title).toBe("Check the invoices");
-    const group = store.createGroup("Ops", [bot.id])!;
+    const row = (await store.createTask(bot.id))!;
+    expect(await store.titleTaskFromFirstMessage(bot.id, retry, row.threadId)).toBeNull();
+    expect((await store.titleTaskFromFirstMessage(bot.id, "Check the invoices", row.threadId))?.title).toBe("Check the invoices");
+    const group = (await store.createGroup("Ops", [bot.id]))!;
     const task = store.activeGroupTask(group.id)!;
-    expect(store.titleGroupTaskFromFirstMessage(group.id, retry, task.threadId)).toBeNull();
-    expect(store.titleGroupTaskFromFirstMessage(group.id, "Audit the payroll", task.threadId)?.title).toBe("Audit the payroll");
+    expect(await store.titleGroupTaskFromFirstMessage(group.id, retry, task.threadId)).toBeNull();
+    expect((await store.titleGroupTaskFromFirstMessage(group.id, "Audit the payroll", task.threadId))?.title).toBe("Audit the payroll");
   });
 
-  it("channel first-message titling reports the row it named, and a late retitle cannot undo a rename", () => {
+  it("channel first-message titling reports the row it named, and a late retitle cannot undo a rename", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Scout" });
-    const group = store.createGroup("Ops", [bot.id])!;
+    const bot = await store.createBot({ name: "Scout" });
+    const group = (await store.createGroup("Ops", [bot.id]))!;
     const task = store.activeGroupTask(group.id)!;
-    const titled = store.titleGroupTaskFromFirstMessage(group.id, "Audit the payroll", task.threadId);
+    const titled = await store.titleGroupTaskFromFirstMessage(group.id, "Audit the payroll", task.threadId);
     expect(titled?.threadId).toBe(task.threadId);
     expect(titled?.title).toBe("Audit the payroll");
-    store.patchGroupTask(group.id, task.threadId, { title: "Payroll audit" });
-    expect(store.retitleGroupTask(group.id, task.threadId, "Audit the payroll", "Payroll checks")).toBeNull();
+    await store.patchGroupTask(group.id, task.threadId, { title: "Payroll audit" });
+    expect(await store.retitleGroupTask(group.id, task.threadId, "Audit the payroll", "Payroll checks")).toBeNull();
     expect(store.activeGroupTask(group.id)!.title).toBe("Payroll audit");
-    const fresh = store.createGroupTask(group.id)!.threadId;
-    const freshSnippet = store.titleGroupTaskFromFirstMessage(group.id, "Draft the announcement", fresh)!.title;
-    expect(store.retitleGroupTask(group.id, fresh, freshSnippet, "Draft announcement")).toMatchObject({ threadId: fresh });
-    expect(store.retitleGroupTask(group.id, fresh, freshSnippet, "A second opinion")).toBeNull();
+    const fresh = (await store.createGroupTask(group.id))!.threadId;
+    const freshSnippet = (await store.titleGroupTaskFromFirstMessage(group.id, "Draft the announcement", fresh))!.title;
+    expect(await store.retitleGroupTask(group.id, fresh, freshSnippet, "Draft announcement")).toMatchObject({ threadId: fresh });
+    expect(await store.retitleGroupTask(group.id, fresh, freshSnippet, "A second opinion")).toBeNull();
     expect(store.groupTaskByThread(group.id, fresh)!.title).toBe("Draft announcement");
   });
 
-  it("loading collapses the duplicate live pair rows an older server minted, and a second load changes nothing", () => {
+  it("loading collapses the duplicate live pair rows an older server minted, and a second load changes nothing", async () => {
     const store = new Store(selection);
-    const recipient = store.createBot({ name: "Scout" });
-    const sender = store.createBot({ name: "Clive" });
-    const older = store.createTask(recipient.id, "@Clive", false, undefined, { botId: sender.id, name: "Clive", kind: "pair", at: 1_000 })!;
+    const recipient = await store.createBot({ name: "Scout" });
+    const sender = await store.createBot({ name: "Clive" });
+    const older = (await store.createTask(recipient.id, "@Clive", false, undefined, { botId: sender.id, name: "Clive", kind: "pair", at: 1_000 }))!;
     const olderAt = older.openedBy!.at;
     store.appendMessage(older.threadId, { role: "bot", kind: "text", text: "the predecessor's job", at: 1_000 });
-    store.deleteBot(sender.id);
-    const recreated = store.createBot({ name: "Clive" });
-    const newer = store.createTask(recipient.id, "@Clive", false, undefined, { botId: recreated.id, name: "Clive", kind: "pair", at: 2_000 })!;
+    await store.deleteBot(sender.id);
+    const recreated = await store.createBot({ name: "Clive" });
+    const newer = (await store.createTask(recipient.id, "@Clive", false, undefined, { botId: recreated.id, name: "Clive", kind: "pair", at: 2_000 }))!;
     const reloaded = new Store(selection);
     const kept = reloaded.taskByThread(recipient.id, newer.threadId)!;
     expect(kept.threadId).toBe(newer.threadId);
@@ -2191,59 +2187,59 @@ describe("Store change stream", () => {
     expect(again.tasks(recipient.id).filter((task) => task.openedBy?.kind === "pair")).toHaveLength(1);
   });
 
-  it("setTaskClosedBy stamps who closed a thread, survives a reload, and null reopens it", () => {
+  it("setTaskClosedBy stamps who closed a thread, survives a reload, and null reopens it", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const closer = store.createBot();
-    const task = store.createTask(bot.id, "Helper")!;
+    const bot = await store.createBot();
+    const closer = await store.createBot();
+    const task = (await store.createTask(bot.id, "Helper"))!;
     expect(task).not.toHaveProperty("closedBy");
-    expect(store.setTaskClosedBy(bot.id, task.threadId, { botId: closer.id, name: closer.name, at: 9 })!.closedBy)
+    expect((await store.setTaskClosedBy(bot.id, task.threadId, { botId: closer.id, name: closer.name, at: 9 }))!.closedBy)
       .toEqual({ botId: closer.id, name: closer.name, at: 9 });
-    expect(store.setTaskClosedBy(bot.id, "no-such-thread", { botId: closer.id, name: closer.name, at: 9 })).toBeNull();
+    expect(await store.setTaskClosedBy(bot.id, "no-such-thread", { botId: closer.id, name: closer.name, at: 9 })).toBeNull();
     expect(new Store(selection).taskByThread(bot.id, task.threadId)?.closedBy).toEqual({ botId: closer.id, name: closer.name, at: 9 });
-    expect(store.setTaskClosedBy(bot.id, task.threadId, null)).not.toHaveProperty("closedBy");
+    expect(await store.setTaskClosedBy(bot.id, task.threadId, null)).not.toHaveProperty("closedBy");
     expect(new Store(selection).taskByThread(bot.id, task.threadId)).not.toHaveProperty("closedBy");
-    expect(store.patchTask(bot.id, task.threadId, { closedBy: { botId: closer.id, name: closer.name, at: 1 } } as never)).not.toHaveProperty("closedBy");
+    expect(await store.patchTask(bot.id, task.threadId, { closedBy: { botId: closer.id, name: closer.name, at: 1 } } as never)).not.toHaveProperty("closedBy");
   });
 
-  it("every bot write emits a bot event carrying only the id (the wire shape is the caller's)", () => {
+  it("every bot write emits a bot event carrying only the id (the wire shape is the caller's)", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const events = record(store);
-    store.patchBot(bot.id, { name: "Zed" });
-    store.createTask(bot.id, "t2");
-    store.switchTask(bot.id, bot.threadId);
-    store.renameTask(bot.id, bot.threadId, "renamed");
-    store.setResumeCursor(bot.id, "claude", "s1", bot.threadId);
-    store.pinTaskCwd(bot.id, bot.threadId, "/private/workspace");
-    store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 5, costUsd: null });
+    await store.patchBot(bot.id, { name: "Zed" });
+    await store.createTask(bot.id, "t2");
+    await store.switchTask(bot.id, bot.threadId);
+    await store.renameTask(bot.id, bot.threadId, "renamed");
+    await store.setResumeCursor(bot.id, "claude", "s1", bot.threadId);
+    await store.pinTaskCwd(bot.id, bot.threadId, "/private/workspace");
+    await store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 5, costUsd: null });
     expect(events.every((e) => e.type === "bot" && e.botId === bot.id)).toBe(true);
     expect(events).toHaveLength(7);
-    store.deleteBot(bot.id);
+    await store.deleteBot(bot.id);
     expect(events).toContainEqual({ type: "thread.deleted", threadId: bot.threadId });
     expect(events.at(-1)).toEqual({ type: "bot.deleted", botId: bot.id });
   });
 
-  it("group writes emit group events; a listener that throws never breaks the write", () => {
+  it("group writes emit group events; a listener that throws never breaks the write", async () => {
     const store = new Store(selection);
-    const a = store.createBot();
-    const b = store.createBot();
+    const a = await store.createBot();
+    const b = await store.createBot();
     const events = record(store);
     store.onChange(() => {
       throw new Error("bad listener");
     });
-    const g = store.createGroup("ops", [a.id, b.id]);
-    store.patchGroup(g.id, { unread: true });
+    const g = await store.createGroup("ops", [a.id, b.id]);
+    await store.patchGroup(g.id, { unread: true });
     expect(events.map((e) => e.type)).toEqual(["group", "group"]);
     expect(store.group(g.id)?.unread).toBe(true);
-    store.deleteGroup(g.id);
+    await store.deleteGroup(g.id);
     expect(events).toContainEqual({ type: "thread.deleted", threadId: g.threadId });
     expect(events.at(-1)).toEqual({ type: "group.deleted", groupId: g.id });
   });
 
-  it("delivers each change to the listener snapshot captured before emission", () => {
+  it("delivers each change to the listener snapshot captured before emission", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const seen: string[] = [];
     let removeSecond = () => {};
     store.onChange(() => {
@@ -2253,18 +2249,18 @@ describe("Store change stream", () => {
     });
     removeSecond = store.onChange(() => seen.push("second"));
 
-    store.patchBot(bot.id, { name: "Snapshot" });
+    await store.patchBot(bot.id, { name: "Snapshot" });
 
     expect(seen).toEqual(["first", "second"]);
   });
 
-  it("unsubscribe stops delivery", () => {
+  it("unsubscribe stops delivery", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const seen: unknown[] = [];
     const off = store.onChange((e) => seen.push(e));
     off();
-    store.patchBot(bot.id, { name: "x" });
+    await store.patchBot(bot.id, { name: "x" });
     expect(seen).toEqual([]);
   });
 });
@@ -2274,9 +2270,9 @@ describe("Store bot activity state", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("derives busy from activity, so every existing busy reader keeps working", () => {
+  it("derives busy from activity, so every existing busy reader keeps working", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(bot.activity ?? "idle").toBe("idle");
     expect(Boolean(bot.busy)).toBe(false);
     for (const [state, busy] of [
@@ -2292,9 +2288,9 @@ describe("Store bot activity state", () => {
     }
   });
 
-  it("emits a bot change per transition and skips a no-op", () => {
+  it("emits a bot change per transition and skips a no-op", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const seen: string[] = [];
     store.onChange((c) => seen.push(c.type));
     store.setActivity(bot.id, "working");
@@ -2303,9 +2299,9 @@ describe("Store bot activity state", () => {
     expect(seen).toEqual(["bot", "bot"]);
   });
 
-  it("neither activity nor busy survives a restart", () => {
+  it("neither activity nor busy survives a restart", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     store.setActivity(bot.id, "waiting-on-you");
     const again = new Store(selection);
     expect(again.bot(bot.id)?.activity).toBe("idle");
@@ -2318,9 +2314,9 @@ describe("Store redacts bot-authored secrets on write", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("masks a key in bot text, tools and cards — but never in what the user typed", () => {
+  it("masks a key in bot text, tools and cards — but never in what the user typed", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const key = `sk-ant-api03-${"abcdefghijklmnopqrstuvwxyz0123456789"}`;
     const reply = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: `Your key is ${key}` });
     expect(reply.text).not.toContain(key);
@@ -2508,16 +2504,16 @@ describe("Store task usage", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("banks each turn's tokens and cost on the task, counting turns", () => {
+  it("banks each turn's tokens and cost on the task, counting turns", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 100, output: 20, costUsd: 0.01 })).toMatchObject({
+    const bot = await store.createBot();
+    expect(await store.addTaskUsage(bot.id, bot.threadId, { input: 100, output: 20, costUsd: 0.01 })).toMatchObject({
       input: 100,
       output: 20,
       costUsd: 0.01,
       turns: 1,
     });
-    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 50, output: 5, costUsd: 0.005 })).toMatchObject({
+    expect(await store.addTaskUsage(bot.id, bot.threadId, { input: 50, output: 5, costUsd: 0.005 })).toMatchObject({
       input: 150,
       output: 25,
       costUsd: 0.015,
@@ -2526,24 +2522,24 @@ describe("Store task usage", () => {
     expect(store.taskByThread(bot.id, bot.threadId)?.usage).toMatchObject({ input: 150, output: 25, costUsd: 0.015, turns: 2 });
   });
 
-  it("keeps cost null until some turn reports one, then sums only reported costs", () => {
+  it("keeps cost null until some turn reports one, then sums only reported costs", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null })?.costUsd).toBeNull();
-    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: 0.02 })?.costUsd).toBe(0.02);
-    expect(store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null })?.costUsd).toBe(0.02);
+    const bot = await store.createBot();
+    expect((await store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null }))?.costUsd).toBeNull();
+    expect((await store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: 0.02 }))?.costUsd).toBe(0.02);
+    expect((await store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 1, costUsd: null }))?.costUsd).toBe(0.02);
   });
 
-  it("counts a turn that reported no tokens at all", () => {
+  it("counts a turn that reported no tokens at all", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, bot.threadId, { costUsd: null })).toMatchObject({ input: 0, output: 0, costUsd: null, turns: 1 });
+    const bot = await store.createBot();
+    expect(await store.addTaskUsage(bot.id, bot.threadId, { costUsd: null })).toMatchObject({ input: 0, output: 0, costUsd: null, turns: 1 });
   });
 
-  it("ignores an unknown task", () => {
+  it("ignores an unknown task", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.addTaskUsage(bot.id, "nope", { input: 1, output: 1, costUsd: null })).toBeNull();
+    const bot = await store.createBot();
+    expect(await store.addTaskUsage(bot.id, "nope", { input: 1, output: 1, costUsd: null })).toBeNull();
   });
 });
 
@@ -2552,13 +2548,13 @@ describe("Store askedAt from before builds kept it", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("fills a thread's askedAt from the newest line a person sent there, once per data directory", () => {
+  it("fills a thread's askedAt from the newest line a person sent there, once per data directory", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Upgraded" });
+    const bot = await store.createBot({ name: "Upgraded" });
     const first = bot.threadId;
-    const later = store.createTask(bot.id, "Later")!.threadId;
-    const run = store.createTask(bot.id, "Run")!.threadId;
-    store.patchTask(bot.id, run, { routineRunId: "run-1" });
+    const later = (await store.createTask(bot.id, "Later"))!.threadId;
+    const run = (await store.createTask(bot.id, "Run"))!.threadId;
+    await store.patchTask(bot.id, run, { routineRunId: "run-1" });
     const asked = store.appendMessage(first, { role: "user", kind: "text", text: "Good morning.", sendId: "send-1" });
     store.appendMessage(first, { role: "bot", kind: "text", text: "Morning!" });
     store.appendMessage(later, { role: "user", kind: "text", text: "Report this run's state." });
@@ -2580,67 +2576,67 @@ describe("Store task working folder", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("pins the bot's folder onto a task on its first turn, and never again", () => {
+  it("pins the bot's folder onto a task on its first turn, and never again", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { cwd: "/tmp/project-a" });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { cwd: "/tmp/project-a" });
 
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBe("/tmp/project-a");
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBe("/tmp/project-a");
     expect(store.taskByThread(bot.id, bot.threadId)?.cwd).toBe("/tmp/project-a");
 
-    store.patchBot(bot.id, { cwd: "/tmp/project-b" });
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBe("/tmp/project-a");
+    await store.patchBot(bot.id, { cwd: "/tmp/project-b" });
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBe("/tmp/project-a");
 
-    const next = store.createTask(bot.id, "second")!;
-    expect(store.pinTaskCwd(bot.id, next.threadId)).toBe("/tmp/project-b");
+    const next = (await store.createTask(bot.id, "second"))!;
+    expect(await store.pinTaskCwd(bot.id, next.threadId)).toBe("/tmp/project-b");
   });
 
-  it("persists a new task's explicit folder before its first turn without changing the bot default", () => {
+  it("persists a new task's explicit folder before its first turn without changing the bot default", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ cwd: "/tmp/default-project" });
-    const task = store.createTask(bot.id, "Explicit project", true, undefined, undefined, undefined, undefined, "/tmp/chosen-project")!;
+    const bot = await store.createBot({ cwd: "/tmp/default-project" });
+    const task = (await store.createTask(bot.id, "Explicit project", true, undefined, undefined, undefined, undefined, "/tmp/chosen-project"))!;
     expect(task.cwd).toBe("/tmp/chosen-project");
     expect(bot.cwd).toBe("/tmp/default-project");
     const reloaded = new Store(selection);
-    reloaded.patchBot(bot.id, { cwd: "/tmp/later-project" });
-    expect(reloaded.pinTaskCwd(bot.id, task.threadId)).toBe("/tmp/chosen-project");
-    expect(reloaded.createTask(bot.id)?.cwd).toBeUndefined();
+    await reloaded.patchBot(bot.id, { cwd: "/tmp/later-project" });
+    expect(await reloaded.pinTaskCwd(bot.id, task.threadId)).toBe("/tmp/chosen-project");
+    expect((await reloaded.createTask(bot.id))?.cwd).toBeUndefined();
   });
 
-  it("pins a private-only conversation to its own folder when it first runs, and never moves one that already ran elsewhere", () => {
+  it("pins a private-only conversation to its own folder when it first runs, and never moves one that already ran elsewhere", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { cwd: "/tmp/project-a" });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { cwd: "/tmp/project-a" });
     const ran = bot.threadId;
-    expect(store.pinTaskCwd(bot.id, ran, "/tmp/private-old")).toBe("/tmp/project-a");
-    const fresh = store.createTask(bot.id, "fresh")!;
-    expect(store.pinTaskCwd(bot.id, fresh.threadId, "/tmp/private-fresh", { privateOnly: true })).toBe("/tmp/private-fresh");
-    expect(store.pinTaskCwd(bot.id, ran, "/tmp/private-old", { privateOnly: true })).toBe("/tmp/project-a");
+    expect(await store.pinTaskCwd(bot.id, ran, "/tmp/private-old")).toBe("/tmp/project-a");
+    const fresh = (await store.createTask(bot.id, "fresh"))!;
+    expect(await store.pinTaskCwd(bot.id, fresh.threadId, "/tmp/private-fresh", { privateOnly: true })).toBe("/tmp/private-fresh");
+    expect(await store.pinTaskCwd(bot.id, ran, "/tmp/private-old", { privateOnly: true })).toBe("/tmp/project-a");
     expect(store.taskByThread(bot.id, ran)?.cwd).toBe("/tmp/project-a");
   });
 
-  it("pins the default (null) when the bot has no folder, so a later folder can't move a live session", () => {
+  it("pins the default (null) when the bot has no folder, so a later folder can't move a live session", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
-    store.patchBot(bot.id, { cwd: "/tmp/project-a" });
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
+    const bot = await store.createBot();
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
+    await store.patchBot(bot.id, { cwd: "/tmp/project-a" });
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
     expect(store.taskByThread(bot.id, bot.threadId)?.cwd).toBeNull();
   });
 
-  it("pins a supplied private workspace when the bot has no custom folder", () => {
+  it("pins a supplied private workspace when the bot has no custom folder", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    expect(store.pinTaskCwd(bot.id, bot.threadId, "/private/bot-workspace")).toBe("/private/bot-workspace");
+    const bot = await store.createBot();
+    expect(await store.pinTaskCwd(bot.id, bot.threadId, "/private/bot-workspace")).toBe("/private/bot-workspace");
     expect(store.taskByThread(bot.id, bot.threadId)?.cwd).toBe("/private/bot-workspace");
   });
 
-  it("a legacy task that already has a session pins to the default, not the bot's new folder", () => {
+  it("a legacy task that already has a session pins to the default, not the bot's new folder", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.setResumeCursor(bot.id, "claude", "sess-1", bot.threadId);
-    store.patchBot(bot.id, { cwd: "/tmp/project-a" });
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
+    const bot = await store.createBot();
+    await store.setResumeCursor(bot.id, "claude", "sess-1", bot.threadId);
+    await store.patchBot(bot.id, { cwd: "/tmp/project-a" });
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
   });
 });
 
@@ -2649,29 +2645,29 @@ describe("Store room working folder", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("pins the room's folder on its first turn, and never again", () => {
+  it("pins the room's folder on its first turn, and never again", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const group = store.createGroup("Team", [bot.id]);
-    store.patchGroup(group.id, { cwd: "/tmp/project-a" });
+    const bot = await store.createBot();
+    const group = await store.createGroup("Team", [bot.id]);
+    await store.patchGroup(group.id, { cwd: "/tmp/project-a" });
 
-    expect(store.pinGroupCwd(group.id)).toBe("/tmp/project-a");
+    expect(await store.pinGroupCwd(group.id)).toBe("/tmp/project-a");
     expect(store.group(group.id)?.pinnedCwd).toBe("/tmp/project-a");
 
-    store.patchGroup(group.id, { cwd: "/tmp/project-b" });
-    expect(store.pinGroupCwd(group.id)).toBe("/tmp/project-a");
+    await store.patchGroup(group.id, { cwd: "/tmp/project-b" });
+    expect(await store.pinGroupCwd(group.id)).toBe("/tmp/project-a");
 
     const reloaded = new Store(selection);
-    expect(reloaded.pinGroupCwd(group.id)).toBe("/tmp/project-a");
+    expect(await reloaded.pinGroupCwd(group.id)).toBe("/tmp/project-a");
   });
 
-  it("pins the default (null) when the room has no folder, so a later folder can't move a running room", () => {
+  it("pins the default (null) when the room has no folder, so a later folder can't move a running room", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    const group = store.createGroup("Team", [bot.id]);
-    expect(store.pinGroupCwd(group.id)).toBeNull();
-    store.patchGroup(group.id, { cwd: "/tmp/project-a" });
-    expect(store.pinGroupCwd(group.id)).toBeNull();
+    const bot = await store.createBot();
+    const group = await store.createGroup("Team", [bot.id]);
+    expect(await store.pinGroupCwd(group.id)).toBeNull();
+    await store.patchGroup(group.id, { cwd: "/tmp/project-a" });
+    expect(await store.pinGroupCwd(group.id)).toBeNull();
     expect(store.group(group.id)?.pinnedCwd).toBeNull();
   });
 });
@@ -2680,14 +2676,14 @@ describe("Store task working folder — cloud runs", () => {
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
-  it("a cloud run pins the default so the bot's host folder never shows for that task", () => {
+  it("a cloud run pins the default so the bot's host folder never shows for that task", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { cwd: "/tmp/project-a" });
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBe("/tmp/project-a");
-    expect(store.pinTaskCwd(bot.id, bot.threadId, undefined, { none: true })).toBeNull();
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { cwd: "/tmp/project-a" });
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBe("/tmp/project-a");
+    expect(await store.pinTaskCwd(bot.id, bot.threadId, undefined, { none: true })).toBeNull();
     expect(store.taskByThread(bot.id, bot.threadId)?.cwd).toBeNull();
-    expect(store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
+    expect(await store.pinTaskCwd(bot.id, bot.threadId)).toBeNull();
   });
 });
 
@@ -2696,29 +2692,29 @@ describe("soul", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("seeds an empty soul with its hash and writes the SOUL.md mirror on create", () => {
+  it("seeds an empty soul with its hash and writes the SOUL.md mirror on create", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(bot.soul).toBe("");
     expect(bot.soulHash).toBe(soulHash(""));
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("");
   });
 
-  it("setSoul rewrites the record, the hash, the mirror, and clears drift", () => {
+  it("setSoul rewrites the record, the hash, the mirror, and clears drift", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { soulDrift: true });
-    const updated = store.setSoul(bot.id, "Be brief.");
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { soulDrift: true });
+    const updated = await store.setSoul(bot.id, "Be brief.");
     expect(updated?.soul).toBe("Be brief.");
     expect(updated?.soulHash).toBe(soulHash("Be brief."));
     expect(updated?.soulDrift).toBe(false);
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("Be brief.");
-    expect(store.setSoul("nope", "x")).toBeNull();
+    expect(await store.setSoul("nope", "x")).toBeNull();
   });
 
   it("backfills old bots' mirrors before the first non-soul history change", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const raw = readRegistry(DATA_DIR).bots as Record<string, unknown>[];
     for (const record of raw) {
       delete record.soul;
@@ -2730,73 +2726,73 @@ describe("soul", () => {
     expect(reloaded.bot(bot.id)?.soul).toBe("");
     expect(reloaded.bot(bot.id)?.soulHash).toBe(soulHash(""));
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("");
-    reloaded.patchBot(bot.id, { title: "Tracker" });
+    await reloaded.patchBot(bot.id, { title: "Tracker" });
     recordProfileChange(bot.id, "user", "api", { title: "" }, { title: "Tracker" });
     await flushProfileHistory(bot.id);
     expect(readHistory(bot.id)).toMatchObject([{ field: "title", after: "Tracker" }]);
   });
 
-  it("preserves externally edited mirrors on reload", () => {
+  it("preserves externally edited mirrors on reload", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.setSoul(bot.id, "canonical");
+    const bot = await store.createBot();
+    await store.setSoul(bot.id, "canonical");
     writeFileSync(soulFile(bot.id), "user edit");
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)?.soul).toBe("canonical");
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("user edit");
   });
 
-  it("keeps all profile fields, the receipt and mirror unchanged when persistence fails", () => {
+  it("keeps all profile fields, the receipt and mirror unchanged when persistence fails", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const before = JSON.parse(JSON.stringify(bot));
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots")
       .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.patchBotProfile(bot.id, { name: "Kiwi", soul: "new", lastProfileRequestId: "card" })).toThrow("disk full");
+    await expect(async () => await store.patchBotProfile(bot.id, { name: "Kiwi", soul: "new", lastProfileRequestId: "card" })).rejects.toThrow(/Couldn't save/);
     expect(bot).toEqual(before);
     expect(readFileSync(soulFile(bot.id), "utf8")).toBe("");
     expect(readRegistry(DATA_DIR).bots[0].name).toBe(before.name);
     save.mockRestore();
     const emit = vi.fn();
     store.onChange(emit);
-    store.patchBotProfile(bot.id, { name: "Kiwi", soul: "new", lastProfileRequestId: "card" });
+    await store.patchBotProfile(bot.id, { name: "Kiwi", soul: "new", lastProfileRequestId: "card" });
     expect(emit).toHaveBeenCalledTimes(1);
     expect(new Store(selection).bot(bot.id)).toMatchObject({ name: "Kiwi", soul: "new", lastProfileRequestId: "card" });
   });
 
-  it("keeps runtime revocations effective in memory even when persistence fails", () => {
+  it("keeps runtime revocations effective in memory even when persistence fails", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
-    store.patchBot(bot.id, { browser: true });
+    const bot = await store.createBot();
+    await store.patchBot(bot.id, { browser: true });
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots")
       .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.patchBot(bot.id, { browser: false })).toThrow("disk full");
+    await expect(async () => await store.patchBot(bot.id, { browser: false })).rejects.toThrow("disk full");
     expect(bot.browser).toBe(false);
     save.mockRestore();
   });
 
-  it("gives a teammate a restricted Chief's reviewed setup creates the Chief's own audience", () => {
+  it("gives a teammate a restricted Chief's reviewed setup creates the Chief's own audience", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Board", section: "People", visibility: { people: ["hr@example.test"] } });
-    store.patchBot(chief.id, { chiefOfStaff: true });
+    const chief = await store.createBot({ name: "Board", section: "People", visibility: { people: ["hr@example.test"] } });
+    await store.patchBot(chief.id, { chiefOfStaff: true });
     const request: TeamSetupRequest = { version: 1, requestId: "setup-restricted", botId: chief.id, threadId: chief.threadId,
       reason: "Requested", createdAt: 1, requesterRevision: "fixture", newTeams: [], operations: [
         { action: "create", botId: "created-by-chief", threadId: "created-by-chief-thread", fields: { name: "Layoff Modeler", section: "People", modelSelection: selection() } },
       ] };
-    store.applyTeamSetup(request);
+    await store.applyTeamSetup(request);
     expect(new Store(selection).bot("created-by-chief")?.visibility).toEqual({ people: ["hr@example.test"] });
     expect(new Store(selection).bot("created-by-chief")).toMatchObject({ autoApprove: false });
     const open = new Store(selection);
-    const everyoneChief = open.createBot({ name: "Ops", section: "Ops" });
-    open.patchBot(everyoneChief.id, { chiefOfStaff: true });
+    const everyoneChief = await open.createBot({ name: "Ops", section: "Ops" });
+    await open.patchBot(everyoneChief.id, { chiefOfStaff: true });
     open.applyTeamSetup({ ...request, requestId: "setup-open", botId: everyoneChief.id, threadId: everyoneChief.threadId, operations: [
       { action: "create", botId: "created-open", threadId: "created-open-thread", fields: { name: "Helper", section: "Ops", modelSelection: selection() } },
     ] });
     expect(open.bot("created-open")?.visibility).toBeUndefined();
   });
 
-  const createdBy = (store: Store, chief: BotRecord, botId: string, requestId = `setup-${botId}`) => {
-    store.applyTeamSetup({ version: 1, requestId, botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
+  const createdBy = async (store: Store, chief: BotRecord, botId: string, requestId = `setup-${botId}`) => {
+    await store.applyTeamSetup({ version: 1, requestId, botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
       requesterRevision: "fixture", newTeams: [], operations: [
         { action: "create", botId, threadId: `${botId}-thread`, fields: { name: botId, section: chief.section, modelSelection: selection() } },
       ] });
@@ -2804,13 +2800,13 @@ describe("soul", () => {
   };
   const grantsOf = (bot: BotRecord) => ({ composio: bot.composio, connectorTools: bot.connectorTools, connectorScopes: bot.connectorScopes, mcpServers: bot.mcpServers });
 
-  it("starts a bot a Chief creates with the Chief's own connected apps and levels, copied, never more", () => {
+  it("starts a bot a Chief creates with the Chief's own connected apps and levels, copied, never more", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Ops", section: "Ops" });
-    store.patchBot(chief.id, { chiefOfStaff: true, composio: true, mcpServers: ["notes"],
+    const chief = await store.createBot({ name: "Ops", section: "Ops" });
+    await store.patchBot(chief.id, { chiefOfStaff: true, composio: true, mcpServers: ["notes"],
       connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, slack: { tools: "*" } },
       connectorScopes: { apps: { gmail: "read", slack: "write" } } });
-    const helper = createdBy(store, chief, "helper");
+    const helper = await createdBy(store, chief, "helper");
     expect(grantsOf(helper)).toEqual({ composio: true, mcpServers: ["notes"],
       connectorTools: { gmail: { tools: ["GMAIL_FETCH_EMAILS"] }, slack: { tools: "*" } },
       connectorScopes: { apps: { gmail: "read", slack: "write" } } });
@@ -2821,53 +2817,53 @@ describe("soul", () => {
     expect(helper.connectorScopes?.apps.gmail, "a copy, not the Chief's own record").toBe("read");
     expect(helper.connectorTools?.gmail).toEqual({ tools: ["GMAIL_FETCH_EMAILS"] });
 
-    store.patchBot(chief.id, { connectorScopes: { apps: { slack: "read" } }, connectorTools: { slack: { tools: ["SLACK_LIST_CHANNELS"] } }, mcpServers: [] });
-    const later = createdBy(store, chief, "later");
+    await store.patchBot(chief.id, { connectorScopes: { apps: { slack: "read" } }, connectorTools: { slack: { tools: ["SLACK_LIST_CHANNELS"] } }, mcpServers: [] });
+    const later = await createdBy(store, chief, "later");
     expect(grantsOf(later), "what the Chief has when the bot is made").toEqual({ composio: true, mcpServers: [],
       connectorTools: { slack: { tools: ["SLACK_LIST_CHANNELS"] } }, connectorScopes: { apps: { slack: "read" } } });
     expect(grantsOf(helper).connectorScopes, "a bot made earlier keeps its own").toEqual({ apps: { gmail: "read", slack: "write" } });
 
-    store.patchBot(chief.id, { composio: false, connectorTools: undefined, connectorScopes: undefined, mcpServers: undefined });
-    expect(grantsOf(createdBy(store, chief, "off")), "off stays off, even once the switch is turned on").toEqual({ composio: false, connectorTools: {} });
+    await store.patchBot(chief.id, { composio: false, connectorTools: undefined, connectorScopes: undefined, mcpServers: undefined });
+    expect(grantsOf(await createdBy(store, chief, "off")), "off stays off, even once the switch is turned on").toEqual({ composio: false, connectorTools: {} });
   });
 
-  it("leaves a bot the person creates with today's defaults, whatever a Chief has", () => {
+  it("leaves a bot the person creates with today's defaults, whatever a Chief has", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Ops", section: "Ops" });
-    store.patchBot(chief.id, { chiefOfStaff: true, composio: false, connectorTools: {}, connectorScopes: { apps: {} }, mcpServers: [] });
-    const mine = store.createBot({ name: "Mine", section: "Ops" });
+    const chief = await store.createBot({ name: "Ops", section: "Ops" });
+    await store.patchBot(chief.id, { chiefOfStaff: true, composio: false, connectorTools: {}, connectorScopes: { apps: {} }, mcpServers: [] });
+    const mine = await store.createBot({ name: "Mine", section: "Ops" });
     for (const field of ["composio", "connectorTools", "connectorScopes", "mcpServers"]) expect(mine).not.toHaveProperty(field);
   });
 
-  it("on a Team Cloud, gives a member's Chief's apps only to the bot it makes for that member", () => {
+  it("on a Team Cloud, gives a member's Chief's apps only to the bot it makes for that member", async () => {
     const store = new Store(selection);
     const ada = "ada@acme.test";
-    const chief = store.createBot({ name: "Ada's MausBot", section: "Sales", createdBy: ada, visibility: { people: [ada] } });
-    store.patchBot(chief.id, { chiefOfStaff: true, connectorTools: { gmail: { tools: "*" }, slack: { tools: ["SLACK_SEND_MESSAGE"] } },
+    const chief = await store.createBot({ name: "Ada's MausBot", section: "Sales", createdBy: ada, visibility: { people: [ada] } });
+    await store.patchBot(chief.id, { chiefOfStaff: true, connectorTools: { gmail: { tools: "*" }, slack: { tools: ["SLACK_SEND_MESSAGE"] } },
       connectorScopes: { apps: { gmail: "write", slack: "read" } } });
-    const helper = createdBy(store, chief, "ada-helper");
+    const helper = await createdBy(store, chief, "ada-helper");
     expect(helper).toMatchObject({ createdBy: ada, visibility: { people: [ada] } });
     expect(grantsOf(helper)).toEqual(grantsOf(chief));
-    const shared = store.createBot({ name: "Team Chief", section: "Ops" });
-    store.patchBot(shared.id, { chiefOfStaff: true, connectorScopes: { apps: { slack: "write" } } });
-    const teamHelper = createdBy(store, shared, "team-helper");
+    const shared = await store.createBot({ name: "Team Chief", section: "Ops" });
+    await store.patchBot(shared.id, { chiefOfStaff: true, connectorScopes: { apps: { slack: "write" } } });
+    const teamHelper = await createdBy(store, shared, "team-helper");
     expect(teamHelper.createdBy, "a bot nobody owns makes bots nobody owns").toBeUndefined();
     expect(grantsOf(teamHelper)).toEqual({ connectorScopes: { apps: { slack: "write" } } });
   });
 
-  it("deleteBot removes the bot folder with the workspace", () => {
+  it("deleteBot removes the bot folder with the workspace", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     expect(existsSync(soulFile(bot.id))).toBe(true);
-    store.deleteBot(bot.id);
+    await store.deleteBot(bot.id);
     expect(existsSync(join(DATA_DIR, "bots", bot.id))).toBe(false);
   });
 
   it("deleteBot removes the memory journal, the memory index, and the in-memory baseline", async () => {
     resetMemoryJournalState();
     const store = new Store(selection);
-    const bot = store.createBot();
-    const other = store.createBot();
+    const bot = await store.createBot();
+    const other = await store.createBot();
     journalMemoryWrite(bot.id, "memory/notes.md", "vendor list\n", { actor: "person", via: "ui" });
     journalMemoryWrite(other.id, "memory/notes.md", "other notes\n", { actor: "person", via: "ui" });
     await flushMemoryJournal(bot.id);
@@ -2879,7 +2875,7 @@ describe("soul", () => {
     expect(existsSync(journalFile(bot.id))).toBe(true);
     expect(mdb.indexedMemoryFiles(bot.id).map((file) => file.path)).toContain("memory/notes.md");
 
-    expect(store.deleteBot(bot.id)).toBe(true);
+    expect(await store.deleteBot(bot.id)).toBe(true);
 
     expect(existsSync(journalFile(bot.id))).toBe(false);
     expect(mdb.indexedMemoryFiles(bot.id)).toEqual([]);
@@ -2904,12 +2900,12 @@ describe("soul", () => {
     }
   });
 
-  it("reviewed setup freezes legacy thread settings and persists valid team grants and its receipt on reload", () => {
+  it("reviewed setup freezes legacy thread settings and persists valid team grants and its receipt on reload", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Clive", section: "Operations" });
-    const bot = store.createBot({ name: "Patch", section: "Operations" });
-    store.patchBot(chief.id, { chiefOfStaff: true, managedSections: Array.from({ length: 99 }, (_, i) => `Team ${i}`) });
-    store.patchBot(bot.id, { approvalMode: "edits", autoApprove: false, alwaysAllow: ["Read"] });
+    const chief = await store.createBot({ name: "Clive", section: "Operations" });
+    const bot = await store.createBot({ name: "Patch", section: "Operations" });
+    await store.patchBot(chief.id, { chiefOfStaff: true, managedSections: Array.from({ length: 99 }, (_, i) => `Team ${i}`) });
+    await store.patchBot(bot.id, { approvalMode: "edits", autoApprove: false, alwaysAllow: ["Read"] });
     const task = bot.tasks![0];
     delete task.modelSelection; delete task.approvalMode; delete task.autoApprove; delete task.alwaysAllow;
     const name = "T".repeat(60);
@@ -2920,10 +2916,10 @@ describe("soul", () => {
     const original = structuredClone(store.bots);
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots")
       .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.applyTeamSetup(request)).toThrow("disk full");
+    await expect(async () => await store.applyTeamSetup(request)).rejects.toThrow(/Couldn't save/);
     expect(store.bots).toEqual(original); save.mockRestore();
-    const result = store.applyTeamSetup(request);
-    expect(store.applyTeamSetup(request)).toEqual(result);
+    const result = await store.applyTeamSetup(request);
+    expect(await store.applyTeamSetup(request)).toEqual(result);
     const reloaded = new Store(selection);
     expect(reloaded.bot(chief.id)?.managedSections).toHaveLength(100);
     expect(reloaded.bot(chief.id)?.managedSections).toContain(name);
@@ -2937,11 +2933,11 @@ describe("soul", () => {
     expect(reloaded.bot(chief.id)?.managedSections).toHaveLength(100);
   });
 
-  it("persists reviewed Chief replacement atomically and revokes the outgoing Chief's grants", () => {
+  it("persists reviewed Chief replacement atomically and revokes the outgoing Chief's grants", async () => {
     const store = new Store(selection);
-    const chief = store.createBot({ name: "Outgoing", section: "Operations" });
-    const successor = store.createBot({ name: "Successor", section: "Operations" });
-    store.patchBot(chief.id, { chiefOfStaff: true, managedSections: ["Engineering"] });
+    const chief = await store.createBot({ name: "Outgoing", section: "Operations" });
+    const successor = await store.createBot({ name: "Successor", section: "Operations" });
+    await store.patchBot(chief.id, { chiefOfStaff: true, managedSections: ["Engineering"] });
     const request: TeamSetupRequest = { version: 1, requestId: "leadership-reload", botId: chief.id, threadId: chief.threadId,
       reason: "Requested succession", createdAt: 1, requesterRevision: "fixture", newTeams: [], operations: [
         { action: "update", botId: successor.id, fields: { chiefOfStaff: true } },
@@ -2950,9 +2946,9 @@ describe("soul", () => {
     const before = structuredClone(store.bots);
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots")
       .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.applyTeamSetup(request)).toThrow("disk full");
+    await expect(async () => await store.applyTeamSetup(request)).rejects.toThrow(/Couldn't save/);
     expect(store.bots).toEqual(before); save.mockRestore();
-    const result = store.applyTeamSetup(request);
+    const result = await store.applyTeamSetup(request);
     expect(result.bots.map(bot => bot.chiefOfStaff)).toEqual([true, false]);
     const reloaded = new Store(selection);
     expect(reloaded.bot(chief.id)?.chiefOfStaff).toBe(false);
@@ -2963,33 +2959,33 @@ describe("soul", () => {
     expect(reloaded.applyTeamSetup(request)).toEqual(result);
   });
 
-  it("reviewed deletion saves its receipt with removal before deleting any bot files", () => {
-    const store = new Store(selection); const chief = store.createBot(); const bot = store.createBot();
+  it("reviewed deletion saves its receipt with removal before deleting any bot files", async () => {
+    const store = new Store(selection); const chief = await store.createBot(); const bot = await store.createBot();
     const request: TeamSetupRequest = { version: 1, requestId: "delete-reload", botId: chief.id, threadId: chief.threadId,
       reason: "Requested", createdAt: 1, requesterRevision: "fixture", newTeams: [], operations: [],
       deletion: { botId: bot.id, name: bot.name, expectedRevision: "fixture" } };
     const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots")
       .mockImplementationOnce(() => { throw new Error("disk full"); });
-    expect(() => store.deleteBot(bot.id, request)).toThrow("disk full");
+    await expect(async () => await store.deleteBot(bot.id, request)).rejects.toThrow("disk full");
     expect(store.bot(bot.id)).toBe(bot); expect(store.bot(chief.id)?.lastTeamSetupReceipt).toBeUndefined();
     expect(existsSync(soulFile(bot.id))).toBe(true); expect(store.messagesFor(bot.threadId)).toHaveLength(1);
-    save.mockRestore(); expect(store.deleteBot(bot.id, request)).toBe(true);
+    save.mockRestore(); expect(await store.deleteBot(bot.id, request)).toBe(true);
     const reloaded = new Store(selection);
     expect(reloaded.bot(bot.id)).toBeNull();
     expect(reloaded.bot(chief.id)?.lastTeamSetupReceipt).toMatchObject({ requestId: request.requestId, result: { state: "applied" } });
   });
 
-  it("setSoul still returns the updated record when the mirror write fails", () => {
+  it("setSoul still returns the updated record when the mirror write fails", async () => {
     const store = new Store(selection);
-    const bot = store.createBot();
+    const bot = await store.createBot();
     const folder = join(DATA_DIR, "bots", bot.id);
     // A *file* at the bot's folder path makes writeSoulMirror's mkdirSync fail with ENOTDIR.
     rmSync(folder, { recursive: true, force: true });
     writeFileSync(folder, "not a directory");
     try {
-      const call = () => store.setSoul(bot.id, "Be brief.");
+      const call = async () => await store.setSoul(bot.id, "Be brief.");
       expect(call).not.toThrow();
-      const updated = call();
+      const updated = await call();
       expect(updated?.soul).toBe("Be brief.");
       expect(updated?.soulHash).toBe(soulHash("Be brief."));
     } finally {

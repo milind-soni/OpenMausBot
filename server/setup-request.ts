@@ -47,8 +47,8 @@ export function setupPresser(shared: boolean, auth: RequestAuth, sender: Resolve
 /** The press. A second press by the same person while the conversation waits changes nothing, so a double click says
  * the line once; anyone else's is refused. `by`: who pressed (setupPresser); only their next line takes the mark.
  * `picked`: a choice on the card, whose words the caller sends next, so the bot's own line is not said. */
-export function askForSetup(store: SetupRequestStore, botId: string, threadId: string, language: string | undefined, by?: string,
-  picked = false): SetupAsk {
+export async function askForSetup(store: SetupRequestStore, botId: string, threadId: string, language: string | undefined, by?: string,
+  picked = false): Promise<SetupAsk> {
   const bot = store.bot(botId);
   const task = bot ? store.taskByThread(botId, threadId) : null;
   if (!bot || !task) return { ok: false, status: 404, ...userError("serverError.setup.missingConversation") };
@@ -58,34 +58,34 @@ export function askForSetup(store: SetupRequestStore, botId: string, threadId: s
   const offer = openSetupOffer(store, botId, threadId);
   if (!offer) return { ok: false, status: 409, ...userError(blankBot(bot) ? "serverError.setup.started" : "serverError.setup.hasInstructions") };
   if (picked) {
-    store.patchTask(botId, threadId, { setupRequest: { at: Date.now(), ...(by ? { by } : {}) } });
+    await store.patchTask(botId, threadId, { setupRequest: { at: Date.now(), ...(by ? { by } : {}) } });
     return { ok: true, picked: true };
   }
   const message = store.appendMessage(threadId, { role: "bot", kind: "text", text: setupRequestLine(language) });
-  store.patchTask(botId, threadId, { setupRequest: { at: message.at, ...(by ? { by } : {}) } });
+  await store.patchTask(botId, threadId, { setupRequest: { at: message.at, ...(by ? { by } : {}) } });
   return { ok: true, message };
 }
 
 /** The x on the chip or on the card: the conversation stops waiting and the card closes, so lines run as typed. Where
  * a presser is recorded, only they or an owner or admin may. */
-export function cancelSetupRequest(store: SetupRequestStore, botId: string, threadId: string, by?: string,
-  options: { admin?: boolean } = {}): "cleared" | "refused" | "unknown" {
+export async function cancelSetupRequest(store: SetupRequestStore, botId: string, threadId: string, by?: string,
+  options: { admin?: boolean } = {}): Promise<"cleared" | "refused" | "unknown"> {
   const task = store.bot(botId) ? store.taskByThread(botId, threadId) : null;
   if (!task) return "unknown";
   if (task.setupRequest?.by && task.setupRequest.by !== by && !options.admin) return "refused";
-  if (task.setupRequest) store.patchTask(botId, threadId, { setupRequest: undefined });
+  if (task.setupRequest) await store.patchTask(botId, threadId, { setupRequest: undefined });
   const greeting = store.messagesFor(threadId)[0];
   if (greeting?.setupOffer) store.patchMessage(threadId, greeting.id, { setupOffer: undefined });
   return "cleared";
 }
 
 /** A person left the team: every request they pressed stops waiting. How many. */
-export function forgetSetupPresser(store: SetupRequestStore, person: string): number {
+export async function forgetSetupPresser(store: SetupRequestStore, person: string): Promise<number> {
   let dropped = 0;
   for (const bot of store.bots) {
     for (const task of bot.tasks ?? []) {
       if (task.setupRequest?.by !== person) continue;
-      store.patchTask(bot.id, task.threadId, { setupRequest: undefined });
+      await store.patchTask(bot.id, task.threadId, { setupRequest: undefined });
       dropped++;
     }
   }
@@ -110,7 +110,7 @@ const command = (line: Message): boolean => (line.text ?? "").trimStart().starts
 /** The stored line, marked, when this turn is a setup request; null when it runs as typed. Called by startTurn once the
  * line is stored, which keeps the returned copy: a retry on the backup AI, a computer pick or an edit of it then stays
  * a setup request. */
-export function takeSetupRequest(store: SetupRequestStore, turn: SetupTurn): Message | null {
+export async function takeSetupRequest(store: SetupRequestStore, turn: SetupTurn): Promise<Message | null> {
   const { botId, threadId, line } = turn;
   if (line.role !== "user" || line.peerAsk) return null;
   if (line.setupRequest) return turn.mounted ? line : null;
@@ -125,7 +125,7 @@ export function takeSetupRequest(store: SetupRequestStore, turn: SetupTurn): Mes
   if (!waiting) return null;
   // Someone else in a shared place: their line runs as typed and the presser's request keeps waiting.
   if (waiting.by && linePersonKey(line) !== waiting.by) return null;
-  store.patchTask(botId, threadId, { setupRequest: undefined });
+  await store.patchTask(botId, threadId, { setupRequest: undefined });
   // A command typed instead (/learn, a skill, or /setup itself) runs as typed; so does any line once the bot has been
   // given instructions some other way.
   const bot = store.bot(botId);

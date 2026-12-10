@@ -34,8 +34,8 @@ afterAll(async () => { await engine.closeAll(); });
 
 async function fixture(options: { dataOff?: boolean; paused?: () => boolean; threadVisible?: ChatAppRouteDeps["threadVisible"] } = {}) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
-  const other = store.createBot({ name: "Other" });
+  const bot = await store.createBot({ name: "Scout" });
+  const other = await store.createBot({ name: "Other" });
   const chatApps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false, ...(options.paused ? { paused: options.paused } : {}) });
   apps.push(chatApps);
   const routes = [createChatAppRoutes({ store, apps: chatApps, data: engine, dataOff: () => options.dataOff === true,
@@ -120,12 +120,12 @@ describe("mausbot.data.query on the rpc route", () => {
     const id = show({ uses: ["data"] });
     expect((await rpc(id, "mausbot/data/query", { sql: "SELECT 1" }, other, other.threadId)).status).toBe(404);
     expect((await rpc(id, "mausbot/data/query", { sql: "SELECT 1" }, other, bot.threadId)).status).toBe(404);
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     expect((await rpc(id, "mausbot/data/query", { sql: "SELECT 1" }, bot, second.threadId)).status).toBe(404);
     // Another bot's page reads its own database, never this bot's.
     const theirs = show({ uses: ["data"] }, other, other.threadId);
     expect((await rpc(theirs, "mausbot/data/query", { sql: "SELECT count(*) FROM sales" }, other, other.threadId)).status).toBe(409);
-    const room = store.createGroup("Launch", [bot.id, other.id]);
+    const room = await store.createGroup("Launch", [bot.id, other.id]);
     const inRoom = show({ uses: ["data"] }, bot, room.threadId);
     for (const method of ["mausbot/data/query", "mausbot/state/keys"]) {
       expect(await rpc(inRoom, method, { sql: "SELECT 1" }, bot, room.threadId))
@@ -219,12 +219,12 @@ describe("AppStates", () => {
 
   it("goes with its conversation in the chat apps' sweep", async () => {
     const { store, bot, show, rpc, chatApps } = await fixture();
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     const id = show({ uses: ["state"] }, bot, second.threadId);
     expect((await rpc(id, "mausbot/state/set", { key: "a", value: 1 }, bot, second.threadId)).status).toBe(200);
     chatApps.sweep();
     expect(chatApps.states.keys(second.threadId, id)).toEqual({ ok: true, value: ["a"] });
-    store.deleteTask(bot.id, second.threadId);
+    await store.deleteTask(bot.id, second.threadId);
     chatApps.sweep();
     expect(chatApps.states.keys(second.threadId, id)).toEqual({ ok: true, value: [] });
   });

@@ -12,7 +12,7 @@ const SECRET: SecretRequestCardData = { target: CUSTOM_SECRET_TARGET, label: "Ma
 const SIGN_IN = { url: "https://example.com", site: "example.com", place: "browser", reason: "The dashboard is behind a login." } as const;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function fixture() {
+async function fixture() {
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
   const sent: Notification[] = [];
   const known = new Set<string>();
@@ -22,8 +22,8 @@ function fixture() {
     waitingElsewhere: (threadId, wait, asker) => elsewhere.push(`open ${threadId} ${wait.messageId} ${wait.kind} ${wait.label} ${asker.name}`),
     waitSettled: (threadId, messageId) => elsewhere.push(`settled ${threadId} ${messageId}`),
     waitResumed: (threadId, messageId) => resumed.push(`${threadId} ${messageId}`) });
-  const bot = store.createBot({ name: "Postie" });
-  const thread = store.createTask(bot.id, "Work", false)!.threadId;
+  const bot = await store.createBot({ name: "Postie" });
+  const thread = (await store.createTask(bot.id, "Work", false))!.threadId;
   const task = () => store.taskByThread(bot.id, thread)!;
   const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
   return { store, waits, sent, known, bot, thread, task, card, elsewhere, resumed };
@@ -32,8 +32,8 @@ function fixture() {
 describe("a conversation resting on the person", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  it("waits on the person with no turn running, while the card is open", () => {
-    const { store, bot, thread, task, card } = fixture();
+  it("waits on the person with no turn running, while the card is open", async () => {
+    const { store, bot, thread, task, card } = await fixture();
     const asked = card();
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
     expect(store.bot(bot.id)).toMatchObject({ activity: "waiting-on-you", busy: false });
@@ -47,45 +47,45 @@ describe("a conversation resting on the person", () => {
     ["declined", { dismissed: true }],
     ["replaced", { superseded: true }],
     ["stopped", { stopped: true }],
-  ])("stops counting a card that was %s", (_name, settled) => {
-    const { store, thread, task, card } = fixture();
+  ])("stops counting a card that was %s", async (_name, settled) => {
+    const { store, thread, task, card } = await fixture();
     const asked = card();
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, ...settled } });
     expect(task().activity).toBe("idle");
   });
 
-  it("keeps a running turn's own state, and comes back to waiting when it ends", () => {
-    const { store, bot, thread, task, card } = fixture();
-    store.setTaskActivity(bot.id, thread, "working");
+  it("keeps a running turn's own state, and comes back to waiting when it ends", async () => {
+    const { store, bot, thread, task, card } = await fixture();
+    await store.setTaskActivity(bot.id, thread, "working");
     card();
     expect(task()).toMatchObject({ activity: "working", busy: true });
-    store.setTaskActivity(bot.id, thread, "idle");
+    await store.setTaskActivity(bot.id, thread, "idle");
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
-    store.setTaskActivity(bot.id, thread, "working");
+    await store.setTaskActivity(bot.id, thread, "working");
     expect(task()).toMatchObject({ activity: "working", busy: true });
-    store.setTaskActivity(bot.id, thread, "idle");
+    await store.setTaskActivity(bot.id, thread, "idle");
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
   });
 
-  it("leaves a card saved during a running turn idle at the turn's end", () => {
-    const { store, bot, thread, task, card } = fixture();
-    store.setTaskActivity(bot.id, thread, "working");
+  it("leaves a card saved during a running turn idle at the turn's end", async () => {
+    const { store, bot, thread, task, card } = await fixture();
+    await store.setTaskActivity(bot.id, thread, "working");
     const asked = card();
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
-    store.setTaskActivity(bot.id, thread, "idle");
+    await store.setTaskActivity(bot.id, thread, "idle");
     expect(task()).toMatchObject({ activity: "idle", busy: false });
   });
 
-  it("reads a running turn's approval but does not rest on it", () => {
-    const { store, waits, thread, task } = fixture();
+  it("reads a running turn's approval but does not rest on it", async () => {
+    const { store, waits, thread, task } = await fixture();
     store.appendMessage(thread, { role: "bot", kind: "options", card: { title: "Allow", options: ["Allow"], requestId: "r", tool: "Bash" } as never });
     expect(waits.open(thread)).toMatchObject({ kind: "approval" });
     expect(task().activity).toBe("idle");
   });
 
-  it("lists every conversation resting on the person by its card's kind, newest first, for an inbox", () => {
-    const { store, waits, bot, thread, card } = fixture();
-    const room = store.createGroup("Launch", [bot.id]);
+  it("lists every conversation resting on the person by its card's kind, newest first, for an inbox", async () => {
+    const { store, waits, bot, thread, card } = await fixture();
+    const room = await store.createGroup("Launch", [bot.id]);
     const password = card();
     const signIn = store.appendMessage(room.threadId, { role: "bot", kind: "signin", text: "sign in", at: password.at + 1, from: { botId: bot.id, name: bot.name, color: bot.color }, signIn: { ...SIGN_IN } });
     expect(waits.waiting()).toEqual([
@@ -96,8 +96,8 @@ describe("a conversation resting on the person", () => {
     expect(waits.waiting().map((wait) => wait.kind)).toEqual(["sign-in"]);
   });
 
-  it("drops a closed thread's copied question from the inbox wait, and the same card waits again when it reopens", () => {
-    const { store, waits, known, bot, thread, task } = fixture();
+  it("drops a closed thread's copied question from the inbox wait, and the same card waits again when it reopens", async () => {
+    const { store, waits, known, bot, thread, task } = await fixture();
     const asked = store.appendMessage(thread, {
       role: "bot", kind: "options", text: "Which?",
       card: { title: "Which?", subtitle: "", options: [], requestId: "r1", requestType: "question" },
@@ -108,20 +108,20 @@ describe("a conversation resting on the person", () => {
     });
     expect(waits.waiting().map((wait) => wait.messageId)).toContain(asked.id);
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
-    store.setTaskClosedBy(bot.id, thread, { botId: bot.id, name: bot.name, at: Date.now() });
+    await store.setTaskClosedBy(bot.id, thread, { botId: bot.id, name: bot.name, at: Date.now() });
     expect(waits.waiting().map((wait) => wait.messageId)).not.toContain(asked.id);
     expect(task()).toMatchObject({ activity: "idle", busy: false });
     known.add(thread);
     waits.boot();
     expect(waits.waiting().map((wait) => wait.messageId)).not.toContain(asked.id);
     expect(task()).toMatchObject({ activity: "idle", busy: false });
-    store.setTaskClosedBy(bot.id, thread, null);
+    await store.setTaskClosedBy(bot.id, thread, null);
     expect(waits.waiting().map((wait) => wait.messageId)).toContain(asked.id);
   });
 
-  it("shows a card asked in a room on the room's thread", () => {
-    const { store, bot } = fixture();
-    const room = store.createGroup("Launch", [bot.id]);
+  it("shows a card asked in a room on the room's thread", async () => {
+    const { store, bot } = await fixture();
+    const room = await store.createGroup("Launch", [bot.id]);
     const asked = store.appendMessage(room.threadId, { role: "bot", kind: "secret", text: "enter it", from: { botId: bot.id, name: bot.name, color: bot.color }, secret: { ...SECRET } });
     expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBe("waiting-on-you");
     expect(Boolean(store.bot(bot.id)?.busy)).toBe(false);
@@ -129,8 +129,8 @@ describe("a conversation resting on the person", () => {
     expect(store.groupTaskByThread(room.id, room.threadId)?.activity).toBeUndefined();
   });
 
-  it("follows the branch the person is on", () => {
-    const { store, thread, task, card } = fixture();
+  it("follows the branch the person is on", async () => {
+    const { store, thread, task, card } = await fixture();
     const before = store.appendMessage(thread, { role: "user", kind: "text", text: "start" });
     const asked = card();
     expect(task().activity).toBe("waiting-on-you");
@@ -141,9 +141,9 @@ describe("a conversation resting on the person", () => {
     expect(task().activity).toBe("waiting-on-you");
   });
 
-  it("restores what rested on the person after a restart, and leaves a card nobody answered for a week", () => {
-    const { store, waits, known, thread, task, bot } = fixture();
-    const left = store.createTask(bot.id, "Old work", false)!.threadId;
+  it("restores what rested on the person after a restart, and leaves a card nobody answered for a week", async () => {
+    const { store, waits, known, thread, task, bot } = await fixture();
+    const left = (await store.createTask(bot.id, "Old work", false))!.threadId;
     store.appendMessage(thread, { role: "bot", kind: "secret", text: "x", secret: { ...SECRET } });
     store.appendMessage(left, { role: "bot", kind: "secret", text: "x", at: Date.now() - 8 * 24 * 60 * 60_000, secret: { ...SECRET } });
     (store.bots as BotRecord[]).forEach((one) => one.tasks?.forEach((row) => { row.activity = "idle"; }));
@@ -159,14 +159,14 @@ describe("telling the person", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
   it("says what is needed for a password, once, from the bot that asked", async () => {
-    const { sent, card, thread, bot } = fixture();
+    const { sent, card, thread, bot } = await fixture();
     card();
     await flush();
     expect(sent).toEqual([expect.objectContaining({ kind: "secret", botId: bot.id, threadId: thread, title: "Postie needs your Mailbox password", body: "To read the mail." })]);
   });
 
   it("says who and where for a sign-in and an app to connect", async () => {
-    const { store, sent, thread } = fixture();
+    const { store, sent, thread } = await fixture();
     store.appendMessage(thread, { role: "bot", kind: "signin", text: "sign in", signIn: { ...SIGN_IN } });
     store.appendMessage(thread, { role: "bot", kind: "connector", text: "connect", connector: { slug: "gmail", label: "Gmail", description: "Read mail.", status: "required", resumeKey: "k" } });
     await flush();
@@ -177,7 +177,7 @@ describe("telling the person", () => {
   });
 
   it("asks once for a proposal left open, and not for one applied at once", async () => {
-    const { store, sent, thread } = fixture();
+    const { store, sent, thread } = await fixture();
     const applied = store.appendMessage(thread, { role: "bot", kind: "options", card: { title: "New routine", options: ["Allow"], requestId: "a", mcpRequest: {} } as never });
     store.patchMessage(thread, applied.id, { card: { ...applied.card!, autoApplied: true } });
     store.appendMessage(thread, { role: "bot", kind: "options", card: { title: "New skill", options: ["Allow"], requestId: "b", mcpRequest: {} } as never });
@@ -186,7 +186,7 @@ describe("telling the person", () => {
   });
 
   it("leaves a provider's question and approval to the path that already announces them", async () => {
-    const { store, sent, thread } = fixture();
+    const { store, sent, thread } = await fixture();
     store.appendMessage(thread, { role: "bot", kind: "options", card: { title: "Which?", options: ["A"], requestId: "q", requestType: "question" } as never });
     store.appendMessage(thread, { role: "bot", kind: "options", card: { title: "Allow", options: ["Allow"], requestId: "p", tool: "Bash" } as never });
     await flush();
@@ -194,7 +194,7 @@ describe("telling the person", () => {
   });
 
   it("does not ask for a card settled before anyone could hear of it", async () => {
-    const { store, sent, thread, card } = fixture();
+    const { store, sent, thread, card } = await fixture();
     const asked = card();
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, superseded: true } });
     await flush();
@@ -202,7 +202,7 @@ describe("telling the person", () => {
   });
 
   it("stays quiet for the first hour's offer to connect an app", async () => {
-    const { store, sent, thread, task } = fixture();
+    const { store, sent, thread, task } = await fixture();
     store.appendMessage(thread, { role: "bot", kind: "connector", text: "connect", connector: { slug: "gmail", label: "Gmail", description: "", status: "required", resumeKey: "first-hour-1" } });
     await flush();
     expect(sent).toEqual([]);
@@ -210,7 +210,7 @@ describe("telling the person", () => {
   });
 
   it("does not call a turn finished when it rests on the person, and reminds them when they spoke since the card", async () => {
-    const { store, waits, sent, thread, card } = fixture();
+    const { store, waits, sent, thread, card } = await fixture();
     expect(waits.atTurnEnd(thread, "Hello")).toBe(false);
     card();
     await flush();
@@ -222,15 +222,15 @@ describe("telling the person", () => {
     expect(sent).toEqual([expect.objectContaining({ kind: "secret", title: "Postie needs your Mailbox password", body: "It is in this conversation." })]);
   });
 
-  it("calls a turn finished once the card has settled", () => {
-    const { store, waits, thread, card } = fixture();
+  it("calls a turn finished once the card has settled", async () => {
+    const { store, waits, thread, card } = await fixture();
     const asked = card();
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
     expect(waits.atTurnEnd(thread, "Read the mail.")).toBe(false);
   });
 
   it("tells the conversation that handed the work on of a card left open, and when it settles", async () => {
-    const { store, thread, card, elsewhere } = fixture();
+    const { store, thread, card, elsewhere } = await fixture();
     const asked = card();
     await flush();
     expect(elsewhere).toEqual([`open ${thread} ${asked.id} password Mailbox password Postie`]);
@@ -239,7 +239,7 @@ describe("telling the person", () => {
   });
 
   it("tells it when the same card waits on the person again", async () => {
-    const { store, thread, card, elsewhere, resumed } = fixture();
+    const { store, thread, card, elsewhere, resumed } = await fixture();
     const asked = card();
     await flush();
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, dismissed: true } });
@@ -249,7 +249,7 @@ describe("telling the person", () => {
   });
 
   it("does not tell it of a card settled before anyone could hear of it, nor of a provider's question", async () => {
-    const { store, thread, card, elsewhere } = fixture();
+    const { store, thread, card, elsewhere } = await fixture();
     const asked = card();
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, dismissed: true } });
     store.appendMessage(thread, { role: "bot", kind: "options", text: "Which?", card: { title: "Which?", subtitle: "", options: [], requestId: "r1", requestType: "question" } });
@@ -258,8 +258,8 @@ describe("telling the person", () => {
   });
 
   it("honours a bot whose notifications are off", async () => {
-    const { store, sent, bot, card } = fixture();
-    store.patchBot(bot.id, { notifications: false } as never);
+    const { store, sent, bot, card } = await fixture();
+    await store.patchBot(bot.id, { notifications: false } as never);
     card();
     await flush();
     expect(sent).toEqual([]);

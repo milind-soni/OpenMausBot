@@ -35,9 +35,9 @@ export interface BoardToolDeps {
   /** The room whose thread this is, or null. */
   roomOf(threadId: string): BoardRoom | null;
   /** Opens a room thread without making it the room's current one, with `text` as the bot's first line there. */
-  openThread(groupId: string, title: string, text: string, botId: string): string;
+  openThread(groupId: string, title: string, text: string, botId: string): string | Promise<string>;
   /** Posts the question as the bot's line in the thread and reaches the person's inbox; `person` is the asked person's key and `name` their name. */
-  ask(botId: string, threadId: string, question: string, to: { name?: string; key?: string }): { ok: boolean; text: string; person?: string; name?: string };
+  ask(botId: string, threadId: string, question: string, to: { name?: string; key?: string }): Promise<{ ok: boolean; text: string; person?: string; name?: string }>;
   /** The result an item gets when its bot sets it aside once too often. */
   tooManyLaters(threadId: string): string;
   /** A minute; tests shorten it. */
@@ -104,7 +104,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     return `- ${parts.join(" · ")}`;
   }
 
-  function add(botId: string, threadId: string, body: z.infer<typeof addSchema>): { status: number; text: string } {
+  async function add(botId: string, threadId: string, body: z.infer<typeof addSchema>): Promise<{ status: number; text: string }> {
     // A piece of work is never split again from inside: a bot handed one cannot turn it into more billed turns.
     if (deps.board.get(threadId)) return { status: 409, text: "This thread is already one piece of work: do it and finish with board_update instead of splitting it." };
     const room = roomFor(botId, threadId, body.room);
@@ -156,7 +156,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     for (const entry of order) {
       const needs = [...entry.needIds, ...entry.needKeys.map((key) => made.get(key)!.threadId)];
       try {
-        const item = deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}), createdBy: creator },
+        const item = await deps.board.create({ groupId: room.id, title: entry.title, needs, labels: entry.labels, ...(entry.forBotId ? { forBotId: entry.forBotId } : {}), createdBy: creator },
           (title) => deps.openThread(room.id, title, entry.brief, botId));
         made.set(entry.key, item);
       } catch (error) {
@@ -187,7 +187,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
     return { status: 200, text: items.length > shown.length ? `The newest ${shown.length} of ${items.length}:\n${text}` : text };
   }
 
-  function update(botId: string, threadId: string, body: z.infer<typeof updateSchema>): { status: number; text: string } {
+  async function update(botId: string, threadId: string, body: z.infer<typeof updateSchema>): Promise<{ status: number; text: string }> {
     const itemId = body.item?.trim() || threadId;
     const item = deps.board.get(itemId);
     if (!item || !deps.rooms(botId).some((room) => room.id === item.groupId)) {
@@ -201,7 +201,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       if (!text) return { status: 400, text: 'ask needs text: the question. Example: {"move":"ask","text":"Which client is this for?","person":"Mira"}' };
       if (item.state !== "working" || item.holder?.botId !== botId) return { status: 409, text: `This item is ${item.state.replace("_", " ")} and not yours to ask about now.` };
       const to = body.person?.trim() ? { name: body.person.trim() } : item.createdBy.kind === "person" ? { key: item.createdBy.id } : {};
-      const reached = deps.ask(botId, item.threadId, text, to);
+      const reached = await deps.ask(botId, item.threadId, text, to);
       deps.board.patch(item.threadId, { move: { move: "ask", question: text, ...(reached.person ? { person: reached.person, ...(reached.name ? { name: reached.name } : {}) } : {}) }, ...(body.labels !== undefined ? { labels: body.labels } : {}) }, actor);
       return { status: 200, text: `${reached.text} The item waits on a person; end your turn now. When they answer in this thread you are started again here.` };
     }
@@ -246,7 +246,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       if (path === `${BOARD_TOOL_PATH}/add`) {
         const parsed = addSchema.safeParse(raw);
         if (!parsed.success) return json(res, 400, { error: `board_add takes items: 1 to ${BOARD_LIMITS.itemsPerCall} of {key, title, brief?, needs?, labels?, for?}, and room?. ${ADD_EXAMPLE}` });
-        answer = add(botId, threadId, parsed.data);
+        answer = await add(botId, threadId, parsed.data);
       } else if (path === `${BOARD_TOOL_PATH}/list`) {
         const parsed = listSchema.safeParse(raw ?? {});
         if (!parsed.success) return json(res, 400, { error: `board_list takes room? and state? (${STATES.join(", ")}).` });
@@ -254,7 +254,7 @@ export function createBoardToolRoutes(deps: BoardToolDeps): RouteHandler {
       } else if (path === `${BOARD_TOOL_PATH}/update`) {
         const parsed = updateSchema.safeParse(raw);
         if (!parsed.success) return json(res, 400, { error: `board_update takes item?, move, text, person?, minutes?, labels?. ${UPDATE_EXAMPLE}` });
-        answer = update(botId, threadId, parsed.data);
+        answer = await update(botId, threadId, parsed.data);
       } else return json(res, 404, { error: "not found" });
       return json(res, answer.status, answer.status < 300 ? { text: answer.text } : { error: answer.text });
     } catch (error) {

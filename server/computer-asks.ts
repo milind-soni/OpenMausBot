@@ -165,7 +165,7 @@ export class ComputerAsks {
     }
     if (!turnsOnFromHere(reason) && !needsTheApp(reason)) return { state: reason === "starting" ? "waiting" : "unavailable", device: this.device(), reason };
     if ([...this.asks.values()].filter((ask) => OPEN.has(ask.state)).length >= OPEN_LIMIT) return { state: "unavailable", device: this.device(), reason };
-    const ask = this.raise(input, reason);
+    const ask = await this.raise(input, reason);
     return this.waitFor(ask, Math.max(1_000, waitMs - (this.now() - started)));
   }
 
@@ -227,7 +227,7 @@ export class ComputerAsks {
     return `${why} Nothing here can turn it on: say so in one sentence. ${stay}`;
   }
 
-  private raise(input: { threadId: string; bot: Pick<BotRecord, "id" | "name" | "color" | "avatarUrl" | "notifications">; need: ComputerNeed; why?: unknown; requestMessageId?: string }, reason: ComputerAskReason): Ask {
+  private async raise(input: { threadId: string; bot: Pick<BotRecord, "id" | "name" | "color" | "avatarUrl" | "notifications">; need: ComputerNeed; why?: unknown; requestMessageId?: string }, reason: ComputerAskReason): Promise<Ask> {
     const { store } = this.deps;
     const device = this.device();
     const why = cleanAskWhy(input.why);
@@ -248,7 +248,7 @@ export class ComputerAsks {
     this.asks.set(id, ask);
     this.tick();
     const task = store.projectBotForTask(input.bot.id, input.threadId);
-    if (task?.busy) store.setTaskActivity(input.bot.id, input.threadId, "waiting-on-you");
+    if (task?.busy) await store.setTaskActivity(input.bot.id, input.threadId, "waiting-on-you");
     this.deps.notify?.(buildNotification("approval", input.bot, input.threadId, cardWords(view, input.bot.name).title, {
       avatarUrl: input.bot.avatarUrl, ...(room && !room.dm ? { group: { id: room.id, name: room.name } } : {}),
     }));

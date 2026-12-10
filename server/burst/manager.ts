@@ -43,7 +43,7 @@ export interface BurstManagerDeps {
   /** Whether one more burst thread may start now: the person's own work goes first. */
   hasRoom(): boolean;
   /** The bot's name and the thread a child runs in. Null when the bot is gone. */
-  openThread(burst: BurstRecord, child: BurstChild): string | null;
+  openThread(burst: BurstRecord, child: BurstChild): string | null | Promise<string | null>;
   startChild(burst: BurstRecord, child: BurstChild & { threadId: string }, text: string, done: (outcome: BurstTurnOutcome) => void): Promise<void>;
   stopChild(burst: BurstRecord, child: BurstChild): void;
   /** Starts the merge turn in the parent thread on the bot's own model; `text` is read only then, so a busy parent costs no read of the parts. False when that thread is busy. */
@@ -134,24 +134,28 @@ export function createBurstManager(deps: BurstManagerDeps) {
   }
 
   function begin(burst: BurstRecord, child: BurstChild): void {
+    const started = (threadId: string) => {
+      ownThreads.add(threadId);
+      const running = { ...child, threadId };
+      let ended = false;
+      const end = (outcome: BurstTurnOutcome) => { if (!ended) { ended = true; settle(burst.id, running, outcome); } };
+      deps.startChild(burst, running, childOpening(burst, child, burst.counts.queued + burst.counts.running + burst.counts.done + burst.counts.failed + burst.counts.cancelled), end).catch((error: unknown) => {
+        if (ended) return;
+        ended = true;
+        ownThreads.delete(threadId);
+        if (startsLater(error) && child.attempts < START_ATTEMPTS) { store.requeue(burst.id, child.seq); enlist(burst.id); lane.release(); return; }
+        failStart(burst, child, error instanceof Error ? error.message : String(error));
+      });
+    };
     let threadId = child.threadId;
     if (!threadId) {
       const opened = deps.openThread(burst, child);
+      if (opened instanceof Promise) { opened.then((tid) => { if (tid) { store.setThread(burst.id, child.seq, tid); started(tid); } else failStart(burst, child, "The bot is no longer here."); }); return; }
       if (!opened) { failStart(burst, child, "The bot is no longer here."); return; }
       threadId = opened;
       store.setThread(burst.id, child.seq, threadId);
     }
-    ownThreads.add(threadId);
-    const running = { ...child, threadId };
-    let ended = false;
-    const end = (outcome: BurstTurnOutcome) => { if (!ended) { ended = true; settle(burst.id, running, outcome); } };
-    deps.startChild(burst, running, childOpening(burst, child, burst.counts.queued + burst.counts.running + burst.counts.done + burst.counts.failed + burst.counts.cancelled), end).catch((error: unknown) => {
-      if (ended) return;
-      ended = true;
-      ownThreads.delete(threadId);
-      if (startsLater(error) && child.attempts < START_ATTEMPTS) { store.requeue(burst.id, child.seq); enlist(burst.id); lane.release(); return; }
-      failStart(burst, child, error instanceof Error ? error.message : String(error));
-    });
+    started(threadId);
   }
 
   function failStart(burst: BurstRecord, child: BurstChild, reason: string): void {

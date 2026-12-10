@@ -182,12 +182,12 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
 
   /** Work handed into this conversation by a turn that could not hand on the lent computer: it no longer counts as the
    * owner's, whatever is handed in later. */
-  function handedInUnproven(threadId: string): void {
+  async function handedInUnproven(threadId: string): Promise<void> {
     const bot = store.botByThread(threadId);
     const task = bot && store.taskByThread(bot.id, threadId);
     if (!bot || !task?.openedBy?.forOwner) return;
     const { forOwner: _cleared, ...openedBy } = task.openedBy;
-    store.setTaskOpenedBy(bot.id, threadId, openedBy);
+    await store.setTaskOpenedBy(bot.id, threadId, openedBy);
   }
 
   function cloudThreadStarters(threadId: string): (string | undefined)[] {

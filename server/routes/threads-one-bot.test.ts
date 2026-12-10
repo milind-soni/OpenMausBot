@@ -57,9 +57,9 @@ async function serve(store: Store, hidden: string): Promise<string> {
 describe("GET /api/bots/:id", () => {
   it("answers one bot as the list does, with only its own newest messages", async () => {
     const store = new Store(() => sonnet);
-    const scout = store.createBot({ name: "Scout" }, { seedMessages: false });
-    const other = store.createBot({ name: "Other" }, { seedMessages: false });
-    const hidden = store.createBot({ name: "Hidden" }, { seedMessages: false });
+    const scout = await store.createBot({ name: "Scout" }, { seedMessages: false });
+    const other = await store.createBot({ name: "Other" }, { seedMessages: false });
+    const hidden = await store.createBot({ name: "Hidden" }, { seedMessages: false });
     for (const text of ["one", "two", "three"]) store.appendMessage(scout.threadId, { role: "user", kind: "text", text });
     store.appendMessage(other.threadId, { role: "user", kind: "text", text: "elsewhere" });
     const base = await serve(store, hidden.id);
@@ -103,8 +103,8 @@ describe("GET /api/threads/:id/messages with before", () => {
 
   it("serves a cold conversation page without loading its transcript into the cache", async () => {
     const store = new Store(() => sonnet);
-    const { threadId } = store.createBot({ name: "History" }, { seedMessages: false });
-    const other = store.createBot({ name: "Other" }, { seedMessages: false });
+    const { threadId } = await store.createBot({ name: "History" }, { seedMessages: false });
+    const other = await store.createBot({ name: "Other" }, { seedMessages: false });
     const messages = history(260);
     messages[259].parentId = "m-258";
     importThread(threadId, messages, "m-259");
@@ -142,7 +142,7 @@ describe("GET /api/threads/:id/messages with before", () => {
 
   it("reconstructs legacy message links and falls back to the conversation's last message", async () => {
     const store = new Store(() => sonnet);
-    const { threadId } = store.createBot({ name: "Legacy" }, { seedMessages: false });
+    const { threadId } = await store.createBot({ name: "Legacy" }, { seedMessages: false });
     const messages = history(4);
     const legacy = messages.map(({ parentId: _parentId, ...message }) => message);
     writeFileSync(join(DATA_DIR, `messages-${threadId}.json`), JSON.stringify(legacy));

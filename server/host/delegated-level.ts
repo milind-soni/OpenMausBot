@@ -55,13 +55,13 @@ export function createDelegatedLevel(deps: DelegatedLevelDeps) {
   /** The teammate's thread switches to the level the work came down with, keeps it, and says so once. A thread this hand-off
    * just `opened` already took the sending conversation's level (spawn-level.ts): the Chief's is measured against the
    * teammate's own, replaces it unless that is higher, and says so. */
-  function apply(from: BotRecord, fromThreadId: string, fromNodeId: string | undefined, target: BotRecord, threadId: string, opened = false): void {
+  async function apply(from: BotRecord, fromThreadId: string, fromNodeId: string | undefined, target: BotRecord, threadId: string, opened = false): Promise<void> {
     const parentId = fromNodeId ? deps.node(fromNodeId)?.parentId : undefined;
     const own = deps.turnLevel(opened ? target : store.projectBotForTask(target.id, threadId) ?? target, false, threadId);
     const passed = handedDown({ botId: from.id, threadId: fromThreadId, ...(parentId ? { parentId } : {}) }, target, own);
     const saved = store.taskByThread(target.id, threadId)?.approvalMode;
     if (!passed || (opened ? approvalModeWidens(passed.level, saved ?? own) : saved === passed.level)) return;
-    store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
+    await store.patchTask(target.id, threadId, { approvalMode: passed.level, autoApprove: false, alwaysAllow: [] });
     const name = NAMES[passed.level] ?? passed.level;
     const via = passed.chief.id === from.id ? "" : `from ${passed.chief.name}, `;
     store.appendMessage(threadId, {

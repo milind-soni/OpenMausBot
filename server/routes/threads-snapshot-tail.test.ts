@@ -51,9 +51,9 @@ async function serve(store: Store): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-function fleet(bots: number, rows: number) {
+async function fleet(bots: number, rows: number) {
   const store = new Store(() => sonnet);
-  const made = Array.from({ length: bots }, (_, index) => store.createBot({ name: `Bot ${index}` }, { seedMessages: false }));
+  const made = await Promise.all(Array.from({ length: bots }, (_, index) => store.createBot({ name: `Bot ${index}` }, { seedMessages: false })));
   for (const bot of made) {
     for (let index = 0; index < rows; index++) {
       store.appendMessage(bot.threadId, index % 10 === 0 ? { role: "user", kind: "text", text: `ask ${index}` } : { role: "bot", kind: "text", text: `reply ${index}` });
@@ -64,7 +64,7 @@ function fleet(bots: number, rows: number) {
 
 describe("GET /api/bots with a tail for the conversations not open", () => {
   it("sends one page of the open bots and a tail of the rest, with nothing else changed", async () => {
-    const { store, made } = fleet(4, 260);
+    const { store, made } = await fleet(4, 260);
     const base = await serve(store);
     const get = async (query: string) => (await (await fetch(`${base}/api/bots?${query}`)).json()) as Body;
     const whole = await get("messages=200");
@@ -90,7 +90,7 @@ describe("GET /api/bots with a tail for the conversations not open", () => {
   });
 
   it("answers a client that sends no tail exactly as before", async () => {
-    const { store } = fleet(3, 120);
+    const { store } = await fleet(3, 120);
     const base = await serve(store);
     const get = async (query: string) => (await (await fetch(`${base}/api/bots?${query}`)).json()) as Body;
     for (const query of ["messages=200", "messages=50", ""]) {
@@ -102,7 +102,8 @@ describe("GET /api/bots with a tail for the conversations not open", () => {
   });
 
   it("refuses a tail that is not a whole number", async () => {
-    const base = await serve(fleet(1, 3).store);
+    const { store } = await fleet(1, 3);
+    const base = await serve(store);
     const answer = await fetch(`${base}/api/bots?messages=200&tail=-1`);
     expect(answer.status).toBe(400);
   });

@@ -37,7 +37,7 @@ export interface TeamBoardDeps {
   /** startGroupTurn with this text, a non-person trigger and the bot as the one mentioned. */
   startTurn(groupId: string, threadId: string, botId: string, text: string, sender: ResolvedSender): void;
   /** Reaches the person's inbox with a bot's question (team-messages.ts `ask`). */
-  askPerson(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): { status: number; text: string; person?: string; name?: string };
+  askPerson(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): Promise<{ status: number; text: string; person?: string; name?: string }>;
   /** A card in this thread waits on a person (person-waits.ts), which owns the thread's waiting state while it does. */
   cardWaiting(threadId: string): boolean;
   /** Multiplies the dispatcher's waits and a later's minute; only tests set it (OMB_BOARD_TIME_SCALE, up to 1,000). */
@@ -87,12 +87,12 @@ export function createTeamBoard(deps: TeamBoardDeps) {
   });
 
   /** A needs_person item shows on its room thread as waiting on a person, as an open card does. */
-  function showWaiting(item: BoardItem | null, groupId: string, threadId: string): void {
+  async function showWaiting(item: BoardItem | null, groupId: string, threadId: string): Promise<void> {
     const task = store.groupTaskByThread(groupId, threadId);
     if (!task) return;
     const waiting = item?.state === "needs_person";
-    if (waiting && task.activity !== "waiting-on-you") store.patchGroupTask(groupId, threadId, { activity: "waiting-on-you" });
-    else if (!waiting && task.activity === "waiting-on-you" && !deps.cardWaiting(threadId)) store.patchGroupTask(groupId, threadId, { activity: null });
+    if (waiting && task.activity !== "waiting-on-you") await store.patchGroupTask(groupId, threadId, { activity: "waiting-on-you" });
+    else if (!waiting && task.activity === "waiting-on-you" && !deps.cardWaiting(threadId)) await store.patchGroupTask(groupId, threadId, { activity: null });
   }
   board.onChange((change) => showWaiting(change.item, change.groupId, change.threadId));
 
@@ -128,8 +128,8 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     },
     botName: (botId) => store.bot(botId)?.name,
     roomRefusal: deps.roomRefusal,
-    openThread: (auth, groupId, title, text) => {
-      const task = store.createGroupTask(groupId, title, false);
+    openThread: async (auth, groupId, title, text) => {
+      const task = await store.createGroupTask(groupId, title, false);
       if (!task) throw new Error(`could not open a thread in room ${groupId}`);
       deps.opened(auth, task.threadId);
       const sender = deps.sender(auth);
@@ -149,19 +149,19 @@ export function createTeamBoard(deps: TeamBoardDeps) {
         const room = store.groupByThread(threadId);
         return room && !room.dm && store.groupTaskByThread(room.id, threadId) ? { id: room.id, name: room.name, memberIds: room.memberIds } : null;
       },
-      openThread: (groupId, title, text, botId) => {
-        const task = store.createGroupTask(groupId, title, false);
+      openThread: async (groupId, title, text, botId): Promise<string> => {
+        const task = await store.createGroupTask(groupId, title, false);
         if (!task) throw new Error(`could not open a thread in room ${groupId}`);
         const bot = store.bot(botId);
         store.appendMessage(task.threadId, { role: "bot", kind: "text", text, ...(bot ? { from: { botId: bot.id, name: bot.name, color: bot.color } } : {}) });
         return task.threadId;
       },
-      ask: (botId, threadId, question, to) => {
+      ask: async (botId, threadId, question, to) => {
         const bot = store.bot(botId);
         const item = board.get(threadId);
         if (bot) store.appendMessage(threadId, { role: "bot", kind: "text", text: question, from: { botId: bot.id, name: bot.name, color: bot.color } });
         if (!to.name && !to.key) return { ok: false, text: "Nobody made this item to ask, so the question waits in this thread for anyone who sees it." };
-        const asked = deps.askPerson(botId, threadId, to, question, line(threadId, "server.board.askTitle", { bot: bot?.name ?? botId, title: item?.title ?? "" }));
+        const asked = await deps.askPerson(botId, threadId, to, question, line(threadId, "server.board.askTitle", { bot: bot?.name ?? botId, title: item?.title ?? "" }));
         return { ok: asked.status === 200, text: asked.text, ...(asked.person ? { person: asked.person, ...(asked.name ? { name: asked.name } : {}) } : {}) };
       },
       tooManyLaters: (threadId) => line(threadId, "server.board.tooManyLaters", { count: BOARD_LIMITS.latersMax }),

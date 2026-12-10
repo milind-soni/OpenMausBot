@@ -15,12 +15,12 @@ const guest: RequestAuth = { kind: "loopback", scopes: ["client"], trust: "servi
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function setup(options: { cloud?: boolean } = {}) {
+async function setup(options: { cloud?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-helper-suggestion-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "codex", model: "gpt-5.5" }));
-  const chief = store.createBot({ name: "Chief" });
-  store.setChiefOfStaff(chief.id);
+  const chief = await store.createBot({ name: "Chief" });
+  await store.setChiefOfStaff(chief.id);
   let settled = false;
   let busy = false;
   const make = () => createHelperSuggestion({
@@ -37,8 +37,8 @@ function setup(options: { cloud?: boolean } = {}) {
 }
 
 describe("the add-a-key suggestion", () => {
-  it("is posted once, by the proactive bot in its own chat, as a suggestion and not an approval", () => {
-    const s = setup();
+  it("is posted once, by the proactive bot in its own chat, as a suggestion and not an approval", async () => {
+    const s = await setup();
     expect(s.suggestion.consider({ gmailConnected: true, inbox: "Me@X.test" })).toMatchObject({ posted: expect.any(String) });
     expect(s.suggestion.consider({ gmailConnected: true, inbox: "me@x.test" })).toBeNull();
     s.restart();
@@ -51,14 +51,14 @@ describe("the add-a-key suggestion", () => {
     expect(s.store.taskByThread(s.chief.id, s.thread())?.unread).toBe(true);
   });
 
-  it("is never shown on Cloud, where the keys come with the plan", () => {
-    const s = setup({ cloud: true });
+  it("is never shown on Cloud, where the keys come with the plan", async () => {
+    const s = await setup({ cloud: true });
     expect(s.suggestion.consider({ gmailConnected: true, inbox: "me@x.test" })).toBeNull();
     expect(s.cards()).toEqual([]);
   });
 
-  it("needs Gmail connected and no helper model, and waits for a busy chat", () => {
-    const s = setup();
+  it("needs Gmail connected and no helper model, and waits for a busy chat", async () => {
+    const s = await setup();
     expect(s.suggestion.consider({ gmailConnected: false })).toBeNull();
     s.settle(true);
     expect(s.suggestion.consider({ gmailConnected: true })).toBeNull();
@@ -70,8 +70,8 @@ describe("the add-a-key suggestion", () => {
     expect(s.suggestion.consider({ gmailConnected: true })).not.toBeNull();
   });
 
-  it("Not now sticks, through a restart, and the card says so", () => {
-    const s = setup();
+  it("Not now sticks, through a restart, and the card says so", async () => {
+    const s = await setup();
     const { posted } = s.suggestion.consider({ gmailConnected: true, inbox: "me@x.test" })!;
     expect(s.suggestion.notNow(s.thread(), posted, owner, ["me@x.test"])).toBe("kept");
     expect(s.cards()[0]!.setupSuggestion).toEqual({ kind: "helperKey", answer: "notNow" });
@@ -81,8 +81,8 @@ describe("the add-a-key suggestion", () => {
     expect(s.cards()).toHaveLength(1);
   });
 
-  it("after Not now, another inbox brings it back once more, and never again", () => {
-    const s = setup();
+  it("after Not now, another inbox brings it back once more, and never again", async () => {
+    const s = await setup();
     const first = s.suggestion.consider({ gmailConnected: true, inbox: "me@x.test" })!;
     s.suggestion.notNow(s.thread(), first.posted, owner, ["me@x.test"]);
     const second = s.suggestion.consider({ gmailConnected: true, inbox: "work@y.test" });
@@ -92,15 +92,15 @@ describe("the add-a-key suggestion", () => {
     expect(s.cards()).toHaveLength(2);
   });
 
-  it("a card left unanswered is never posted again, even for another inbox", () => {
-    const s = setup();
+  it("a card left unanswered is never posted again, even for another inbox", async () => {
+    const s = await setup();
     s.suggestion.consider({ gmailConnected: true, inbox: "me@x.test" });
     expect(s.suggestion.consider({ gmailConnected: true, inbox: "work@y.test" })).toBeNull();
     expect(s.cards()).toHaveLength(1);
   });
 
   it("only the owner answers, and only a card the suggestion posted", async () => {
-    const s = setup();
+    const s = await setup();
     const { posted } = s.suggestion.consider({ gmailConnected: true, inbox: "me@x.test" })!;
     expect(s.suggestion.notNow(s.thread(), posted, guest, [])).toBe("refused");
     const other = s.store.appendMessage(s.thread(), { role: "bot", kind: "text", text: "hello" });

@@ -8,7 +8,7 @@ export const isReply = (message: Line): boolean => message.role === "bot" && !NO
 
 /** A conversation the person marked unread stays so until something new arrives in it: any reply ends the mark, whatever
  * wrote it, so no window keeps holding a conversation that has news. */
-export function endHeldUnread(store: Pick<Store, "botByThread" | "taskByThread" | "patchTask">, threadId: string, message: Line): void {
+export async function endHeldUnread(store: Pick<Store, "botByThread" | "taskByThread" | "patchTask">, threadId: string, message: Line): Promise<void> {
   const bot = isReply(message) ? store.botByThread(threadId) : null;
-  if (bot && store.taskByThread(bot.id, threadId)?.heldUnread !== undefined) store.patchTask(bot.id, threadId, { heldUnread: undefined });
+  if (bot && store.taskByThread(bot.id, threadId)?.heldUnread !== undefined) await store.patchTask(bot.id, threadId, { heldUnread: undefined });
 }

@@ -150,7 +150,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (skillsLibraryEnabled(cfg)) {
         const unassigned = unassignLibrarySkill(bot.id, name, bot.assignedSkills);
         if ("unassigned" in unassigned) {
-          if ("assignedSkills" in unassigned) store.patchBot(bot.id, { assignedSkills: unassigned.assignedSkills });
+          if ("assignedSkills" in unassigned) await store.patchBot(bot.id, { assignedSkills: unassigned.assignedSkills });
           return json(res, 200, { ok: true });
         }
       }
@@ -244,7 +244,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       const unknown = names.filter((name) => !index[name]);
       if (unknown.length) return json(res, 422, { error: "not in the library: " + unknown.join(", ") });
       for (const name of names) setLibrarySkillOptOut(m[1]!, name, false);
-      store.patchBot(m[1]!, { assignedSkills: names });
+      await store.patchBot(m[1]!, { assignedSkills: names });
       return json(res, 200, { assignedSkills: names });
     }
     return PASS;

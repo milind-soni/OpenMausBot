@@ -161,7 +161,7 @@ describe("the Bot API door on the webhook receiver", () => {
     expect(second.status).toBe(200);
     expect(second.body.thread).toBe(threadId);
     expect(h.fake.messages.get(threadId)!.filter((line) => line.role === "user")).toHaveLength(2);
-    const own = h.fake.store.createTask("b1", "Mine")!;
+    const own = (await h.fake.store.createTask("b1", "Mine"))!;
     expect((await h.call("b1", key, { message: "Hi", thread: own.threadId })).status).toBe(404);
     expect((await h.call("b1", key, { message: "Hi", thread: "nope" })).status).toBe(404);
 
@@ -590,7 +590,7 @@ describe("Retry in the app on a line a caller sent", () => {
     const threadId = (await h.call("b1", key, { message: "Hi" })).body.thread as string;
     const person = h.fake.store.appendMessage(threadId, { role: "user", kind: "text", text: "Mine" });
     expect(await h.host.retry("b1", threadId, person)).toBeNull();
-    const own = h.fake.store.createTask("b1", "Mine")!;
+    const own = (await h.fake.store.createTask("b1", "Mine"))!;
     const pasted = h.fake.store.appendMessage(own.threadId, { role: "user", kind: "text", text: "Hi", via: "api" });
     expect(await h.host.retry("b1", own.threadId, pasted)).toBeNull();
     expect(h.turns).toHaveLength(1);

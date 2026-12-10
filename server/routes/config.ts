@@ -613,7 +613,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       try {
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.
-        if (changingVoiceProvider) store.clearVoiceSelections();
+        if (changingVoiceProvider) await store.clearVoiceSelections();
         if (externalSecretStorage) {
           // Supplied credentials are already in the OS-encrypted store: tombstone them so no older plaintext survives the merge.
           const persisted = structuredClone(patch);
@@ -718,7 +718,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         try {
           for (const bot of store.bots) {
             if (bot.browserProfile && bot.browserProfile !== "guest" && !retained.has(bot.browserProfile)) {
-              store.patchBot(bot.id, { browserProfile: undefined });
+              await store.patchBot(bot.id, { browserProfile: undefined });
             }
           }
         } catch (error) {

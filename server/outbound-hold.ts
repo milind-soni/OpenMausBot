@@ -77,7 +77,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         if (owner?.group) {
           if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId) store.setActivity(currentSender.id, "waiting-on-you", threadId);
         } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
-          store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
+          await store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
         }
         notify(buildNotification("approval", currentSender, threadId, summary, { avatarUrl: currentSender.avatarUrl }));
         const answer = await held.answer;
@@ -86,7 +86,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           if (owner?.group) {
             if (activeGroupTurnForBot(currentSender.id, threadId)?.threadId === threadId && turnWaitedOnPerson(store.roomActivities.of(currentSender.id, threadId))) store.setActivity(currentSender.id, "working", threadId);
           } else if (turnWaitedOnPerson(store.taskByThread(currentSender.id, threadId))) {
-            store.setTaskActivity(currentSender.id, threadId, "working");
+            await store.setTaskActivity(currentSender.id, threadId, "working");
           }
         }
         if (answer !== "allow") {

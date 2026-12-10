@@ -48,8 +48,8 @@ function installations() {
 
 async function fixture(options: { threadVisible?: ChatAppRouteDeps["threadVisible"]; threadRefusal?: ChatAppRouteDeps["threadRefusal"]; mayAct?: (auth: RequestAuth) => boolean; full?: boolean; confined?: (threadId: string) => boolean } = {}) {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Scout" });
-  const other = store.createBot({ name: "Other" });
+  const bot = await store.createBot({ name: "Scout" });
+  const other = await store.createBot({ name: "Other" });
   const chatApps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false });
   apps.push(chatApps);
   const fake = installations();
@@ -162,9 +162,9 @@ describe("mausbot.connectors on the rpc route", () => {
     const home = bot.threadId;
     expect((await rpc(id, "mausbot/connectors/call", READ, other, other.threadId)).status).toBe(404);
     expect((await rpc(id, "mausbot/connectors/call", READ, other, home)).status).toBe(404);
-    const second = store.createTask(bot.id)!;
+    const second = (await store.createTask(bot.id))!;
     expect((await rpc(id, "mausbot/connectors/call", READ, bot, second.threadId)).status).toBe(404);
-    const room = store.createGroup("Launch", [bot.id, other.id]);
+    const room = await store.createGroup("Launch", [bot.id, other.id]);
     const inRoom = show({ uses: ["gmail:GMAIL_FETCH_EMAILS"] }, bot, room.threadId);
     expect(await rpc(inRoom, "mausbot/connectors/call", READ, bot, room.threadId)).toEqual({ status: 409, body: { error: { code: -32000, message: "In a room, a page cannot call connected apps." } } });
     expect(await rpc(id, "mausbot/connectors/call", READ, bot, home, "outsider")).toEqual({ status: 404, body: { error: "no such conversation" } });

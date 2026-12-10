@@ -149,12 +149,12 @@ describe("applied to a live store", () => {
     return data;
   }
 
-  it("adds the union, copies the attachments it needs to this server's own folder, and a second run changes nothing", () => {
+  it("adds the union, copies the attachments it needs to this server's own folder, and a second run changes nothing", async () => {
     const store = new Store(() => ({ instanceId: "fixture", model: "fixture-model" }));
-    const bot = store.createBot({ name: "Ava" }, { seedMessages: false });
+    const bot = await store.createBot({ name: "Ava" }, { seedMessages: false });
     const first = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Before the copy", at: 1 });
     const cloudLine = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "Said on My Cloud", at: 5000 });
-    store.patchBot(bot.id, { approvalMode: "ask", description: "Cloud's own words" });
+    await store.patchBot(bot.id, { approvalMode: "ask", description: "Cloud's own words" });
     const settings = JSON.stringify({ ...store.bot(bot.id)!, tasks: undefined });
     const source = "/Users/someone/.openmausbot", image = "0f1e2d3c-4b5a-4968-8776-655443322110.png";
     const desktopBot = { ...JSON.parse(JSON.stringify(store.bot(bot.id))), description: "Desktop's words", approvalMode: "full",

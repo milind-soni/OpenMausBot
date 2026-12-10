@@ -4,15 +4,15 @@ import type { Routine, RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
 export type ResultsThreadAllocation = { botId: string; threadId: string };
 
-export function resolveRoutineResultsThread(
+export async function resolveRoutineResultsThread(
   routine: Routine,
   resolve: RoutineManagerOptions["resolveResultsThread"],
   allocations: ResultsThreadAllocation[],
   now: number,
   sourceThreadId = routine.sourceThreadId,
-): string | undefined {
+): Promise<string | undefined> {
   if (routine.target !== "bot" || !resolve) return routine.resultsThreadId;
-  const destination = resolve({ ...routine, sourceThreadId }, false);
+  const destination = await Promise.resolve(resolve({ ...routine, sourceThreadId }, false));
   const own = destination?.main ? undefined : destination?.threadId;
   if (own !== routine.resultsThreadId) {
     if (own) allocations.push({ botId: routine.botId, threadId: own });

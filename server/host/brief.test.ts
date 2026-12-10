@@ -25,14 +25,14 @@ const standup: CalendarEvent = {
   attendees: [{ email: "me@x.test", self: true, organizer: true }, { email: "ada@x.test", name: "Ada", self: false, organizer: false }],
 };
 
-function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[]; session?: ReadSession } = {}) {
+async function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[]; session?: ReadSession } = {}) {
   let watching = true;
   const dir = mkdtempSync(join(tmpdir(), "omb-brief-"));
   dirs.push(dir);
   let now = Date.parse("2026-10-22T08:00:00Z");
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
-  const chief = store.createBot({ name: "Chief" });
-  store.setChiefOfStaff(chief.id);
+  const chief = await store.createBot({ name: "Chief" });
+  await store.setChiefOfStaff(chief.id);
   const notified: string[] = [];
   const failed: Array<[string, string]> = [];
   const kept: string[] = [];
@@ -51,8 +51,8 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
   const rows = (): Message[] => store.messagesFor(thread());
   const card = () => rows().findLast((message) => message.serverCard && message.widget?.root.title === "Your brief");
   const shown = () => JSON.stringify(card()?.widget?.root ?? null);
-  const watchRun = (key: string, reply: string): RoutineRun => {
-    const runThread = store.createTask(chief.id, "Keep an eye on my day", false)!.threadId;
+  const watchRun = async (key: string, reply: string): Promise<RoutineRun> => {
+    const runThread = (await store.createTask(chief.id, "Keep an eye on my day", false))!.threadId;
     store.appendMessage(runThread, { role: "bot", kind: "text", text: reply, turnId: "turn-1" });
     return { id: `run-${key}`, routineId: "watch", routineName: "Keep an eye on my day", target: "bot", botId: chief.id, runOn: "maus", scheduledFor: now, status: "completed",
       manual: false, threadId: runThread, checkKey: key, deliver: "brief", access: "read-and-draft", createdAt: now };
@@ -66,7 +66,7 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
 
 describe("the brief", () => {
   it.each(["completed", "failed"] as const)("includes a routine %s just after local midnight", async (status) => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "sign-in", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "sign-in", at: 0, instanceId: "claude", botIds: [] }] });
     s.advance(21_643);
     const run = (name: string, finishedAt: number): RoutineRun => ({
       id: name, routineId: name, routineName: name, target: "bot", botId: s.chief.id, runOn: "maus",
@@ -86,7 +86,7 @@ describe("the brief", () => {
   });
 
   it("offers the night's ideas as plain text on the first open of the day, without a notification", async () => {
-    const s = setup({ ideas: ["Make the Friday report a routine", "<b>Save</b> the draft checklist as a skill"] });
+    const s = await setup({ ideas: ["Make the Friday report a routine", "<b>Save</b> the draft checklist as a skill"] });
     expect((await s.brief.active("desktop", "UTC")).open).toEqual({ botId: s.chief.id, threadId: s.thread() });
     const root = s.card()!.widget!.root;
     expect(s.shown()).toContain('"value":"Ideas"');
@@ -107,7 +107,7 @@ describe("the brief", () => {
 
   it("is not there while it has nothing for the person, so an open never takes the screen for an empty card", async () => {
     const needsYou: NeedsYouItem[] = [];
-    const s = setup({ needsYou });
+    const s = await setup({ needsYou });
     expect(await s.brief.active("desktop", "UTC")).toEqual({ returned: false });
     expect(s.card()).toBeUndefined();
     // Something needs the person later that day: a ping while they use the app neither posts the brief nor opens it.
@@ -124,7 +124,7 @@ describe("the brief", () => {
   });
 
   it("shows on the first open of a day, saying what it does, and once more only after three hours away", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     expect(await s.brief.active("desktop", "UTC")).toEqual({ returned: false, open: { botId: s.chief.id, threadId: s.thread() } });
     expect(s.shown()).toContain(ENGLISH_BRIEF.intro);
     expect(s.shown()).toContain("Claude is signed out");
@@ -142,11 +142,11 @@ describe("the brief", () => {
   });
 
   it("keeps its home chat when the person starts a newer one, and posts a new card the next day", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     await s.brief.active("desktop", "UTC");
     const home = s.thread();
     const first = s.card()!.id;
-    s.store.createTask(s.chief.id, "A newer chat", true);
+    await s.store.createTask(s.chief.id, "A newer chat", true);
     s.advance(24 * 60 * MINUTE);
     await s.brief.active("desktop");
     const today = s.store.messagesFor(home).findLast((message) => message.serverCard)!;
@@ -156,7 +156,7 @@ describe("the brief", () => {
   });
 
   it("gives the newest card, an earlier day's until today's is posted", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     expect(s.brief.latestCard()).toBeUndefined();
     await s.brief.active("desktop", "UTC");
     const first = s.card()!.id;
@@ -169,11 +169,11 @@ describe("the brief", () => {
   });
 
   it("speaks the language set in Settings, dates included", async () => {
-    const s = setup({ language: "pt-BR", needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ language: "pt-BR", needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     await s.brief.active("desktop", "UTC");
     s.notified.length = 0;
     s.items.set("chk-1", { mail: [ada], prep: [] });
-    await s.brief.consume(s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada precisa dos números.", "needsReply": true}], "prep": []}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada precisa dos números.", "needsReply": true}], "prep": []}'), "turn-1");
     const root = s.rows().findLast((message) => message.serverCard && message.widget?.root.title === "Seu resumo")!.widget!.root as WidgetRoot;
     const shown = JSON.stringify(root);
     expect(shown).toContain("quinta-feira, 22 de outubro");
@@ -186,7 +186,7 @@ describe("the brief", () => {
   });
 
   it("follows the language the person's app shows over the server's, and switches today's card in place", async () => {
-    const s = setup({ language: "pt-br", needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ language: "pt-br", needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     await s.brief.active("desktop", "UTC", "es");
     const title = () => s.rows().findLast((message) => message.serverCard)!.widget!.root.title;
     const first = s.rows().findLast((message) => message.serverCard)!.id;
@@ -202,7 +202,7 @@ describe("the brief", () => {
 
   it("does not tell the person again about the same rows when only the language changed", async () => {
     const options = { language: "es", needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] as NeedsYouItem[] };
-    const s = setup(options);
+    const s = await setup(options);
     await s.brief.active("desktop", "UTC");
     expect(s.notified).toEqual(["Tu resumen: 1 te necesita"]);
     options.language = "de";
@@ -212,16 +212,16 @@ describe("the brief", () => {
   });
 
   it("a routine run that published a page offers Open page, which opens the page itself, beside Open for its chat", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     const PAGE = "https://abcdefghijklmnopqrstuvwxyz.mausbot.page/";
-    const run = (id: string, name: string, card?: "live" | "unpublished"): RoutineRun => {
-      const threadId = s.store.createTask(s.chief.id, name, false)!.threadId, startedAt = Date.now();
+    const run = async (id: string, name: string, card?: "live" | "unpublished"): Promise<RoutineRun> => {
+      const threadId = (await s.store.createTask(s.chief.id, name, false))!.threadId, startedAt = Date.now();
       if (card) s.store.appendMessage(threadId, { role: "bot", kind: "text", text: `Published “Sales”: ${PAGE}`, publishedPage: { state: card, title: "Sales", pageId: "abcdefghijklmnopqrstuvwxyz", url: PAGE } });
       s.store.appendMessage(threadId, { role: "bot", kind: "text", text: "Updated the dashboard." });
       return { id, routineId: id, routineName: name, target: "bot", botId: s.chief.id, runOn: "maus", scheduledFor: s.now(), status: "completed", manual: false,
         threadId, createdAt: startedAt, startedAt, finishedAt: Date.now(), output: "Updated the dashboard." };
     };
-    s.runs.push(run("dash", "Refresh the sales dashboard", "live"), run("gone", "Old dashboard", "unpublished"), run("plain", "Tidy my inbox"));
+    s.runs.push(await run("dash", "Refresh the sales dashboard", "live"), await run("gone", "Old dashboard", "unpublished"), await run("plain", "Tidy my inbox"));
     await s.brief.active("desktop", "UTC");
     const actions = widgetActions(s.card()!.widget!.root as WidgetRoot).map((entry) => [entry.label, entry.action.type, entry.action.payload]);
     expect(actions.filter(([, type]) => type === "open_url")).toEqual([["Open page", "open_url", { url: PAGE }]]);
@@ -229,7 +229,7 @@ describe("the brief", () => {
   });
 
   it("takes a routine's real run for its latest, not a row that only counts occurrences skipped behind it", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     const base = { routineId: "tidy", routineName: "Tidy my inbox", target: "bot" as const, botId: s.chief.id, runOn: "maus" as const, manual: false };
     const done: RoutineRun = { ...base, id: "done", scheduledFor: s.now(), status: "completed", createdAt: s.now(), finishedAt: s.now() + 1_000, output: "Filed twelve emails." };
     const counted: RoutineRun = { ...base, id: "counted", scheduledFor: s.now() + 500, status: "missed", createdAt: s.now() + 500, finishedAt: s.now() + 2_000, seenAt: s.now() + 500,
@@ -242,11 +242,11 @@ describe("the brief", () => {
   });
 
   it("a watch run's answer becomes rows and a prep card, and tells the person once", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     s.notified.length = 0;
     s.items.set("chk-1", { mail: [ada], prep: [{ key: "uid-1", event: { ...standup, start: s.now() + 60 * MINUTE, end: s.now() + 90 * MINUTE } }] });
-    await s.brief.consume(s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada needs the numbers by Friday.", "needsReply": true}], "prep": [{"id": "uid-1", "brief": "Ada runs it."}]}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada needs the numbers by Friday.", "needsReply": true}], "prep": [{"id": "uid-1", "brief": "Ada runs it."}]}'), "turn-1");
     expect(s.kept).toEqual(["chk-1"]);
     expect(s.shown()).toContain("Ada: Q3 numbers");
     expect(s.shown()).toContain("Waiting on your reply · Ada needs the numbers by Friday.");
@@ -260,21 +260,21 @@ describe("the brief", () => {
   });
 
   it("an answer that is not the JSON asked for fails the run and posts nothing", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     const before = s.rows().length;
     s.items.set("chk-1", { mail: [ada], prep: [] });
-    await s.brief.consume(s.watchRun("chk-1", "Sure! Ada wants the Q3 numbers."), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", "Sure! Ada wants the Q3 numbers."), "turn-1");
     expect(s.failed).toEqual([["run-chk-1", expect.stringContaining("could not be read")]]);
     expect(s.kept).toEqual([]);
     expect(s.rows().length).toBe(before);
   });
 
   it("Dismiss is the owner's, on the brief only, starts no turn, and the next sort hears the sender", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     s.items.set("chk-1", { mail: [ada], prep: [] });
-    await s.brief.consume(s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": false}]}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": false}]}'), "turn-1");
     const card = s.card()!;
     const dismiss = { type: "dismiss_row", payload: { messageId: "m1" } };
     expect(s.brief.serverPress(s.chief, s.thread(), card.id, dismiss, guest)).toBe("refused");
@@ -295,10 +295,10 @@ describe("the brief", () => {
   });
 
   it("Dismiss on an earlier day's brief takes the row off today's, with no turn, after a restart too", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     s.items.set("chk-1", { mail: [ada], prep: [] });
-    await s.brief.consume(s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": false}]}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": false}]}'), "turn-1");
     const yesterday = s.card()!;
     s.advance(24 * 60 * MINUTE);
     await s.brief.active("desktop");
@@ -307,7 +307,7 @@ describe("the brief", () => {
     s.restart();
     // Sorted again after the restart, so the row is on today's card before the press and only the press takes it off.
     s.items.set("chk-2", { mail: [ada], prep: [] });
-    await s.brief.consume(s.watchRun("chk-2", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": false}]}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-2", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": false}]}'), "turn-1");
     expect(s.failed).toEqual([]);
     expect(s.shown()).toContain("Q3 numbers");
     const dismiss = { type: "dismiss_row", payload: { messageId: "m1" } };
@@ -318,10 +318,10 @@ describe("the brief", () => {
   });
 
   it("a Draft a reply press carries the email as records, by its id only", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     s.items.set("chk-1", { mail: [ada], prep: [] });
-    await s.brief.consume(s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": true}]}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Needs a reply.", "needsReply": true}]}'), "turn-1");
     const records = s.brief.pressRecords(s.chief, { type: "draft_reply", payload: { messageId: "m1" } })!;
     expect(records).toContain("[Records from Gmail.");
     expect(records).toContain("from Ada <ada@x.test>");
@@ -330,7 +330,7 @@ describe("the brief", () => {
   });
 
   it("posts the 10-minute reminder with no AI, says when a read failed, and lists what only the person can fix", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), meetings: [{ ...standup, start: s.now() + 9 * MINUTE, end: s.now() + 40 * MINUTE }], clashes: [],
       remind: [{ ...standup, start: s.now() + 9 * MINUTE, end: s.now() + 40 * MINUTE }], trouble: [{ app: "gmail", signedOut: true }] });
@@ -342,7 +342,7 @@ describe("the brief", () => {
   });
 
   it("points to Connected apps when one of several accounts was read and refused", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [{ app: "gmail", signedOut: false, severalAccounts: true }] });
     expect(s.shown()).toContain("Reconnect Gmail in Connected apps.");
@@ -350,7 +350,7 @@ describe("the brief", () => {
   });
 
   it("waits for a busy chat instead of writing into a turn", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     s.busy(true);
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [{ app: "gmail", signedOut: false }] });
@@ -361,7 +361,7 @@ describe("the brief", () => {
   });
 
   it("is not there while its routine is paused or deleted: that is its off switch", async () => {
-    const s = setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
+    const s = await setup({ needsYou: [{ kind: "signed-out", id: "x", at: 0, instanceId: "claude", botIds: [] }] });
     s.watch(false);
     expect(await s.brief.active("desktop", "UTC")).toEqual({ returned: false });
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [{ app: "gmail", signedOut: true }] });
@@ -372,13 +372,13 @@ describe("the brief", () => {
   });
 
   it("is never there on a hosted team workspace or a Team Cloud", async () => {
-    const s = setup({ hosted: true });
+    const s = await setup({ hosted: true });
     expect(await s.brief.active("desktop", "UTC")).toEqual({ returned: false });
     expect(s.card()).toBeUndefined();
   });
 
   it("names Outlook in read trouble and press records for Outlook emails", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     const outlookEmail: EmailHeader = { id: "o1", threadId: "conv-1", at: s.now() - 5 * MINUTE, from: "Bob <bob@outlook.test>", subject: "Invoice", preview: "Due Friday", app: "outlook" };
     await s.brief.report({ routine: {} as never, at: s.now(), picked: [{ email: outlookEmail, why: "Due Friday.", needsReply: true }], trouble: [{ app: "outlook", signedOut: true }] });
@@ -390,7 +390,7 @@ describe("the brief", () => {
   });
 
   it("opens an Outlook email in Outlook, never in Gmail", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     const webLink = "https://outlook.live.com/owa/?ItemID=o1&exvsurl=1&viewmodel=ReadMessageItem";
     const linked: EmailHeader = { id: "o1", threadId: "conv-1", at: s.now() - 5 * MINUTE, from: "Bob <bob@outlook.test>", subject: "Invoice", preview: "Due Friday", app: "outlook", link: webLink };
@@ -414,7 +414,7 @@ describe("the brief's email rows", () => {
   const bob: EmailHeader = { id: "o1", threadId: "conv-1", at: 0, from: "Bob <bob@outlook.test>", subject: "Invoice", preview: "Due Friday", app: "outlook" };
 
   it("never lists mail already read or sent from a no-reply address", async () => {
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], picked: [
       { email: { ...ada, id: "m-read", threadId: "t-read", subject: "Already read", unread: false }, why: "Seen.", needsReply: true },
@@ -430,7 +430,7 @@ describe("the brief's email rows", () => {
     const threads: Record<string, ThreadMessage[]> = { t1: [{ id: "m1", at: 0, from: "ada@x.test", unread: true }] };
     const outlook: Record<string, EmailHeader | null> = { o1: { ...bob, unread: true } };
     const session = mailSession(threads, outlook);
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], session, picked: [{ email: ada, why: "Ada needs the numbers.", needsReply: true }, { email: bob, why: "Due Friday.", needsReply: false }] });
     expect(s.shown()).toContain("Ada: Q3 numbers");
@@ -446,7 +446,7 @@ describe("the brief's email rows", () => {
   it("keeps a row whose read state the app did not say, waiting on a reply until the person replies after it", async () => {
     const threads: Record<string, ThreadMessage[]> = { t1: [{ id: "m1", at: 0, from: "ada@x.test" }] };
     const session = mailSession(threads);
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], session, picked: [{ email: ada, why: "Ada needs the numbers.", needsReply: true }] });
     expect(s.shown()).toContain("Waiting on your reply · Ada needs the numbers.");
@@ -459,7 +459,7 @@ describe("the brief's email rows", () => {
   it("does not say an email waits on a reply when the person already wrote in its thread before it", async () => {
     const at = Date.parse("2026-10-22T07:00:00Z");
     const session = mailSession({ t1: [{ id: "m0", at: at - 60 * MINUTE, from: "me@x.test" }, { id: "m1", at, from: "ada@x.test", unread: true }] });
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], session, picked: [{ email: { ...ada, at, subject: "Re: Q3 numbers" }, why: "Ada says thanks.", needsReply: true }] });
     expect(s.shown()).toContain("Ada: Re: Q3 numbers");
@@ -469,7 +469,7 @@ describe("the brief's email rows", () => {
 
   it("still follows up Gmail rows when Outlook can't be read", async () => {
     const session: ReadSession = { ...mailSession({ t1: [{ id: "m1", at: 0, from: "ada@x.test", unread: false }] }), outlookMessage: async () => { throw new Error("signed out"); } };
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], picked: [{ email: bob, why: "Due Friday.", needsReply: true }, { email: ada, why: "Ada needs the numbers.", needsReply: true }] });
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], session });
@@ -480,7 +480,7 @@ describe("the brief's email rows", () => {
   it("does not let rows of an app it can't read use up the reads for other rows", async () => {
     const session: ReadSession = { ...mailSession({ t1: [{ id: "m1", at: 0, from: "ada@x.test", unread: false }] }), outlookMessage: async () => { throw new Error("signed out"); } };
     const outlookRows = Array.from({ length: 10 }, (_, n) => ({ email: { ...bob, id: `o${n}`, threadId: `conv-${n}`, subject: `Invoice ${n}` }, why: "Due Friday.", needsReply: true }));
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], picked: [...outlookRows, { email: ada, why: "Ada needs the numbers.", needsReply: false }] });
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], session });
@@ -491,7 +491,7 @@ describe("the brief's email rows", () => {
     const at = Date.parse("2026-10-22T07:00:00Z");
     const threads: Record<string, ThreadMessage[]> = { t1: [{ id: "m0", at: at - 60 * MINUTE, from: "me@x.test" }, { id: "m1", at, from: "ada@x.test" }] };
     const session = mailSession(threads);
-    const s = setup();
+    const s = await setup();
     await s.brief.active("desktop", "UTC");
     await s.brief.report({ routine: {} as never, at: s.now(), trouble: [], session, picked: [{ email: { ...ada, at, subject: "Re: Q3 numbers" }, why: "Ada says thanks.", needsReply: true }] });
     expect(s.shown()).toContain("Ada says thanks.");
@@ -504,10 +504,10 @@ describe("the brief's email rows", () => {
 
   it("checks a watch run's picks the same way before showing them", async () => {
     const at = Date.parse("2026-10-22T07:00:00Z");
-    const s = setup({ session: mailSession({ t1: [{ id: "m0", at: at - 60 * MINUTE, from: "me@x.test" }, { id: "m1", at, from: "ada@x.test" }] }) });
+    const s = await setup({ session: mailSession({ t1: [{ id: "m0", at: at - 60 * MINUTE, from: "me@x.test" }, { id: "m1", at, from: "ada@x.test" }] }) });
     await s.brief.active("desktop", "UTC");
     s.items.set("chk-1", { mail: [{ ...ada, at }, { ...ada, id: "m-shop", threadId: "t-shop", from: "noreply@shop.test", subject: "Your order shipped" }], prep: [] });
-    await s.brief.consume(s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada says thanks.", "needsReply": true}, {"id": "m-shop", "why": "Shipped.", "needsReply": false}], "prep": []}'), "turn-1");
+    await s.brief.consume(await s.watchRun("chk-1", '{"important": [{"id": "m1", "why": "Ada says thanks.", "needsReply": true}, {"id": "m-shop", "why": "Shipped.", "needsReply": false}], "prep": []}'), "turn-1");
     expect(s.shown()).toContain("Ada says thanks.");
     expect(s.shown()).not.toContain("Waiting on your reply");
     expect(s.shown()).not.toContain("Your order shipped");

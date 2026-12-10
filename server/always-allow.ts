@@ -21,14 +21,14 @@ export type GrantRewrite = (keys: readonly string[]) => string[] | null;
 
 /** Rewrites a bot's own list and each of its threads' in memory, then saves once; false when no list changed. A failed
  * save puts every list back, unless the change takes grants away: a removal stays in force though it could not be saved. */
-export function rewriteGrantLists(bot: GrantBot, rewrite: GrantRewrite, save: () => void, removal = false): boolean {
+export async function rewriteGrantLists(bot: GrantBot, rewrite: GrantRewrite, save: () => Promise<void>, removal = false): Promise<boolean> {
   const holders = [bot, ...(bot.tasks ?? [])].filter((holder) => holder.alwaysAllow !== undefined);
   const before = holders.map((holder) => holder.alwaysAllow!);
   const next = before.map(rewrite);
   if (next.every((keys) => keys === null)) return false;
   holders.forEach((holder, index) => { if (next[index]) holder.alwaysAllow = next[index]!; });
   try {
-    save();
+    await save();
   } catch (error) {
     if (!removal) holders.forEach((holder, index) => { holder.alwaysAllow = before[index]!; });
     throw error;
@@ -38,15 +38,15 @@ export function rewriteGrantLists(bot: GrantBot, rewrite: GrantRewrite, save: ()
 
 /** The person took grants off the bot's list in Settings: `next` is the list they left. Each one goes from every thread of
  * the bot too, in the same save, and from any turn of it now running, so no thread keeps allowing what they removed. */
-export function dropRemovedGrants(
-  store: { bot(id: string): GrantHolder | null | undefined; rewriteGrants(botId: string, rewrite: GrantRewrite, removal?: boolean): boolean },
+export async function dropRemovedGrants(
+  store: { bot(id: string): GrantHolder | null | undefined; rewriteGrants(botId: string, rewrite: GrantRewrite, removal?: boolean): Promise<boolean> },
   turns: Iterable<GrantHolder & { id: string }>, botId: string, next: readonly string[],
-): void {
+): Promise<void> {
   const removed = new Set((store.bot(botId)?.alwaysAllow ?? []).filter((key) => !next.includes(key)));
   if (!removed.size) return;
   const without: GrantRewrite = (keys) => (keys.some((key) => removed.has(key)) ? keys.filter((key) => !removed.has(key)) : null);
   try {
-    store.rewriteGrants(botId, without, true);
+    await store.rewriteGrants(botId, without, true);
   } finally {
     for (const turn of turns) if (turn.id === botId && turn.alwaysAllow) turn.alwaysAllow = without(turn.alwaysAllow) ?? turn.alwaysAllow;
   }

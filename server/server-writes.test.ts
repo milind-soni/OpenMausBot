@@ -32,30 +32,30 @@ describe("bots.json saves", () => {
 
   it("are compact, and skip an unchanged save without reading the file back", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Pepper" });
+    const bot = await store.createBot({ name: "Pepper" });
     expect(bots()).not.toContain("\n");
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude:claude-sonnet-5" });
+    await store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude:claude-sonnet-5" });
     const writes = writesOf("bots.json");
     const before = reads("bots.json");
-    store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude:claude-sonnet-5" });
-    store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
-    store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
+    await store.patchTask(bot.id, bot.threadId, { lastContextModel: "claude:claude-sonnet-5" });
+    await store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
+    await store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
     expect(writesOf("bots.json")).toBe(writes + 1);
     expect(reads("bots.json")).toBe(before);
   });
 
   it("land once per batch, and the file holds every change when the batch returns", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Pepper" });
+    const bot = await store.createBot({ name: "Pepper" });
     const writes = writesOf("bots.json");
-    batchSaves(() => {
-      store.titleTaskFromFirstMessage(bot.id, "Plan the offsite", bot.threadId);
-      store.setTaskAskedAt(bot.id, bot.threadId, 1_000);
-      store.patchTask(bot.id, bot.threadId, { unread: false });
-      store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
-      store.markTaskDispatched(bot.id, bot.threadId, "claude");
-      store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 5, costUsd: 0.01 });
-      store.patchTask(bot.id, bot.threadId, { unread: true });
+    batchSaves(async () => {
+      await store.titleTaskFromFirstMessage(bot.id, "Plan the offsite", bot.threadId);
+      await store.setTaskAskedAt(bot.id, bot.threadId, 1_000);
+      await store.patchTask(bot.id, bot.threadId, { unread: false });
+      await store.setResumeCursor(bot.id, "claude", "session-1", bot.threadId);
+      await store.markTaskDispatched(bot.id, bot.threadId, "claude");
+      await store.addTaskUsage(bot.id, bot.threadId, { input: 10, output: 5, costUsd: 0.01 });
+      await store.patchTask(bot.id, bot.threadId, { unread: true });
       expect(writesOf("bots.json")).toBe(writes);
     });
     expect(writesOf("bots.json")).toBe(writes + 1);
@@ -67,19 +67,19 @@ describe("bots.json saves", () => {
 
   it("write a permission change at once, even inside a batch", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Pepper" });
-    batchSaves(() => {
-      store.patchTask(bot.id, bot.threadId, { approvalMode: "ask" });
+    const bot = await store.createBot({ name: "Pepper" });
+    batchSaves(async () => {
+      await store.patchTask(bot.id, bot.threadId, { approvalMode: "ask" });
       expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.approvalMode).toBe("ask");
     });
   });
 
   it("keep a change whose batched save failed, and the next save writes it", async () => {
     const store = new Store(selection);
-    const bot = store.createBot({ name: "Pepper" });
+    const bot = await store.createBot({ name: "Pepper" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(fs.renameSync).mockImplementationOnce(() => { throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); });
-    batchSaves(() => store.setTaskAskedAt(bot.id, bot.threadId, 2_000));
+    batchSaves(async () => await store.setTaskAskedAt(bot.id, bot.threadId, 2_000));
     expect(error).toHaveBeenCalled();
     error.mockRestore();
     expect(new Store(selection).taskByThread(bot.id, bot.threadId)?.askedAt).toBeUndefined();

@@ -62,7 +62,7 @@ export interface BotMessageRouteDeps {
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
   registry: Pick<ProviderRegistry, "get">;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
-  noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
+  noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null | Promise<Error | null>;
   routines(): RoutineManager | null;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
@@ -106,8 +106,8 @@ export interface BotMessageRouteDeps {
   resolveAndSendTeamSetup(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean>;
   resolveAndSendMcp(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean>;
   resolveAndSendRoutine(res: ServerResponse, args: CardAnswer): boolean;
-  resolveAndSendProfile(res: ServerResponse, args: CardAnswer): boolean;
-  resolveAndSendModel(res: ServerResponse, args: CardAnswer): boolean;
+  resolveAndSendProfile(res: ServerResponse, args: CardAnswer): boolean | Promise<boolean>;
+  resolveAndSendModel(res: ServerResponse, args: CardAnswer): boolean | Promise<boolean>;
   resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string }): SkillResolution;
   sendSkillResolution(res: ServerResponse, result: SkillResolution): boolean;
   answerRequest(
@@ -142,13 +142,13 @@ export interface BotMessageRouteDeps {
    * here; null for any other message. */
   /** On a team: the name of whoever connects its AI; empty until they have opened the team. */
   teamAiOwnerName?(): string;
-  inboxReply?(auth: RequestAuth, threadId: string, replyToId: string, text: string, line: { sendId?: string; sender?: ResolvedSender }): { status: number; message?: Message; error?: string } | null;
+  inboxReply?(auth: RequestAuth, threadId: string, replyToId: string, text: string, line: { sendId?: string; sender?: ResolvedSender }): { status: number; message?: Message; error?: string } | null | Promise<{ status: number; message?: Message; error?: string } | null>;
   /** A typed line that answers a bot's question card; null sends it as usual. */
   typedCardAnswer?(auth: RequestAuth, threadId: string, text: string, target: Message | undefined, line: { sendId?: string; sender?: ResolvedSender }): Promise<{ status: number; message?: Message; error?: string } | null>;
   /** On a Team Cloud: why the person a relayed message names may not chat with this bot; null when they may. */
   relayRefusal?(bot: BotRecord, email: string | undefined): string | null;
   /** The answer to someone's ask to chat with a team bot; null for any other card. */
-  resolveAccessRequest?(threadId: string, requestId: string, behavior: string, message: unknown): { status: number; body: unknown } | null;
+  resolveAccessRequest?(threadId: string, requestId: string, behavior: string, message: unknown): { status: number; body: unknown } | null | Promise<{ status: number; body: unknown } | null>;
 }
 
 /** External interfaces (the Slack worker) opt in. `onBehalfOf`, advertised by /api/health as
@@ -311,7 +311,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const text = press ? press.text : appSent ? appSent.text : typed;
       const target = resolveReplyTarget(threadId, press ? press.messageId : appSent ? appSent.messageId : body.replyToId);
       if (relayed && target?.role !== "bot") return json(res, 400, { error: "a relayed reaction answers a bot's message" });
-      const passedBack = !guarded && !press && !appSent && !pointed && target ? deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) }) : null;
+      const passedBack = !guarded && !press && !appSent && !pointed && target ? await Promise.resolve(deps.inboxReply?.(auth, threadId, target.id, text, { sendId, sender: messageSender(auth) })) : null;
       const queuedAgain = Boolean(sendId && queuedSteeredMessage(bot.id, threadId, sendId));
       const typedAnswer = answerNever || passedBack || guarded || press || appSent || pointed || queuedAgain ? null : await deps.typedCardAnswer?.(auth, threadId, text, target, { sendId, sender: messageSender(auth) });
       const answeredBack = passedBack ?? typedAnswer;
@@ -587,7 +587,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       const rerunSelection = turnSelection(bot.id, bot.threadId) ?? bot.modelSelection;
       if (!registry.get(rerunSelection.instanceId)) {
-        const noAi = deps.noAiRefusal?.(bot.threadId, messageSender(auth), rerunSelection.instanceId);
+        const noAi = await Promise.resolve(deps.noAiRefusal?.(bot.threadId, messageSender(auth), rerunSelection.instanceId));
         if (noAi) throw noAi;
         return json(res, 409, {
           error: `provider instance "${rerunSelection.instanceId}" is unavailable — pick another model in settings`,
@@ -620,7 +620,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       const leaf = store.setActiveLeaf(bot.threadId, String(body.messageId ?? ""));
       if (!leaf) return json(res, 404, { error: "no such message" });
-      store.patchTask(bot.id, bot.threadId, { rewound: true });
+      await store.patchTask(bot.id, bot.threadId, { rewound: true });
       return json(res, 200, { activeLeafId: leaf });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/respond$/);
@@ -643,7 +643,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (refusal) return json(res, 403, { error: refusal });
       }
       return await answeringCardAs(auth, bot.threadId, String(body.requestId), async () => {
-        const access = deps.resolveAccessRequest?.(bot.threadId, String(body.requestId), behavior, body.message);
+        const access = await Promise.resolve(deps.resolveAccessRequest?.(bot.threadId, String(body.requestId), behavior, body.message));
         if (access) return json(res, access.status, access.body);
         if (await resolveAndSendTrust(res, bot.threadId, String(body.requestId), behavior)) return;
         const answer = { botId: bot.id, threadId: bot.threadId, requestId: String(body.requestId), behavior };
@@ -656,14 +656,14 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           requestId: String(body.requestId),
           behavior,
         })) return;
-        if (resolveAndSendProfile(res, {
+        if (await resolveAndSendProfile(res, {
           botId: bot.id,
           botName: bot.name,
           threadId: bot.threadId,
           requestId: String(body.requestId),
           behavior,
         })) return;
-        if (resolveAndSendModel(res, {
+        if (await resolveAndSendModel(res, {
           botId: bot.id,
           botName: bot.name,
           threadId: bot.threadId,
@@ -714,7 +714,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (refusal) return json(res, 403, { error: refusal });
       }
       return await answeringCardAs(auth, threadId, requestId, async () => {
-        const access = deps.resolveAccessRequest?.(threadId, requestId, behavior, body.message);
+        const access = await Promise.resolve(deps.resolveAccessRequest?.(threadId, requestId, behavior, body.message));
         if (access) return json(res, access.status, access.body);
         if (await resolveAndSendTrust(res, threadId, requestId, behavior)) return;
         const skillCard = store.messagesFor(threadId).find(
@@ -768,7 +768,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           const profileBotId = profileCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!profileBotId) return json(res, 400, { error: "this profile request has no valid owner" });
           const profileOwner = store.bot(profileBotId);
-          if (resolveAndSendProfile(res, {
+          if (await resolveAndSendProfile(res, {
             botId: profileBotId,
             botName: profileOwner?.name,
             threadId,
@@ -783,7 +783,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           const modelBotId = modelCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!modelBotId) return json(res, 400, { error: "this model request has no valid owner" });
           const modelOwner = store.bot(modelBotId);
-          if (resolveAndSendModel(res, {
+          if (await resolveAndSendModel(res, {
             botId: modelBotId,
             botName: modelOwner?.name,
             threadId,

@@ -26,7 +26,7 @@ async function serve(store: Store, options: { busy?: Set<string>; owner?: boolea
   const routes = [createThreadModelRoutes({
     bot: (id) => store.bot(id),
     busy: (_botId, threadId) => options.busy?.has(threadId) ?? false,
-    follow: (botId, threadIds) => store.followBotModel(botId, threadIds),
+    follow: async (botId, threadIds) => await store.followBotModel(botId, threadIds),
     mayChangeModel: () => options.owner !== false,
     reply: (botId) => ({ id: botId, tasks: store.tasks(botId).map((task) => ({ threadId: task.threadId, modelSelection: task.modelSelection })) }),
   })];
@@ -49,19 +49,19 @@ const post = (base: string, botId: string, body: unknown = {}) => fetch(`${base}
   method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
 });
 
-function fixture() {
+async function fixture() {
   const store = new Store(() => sonnet);
-  const bot = store.createBot({ name: "Ada" });
+  const bot = await store.createBot({ name: "Ada" });
   const follower = bot.threadId;
-  const onCodex = store.createTask(bot.id, "On Codex")!.threadId;
-  const onOpus = store.createTask(bot.id, "On Opus")!.threadId;
-  const running = store.createTask(bot.id, "Running")!.threadId;
-  store.switchTaskModel(bot.id, onCodex, codex, false, false);
-  store.switchTaskModel(bot.id, onOpus, opus, false, false);
-  store.switchTaskModel(bot.id, running, codex, false, false);
-  const other = store.createBot({ name: "Grace" });
-  const othersThread = store.createTask(other.id, "Grace's own")!.threadId;
-  store.switchTaskModel(other.id, othersThread, codex, false, false);
+  const onCodex = (await store.createTask(bot.id, "On Codex"))!.threadId;
+  const onOpus = (await store.createTask(bot.id, "On Opus"))!.threadId;
+  const running = (await store.createTask(bot.id, "Running"))!.threadId;
+  await store.switchTaskModel(bot.id, onCodex, codex, false, false);
+  await store.switchTaskModel(bot.id, onOpus, opus, false, false);
+  await store.switchTaskModel(bot.id, running, codex, false, false);
+  const other = await store.createBot({ name: "Grace" });
+  const othersThread = (await store.createTask(other.id, "Grace's own"))!.threadId;
+  await store.switchTaskModel(other.id, othersThread, codex, false, false);
   return { store, bot, follower, onCodex, onOpus, running, other, othersThread };
 }
 
@@ -71,9 +71,9 @@ describe("Switch them too", () => {
   });
 
   it("clears exactly the threads on a model of their own, and leaves a running one until it settles", async () => {
-    const { store, bot, follower, onCodex, onOpus, running } = fixture();
+    const { store, bot, follower, onCodex, onOpus, running } = await fixture();
     // Its own pick that later became the bot's model: not "different".
-    store.patchBot(bot.id, { modelSelection: opus });
+    await store.patchBot(bot.id, { modelSelection: opus });
     const base = await serve(store, { busy: new Set([running]) });
     const response = await post(base, bot.id);
     expect(response.status).toBe(200);
@@ -86,7 +86,7 @@ describe("Switch them too", () => {
   });
 
   it("clears only the listed threads when it is given some", async () => {
-    const { store, bot, onCodex, onOpus } = fixture();
+    const { store, bot, onCodex, onOpus } = await fixture();
     const base = await serve(store);
     expect(await (await post(base, bot.id, { threadIds: [onOpus] })).json()).toMatchObject({ switched: 1 });
     expect(store.taskByThread(bot.id, onOpus)?.modelSelection).toBeUndefined();
@@ -94,7 +94,7 @@ describe("Switch them too", () => {
   });
 
   it("refuses another bot's threads and changes nothing", async () => {
-    const { store, bot, onCodex, other, othersThread } = fixture();
+    const { store, bot, onCodex, other, othersThread } = await fixture();
     const base = await serve(store);
     const response = await post(base, bot.id, { threadIds: [onCodex, othersThread] });
     expect(response.status).toBe(400);
@@ -104,7 +104,7 @@ describe("Switch them too", () => {
   });
 
   it("answers 404 for an unknown bot, 400 for a malformed body, and 403 for someone who may not change the model", async () => {
-    const { store, bot } = fixture();
+    const { store, bot } = await fixture();
     const base = await serve(store);
     expect((await post(base, "nobody")).status).toBe(404);
     expect((await post(base, bot.id, { threadIds: "all" })).status).toBe(400);

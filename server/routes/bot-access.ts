@@ -48,10 +48,10 @@ export function settledAccess(bot: BotRecord, next: BotAccess, member: (email: s
 }
 
 /** Stores a bot's sharing with its visibility in the same write, and tells everyone whose view of it changed. */
-export function writeAccess(deps: Pick<BotAccessRouteDeps, "store" | "publicGroupState" | "broadcast" | "audienceChanged">, bot: BotRecord, access: BotAccess): BotRecord | null {
+export async function writeAccess(deps: Pick<BotAccessRouteDeps, "store" | "publicGroupState" | "broadcast" | "audienceChanged">, bot: BotRecord, access: BotAccess): Promise<BotRecord | null> {
   const visibility = visibilityFromAccess(access, botOwner(bot));
   const audienceMoved = !sameAudience(bot.visibility, visibility);
-  const updated = deps.store.patchBot(bot.id, { access, visibility });
+  const updated = await deps.store.patchBot(bot.id, { access, visibility });
   if (updated && audienceMoved) {
     for (const group of deps.store.groups.filter((candidate) => candidate.memberIds.includes(updated.id))) {
       deps.broadcast({ kind: "group", group: deps.publicGroupState(group) });
@@ -78,7 +78,7 @@ export function createBotAccessRoutes(deps: BotAccessRouteDeps): RouteHandler {
     const settled = settledAccess(current, parsed.access, (email) => people.has(email));
     if (!settled.ok) return json(res, 400, { error: settled.error });
     const before = accessOf(current);
-    const updated = writeAccess(deps, current, settled.access);
+    const updated = await writeAccess(deps, current, settled.access);
     if (updated && !sameAccess(before, settled.access)) {
       deps.record?.(auth, { category: "visibility", action: "access.update", target: { kind: "bot", id: updated.id, name: updated.name }, before: { access: before }, after: { access: settled.access } });
       deps.shared?.(auth, updated, before, settled.access);

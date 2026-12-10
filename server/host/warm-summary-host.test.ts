@@ -61,8 +61,8 @@ function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?:
     groupByThread: () => (options.room ? { id: "room" } : undefined),
     activePath: () => messages,
     appendMessage: (_threadId: string, message: Partial<Message>) => { appended.push(message as Message); return message; },
-    setResumeCursor: (_botId: string, instanceId: string, cursor: unknown) => { task.resumeCursors[instanceId] = cursor; },
-    setHandedMessages: (_botId: string, _threadId: string, instanceId: string, state: HandedState) => { task.handedMessages[instanceId] = state; },
+    setResumeCursor: async (_botId: string, instanceId: string, cursor: unknown) => { task.resumeCursors[instanceId] = cursor; },
+    setHandedMessages: async (_botId: string, _threadId: string, instanceId: string, state: HandedState) => { task.handedMessages[instanceId] = state; },
     patchTask: (_botId: string, _threadId: string, patch: Record<string, unknown>) => Object.assign(task, patch),
   };
   const compactCalls: Array<{ threadId: string; instructions: string; session?: string }> = [];

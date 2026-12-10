@@ -7,12 +7,20 @@ import { RESTART_EXIT_CODE } from "./restart.ts";
 let depth = 0;
 const pending = new Map<object, () => void>();
 
-export function batchSaves<T>(run: () => T): T {
+export function batchSaves<T>(run: () => T): T;
+export function batchSaves<T>(run: () => Promise<T>): Promise<T>;
+export function batchSaves<T>(run: (() => T) | (() => Promise<T>)): T | Promise<T> {
   beginSaves();
   try {
-    return run();
-  } finally {
+    const result = run();
+    if (result instanceof Promise) {
+      return result.finally(() => { endSaves(); });
+    }
     endSaves();
+    return result;
+  } catch (error) {
+    endSaves();
+    throw error;
   }
 }
 

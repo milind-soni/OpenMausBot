@@ -128,7 +128,7 @@ describe("quota switch", () => {
 
   beforeEach(async () => {
     store = new Store(defaultSelection);
-    bot = store.patchBot(store.createBot().id, { name: "Wren", modelSelection: defaultSelection() })!;
+    bot = (await store.patchBot((await store.createBot()).id, { name: "Wren", modelSelection: defaultSelection() }))!;
     engines = [engine("claude", "claudeAgent", "Claude"), engine("codex", "codex", "Codex"), engine("cursor", "cursorAgent", "Cursor")];
     resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => undefined);
     gate = vi.fn<QuotaSwitchDeps["gate"]>((_thread, selection) => switchRefusal ? { ok: false, error: switchRefusal } : { ok: true, selection });
@@ -399,7 +399,7 @@ describe("quota switch", () => {
     });
 
     it("never moves to an AI known to be at its own limit, until a turn on it works again", async () => {
-      const codexThread = store.createTask(bot.id, undefined, false)!.threadId;
+      const codexThread = (await store.createTask(bot.id, undefined, false))!.threadId;
       store.switchTaskModel(bot.id, codexThread, CODEX, false, false);
       const onCodex = store.projectBotForTask(bot.id, codexThread)!;
       await ranOut(begin(codexThread), "usage limit reached", true, onCodex);
@@ -469,7 +469,7 @@ describe("quota switch", () => {
     it("moves a request the job runtime still holds but sends nothing again: the runtime resumes it", async () => {
       const turn = begin(bot.threadId, { messageId: said("ask the team for the numbers") });
       store.appendMessage(bot.threadId, { role: "bot", kind: "activity", turnId: turn.event.turnId, tool: { name: "ask_teammate", itemId: "call-1", ok: true } });
-      const mate = store.createBot();
+      const mate = await store.createBot();
       coordinator.enqueue({ botId: bot.id, threadId: bot.threadId }, turn.id, undefined, { botId: mate.id, threadId: mate.threadId }, "Pull the quarter's numbers");
       coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
       await ranOut(turn);
@@ -768,7 +768,7 @@ describe("quota switch", () => {
 
     it("switches nothing when the chosen engine ran into its own limit while the card was open", async () => {
       const card = (await failed(QUOTA, { messageId: said("hi") }))!;
-      const codexThread = store.createTask(bot.id, undefined, false)!.threadId;
+      const codexThread = (await store.createTask(bot.id, undefined, false))!.threadId;
       store.switchTaskModel(bot.id, codexThread, { instanceId: "codex", model: "codex-default" }, false, false);
       await ranOut(begin(codexThread), QUOTA, true, store.projectBotForTask(bot.id, codexThread)!);
 
@@ -782,13 +782,13 @@ describe("quota switch", () => {
     describe("a request the job runtime still holds", () => {
       const here = () => ({ botId: bot.id, threadId: bot.threadId });
       /** A teammate with its own conversation. */
-      const mate = () => { const made = store.createBot(); return { botId: made.id, threadId: made.threadId }; };
+      const mate = async () => { const made = await store.createBot(); return { botId: made.id, threadId: made.threadId }; };
 
       it("switches but resends nothing while the failed turn's request waits on the teammates it handed work to", async () => {
         // The turn asked a teammate, then ran out: its root waits on that work
         // and the runtime resumes it. A resend would start the request twice.
         const turn = begin(bot.threadId, { messageId: said("ask the team for the numbers") });
-        coordinator.enqueue(here(), turn.id, undefined, mate(), "Pull the quarter's numbers");
+        coordinator.enqueue(here(), turn.id, undefined, await mate(), "Pull the quarter's numbers");
         coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
         expect(coordinator.node(turn.id)).toMatchObject({ status: "waiting" });
         const card = (await fails(turn))!;
@@ -844,7 +844,7 @@ describe("quota switch", () => {
         const card = (await failed(QUOTA, { messageId: said("how's the weather") }))!;
         // Afterwards a Chief hands this bot work here, and its turn ends on a
         // question for the person: their next typed line in this thread answers it.
-        const chief = mate();
+        const chief = await mate();
         coordinator.beginTurn({ id: "chief-turn", address: chief, brief: "plan the week", level: "ask" });
         coordinator.enqueue(chief, "chief-turn", undefined, here(), "Which quarter do you need?");
         const asked = new Promise<void>((resolve) => { parked = resolve; });
@@ -1022,7 +1022,7 @@ describe("quota switch", () => {
 
     it("leaves another thread's pending card alone", async () => {
       const card = (await failed())!;
-      const otherThread = store.createTask(bot.id, undefined, false)!.threadId;
+      const otherThread = (await store.createTask(bot.id, undefined, false))!.threadId;
       quota.turnSucceeded(store.projectBotForTask(bot.id, otherThread)!, otherThread);
       expect(pending()?.id).toBe(card.id);
     });

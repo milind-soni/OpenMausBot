@@ -45,14 +45,14 @@ const say = (store: Store, threadId: string, text: string) => store.appendMessag
 const row = (id: string, extra: Partial<Message> = {}): Message => ({ id, at: 1_700_000_000_000 + Number(id.slice(1)), role: "user", kind: "text", text: id, ...extra } as Message);
 
 /** Each builds one conversation and names it; `warm` keeps the building Store, whose cache then holds the conversation. */
-const conversations: Record<string, (store: Store) => string> = {
-  "a straight conversation": (store) => {
-    const bot = store.createBot({}, { seedMessages: false });
+const conversations: Record<string, (store: Store) => Promise<string>> = {
+  "a straight conversation": async (store) => {
+    const bot = await store.createBot({}, { seedMessages: false });
     for (let i = 0; i < 12; i++) say(store, bot.threadId, `message ${i}`);
     return bot.threadId;
   },
-  "an edited message whose older branch is the one shown": (store) => {
-    const bot = store.createBot({}, { seedMessages: false });
+  "an edited message whose older branch is the one shown": async (store) => {
+    const bot = await store.createBot({}, { seedMessages: false });
     const first = say(store, bot.threadId, "first");
     const kept = say(store, bot.threadId, "kept branch");
     for (let i = 0; i < 6; i++) say(store, bot.threadId, `kept ${i}`);
@@ -63,32 +63,32 @@ const conversations: Record<string, (store: Store) => string> = {
     expect(first.parentId).toBeNull();
     return bot.threadId;
   },
-  "a message inserted behind the newest one": (store) => {
-    const bot = store.createBot({}, { seedMessages: false });
+  "a message inserted behind the newest one": async (store) => {
+    const bot = await store.createBot({}, { seedMessages: false });
     const anchor = say(store, bot.threadId, "anchor");
     for (let i = 0; i < 6; i++) say(store, bot.threadId, `after ${i}`);
     store.insertMessageAfter(bot.threadId, anchor.id, { role: "bot", kind: "text", text: "inserted" });
     return bot.threadId;
   },
-  "rows stored without parents and no stored leaf": (store) => {
-    const bot = store.createBot({}, { seedMessages: false });
+  "rows stored without parents and no stored leaf": async (store) => {
+    const bot = await store.createBot({}, { seedMessages: false });
     mdb.importThread(bot.threadId, Array.from({ length: 12 }, (_, i) => row(`m${i}`)), null);
     return bot.threadId;
   },
-  "old rows without parents under newer rows that have them": (store) => {
-    const bot = store.createBot({}, { seedMessages: false });
+  "old rows without parents under newer rows that have them": async (store) => {
+    const bot = await store.createBot({}, { seedMessages: false });
     mdb.importThread(bot.threadId, [
       ...Array.from({ length: 6 }, (_, i) => row(`m${i}`)),
       ...Array.from({ length: 6 }, (_, i) => row(`m${i + 6}`, { parentId: `m${i + 5}` })),
     ], "m9");
     return bot.threadId;
   },
-  "a stored leaf that is an empty string": (store) => {
-    const bot = store.createBot({}, { seedMessages: false });
+  "a stored leaf that is an empty string": async (store) => {
+    const bot = await store.createBot({}, { seedMessages: false });
     mdb.importThread(bot.threadId, Array.from({ length: 12 }, (_, i) => row(`m${i}`, { parentId: i ? `m${i - 1}` : null })), "");
     return bot.threadId;
   },
-  "a conversation with nothing in it": (store) => store.createBot({}, { seedMessages: false }).threadId,
+  "a conversation with nothing in it": async (store) => (await store.createBot({}, { seedMessages: false })).threadId,
 };
 
 describe("GET /api/threads/:threadId/messages", () => {
@@ -96,7 +96,7 @@ describe("GET /api/threads/:threadId/messages", () => {
     for (const warm of [false, true]) {
       it(`names the same leaf as the whole conversation does: ${name}${warm ? ", already in memory" : ""}`, async () => {
         const builder = new Store(() => sonnet);
-        const threadId = build(builder);
+        const threadId = await build(builder);
         if (warm) builder.messagesFor(threadId);
         const whole = new Store(() => sonnet);
         const all = whole.messagesFor(threadId);
@@ -117,7 +117,7 @@ describe("GET /api/threads/:threadId/messages", () => {
     for (const warm of [false, true]) {
       it(`gives the page around a message as the whole conversation would: ${name}${warm ? ", already in memory" : ""}`, async () => {
         const builder = new Store(() => sonnet);
-        const threadId = build(builder);
+        const threadId = await build(builder);
         if (warm) builder.messagesFor(threadId);
         const whole = new Store(() => sonnet);
         const all = whole.messagesFor(threadId);
@@ -139,7 +139,7 @@ describe("GET /api/threads/:threadId/messages", () => {
 
   it("answers the page around a message without reading the rest of the conversation", async () => {
     const builder = new Store(() => sonnet);
-    const threadId = conversations["an edited message whose older branch is the one shown"]!(builder);
+    const threadId = await conversations["an edited message whose older branch is the one shown"]!(builder);
     const target = builder.messagesFor(threadId)[7]!;
     const read = vi.spyOn(mdb, "readThread");
     try {
@@ -154,7 +154,7 @@ describe("GET /api/threads/:threadId/messages", () => {
 
   it("answers the newest page of a long conversation without reading the rest of it", async () => {
     const builder = new Store(() => sonnet);
-    const threadId = conversations["an edited message whose older branch is the one shown"]!(builder);
+    const threadId = await conversations["an edited message whose older branch is the one shown"]!(builder);
     const read = vi.spyOn(mdb, "readThread");
     try {
       const get = await serve(new Store(() => sonnet));
@@ -171,7 +171,7 @@ describe("GET /api/threads/:threadId/messages", () => {
 describe("GET /api/threads/:threadId/goals", () => {
   it("pages goal cards newest first even when thousands of unrelated rows follow them", async () => {
     const store = new Store(() => sonnet);
-    const bot = store.createBot({}, { seedMessages: false });
+    const bot = await store.createBot({}, { seedMessages: false });
     const { threadId } = bot;
     const makeGoal = (id: string, status: "working" | "completed"): Message => row(id, {
       kind: "goal.run", role: "bot", at: 10,
@@ -181,10 +181,10 @@ describe("GET /api/threads/:threadId/goals", () => {
     const latest = makeGoal("m2", "working");
     const tail = Array.from({ length: 2_400 }, (_, index) => row(`m${index + 3}`, { parentId: null }));
     mdb.importThread(threadId, [latest, older, ...tail], tail.at(-1)!.id);
-    const otherThread = store.createGroup("Room", [bot.id]).threadId;
+    const otherThread = (await store.createGroup("Room", [bot.id])).threadId;
     const otherGoal = makeGoal("m9999", "completed");
     mdb.insertMessage(otherThread, otherGoal);
-    const emptyThread = store.createBot({}, { seedMessages: false }).threadId;
+    const emptyThread = (await store.createBot({}, { seedMessages: false })).threadId;
     const get = await serve(store);
     const route = `/api/threads/${threadId}/goals`;
     const readTranscript = vi.spyOn(store, "messagesFor");
@@ -207,7 +207,7 @@ describe("GET /api/threads/:threadId/goals", () => {
 
   it("hides a private conversation from another member and a team admin before reading goals", async () => {
     const store = new Store(() => sonnet);
-    const { threadId } = store.createBot({}, { seedMessages: false });
+    const { threadId } = await store.createBot({}, { seedMessages: false });
     const goal = row("m1", { kind: "goal.run", role: "bot", text: "Private goal" });
     mdb.insertMessage(threadId, goal);
     const audience = { of: (id: string) => id === threadId ? "member:alice" as const : undefined, person: "alice" };

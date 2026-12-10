@@ -169,10 +169,10 @@ describe("bots.json saves that name their bot serialize only that bot", () => {
     expect(onDisk()).toBe(JSON.stringify(persistedBots(bots)));
   });
 
-  it("keeps a store of 100 bots byte for byte what a whole serialization writes, through a day of mixed saves and a reload", () => {
+  it("keeps a store of 100 bots byte for byte what a whole serialization writes, through a day of mixed saves and a reload", async () => {
     const store = new Store(selection);
-    for (let i = 0; i < 100; i++) store.createBot({ name: `Bot ${i}`, section: i % 3 ? "Ops" : undefined }, { seedMessages: false });
-    for (let i = 0; i < 100; i += 7) store.createTask(store.bots[i]!.id, `Extra ${i}`);
+    for (let i = 0; i < 100; i++) await store.createBot({ name: `Bot ${i}`, section: i % 3 ? "Ops" : undefined }, { seedMessages: false });
+    for (let i = 0; i < 100; i += 7) await store.createTask(store.bots[i]!.id, `Extra ${i}`);
     const live = () => JSON.stringify(persistedBots(store.bots));
     for (let round = 0; round < 5; round++) {
       for (let i = round; i < 100; i += 11) {
@@ -183,7 +183,7 @@ describe("bots.json saves that name their bot serialize only that bot", () => {
         store.setTaskAskedAt(target.id, threadId, 1_000 + round);
         store.addTaskUsage(target.id, threadId, { input: 10, output: 2, costUsd: null });
       }
-      store.reorderBots([store.bots[99]!.id, store.bots[0]!.id]);
+      await store.reorderBots([store.bots[99]!.id, store.bots[0]!.id]);
       expect(onDisk()).toBe(live());
     }
     flushLaterSaves();
@@ -192,16 +192,16 @@ describe("bots.json saves that name their bot serialize only that bot", () => {
     expect(JSON.stringify(persistedBots(reloaded.bots))).toBe(live());
   });
 
-  it("carries a thread's new activity time, which no save of its own writes, in the next narrowed save of any bot", () => {
+  it("carries a thread's new activity time, which no save of its own writes, in the next narrowed save of any bot", async () => {
     const store = new Store(selection);
-    const [a, b] = [store.createBot({ name: "A" }, { seedMessages: false }), store.createBot({ name: "B" }, { seedMessages: false })];
+    const [a, b] = [await store.createBot({ name: "A" }, { seedMessages: false }), await store.createBot({ name: "B" }, { seedMessages: false })];
     store.patchBot(b.id, { title: "Warm" });
     store.appendMessage(a.threadId, { role: "user", kind: "text", text: "Hello" });
     expect(serialized(store.bots, () => store.patchBot(b.id, { title: "Next" })).sort()).toEqual([a.id, b.id].sort());
     expect(onDisk()).toBe(JSON.stringify(persistedBots(store.bots)));
   });
 
-  it("serializes one bot of a hundred for a setting saved by a person and for a turn's bookkeeping", () => {
+  it("serializes one bot of a hundred for a setting saved by a person and for a turn's bookkeeping", async () => {
     const store = new Store(selection);
     for (let i = 0; i < 100; i++) store.createBot({ name: `Bot ${i}` }, { seedMessages: false });
     const target = store.bots[42]!, threadId = target.tasks![0]!.threadId;

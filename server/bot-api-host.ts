@@ -173,11 +173,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (threadId === undefined) {
       // Asks from the start, with none of the bot's saved allowances: nothing may answer an approval for an outside caller.
       // A key acting as the owner opens it at the bot's own level with its saved allowances instead, as the owner's work.
-      const task = store.createTask(botId, message.slice(0, 80), false, undefined, undefined, owned ? undefined : "ask", undefined, undefined, (created) => deps.opened?.(created.threadId));
+      const task = await store.createTask(botId, message.slice(0, 80), false, undefined, undefined, owned ? undefined : "ask", undefined, undefined, (created) => deps.opened?.(created.threadId));
       if (!task) fail(404, "no such bot");
       threadId = task.threadId;
       opened = true;
-      store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true });
+      await store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true });
     }
     const receivedAt = Date.now();
     const userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message, via: "api", ...(owned ? { apiAsOwner: true as const } : {}) });
@@ -226,7 +226,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     const leafBefore = store.activeLeaf(threadId), rewoundBefore = task.rewound;
     const userMessage = store.branchMessage(threadId, source.id, message, sendId, undefined, undefined, { via: "api", ...(owned ? { apiAsOwner: true as const } : {}) });
     if (!userMessage) return null;
-    store.patchTask(botId, threadId, { rewound: true });
+    await store.patchTask(botId, threadId, { rewound: true });
     markRunning(botId, threadId, true);
     try {
       await deps.startTurn(botId, owned ? botApiOwnerPrompt(message) : botApiPrompt(message, source.at), {
@@ -239,7 +239,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       // refused call's does, so a status read answers it with no reply.
       markRunning(botId, threadId, false);
       if (leafBefore) store.setActiveLeaf(threadId, leafBefore);
-      store.patchTask(botId, threadId, { rewound: rewoundBefore });
+      await store.patchTask(botId, threadId, { rewound: rewoundBefore });
       throw error;
     }
     return userMessage;
