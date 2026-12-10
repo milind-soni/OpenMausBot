@@ -2669,5 +2669,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "این صفحه دیگر به‌روز نمی‌شود: فایل index.html آن بیشتر از ۲ مگابایت است.",
+  "app.liveHeld.folderTooLarge": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش بیشتر از ۵ مگابایت است.",
+  "app.liveHeld.tooManyFiles": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش فایل‌های زیادی دارد.",
+  "app.liveHeld.noIndex": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش index.html ندارد.",
+  "app.liveHeld.missing": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش جابه‌جا یا حذف شده است.",
+  "app.liveHeld.told": "از {bot} خواسته شد آن را درست کند."
 }

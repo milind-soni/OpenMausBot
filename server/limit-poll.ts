@@ -7,6 +7,9 @@ import { AFTER_RESET_MS } from "../shared/limit-reset.ts";
 
 /** How fresh usage is kept while turns run, and how fresh a shown limit must be. */
 export const LIMIT_POLL_MS = 5 * 60_000;
+/** A remembered limit is read again at most this often when someone asks (Check again) or a turn would go to a backup
+ * for it; plan-usage's own cache keeps the provider asked less often still. */
+export const LIMIT_RECHECK_MS = 30_000;
 /** A turn event this recent counts as the home being in use. */
 export const LIMIT_ACTIVE_MS = 15 * 60_000;
 /** With nothing running, the most usage goes unread while something holds or waits. */

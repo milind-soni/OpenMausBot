@@ -21,9 +21,8 @@ const HIDDEN_REFUSAL = "This script still holds the marks where trigger_info hid
 export function requestScript(input: { code?: string; args?: unknown }, kept?: RoutineScript): RoutineScript {
   const code = input.code ?? kept?.code;
   if (code === undefined) return cleanScript({ code: "" });
-  if ((input.code !== undefined && HIDDEN.test(input.code)) || HIDDEN.test(JSON.stringify(input.args ?? null))) {
-    throw Object.assign(new Error(HIDDEN_REFUSAL), { status: 400 });
-  }
+  // The code only: args are the bot's own values, and one may hold those characters.
+  if (input.code !== undefined && HIDDEN.test(input.code)) throw Object.assign(new Error(HIDDEN_REFUSAL), { status: 400 });
   return cleanScript({ code, ...(input.args === undefined ? {} : { args: input.args }) });
 }
 
@@ -37,6 +36,17 @@ function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
   return JSON.stringify(value);
+}
+
+const UNCHANGED = "Nothing changed: this routine's script already has this code and these args.";
+
+/** A change's script, left out when it is the one already saved (the same code and args), so resending it changes
+ * nothing and leaves the person's pending cards for this routine as they are. A change with nothing else is refused. */
+export function withoutSavedScript<T extends { script?: RoutineScript | null }>(changes: T, saved: RoutineScript | undefined): T {
+  if (!changes.script || !saved || scriptApproval(changes.script) !== scriptApproval(saved)) return changes;
+  const { script: _same, ...rest } = changes;
+  if (!Object.values(rest).some((value) => value !== undefined)) throw Object.assign(new Error(UNCHANGED), { status: 400 });
+  return rest as T;
 }
 
 /** The change adds a script, or new code or args to one: the person approves it on its card unless the conversation is

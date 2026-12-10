@@ -13647,5 +13647,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "Halaman ini berhenti diperbarui: index.html-nya lebih dari 2 MB.",
+  "app.liveHeld.folderTooLarge": "Halaman ini berhenti diperbarui: foldernya lebih dari 5 MB.",
+  "app.liveHeld.tooManyFiles": "Halaman ini berhenti diperbarui: foldernya berisi terlalu banyak file.",
+  "app.liveHeld.noIndex": "Halaman ini berhenti diperbarui: foldernya tidak punya index.html.",
+  "app.liveHeld.missing": "Halaman ini berhenti diperbarui: foldernya dipindahkan atau dihapus.",
+  "app.liveHeld.told": "{bot} sudah diminta memperbaikinya."
 }
