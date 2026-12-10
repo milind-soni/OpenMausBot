@@ -35,12 +35,14 @@ export const ENDED_REFUSAL = "My Cloud has ended. It is open only so you can tak
 const STILL_CHANGES = /^\/api\/(?:move\/|cloud-send\/|auth\/|workspace-backup\/|cloud\/|sync\/|shared-computers\/)/u;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** What a frozen copy keeps once its workspace is deleted: the marker, this server's identity, Files, downloaded tools
- * and caches, and its own runtime files. Everything else, credentials included, is the person's workspace, but for the
- * MausBot MCP link's secret and the addresses of links turned off here (grok-link.ts): the link lives on My Cloud then,
- * and the desktop app hands it over again from here when My Cloud lost it, or holds it here once the bots come home,
- * since a backup never carries it (electron/mcp-link-handover.mjs). */
+ * and caches, its own runtime files, and the addresses of MausBot MCP links turned off here (never a secret;
+ * grok-link.ts). Everything else, credentials included, is the person's workspace. */
 const DEVICE_STATE = new Set(["moved.json", "environment-id", "sync", "tools", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime",
-  ".openmausbot-server-child", "openmausbot-server.lease", "engine-runs", "grok-connector-key", "grok-connector-ended.json"]);
+  ".openmausbot-server-child", "openmausbot-server.lease", "engine-runs", "grok-connector-ended.json"]);
+/** The MausBot MCP link's secret (grok-link.ts GROK_CONNECTOR_KEY_FILE), kept only when the desktop app says My Cloud
+ * holds that link: from here it is handed over again when My Cloud lost it, or held here once the bots come home, since
+ * a backup never carries it (electron/mcp-link-handover.mjs). */
+const LINK_KEY = "grok-connector-key";
 const kept = (name: string) => DEVICE_STATE.has(name) || name.startsWith("openmausbot-server.lease.");
 
 export type MoveFreeze = ReturnType<typeof createMoveFreeze>;
@@ -129,10 +131,11 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       each("stop");
     },
     /** Deletes this computer's copy of the workspace, credentials included, once the move is long done; only a computer
-     * frozen by a move ever does. The server starts again after, frozen and empty. */
-    forget(): boolean {
+     * frozen by a move ever does. `keepLink`: My Cloud holds this computer's MCP link, whose secret stays (LINK_KEY). The
+     * server starts again after, frozen and empty. */
+    forget(keepLink = false): boolean {
       if (exportOnly || !existsSync(file)) return false;
-      for (const name of readdirSync(dataDir)) if (!kept(name)) rmSync(join(dataDir, name), { recursive: true, force: true });
+      for (const name of readdirSync(dataDir)) if (!kept(name) && !(keepLink && name === LINK_KEY)) rmSync(join(dataDir, name), { recursive: true, force: true });
       return true;
     },
     /** False for a server that may never be lifted: a Cloud that ended. */
