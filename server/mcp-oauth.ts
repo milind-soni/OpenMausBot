@@ -7,10 +7,19 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
+import {
+  httpsOrigin,
+  MCP_OAUTH_CALLBACK_PATH,
+  MCP_OAUTH_CLIENT_METADATA_PATH,
+  mcpCallbackOrigin,
+  mcpClientMetadataAnswer,
+  mcpClientMetadataDocument,
+  mcpClientMetadataUrl,
+  type McpClientMetadataDocument,
+} from "./mcp-client-metadata.ts";
 import { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, mcpAllowsPrivateClientMetadataOrigin, publicMcpUrl } from "./mcp-public-url.ts";
-export { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, mcpAllowsPrivateClientMetadataOrigin };
+export { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpAllowsPrivateClientMetadataOrigin, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
-import { requestOrigin } from "./request-auth.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
 
@@ -56,10 +65,7 @@ const REFRESH_MARGIN_MS = 2 * 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 /** A token a server refused is renewed at most this often: one refused right after a renewal is not an expired one. */
 const REFUSED_RENEW_MS = 60_000;
-export const MCP_OAUTH_CALLBACK_PATH = "/mcp-oauth/callback";
 const CALLBACK_PATH = MCP_OAUTH_CALLBACK_PATH;
-/** Where this server publishes its own app ID for an authorization server that fetches one instead of registering it. */
-export const MCP_OAUTH_CLIENT_METADATA_PATH = "/mcp-oauth/client-metadata.json";
 const DISCARDED = "discarded";
 
 /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
@@ -127,63 +133,6 @@ function configuredLoopbackPort(value: string): number | null {
 
 export function mcpOAuthRedirectUri(url: string): string {
   return `http://127.0.0.1:${preferredPort(url)}${CALLBACK_PATH}`;
-}
-
-function httpsOrigin(value: string | null | undefined): string | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.username && !url.password && value.replace(/\/+$/, "") === url.origin ? url.origin : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The app ID this server publishes at `origin`: the address an authorization server fetches to learn this app's
- * callbacks. Only an https address can be one, and only one this server answers at. */
-export function mcpClientMetadataUrl(origin: string | null | undefined): string | null {
-  const https = httpsOrigin(origin);
-  return https ? `${https}${MCP_OAUTH_CLIENT_METADATA_PATH}` : null;
-}
-
-export interface McpClientMetadataDocument {
-  client_id: string;
-  client_name: string;
-  token_endpoint_auth_method: string;
-  response_types: string[];
-  grant_types: string[];
-  redirect_uris: string[];
-}
-
-/** The document at that address. A sign-in on this computer returns to its loopback, whose port the server picks per
- * sign-in (RFC 8252 section 7.3), so the loopback returns are listed without a port. */
-export function mcpClientMetadataDocument(origin: string): McpClientMetadataDocument {
-  const https = httpsOrigin(origin);
-  if (!https) throw new Error("A client ID metadata document needs an https address.");
-  return {
-    client_id: `${https}${MCP_OAUTH_CLIENT_METADATA_PATH}`,
-    client_name: "OpenMausBot",
-    token_endpoint_auth_method: "none",
-    response_types: ["code"],
-    grant_types: ["authorization_code", "refresh_token"],
-    redirect_uris: [`${https}${CALLBACK_PATH}`, `http://127.0.0.1${CALLBACK_PATH}`, `http://[::1]${CALLBACK_PATH}`],
-  };
-}
-
-/** The answer to a fetch of this server's published app ID: the document at the address it was asked for. An
- * authorization server fetches it with no session, and only an https address publishes one. */
-export function mcpClientMetadataAnswer(req: IncomingMessage): { status: number; text: string; type: string } {
-  const origin = requestOrigin(req);
-  if (req.method !== "GET" || !origin || !mcpClientMetadataUrl(origin)) return { status: 404, text: "This address does not publish a client ID metadata document.", type: "text/plain; charset=utf-8" };
-  return { status: 200, text: JSON.stringify(mcpClientMetadataDocument(origin)), type: "application/json; charset=utf-8" };
-}
-
-/** The browser's proven origin wins when it is configured or none is; never a Host header nobody vouched for. */
-export function mcpCallbackOrigin(browserOrigin: string | null, configured: ReadonlyArray<string | null | undefined>): string | null {
-  const known = configured.map(httpsOrigin).filter((origin): origin is string => origin !== null);
-  const proven = httpsOrigin(browserOrigin);
-  if (proven && (known.length === 0 || known.includes(proven))) return proven;
-  return known[0] ?? null;
 }
 
 type TokenAuthMethod = "none" | "client_secret_post" | "client_secret_basic";
@@ -722,7 +671,7 @@ export class McpOAuthManager {
     }
 
     if (!registered && starting.browser.remote && starting.browser.origin) {
-      const redirectUri = `${published ? new URL(published).origin : starting.browser.origin}${CALLBACK_PATH}`;
+      const redirectUri = `${published ? new URL(published).origin : (httpsOrigin(starting.browser.origin) ?? starting.browser.origin)}${CALLBACK_PATH}`;
       let client: ClientAuth | null = published ? { id: published, method: "none" } : null;
       if (!client) {
         try {

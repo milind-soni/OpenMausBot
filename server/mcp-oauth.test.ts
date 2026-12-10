@@ -160,7 +160,11 @@ describe("a server that signs in apps by a published app ID", () => {
 
   it("publishes a document whose app ID is its own address, and lists every callback it returns to", () => {
     expect(mcpClientMetadataUrl(`${ORIGIN}/`)).toBe(APP_ID);
+    expect(mcpClientMetadataUrl(`${ORIGIN}:443`)).toBe(APP_ID);
+    expect(mcpClientMetadataUrl(`${ORIGIN}:443/`)).toBe(APP_ID);
+    expect(mcpClientMetadataUrl("https://[::1]:443")).toBe("https://[::1]/mcp-oauth/client-metadata.json");
     expect(mcpClientMetadataUrl("http://omb.example")).toBeNull();
+    expect(mcpClientMetadataUrl("http://omb.example:443")).toBeNull();
     expect(mcpClientMetadataUrl(null)).toBeNull();
     expect(mcpClientMetadataDocument(ORIGIN)).toEqual({
       client_id: APP_ID,
@@ -170,11 +174,13 @@ describe("a server that signs in apps by a published app ID", () => {
       grant_types: ["authorization_code", "refresh_token"],
       redirect_uris: [`${ORIGIN}/mcp-oauth/callback`, "http://127.0.0.1/mcp-oauth/callback", "http://[::1]/mcp-oauth/callback"],
     });
+    expect(mcpClientMetadataDocument(`${ORIGIN}:443`)).toEqual(mcpClientMetadataDocument(ORIGIN));
   });
 
   it("answers a fetch of that document only over GET at an https address", () => {
     const asked = (method: string, headers: Record<string, string>) => mcpClientMetadataAnswer({ method, headers } as unknown as IncomingMessage);
     expect(asked("GET", { host: "omb.example", "x-forwarded-proto": "https" })).toEqual({ status: 200, text: JSON.stringify(mcpClientMetadataDocument(ORIGIN)), type: "application/json; charset=utf-8" });
+    expect(asked("GET", { host: "omb.example:443", "x-forwarded-proto": "https" })).toEqual({ status: 200, text: JSON.stringify(mcpClientMetadataDocument(ORIGIN)), type: "application/json; charset=utf-8" });
     expect(asked("GET", { host: "omb.example" }).status).toBe(404);
     expect(asked("POST", { host: "omb.example", "x-forwarded-proto": "https" }).status).toBe(404);
   });
@@ -1176,12 +1182,15 @@ describe("McpOAuthManager sign-in from a browser on another computer", () => {
 describe("mcpCallbackOrigin", () => {
   it("uses the origin the browser proved when nothing is configured or it is configured", () => {
     expect(mcpCallbackOrigin("https://me.fly.dev", [])).toBe("https://me.fly.dev");
+    expect(mcpCallbackOrigin("https://me.fly.dev:443", [])).toBe("https://me.fly.dev");
+    expect(mcpCallbackOrigin("https://me.fly.dev:443/", ["https://me.fly.dev"])).toBe("https://me.fly.dev");
     expect(mcpCallbackOrigin("https://bots.acme.com", ["https://me.fly.dev", "https://bots.acme.com"])).toBe("https://bots.acme.com");
   });
 
   it("prefers a configured address over one nobody vouched for", () => {
     expect(mcpCallbackOrigin("https://elsewhere.example", ["https://me.fly.dev"])).toBe("https://me.fly.dev");
     expect(mcpCallbackOrigin(null, [null, undefined, "https://me.fly.dev/"])).toBe("https://me.fly.dev");
+    expect(mcpCallbackOrigin(null, ["https://me.fly.dev:443/"])).toBe("https://me.fly.dev");
   });
 
   it("returns null for plain http, a path or credentials", () => {
