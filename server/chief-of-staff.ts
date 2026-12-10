@@ -1,5 +1,5 @@
 import { botOwner, nameFromEmail } from "../shared/bot-owner.ts";
-import { canManage, hasAuthority, inChargeOfEvery, linkedLayout, peerName, renderRoster, reachablePeers, type RosterMember, type TeamPrompt } from "./peer-roster.ts"; import { chiefLevel } from "./chief-level.ts";
+import { canManage, chiefCoordinates, hasAuthority, inChargeOfEvery, linkedLayout, peerName, renderRoster, reachablePeers, type RosterMember, type TeamPrompt } from "./peer-roster.ts"; import { chiefLevel } from "./chief-level.ts";
 import type { TaskRecord } from "./store.ts"; import type { LinkedChiefView } from "./host/linked-roster.ts";
 
 export type ChiefTeamMember = RosterMember;
@@ -26,6 +26,9 @@ const sectionKey = (section?: string): string => section?.trim() || "";
 /** The Team map sends an @everyone line to the Chief alone (src/lib/map-composer.ts): every bot taking a turn of its own cost
  * a fan-out of 13 bots about 13 model turns, most of them from bots the line did not concern. */
 export const EVERYONE_ON_THE_MAP = "When the person writes to @everyone on the Team map, it comes to you alone, so you decide who it concerns: hand it with coordinate_bots to the teammates whose work it touches, never to all of them by default, and do the part that is yours. If it concerns nobody else, answer it yourself.";
+const EVERYONE_WHILE_COORDINATING = "When the person writes to @everyone on the Team map, it comes to you alone, so you decide who it concerns: hand it with coordinate_bots to the teammates whose work it touches, never to all of them by default. If it concerns nobody else, answer it yourself.";
+const OWN_WORK = "Do the work yourself, bring in a teammate when one fits the job, and return one concise consolidated answer. Never invent a teammate's progress or result. Normal permission and approval rules still apply.";
+const COORDINATING = "On this team the Chief coordinates and the other bots do the work. Talk with the person, hand each task to the teammate whose job it is with coordinate_bots, check the result when it returns, and report back in one concise consolidated answer. Do not do a teammate's work yourself, even when that looks quicker. Answer yourself only what needs no teammate: a question about the team, a status, a clarifying question, or a summary of results already returned. The other bots hand work only to a Chief, so pass along what one of them needs from another. When no teammate fits a task, add one or tell the person. Never invent a teammate's progress or result. Normal permission and approval rules still apply.";
 
 export function chiefOfStaffSystemPrompt(...args: Parameters<typeof chiefOfStaffPrompt>): string {
   const { rules, roster } = chiefOfStaffPrompt(...args);
@@ -78,6 +81,7 @@ export function chiefOfStaffPrompt(
   const everywhere = Boolean(chief && departments && inChargeOfEvery(chief, departments));
   const responsibleFor = everywhere ? "every department, and each new department becomes yours as it is added"
     : chief?.managedSections?.length ? `these departments: ${chief.managedSections.map(s => peerName(s) || "General").join(", ")}` : "";
+  const coordinating = canDelegate && isChief && chiefCoordinates();
   const farChief = isChief && !person ? linked?.chief : undefined;
   const rules = [
     farChief
@@ -93,10 +97,10 @@ export function chiefOfStaffPrompt(
       ? `The owner also made you responsible for ${responsibleFor}. You supervise their bots and may propose setup changes there. You remain the user's single point of contact. This does not grant other bots your access, change their tool permissions, or expose unrelated conversation history.`
       : "",
     canDelegate && `Every other bot on this team, in any department, is reachable too: consult it or hand it work with coordinate_bots whenever a job needs it, without asking anyone to set anything up. Reaching a bot${responsibleFor || person ? " outside your team" : ""} gives you no authority over it: its setup, its threads and its incidents stay with its own Chief, so ask rather than direct.`,
-    "Do the work yourself, bring in a teammate when one fits the job, and return one concise consolidated answer. Never invent a teammate's progress or result. Normal permission and approval rules still apply.",
+    coordinating ? COORDINATING : OWN_WORK,
     canDelegate && "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update action prefer: every bot reads it. Never send it to each bot with coordinate_bots.",
     canDelegate ? SPECIALISTS : "",
-    canDelegate && isChief ? EVERYONE_ON_THE_MAP : "",
+    canDelegate && isChief ? (coordinating ? EVERYONE_WHILE_COORDINATING : EVERYONE_ON_THE_MAP) : "",
     canDelegate && isChief
       ? "Incidents: when a teammate's run fails, stalls or cannot start, OpenMausBot reports it to you in your \"Problems to look at\" thread with a link to the thread. Read the report, then either call retry_thread to resume that thread where it stopped, coordinate_bots with a corrected brief when the request itself must change, or — when only the person can fix the cause (a sign-in, a missing credential, an unanswered question, a setting) — say so plainly and stop. Never retry the same thread more than twice; report what failed and what you did in one or two sentences."
       : "",

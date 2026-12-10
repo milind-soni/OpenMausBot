@@ -33,6 +33,7 @@ const membersBodySchema = z.object({
 
 const coordinationBodySchema = z.object({
   reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
+  coordinator: z.boolean().optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
@@ -135,7 +136,8 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
     if (path === "/api/sidebar-sections/coordination" && method === "PUT") {
       const parsed = coordinationBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "coordination must specify enabled, optional mode, and optional links" });
-      const coordination = writeDepartmentCoordination({ reach: readDepartmentCoordination().reach, ...parsed.data });
+      const { reach, coordinator } = readDepartmentCoordination();
+      const coordination = writeDepartmentCoordination({ reach, coordinator, ...parsed.data });
       deps.coordinationChanged?.(coordination);
       deps.broadcastDepartmentMeta?.();
       deps.syncDefaultGroups?.();
