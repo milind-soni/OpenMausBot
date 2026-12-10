@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { Worker } from "node:worker_threads";
 import { describe, expect, it, vi } from "vitest";
 
@@ -260,6 +261,38 @@ describe("what a run may reach", () => {
     const fast = tools({ shell: async () => ({ ok: true, output: "" }) });
     expect(await run(`for (let i = 0; i < ${SCRIPT_CALLS_PER_RUN + 1}; i++) await tools.shell('true'); return;`, { tools: fast, uses: ["shell"], timeoutMs: 20_000 }))
       .toMatchObject({ ok: false, error: expect.stringContaining(`at most ${SCRIPT_CALLS_PER_RUN} tool calls`) });
+  });
+
+  it("lets go of a memory check that fails because the run ended or its thread exited, and says nothing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A fresh copy of the runner: its say-once mark is the module's own, and an earlier test may have used it.
+    vi.resetModules();
+    const { watchMemory } = await import("./routine-script-runner.ts");
+    const warnings = () => warn.mock.calls.filter(([line]) => String(line).includes("can't be measured here"));
+    try {
+      // A check is still going when the run is stopped (as a run stopped for memory is), or when its thread exits.
+      for (const end of ["stopped", "exited"] as const) {
+        let fail!: (error: Error) => void;
+        let asked!: () => void;
+        const checked = new Promise<void>((resolve) => { asked = resolve; });
+        const worker = Object.assign(new EventEmitter(), {
+          getHeapStatistics: () => { asked(); return new Promise<never>((_, reject) => { fail = reject; }); },
+        }) as unknown as Worker;
+        const stop = watchMemory(worker, () => {});
+        await checked;
+        if (end === "stopped") stop();
+        else worker.emit("exit", 1);
+        fail(new Error("Worker instance not running"));
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        stop();
+      }
+      expect(warnings()).toEqual([]);
+      // The say-once mark is still unused: a runtime that really can't measure is still told about.
+      watchMemory(Object.assign(new EventEmitter(), { getHeapStatistics: undefined }) as unknown as Worker, () => {})();
+      expect(warnings()).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("measures the process's growth where the runtime can't measure one thread, and says so once", async () => {
