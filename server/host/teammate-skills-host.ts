@@ -33,7 +33,7 @@ import {
 export const TEAMMATE_SKILL_CHANGES_MAX = 40;
 
 export interface TeammateSkillsHostDeps {
-  store: Pick<Store, "bot" | "appendMessage" | "patchMessage" | "groupByThread"> & Partial<Pick<Store, "bots" | "patchBot">>;
+  store: Pick<Store, "bot" | "appendMessage" | "patchMessage" | "groupByThread"> & Partial<Pick<Store, "bots" | "patchBot" | "messagesFor">>;
   dataDir: string;
   persistence(botId: string, threadId: string, opensCard: boolean): { ok: true } | { ok: false; status: number; error: string };
   /** Why `fromId` may not change `targetId`'s skills, or null when it may. */
@@ -116,6 +116,13 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
   };
   const dropRecord = (requestId: string) => rmSync(recordPath(requestId), { force: true });
   const botName = (id: string) => store.bot(id)?.name ?? id;
+  const receiptStored = (threadId: string, requestId: string): boolean => {
+    try {
+      return store.messagesFor?.(threadId).some((message) => message.card?.requestId === requestId) === true;
+    } catch {
+      return false;
+    }
+  };
 
   /** One step's result; a write that throws (a full disk) comes back as an error, so the batch can still be put back. */
   const turnOne = (step: Step): { result: object; applied?: LibraryAppliedResult } => {
@@ -255,29 +262,37 @@ export function createTeammateSkillsHost(deps: TeammateSkillsHostDeps) {
       const turned = turnAll(planSteps);
       if ("error" in turned) return { status: 422, body: { state: "failed", error: turned.error } };
       const rollbackApplied = () => rollbackTurned(planSteps.map((step, index) => ({ step, applied: turned.applied[index] })));
-      let done: string;
+      let done = serverLine(conversationLanguage(threadId), "server.teammateSkills.done", { count: asked.changes.length });
       let saving = "the change";
       try {
         writeRecord(requestId, storedRecord(from.id, asked.changes, turned.applied));
         saving = "the card";
         done = appendCard({ requestId, from, threadId, changes: asked.changes, applied: true });
       } catch (error) {
-        try { dropRecord(requestId); } catch {}
-        return { status: 500, body: { state: "failed", error: saveFailMessage(error, saving, rollbackApplied()) } };
+        if (saving !== "the card" || !receiptStored(threadId, requestId)) {
+          try { dropRecord(requestId); } catch {}
+          return { status: 500, body: { state: "failed", error: saveFailMessage(error, saving, rollbackApplied()) } };
+        }
       }
-      appendDecision(deps.dataDir, { threadId, requestId, botId: from.id, botName: from.name, tool: "stage_skill", summary: done, decision: "auto-approved", source: applies });
+      try {
+        appendDecision(deps.dataDir, { threadId, requestId, botId: from.id, botName: from.name, tool: "stage_skill", summary: done, decision: "auto-approved", source: applies });
+      } catch {}
       deps.noteSkillChange(from.id, threadId);
       return { status: 201, body: { state: "applied", changes: asked.changes.length, summary: `${done}.` } };
     }
     writeRecord(requestId, storedRecord(from.id, asked.changes));
-    let summary: string;
+    let summary = serverLine(conversationLanguage(threadId), "server.teammateSkills.title", { count: asked.changes.length });
     try {
       summary = appendCard({ requestId, from, threadId, changes: asked.changes, applied: false });
     } catch (error) {
-      dropRecord(requestId);
-      throw error;
+      if (!receiptStored(threadId, requestId)) {
+        dropRecord(requestId);
+        throw error;
+      }
     }
-    appendDecision(deps.dataDir, { threadId, requestId, botId: from.id, botName: from.name, tool: "stage_skill", summary, decision: "card-shown", source: "skill" });
+    try {
+      appendDecision(deps.dataDir, { threadId, requestId, botId: from.id, botName: from.name, tool: "stage_skill", summary, decision: "card-shown", source: "skill" });
+    } catch {}
     return { status: 201, body: { state: "pending", changes: asked.changes.length, summary } };
   }
 

@@ -12,6 +12,7 @@ import {
   libraryGrantFor,
   librarySkillOptOuts,
   readLibrarySkillFile,
+  readLibrarySkillOptOutsStrict,
   readSkillLibraryIndex,
   setLibrarySkillOptOut,
   skillsLibraryRoot,
@@ -150,13 +151,25 @@ function writeLibraryState(
     if (hadAssignedProp) bot.assignedSkills = prevSnapshot;
     else delete bot.assignedSkills;
   };
+  let currentOptOuts: Set<string>;
+  try {
+    currentOptOuts = readLibrarySkillOptOutsStrict(bot.id, dataDir);
+  } catch (error) {
+    return { error: saveErrorText(error) };
+  }
   const prior: LibrarySkillState = {
     assigned: prevAssigned.includes(name),
-    optedOut: librarySkillOptOuts(bot.id, dataDir).has(name),
+    optedOut: currentOptOuts.has(name),
   };
   const needOptOut = prior.optedOut !== target.optedOut;
   const needAssign = prior.assigned !== target.assigned;
-  if (needOptOut) setLibrarySkillOptOut(bot.id, name, target.optedOut, dataDir);
+  if (needOptOut) {
+    try {
+      setLibrarySkillOptOut(bot.id, name, target.optedOut, dataDir, { strict: true });
+    } catch (error) {
+      return { error: saveErrorText(error) };
+    }
+  }
   if (needAssign) {
     const nextAssigned = target.assigned
       ? [...new Set([...prevAssigned, name])].sort()
@@ -176,7 +189,7 @@ function writeLibraryState(
     if (saveFailure) {
       if (needOptOut) {
         try {
-          setLibrarySkillOptOut(bot.id, name, prior.optedOut, dataDir);
+          setLibrarySkillOptOut(bot.id, name, prior.optedOut, dataDir, { strict: true });
         } catch (rollbackError) {
           return { error: `${saveFailure}; ${saveErrorText(rollbackError, "opt-out file could not be restored")}`, dirty: true };
         }
@@ -201,7 +214,12 @@ export function applyTeammateLibrarySkill(
   }
   const assigned = Boolean(bot.assignedSkills?.includes(name));
   const inherited = entry.everyBot === true || readDepartmentSkills(root).forSection(bot.section).has(name);
-  const optedOut = librarySkillOptOuts(bot.id, dataDir).has(name);
+  let optedOut: boolean;
+  try {
+    optedOut = readLibrarySkillOptOutsStrict(bot.id, dataDir).has(name);
+  } catch (error) {
+    return { error: saveErrorText(error) };
+  }
   const after: LibrarySkillState = on
     ? { assigned: assigned || !inherited, optedOut: false }
     : { assigned: false, optedOut: optedOut || inherited };
@@ -251,12 +269,18 @@ export function libraryChangeMoved(args: {
   if (action === "disable" && entry.source.startsWith(LEARN_SOURCE_PREFIX) && !entry.everyBot) {
     if (!from) return true;
     const holders = eligibleLearnedHolders(bots, name, entry, dataDir, departments);
-    if (holders.length > 0) {
-      return learnedSkillAudienceProblem({ from, target: bot, name, action: "enable", entry, dataDir, departments, bots }) !== null;
+    const deptApplies = departments.forSection(bot.section).has(name);
+    const holderCoversFrom = holders.some((holder) => audienceWithin(audienceOf(from), audienceOf(holder)));
+    const priorCoversFrom = priorAudience !== undefined
+      && audienceWithin(audienceOf(from), priorAudience)
+      && audienceWithin(audienceOf(from), audienceOf(bot));
+    if (!holderCoversFrom && !((holders.length === 0 || deptApplies) && priorCoversFrom)) {
+      return true;
     }
-    if (!priorAudience) return true;
-    const targetCovered = departments.forSection(bot.section).has(name) || audienceWithin(audienceOf(bot), priorAudience);
-    return !targetCovered || !audienceWithin(audienceOf(from), priorAudience);
+    const targetCovered = deptApplies
+      || holders.some((holder) => audienceWithin(audienceOf(bot), audienceOf(holder)))
+      || (holders.length === 0 && priorAudience !== undefined && audienceWithin(audienceOf(bot), priorAudience));
+    return !targetCovered;
   }
   return false;
 }

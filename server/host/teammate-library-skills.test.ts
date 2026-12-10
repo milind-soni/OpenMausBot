@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -42,6 +42,7 @@ function createFixture(options: {
   throwPatchForName?: string;
   onPatch?: (bot: BotRecord, patch: Partial<BotRecord>) => void;
   throwAppend?: () => boolean;
+  throwAfterAppend?: () => boolean;
   throwPatchMessage?: () => boolean;
   failTurn?: string;
   extraBots?: BotRecord[];
@@ -70,9 +71,11 @@ function createFixture(options: {
         return existing;
       },
       groupByThread: () => (options.room ? ({} as never) : undefined),
+      messagesFor: (() => messages) as never,
       appendMessage: ((_threadId: string, msg: { card: OptionCardData }) => {
         if (options.throwAppend?.()) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
         messages.push({ id: `m${messages.length}`, card: msg.card });
+        if (options.throwAfterAppend?.()) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
       }) as never,
       patchMessage: ((_threadId: string, id: string, patch: { card: OptionCardData }) => {
         if (options.throwPatchMessage?.()) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
@@ -690,5 +693,85 @@ describe("Chief teammate switching for Skills Library entries", () => {
     expect(f5.undo()).toMatchObject(stale);
     expect(f5.ada.assignedSkills).toEqual([sKeep]);
     expect(f5.bea.assignedSkills).toEqual([sDrift]);
+  });
+
+  it("refuses teammate mutations when library-opt-out.json is corrupt or unreadable without overwriting it", () => {
+    const f = createFixture();
+    const sEvery = seedLib("strict-optout-every", { everyBot: true });
+    const sDirect = seedLib("strict-optout-direct");
+    const optOutDir = join(DATA_DIR, "skill-state", f.bea.id);
+    const optOutPath = join(optOutDir, "library-opt-out.json");
+    mkdirSync(optOutDir, { recursive: true });
+    writeFileSync(optOutPath, "{not-valid-json");
+
+    expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: f.bea.id, skill_name: sEvery, on: false }] }, "full-access"))
+      .toMatchObject({ status: 422, body: { state: "failed", error: expect.stringContaining("could not save") } });
+    expect(readFileSync(optOutPath, "utf8")).toBe("{not-valid-json");
+
+    expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: f.bea.id, skill_name: sDirect, on: true }] }, "full-access"))
+      .toMatchObject({ status: 422, body: { state: "failed", error: expect.stringContaining("could not save") } });
+    expect(f.bea.assignedSkills).toBeUndefined();
+    expect(readFileSync(optOutPath, "utf8")).toBe("{not-valid-json");
+
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      writeFileSync(optOutPath, JSON.stringify(["existing-other-skill"]));
+      chmodSync(optOutPath, 0o000);
+      try {
+        expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: f.bea.id, skill_name: sEvery, on: false }] }, "full-access"))
+          .toMatchObject({ status: 422, body: { state: "failed", error: expect.stringContaining("EACCES") } });
+        expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: f.bea.id, skill_name: sDirect, on: true }] }, "full-access"))
+          .toMatchObject({ status: 422, body: { state: "failed", error: expect.stringContaining("EACCES") } });
+        expect(f.bea.assignedSkills).toBeUndefined();
+      } finally {
+        chmodSync(optOutPath, 0o600);
+      }
+      expect(JSON.parse(readFileSync(optOutPath, "utf8"))).toEqual(["existing-other-skill"]);
+    }
+  });
+
+  it("keeps Undo available when disabling a department-inherited learned skill removes the Chief's only audience match", () => {
+    const dept = uid("dept-undo-match");
+    ensureSections([dept]);
+    const openBot = { id: uid("open-undo"), name: "OpenUndoBot", color: "yellow", section: dept, visibility: "everyone" } as BotRecord;
+    const adminBot = { id: uid("adm-undo"), name: "AdminUndoBot", color: "green", section: dept, visibility: "admins" } as BotRecord;
+    const f = createFixture({ extraBots: [openBot, adminBot] });
+
+    const sDept = seedLib("learned-dept-undo", { source: "learn:private" });
+    expect(setLibrarySkillDepartments(sDept, [dept])).toEqual({ departments: [dept] });
+
+    expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: openBot.id, skill_name: sDept, on: false }] }, "full-access"))
+      .toMatchObject({ status: 201, body: { state: "applied" } });
+    expect(f.grantOf(openBot, sDept)).toBeNull();
+    expect(f.grantOf(adminBot, sDept)).toBe("department");
+
+    expect(f.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(f.grantOf(openBot, sDept)).toBe("department");
+
+    // If openBot is narrowed to admins after disable, an everyone Chief still cannot Undo via priorAudience.
+    expect(f.host.stage(f.chief, "t1", { changes: [{ bot_id: openBot.id, skill_name: sDept, on: false }] }, "full-access"))
+      .toMatchObject({ status: 201, body: { state: "applied" } });
+    openBot.visibility = "admins";
+    expect(f.undo()).toMatchObject({ claimed: true, state: "invalid", status: 409, stale: true, error: UNDO_STALE });
+    expect(f.grantOf(openBot, sDept)).toBeNull();
+  });
+
+  it("keeps grants and Undo intact when a post-append hook throws after the direct-apply receipt was stored", () => {
+    const f = createFixture({ throwAfterAppend: () => true });
+    const sDirect = seedLib("post-append-direct");
+    const sEvery = seedLib("post-append-every", { everyBot: true });
+
+    expect(f.host.stage(f.chief, "t1", { changes: [
+      { bot_id: f.ada.id, skill_name: sDirect, on: true },
+      { bot_id: f.bea.id, skill_name: sEvery, on: false },
+    ] }, "full-access")).toMatchObject({ status: 201, body: { state: "applied", changes: 2 } });
+
+    expect(f.messages).toHaveLength(1);
+    expect(f.ada.assignedSkills).toEqual([sDirect]);
+    expect(librarySkillOptOuts(f.bea.id, DATA_DIR).has(sEvery)).toBe(true);
+    expect(existsSync(join(DATA_DIR, "teammate-skills", `${f.messages[0]!.card.requestId}.json`))).toBe(true);
+
+    expect(f.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(f.ada.assignedSkills).toEqual([]);
+    expect(librarySkillOptOuts(f.bea.id, DATA_DIR).has(sEvery)).toBe(false);
   });
 });
