@@ -104,7 +104,7 @@ describe("the trigger tool's actions", () => {
     const deletes = async (args: Record<string, unknown>) => (await callTool("delete_trigger", args, refused.context)).text;
     expect(await deletes({})).toBe("delete_trigger needs the trigger_id from trigger_info.");
     expect(await deletes({ trigger_id: "t-1", schedule: { type: "daily", time: "09:00" } })).toBe("delete_trigger takes only trigger_id and for_bot_id.");
-    expect((await callTool("trigger_info", { action: "delete" }, refused.context)).text).toBe("trigger_info action is list or events.");
+    expect((await callTool("trigger_info", { action: "delete" }, refused.context)).text).toBe("trigger_info action is list, events or script.");
     expect(refused.calls).toEqual([]);
   });
 
@@ -154,5 +154,36 @@ describe("same_conversation in the trigger tool", () => {
     expect(await text({ action: "create", when: "app_event", name: "A", instructions: "B", app: "gmail", event: "X", same_conversation: "yes" }))
       .toBe("same_conversation must be true or false.");
     expect(refused.calls).toEqual([]);
+  });
+});
+
+describe("a schedule's script in the trigger tool", () => {
+  const schedule = { type: "interval", every_minutes: 5 };
+  it("sends the script with its args, and tells the bot it waits for the person's approval", async () => {
+    const { calls, context: ctx } = context({ response: { ok: true, status: 201, body: { state: "pending", requestId: "r-1", detail: "Script code:\nreturn;" } } });
+    const result = await callTool("trigger", { action: "create", when: "schedule", name: "Watch CI", instructions: "Find what broke.", schedule, script: "return;", script_args: { repo: "web" } }, ctx);
+    expect(calls[0]!.body).toMatchObject({ action: "create", kind: "schedule", routine: { name: "Watch CI", script: { code: "return;", args: { repo: "web" } } } });
+    expect(result.text).toContain("Nothing runs yet");
+    expect(result.text).toContain("Script code:");
+    expect(result.text).not.toContain("It applied at once");
+  });
+
+  it("removes a script with clear_script, and refuses a script where it cannot go", async () => {
+    const { calls, context: ctx } = context();
+    await callTool("trigger", { action: "update", trigger_id: "t-1", clear_script: true }, ctx);
+    expect(calls[0]!.body).toMatchObject({ action: "update", triggerId: "t-1", changes: { script: null } });
+    expect((await callTool("trigger", { action: "create", when: "webhook", name: "A", instructions: "B", script: "return;" }, ctx)).text).toContain("takes no script");
+    await callTool("trigger", { action: "update", trigger_id: "t-1", script_args: { a: 1 } }, ctx);
+    expect(calls[1]!.body, "args alone keep the saved code").toMatchObject({ action: "update", triggerId: "t-1", changes: { script: { args: { a: 1 } } } });
+    expect((await callTool("trigger", { action: "update", trigger_id: "t-1", script: "return;", clear_script: true }, ctx)).text).toContain("not both");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("gives the script API from trigger_info", async () => {
+    const { calls, context: ctx } = context();
+    const api = (await callTool("trigger_info", { action: "script" }, ctx)).text;
+    expect(api).toContain("tools.app(app, tool, args, account?)");
+    expect(api).toContain("{ send: { prompt } }");
+    expect(calls).toEqual([]);
   });
 });

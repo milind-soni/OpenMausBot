@@ -56,6 +56,20 @@ test("Check again runs Tailscale only while its route is on, and starts nothing"
   assert.equal(on.wakes, 0, "Check again has no side effects");
 });
 
+test("probeTailscale reads status without turning any route on or waking a sidecar", async () => {
+  const ready = world({ check: async () => ({ state: "ready", name: "mac.tail1.ts.net", https: true }) });
+  const probed = await ready.links.probeTailscale();
+  assert.deepEqual(probed, { state: "ready", name: "mac.tail1.ts.net", https: true });
+  assert.equal(ready.checks, 1);
+  assert.equal(ready.routes.tailscale, false);
+  assert.equal(ready.wakes, 0);
+  assert.equal(ready.shares, 0);
+
+  const missing = world({ check: async () => ({ state: "not-installed" }) });
+  assert.deepEqual(await missing.links.probeTailscale(), { state: "not-installed" });
+  assert.equal(missing.routes.tailscale, false);
+});
+
 test("turning Tailscale off runs nothing", async () => {
   const w = world({ tailscaleOn: true });
   await w.links.setTailscale(false);

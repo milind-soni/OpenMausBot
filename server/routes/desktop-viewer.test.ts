@@ -107,6 +107,8 @@ beforeEach(async () => {
   });
   desktopPort = await listen(desktop);
   viewer = createDesktopViewer({
+    // A tenth of the real periods (10 s handshake, 5 s recheck): what closes a viewer, and when, is the same.
+    timing: { handshakeMs: 1_000, recheckMs: 500 },
     target: id => {
       targetLookups++;
       if (id === "vps/test-bot") return vpsTarget;
@@ -290,7 +292,7 @@ it("does not connect upstream after the waiting browser disconnects", async () =
 
 it("closes viewers whose target disappears, and keeps active viewers from idle removal", async () => {
   const socket = (await open()).socket!;
-  await expect.poll(() => touched.length, { timeout: 7000 }).toBeGreaterThan(1);
+  await expect.poll(() => touched.length, { timeout: 2000 }).toBeGreaterThan(1);
   const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
   targets = [];
   await closed;
