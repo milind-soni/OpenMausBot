@@ -21,8 +21,7 @@ export function useComposerSideQuestion({ target, text, editText, stopDictation,
 }) {
   const question = target ? sideQuestionFromComposer(text) : null;
   const open = useSideQuestion();
-  // In a room the drawer keeps the member it is talking to, even while the composer names another one.
-  const shown = target && open?.threadId === target.threadId ? { botId: open.botId, threadId: open.threadId } : target;
+  const drawerTarget = target && open?.threadId === target.threadId ? { botId: open.botId, threadId: open.threadId } : target;
 
   function submit() {
     if (!target || question === null) return;
@@ -35,7 +34,7 @@ export function useComposerSideQuestion({ target, text, editText, stopDictation,
     else openSideQuestion(target);
   }
 
-  return { available: Boolean(target), target: shown, command: question !== null, submit, focusComposer };
+  return { available: Boolean(target), target: drawerTarget, command: question !== null, submit, focusComposer };
 }
 
 /** `onClosed`: where focus goes once the drawer closes. In a room, `answerer` names the member that answers, and

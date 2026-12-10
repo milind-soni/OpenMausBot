@@ -73,7 +73,7 @@ import {
   type Attachment,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer, sideQuestionBotForComposer } from "@/lib/group-routing";
+import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer, sameNameNotice, sideQuestionBotForComposer } from "@/lib/group-routing";
 import { composerForkOwner, composerPlaceholder, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
@@ -245,7 +245,7 @@ export function Composer({
   const composerLayout = useComposerLayout(), { recording, ready: micReady, speechError, dismissSpeechError, toggle: toggleMic, stop: stopDictation } = useComposerDictation({ draftId, text, onText: editText });
   const fork = useComposerFork({ ownerId: forkOwnerId, kind: group ? "group" : "bot", threadId,
     branchLeafId: group ? undefined : bot?.activeLeafId ?? undefined, draftId, text, editText, stopDictation });
-  const openSide = useSideQuestion(), sideBot = group ? sideQuestionBotForComposer(sideQuestionFromComposer(text) ?? "", members ?? [], group, picks.ids(text), openSide?.threadId === threadId ? openSide.botId : undefined) : bot; const side = useComposerSideQuestion({ target: sideBot && forkOwnerId && threadId ? { botId: sideBot.id, threadId } : undefined, text, editText, stopDictation, focusComposer: () => inputRef.current?.focus() });
+  const openSide = useSideQuestion(), sideRoute = group ? sideQuestionBotForComposer(sideQuestionFromComposer(text) ?? "", members ?? [], group, picks.ids(text), openSide?.threadId === threadId ? openSide.botId : undefined) : null, sideBot = group ? sideRoute?.bot : bot; const side = useComposerSideQuestion({ target: sideBot && forkOwnerId && threadId ? { botId: sideBot.id, threadId } : undefined, text, editText: (next) => { editText(next); picks.clear(); }, stopDictation, focusComposer: () => inputRef.current?.focus() });
   const micShown = !locked && !busy && micReady;
   const [caret, setCaret] = useState(0);
   const shellRef = useRef<HTMLDivElement>(null); const composerFocus = useComposerFocusHandlers(threadId);
@@ -575,7 +575,7 @@ export function Composer({
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
     if (locked || attachmentPending) return;
-    if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
+    if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; } if (side.command && sideRoute?.sameName) return void dispatch({ type: "error", message: sameNameNotice(sideRoute.sameName) });
     if (fork.command || side.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       (fork.command ? fork : side).submit();

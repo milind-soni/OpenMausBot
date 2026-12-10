@@ -260,13 +260,10 @@ describe("the / menu in the composer", () => {
     expect(drawer.textContent).toContain("AtlasThe test copy.");
     expect(drawer.textContent).not.toContain("Convert to fork");
 
-    // Asking another member ends the conversation before (a DELETE), then asks (a POST).
     sideApi.mockImplementation(async (_path: string, init?: { method?: string }) => init?.method === "POST" ? { sideId: "side-2", text: "Quill did." } : {});
     fill("/btw @Quill who wrote the docs?", undefined, roomDraft);
-    // The drawer has a field of its own, above the message box.
     const input = [...container.querySelectorAll("textarea")].find((field) => !field.closest("[data-side-question]"))!;
     expect(input.value).toBe("/btw @Quill who wrote the docs?");
-    // The drawer stays with the member it talks to while the composer names another one.
     expect(container.querySelector("[data-side-question]")?.textContent).toContain("The test copy.");
     press(input, "Enter");
     expect(sideApi.mock.calls.slice(1).map(([path, init]) => [path, init.method])).toEqual([["/api/side-question/side-1", "DELETE"], ["/api/side-question", "POST"]]);
@@ -275,6 +272,23 @@ describe("the / menu in the composer", () => {
     drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
     expect(drawer.textContent).toContain("QuillQuill did.");
     expect(drawer.textContent).not.toContain("The test copy.");
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("holds a room /btw that names a shared name until one bot is picked", () => {
+    const twin: Bot = { ...bot, id: "twin-bot", threadId: "twin-thread", tasks: [] };
+    const room: Group = {
+      id: "twins", threadId: "twins-thread", name: "Twins", memberIds: [bot.id, twin.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot, twin] })));
+    const input = fill(`/btw @${bot.name} summarize`, undefined, roomDraft);
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: expect.stringContaining(`Two bots here are named "${bot.name}"`) });
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("sendGroup");
+    expect(sideApi).not.toHaveBeenCalled();
+    expect(input.value).toBe(`/btw @${bot.name} summarize`);
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 

@@ -114,7 +114,8 @@ export function goalCoordinatorForComposer<
 }
 
 /** Who answers a /btw side question in a room: the bot the question names, else the one already answering beside this
- * thread (`open`), else the bot that would lead a /goal here, the room's lead. */
+ * thread (`open`), else the bot that would lead a /goal here, the room's lead. @everyone names no one bot. `sameName`:
+ * the question @-tags a name several members share and none was picked, so it must not be sent until one is. */
 export function sideQuestionBotForComposer<
   T extends { id: string; name: string; hidden?: boolean; chiefOfStaff?: boolean },
 >(
@@ -123,8 +124,22 @@ export function sideQuestionBotForComposer<
   group: Pick<Group, "defaultResponder">,
   picked: readonly string[] = [],
   open?: string,
-): T | null {
+): { bot: T | null; sameName: T[] | null } {
   const available = members.filter((member) => !member.hidden);
-  const named = roomRespondersForComposer(text, available, { defaultResponder: { kind: "mentions" } }, picked)[0];
-  return named ?? available.find((member) => member.id === open) ?? goalCoordinatorForComposer("", available, group);
+  const mentioned = resolveMentions(text, available, picked);
+  const named = mentioned.ambiguous.length ? undefined : [...mentioned.bots, ...departmentMentions(text, available)][0];
+  const bot = named ?? available.find((member) => member.id === open) ?? goalCoordinatorForComposer("", available, group);
+  return { bot, sameName: mentioned.ambiguous[0] ?? null };
+}
+
+/** The room's refusal for a line that @-tags a shared name, shown before a /btw leaves the composer. */
+export function sameNameNotice(sharing: readonly { name: string; title?: string; chiefOfStaff?: boolean }[]): string {
+  const choices = sharing.map((bot) => {
+    const role = bot.title?.trim() || (bot.chiefOfStaff ? t("server.rooms.sameName.chief") : "");
+    return role ? t("server.rooms.sameName.choice", { name: bot.name, role }) : bot.name;
+  });
+  const name = sharing[0]?.name ?? "";
+  return choices.length === 2
+    ? t("server.rooms.sameName.two", { name, first: choices[0]!, second: choices[1]! })
+    : t("server.rooms.sameName.many", { name, count: choices.length, choices: choices.join("; ") });
 }
