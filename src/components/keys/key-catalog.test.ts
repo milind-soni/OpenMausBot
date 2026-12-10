@@ -115,6 +115,7 @@ describe("searching the keys", () => {
     expect(found("openai")).toEqual(expect.arrayContaining(["openai", "liveCalls", "liveKey", "imageOpenai"]));
     expect(found("gmail")).toEqual(["composio"]);
     expect(found("gemini")).toEqual(["openaiCompat", "geminiTts", "imageGemini"]);
+    expect(found("NVIDIA NIM")).toEqual(["openaiCompat"]);
     expect(found("no such key anywhere")).toEqual([]);
   });
 
