@@ -35,7 +35,6 @@ function write(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
-/** The session's built-in tool options, which both `session/new` and `session/load` carry. */
 function toolSelection(params: Record<string, any>): GrokBuildToolSelection {
   const meta = params?._meta?.grokBuild ?? {};
   const names = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined;

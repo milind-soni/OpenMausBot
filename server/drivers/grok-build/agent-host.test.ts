@@ -1,4 +1,3 @@
-// The tool selection each session's agent is created and resumed with.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +55,6 @@ it("gives a resumed session the selection it is loaded with, not the one it was 
   const sessionId = await host.newSession(scratch, [], { disallowedTools: ["generateImage"] });
   expect(created.at(-1)).toMatchObject({ disallowedTools: ["generateImage"] });
 
-  // The same selection keeps the live agent; another one resumes the session as a new agent with its own options.
   await host.loadSession(sessionId, scratch, [], { disallowedTools: ["generateImage"] });
   expect(resumed).toEqual([]);
   expect(closed).toBe(0);
