@@ -214,7 +214,8 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
         // Only a run that finished normally starts again; a refusal or a failure would only fail again.
         if (info?.reason === "completed") setTimeout(() => { if (current === session) listen(session); }, 300);
       },
-      said: () => said,
+      // Taking the words clears them, so the end that follows a pause or a stop does not add them again.
+      takeSaid: () => { const text = said; said = ""; return text; },
     };
     session.listening = sink;
     try {
@@ -237,7 +238,7 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     const sink = session.listening;
     session.listening = null;
     if (sink) {
-      session.narration.push(sink.said());
+      session.narration.push(sink.takeSaid());
       speech.stop(sink);
     }
   }
@@ -251,7 +252,7 @@ export function installTeach({ app, ipcMain, localOnly, BrowserWindow, screen, d
     const sink = session.listening;
     session.listening = null;
     if (sink) {
-      session.narration.push(sink.said());
+      session.narration.push(sink.takeSaid());
       speech.stop(sink);
     }
     if (!session.win.isDestroyed()) session.win.destroy();

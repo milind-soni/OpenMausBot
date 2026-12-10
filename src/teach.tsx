@@ -6,6 +6,7 @@ import { BotAvatar, type BotAvatarProps } from "./components/Avatar";
 import { PageBoundary } from "./components/PageBoundary";
 import { settleInterfaceMode } from "./lib/new-look";
 import { t } from "./lib/i18n";
+import { randomUuid } from "./lib/random-uuid";
 import { serverFetch } from "./lib/relay-server";
 import { applySkinChoice, readSkinChoice } from "./lib/skins";
 import { loadTheme, startTheme } from "./lib/theme/runtime";
@@ -110,7 +111,7 @@ function Picker({ bot, threadId }: { bot: TaughtBot; threadId: string }) {
     setFailed(false);
     try {
       const response = await serverFetch(`/api/bots/${encodeURIComponent(bot.id)}/messages`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `/${name}`, threadId, sendId: crypto.randomUUID() }),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `/${name}`, threadId, sendId: randomUuid() }),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       window.notch?.close();
