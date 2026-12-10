@@ -2181,7 +2181,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     return { host, coordinator, logs: [], advance: (ms: number) => { at += ms; } } as World & { advance(ms: number): void };
   }
   const asks = (text: string): Script => (node, turn) =>
-    node.botId === "builder" && !/answered|Nobody was asked/.test(turn) ? { ok: true, text } : undefined;
+    node.botId === "builder" && !/answered|No answer was received/.test(turn) ? { ok: true, text } : undefined;
 
   it("keeps a question for the person waiting past 30 minutes, and days, on the server's own limits; the late answer still carries the work on", async () => {
     const w = clocked(asks("Checked the export.\nNEEDS INPUT: Which region should I deploy to?"));
@@ -2217,7 +2217,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     w.coordinator.tick(); await flush();
     const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
     expect(answered.node).toMatchObject({ answer: "CSV", answeredBy: { kind: "default" } });
-    expect(answered.text).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
+    expect(answered.text).toContain('No answer was received (at this level the person is not asked): go on with your default, "CSV", and say in one plain line what you chose.');
     expect(w.coordinator.node(node.id)?.status).toBe("completed");
   });
 
@@ -2268,7 +2268,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
   });
 
   it("leaves a question whose words stayed in one person's private chat to that person at Full access", async () => {
-    const w = world((node, turn) => node.botId === "builder" && !/answered|Nobody was asked/.test(turn)
+    const w = world((node, turn) => node.botId === "builder" && !/answered|No answer was received/.test(turn)
       ? { ok: true, text: "NEEDS INPUT: builder has a question for Ada, in builder's chat with Ada.", privateQuestion: true } : undefined);
     w.host.levels.builder = { level: "full" };
     const { node } = send(w, chief, "gen-1", undefined, builder, "Sort her inbox");
@@ -2366,6 +2366,46 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     ended(full, "gen-1");
     full.coordinator.tick(); await flush();
     expect(full.coordinator.node(atFull.id)?.decide).toEqual({ default: "Yes" });
+
+    const outwardDefault = world(asks("NEEDS INPUT: How should I deliver the report?\nDefault: publish the report on our public website"));
+    outwardDefault.host.levels.builder = { level: "ask" };
+    outwardDefault.host.answersDelegates = () => true;
+    const { node: pubDefault } = send(outwardDefault, chief, "gen-1", undefined, builder, "Export the report");
+    ended(outwardDefault, "gen-1");
+    outwardDefault.coordinator.tick(); await flush();
+    expect(outwardDefault.coordinator.node(pubDefault.id)).toMatchObject({ status: "waiting", question: "How should I deliver the report?\nDefault: publish the report on our public website" });
+    expect(outwardDefault.coordinator.node(pubDefault.id)?.decide).toBeUndefined();
+
+    const emailDefault = world(asks("NEEDS INPUT: Which next step?\nDefault: Email the client"));
+    emailDefault.host.levels.builder = { level: "ask" };
+    emailDefault.host.answersDelegates = () => true;
+    const { node: mailDefault } = send(emailDefault, chief, "gen-1", undefined, builder, "Export the report");
+    ended(emailDefault, "gen-1");
+    emailDefault.coordinator.tick(); await flush();
+    expect(emailDefault.coordinator.node(mailDefault.id)?.decide).toBeUndefined();
+
+    const personDefault = world(asks("NEEDS INPUT: Which account should I use?\nDefault: Sign in to the bank portal"));
+    personDefault.host.levels.builder = { level: "ask" };
+    personDefault.host.answersDelegates = () => true;
+    const { node: loginDefault } = send(personDefault, chief, "gen-1", undefined, builder, "Export the report");
+    ended(personDefault, "gen-1");
+    personDefault.coordinator.tick(); await flush();
+    expect(personDefault.coordinator.node(loginDefault.id)?.decide).toBeUndefined();
+
+    const apiDefault = world(asks("NEEDS INPUT: Which source?\nDefault: Call the API"));
+    apiDefault.host.levels.builder = { level: "ask" };
+    apiDefault.host.answersDelegates = () => true;
+    const { node: callApi } = send(apiDefault, chief, "gen-1", undefined, builder, "Export the report");
+    ended(apiDefault, "gen-1");
+    apiDefault.coordinator.tick(); await flush();
+    expect(apiDefault.coordinator.node(callApi.id)?.decide).toEqual({ default: "Call the API" });
+
+    const fullOutwardDefault = world(asks("NEEDS INPUT: How should I deliver the report?\nDefault: publish the report on our public website"));
+    fullOutwardDefault.host.levels.builder = { level: "full" };
+    const { node: fullPubDefault } = send(fullOutwardDefault, chief, "gen-1", undefined, builder, "Export the report");
+    ended(fullOutwardDefault, "gen-1");
+    fullOutwardDefault.coordinator.tick(); await flush();
+    expect(fullOutwardDefault.coordinator.node(fullPubDefault.id)?.decide).toEqual({ default: "publish the report on our public website" });
   });
 
   it("puts the next question to the person once a bot has answered one for this work, so two bots cannot ask each other in a circle", async () => {
@@ -2399,13 +2439,15 @@ expect(w.coordinator.node(node.id)).toEqual(before);
 });
 
   it("puts the question to the person when the bot that handed the work on is the asker itself, or is itself waiting on the person", async () => {
-    const same = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));
+    const same = world((node, turn) => node.threadId === "chief-own" && !/answered|No answer was received/.test(turn)
+      ? { ok: true, text: "NEEDS INPUT: CSV or Excel?\nDefault: CSV" } : undefined);
     same.host.levels.chief = { level: "ask" };
     same.host.answersDelegates = () => true;
     begun(same, chief, "gen-1");
     const { node: itself } = same.coordinator.enqueue(chief, "gen-1", undefined, { botId: "chief", threadId: "chief-own" }, "Export the report", { ownThread: true });
     ended(same, "gen-1");
     same.coordinator.tick(); await flush();
+    expect(same.coordinator.node(itself.id)).toMatchObject({ status: "waiting", question: "CSV or Excel?\nDefault: CSV" });
     expect(same.coordinator.node(itself.id)?.decide).toBeUndefined();
 
     const waiting = world(asks("NEEDS INPUT: CSV or Excel?\nDefault: CSV"));

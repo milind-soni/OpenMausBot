@@ -7,7 +7,7 @@ import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
-import { outwardOnly, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
+import { outwardChoice, outwardOnly, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
@@ -757,7 +757,9 @@ export class RuntimeCoordinator implements Coordinator {
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const toRequester = !result.privateQuestion && !personOnly(named.question) && (requesterDecides(a) || (!outwardOnly(named.question) && this.requesterAnswers(a, parent, node)));
+    const blockedByPersonOnly = personOnly(named.question) || (named.default ? personOnly(named.default) : false);
+    const blockedByOutward = outwardOnly(named.question) || (named.default ? outwardChoice(named.default) : false);
+    const toRequester = !result.privateQuestion && !blockedByPersonOnly && (requesterDecides(a) || (!blockedByOutward && this.requesterAnswers(a, parent, node)));
     const decide = toRequester ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }

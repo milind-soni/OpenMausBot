@@ -116,7 +116,7 @@ function answerLine(a: Assignment, names: EnvelopeNames): string {
   const isDefault = a.answeredBy?.kind === "default";
   const answer = isDefault ? quote(a.answer, QUOTE_MAX) : quote(a.answer, Number.POSITIVE_INFINITY);
   if (isDefault) {
-    return `${asked}Nobody was asked${a.level === "full" ? ", at this level" : ""}: ${answer ? `go on with your default, "${answer}"` : "pick the sensible default yourself"}, and say in one plain line what you chose.`;
+    return `${asked}No answer was received${a.level === "full" ? " (at this level the person is not asked)" : ""}: ${answer ? `go on with your default, "${answer}"` : "pick the sensible default yourself"}, and say in one plain line what you chose.`;
   }
   if (a.answeredBy?.kind === "bot") return `${asked}@${label(names.answerer, a.answeredBy.botId)} answered: "${answer}".`;
   return `${asked}The person answered: "${answer}".`;
@@ -286,7 +286,7 @@ export function envelopeNote(envelope: string): string {
   const at = envelope.indexOf("\n\nBrief from ");
   if (at < 0) return envelope;
   const rest = envelope.slice(at);
-  const answer = /\n\n((?:Your question was: |The person answered: |Nobody was asked|@[^\n"]* answered: )[^\n]*)$/.exec(rest);
+  const answer = /\n\n((?:Your question was: |The person answered: |No answer was received|@[^\n"]* answered: )[^\n]*)$/.exec(rest);
   return envelope.slice(0, at) + (answer ? `\n\n${answer[1]}` : "");
 }
 

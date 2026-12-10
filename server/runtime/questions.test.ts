@@ -32,13 +32,18 @@ describe("outwardOnly", () => {
       "Do you want me to post the announcement on X?",
       "Can I email the whole customer list?",
       "Which message should I reply with?",
+      "Would you like me to email the client?",
+      "Would it be okay if I send the report?",
+      "Want me to post this on X?",
+      "Should I call the client?",
     ]) expect(outwardOnly(question), question).toBe(true);
   });
 
   it("leaves to a bot what it settles for itself", () => {
     for (const question of ["CSV or Excel?", "Which region should I deploy to?", "Which format should the report use?",
       "Welche Formulierung soll der Abschlusstext bekommen?", "Which section of the account statement should I summarise first?",
-      "Should I continue with the next section?"]) expect(outwardOnly(question), question).toBe(false);
+      "Should I continue with the next section?", "Should I call the API?",
+      "The report is ready to send; CSV or Excel?", "Before I email the client, CSV or Excel?"]) expect(outwardOnly(question), question).toBe(false);
   });
 });
 
@@ -47,6 +52,9 @@ describe("outwardChoice", () => {
     for (const option of [
       "Send the report by email",
       "Email the client",
+      "Call the client",
+      "Call customer service",
+      "Make a phone call",
       "Yes, send it",
       "Publish the private report",
       "Post the announcement on X",
@@ -56,6 +64,6 @@ describe("outwardChoice", () => {
 
   it("leaves to a bot the ordinary choices it settles for itself", () => {
     for (const option of ["CSV", "Excel", "One row per line", "Keep it local", "Blue", "Green", "Yes", "No",
-      "Deploy to staging", "Use the default", "Welche Formulierung?"]) expect(outwardChoice(option), option).toBe(false);
+      "Deploy to staging", "Use the default", "Call the API", "Call the helper function", "Make an API call", "Welche Formulierung?"]) expect(outwardChoice(option), option).toBe(false);
   });
 });

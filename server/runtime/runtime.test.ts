@@ -1533,7 +1533,7 @@ describe("Runtime: at Full access a question is its requester's to answer, and o
 
     w.runtime.tick(); await flush();
     expect(runsOf(w, builder.id).at(-1)?.input).toMatchObject({ turn: "answered", answer: "CSV" });
-    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('Nobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.');
+    expect(runsOf(w, builder.id).at(-1)?.input.envelope).toContain('No answer was received (at this level the person is not asked): go on with your default, "CSV", and say in one plain line what you chose.');
     expect(w.store.get(builder.id)).toMatchObject({ status: "completed" });
     expect(w.store.get(builder.id)?.answeredBy).toBeUndefined();
     w.runtime.tick(); await flush();

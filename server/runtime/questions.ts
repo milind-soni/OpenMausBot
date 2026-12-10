@@ -29,14 +29,15 @@ const MAKING_PUBLIC = [
   "publish\\w*", "publicat\\w*", "publicly", "make (?:it|this|that|them|these|those|the \\w+) public", "go(?:ing)? public",
   "public (?:web\\w*|site|page|link|post|repo\\w*|url|internet)", "veröffentlich\\w*", "öffentlich\\w* (?:web\\w*|seite|link|post|repo\\w*)",
 ];
-const REACHING_OUT = "send|sends|sending|reply|replies|respond|forward|post|tweet|retweet|broadcast|invite|share|email|e-?mail|mail|message|dm|sms|whatsapp|telegram|slack|notify|announce|call|dial|upload|submit|deliver|dispatch"
+const PHONE_CALL = "(?<!\\b(?:api|tool|function|method|rpc|http|rest|graphql|system|subroutine|procedure|callback|on|roll|so)[- ])call(?:s|ing)?(?!\\s+(?:the\\s+|an?\\s+|this\\s+|that\\s+|our\\s+|your\\s+|its\\s+)?(?:[\\w-]+\\s+){0,2}(?:api|apis|endpoint|endpoints|function|functions|method|methods|tool|tools|script|scripts|command|commands|handler|handlers|helper|helpers|callback|callbacks|hook|hooks|query|queries|mutation|mutations|route|routes|cli|mcp|sdk|module|modules|library|libraries|package|packages|class|classes|interface|interfaces|it)\\b)";
+const REACHING_OUT = `send|sends|sending|reply|replies|respond|forward|post|tweet|retweet|broadcast|invite|share|email|e-?mail|mail|message|dm|sms|whatsapp|telegram|slack|notify|announce|${PHONE_CALL}|dial|upload|submit|deliver|dispatch`
   + "|senden|schicken|mailen|posten|teilen|anrufen|weiterleiten|benachrichtigen";
 
 // What only the person may authorize below Full access, however a bot words it: publishing what they keep to themselves,
 // or reaching someone outside the app with a send, a post or a call. English and German stems; the wording, the format
 // and the scope of work a bot settles for itself are not here.
 const OUTWARD_ONLY = new RegExp([...MAKING_PUBLIC,
-  "(?:may|can|could|should|shall|do you want me to|is it (?:ok|okay|alright|fine) to|darf ich|soll ich|kann ich)\\b[^.?!]{0,80}?"
+  "(?:may|can|could|should|shall|(?:do you )?want me to|would you (?:like (?:me )?to|prefer (?:me )?to|mind if (?:i|we))|(?:is it|would it be) (?:ok|okay|alright|fine) (?:to|if (?:i|we))|darf ich|soll ich|kann ich|könnte ich|möchtest du(?:, dass)? ich|wäre es (?:ok|okay|in ordnung),? (?:wenn ich|zu))\\b[^.?!]{0,80}?"
     + `\\b(?:${REACHING_OUT})\\b`,
 ].map((stem) => `\\b${stem}`).join("|"), "iu");
 

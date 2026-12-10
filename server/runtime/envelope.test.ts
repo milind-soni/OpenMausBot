@@ -470,14 +470,15 @@ describe("composeEnvelope at Full access: nothing a bot can settle waits on the 
     expect(composeEnvelope(assignment({ answer: "Excel", answeredBy: { kind: "bot", botId: "chief" } }), { ...names, answerer: "Chief" })
       .endsWith('\n\n@Chief answered: "Excel".')).toBe(true);
     expect(composeEnvelope(assignment({ level: "full", answer: "CSV", answeredBy: { kind: "default" } }), names)
-      .endsWith('\n\nNobody was asked, at this level: go on with your default, "CSV", and say in one plain line what you chose.')).toBe(true);
+      .endsWith('\n\nNo answer was received (at this level the person is not asked): go on with your default, "CSV", and say in one plain line what you chose.')).toBe(true);
     expect(composeEnvelope(assignment({ level: "full", answer: "", answeredBy: { kind: "default" } }), names)
-      .endsWith("\n\nNobody was asked, at this level: pick the sensible default yourself, and say in one plain line what you chose.")).toBe(true);
+      .endsWith("\n\nNo answer was received (at this level the person is not asked): pick the sensible default yourself, and say in one plain line what you chose.")).toBe(true);
   });
 
-  it("below Full access, where the bot that handed the work on answers its delegates' questions, says nobody was asked without claiming a level", () => {
-    expect(composeEnvelope(assignment({ answer: "CSV", answeredBy: { kind: "default" } }), names)
-      .endsWith('\n\nNobody was asked: go on with your default, "CSV", and say in one plain line what you chose.')).toBe(true);
+  it("below Full access, where the bot that handed the work on answers its delegates' questions, says no answer was received without claiming a level", () => {
+    const env = composeEnvelope(assignment({ answer: "CSV", answeredBy: { kind: "default" } }), names);
+    expect(env.endsWith('\n\nNo answer was received: go on with your default, "CSV", and say in one plain line what you chose.')).toBe(true);
+    expect(envelopeNote(env)).toContain('No answer was received: go on with your default, "CSV"');
   });
 
   it("carries a long answer whole, also in the note the thread shows and on resume", () => {

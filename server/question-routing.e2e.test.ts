@@ -106,7 +106,7 @@ describe("Full access: nothing a bot can settle reaches the person", () => {
     script(fuchs.id, handOn("JD1", dachs, "JD1-BRIEF: Exportiere den Monatsbericht."), done("JD1"),
       { key: "JD1-L-ASKED", match: ["yours to answer", "JD1-JOB"], reply: "JD1-L-ASKED: keine Vorgabe von mir." });
     script(dachs.id,
-      { key: "JD1-B2", match: ["JD1-BRIEF", "Nobody was asked"], reply: "JD1-B2: Als CSV exportiert; CSV war die Vorgabe, niemand wurde gefragt." },
+      { key: "JD1-B2", match: ["JD1-BRIEF", "No answer was received"], reply: "JD1-B2: Als CSV exportiert; CSV war die Vorgabe, niemand wurde gefragt." },
       { key: "JD1-B", match: ["JD1-BRIEF"], reply: "Zwei Formate gehen.\nNEEDS INPUT: CSV oder Excel?\nDefault: CSV" });
     const before = (await notes()).length;
     await say(fuchs, inbox, "JD1-JOB: Lass Dachs den Monatsbericht exportieren.");
@@ -116,7 +116,7 @@ describe("Full access: nothing a bot can settle reaches the person", () => {
     expect(told(fuchs.id, "JD1-L-ASKED")).toContain('It asks: \\"CSV oder Excel?\\". Its default: \\"CSV\\".');
     expect(told(fuchs.id, "JD1-L-ASKED")).toContain("is not asked: answer it yourself from what you know, by sending your answer to @Dachs with coordinate_bots");
     expect(told(dachs.id, "JD1-B"), "Dachs was told to decide, and whom to hand a real choice to").toMatch(/At this level do not stop to ask .*the question and `Default:` your pick, and @Fuchs decides/);
-    expect(told(dachs.id, "JD1-B2")).toContain('Nobody was asked, at this level: go on with your default, \\"CSV\\", and say in one plain line what you chose.');
+    expect(told(dachs.id, "JD1-B2")).toContain('No answer was received (at this level the person is not asked): go on with your default, \\"CSV\\", and say in one plain line what you chose.');
     expect(told(fuchs.id, "JD1-L-DONE")).toContain("CSV war die Vorgabe");
 
     const work = (await workThread())!;

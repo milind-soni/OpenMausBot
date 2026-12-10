@@ -167,7 +167,10 @@ describe("below Full access a question asked with an ask tool", () => {
     const outward = world({ delegates: true });
     outward.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
     expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "May I publish this private report to our public website?" })).toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Would you like me to email the client?" })).toBeUndefined();
     expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "May I publish this private report to our public website?" })).not.toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Would you like me to email the client?" })).not.toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "The report is ready to send; CSV or Excel?" })).not.toBeUndefined();
   });
 
   it("reaches the person for what an option offers that only they can give or authorize, and leaves ordinary format choices to the bot", () => {
@@ -180,9 +183,27 @@ describe("below Full access a question asked with an ask tool", () => {
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Email the client a copy" }] }] })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Email the client" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Call the client" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
       asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Sign in to the bank portal first" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which data source?",
+      asks: [{ question: "Which data source?", options: [{ label: "Call the API" }, { label: "Use the local cache" }] }] })).not.toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which format?",
       asks: [{ question: "Which format?", options: [{ label: "CSV", description: "One row per line" }, { label: "Excel" }] }] })).not.toBeUndefined();
+  });
+
+  it("falls back to the person's card if reading active work throws", () => {
+    const broken = createQuestionRouting({
+      store: { bot: () => FUCHS, tasks: () => [], messagesFor: () => [], patchMessage: () => { throw new Error("unused"); }, appendMessage: () => { throw new Error("unused"); }, taskByThread: () => undefined },
+      active: () => { throw new Error("store unavailable"); },
+      node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
+      unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
+      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
+      recordBotAnswer: () => {}, farSide: () => false,
+    });
+    expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
   });
 
   it("keeps a set of questions on its card, however ordinary: one unstructured line is filed against no question of a set", () => {
