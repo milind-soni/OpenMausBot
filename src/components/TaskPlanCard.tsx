@@ -44,7 +44,7 @@ export function TaskPlanView({ title, card, foot }: { title: string; card: PlanC
   const steps = all ? card.steps : card.steps.slice(0, SHOWN_STEPS);
   const count = t("chat.plan.steps", { done: card.done, total: card.total });
   return (
-    <section data-task-plan={card.state} aria-label={title} className={cn("w-full max-w-[680px] overflow-hidden rounded-2xl text-[14px] text-ink", ELEVATED_CARD)}>
+    <section data-task-plan={card.state} aria-label={title} className={cn("w-full max-w-[680px] overflow-hidden rounded-4xl text-[14px] text-ink", ELEVATED_CARD)}>
       <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-3", open ? "pb-2" : "pb-3")}>
         <h3 dir="auto" className="min-w-0 flex-1 truncate font-medium">{title}</h3>
         {!open && <span className="shrink-0 text-[12px] tabular-nums text-ink-secondary">{count}</span>}
