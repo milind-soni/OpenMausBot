@@ -5,11 +5,12 @@ import { api, ApiError } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
-import { CopySignInLink, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
+import { SignInPlaceNote } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import type { LocaleKey } from "@/locales";
 import { deviceSignInHasCode, deviceSignInLink, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
 import { signInOutcome, type SignInOutcome } from "../../shared/sign-in-outcome";
+import { CopyLoginLinkButton, useCopyLoginLinkFeedback, type CopyLoginLinkFeedback } from "./CopyLoginLinkButton";
 import { CodexMark } from "./ProviderIcons";
 import { PaidPlanNotice } from "./PaidPlanNotice";
 
@@ -126,10 +127,8 @@ export function chatgptPlanLink(value: string | null): string | null {
 
 const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg border border-black/20 bg-white px-3 py-2 text-[13px] font-semibold text-black hover:opacity-85 disabled:opacity-50";
 
-export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex" }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider }) {
+export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex", linkCopy }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider; linkCopy?: CopyLoginLinkFeedback }) {
   const { state: codeCopy, copy: copyCode } = useCopyFeedback(auth.userCode ?? "");
-  // On another place's page the provider's page opens in this computer's browser; the link can go to another one.
-  const remotePlace = useRemoteSignInPlace();
   const copy = DEVICE_SIGN_IN_COPY[provider];
   const link = browserPkce ? chatgptPlanLink(auth.authorizationUrl) : deviceSignInLink(provider, auth.authorizationUrl, auth.userCode);
   const copyLabel = t(codeCopy === "failed" ? "common.copyFailed" : "engineSetup.device.copyCode");
@@ -167,13 +166,15 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
           {codeCopy === "copied" ? <Check size={15} className="text-success" /> : codeCopy === "failed" ? <X size={15} className="text-danger" /> : <Copy size={15} />}
         </button>
       </div></>}
-      <a href={link} target="_blank" rel="noopener noreferrer" onClick={(event) => {
-        if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(link); }
-      }} className={browserPkce ? chatgptButton : "flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110"}>
-        {browserPkce && <CodexMark size={16} className="fill-current" />}
-        {t(browserPkce ? "engineSetup.chatgpt.start" : copy.open)} <ExternalLink size={13} />
-      </a>
-      {remotePlace && <CopySignInLink link={link} />}
+      <div className="flex items-center gap-2">
+        <a href={link} target="_blank" rel="noopener noreferrer" onClick={(event) => {
+          if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(link); }
+        }} className={browserPkce ? chatgptButton : "flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110"}>
+          {browserPkce && <CodexMark size={16} className="fill-current" />}
+          {t(browserPkce ? "engineSetup.chatgpt.start" : copy.open)} <ExternalLink size={13} />
+        </a>
+        <CopyLoginLinkButton getUrl={() => link} feedback={linkCopy} />
+      </div>
       <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
         <Loader2 size={12} className="animate-spin" /> {t("engineSetup.device.waiting")}
       </p>
@@ -245,20 +246,27 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
     };
   }, [auth, base, browserPkce, busy, failed, instanceId, refreshInstances, refreshModels, onDone]);
 
-  const start = async () => {
+  const start = async (openBrowser = true): Promise<string> => {
     setBusy(true);
     setError(null);
     onStart?.();
     try {
       const { auth: next }: { auth: DeviceSignInStatus } = await api(`${base}/start`, { method: "POST" });
       setAuth(next);
-      if (next.phase === "succeeded") await refresh();
-      else if (browserPkce && next.phase === "waiting") {
-        const link = chatgptPlanLink(next.authorizationUrl);
-        if (link) await openExternalLink(link);
+      if (next.phase === "succeeded") {
+        await refresh();
+        return "";
       }
+      const link = browserPkce
+        ? chatgptPlanLink(next.authorizationUrl)
+        : deviceSignInLink(provider, next.authorizationUrl, next.userCode);
+      if (openBrowser && browserPkce && next.phase === "waiting" && link) {
+        await openExternalLink(link);
+      }
+      return next.phase === "waiting" && link ? link : "";
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
+      return "";
     } finally { setBusy(false); }
   };
 
@@ -282,6 +290,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
     void start();
   }, [autoStart]);
 
+  const linkCopy = useCopyLoginLinkFeedback();
   const startLabel = busy ? t(browserPkce ? "engineSetup.chatgpt.starting" : "engineSetup.device.starting")
     : auth || error ? t("engineSetup.device.tryAgain")
     : t(browserPkce ? "engineSetup.chatgpt.start" : copy.start);
@@ -289,16 +298,21 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
       {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
-      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
+      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} linkCopy={linkCopy} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">
           {busy ? t("engineSetup.device.cancelling") : t("engineSetup.device.cancel")}
         </button>
       ) : auth?.phase !== "succeeded" && (
-        <button type="button" disabled={busy} onClick={() => void start()} className={browserPkce ? chatgptButton : "flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-50"}>
-          {busy ? <Loader2 size={14} className="animate-spin" /> : browserPkce ? <CodexMark size={16} className="fill-current" /> : <LogIn size={14} />}
-          {startLabel}
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={busy} onClick={() => void start()} className={browserPkce ? `${chatgptButton} min-w-0 flex-1` : "flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-50"}>
+            {busy ? <Loader2 size={14} className="animate-spin" /> : browserPkce ? <CodexMark size={16} className="fill-current" /> : <LogIn size={14} />}
+            {startLabel}
+          </button>
+          {browserPkce && (
+            <CopyLoginLinkButton getUrl={() => start(false)} disabled={busy} busy={busy} feedback={linkCopy} />
+          )}
+        </div>
       )}
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
       {!browserPkce && provider === "codex" && auth?.phase !== "waiting" && auth?.phase !== "succeeded" && (

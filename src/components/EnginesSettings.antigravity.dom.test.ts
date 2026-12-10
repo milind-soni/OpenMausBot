@@ -133,6 +133,7 @@ describe("Google Gemini (Antigravity) accounts share one card", () => {
     expect(rows()).toEqual(["antigravity", "antigravity-work"]);
     expect(startCalls()).toEqual(["/api/instances/antigravity-work/auth/start"]);
     expect(row("antigravity-work").querySelector("[data-account-sign-in]")?.textContent).toContain("Open Google sign-in again");
+    expect(row("antigravity-work").querySelector("[data-copy-login-link]")?.textContent).toContain("Copy sign-in link");
 
     fixture.state = { ...fixture.state, instances: [fixture.state.instances[0]!, google("antigravity-work", "Work", { account: { email: "work@example.test" } })] };
     await render();
@@ -151,6 +152,7 @@ describe("Google Gemini (Antigravity) accounts share one card", () => {
     expect(startCalls()).toEqual(["/api/instances/antigravity/auth/start", "/api/instances/antigravity-work/auth/start"]);
     expect(row("antigravity").querySelector("[data-account-sign-in]")?.textContent).toContain("Open Google sign-in again");
     expect(row("antigravity-work").querySelector("[data-account-sign-in]")?.textContent).toContain("Open Google sign-in again");
+    expect(row("antigravity-work").querySelector("[data-copy-login-link]")?.textContent).toContain("Copy sign-in link");
   });
 
   it("cancels the account's Google sign-in on the server and closes its panel", async () => {

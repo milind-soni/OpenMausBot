@@ -251,3 +251,15 @@ describe("away from the computer (in the app)", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/own-auth/start", { method: "POST" });
   });
 });
+
+it("starts the flow and returns the raw authorization URL for copying without opening the browser", async () => {
+  fixture.api.mockResolvedValueOnce({ auth: waiting });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  render(claude());
+  flushSync(() => container.querySelector<HTMLButtonElement>("[data-copy-login-link]")!.click());
+  await settle();
+  expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/auth/start", { method: "POST" });
+  expect(writeText).toHaveBeenCalledWith(waiting.authorizationUrl);
+  expect(fixture.openExternal).not.toHaveBeenCalled();
+});
