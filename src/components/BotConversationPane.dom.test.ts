@@ -16,7 +16,7 @@ import { BotConversationPane } from "./BotConversationPane";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLElement, root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; dispatch.mockClear(); saveFeature.mockClear(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.body.innerHTML = ""; dispatch.mockClear(); saveFeature.mockClear(); onDismiss.mockClear(); });
 beforeEach(() => { ownerOrAdmin.value = true; });
 
 const bot = {
@@ -29,7 +29,8 @@ const bot = {
   ],
 } as unknown as Bot;
 
-const draw = async (props: { blankChat?: boolean } = {}) => { await act(async () => { root.render(createElement(BotConversationPane, { bot, ...props })); }); };
+const onDismiss = vi.fn();
+const draw = async (props: { blankChat?: boolean } = {}) => { await act(async () => { root.render(createElement(BotConversationPane, { bot, onDismiss, ...props })); }); };
 const rows = () => [...host.querySelectorAll<HTMLElement>("[data-sidebar-thread-row]")];
 
 it("lists the bot's open conversations beside the chat, the one on screen marked", async () => {
@@ -77,10 +78,10 @@ it("hides the list for good when its close is pressed, and says so when that cou
   expect(host.querySelector("[role=alert]")?.textContent).toBe("Couldn't save that. Check your connection and try again.");
 });
 
-it.each([false, null])("hides the list for this person when the role is not an owner's or admin's (%s)", async (role) => {
+it.each([false, null])("hands the list to the layout when the role is not an owner's or admin's (%s)", async (role) => {
   ownerOrAdmin.value = role;
   await draw();
   await act(async () => { host.querySelector<HTMLButtonElement>("header button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   expect(saveFeature).not.toHaveBeenCalled();
-  expect(host.querySelector("[data-bot-conversations]")).toBeNull();
+  expect(onDismiss).toHaveBeenCalledTimes(1);
 });

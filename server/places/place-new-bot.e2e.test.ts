@@ -3,13 +3,14 @@
 // wiring sits between them as the app has it: own-places.mjs lists the server, places-together.mjs readies its session
 // (place-chat-main.mjs) for the new bot, the page asks this computer's server to make it, and it then opens in place.
 // Disposable homes; no network.
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createPlaceChatMain } from "../../electron/place-chat-main.mjs";
 import { createPlacesTogether, type PlacesTogether } from "../../electron/places-together.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../../scripts/testing/own-home-fixture.ts";
 import { ownId } from "../../shared/place-ids.ts";
+import { filesHolding } from "../testing/file-scan.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
 
 type Told = { type: string; place: string; origin?: string; token: string | null };
@@ -31,25 +32,6 @@ async function make(body: unknown = {}): Promise<Response> {
   let answer = await page(`/api/places/${key}/bots`, { method: "POST", body: JSON.stringify(body) });
   for (let tries = 0; tries < 50 && answer.status === 404; tries += 1) { await new Promise((resolve) => setTimeout(resolve, 100)); answer = await page(`/api/places/${key}/bots`, { method: "POST", body: JSON.stringify(body) }); }
   return answer;
-}
-/** A running server removes files under its folder (a finished process's record, say) while the scan walks it. */
-function readIfPresent(file: string): string {
-  try {
-    return readFileSync(file, "latin1");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-    throw error;
-  }
-}
-
-function everyFile(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    let stats;
-    try { stats = statSync(path); } catch { continue; }
-    if (stats.isDirectory()) { if (name !== "node_modules") everyFile(path, out); } else if (stats.isFile() && stats.size < 20_000_000) out.push(path);
-  }
-  return out;
 }
 
 beforeAll(async () => {
@@ -136,7 +118,7 @@ it("makes a bot on the person's own server through this computer's server, with 
 
   // No page or file holds the session or the server's address.
   for (const secret of [token, mini.token, mini.base]) expect([text, shown, JSON.stringify(together.state("computer"))].join("\n").includes(secret), secret).toBe(false);
-  for (const file of everyFile(fx.root)) expect(readIfPresent(file).includes(token), file).toBe(false);
+  expect(filesHolding(fx.root, token, { followLinks: true, skipDirs: ["node_modules"] })).toEqual([]);
 }, hostTimeout(180_000));
 
 it("New bot on… names the saved server, and main finds the place itself; nothing else of a bot is opened by the new route", async () => {

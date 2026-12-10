@@ -9,13 +9,13 @@ import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stamp
 
 /** A bot's conversations in a list beside its chat, as a room shows its threads. A row moves the chat to that
  * conversation; its menu opens one beside the chat that is already open. `blankChat`: the chat shows the bot's blank
- * new chat, which stands in for the conversation the bot still has open. */
-export function BotConversationPane({ bot, blankChat = false }: { bot: Bot; blankChat?: boolean }) {
+ * new chat, which stands in for the conversation the bot still has open. `onDismiss`: the person closed the list
+ * without changing the place's setting, so whoever lays the list out takes it off screen. */
+export function BotConversationPane({ bot, blankChat = false, onDismiss }: { bot: Bot; blankChat?: boolean; onDismiss: () => void }) {
   const dispatch = useStoreDispatch();
   const now = useRelativeNow();
   const [error, setError] = useState("");
   const [hiding, setHiding] = useState(false);
-  const [hidden, setHidden] = useState(false);
   const ownerOrAdmin = useOwnerOrAdmin();
   const actions = useMemo(() => threadRowActions(bot.id, dispatch), [bot.id, dispatch]);
   const tasks = mainThreadFirst(orderedThreadList((bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }])
@@ -24,7 +24,7 @@ export function BotConversationPane({ bot, blankChat = false }: { bot: Bot; blan
     if (hiding) return;
     // Only an owner or admin may change the place's setting: for anyone else, or while that is still being looked up,
     // the list goes for this person, and comes back with the next load.
-    if (ownerOrAdmin !== true) { setHidden(true); return; }
+    if (ownerOrAdmin !== true) { onDismiss(); return; }
     setHiding(true);
     setError("");
     try {
@@ -35,7 +35,6 @@ export function BotConversationPane({ bot, blankChat = false }: { bot: Bot; blan
       setHiding(false);
     }
   };
-  if (hidden) return null;
   return (
     <aside data-bot-conversations={bot.id} aria-label={t("chat.conversationsList")}
       className="flex h-full w-[280px] shrink-0 flex-col border-e-[0.5px] border-edge bg-panel">
