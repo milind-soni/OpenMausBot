@@ -13005,5 +13005,11 @@
   "devicesPage.moveBot.none": "No bots on this computer can move right now.",
   "devicesPage.network.readyOff": "Tailscale is running as {name}. Turn it on so your other computers and phones can connect here.",
   "devicesPage.network.turnOn": "Turn on",
-  "devicesPage.access.createLink": "Create invite link"
+  "devicesPage.access.createLink": "Create invite link",
+  "app.liveHeld.pageTooLarge": "这个页面已停止更新：它的 index.html 超过 2 MB。",
+  "app.liveHeld.folderTooLarge": "这个页面已停止更新：它的文件夹超过 5 MB。",
+  "app.liveHeld.tooManyFiles": "这个页面已停止更新：它的文件夹文件太多。",
+  "app.liveHeld.noIndex": "这个页面已停止更新：它的文件夹没有 index.html。",
+  "app.liveHeld.missing": "这个页面已停止更新：它的文件夹已被移动或删除。",
+  "app.liveHeld.told": "已请 {bot} 修复。"
 }

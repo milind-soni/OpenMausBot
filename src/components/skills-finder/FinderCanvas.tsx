@@ -526,7 +526,7 @@ export function FinderCanvas(props: CanvasProps) {
                               {skill.warnings.length > 0 && <AlertTriangle size={12} className="shrink-0 text-warning" aria-hidden="true" />}
                             </div>
                             {skill.description && (
-                              <div className="truncate text-[11.5px] leading-[15px] text-ink-secondary">{skill.description}</div>
+                              <div className="truncate text-[12px] leading-[15px] text-ink-secondary">{skill.description}</div>
                             )}
                           </div>
                         </div>
