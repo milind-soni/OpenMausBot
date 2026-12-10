@@ -26,10 +26,10 @@ export const SIDEBAR_AND_NARROW_PANEL_FIT = "(min-width: 1040px)";
 export const SIDEBAR_AND_BOT_PANEL_FIT = "(min-width: 970px)";
 
 /** The open sidebar (280), a bot's conversation list (280), a chat of at least 440 and a side panel of up to 440, the
- * width the panel beside the chat opens at (ForkPanel.tsx). */
+ * width the panel beside the chat opens at. */
 export const SIDEBAR_AND_CONVERSATION_LIST_FIT = "(min-width: 1440px)";
 
-/** The same with the places rail beside them, which takes 36 of the window (PlacesRail.tsx). */
+/** The same with the places rail beside them, which takes 36 of the window. */
 export const SIDEBAR_AND_CONVERSATION_LIST_WITH_RAIL_FIT = "(min-width: 1476px)";
 
 /** Tailwind's md breakpoint. */

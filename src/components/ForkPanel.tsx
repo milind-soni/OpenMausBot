@@ -136,7 +136,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
           : panel.loadFailed ? <div className="flex items-center gap-3 p-4 text-sm text-ink-secondary">
             <span>{t("chat.forkUnavailable")}</span>
             <button type="button" className="rounded px-2 py-1 text-ink hover:bg-raised"
-              onClick={() => dispatch({ type: "openForkPanel", kind: panel.kind, ownerId: panel.ownerId, threadId: panel.threadId, focusComposer: panel.focusComposer })}>
+              onClick={() => dispatch({ type: "openForkPanel", kind: panel.kind, ownerId: panel.ownerId, threadId: panel.threadId, focusComposer: panel.focusComposer, beside: panel.beside })}>
               {t("chat.retry")}
             </button>
           </div>

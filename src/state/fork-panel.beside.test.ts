@@ -5,7 +5,7 @@ const api = vi.hoisted(() => vi.fn(() => Promise.resolve({})));
 vi.mock("./api", () => ({ api }));
 vi.mock("./message-history", async (importOriginal) => ({
   ...await importOriginal<object>(),
-  threadPagesNewestFirst: () => (async function* () { /* no page */ })(),
+  threadPagesNewestFirst: () => (async function* () {})(),
 }));
 
 import { besideAfterSwitch, reduceForkPanel, runForkEffect } from "./fork-panel";
@@ -67,7 +67,6 @@ it("reads and loads a conversation that opens beside the chat", () => {
 });
 
 it("reads and loads a conversation the reducer has just opened beside the chat", () => {
-  // The store reduces before it runs the effect, so the effect sees the panel its own action installed.
   const action = { ...openBesideAction("bot", "other"), loadId: "load" };
   const installed = reduceForkPanel(state(), action);
   expect(installed.forkPanel).toMatchObject({ threadId: "other", loadId: "load", loading: true });
@@ -92,4 +91,44 @@ it("opens the bot's stored conversation beside a blank new chat instead of focus
   runForkEffect(action, vi.fn(), vi.fn(), vi.fn(), installed);
   expect(document.activeElement).not.toBe(chat.querySelector("textarea"));
   expect(api).toHaveBeenCalledWith("/api/bots/bot/read", { method: "POST", body: JSON.stringify({ threadId: "open" }) });
+});
+
+it("reloads a failed beside panel instead of treating it as a healthy duplicate", () => {
+  const opened = reduceForkPanel(state(), { ...openBesideAction("bot", "other"), loadId: "first" });
+  const failed = reduceForkPanel(opened, { type: "forkPanelLoadFailed", threadId: "other", loadId: "first" });
+  expect(failed.forkPanel).toMatchObject({ loadFailed: true, loading: false, beside: true });
+
+  const retry = { ...openBesideAction("bot", "other"), loadId: "second" };
+  const retrying = reduceForkPanel(failed, retry);
+  expect(retrying.forkPanel).toMatchObject({ threadId: "other", loadId: "second", loading: true, loadFailed: false, beside: true });
+  runForkEffect(retry, vi.fn(), vi.fn(), vi.fn(), retrying);
+  expect(api).toHaveBeenCalledWith("/api/bots/bot/read", { method: "POST", body: JSON.stringify({ threadId: "other" }) });
+
+  api.mockClear();
+  runForkEffect(openBesideAction("bot", "other"), vi.fn(), vi.fn(), vi.fn(), failed);
+  expect(api).toHaveBeenCalledWith("/api/bots/bot/read", { method: "POST", body: JSON.stringify({ threadId: "other" }) });
+});
+
+it("closes a conflicting beside panel when switching main fails, while keeping non-conflicting and fork panels", () => {
+  const switching = reducer(state(), { type: "switchTask", botId: "bot", threadId: "other" });
+  const withMainBeside = reduceForkPanel(switching, openBesideAction("bot", "open"));
+  expect(withMainBeside.forkPanel).toMatchObject({ kind: "bot", ownerId: "bot", threadId: "open", beside: true });
+
+  const staleFail = reducer(withMainBeside, { type: "switchTaskFailed", botId: "bot", threadId: "third" });
+  expect(staleFail.bots[0]?.switchingTo).toBe("other");
+  expect(staleFail.forkPanel).toBe(withMainBeside.forkPanel);
+
+  const failed = reducer(withMainBeside, { type: "switchTaskFailed", botId: "bot", threadId: "other" });
+  expect(failed.bots[0]?.switchingTo).toBeUndefined();
+  expect(failed.forkPanel).toBeNull();
+
+  const withThirdBeside = reduceForkPanel(switching, openBesideAction("bot", "third"));
+  expect(reducer(withThirdBeside, { type: "switchTaskFailed", botId: "bot", threadId: "other" }).forkPanel).toBe(withThirdBeside.forkPanel);
+
+  const withFork = reduceForkPanel(switching, { type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "open" });
+  expect(reducer(withFork, { type: "switchTaskFailed", botId: "bot", threadId: "other" }).forkPanel).toBe(withFork.forkPanel);
+
+  const succeeded = reducer(withMainBeside, { type: "taskSwitched", bot: { id: "bot", threadId: "other", messages: [], tasks: [{ threadId: "open" }, { threadId: "other" }] } as never });
+  expect(succeeded.bots[0]?.threadId).toBe("other");
+  expect(succeeded.forkPanel).toMatchObject({ kind: "bot", ownerId: "bot", threadId: "open", beside: true });
 });

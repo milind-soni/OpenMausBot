@@ -60,3 +60,27 @@ it("leaves the cursor where it is when a fork's panel closes", () => {
     container.remove();
   }
 });
+
+it("preserves beside when retrying a failed beside panel", () => {
+  store.dispatch.mockClear();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  store.state = {
+    forkPanel: { kind: "bot", ownerId: "bot", threadId: "other", messages: [], activeLeafId: null, loading: false, loadFailed: true, loadId: "load", focusComposer: true, beside: true },
+    bots: [{ id: "bot", name: "Bot", tasks: [{ threadId: "other", title: "Quarter numbers" }] }],
+    groups: [],
+  };
+  try {
+    flushSync(() => root.render(createElement(ForkPanel)));
+    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry");
+    expect(retry).toBeTruthy();
+    retry!.click();
+    expect(store.dispatch).toHaveBeenCalledWith({
+      type: "openForkPanel", kind: "bot", ownerId: "bot", threadId: "other", focusComposer: true, beside: true,
+    });
+  } finally {
+    flushSync(() => root.unmount());
+    container.remove();
+  }
+});

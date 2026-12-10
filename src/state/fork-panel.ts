@@ -31,14 +31,22 @@ export type ForkPanelAction =
   | { type: "forkPanelActive"; threadId: string; activeLeafId: string }
   | { type: "closeForkPanel" };
 
+function isFailedSamePanel(panel: ForkPanelState | null, action: Extract<ForkPanelAction, { type: "openForkPanel" }>): boolean {
+  return Boolean(panel?.loadFailed && panel.kind === action.kind && panel.ownerId === action.ownerId && panel.threadId === action.threadId);
+}
+
 export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppState {
   switch (action.type) {
     case "forkMessage": return state;
-    case "openForkPanel":
-      if (action.beside && openBesideOutcome(state, action.ownerId, action.threadId) !== "beside") return state;
+    case "openForkPanel": {
+      if (action.beside) {
+        const outcome = openBesideOutcome(state, action.ownerId, action.threadId);
+        if (outcome === "in-chat" || (outcome === "already-beside" && !isFailedSamePanel(state.forkPanel, action))) return state;
+      }
       return { ...state, settingsOpen: false, computerOpen: false, inspectorOpen: false, activityOpen: false,
         forkPanel: { kind: action.kind, ownerId: action.ownerId, threadId: action.threadId, messages: [], activeLeafId: null,
           loading: true, loadId: action.loadId ?? "", loadFailed: false, focusComposer: action.focusComposer, beside: action.beside } };
+    }
     case "forkPanelLoaded": {
       const panel = state.forkPanel;
       if (panel?.threadId !== action.threadId || panel.loadId !== action.loadId) return state;
@@ -136,10 +144,10 @@ export function runForkEffect(action: ForkEffect, dispatch: (action: Action) => 
     // state here may already hold the panel this action has just installed, which carries its load; a panel that was
     // open before it carries another one, and is the conversation to put the cursor in.
     const panel = state.forkPanel;
-    const installed = Boolean(action.loadId) && panel?.kind === "bot" && panel.ownerId === action.ownerId
+    const installed = Boolean(action.loadId) && panel?.kind === action.kind && panel.ownerId === action.ownerId
       && panel.threadId === action.threadId && panel.loadId === action.loadId;
     const outcome = openBesideOutcome(state, action.ownerId, action.threadId);
-    if (outcome !== "beside" && !installed) {
+    if (outcome === "in-chat" || (outcome === "already-beside" && !installed && !isFailedSamePanel(panel, action))) {
       focusChatComposer(outcome === "already-beside");
       return;
     }
@@ -156,6 +164,13 @@ export const FORK_PANEL_PAGES_PER_UPDATE = 25;
 export function besideAfterSwitch(state: AppState, botId: string, threadId: string): ForkPanelState | null {
   const panel = state.forkPanel;
   return panel?.beside === true && panel.kind === "bot" && panel.ownerId === botId && panel.threadId !== threadId ? panel : null;
+}
+
+export function forkPanelAfterSwitchFailed(state: AppState, botId: string, threadId: string): ForkPanelState | null {
+  const bot = state.bots.find((candidate) => candidate.id === botId);
+  const panel = state.forkPanel;
+  if (!bot || bot.switchingTo !== threadId) return panel;
+  return panel?.beside === true && panel.kind === "bot" && panel.ownerId === botId && panel.threadId === bot.threadId ? null : panel;
 }
 
 let panelLoads = 0;
