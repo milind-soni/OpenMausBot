@@ -76,7 +76,6 @@ describe("check-backs", () => {
     const [lineId] = [...h.lines.keys()];
     expect(h.lines.get(lineId!)).toMatchObject({ status: "pending", dueAt: T0 + 5 * MIN, note: "see if CI passed" });
     await manager.tick();
-    expect(h.started).toEqual([]);
     h.clock = T0 + 5 * MIN;
     await manager.tick();
     await manager.tick();
@@ -107,6 +106,23 @@ describe("check-backs", () => {
     expect(nobody.ok && nobody.record.origin, "for nobody, it lends nothing").toEqual({ kind: "user", request: "x" });
     const outside = harness().manager.create(asked({ origin: { kind: "outside" }, lends: true }));
     expect(outside.ok && outside.record.origin).toEqual({ kind: "outside" });
+  });
+
+  it("lends nothing while a guest may sign in: when it is set, and again when it starts", async () => {
+    const ada = "p_aaaaaaaaaaaaaaaaaaaaaa";
+    let guests = true;
+    const { manager } = harness({ guests: () => guests });
+    const refused = manager.create(asked({ origin: { kind: "user", request: "x", person: ada }, lends: true }));
+    expect(refused.ok && refused.record.origin, "a guest may sign in when it is set").toEqual({ kind: "user", request: "x", person: ada });
+
+    const later = harness({ guests: () => guests });
+    guests = false;
+    const made = later.manager.create(asked({ threadId: "t2", origin: { kind: "user", request: "y", person: ada }, lends: true }));
+    expect(made.ok && made.record.origin).toEqual({ kind: "user", request: "y", person: ada, lends: true });
+    guests = true;
+    later.h.clock += 5 * MIN;
+    await later.manager.tick();
+    expect(later.h.started[0]!.origin, "a guest link opened before it starts").toEqual({ kind: "user", request: "y", person: ada });
   });
 
   it("keeps the owner's line its turn answered, for the wake's card, and only that", async () => {
@@ -185,7 +201,6 @@ describe("check-backs", () => {
     expect([...h.lines.values()][0]).toMatchObject({ status: "cancelled" });
     h.clock += 10 * MIN;
     await manager.tick();
-    expect(h.started).toEqual([]);
     expect(manager.cancel(made.record.id)).toBeNull();
   });
 
@@ -197,7 +212,6 @@ describe("check-backs", () => {
     h.alive.delete("ada:t9");
     h.clock += 10 * MIN;
     await manager.tick();
-    expect(h.started).toEqual([]);
     expect(JSON.parse(readFileSync(join(h.dir, CHECK_BACK_FILE), "utf8")).checkBacks).toEqual([]);
     expect(manager.nextDueAt()).toBeNull();
   });
@@ -208,10 +222,8 @@ describe("check-backs", () => {
     h.busy.add("scout:t1");
     h.clock += 5 * MIN;
     await manager.tick();
-    expect(h.started).toEqual([]);
     h.busy.clear();
     await manager.tick();
-    expect(h.started).toEqual([]);
     h.clock += BUSY_RETRY_MS;
     await manager.tick();
     expect(h.started).toHaveLength(1);

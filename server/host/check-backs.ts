@@ -61,6 +61,10 @@ export interface CheckBackDeps {
   line(record: CheckBackRecord, line: CheckBackLine, messageId: string | undefined): string | undefined;
   /** Asks for the turn; rejects when the server refused to start it. */
   start(record: CheckBackRecord, prompt: string): Promise<void>;
+  /** Someone other than the server's own person may sign in now (sessions.ts guestMaySignIn). Security: a check-back
+   * joins the chat it was set in, so while a guest could write there it neither keeps nor uses the lent computer: read
+   * when it is set and again when it starts. */
+  guests?(): boolean;
   /** The refusal is the bot being paused or held: it waits for the bot, however long, without using up its tries. */
   paused?(error: unknown): boolean;
   log?(text: string): void;
@@ -153,10 +157,17 @@ export function createCheckBacks(deps: CheckBackDeps) {
     return null;
   }
 
+  /** The record as its turn starts: without the lent computer while a guest may sign in. */
+  function startable(record: CheckBackRecord): CheckBackRecord {
+    if (!(record.origin as { lends?: true }).lends || !deps.guests?.()) return record;
+    const { lends: _lends, ...origin } = record.origin as WorkOrigin & { lends?: true };
+    return { ...record, origin: origin as WorkOrigin };
+  }
+
   async function startOne(record: CheckBackRecord, at: number): Promise<void> {
     commit(() => { record.startingAt = at; });
     try {
-      await deps.start(record, checkBackPrompt(record, at));
+      await deps.start(startable(record), checkBackPrompt(record, at));
     } catch (error) {
       const tries = (record.tries ?? 0) + (deps.paused?.(error) ? 0 : 1);
       const why = error instanceof Error ? error.message : String(error);
@@ -196,7 +207,7 @@ export function createCheckBacks(deps: CheckBackDeps) {
       const record: CheckBackRecord = {
         id: randomUUID(), botId: input.botId, threadId: input.threadId, note: input.note.slice(0, NOTE_MAX),
         ...(input.condition ? { condition: input.condition.slice(0, CONDITION_MAX) } : {}),
-        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: (input.lends && origin.kind === "user" && origin.person ? { ...origin, lends: true } : origin) as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
+        dueAt: input.dueAt, createdAt: at, zone: input.zone, origin: (input.lends && !deps.guests?.() && origin.kind === "user" && origin.person ? { ...origin, lends: true } : origin) as WorkOrigin, ...(input.ownerLine ? { ownerLine: input.ownerLine } : {}),
       };
       commit(() => { records.push(record); });
       drawLine(record, lineOf(record, "pending"));
