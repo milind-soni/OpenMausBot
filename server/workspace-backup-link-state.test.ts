@@ -115,3 +115,19 @@ describe("a place's link to the person's other places in a workspace backup", ()
     expect(readFileSync(join(stage, "bot-link.json"), "utf8")).toBe(cloudRecord);
   });
 });
+
+describe("the MausBot MCP link in a workspace backup", () => {
+  it("carries the addresses of links turned off, never the secret, and a restore keeps the destination's own secret", async () => {
+    expect(omittedFromWorkspaceBackup("grok-connector-key")).toBe(true);
+    expect(omittedFromWorkspaceBackup("grok-connector-ended.json")).toBe(false);
+    const source = cloudFolder();
+    writeFileSync(join(source, "grok-connector-key"), `${"c".repeat(43)}\n`);
+    writeFileSync(join(source, "grok-connector-ended.json"), JSON.stringify({ v: 1, keys: ["turned-off-on-my-cloud"] }));
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const target = macFolder();
+    writeFileSync(join(target, "grok-connector-key"), `${"m".repeat(43)}\n`);
+    expect(await restore(exported.path, target)).toMatchObject({ restored: true });
+    expect(JSON.parse(readFileSync(join(target, "grok-connector-ended.json"), "utf8")), "a turned-off link stays off on the computer it comes home to").toEqual({ v: 1, keys: ["turned-off-on-my-cloud"] });
+    expect(readFileSync(join(target, "grok-connector-key"), "utf8").trim(), "the computer's own secret stays").toBe("m".repeat(43));
+  });
+});

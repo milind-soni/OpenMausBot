@@ -27,7 +27,7 @@ export function isRoomContextMessage(m: Pick<Message, "kind" | "text" | "digest"
 }
 
 export interface RoomTranscriptDeps {
-  store: Pick<Store, "messagesFor">;
+  store: Pick<Store, "messagesFor" | "groupByThread">;
   teammateReportContext(requestId: string, readerBotId?: string): string;
 }
 
@@ -39,6 +39,7 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
     readerBotId?: string,
   ): RoomWindow {
     const messages = store.messagesFor(threadId);
+    const botIds = store.groupByThread(threadId)?.memberIds ?? [];
     const messagesById = new Map(messages.map((message) => [message.id, message]));
     const overrides = new Map(textOverrides?.map((override) => [override.messageId, override.text]));
     const narration = roomTurnNarrationIds(messages);
@@ -56,7 +57,7 @@ export function createRoomTranscript({ store, teammateReportContext }: RoomTrans
         const overridden = overrides.get(m.id);
         const rendered = overridden !== undefined ? { ...m, text: overridden } : m;
         const person = speakerOf(userName, m);
-        const felt = readerBotId && m.from?.botId === readerBotId ? "" : roomReactionNote(m, userName);
+        const felt = readerBotId && m.from?.botId === readerBotId ? "" : roomReactionNote(m, userName, botIds);
         const speaker = m.role === "user" ? person : m.from ? peerName(m.from.name) : "Bot";
         const body = escapeNotes(transcriptText(rendered, messagesById, userName));
         // An outside app chose these words: the bot it is shown as reads the note too, and one JSON string cannot start a line of its own.
