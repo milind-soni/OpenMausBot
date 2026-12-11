@@ -224,13 +224,14 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
     const suggested = [...favorites, ...suggestedModels(unstarred, instance.models.default, undefined, Math.max(0, limit - favorites.length))];
     const rest = others.filter((option) => !suggested.includes(option));
-    const open = expanded.has(instance.instanceId) || rest.length === 1;
+    const toggled = rest.length > 1 || rest.some((option) => option.older);
+    const open = expanded.has(instance.instanceId) || !toggled;
     const rows = (open ? [...suggested, ...rest] : suggested).map(row);
     const looking = probing.has(instance.instanceId) && own.length === all.length;
-    if (rows.length === 0 && !signedOut && !looking) return null;
+    if (rows.length === 0 && !toggled && !signedOut && !looking) return null;
     return {
       kind: "models", rows, total: all.length,
-      toggle: rest.length > 1 ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
+      toggle: toggled ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
       localFrom: localFrom(rows, mixed), signInForOwn: signedOut && !input.hiddenSignInForOwn?.has(instance.instanceId), probing: looking,
     };
   }

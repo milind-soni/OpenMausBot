@@ -175,6 +175,25 @@ describe("the Simple model menu", () => {
     expect(body(built)).toMatchObject({ toggle: null });
   });
 
+  it("keeps older models behind the toggle, even a single one or when nothing else is left to suggest", () => {
+    const grok = engine("grok", "grokAgent", "Grok", "subscription", [
+      { id: "grok-4.7", label: "Grok 4.7" },
+      { id: "grok-4.6", label: "Grok 4.6", older: true },
+      { id: "grok-4.5", label: "Grok 4.5", older: true },
+    ]);
+    const on = (model: string, expanded: string[] = []) => {
+      const selection: ModelSelection = { instanceId: "grok", model };
+      return menu([grok], { selection, bot: { name: "Pepper", selection }, expanded: new Set(expanded) });
+    };
+    expect(rows(on("grok-4.7"))).toEqual([]);
+    expect(body(on("grok-4.7"))).toMatchObject({ toggle: "more", total: 3 });
+    expect(rows(on("grok-4.7", ["grok"]))).toEqual(["Grok 4.6", "Grok 4.5"]);
+    expect(body(on("grok-4.7", ["grok"]))).toMatchObject({ toggle: "less" });
+    expect(rows(on("grok-4.6"))).toEqual(["Grok 4.7"]);
+    expect(body(on("grok-4.6"))).toMatchObject({ toggle: "more" });
+    expect(rows(on("grok-4.6", ["grok"]))).toEqual(["Grok 4.7", "Grok 4.5"]);
+  });
+
   it("lists every ready provider at once: the current one first, then sign-ins, API keys and local engines", () => {
     const built = menu([codex, openaiKey, pi, claude(), claudeKey]);
     expect(built.groups.map((group) => group.label)).toEqual(["Claude", "OpenAI", "OpenAI · API key", "Claude · API key", "pi"]);

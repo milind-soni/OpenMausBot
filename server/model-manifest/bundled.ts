@@ -25,7 +25,6 @@ export function engineCatalogFrom(manifest: ModelManifestData, engine: ManifestE
   };
 }
 
-/** A model's line is its id without the version numbers ("claude-opus-5-5[1m]" -> "claude-opus[1m]", version 5.5). */
 function modelLine(id: string): { line: string; version: number[] } | null {
   const suffix = /\[[^\]]*\]$/.exec(id)?.[0] ?? "";
   const parts = id.slice(0, id.length - suffix.length).split(/[-.]/);
