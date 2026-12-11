@@ -158,10 +158,10 @@ export const RELAY_SOCKET_NAME = "relay";
 export const BOX_HOSTNAME = "omb-box";
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** `child` is `parent` or below it. */
+/** `child` is `parent` or below it. A name like `..custom` is an ordinary segment, not a traversal out. */
 export function under(child: string, parent: string): boolean {
   const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (!(rel === ".." || rel.startsWith(`..${sep}`)) && !isAbsolute(rel));
 }
 
 /** The bot and conversation of a task workspace (`<data>/task-workspaces/<bot>/<thread>`), or null. */

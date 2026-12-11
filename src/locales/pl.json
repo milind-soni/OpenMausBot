@@ -7707,6 +7707,8 @@
   "serverError.auth.loopbackPair": "zabronione: wymagany jest host loopback (sparuj to urządzenie, aby używać serwera z innego komputera)",
   "serverError.auth.lacksScope": "zabronione: tej sesji brakuje zakresu {scope}",
   "shortcuts.focus-composer": "Przejdź do pola czatu",
+  "shortcuts.toggle-inbox": "Otwórz lub zamknij skrzynkę",
+  "shortcuts.toggle-notifications": "Otwórz lub zamknij powiadomienia (gdy kanał powiadomień jest włączony)",
   "server.reports.off": "Opinie @devs są wyłączone, więc nic nie zostało wysłane do zespołu MausBot. Aby wysyłać zgłoszenia, włącz Udostępniaj dane o użyciu i pobieraj ikony stron w [Ustawienia → Prywatność]({link}).",
   "settings.privacy.usageData.title": "Udostępniaj dane o użyciu i pobieraj ikony stron",
   "settings.privacy.usageData.subtitle": "Anonimowe dane o użyciu pomagają ulepszać MausBot. Nigdy Twoje wiadomości, pliki ani klucze. Wyłączenie tej opcji wyłącza też opinie @devs i nie wczytuje żadnych ikon stron.",

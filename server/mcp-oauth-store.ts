@@ -25,6 +25,11 @@ const recordSchema = z.object({
   tokenEndpoint: z.string().optional(),
   revocationEndpoint: z.string().optional(),
   tokens: tokensSchema.optional(),
+  /** The Google account the shared Google sign-in is for (its email): shown on the card, and Google's login_hint. */
+  account: z.string().optional(),
+  /** Google refused every call made with this sign-in after renewing it: its app was not made for an AI agent. Kept so
+   * the card keeps saying so until a call works or the person signs in again (a new sign-in replaces the record). */
+  refused: z.literal("agent-app").optional(),
 });
 
 const fileSchema = z.object({

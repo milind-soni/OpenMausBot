@@ -6508,6 +6508,8 @@
   "serverError.auth.loopbackPair": "yasak: loopback ana bilgisayarı gerekli (sunucuyu başka bir makineden kullanmak için bu cihazı eşleştirin)",
   "serverError.auth.lacksScope": "yasak: bu oturumda {scope} kapsamı yok",
   "shortcuts.focus-composer": "Sohbet girişine odaklan",
+  "shortcuts.toggle-inbox": "Gelen kutusunu aç veya kapat",
+  "shortcuts.toggle-notifications": "Bildirimleri aç veya kapat (bildirim akışı açıkken)",
   "server.reports.off": "@devs geri bildirimi kapalı, bu yüzden MausBot ekibine hiçbir şey gönderilmedi. Rapor göndermek için [Ayarlar → Gizlilik]({link}) bölümünde Kullanım verilerini paylaş ve site simgelerini getir seçeneğini açın.",
   "settings.privacy.usageData.title": "Kullanım verilerini paylaş ve site simgelerini getir",
   "settings.privacy.usageData.subtitle": "Anonim kullanım verileri MausBot'u geliştirmeye yardımcı olur. Mesajlarınız, dosyalarınız veya anahtarlarınız asla gönderilmez. Bunu kapatmak @devs geri bildirimini de kapatır ve hiçbir site simgesi yüklenmez.",
