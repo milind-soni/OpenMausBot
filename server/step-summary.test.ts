@@ -105,6 +105,13 @@ describe("toolStep", () => {
     expect(step.detail).toBe(query);
   });
 
+  it("reads ACP verb-prefixed file titles and keeps unrelated tool names unmatched", () => {
+    expect(toolStep({ title: "Read /work/notes.md", input: toolDetailPreview({ file_path: "/work/notes.md" }) })).toEqual({ activity: "read", target: "notes.md" });
+    expect(toolStep({ title: "Write: report.md", input: toolDetailPreview({ path: "/work/report.md" }) })).toEqual({ activity: "write", target: "report.md" });
+    expect(toolStep({ title: "Edit src/app.ts", input: toolDetailPreview({ filePath: "/work/src/app.ts" }) })).toEqual({ activity: "edit", target: "app.ts" });
+    expect(toolStep({ title: "read_emails", input: toolDetailPreview({ path: "/work/inbox" }) })).toBeUndefined();
+  });
+
   it("says nothing it cannot read", () => {
     expect(toolStep({ title: "mcp__agents__ask_bot", input: toolDetailPreview({ bot: "Kai" }) })).toBeUndefined();
     expect(toolStep({ title: "WebFetch", input: toolDetailPreview({ url: "file:///etc/passwd" }) })).toBeUndefined();

@@ -11,6 +11,7 @@ import type { AcpHost, AcpLink } from "./host.ts"; import type { AppliedConfig }
 import type { AcpTurnSteering } from "./steer.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import type { ToolCallDetails } from "./tool-call-details.ts";
+import type { AcpToolTracker } from "./tool-items.ts";
 
 export type AcpAskFinish = (
   behavior: string,
@@ -50,6 +51,7 @@ export interface AcpTurn {
   ownScreen: ReadonlySet<string>;
   /** What this turn's tool call notifications said, for a permission request that names only the call. */
   toolDetails: ToolCallDetails;
+  toolItems: AcpToolTracker;
   interruptTimer: ReturnType<typeof setTimeout> | null;
   stopQuietWatch: (() => void) | null;
   flushAssistantText: () => void;
