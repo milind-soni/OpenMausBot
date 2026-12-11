@@ -316,7 +316,7 @@ describe("header name", () => {
     expect(markup()).not.toContain("data-chat-welcome");
     fixture.advanced = false;
     try {
-      expect(markup()).toContain(">What are we working on today?</h2>");
+      expect(markup()).toContain(">I can help you do anything.</h2>");
       expect(markup()).toContain("Just say what you need. Pepper sets itself up for the job.");
       expect(markup().match(/<button[^>]*data-starter=/g)).toHaveLength(4);
     } finally {

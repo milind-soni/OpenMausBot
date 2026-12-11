@@ -125,7 +125,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                 </button>
               ))}
             </div>
-            {!emptyShown && <button type="button" data-automations-new onClick={() => setNewText("")} className="flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-ink hover:brightness-110"><Plus size={15} aria-hidden="true" />{t("automations.new")}</button>}
+            {!emptyShown && <button type="button" data-automations-new onClick={() => setNewText("")} className="flex items-center gap-1.5 rounded-full bg-ink/[0.06] px-3.5 py-2 text-[13px] font-medium text-ink hover:bg-ink/[0.1]"><Plus size={15} aria-hidden="true" />{t("automations.new")}</button>}
           </ToolPageActions>
       </ToolPageHeader>
 
@@ -182,8 +182,8 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {status.state === "needs-you"
                             ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{status.reason}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
                             : <div className="mt-0.5 text-[12px] text-ink-tertiary">{capital(statusLine(automation, undefined, false))}</div>}
-                          {problemLine && <button type="button" onClick={() => setOpenId(automation.id)} className="mt-1 flex items-baseline gap-2 text-left text-[13px] text-danger">
-                            <span aria-hidden="true" className="size-2 shrink-0 self-center rounded-full bg-danger" />
+                          {problemLine && <button type="button" data-automation-problem="" onClick={() => setOpenId(automation.id)} className="mt-1 flex items-baseline gap-2 text-left text-[13px] text-ink-secondary hover:text-ink">
+                            {!status.unfinished && <span aria-hidden="true" className="size-2 shrink-0 self-center rounded-full bg-danger" />}
                             <span>{problemLine.when} {problemLine.mark} {problemLine.text}</span>
                           </button>}
                           {!!automation.noStartStreak && <div className="mt-1 text-[13px] text-warning" data-automation-no-start="">{t("routines.noStartStreak", { count: automation.noStartStreak })}</div>}

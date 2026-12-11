@@ -81,7 +81,7 @@ import { ConnectorCard } from "./ConnectorCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { SignInRequestCard } from "./SignInRequestCard";
 import { isPinnedSignIn, NO_PINNED_SIGN_INS, PinnedSignInSlot } from "./PinnedSignInSlot";
-import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat"; import { isPlanStep, planStoppedIds } from "@/lib/task-plan"; import { PlanRetryContext } from "./TaskPlanCard";
+import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat"; import { isPlanStep, planCardRowIds } from "@/lib/task-plan"; import { PlanRetryContext } from "./TaskPlanCard";
 import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine"; import { InboxCardSlot } from "./inbox/InboxCard";
 import { CallRecordRow } from "./CallRecordRow";
 import { AttachedFilesCard, AttachmentGallery, useReplyAttachments } from "./AttachmentGallery";
@@ -103,7 +103,7 @@ import { effectivePlace, type EffectivePlace } from "@/lib/place";
 import { cn } from "@/lib/cn";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { COMPACT_BUBBLE } from "@/lib/compact-chip";
-import { groupTranscript, isStatusActivity, turnDurations, workedLabel } from "@/lib/activity-runs";
+import { groupTranscript, isStatusActivity, itemIndexOf, turnDurations, workedLabel } from "@/lib/activity-runs";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
 import { CancelledTurnRow } from "./CancelledTurnRow";
 import { ActivityRun } from "./ActivityRun";
@@ -578,16 +578,17 @@ const MessagesList = memo(function MessagesList({
   const messages = useLiveTranscriptLayout(threadId, saved, transcript), forked = useForkedMessages("bot", botId, threadId);
   // A finished turn keeps the bot's progress lines and folds only its tool steps under "Worked for", in both modes.
   const items = useMemo(() => groupTranscript(messages), [messages, locale]), earlier = useMemo(() => earlierAnswers(messages), [messages]);
-  const drawnFrom = useMemo(() => drawFrom ? Math.max(0, items.findIndex((item) => item.kind === "message" ? item.message.id === drawFrom : item.messages.some((row) => row.id === drawFrom))) : 0, [items, drawFrom]);
+  const drawnFrom = useMemo(() => drawFrom ? Math.max(0, itemIndexOf(items, drawFrom)) : 0, [items, drawFrom]);
   const newestMessageId = messages.at(-1)?.id, rowKeys = useMemo(() => transcriptRowKeys(messages), [messages]), strips = useMemo(() => workingFileStrips(messages), [messages]);
   let newestUserMessageId: string | undefined;
   for (let i = messages.length - 1; i >= 0 && !newestUserMessageId; i--) {
     if (messages[i]!.role === "user") newestUserMessageId = messages[i]!.id;
   }
+  const latestFrom = newestUserMessageId ? itemIndexOf(items, newestUserMessageId) : -1;
   const focusedId = focus && !focus.consumed ? focus.messageId : null;
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
   let dividerPlaced = false;
-  const planStopped = useMemo(() => planStoppedIds(transcript), [transcript]), planRetry = useMemo(() => ({ retryableId: canRetryLast ? lookups.retryableId : undefined, retry: onRegenerate }), [canRetryLast, lookups.retryableId, onRegenerate]);
+  const planRows = useMemo(() => planCardRowIds(transcript), [transcript]), planRetry = useMemo(() => ({ retryableId: canRetryLast ? lookups.retryableId : undefined, retry: onRegenerate }), [canRetryLast, lookups.retryableId, onRegenerate]);
   const layout = useMemo(() => simple ? simpleRowLayout(items, { botId, showToolCalls, unreadIds }) : null, [simple, items, unreadIds, showToolCalls, botId]);
   const durations = useMemo(() => simple ? turnDurations(messages) : null, [messages, simple]);
   const stepChip = useCallback((step: Message) => <div key={step.id} className="contents" data-mid={step.id}><ActivityChip message={step} place={place} /></div>, [place]);
@@ -609,7 +610,7 @@ const MessagesList = memo(function MessagesList({
           if (!showToolCalls) return divider && <div key={item.id} className="contents">{divider}</div>;
           const forceOpen = item.messages.some((step) => step.id === focusedId);
           return (
-            <div key={item.id} className="contents">
+            <div key={item.id} className="contents" data-earlier={i < latestFrom ? "" : undefined}>
               {newDay && <DaySeparator at={first.at} today={today} simple={simple} />}
               {divider}
               {item.kind === "turn"
@@ -621,7 +622,7 @@ const MessagesList = memo(function MessagesList({
         const m = item.kind === "files" ? item.messages[0]! : item.message;
         const row = (() => {
           if (isCancelledTranscriptRow(m)) {
-            if (planStopped.has(m.id)) return null;
+            if (planRows.has(m.id)) return null;
             return (
               <CancelledTurnRow
                 onRetry={m.id === lookups.retryableId && canRetryLast ? onRegenerate : undefined} name={m.tool?.name} stoppedBy={m.stoppedBy}
@@ -646,7 +647,7 @@ const MessagesList = memo(function MessagesList({
               return m.call ? <CallRecordRow message={m} transcript={transcript} botName={botName} threadId={threadId} busy={busy} hasMore={hasMore} /> : null;
             case "activity": {
               if (m.dataResult) return <DataResultChip message={m} />;
-              if (isStatusActivity(m)) return <StatusActivityRow message={m} />;
+              if (isStatusActivity(m)) return planRows.has(m.id) ? null : <StatusActivityRow message={m} />;
               if (m.tool && failedTurnCause(m.tool.name) !== null) {
                 return (
                   <FailedTurnRow
@@ -698,7 +699,7 @@ const MessagesList = memo(function MessagesList({
         })();
         if (!row) return divider && <div key={rowKeys.get(m.id) ?? m.id} className="contents">{divider}</div>;
         return (
-          <div key={rowKeys.get(m.id) ?? m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined}>
+          <div key={rowKeys.get(m.id) ?? m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined} data-earlier={i < latestFrom ? "" : undefined}>
             {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}
             {divider}
             {m.automation && prev?.automation?.runId !== m.automation.runId && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
@@ -1143,7 +1144,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       ) : (
       <Composer
         key={bot.threadId}
-        bot={profile}
+        bot={profile} welcome={welcome}
         replyTo={replyTo}
         onClearReply={clearReply}
         onConsumeReply={consumeReply}

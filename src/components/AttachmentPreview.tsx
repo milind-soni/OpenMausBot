@@ -537,7 +537,7 @@ export function AttachmentThumbnail({
               if (explainRefusal) void messageImageOutsideWorkspace(image.src).then(setOutsideWorkspace);
             }}
             className={cn(
-              "block size-full object-cover transition duration-200 group-hover/image:scale-[1.015]",
+              "block size-full object-cover brightness-[0.85] transition duration-200 group-hover/image:scale-[1.015] group-hover/image:brightness-100 group-focus-within/image:brightness-100",
               state === "ready" ? "opacity-100" : "opacity-0",
             )}
           />

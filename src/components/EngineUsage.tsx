@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { CircleDashed } from "lucide-react";
 
@@ -159,58 +159,10 @@ export function UsageGauges({ engine, className }: { engine: string | undefined;
   );
 }
 
-const OUTLINE = 1.5;
-/** The break at the top centre, where the trace starts and ends. */
-const OUTLINE_GAP = 4;
-
-/** A pill's edge as one path clockwise from its top centre, with the dashes that leave the gap there and light the share left. */
-export function pillOutline(width: number, height: number, left: number): { d: string; track: string; lit: string } {
-  const half = OUTLINE / 2;
-  const r = (height - OUTLINE) / 2;
-  const start = half + r;
-  const end = width - half - r;
-  const length = 2 * Math.max(0, end - start) + 2 * Math.PI * r;
-  return {
-    d: `M${width / 2} ${half}H${end}A${r} ${r} 0 0 1 ${end} ${height - half}H${start}A${r} ${r} 0 0 1 ${start} ${half}Z`,
-    track: `${length - OUTLINE_GAP} ${OUTLINE_GAP}`,
-    lit: `${((length - OUTLINE_GAP) * left) / 100} ${length}`,
-  };
-}
-
-/** The usage left traced around a pill button, which must be `relative`: a faint edge, and over it, clockwise from a
- * small gap at the top centre, as much of the edge as is left, in `color` while there is plenty. A used-up limit
- * draws the whole edge in red. Nothing is drawn until the button has been measured. */
+/** The usage left as a ring around the model button, which must be `relative`: a light green edge while every window
+ * has room, amber that flashes twice once any window is at 30% or under, red at 10% or under (hierarchy.css). */
 export function UsageOutline({ limit }: { limit: EngineLimit }) {
-  const svg = useRef<SVGSVGElement>(null);
-  const [size, setSize] = useState<{ width: number; height: number }>();
-  useLayoutEffect(() => {
-    const element = svg.current;
-    if (!element) return;
-    const measure = () => {
-      const { width, height } = element.getBoundingClientRect();
-      setSize((was) => (was?.width === width && was.height === height ? was : { width, height }));
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const out = usageTone(limit) === "out";
-  const left = out ? 0 : Math.min(100, Math.max(0, 100 - (limit.usedPercent ?? 0)));
-  const tone = leftTone(left);
-  const edge = size && size.width > size.height ? pillOutline(size.width, size.height, out ? 100 : left) : undefined;
-  return (
-    <svg ref={svg} aria-hidden="true" data-usage-outline={tone} className="pointer-events-none absolute inset-0 size-full" fill="none" strokeWidth={OUTLINE}>
-      {edge && (
-        <>
-          <path d={edge.d} stroke="var(--color-edge)" strokeDasharray={edge.track} strokeDashoffset={-OUTLINE_GAP / 2} />
-          {(out || left > 0) && <path data-usage-outline-left d={edge.d} strokeLinecap="round" strokeDasharray={edge.lit} strokeDashoffset={-OUTLINE_GAP / 2}
-            stroke={`var(--color-${tone === "out" ? "danger" : tone === "low" ? "warning" : "success"})`} />}
-        </>
-      )}
-    </svg>
-  );
+  return <span aria-hidden="true" data-usage-outline={leftTone(Math.min(...usageRows(limit).map((row) => row.left)))} className="pointer-events-none absolute inset-0 rounded-full" />;
 }
 
 /** Accounts whose provider gives this app no remaining usage: each one's own usage page shows it. ChatGPT keeps the plan's

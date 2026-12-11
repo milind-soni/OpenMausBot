@@ -69,10 +69,10 @@ afterAll(() => {
 describe("a new conversation's welcome", () => {
   it("stands in for the transcript of a conversation with no messages, around the message box", async () => {
     await draw(profile());
-    expect(welcome()?.querySelector("h2")?.textContent).toBe("What are we working on today?");
+    expect(welcome()?.querySelector("h2")?.textContent).toBe("I can help you do anything.");
     expect(welcome()?.textContent).toContain("Just say what you need. Pepper sets itself up for the job.");
     expect(welcome()?.contains(field())).toBe(true);
-    expect(field()?.placeholder).toBe("Message Pepper");
+    expect(field()?.placeholder).toBe("Ask Pepper anything");
     expect(log()).toBe("");
     const order = [...welcome()!.querySelectorAll("textarea, [data-starter]")].map((el) => el.tagName);
     expect(order).toEqual(["TEXTAREA", "BUTTON", "BUTTON", "BUTTON", "BUTTON"]);
@@ -108,6 +108,23 @@ describe("a new conversation's welcome", () => {
     expect(welcome()).toBeNull();
     await draw(profile(), { pendingQueued: { "pepper-thread": [{ queueId: "q1", text: "later" }] } });
     expect(welcome()).toBeNull();
+  });
+
+  it("calls the person to the message box until they click into it or type, and not again in that conversation", async () => {
+    await draw(profile({ threadId: "call-thread", tasks: [{ ...profile().tasks![0], threadId: "call-thread" }] }));
+    expect(welcome()?.dataset.call).toBe("");
+    expect(welcome()?.style.getPropertyValue("--call-ring")).not.toBe("");
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(welcome()?.dataset.call).toBeUndefined();
+
+    await draw(profile());
+    await draw(profile({ threadId: "call-thread", tasks: [{ ...profile().tasks![0], threadId: "call-thread" }] }));
+    expect(welcome()?.dataset.call).toBeUndefined();
+
+    await draw(profile({ threadId: "click-thread", tasks: [{ ...profile().tasks![0], threadId: "click-thread" }] }));
+    expect(welcome()?.dataset.call).toBe("");
+    field()!.closest('[data-tour="composer"]')!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(welcome()?.dataset.call).toBeUndefined();
   });
 
   it("keeps Advanced mode's empty chat", async () => {

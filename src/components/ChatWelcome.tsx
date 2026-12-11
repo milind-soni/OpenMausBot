@@ -1,6 +1,7 @@
 import { CalendarClock, Mail, Monitor, Search, type LucideIcon } from "lucide-react";
-import type { MouseEvent } from "react";
+import { useEffect, useRef, type MouseEvent, type RefObject } from "react";
 
+import { botButtonTone } from "@/lib/bot-button";
 import { startComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { isComputerPlace, type EffectivePlace } from "@/lib/place";
@@ -31,9 +32,34 @@ export function useChatWelcome(bot: Bot, messages: readonly Message[], on: boole
   return messages.length === 1 && seededGreeting(only, bot) && !(only.setupOffer && setupCardOpen(bot, bot.threadId, state.instances, state.team));
 }
 
+const answeredCalls = new Set<string>();
+
+/** Until the person clicks into the welcome or types, its message box breathes a ring in the bot's colour (hierarchy.css).
+ * Once answered it stays still for the rest of the session in that conversation. Focus alone does not answer it: the box
+ * takes focus by itself when a chat opens. */
+function useComposerCall(head: RefObject<HTMLDivElement | null>, threadId: string, color: Bot["color"]) {
+  useEffect(() => {
+    const dock = head.current?.closest<HTMLElement>("[data-chat-welcome]");
+    if (!dock || answeredCalls.has(threadId) || dock.querySelector("textarea")?.value) return;
+    const stop = () => {
+      delete dock.dataset.call;
+      dock.removeEventListener("pointerdown", answer);
+      dock.removeEventListener("keydown", answer);
+    };
+    const answer = () => { answeredCalls.add(threadId); stop(); };
+    dock.dataset.call = "";
+    dock.style.setProperty("--call-ring", botButtonTone(color).fill);
+    dock.addEventListener("pointerdown", answer);
+    dock.addEventListener("keydown", answer);
+    return stop;
+  }, [head, threadId, color]);
+}
+
 export function ChatWelcomeHead({ bot }: { bot: Bot }) {
+  const head = useRef<HTMLDivElement>(null);
+  useComposerCall(head, bot.threadId, bot.color);
   return (
-    <div data-chat-welcome-head className="flex flex-col items-center gap-3 px-4 pb-6 text-center">
+    <div ref={head} data-chat-welcome-head className="flex flex-col items-center gap-3 px-4 pb-6 text-center">
       <BotAvatar bot={bot} state="idle" size={64} motion="none" motionKey={0} />
       <h2 className="mt-1 text-balance text-[28px] font-semibold leading-[34px] tracking-[-0.01em] text-ink">{t("chat.welcome.heading")}</h2>
       <p className="text-pretty text-[14px] text-ink-secondary">{t("chat.welcome.line", { name: bot.name })}</p>
@@ -66,11 +92,11 @@ export function ChatWelcomeStarters({ bot, place }: { bot: Bot; place: Effective
         {STARTERS.filter((starter) => computer || starter.id !== "computer").map((starter) => (
           <li key={starter.id} className="contents">
             <button type="button" data-starter={starter.id} onClick={(event) => start(event, starter)}
-              className="flex min-w-0 items-center gap-3 rounded-xl border border-hairline/40 px-3.5 py-2.5 text-start hover:bg-raised">
-              <starter.icon size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+              className="group/starter flex min-w-0 items-center gap-3 rounded-xl bg-ink/[0.04] px-3.5 py-2.5 text-start hover:bg-ink/[0.07]">
+              <starter.icon size={16} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
               <span className="min-w-0">
-                <span className="block truncate text-[14px] font-medium text-ink">{t(starter.title)}</span>
-                <span className="block truncate text-[12px] text-ink-secondary">{t(starter.hint)}</span>
+                <span className="block truncate text-[14px] font-medium text-ink-secondary group-hover/starter:text-ink">{t(starter.title)}</span>
+                <span className="block truncate text-[12px] text-ink-tertiary">{t(starter.hint)}</span>
               </span>
             </button>
           </li>

@@ -120,7 +120,7 @@ export function Composer({
   bot: profile,
   group,
   members,
-  onEditLast,
+  onEditLast, welcome = false,
   replyTo,
   onClearReply,
   onConsumeReply,
@@ -130,7 +130,7 @@ export function Composer({
   bot?: Bot;
   group?: Group;
   members?: Bot[];
-  onEditLast?: () => void;
+  onEditLast?: () => void; welcome?: boolean;
   replyTo?: Message | null;
   onClearReply?: () => void;
   onConsumeReply?: () => void;
@@ -928,7 +928,7 @@ export function Composer({
             simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
             replying: Boolean(replyTo), busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
-            setupHint: group ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup),
+            setupHint: group ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup), welcome,
           })}
           aria-label={t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
             className={cn(

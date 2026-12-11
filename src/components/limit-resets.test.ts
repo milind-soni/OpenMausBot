@@ -33,7 +33,7 @@ const { setLocale } = await import("@/lib/i18n");
 const limits = await import("@/lib/limit-resets");
 const { automationSentence, isDone, statusLine } = await import("@/lib/automations");
 const { LimitWarnings } = await import("./automations/LimitWarnings");
-const { pillOutline, UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
 const { SimpleModelTrigger } = await import("./ModelPickerTrigger");
 const { FailedTurnRow } = await import("./ChatView");
 const { CalendarGrid } = await import("./RoutineCalendarPage");
@@ -173,32 +173,24 @@ describe("the bars", () => {
     expect([lit(null, 100), lit(null, 48), lit(null, 5), lit(null, 0)]).toEqual([7, 3, 0, 0]);
   });
 
-  it("trace the plain header button's edge from a gap at its top centre: the bot's colour with plenty left, orange when low, all of it red at the limit", () => {
-    const edge = pillOutline(120, 36, 50);
-    const length = 2 * (120 - 36) + Math.PI * 34.5;
-    expect(edge.d).toBe("M60 0.75H102A17.25 17.25 0 0 1 102 35.25H18A17.25 17.25 0 0 1 18 0.75Z");
-    expect(edge.track.split(" ").map(Number)).toEqual([expect.closeTo(length - 4), 4]);
-    expect(edge.lit.split(" ").map(Number)).toEqual([expect.closeTo((length - 4) / 2), expect.closeTo(length)]);
-
-    vi.spyOn(SVGElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 120, height: 36 } as DOMRect);
+  it("ring the plain header button: light green while every window has room, amber when any is low, red at the limit", () => {
     const active = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", snapshot: { state: "available", authenticated: true },
       models: { default: "sonnet", options: [{ id: "sonnet", label: "Claude Sonnet 5" }] }, capabilities: { effortLevels: ["low", "high"] } } as InstanceInfo;
-    const traced = (limit: EngineLimit | null, effort?: "high") => {
+    const ringed = (limit: EngineLimit | null, effort?: "high") => {
       serve(limit ? [limit] : []);
       const button = mount(createElement(SimpleModelTrigger, { active, selection: { instanceId: "claude", model: "sonnet", ...(effort ? { effort } : {}) },
         attention: undefined, contained: false, size: "md", plain: true, summary: "Sonnet" })).querySelector("button")!;
-      const lit = button.querySelector("[data-usage-outline-left]");
-      const seen = { tone: button.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"), stroke: lit?.getAttribute("stroke"), offset: lit?.getAttribute("stroke-dashoffset"),
-        share: lit ? Number(lit.getAttribute("stroke-dasharray")!.split(" ")[0]) / (length - 4) : null, text: button.textContent, hoverOutline: button.className.includes("shadow-"),
-        paths: button.querySelectorAll("[data-usage-outline] path").length, bars: button.querySelector("[data-usage-bars]") !== null };
+      const seen = { tone: button.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"), text: button.textContent,
+        hoverOutline: button.className.includes("shadow-"), bars: button.querySelector("[data-usage-bars]") !== null };
       root!.unmount();
       return seen;
     };
-    expect(traced(claude(38))).toEqual({ tone: "some", stroke: "var(--color-success)", offset: "-2", share: expect.closeTo(0.62), text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, paths: 2, bars: false });
-    expect(traced(claude(75), "high")).toMatchObject({ tone: "low", stroke: "var(--color-warning)", share: expect.closeTo(0.25), text: "Sonnet 5 · HighClaude: 75% used, resets 3:40 PM" });
-    expect(traced(claude(92))).toMatchObject({ tone: "out", stroke: "var(--color-danger)", share: expect.closeTo(0.08) });
-    expect(traced(claude(40, true))).toMatchObject({ tone: "out", stroke: "var(--color-danger)", share: expect.closeTo(1) });
-    expect(traced(null)).toMatchObject({ tone: undefined, paths: 0, hoverOutline: true, text: "Sonnet 5 · Auto" });
+    expect(ringed(claude(38))).toEqual({ tone: "some", text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, bars: false });
+    expect(ringed(claude(75), "high")).toMatchObject({ tone: "low", text: "Sonnet 5 · HighClaude: 75% used, resets 3:40 PM" });
+    expect(ringed(windows(10, 80)), "a low week lights the ring though the 5-hour window has room").toMatchObject({ tone: "low" });
+    expect(ringed(claude(92))).toMatchObject({ tone: "out" });
+    expect(ringed(claude(40, true))).toMatchObject({ tone: "out" });
+    expect(ringed(null)).toMatchObject({ tone: undefined, hoverOutline: true, text: "Sonnet 5 · Auto" });
   });
 
   it("show nothing for an engine that reports no usage", () => {
