@@ -266,7 +266,10 @@ describe("the picker list", () => {
   it("marks a model older when a newer one of the same line is listed", () => {
     const older = (engine: "claude" | "grok" | "cursor" | "kimi") =>
       engineCatalogFrom(BUNDLED_MODEL_MANIFEST, engine)!.options.filter((option) => option.older).map((option) => option.id);
-    expect(older("claude")).toEqual(["claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]);
+    expect(older("claude")).toEqual([
+      "claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5",
+      "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-4-6",
+    ]);
     expect(older("grok")).toEqual(["grok-4.6", "grok-4.5"]);
     expect(older("cursor")).toEqual([]);
     expect(older("kimi")).toEqual([]);
