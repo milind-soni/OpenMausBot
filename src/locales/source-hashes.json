@@ -50102,7 +50102,9 @@
       "app.liveHeld.missing": "e92c4c22dd7ff80bad79fe97d72b932d8935f5ce39f1b228c6b5a42f672636b3",
       "app.liveHeld.told": "7284e7cd9c671513345d4681f05df767a47a35b66b1df1f69d7927f3d9ded78e",
       "folder.dropOut": "c6f8b1e1fd1080d1606d627800a3a2a77f4e70996d3d458c40917b9ee48f16fd",
-      "native.splash.restoringBackup": "6213aa486f525ef5b6021b57b0aac0117d966ce60881175e7ff3a8631e991bd4"
+      "native.splash.restoringBackup": "6213aa486f525ef5b6021b57b0aac0117d966ce60881175e7ff3a8631e991bd4",
+      "page.broken.where": "edf26b21b376f363a57aec8117d3043d40ff1b9536f54debd108d5c0e4e4591d",
+      "page.broken.whereArea": "9a734ec328fb10c902e6e04eff84b3cabd5f49a860ddbaf391ed07b8c764cdff"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

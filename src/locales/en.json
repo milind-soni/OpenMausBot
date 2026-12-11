@@ -8627,6 +8627,8 @@
   "page.broken.title": "This page hit an error.",
   "page.broken.body": "Reload to carry on where you were.",
   "page.broken.reload": "Reload",
+  "page.broken.where": "Where: {area} · {component}",
+  "page.broken.whereArea": "Where: {area}",
   "app.open": "Open app",
   "app.openAgain": "Open again",
   "app.done": "Done: {tool}",
