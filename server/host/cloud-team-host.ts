@@ -135,9 +135,13 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     return person;
   };
   /** Whether a key is the server's own rather than a member's: the address the server's profile names, or one of its
-   * own devices signed in with no address at all. */
-  const selfHostedOwnPerson = (person: string): boolean =>
-    person === deps.selfHosted!.ownerKey() || deps.selfHosted!.ownDevice(person);
+   * own devices signed in with no address at all. Every key is the server's own while its profile names no address,
+   * where nobody is a member (host/person-names.ts selfHostedMember), so a conversation and a memory layer stay the
+   * server's one profile's just as a session does. */
+  const selfHostedOwnPerson = (person: string): boolean => {
+    const owner = deps.selfHosted!.ownerKey();
+    return owner === null || person === owner || deps.selfHosted!.ownDevice(person);
+  };
   /** Whose About me a turn on a self-hosted server gets: the member whose own conversation this is, which is the person
    * the server already records as its starter (server/thread-starters.ts). Nobody for a room, for a conversation with no
    * recorded starter and for the owner's own, so those get the server's one profile exactly as before. */

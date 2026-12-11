@@ -1,5 +1,5 @@
 // The per-person hook About me asks first (host/cloud-team-host.ts learnAbout): a number means that person's own took
-// the facts, null means the layer is nobody's, so the server's one About me takes them as before.
+// the facts, null means the layer is nobody's, so the server's one About me takes them.
 import { describe, expect, it, vi } from "vitest";
 
 import { createAboutMe } from "./about-me.ts";

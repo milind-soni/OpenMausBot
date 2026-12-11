@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // A member of a self-hosted server types their name in the profile card above, which saves through PUT /api/me: the
-// field holds them to the same 60 characters that route does, and a save it refuses is shown rather than dropped.
+// field holds them to the same 60 characters that route does, counted the way the route counts them, and a save it
+// refuses is shown rather than dropped.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,14 +45,37 @@ const blur = async () => {
   await act(async () => { await Promise.resolve(); });
 };
 
+// React keeps its own record of the value it last rendered, so a plain `input.value = ...` makes it see no change and
+// skip onChange. The prototype setter writes past that record, which is what a real keystroke does.
+const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+const type = async (text: string) => {
+  await act(async () => {
+    const input = field();
+    nativeValue.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+
 describe("a self-hosted member's name in the profile card", () => {
   it("holds the name to 60 characters and shows a refused save", async () => {
     fixture.config = { profile: { name: "Jo", email: "jo@example.invalid" }, ownProfile: true };
     fixture.saveTeamProfile.mockRejectedValue(new Error("Your name is at most 60 characters"));
     await act(async () => root.render(createElement(ProfileFields)));
-    expect(field().maxLength).toBe(60);
+    await type("x".repeat(70));
+    expect(field().value).toBe("x".repeat(60));
     await blur();
     expect(host.querySelector("[role=alert]")?.textContent).toBe("That didn't save. Use 1 to 60 characters.");
+  });
+
+  it("counts an emoji name the way the route does, so 60 of them are kept whole", async () => {
+    // The route counts code points (cleanDisplayName); maxLength counts UTF-16 units, which would cut these at 30.
+    fixture.config = { profile: { name: "Jo", email: "jo@example.invalid" }, ownProfile: true };
+    await act(async () => root.render(createElement(ProfileFields)));
+    expect(field().maxLength, "no maxLength for a member: it would count an emoji twice").toBe(-1);
+    await type("\u{1F41D}".repeat(60));
+    expect([...field().value].length).toBe(60);
+    await type("\u{1F41D}".repeat(61));
+    expect([...field().value].length, "and one more is trimmed by code point").toBe(60);
   });
 
   it("clears the message when the next save is taken", async () => {
@@ -78,6 +102,8 @@ describe("a self-hosted member's name in the profile card", () => {
     fixture.config = { profile: { name: "The Owner", email: "boss@example.invalid" } };
     await act(async () => root.render(createElement(ProfileFields)));
     expect(field().maxLength, "no limit on the owner's own name").toBe(-1);
+    await type("x".repeat(70));
+    expect(field().value, "the owner's name is not trimmed here").toBe("x".repeat(70));
     await blur();
     expect(host.querySelector("[role=alert]")).toBeNull();
   });

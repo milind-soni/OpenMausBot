@@ -202,6 +202,22 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.profileFor("boss-chat", server), "and the owner's own is untouched by any of it").toBe(server);
   });
 
+  it("keeps every conversation and memory layer the server's while its profile names no address", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-no-owner-")); dirs.push(dir);
+    const server = { aboutMe: "OWNER-ONLY: the owner lives in Kuala Lumpur." };
+    const host = createCloudTeamHost({
+      team: null, dataDir: dir, store: { groupByThread: () => undefined },
+      starters: new Map([["jo-chat", joKey]]), markers: new Set(["nobody"]),
+      selfHosted: { member: (session) => selfHostedMember(session, undefined), name: () => undefined, ownerKey: () => null, ownDevice: () => false },
+    });
+    expect(host.hasOwnProfile(JO), "nobody is a member with no address in the server's profile").toBe(false);
+    expect(host.selfHostedThreadPerson("jo-chat"), "so an email session's conversation is the server's, not a member's").toBeNull();
+    expect(host.profileFor("jo-chat", server)).toBe(server);
+    expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe("scout");
+    expect(host.learnAbout(layerId("scout", memberAudience(joKey)), () => ({ next: "Jo keeps bees.", count: 1 })),
+      "null sends the fact to the server's one About me").toBeNull();
+  });
+
   it("changes nothing on a server that keeps no per-person profiles", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-plain-")); dirs.push(dir);
     const plain = createCloudTeamHost({

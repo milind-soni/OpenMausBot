@@ -8,6 +8,7 @@ import { createPersonNames, selfHostedMember } from "../host/person-names.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { SessionRecord } from "../sessions.ts";
+import { ABOUT_ME_MAX } from "../people-about.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { callRoute } from "./call-route.ts";
 import { createMeRoutes, type MeRouteDeps } from "./me.ts";
@@ -114,6 +115,12 @@ describe("/api/me for a member of a self-hosted server", () => {
     const { routes } = setup();
     expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: "x".repeat(8_001) } })))
       .toMatchObject({ status: 400, body: { error: expect.stringContaining("4000 characters") } });
+    // The writer keeps ABOUT_ME_MAX characters, so the guard refuses more rather than letting them be cut on the way to disk.
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: "x".repeat(ABOUT_ME_MAX + 1) } })))
+      .toMatchObject({ status: 400, body: { error: expect.stringContaining("4000 characters") } });
+    const full = await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: `\r\n${"x".repeat(ABOUT_ME_MAX)}\r\n` } });
+    expect(full, "4,000 characters stay valid, and the space around them is not counted").toMatchObject({ status: 200 });
+    expect(full.body.aboutMe).toBe("x".repeat(ABOUT_ME_MAX));
     expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { avatarUrl: "https://evil.test/x.png" } })))
       .toMatchObject({ status: 400, body: { error: expect.stringContaining("uploaded here") } });
     expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: 7 } })).status).toBe(400);
@@ -129,9 +136,11 @@ describe("/api/me for a member of a self-hosted server", () => {
     expect(refused).toMatchObject({ status: 400, body: { error: expect.stringContaining("uploaded here") } });
     expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body)
       .toMatchObject({ name: "Jo", displayName: "Jo", aboutMe: "Jo's own." });
-    const tooLong = await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "Josephine", aboutMe: "x".repeat(8_001) } });
-    expect(tooLong.status).toBe(400);
-    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body).toMatchObject({ name: "Jo", aboutMe: "Jo's own." });
+    for (const aboutMe of ["x".repeat(8_001), "x".repeat(ABOUT_ME_MAX + 1)]) {
+      const tooLong = await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { name: "Josephine", aboutMe } });
+      expect(tooLong.status).toBe(400);
+      expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: jo })).body).toMatchObject({ name: "Jo", aboutMe: "Jo's own." });
+    }
   });
 
   it("gives one member nothing of another's", async () => {
@@ -139,5 +148,31 @@ describe("/api/me for a member of a self-hosted server", () => {
     await callRoute(routes, { method: "PUT", path: "/api/me", auth: jo, body: { aboutMe: "Jo's own." } });
     const ray = signedIn(session("s-ray", "ray@example.test"));
     expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: ray })).body).toMatchObject({ aboutMe: "", email: "ray@example.test" });
+  });
+});
+
+describe("/api/me on a Team Cloud", () => {
+  const team = { id: "team-acme-1", name: "Acme" };
+  const NO_WELCOME = { invitedBy: null, welcomedAt: null, hints: [] };
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-me-route-team-")); dirs.push(dir);
+    const host = createCloudTeamHost({ team, dataDir: dir, store: { groupByThread: () => undefined }, starters: new Map(), markers: new Set(["nobody"]) });
+    return createMeRoutes({
+      team: team as MeRouteDeps["team"], session: (auth) => (auth.kind === "session" ? auth.session : null), changed: vi.fn(), names: null,
+      welcome: { read: () => NO_WELCOME, save: () => NO_WELCOME },
+      profile: (record) => host.memberProfile(record), save: (record, patch) => host.saveMemberProfile(record, patch),
+      seed: (record, offer) => host.seedMemberProfile(record, offer), seeded: (record) => host.seededFields(record),
+    });
+  };
+
+  it("holds About you to the length it is kept at, and keeps 4,000 characters", async () => {
+    const routes = setup();
+    const ada = signedIn(session("s-ada", "ada@example.test"));
+    expect((await callRoute(routes, { method: "PUT", path: "/api/me", auth: ada, body: { aboutMe: "x".repeat(ABOUT_ME_MAX + 1) } })))
+      .toMatchObject({ status: 400, body: { error: expect.stringContaining("4000 characters") } });
+    expect((await callRoute(routes, { method: "GET", path: "/api/me", auth: ada })).body.aboutMe, "and nothing was written").toBe("");
+    const full = await callRoute(routes, { method: "PUT", path: "/api/me", auth: ada, body: { aboutMe: `\r\n${"x".repeat(ABOUT_ME_MAX)}\r\n` } });
+    expect(full).toMatchObject({ status: 200 });
+    expect(full.body.aboutMe).toBe("x".repeat(ABOUT_ME_MAX));
   });
 });

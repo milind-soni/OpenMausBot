@@ -5,7 +5,7 @@
 import { botAvatarUrlSchema } from "../../shared/bot-avatar.ts";
 import type { CloudTeam } from "../cloud-team.ts";
 import type { MemberProfile, MemberProfilePatch } from "../host/cloud-team-host.ts";
-import { ABOUT_ME_MAX, PERSON_NAME_MAX, type SeedField } from "../people-about.ts";
+import { ABOUT_ME_MAX, normalizeAboutMe, PERSON_NAME_MAX, type SeedField } from "../people-about.ts";
 import { cleanDisplayName, DISPLAY_NAME_MAX, type PersonNames } from "../host/person-names.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -64,7 +64,8 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
         const patch: { aboutMe?: string; avatarUrl?: string } = {};
         if (own) {
           if (given.aboutMe !== undefined) {
-            if ((given.aboutMe as string).length > ABOUT_ME_MAX * 2) return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+            // As it will be kept, so the length refused here is the length the writer would otherwise cut silently.
+            if (normalizeAboutMe(given.aboutMe as string).length > ABOUT_ME_MAX) return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
             patch.aboutMe = given.aboutMe as string;
           }
           if (given.avatarUrl !== undefined) {
@@ -110,7 +111,7 @@ export function createMeRoutes(deps: MeRouteDeps): RouteHandler {
     if (!Object.keys(patch).length) return json(res, 400, { error: "send { name, avatarUrl, aboutMe }: what to change about you" });
     if (given.fillEmpty !== undefined && given.fillEmpty !== true) return json(res, 400, { error: "fillEmpty is true or absent" });
     if (given.fillEmpty === true && patch.aboutMe !== undefined) return json(res, 400, { error: "Only your name and picture fill in from your computer" });
-    if (patch.aboutMe !== undefined && patch.aboutMe.length > ABOUT_ME_MAX * 2) return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+    if (patch.aboutMe !== undefined && normalizeAboutMe(patch.aboutMe).length > ABOUT_ME_MAX) return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
     if (patch.name !== undefined && patch.name.trim().length > PERSON_NAME_MAX) return json(res, 400, { error: `Your name is at most ${PERSON_NAME_MAX} characters` });
     if (patch.avatarUrl && !botAvatarUrlSchema.safeParse(patch.avatarUrl).success) return json(res, 400, { error: "Your picture must be one you uploaded here" });
     if (given.fillEmpty === true) {

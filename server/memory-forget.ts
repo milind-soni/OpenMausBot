@@ -82,6 +82,9 @@ export const PREFERENCE_CHARS = 300;
 export interface PreferenceTarget {
   /** Their name on a Team Cloud, for the bot's words; none for the one person of a desktop or My Cloud. */
   person?: string;
+  /** This About me is one person's own, not the server's one profile: the forgotten records and the removed-fact
+   * identity of the server's profile are not theirs to lift. Absent on the server's own target. */
+  scoped?: true;
   /** Adds the line; 0 when it was there already or the person removed it before. */
   save(text: string): number;
 }
@@ -102,8 +105,9 @@ export function botMemoryUpdate(
     if (!opts.prefer) {
       return { ok: false, code: "invalid", error: "Only work one person began with their own words can save their preference: ask them to say it in their own chat with you." };
     }
-    // Said again now, it holds again, even after the person had it forgotten.
-    clearForgotten(text);
+    // Said again now, it holds again, even after the person had it forgotten. The records are the server's one profile's,
+    // so a save into a person's own About me leaves them alone.
+    if (!opts.prefer.scoped) clearForgotten(text);
     return { ok: true, preference: opts.prefer.save(text) > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
   }
   if (body.action === "forget") {

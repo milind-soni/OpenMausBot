@@ -1,5 +1,6 @@
 import { liveSavePatch } from "../live-config.ts";
 import { DISPLAY_NAME_MAX } from "../host/person-names.ts";
+import { ABOUT_ME_MAX, normalizeAboutMe } from "../people-about.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
 import * as boat from "../boat.ts";
@@ -118,10 +119,11 @@ export interface ConfigRouteDeps {
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
   configForAccess(status: ConfigStatus, auth: RequestAuth): unknown;
   /** Settings → Profile saves the signed-in person's own profile, never the server's: every person on a Team Cloud, and
-   * a member of a self-hosted server. `"server"`: this caller is the server's owner, so the patch goes on to the one
-   * profile as before. `"bad-name"`: the name given is not one a person may go by, and nothing was saved. False:
-   * nobody signed in to save it for. */
-  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): boolean | "server" | "bad-name";
+   * a member of a self-hosted server. A function: the profile is this caller's own, and calling it saves it, which the
+   * route does only once the rest of the patch has passed. `"server"`: this caller is the server's owner, so the patch
+   * goes on to the one profile. `"bad-name"`: the name given is not one a person may go by. False: nobody signed in to
+   * save it for. */
+  ownProfile?(auth: RequestAuth, profile: { name?: string; avatarUrl?: string; aboutMe?: string }): (() => void) | false | "server" | "bad-name";
   /** On a Team Cloud: the welcome's own hints (TEAM_PERSONAL_HINTS) go to this person's record, never the team's; false
    * for a caller with no team session. */
   ownHints?(auth: RequestAuth, hints: string[]): boolean;
@@ -187,17 +189,24 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         if (model?.orgBlocked || model?.needsCliUpdate) return json(res, 400, { error: "This model is unavailable for thread titles." });
         patch.threadTitles.model = checked.selection;
       }
+      // Set when the profile in this patch is the caller's own: held until the rest of the patch has passed, so a
+      // refused patch saves no part of it.
+      let saveOwnProfile: (() => void) | null = null;
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.
         const { email: _email, ...own } = patch.profile;
         const taken = ownProfile(auth, own);
-        // Checked before anything is written, and by the same rule as PUT /api/me, so a name the store would refuse
-        // never arrives here as a save that quietly clears the name they had.
         if (taken === "bad-name") return json(res, 400, { error: `Your name is at most ${DISPLAY_NAME_MAX} characters, without control characters` });
         if (!taken) return json(res, 403, { error: "Sign in to this server to have a profile." });
         if (taken !== "server") {
+          // As the writer will keep it (people-about.ts), so the length refused here is the length that reaches disk.
+          if (own.aboutMe !== undefined && normalizeAboutMe(own.aboutMe).length > ABOUT_ME_MAX) {
+            return json(res, 400, { error: `About you is at most ${ABOUT_ME_MAX} characters` });
+          }
+          saveOwnProfile = taken;
           delete patch.profile;
           if (!Object.keys(patch).length) {
+            saveOwnProfile();
             broadcast({ kind: "config", ...configStatus() });
             return json(res, 200, configForAccess(configStatus(), auth));
           }
@@ -650,6 +659,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Only the desktop's own save has put the key in the encrypted store; a phone's must land in config.json.
       const externalSecretStorage = !pairedDevice && url.searchParams.get("secretStorage") === "external";
       try {
+        // Every check on the rest of the patch has passed, so their profile and the settings beside it stand or fall together.
+        saveOwnProfile?.();
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.
         if (changingVoiceProvider) store.clearVoiceSelections();

@@ -66,4 +66,12 @@ describe("whose About me a preference goes to on a self-hosted server", () => {
   it("no one when no person's own message began the work, even in a member's conversation", () => {
     expect(selfHosted(JO).preference.target({ threadId: "jo-chat", generation: "g1", origin: "outside" }, scout)).toBeNull();
   });
+
+  it("marks a person's own About me scoped, and the server's one not, so a member's save lifts none of the owner's forgets", () => {
+    expect(selfHosted(JO).preference.target({ threadId: "jo-chat", generation: "g1", origin: "user" }, scout)!.scoped).toBe(true);
+    expect(selfHosted(null).preference.target({ threadId: "boss-chat", generation: "g1", origin: "user" }, scout)!.scoped,
+      "the server's one About me keeps its forgotten records and removed-fact identity").toBeUndefined();
+    expect(make(true, ADA).preference.target({ threadId: "t1", generation: "g1", origin: "outside" }, scout)!.scoped,
+      "every About me on a Team Cloud is one person's own").toBe(true);
+  });
 });

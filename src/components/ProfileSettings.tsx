@@ -167,8 +167,9 @@ export function ProfileFields() {
 
   const own = Boolean(state.config?.team) || state.config?.ownProfile === true;
   // A member of a self-hosted server: their name goes to PUT /api/me, which keeps it to DISPLAY_NAME_MAX characters
-  // (server/host/person-names.ts), so the field holds them to the same limit and a refused save is shown rather than
-  // dropped. A team's own limit and the owner's are the ones they already had.
+  // (server/host/person-names.ts). The route counts code points, so the field trims by code point rather than with
+  // maxLength, which counts UTF-16 units and would cut an emoji name short. A team's own limit and the owner's are the
+  // ones they already had.
   const member = !state.config?.team && state.config?.ownProfile === true;
   const [failed, setFailed] = useState(false);
   const save = () => {
@@ -195,7 +196,7 @@ export function ProfileFields() {
     <div className="flex flex-col gap-4">
       <ProfilePhoto initials={profileInitials({ name, email })} />
       <SettingsField label={t("settings.profile.name")}>
-        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} {...(member ? { maxLength: MEMBER_NAME_MAX } : {})} onChange={(e) => setName(e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
+        <input id="profile-name" aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(member ? [...e.target.value].slice(0, MEMBER_NAME_MAX).join("") : e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={SETTINGS_INPUT} />
         {failed && <div role="alert" className="text-[12px] text-danger">{t("settings.profile.displayNameError")}</div>}
       </SettingsField>
       <SettingsField label={t("phone.signIn.email")}>

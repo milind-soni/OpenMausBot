@@ -65,7 +65,6 @@ async function makeBot(name: string) {
   return created.body.bot as { id: string; threadId: string };
 }
 
-/** What the bot was told, from the engine that repeats its prompt back. */
 async function told(botId: string, threadId: string, text: string, as: string): Promise<string> {
   const sent = await api("POST", `/api/bots/${botId}/messages`, { text, threadId }, as);
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
@@ -81,7 +80,6 @@ async function told(botId: string, threadId: string, text: string, as: string): 
   return JSON.stringify(reply);
 }
 
-/** The config frames one person's own stream is sent, while something makes the server broadcast one. */
 async function configFrames(as: string, make: () => Promise<unknown>, ms = 30_000): Promise<Record<string, any>[]> {
   const stop = new AbortController();
   const res = await fetch(`${BASE}/api/events`, { headers: { authorization: `Bearer ${tokens[as]}` }, signal: stop.signal });
@@ -108,7 +106,6 @@ async function configFrames(as: string, make: () => Promise<unknown>, ms = 30_00
       }
     } catch { /* aborted */ }
   })();
-  // The stream is open before anything is broadcast, so the frame cannot be missed.
   await new Promise((resolve) => setTimeout(resolve, 500));
   await make();
   await waitFor(() => (frames.length ? frames : null), ms);
@@ -136,7 +133,6 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
       signIn: { admins: [BOSS, RAY], members: [JO, KIM] },
       profile: { name: "The Owner", email: BOSS, aboutMe: OWNER_ABOUT },
       instances: {
-        // repeats its whole prompt back, so a test can read what a bot was told
         echo: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated" }, config: { cli: FAKE_CLI, fullAuto: false } },
       },
     }));
@@ -155,6 +151,8 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
         ...(process.env.PATH ? { PATH: process.env.PATH } : {}),
         ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
         HOME: home, USERPROFILE: home, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
+        // The admins this server starts with, so a patch that asks for a different list is refused by the environment.
+        OMB_SIGNIN_EMAILS: [BOSS, RAY].join(","),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -225,6 +223,28 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
     expect((await api("GET", "/api/me", undefined, RAY)).body.displayName, "the name they had is still theirs").toBe("Ray");
     expect((await api("PUT", "/api/config", { profile: { name: "" } }, RAY)).status, "a blank name still clears it").toBe(200);
     expect((await api("GET", "/api/me", undefined, RAY)).body.displayName).toBe("");
+  });
+
+  it("saves no part of a member's profile when the rest of their patch is refused", async () => {
+    const before = (await api("GET", "/api/config", undefined, RAY)).body.profile;
+    const refused = await api("PUT", "/api/config", { profile: { name: "Raymond", aboutMe: "RAY-NOT-SAVED-MARKER" }, signIn: { admins: [BOSS] } }, RAY);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.code).toBe("signin_env");
+    expect((await api("GET", "/api/config", undefined, RAY)).body.profile, "the profile they had is still theirs").toEqual(before);
+    expect((await api("GET", "/api/me", undefined, RAY)).body.displayName).toBe(before.name);
+    const alone = await api("PUT", "/api/config", { profile: { name: "Ray" } }, RAY);
+    expect(alone.status, "a profile-only save still works").toBe(200);
+    expect((await api("GET", "/api/me", undefined, RAY)).body.displayName).toBe("Ray");
+    expect((await api("PUT", "/api/config", { profile: { name: "" } }, RAY)).status).toBe(200);
+  });
+
+  it("holds a member's About me through Settings to the length it is kept at", async () => {
+    const tooLong = await api("PUT", "/api/config", { profile: { aboutMe: "x".repeat(4_001) } }, RAY);
+    expect(tooLong.status, JSON.stringify(tooLong.body)).toBe(400);
+    expect((await api("GET", "/api/config", undefined, RAY)).body.profile.aboutMe, "and nothing was written").toBe("RAY-ABOUT-MARKER: Ray cycles to work.");
+    const full = await api("PUT", "/api/config", { profile: { aboutMe: "x".repeat(4_000) } }, RAY);
+    expect(full.status, "4,000 characters stay valid").toBe(200);
+    expect((await api("PUT", "/api/config", { profile: { aboutMe: "RAY-ABOUT-MARKER: Ray cycles to work." } }, RAY)).status).toBe(200);
   });
 
   it("keeps the owner's own save on the server's one profile, and a paired device's photo with it", async () => {

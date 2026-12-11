@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personKey } from "../person-key.ts";
 import { personOf } from "../replies.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { cleanDisplayName, createPersonNames, seedFromPairing, selfHostedMember } from "./person-names.ts";
+import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./person-names.ts";
 
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
@@ -135,5 +135,50 @@ describe("who the one profile in Settings belongs to on a self-hosted server", (
     expect(selfHostedMember({ email: "jo@example.test" }, "")).toBe(false);
     expect(selfHostedMember({ email: "jo@example.test" }, undefined)).toBe(false);
     expect(selfHostedMember({ email: "jo@example.test" }, "   ")).toBe(false);
+  });
+});
+
+describe("the server's own devices", () => {
+  const PHONE = { id: "s-phone" };
+  const LAPTOP = { id: "s-laptop", email: "boss@example.invalid" };
+  const phoneKey = personKey(PHONE);
+  const file = (dir: string) => join(dir, "people", "owner-devices.json");
+
+  it("answers no until a live session with no address holds the key, and records it when one does", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    expect(devices.ownDevice(phoneKey, []), "no session: not a device of the server's own").toBe(false);
+    expect(existsSync(file(dir)), "and nothing is written for an answer of no").toBe(false);
+    expect(devices.ownDevice(personKey(LAPTOP), [LAPTOP]), "an address signed in is a person, not a device").toBe(false);
+    expect(devices.ownDevice(phoneKey, [LAPTOP, PHONE])).toBe(true);
+    expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ keys: [phoneKey] });
+  });
+
+  it("keeps the key after its session is revoked, so a conversation the device started stays the server's own", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    expect(devices.ownDevice(phoneKey, [PHONE])).toBe(true);
+    expect(devices.ownDevice(phoneKey, []), "the session is gone; the attribution is not").toBe(true);
+    expect(createOwnerDevices(dir).ownDevice(phoneKey, []), "and it is read back on the next start").toBe(true);
+  });
+
+  it("is kept sorted and unique, in a file only its owner can read", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    const second = { id: "a-tablet" };
+    for (const session of [PHONE, second, PHONE]) expect(devices.ownDevice(personKey(session), [session])).toBe(true);
+    const keys = (JSON.parse(readFileSync(file(dir), "utf8")) as { keys: string[] }).keys;
+    expect(keys).toEqual([...new Set(keys)].sort());
+    expect(keys).toHaveLength(2);
+    expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
+  });
+
+  it("starts empty when the record cannot be read, rather than refusing to answer", () => {
+    const dir = dataDir();
+    mkdirSync(join(dir, "people"), { recursive: true });
+    writeFileSync(file(dir), "{ broken");
+    const devices = createOwnerDevices(dir);
+    expect(devices.ownDevice(phoneKey, [])).toBe(false);
+    expect(devices.ownDevice(phoneKey, [PHONE])).toBe(true);
   });
 });
