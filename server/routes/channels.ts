@@ -653,6 +653,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           queued: true,
           threadId: targetThreadId,
           ...(decision.action === "queue" && decision.blockedBy ? { blockedBy: decision.blockedBy } : {}),
+          ...(decision.action !== "queue" ? { blockedBy: !steerInput ? "images" : "addressee" } : {}),
         });
       }
       const replyTo = resolveHeldReplyTarget(held, resolveReplyTarget);
@@ -719,7 +720,8 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       }
       restoreHeldChannelQueue(held);
       if (after && !groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends();
-      return json(res, 200, { ok: true, queued: true, threadId: targetThreadId });
+      return json(res, 200, { ok: true, queued: true, threadId: targetThreadId,
+        blockedBy: after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId) ? "engine" : "turn" });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/members\/([\w-]+)\/compact$/);
     if (m && method === "POST") {
