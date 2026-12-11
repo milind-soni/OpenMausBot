@@ -25,8 +25,8 @@ let keys = 0;
 const fixtureKey = () => `sk-or-v1-fixture-${++keys}-0123456789abcdef`;
 
 const sse = (text: string) => new Response(
-  `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n`
-    + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\ndata: [DONE]\n`,
+  `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`
+    + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
   { status: 200, headers: { "content-type": "text/event-stream" } },
 );
 
