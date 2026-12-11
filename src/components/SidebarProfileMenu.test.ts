@@ -15,7 +15,6 @@ import {
   railFootBeside,
   resetsIn,
   simpleUpdateTop,
-  simpleMenuPlaces,
   accountDot,
   accountLabel,
   toolMenuItems,
@@ -400,6 +399,8 @@ describe("Announcements in the profile menu", () => {
     expect(beside(undefined)).toBe(false);
     expect(beside({ onAct: noop }, false), "no rail, or one the person hid").toBe(false);
     expect(beside({ onAct: noop }, true, true), "the phone's avatar").toBe(false);
+    vi.stubGlobal("window", { ogb: { rail: { onAct: noop } } });
+    try { expect(railFootBeside(true, false, true), "the places are tabs in the top bar, which have no foot").toBe(false); } finally { vi.unstubAllGlobals(); }
   });
 
   it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {
@@ -411,11 +412,11 @@ describe("Announcements in the profile menu", () => {
   });
 
   it("raises the avatar's dot red, and names it on the button, while an announcement is new", () => {
-    expect(accountDot({ update: null, move: null, announcements: true })).toBe("danger");
-    expect(accountDot({ update: "news", move: null, announcements: true })).toBe("danger");
-    expect(accountDot({ update: null, move: null, announcements: false })).toBeNull();
-    expect(accountLabel("Ada", { update: null, announcements: true })).toBe("Ada · New announcements");
-    expect(accountLabel("Ada", { update: null })).toBe("Ada");
+    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: false })).toBeNull();
+    expect(accountLabel("Ada", { automationsNeedYou: false, update: null, announcements: true })).toBe("Ada · New announcements");
+    expect(accountLabel("Ada", { automationsNeedYou: false, update: null })).toBe("Ada");
   });
 });
 
@@ -489,17 +490,6 @@ describe("Simple mode's account menu", () => {
     expect(toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop }).map((item) => item.key), "on a team, or where no team may be started here").toEqual(["automations", "team-map"]);
   });
 
-  it("leaves Automations out where Simple's foot has its own icon for it", () => {
-    expect(toolMenuItems({ activeView: "chat", automationsNeedYou: true, onTeamMap: noop, onPublishedApps: noop }).map((item) => item.key)).toEqual(["team-map", "published-apps"]);
-  });
-
-  it("lists, beside Simple's quiet bar, only the one of Files or Published apps that the bar does not open", () => {
-    expect(simpleMenuPlaces({ quietBar: true, filesReady: true }), "the bar opens Files").toEqual({ automations: false, files: false, publishedApps: true });
-    expect(simpleMenuPlaces({ quietBar: true, filesReady: false }), "the bar opens Published apps").toEqual({ automations: false, files: false, publishedApps: false });
-    expect(simpleMenuPlaces({ quietBar: false, filesReady: true }), "the phone's avatar has no bar").toEqual({ automations: true, files: true, publishedApps: true });
-    expect(simpleMenuPlaces({ quietBar: false, filesReady: false })).toEqual({ automations: true, files: false, publishedApps: true });
-  });
-
   it("puts a team's Invite people right under its header, for whoever may invite", () => {
     const invite = vi.fn();
     const items = build({ header: { name: "Acme", line: "Owner · Olive", avatar: null, onOpen: noop }, invite });
@@ -530,27 +520,32 @@ describe("Simple mode's account menu", () => {
   });
 
   it("names the account button after the person and whatever its dot is raised for", () => {
-    expect(accountLabel("You", { update: null })).toBe("You");
-    expect(accountLabel("Ada", { update: "Update failed. Try again." })).toBe("Ada · Update failed. Try again.");
+    expect(accountLabel("You", { automationsNeedYou: false, update: null })).toBe("You");
+    expect(accountLabel("Ada", { automationsNeedYou: true, update: "Update failed. Try again." })).toBe("Ada · Automations need you · Update failed. Try again.");
   });
 
-  it("adds the move to My Cloud: a short warning once failing, and a quiet segment on its way", () => {
-    expect(accountLabel("Omkar", { update: null, move: "failed" })).toBe("Omkar · My Cloud move needs you");
-    expect(accountLabel("Omkar", { update: "Update ready", move: "failed" })).toBe("Omkar · My Cloud move needs you · Update ready");
-    expect(accountLabel("Omkar", { update: null, move: "sending" })).toBe("Omkar · Moving to My Cloud…");
-    expect(accountLabel("Omkar", { update: null, move: "done" })).toBe("Omkar");
-    expect(accountLabel("Omkar", { update: null, move: null })).toBe("Omkar");
+  it("adds the move to My Cloud: a short warning once failing, shared with automations, and a quiet segment on its way", () => {
+    expect(accountLabel("Omkar", { automationsNeedYou: false, update: null, move: "failed" })).toBe("Omkar · My Cloud move needs you");
+    expect(accountLabel("Omkar", { automationsNeedYou: true, update: null, move: "failed" })).toBe("Omkar · My Cloud move and automations need you");
+    expect(accountLabel("Omkar", { automationsNeedYou: true, update: "Update ready", move: "failed" })).toBe("Omkar · My Cloud move and automations need you · Update ready");
+    expect(accountLabel("Omkar", { automationsNeedYou: false, update: null, move: "sending" })).toBe("Omkar · Moving to My Cloud…");
+    expect(accountLabel("Omkar", { automationsNeedYou: true, update: null, move: "sending" })).toBe("Omkar · Automations need you · Moving to My Cloud…");
+    expect(accountLabel("Omkar", { automationsNeedYou: false, update: null, move: "done" })).toBe("Omkar");
+    expect(accountLabel("Omkar", { automationsNeedYou: true, update: null, move: "done" })).toBe("Omkar · Automations need you");
+    expect(accountLabel("Omkar", { automationsNeedYou: false, update: null, move: null })).toBe("Omkar");
   });
 
-  it("raises the avatar's dot red for a failing move, and none on its way or once done", () => {
-    expect(accountDot({ update: null, move: "failed" })).toBe("danger");
-    expect(accountDot({ update: "news", move: "failed" })).toBe("danger");
-    expect(accountDot({ update: null, move: "sending" })).toBeNull();
-    expect(accountDot({ update: null, move: "done" })).toBeNull();
-    expect(accountDot({ update: "news", move: "done" })).toBe("accent");
-    expect(accountDot({ update: null, move: null })).toBeNull();
-    expect(accountDot({ update: "failed", move: null })).toBe("danger");
-    expect(accountDot({ update: "news", move: "sending" })).toBe("accent");
+  it("raises the avatar's dot red for a failing move like automations, and none on its way or once done", () => {
+    expect(accountDot({ automationsNeedYou: false, update: null, move: "failed" })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: true, update: null, move: "failed" })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: "failed" })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: false, update: null, move: "sending" })).toBeNull();
+    expect(accountDot({ automationsNeedYou: false, update: null, move: "done" })).toBeNull();
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: "done" })).toBe("accent");
+    expect(accountDot({ automationsNeedYou: false, update: null, move: null })).toBeNull();
+    expect(accountDot({ automationsNeedYou: true, update: null, move: null })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: false, update: "failed", move: null })).toBe("danger");
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: "sending" })).toBe("accent");
   });
 
   it("puts the move's row first, in its own group, above a raised update", () => {

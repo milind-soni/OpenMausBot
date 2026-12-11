@@ -11,10 +11,13 @@ import { titledCard, titledCardAction, toolLabel } from "./ApprovalCard";
 import { ASK_DARK_PRIMARY, ASK_QUIET_ANSWER, ASK_QUIET_BUTTON, ASK_SECONDARY_BUTTON, AskDetail, AskHeader, AskKickerRow, askPrimary, type Asker } from "./AskCard";
 import { approvalDetailText, outboundSummary } from "@/lib/approval-summary";
 import { reviewedSkillSha256 } from "../../shared/skill-request";
+import { awaitsScriptApproval } from "../../shared/routine-request";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
+import { NOTES_CHANGED_HELP_URL, openExternalLink } from "@/lib/app-links";
+import { LearnMore } from "./SettingsPrimitives";
 import { DESKTOP_DOWNLOAD_URL } from "../../shared/computer-ask";
 
 interface ApprovalLabels {
@@ -48,8 +51,10 @@ export function isProfileApproval(pending: Pending): boolean {
 
 export function pendingApprovals(messages: Message[]): Pending[] {
   return messages
-    // A routine card left open from before Triggers v2 can't be confirmed: trigger changes apply on their own.
-    .filter((m) => m.kind === "options" && m.card?.requestId && m.card.tool && !m.card.answered && !m.card.dismissed && !m.card.expired && !m.card.routineRequest)
+    // A routine card left open from before Triggers v2 can't be confirmed: trigger changes apply on their own. A bot's
+    // routine script waits on its card for the person.
+    .filter((m) => m.kind === "options" && m.card?.requestId && m.card.tool && !m.card.answered && !m.card.dismissed && !m.card.expired)
+    .filter((m) => !m.card!.routineRequest || awaitsScriptApproval(m.card!.routineRequest))
     .map((m) => ({
       message: m,
       requestId: m.card!.requestId!,
@@ -223,6 +228,12 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
         )}
       </div>
       {summary && <p dir="auto" className={cn("break-words text-[15px] leading-[22px] text-ink", placeCard ? "mt-2 font-semibold" : "mt-1.5 font-medium")}>{summary}</p>}
+      {pending.message.card?.lendingLift?.memoryToken && (
+        <p className="mt-2 break-words text-[13px] leading-[18px] text-ink-secondary">
+          {t("approval.lendingLift.why")}{" "}
+          <LearnMore onClick={() => void openExternalLink(NOTES_CHANGED_HELP_URL)} />
+        </p>
+      )}
       {inline && <AskDetail text={inline} mono label={t("approval.aria.reviewDetails")} />}
       {note && <p dir="auto" data-computer-ask-reason className="mt-1 break-words text-[13px] leading-[18px] text-ink-secondary">{note}</p>}
       {heldNote && (outbound ? (

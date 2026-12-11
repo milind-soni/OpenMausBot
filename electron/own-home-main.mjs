@@ -207,7 +207,8 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     return Boolean(known?.own) && now() - known.at < OWNER_KNOWN_MS;
   };
   const moving = () => { const kept = parseJournal(journal.read()); return Boolean(kept) && kept.phase !== "back"; };
-  const cloudMoving = () => { const kept = parseJournal(cloudJournal()); return Boolean(kept) && kept.phase !== "back"; };
+  // Home in a profile (one-home-stayed.mjs) counts too: its frozen copy is no copy to move from.
+  const cloudMoving = () => { const kept = parseJournal(cloudJournal()); return Boolean(kept) && (kept.phase !== "back" || typeof kept.profile === "string"); };
   let retry = null;
   /** Goes on with the move; a choice whose server was forgotten here before anything ran there is let go of, and one whose
    * move could not begin yet begins once it can. */
