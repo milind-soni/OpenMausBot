@@ -165,7 +165,8 @@ describe("the server's own devices", () => {
 
   it("takes an admin with no address as the server's own, whatever the link was marked", () => {
     const dir = dataDir();
-    expect(isOwnerDeviceSession({ scopes: ADMIN })).toBe(true);
+    expect(isOwnerDeviceSession({ scopes: ADMIN }), "an unmarked link").toBe(true);
+    expect(isOwnerDeviceSession({ audience: "own", scopes: ADMIN }), "a link made for a device of their own").toBe(true);
     expect(createOwnerDevices(dir).ownDevice(phoneKey, [PHONE])).toBe(true);
     expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ keys: [phoneKey] });
   });
@@ -210,15 +211,17 @@ describe("the server's own devices", () => {
     expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ keys: [personKey(own)] });
   });
 
-  it("is not a code the person made for someone else, which reaches no further than chat", () => {
+  it("is not an unmarked pairing code that reaches no further than chat, whoever redeemed it", () => {
     const dir = dataDir();
     const devices = createOwnerDevices(dir);
-    const others = [{ id: "s-paired-other", scopes: CLIENT }, { id: "s-token", token: true as const, scopes: CLIENT }, { id: "s-team", teamRole: "member" as const, scopes: CLIENT }, { id: "s-vouched", owner: "boss@example.invalid", scopes: CLIENT }];
+    const others = [{ id: "s-paired-other", scopes: CLIENT }, { id: "s-paired-own-unmarked", scopes: CLIENT }, { id: "s-token", token: true as const, scopes: CLIENT }, { id: "s-team", teamRole: "member" as const, scopes: CLIENT }, { id: "s-vouched", owner: "boss@example.invalid", scopes: CLIENT }];
     for (const session of others) {
       expect(isOwnerDeviceSession(session), session.id).toBe(false);
       expect(devices.ownDevice(personKey(session), [session]), session.id).toBe(false);
     }
     expect(existsSync(file(dir))).toBe(false);
+    const marked = { id: "s-paired-own-marked", audience: "own" as const, scopes: CLIENT };
+    expect(isOwnerDeviceSession(marked), "the same code, marked as the person's own device").toBe(true);
   });
 
   it("starts empty when the record cannot be read, rather than refusing to answer", () => {

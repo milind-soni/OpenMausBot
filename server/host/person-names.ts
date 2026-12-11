@@ -69,9 +69,10 @@ export function createPersonNames(dataDir: string): PersonNames {
 
 type OwnDeviceSession = Pick<SessionRecord, "id" | "email" | "audience" | "scopes">;
 
-/** A session of the server's own person: no address, never someone else's, and either an admin or a link made for a
- * device of their own. A link made for someone else is marked `guest`, and a code made for another person reaches no
- * further than chat, so neither answers as the server's own. */
+/** A session of the server's own person: no address, never a guest link, and either an admin or a link made for a
+ * device of their own. A pairing code limited to chat says nothing about whose device redeems it, so an unmarked one
+ * is read as somebody else's: a code made for another person has that shape, and the cost is that a chat-only code
+ * the person made for a device of their own, and did not mark as their own, is read the same way. */
 export function isOwnerDeviceSession(session: Pick<SessionRecord, "email" | "audience" | "scopes">): boolean {
   return !session.email && session.audience !== "guest" && (session.scopes.includes("admin") || session.audience === "own");
 }
