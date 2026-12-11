@@ -654,11 +654,11 @@ describe("post_to_room", () => {
       expect(await messagesOf(room.threadId)).toHaveLength(5);
     } finally {
       writeFileSync(holdRelease, "");
-      await expect.poll(async () => {
-        const { bots } = (await api("GET", "/api/bots?messages=0")).body;
-        return Array.isArray(bots) && bots.length > 0 && bots.every((bot) => !field(bot as Record<string, unknown>, "busy"));
-      }, { timeout: hostTimeout(10_000) }).toBe(true);
     }
+    await expect.poll(async () => {
+      const { bots } = (await api("GET", "/api/bots?messages=0")).body;
+      return Array.isArray(bots) && bots.length > 0 && bots.every((bot) => !field(bot as Record<string, unknown>, "busy"));
+    }, { timeout: hostTimeout(10_000) }).toBe(true);
   }, hostTimeout(60_000));
 
   it("re-arms the room's ceiling once the person writes in it", async () => {
