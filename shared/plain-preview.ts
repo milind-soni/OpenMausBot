@@ -7,7 +7,8 @@ export function plainPreviewText(text: string): string {
   });
   const code: string[] = [];
   const park = (body: string) => {
-    code.push(body.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => `\\${escaped[Number(index)] ?? ""}`));
+    const expanded = body.replace(/\uE002(\d+)\uE003/g, (_match, index: string) => code[Number(index)] ?? "");
+    code.push(expanded.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => `\\${escaped[Number(index)] ?? ""}`));
     return `\uE002${code.length - 1}\uE003`;
   };
   // (a closing fence is the same character, at least as long as the opening)

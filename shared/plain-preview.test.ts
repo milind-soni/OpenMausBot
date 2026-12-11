@@ -42,6 +42,9 @@ describe("the one line a sidebar or a notification shows", () => {
     ["use ``a ``` b`` here", "use a ``` b here"],
     ["use ``first `\nsecond`` here", "use first ` second here"],
     ["use ``a`` and `b` here", "use a and b here"],
+    ["use ``before ` middle `\n~~~\nx\n~~~\nafter`` now", "use before ` middle ` x after now"],
+    ["use ``left `\n~~~\n**first**\n~~~\nbetween\n~~~\n_second_\n~~~\nright``", "use left ` **first** between _second_ right"],
+    ["use ``before `\n~~~\nx\\`y\n~~~\nafter`` now", "use before ` x\\`y after now"],
   ])("keeps literal code between matching backtick runs in %j", (input, expected) => {
     expect(plainPreviewText(input)).toBe(expected);
   });
