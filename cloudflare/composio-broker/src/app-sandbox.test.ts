@@ -162,6 +162,20 @@ describe("the apps' sandbox is never available on the managed service", () => {
     expect(created(h)).toHaveLength(2);
   });
 
+  it("tells an installation with no Session why it has none when Composio will not make one, and logs the reason", async () => {
+    const { h, owner } = await fixture();
+    h.composio.fail(400, creating);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const answer = await mcp(h, owner, list);
+    expect(answer.status).toBe(503);
+    expect(((await answer.json()) as { error: string }).error).toContain("Composio did not make a Session");
+    const logged = error.mock.calls.map(([line]) => String(line)).find((line) => line.includes("No Session for this installation"));
+    expect(JSON.parse(logged!)).toMatchObject({ id: owner.id, status: 400, error: expect.stringMatching(/\S/) });
+    expect(sessionRow(h, owner).session_id).toBeNull();
+    error.mockRestore();
+  });
+
   it("says so when Composio answers that a new Session has the sandbox on, and does not make Session after Session", async () => {
     const { h, owner } = await fixture();
     h.composio.echoSandbox(true);

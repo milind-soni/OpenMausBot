@@ -8,7 +8,7 @@ import type { OutboundRequestService } from "./outbound-requests.ts";
 import { CODE_SHOWN_MAX, outboundCard, type CardCall } from "./outbound-requests.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
-import { isScriptThread, SCRIPT_CANNOT_ASK } from "./routine-script-thread.ts";
+import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routine-script-thread.ts";
 
 /** How long a "Send on your behalf?" card waits on the person before it times out. */
 export const OUTBOUND_HOLD_MS = 9 * 60_000;
@@ -25,7 +25,14 @@ export interface OutboundHoldDeps {
   connectorThread: (botId: string, threadId: string) => { group?: GroupRecord } | null;
   activeGroupTurnForBot: (botId: string, threadId?: string) => { threadId: string } | null;
   notify: (notification: Notification | null) => void;
+  /** Whether the bot's run in this thread has nobody watching (a routine's run). */
+  isUnattended?: (botId: string, threadId: string) => boolean;
 }
+
+/** What a bot's unattended run is told at once, instead of a card nobody is there to answer. */
+export const UNATTENDED_CANNOT_FETCH = "OpenMausBot did not fetch this file: this run has nobody watching, and the app hands back a link to the "
+  + "file that opens for anyone, which needs the person's OK each time. Do not retry it in this run. Say which file is needed, so the "
+  + "person can ask for it in a chat.";
 
 export type OutboundHoldAnswer = { ok: true; approved: boolean } | { ok: false; text: string };
 
@@ -65,8 +72,14 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
       if (outboundCalls.some((call) => call.code === true && (JSON.stringify(call.arguments) ?? "").length > CODE_SHOWN_MAX)) return refuseOutbound(CODE_TOO_LONG);
       if (!sendsWithoutAsking(currentSender.outbound, fullAccess, opaque, asksEveryTime(outboundCalls))) {
+        // What the card and the refusals call it: a file fetch is not a send, and neither is a code run.
+        const fetchesFile = outboundCalls.some((call) => returnsFileLink(call.slug));
+        const fileOnly = outboundCalls.length > 0 && outboundCalls.every((call) => returnsFileLink(call.slug));
+        const did = fileOnly ? "fetch this file" : outboundCalls.some((call) => call.code === true) ? "run this" : "send this";
         // No one reads a script run's thread: a card there would wait on nobody.
-        if (isScriptThread(threadId)) return refuseOutbound(SCRIPT_CANNOT_ASK);
+        if (isScriptThread(threadId)) return refuseOutbound(fileOnly ? SCRIPT_CANNOT_FETCH : SCRIPT_CANNOT_ASK);
+        // Nor is anyone watching a routine's run: no rule lets a file fetch go by itself, so it is refused now rather than after the card times out.
+        if (fetchesFile && deps.isUnattended?.(currentSender.id, threadId)) return refuseOutbound(UNATTENDED_CANNOT_FETCH);
         const { app, calls, summary } = outboundCard(outboundCalls);
         const owner = connectorThread(currentSender.id, threadId);
         const held = outboundRequests.open({ botId: currentSender.id, threadId, tool: outboundTool, timeoutMs: holdMs });
@@ -75,13 +88,13 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           kind: "options",
           ...(owner?.group ? { from: { botId: currentSender.id, name: currentSender.name, color: currentSender.color } } : {}),
           card: {
-            title: "Send on your behalf?",
+            title: fileOnly ? "Get a file?" : "Send on your behalf?",
             subtitle: summary,
             options: ["Allow", "Deny"],
             requestId: held.requestId,
             tool: outboundTool,
-            held: HELD_NOTE["approval.held.outbound"],
-            heldCode: "approval.held.outbound",
+            held: HELD_NOTE[fileOnly ? "approval.held.fileLink" : "approval.held.outbound"],
+            heldCode: fileOnly ? "approval.held.fileLink" : "approval.held.outbound",
             outboundRequest: { tool: outboundTool, app, calls },
           },
         });
@@ -113,8 +126,8 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           }
           return refuseOutbound(
             answer === "timeout"
-              ? "OpenMausBot did not send this: nobody answered the approval in time. Ask the user before trying again."
-              : "OpenMausBot did not send this: the user declined. Do not retry it; ask the user what they would like instead.",
+              ? `OpenMausBot did not ${did}: nobody answered the approval in time. Ask the user before trying again.`
+              : `OpenMausBot did not ${did}: the user declined. Do not retry it; ask the user what they would like instead.`,
           );
         }
         return { ok: true, approved: true };
@@ -126,7 +139,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
       if (rule) {
         appendDecision(DATA_DIR, { threadId, botId: fresh.id, botName: fresh.name, tool: outboundTool, decision: "auto-approved", source: "outbound", rule });
       } else if (!approved) {
-        throw new Error("The outbound policy changed. Ask for approval again before sending.");
+        throw new Error("The outbound policy changed. Ask for approval again before trying this.");
       }
     },
   };

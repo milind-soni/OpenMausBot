@@ -212,7 +212,7 @@ async function createSession(env: Env, userId: string, authConfigs: AuthConfigMa
       ...(Object.keys(authConfigs).length ? { auth_configs: authConfigs } : {}),
     }),
   });
-  if (!response.ok) throw new Error(await upstreamError(response, `Session creation failed (${response.status})`));
+  if (!response.ok) throw Object.assign(new Error(await upstreamError(response, `Session creation failed (${response.status})`)), { status: response.status });
   const session = parseSession(sessionWireSchema.parse(await response.json()));
   if (session.userId && session.userId !== userId) throw new Error("Composio created a Session for another user");
   // Never expected. The sandbox's tools stay refused by name in proxyMcp, so this is loud rather than fatal.
@@ -464,7 +464,11 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
       touchLastSeen(installation, env, ctx);
       session = usable;
     } else {
-      session = replacement ?? await createSession(env, user, authConfigs);
+      // No Session to fall back on (a new installation, or one whose Session is gone): say why in the log and to the caller.
+      session = replacement ?? await createSession(env, user, authConfigs).catch((error: unknown) => {
+        console.error(JSON.stringify({ message: "No Session for this installation: Composio did not make one with the sandbox off", id: installation.id, status: (error as { status?: number }).status ?? null, error: error instanceof Error ? error.message : String(error) }));
+        throw json({ error: NO_SESSION }, 503);
+      });
       multiAccountUpgradeAttempted.add(session.sessionId);
       authConfigUpgradeAttempted.add(authConfigsKey(session.sessionId, authConfigs));
       sandboxOffSessions.add(session.sessionId);
@@ -485,6 +489,9 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
   }
   throw json({ error: "Connected apps changed. Try again." }, 503);
 }
+
+/** What an installation with no Session is told when Composio would not make one. */
+const NO_SESSION = "Connected apps could not start: Composio did not make a Session for this installation. Try again in a few minutes.";
 
 /** What a bot is told when a request names a sandbox tool. */
 const SANDBOX_REFUSAL = "This call was not performed. Running code on Composio's servers (COMPOSIO_REMOTE_WORKBENCH, "

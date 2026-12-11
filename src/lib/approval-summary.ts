@@ -71,10 +71,14 @@ export interface OutboundSummary {
 
 const OPAQUE_TOOL = "COMPOSIO_PROXY_EXECUTE";
 
-export function outboundSummary(card: Pick<OptionCardData, "outboundRequest" | "subtitle">): OutboundSummary | undefined {
+export function outboundSummary(card: Pick<OptionCardData, "outboundRequest" | "subtitle"> & Pick<Partial<OptionCardData>, "heldCode">): OutboundSummary | undefined {
   if (!card.outboundRequest) return undefined;
   const calls = outboundCalls(card);
   const app = outboundApp(calls);
+  // A file fetch sends nothing: the card asks about the file, and its note says why it asks.
+  if (card.heldCode === "approval.held.fileLink") {
+    return { headline: t("approval.outbound.getFile", { app: app ?? card.outboundRequest.app ?? "Composio" }), summary: collapseOutboundCalls(calls, app === null) };
+  }
   if (card.outboundRequest.tool === OPAQUE_TOOL) {
     return {
       headline: t("approval.outbound.runCode", { app: app ?? card.outboundRequest.app ?? "Composio" }),

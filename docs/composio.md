@@ -292,8 +292,10 @@ Composio can run code a bot writes on Composio's own servers (`COMPOSIO_REMOTE_W
 
 A tool that fetches a file (a download, an export, a mail attachment) is answered by Composio with a link to a copy on its storage, and that link opens for anyone who has it. So:
 
-- A tool whose name says it fetches a file (`…_DOWNLOAD_…`, `…_EXPORT_…`, `…_GET_ATTACHMENT`) shows the approval card every time, at every access level, and the card says the bot will get such a link.
-- In the answer to any call you did not approve on a card, a link to a stored file is replaced with a note. A tool that returns one without a name that says so therefore gives the bot no link.
+- A tool whose name says it fetches a file (`…_DOWNLOAD_…`, `…_EXPORT_…`, `…_GET_ATTACHMENT`) shows the approval card every time, at every access level. The card asks **Get a file?** and says the bot will get such a link.
+- With nobody there to answer the card, the call is refused at once: in a routine's run and in a routine's script. The bot is told to say which file is needed, so you can ask for it in a chat.
+- In the answer to any call you did not approve on a card, a link to a copy on Composio's storage is replaced with a note. A tool that returns one without a name that says so therefore gives the bot no link.
+- A link an app gives to a file of its own (a notes app's link to an image on that app's storage) is not Composio's copy and is left as it is.
 
 Files a bot attaches to an app tool (see [Files a tool takes](#files-a-tool-takes)) are a different path: the app uploads them itself and the bot never receives a link to them.
 

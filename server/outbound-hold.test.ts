@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
-import { asksEveryTime, createOutboundHold, sendsWithoutAsking, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
-import { SCRIPT_CANNOT_ASK, scriptThreadId } from "./routine-script-thread.ts";
+import { asksEveryTime, createOutboundHold, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH, scriptThreadId } from "./routine-script-thread.ts";
 import { CODE_SHOWN_MAX, OutboundRequestService } from "./outbound-requests.ts";
 
 type HoldBot = Parameters<OutboundHold["hold"]>[0]["bot"];
@@ -63,7 +63,7 @@ function setup(bot: HoldBot) {
     notify: (notification) => notified.push(notification),
   };
   const input = { bot, threadId: "t1", tool: "GMAIL_SEND_EMAIL", calls, opaque: false, fullAccess: false };
-  return { hold: createOutboundHold(deps), dataDir, appended, patches, activity, notified, outboundRequests, input };
+  return { hold: createOutboundHold(deps), deps, dataDir, appended, patches, activity, notified, outboundRequests, input };
 }
 
 const bot = (outbound: HoldBot["outbound"], notifications = true): HoldBot => ({ id: "b1", name: "Scout", color: "green", outbound, notifications });
@@ -252,8 +252,39 @@ describe("Full access with no sending rule of its own", () => {
     const held = setup(bot(undefined));
     const pending = held.hold.hold({ ...held.input, tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }], opaque: false, fullAccess: false, active: () => true });
     expect(held.appended[0].message.card!.subtitle).toContain("opens for anyone who has the link");
+    expect(held.appended[0].message.card).toMatchObject({ title: "Get a file?", heldCode: "approval.held.fileLink" });
     held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "deny" });
-    await pending;
+    const declined = await pending;
+    expect(declined).toEqual({ ok: false, text: expect.stringMatching(/^OpenMausBot did not fetch this file: the user declined/) });
+    expect(JSON.stringify([declined, held.appended[0].message.card!.title, held.appended[0].message.card!.held])).not.toMatch(/\bsend/i);
+  });
+
+  it("refuses a file fetch at once where nobody is watching, at every rule, and posts no card", async () => {
+    const attachment = { tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }] };
+    for (const rule of [undefined, { policy: "allow" as const }, { policy: "ask" as const }]) {
+      for (const fullAccess of [false, true]) {
+        const held = setup(bot(rule));
+        const watched: string[] = [];
+        const hold = createOutboundHold({ ...held.deps, isUnattended: (botId, threadId) => (watched.push(`${botId}/${threadId}`), true) });
+        const answer = await hold.hold({ ...held.input, ...attachment, fullAccess, active: () => true });
+        expect(answer).toEqual({ ok: false, text: UNATTENDED_CANNOT_FETCH });
+        expect(watched).toEqual(["b1/t1"]);
+        expect(held.appended).toEqual([]);
+        expect(held.notified).toEqual([]);
+      }
+    }
+    expect(UNATTENDED_CANNOT_FETCH).not.toMatch(/\bsend/i);
+
+    // A send in the same unattended run still follows the bot's sending rule: this refusal is for file fetches only.
+    const sends = setup(bot({ policy: "allow" }));
+    const hold = createOutboundHold({ ...sends.deps, isUnattended: () => true });
+    expect(await hold.hold({ ...sends.input, active: () => true })).toEqual({ ok: true, approved: false });
+
+    // A script is told the same at once, in words for a script.
+    const script = setup(bot({ policy: "allow" }));
+    expect(await script.hold.hold({ ...script.input, ...attachment, threadId: scriptThreadId("r1"), active: () => true })).toEqual({ ok: false, text: SCRIPT_CANNOT_FETCH });
+    expect(SCRIPT_CANNOT_FETCH).not.toMatch(/\bsend/i);
+    expect(script.appended).toEqual([]);
   });
 
   it("below Full access, Send without asking still asks before a call it cannot inspect", async () => {

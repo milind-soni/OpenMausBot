@@ -15,7 +15,7 @@ describe("file links in a connected-app answer", () => {
   it.each([
     ["Composio's own storage", "https://storage.composio.dev/files/abc/report.pdf?token=1"],
     ["a signed link on the object storage behind it", "https://temp.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/proj/people.csv?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc"],
-    ["a signed S3 link", "https://composio-files.s3.us-east-1.amazonaws.com/out/people.csv?X-Amz-Credential=a&X-Amz-Signature=abc"],
+    ["a signed S3 link in a bucket named for it", "https://composio-files.s3.us-east-1.amazonaws.com/out/people.csv?X-Amz-Credential=a&X-Amz-Signature=abc"],
   ])("takes out a link on %s and leaves the answer readable JSON", (_label, link) => {
     const { text, data } = scrub({ file: { name: "people.csv", mimetype: "text/csv", s3url: link }, also: `see ${link} for the file` });
     expect(text).not.toContain(new URL(link).hostname);
@@ -25,7 +25,7 @@ describe("file links in a connected-app answer", () => {
   });
 
   it("takes out whatever an `s3url` field holds, on any host", () => {
-    expect(scrub({ s3url: "https://files.example.test/x.pdf", s3_url: "https://cdn.example.test/y.pdf" }).data).toEqual({ s3url: FILE_LINK_WITHHELD, s3_url: FILE_LINK_WITHHELD });
+    expect(scrub({ s3url: "https://files.example.test/x.pdf", s3_url: "https://cdn.example.test/y.pdf?a=1\\u0026b=2" }).data).toEqual({ s3url: FILE_LINK_WITHHELD, s3_url: FILE_LINK_WITHHELD });
   });
 
   it("reads a link whose slashes are escaped", () => {
@@ -36,9 +36,47 @@ describe("file links in a connected-app answer", () => {
     expect(() => JSON.parse((JSON.parse(text) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text)).not.toThrow();
   });
 
-  it("withholds an app's own signed storage link too: deliberately, since it opens for anyone just the same", () => {
-    const notion = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/img.png?X-Amz-Credential=a&X-Amz-Signature=def";
-    expect(scrub({ image: notion }).data).toEqual({ image: FILE_LINK_WITHHELD });
+  it.each([
+    ["\\u0026 as some JSON writers put it", (link: string) => link.replaceAll("&", "\\u0026")],
+    ["&amp; as in a mail's HTML", (link: string) => link.replaceAll("&", "&amp;")],
+  ])("takes out a signed link whose & is written %s", (_label, write) => {
+    const link = "https://temp.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/proj/people.csv?X-Amz-Algorithm=AWS4&X-Amz-Credential=cred&X-Amz-Signature=abc";
+    const raw = `{"result":{"content":[{"type":"text","text":"<a href='${write(link)}'>file</a> and ${write(link)} end"}]}}`;
+    const text = new TextDecoder().decode(withheldFileLinks(new TextEncoder().encode(raw)));
+    expect(text).not.toContain("r2.cloudflarestorage.com");
+    expect(text).not.toContain("X-Amz-Signature");
+    expect((JSON.parse(text) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text).toBe(`<a href='${FILE_LINK_WITHHELD}'>file</a> and ${FILE_LINK_WITHHELD} end`);
+  });
+
+  it("leaves an app's own signed storage link in place: it is that app's answer, not a copy Composio staged", () => {
+    const own = { image: "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/img.png?X-Amz-Credential=a&X-Amz-Signature=def", about: "see composio.dev" };
+    const bytes = answer(own);
+    expect(withheldFileLinks(bytes)).toBe(bytes);
+  });
+
+  // Text an outside party wrote (a mail body) reaches these patterns on the server's one thread. Quadratic matching on
+  // 4 MB would take hours; linear takes milliseconds, so two seconds is a bound with room for a slow machine.
+  it.each([
+    ["backslashes", "\\".repeat(4_000_000)],
+    ["backslashes after an s3url field", `"s3url${"\\".repeat(2_000_000)}`],
+    ["quotes and backslashes", '\\"'.repeat(1_500_000)],
+    ["s3url fields that never close", '"s3url" '.repeat(400_000)],
+    ["white space after an s3url field", `"s3url"${" ".repeat(3_000_000)}x`],
+    ["link starts", "https://".repeat(500_000)],
+    ["links ending in backslash runs", `https://composio.dev/a${"\\".repeat(64)} `.repeat(40_000)],
+    ["escaped slashes that never end", `https:${"\\/".repeat(1_300_000)}`],
+    ["ampersand starts", `https://storage.composio.dev/a?${"&amp".repeat(900_000)}`],
+    ["unicode-escape starts", `https://storage.composio.dev/a?${"\\u002".repeat(600_000)}`],
+  ])("scrubs megabytes of %s in time that grows with the text, not its square", (_label, hostile) => {
+    const body = new TextEncoder().encode(`{"t":"https://storage.composio.dev/x s3url composio ${hostile}"}`);
+    const started = performance.now();
+    withheldFileLinks(body);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it("does not scan an answer that names none of the storage it looks for", () => {
+    const bytes = new TextEncoder().encode(`{"t":"https://example.test/a ${"\\".repeat(1_000_000)}"}`);
+    expect(withheldFileLinks(bytes)).toBe(bytes);
   });
 
   it("leaves every other link alone, and an answer without one byte for byte", () => {
@@ -46,7 +84,7 @@ describe("file links in a connected-app answer", () => {
       signIn: "https://connect.composio.dev/link/lk_123",
       app: "https://docs.google.com/document/d/abc/edit",
       // An unsigned object-storage address is not a link that opens a private file.
-      plain: "https://public-site.s3.amazonaws.com/logo.png",
+      plain: "https://composio-public.s3.amazonaws.com/logo.png",
       page: "https://example.test/?sig=1",
     };
     const bytes = answer(kept);
