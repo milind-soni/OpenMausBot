@@ -44,6 +44,11 @@ export function routineRunNeedsReview(run: Pick<RoutineRun, "status" | "attentio
   return run.status === "completed" && needsInputQuestion(reply ?? run.output ?? "") !== undefined;
 }
 
+/** The person's own line for a finished run's phone alert: only a run that fully succeeded and posts its own report carries it. */
+export function routineRunPushLine(run: Pick<RoutineRun, "partial" | "deliver" | "pushLine">): string | undefined {
+  return run.partial || run.deliver === "brief" ? undefined : run.pushLine;
+}
+
 function inHostZone(at: number, locale: string, options: Intl.DateTimeFormatOptions): string {
   const format = (timeZone: string) => new Intl.DateTimeFormat(locale, { ...options, timeZone }).format(at);
   try { return format(hostTimeZone()); } catch { return format("UTC"); }
