@@ -1005,7 +1005,7 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.inputSchema.required).toEqual(["title", "message"]);
-    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back"]);
+    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "carry_context", "context_messages", "private", "autorun", "folder", "model_selection", "report_back"]);
     expect(start.description).toMatch(/^Use for separate jobs asked for, or a second model's opinion\. Opens a job on yourself/);
     expect(start.description).toContain('use coordinate_bots for teammates (thread "new" opens a fresh thread on them)');
     expect(start.description).toContain("do not retry it");
@@ -1106,6 +1106,15 @@ describe("agents-proxy MCP surface", () => {
     const failed = await callTool("start_thread", { title: "QA: PR #3", message: "Review the reset fix." });
     expect(failed.result.isError).toBe(true);
     expect(failed.result.content[0].text).toContain("could not start: provider unavailable");
+  });
+
+  it("start_thread forwards a bounded private context fork and explains deferred autorun", async () => {
+    threadResponse = { threadId: "thread-private", title: "Continue launch", botId: "bot-asker", botName: "Asker", self: true, state: "idle", private: true, autorun: false };
+    const result = await callTool("start_thread", { title: "Continue launch", message: "Finish the decision.", carry_context: "recent", context_messages: 5, private: true, autorun: false });
+    expect(result.result.isError).toBeFalsy();
+    expect(result.result.content[0].text).toContain("autorun off");
+    expect(lastThreadBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", title: "Continue launch", message: "Finish the decision.",
+      carryContext: "recent", contextMessages: 5, private: true, autorun: false });
   });
 
   it("start_thread refuses a missing title or message locally, and hands a harness refusal to the model", async () => {

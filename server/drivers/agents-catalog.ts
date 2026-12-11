@@ -271,13 +271,17 @@ const TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Use for separate jobs asked for, or a second model's opinion. Opens a job on yourself: one conversation with its own history and its own run, shown to the person as a row under you, without switching the person's selected conversation. Each job is its own (one review per pull request); for a second opinion, model_selection from list_models, report_back true. The title becomes the row's name, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
+      "Use for separate jobs asked for, or a second model's opinion. Opens a job on yourself: one conversation with its own history and its own run, shown to the person as a row under you, without switching the person's selected conversation. Each job is its own (one review per pull request); for a second opinion, model_selection from list_models, report_back true. The title becomes the row's name, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation unless carry_context is recent. carry_context recent adds redacted recent text (context_messages 1-30, default 15) as historical data; private true keeps the thread and receipt out of a source room; autorun false saves the opening without running it. These three options are only for yourself; private cannot report_back. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         title: { type: "string", description: "The thread's name: one short line, at most 80 characters, specific enough to tell it apart from the others (for example \"QA: PR #412 login fix\")." },
         message: { type: "string", description: "The complete first message of the thread — everything the run needs, since it will not see this conversation." },
+        carry_context: { type: "string", enum: ["none", "recent"], description: "recent carries redacted recent source text as historical data; default none." },
+        context_messages: { type: "integer", minimum: 1, maximum: 30, description: "Recent messages to carry with carry_context recent; default 15." },
+        private: { type: "boolean", description: "Keep the new thread private to the requester and leave no receipt in the source room; default false." },
+        autorun: { type: "boolean", description: "false saves the first message without starting a run; default true." },
         folder: { type: "string", description: "Optional: the name of one of your existing folders to file the thread under. Leave out unless the person named one." },
         model_selection: {
           type: "object",
