@@ -139,7 +139,7 @@ function redirectOf(command: string): { path: string; append: boolean } | null {
 /** A fetch from the web (curl or wget to an http address) with nothing sent: a read, but one a workflow needs again. */
 const FETCH = /(?:^|[\s;&|(])(?:curl|wget)\s[^|;&]*https?:\/\//;
 /** An input the driver clipped, or a value the server masked: the call can't be repeated as recorded. */
-const CLIPPED = /\[(?:additional data|large content|binary content) omitted\]|••••••|«redacted \d+ chars»/;
+const CLIPPED = /\[(?:(?:additional data|large content|binary content) omitted|… preview shortened)\]|••••••|«redacted \d+ chars»/;
 
 function parse(text: string | undefined): Record<string, unknown> | undefined {
   if (!text) return undefined;
@@ -171,6 +171,32 @@ function slugParts(slug: string): { app: string; words: string } {
   const two = tokens.length > 2 ? `${tokens[0]}_${tokens[1]}` : "";
   const appTokens = TWO_WORD_APPS.has(two) ? 2 : 1;
   return { app: tokens.slice(0, appTokens).join("").toLowerCase(), words: sentence(tokens.slice(appTokens).join(" ")) };
+}
+
+/** A top-level text field of a tool input, also read from a preview cut too short to parse. */
+function inputField(raw: string, input: Record<string, unknown> | undefined, key: string): string | undefined {
+  if (input) return text(input[key]);
+  const found = new RegExp(`^ {2}"${key}": ("(?:[^"\\\\]|\\\\.)*")`, "m").exec(raw)?.[1];
+  return found ? text(parse(`{"value":${found}}`)?.value) : undefined;
+}
+
+/** Antigravity titles its rows for people ("MCP Tool exec", "File notes.md", a command's first line) and names the call
+ * in capitalized input keys. Such a row in the names and keys every other engine uses; any other row as it is. */
+function plainRow(message: RunMessage): RunMessage {
+  const tool = message.tool;
+  if (message.kind !== "activity" || !tool?.input || tool.name.startsWith("mcp__")) return message;
+  const raw = tool.input;
+  const input = parse(raw);
+  const as = (name: string, given: unknown): RunMessage => ({ ...message, tool: { ...tool, name, input: input ? JSON.stringify(given) : raw } });
+  const server = tool.name.startsWith("MCP Tool ") ? inputField(raw, input, "ServerName") : undefined;
+  const called = server && inputField(raw, input, "ToolName");
+  if (called) return as(`mcp__${server}__${called}`, input?.Arguments ?? {});
+  if (input && input.command === undefined && text(input.CommandLine)) return as("shell", { command: input.CommandLine, ...(text(input.Cwd) ? { cwd: input.Cwd } : {}) });
+  const path = tool.name.startsWith("File ") ? inputField(raw, input, "Path") : undefined;
+  if (!path) return message;
+  const has = (key: string) => (input ? input[key] !== undefined : raw.includes(`\n  "${key}": `));
+  if (has("Replacement")) return as("Edit", { ...input, file_path: path });
+  return has("Content") ? as("Write", { file_path: path, content: input?.Content }) : as("Read", { file_path: path });
 }
 
 /** The server and bare tool of an MCP name (mcp__composio__GMAIL_SEND_EMAIL); a bare name has no server. */
@@ -238,7 +264,8 @@ export const RUN_STEP_MARK = "skillBurgerRun";
 export const isRunStep = (input: string | undefined): boolean => Boolean(input?.includes(`"${RUN_STEP_MARK}"`));
 
 /** The layers one tool message stands for: none, one, or one per app of a multi-app call. */
-export function layersOf(message: RunMessage, live: ReadonlySet<string> = new Set()): BurgerLayer[] {
+export function layersOf(recorded: RunMessage, live: ReadonlySet<string> = new Set()): BurgerLayer[] {
+  const message = plainRow(recorded);
   const { server, bare } = splitName(message.tool?.name ?? "");
   return layersIn(message, live).map((layer) => ({ ...layer, where: layer.where ?? whereOf(layer, server, bare) }));
 }
@@ -357,7 +384,7 @@ export interface ComputerRow { id: string; tool: string; ok: boolean; input?: Re
 
 /** Every desktop tool call of the run since the person's last ask, in order, as the chat stored them. */
 export function computerRows(messages: readonly RunMessage[]): ComputerRow[] {
-  return messages.slice(askIndex(messages) + 1).flatMap((message) => {
+  return messages.slice(askIndex(messages) + 1).map(plainRow).flatMap((message) => {
     const tool = message.tool;
     if (message.kind !== "activity" || !tool?.name || STATUS_ROW.test(tool.name) || isServerRow(message) || isRunStep(tool.input)) return [];
     const { server, bare } = splitName(tool.name);
@@ -464,7 +491,8 @@ function writesTo(layer: BurgerLayer): { file: string; append: boolean } | null 
 }
 
 /** A read the run made that leaves no layer: a page looked at, a file or listing read. */
-function looked(message: RunMessage): boolean {
+function looked(recorded: RunMessage): boolean {
+  const message = plainRow(recorded);
   const tool = message.tool;
   if (message.kind !== "activity" || !tool?.name || isServerRow(message) || tool.ok === false) return false;
   const { bare } = splitName(tool.name);
