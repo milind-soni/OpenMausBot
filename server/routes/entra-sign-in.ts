@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { appendAdminAction } from "../admin-activity.ts";
+import { appendAdminAction, appendAdminActionDurable } from "../admin-activity.ts";
 import { EntraOidc, EntraOidcError, ENTRA_FLOW_COOKIE } from "../entra-oidc.ts";
 import { labelFromUserAgent, parseCookies, requestSource, serializeSessionCookie } from "../request-auth.ts";
 import { cookieMaxAgeSeconds, type SessionRegistry } from "../sessions.ts";
@@ -17,6 +17,8 @@ export interface EntraSignInRouteDeps {
   sessions: Pick<SessionRegistry, "issueEntra">;
   cookieName: string;
   dataDir: string;
+  podIdentity?: string;
+  writeAudit?: typeof appendAdminActionDurable;
 }
 
 function headers(res: ServerResponse): void {
@@ -24,9 +26,17 @@ function headers(res: ServerResponse): void {
   res.setHeader("referrer-policy", "no-referrer");
 }
 
-function failure(res: ServerResponse, error: EntraOidcError, requestId: string, dataDir: string): void {
+async function failure(res: ServerResponse, error: EntraOidcError, requestId: string, route: string, deps: EntraSignInRouteDeps): Promise<void> {
   const status = error.kind === "provider" ? 502 : 401;
-  appendAdminAction(dataDir, { category: "session", action: `session.entra_${error.kind}`, after: { requestId, outcome: error.kind }, actor: { kind: "worker" } });
+  try {
+    await (deps.writeAudit ?? appendAdminActionDurable)(deps.dataDir, {
+      category: "session", action: `session.entra_${error.kind}`,
+      after: { requestId, outcome: error.kind, route, podIdentity: deps.podIdentity ?? process.env.HOSTNAME ?? "unknown", ...error.flowDiagnostic },
+      actor: { kind: "worker" },
+    });
+  } catch {
+    console.error("entra sign-in: durable diagnostic audit failed");
+  }
   res.writeHead(status, { "content-type": "text/html; charset=utf-8", "set-cookie": FLOW_COOKIE });
   res.end(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Microsoft sign-in</title><main><h1>Microsoft sign-in</h1><p role="alert">${MESSAGES[error.kind]}</p><p><a href="/">Return to OpenMausBot</a></p></main></html>`);
 }
@@ -50,7 +60,7 @@ export async function entraSignInRoute(deps: EntraSignInRouteDeps, req: Incoming
       });
       res.end();
     } catch (error) {
-      failure(res, error instanceof EntraOidcError ? error : new EntraOidcError("provider"), requestId, deps.dataDir);
+      await failure(res, error instanceof EntraOidcError ? error : new EntraOidcError("provider"), requestId, path, deps);
     }
     return true;
   }
@@ -76,7 +86,7 @@ export async function entraSignInRoute(deps: EntraSignInRouteDeps, req: Incoming
     });
     res.end();
   } catch (error) {
-    failure(res, error instanceof EntraOidcError ? error : new EntraOidcError("validation"), requestId, deps.dataDir);
+    await failure(res, error instanceof EntraOidcError ? error : new EntraOidcError("validation"), requestId, path, deps);
   }
   return true;
 }

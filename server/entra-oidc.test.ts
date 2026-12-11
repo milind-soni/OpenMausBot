@@ -156,6 +156,61 @@ describe("Entra discovery, Code+S256 and certificate assertions", () => {
 });
 
 describe("flow replay and ID-token validation", () => {
+  it.each([
+    { subreason: "cookie_missing", cookie: () => undefined, source: "test-source", query: (state: string) => `code=code&state=${state}` },
+    { subreason: "cookie_shape", cookie: () => "not-a-flow-cookie", source: "test-source", query: (state: string) => `code=code&state=${state}` },
+    { subreason: "duplicate_parameter", cookie: (value: string) => value, source: "test-source", query: (state: string) => `code=code&code=other&state=${state}` },
+    { subreason: "provider_error", cookie: (value: string) => value, source: "test-source", query: (state: string) => `error=access_denied&state=${state}` },
+    { subreason: "callback_shape", cookie: (value: string) => value, source: "test-source", query: () => "code=code&state=bad-state" },
+    { subreason: "flow_not_found", cookie: () => "a".repeat(43), source: "test-source", query: (state: string) => `code=code&state=${state}` },
+    { subreason: "flow_expired", cookie: (value: string) => value, source: "test-source", query: (state: string) => `code=code&state=${state}`, expired: true },
+    { subreason: "source_mismatch", cookie: (value: string) => value, source: "other-source", query: (state: string) => `code=code&state=${state}` },
+    { subreason: "state_mismatch", cookie: (value: string) => value, source: "test-source", query: () => `code=code&state=${"a".repeat(43)}` },
+  ])("classifies $subreason without exchanging the code", async ({ subreason, cookie, source, query, expired }) => {
+    const h = await harness();
+    const { started, authorization } = await h.begin();
+    if (expired) {
+      const clock = Date.now();
+      (h.oidc as unknown as { now: () => number }).now = () => clock + ENTRA_FLOW_TTL_MS + 1;
+    }
+    const error = await h.oidc.callback(new URL(`${h.config.callbackUrl}?${query(authorization.searchParams.get("state")!)}`), cookie(started.flowCookie), source).catch(value => value);
+    expect(error).toMatchObject({ kind: "flow", flowDiagnostic: { subreason } });
+    expect(h.calls.token).toBe(0);
+  });
+
+  it("accepts and ignores session_state", async () => {
+    const h = await harness();
+    const { started, authorization } = await h.begin();
+    const state = authorization.searchParams.get("state")!;
+    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${state}&session_state=fixture-session-state`), started.flowCookie, "test-source")).resolves.toMatchObject({ user: { role: "admin" } });
+    expect(h.calls.token).toBe(1);
+  });
+
+  it.each(["code", "state", "error", "error_description", "nonce", "client_id", "redirect_uri"] as const)("records only the duplicate parameter name for %s", async parameter => {
+    const h = await harness();
+    const { started, authorization } = await h.begin();
+    const initial = parameter === "code" || parameter === "state" ? "" : `&${parameter}=initial`;
+    const url = new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}${initial}`);
+    url.searchParams.append(parameter, "sensitive-duplicate-value");
+    const error = await h.oidc.callback(url, started.flowCookie, "test-source").catch(value => value);
+    expect(error).toMatchObject({ kind: "flow", flowDiagnostic: { subreason: "duplicate_parameter", parameter } });
+    expect(JSON.stringify(error.flowDiagnostic)).not.toContain("sensitive-duplicate-value");
+    expect(h.calls.token).toBe(0);
+  });
+
+  it.each([
+    ["AADSTS65001", "AADSTS65001"],
+    ["access_denied", "access_denied"],
+    ["bad error with secrets", "unrecognized"],
+    [`${"A".repeat(65)}`, "unrecognized"],
+  ])("bounds provider error diagnostic %s", async (value, expected) => {
+    const h = await harness();
+    const { started, authorization } = await h.begin();
+    const error = await h.oidc.callback(new URL(`${h.config.callbackUrl}?error=${encodeURIComponent(value)}&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source").catch(value => value);
+    expect(error).toMatchObject({ kind: "flow", flowDiagnostic: { subreason: "provider_error", providerError: expected } });
+    expect(h.calls.token).toBe(0);
+  });
+
   it("binds state to the source and cookie and consumes a flow before exchange", async () => {
     const h = await harness();
     const { started, authorization } = await h.begin();
@@ -165,7 +220,7 @@ describe("flow replay and ID-token validation", () => {
     const second = await h.begin();
     const url = new URL(`${h.config.callbackUrl}?code=code&state=${second.authorization.searchParams.get("state")}`);
     await h.oidc.callback(url, second.started.flowCookie, "test-source");
-    await expect(h.oidc.callback(url, second.started.flowCookie, "test-source")).rejects.toMatchObject({ kind: "flow" });
+    await expect(h.oidc.callback(url, second.started.flowCookie, "test-source")).rejects.toMatchObject({ kind: "flow", flowDiagnostic: { subreason: "flow_not_found" } });
     expect(h.calls.token).toBe(1);
   });
 
