@@ -1,15 +1,15 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
-import { EntraOidc, EntraOidcError } from "../entra-oidc.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EntraOidc, EntraOidcError, type EntraFlowDiagnostic } from "../entra-oidc.ts";
 import { SessionRegistry } from "../sessions.ts";
-import { entraSignInRoute } from "./entra-sign-in.ts";
+import { entraSignInRoute, type EntraSignInRouteDeps } from "./entra-sign-in.ts";
 import { TEST_ADMIN_OID, TEST_ISSUER, TEST_TENANT } from "../testing/entra-test-fixtures.ts";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 function response() {
   const headers = new Map<string, unknown>();
   let body = "", status = 0;
@@ -55,6 +55,64 @@ describe("public Entra routes", () => {
     const cookies = r.headers.get("set-cookie") as string[];
     expect(cookies[1]).toMatch(/session=omb_sess_.*HttpOnly.*SameSite=Lax.*Max-Age=28(799|800).*Secure/);
     expect(r.body()).not.toContain("secret");
+  });
+
+  it.each([
+    { subreason: "cookie_missing" },
+    { subreason: "cookie_shape" },
+    { subreason: "duplicate_parameter", parameter: "code" },
+    { subreason: "provider_error", providerError: "access_denied" },
+    { subreason: "callback_shape" },
+    { subreason: "flow_not_found" },
+    { subreason: "flow_expired" },
+    { subreason: "source_mismatch", sourceEqual: false as const },
+    { subreason: "state_mismatch" },
+  ] satisfies EntraFlowDiagnostic[])("durably records $subreason before the unchanged generic response", async flowDiagnostic => {
+    const h = fixture(), r = response();
+    let audited = false;
+    let row: Record<string, unknown> | undefined;
+    const writeAudit: NonNullable<EntraSignInRouteDeps["writeAudit"]> = async (_dataDir, value) => {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      row = value;
+      audited = true;
+    };
+    const end = r.res.end.bind(r.res);
+    r.res.end = ((value?: string) => { expect(audited).toBe(true); return end(value); }) as ServerResponse["end"];
+    const entra = { callback: async () => { throw new EntraOidcError("flow", flowDiagnostic); } } as unknown as EntraOidc;
+    await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir, podIdentity: "fixture-pod", writeAudit }, request("/api/auth/entra/callback?code=raw-code&state=raw-state", `__Host-omb_entra_flow=${"a".repeat(43)}`), r.res, new URL("https://app.example.com/api/auth/entra/callback?code=raw-code&state=raw-state"));
+    expect(r.status()).toBe(401);
+    expect(r.body()).toBe('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Microsoft sign-in</title><main><h1>Microsoft sign-in</h1><p role="alert">This Microsoft sign-in expired, was already used, or was denied. Start again.</p><p><a href="/">Return to OpenMausBot</a></p></main></html>');
+    expect(row).toMatchObject({ category: "session", action: "session.entra_flow", after: { outcome: "flow", route: "/api/auth/entra/callback", podIdentity: "fixture-pod", ...flowDiagnostic } });
+    expect(row?.after).toMatchObject({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(JSON.stringify(row)).not.toMatch(/raw-code|raw-state|192\.0\.2\.1|a{43}/);
+  });
+
+  it("persists a timestamped redacted diagnostic before responding", async () => {
+    const h = fixture(), r = response();
+    const entra = { callback: async () => { throw new EntraOidcError("flow", { subreason: "cookie_missing" }); } } as unknown as EntraOidc;
+    const query = "code=raw-code&state=raw-state&error_description=raw-description&nonce=raw-nonce&code_verifier=raw-pkce&client_assertion=raw-assertion&access_token=raw-token";
+    const req = request(`/api/auth/entra/callback?${query}`, `__Host-omb_entra_flow=${"b".repeat(43)}`);
+    req.headers["x-forwarded-for"] = "198.51.100.8";
+    await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir, podIdentity: "fixture-pod" }, req, r.res, new URL(`https://app.example.com/api/auth/entra/callback?${query}`));
+    const directory = join(h.dir, "admin-activity");
+    const text = readdirSync(directory).map(file => readFileSync(join(directory, file), "utf8")).join("");
+    const row = JSON.parse(text.trim());
+    expect(row).toMatchObject({ category: "session", action: "session.entra_flow", after: { outcome: "flow", subreason: "cookie_missing", route: "/api/auth/entra/callback", podIdentity: "fixture-pod" } });
+    expect(Date.parse(row.at)).not.toBeNaN();
+    expect(text).not.toMatch(/raw-code|raw-state|raw-description|raw-nonce|raw-pkce|raw-assertion|raw-token|192\.0\.2\.1|198\.51\.100\.8|b{43}/);
+    expect(r.body()).not.toMatch(/raw-code|raw-state|raw-description|raw-nonce|raw-pkce|raw-assertion|raw-token|192\.0\.2\.1|198\.51\.100\.8|b{43}/);
+  });
+
+  it("preserves the public failure and logs only a safe operational error when durable audit fails", async () => {
+    const h = fixture(), r = response();
+    const operational = vi.spyOn(console, "error").mockImplementation(() => {});
+    const entra = { callback: async () => { throw new EntraOidcError("flow", { subreason: "state_mismatch" }); } } as unknown as EntraOidc;
+    await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir, writeAudit: async () => { throw new Error("raw-code raw-state cookie secret 192.0.2.1"); } }, request("/api/auth/entra/callback?code=raw-code&state=raw-state"), r.res, new URL("https://app.example.com/api/auth/entra/callback?code=raw-code&state=raw-state"));
+    expect(r.status()).toBe(401);
+    expect(r.body()).toContain("This Microsoft sign-in expired, was already used, or was denied. Start again.");
+    expect(operational).toHaveBeenCalledExactlyOnceWith("entra sign-in: durable diagnostic audit failed");
+    expect(JSON.stringify(operational.mock.calls)).not.toMatch(/raw-code|raw-state|cookie secret|192\.0\.2\.1/);
+    operational.mockRestore();
   });
 
   it.each(["flow", "provider", "validation"] as const)("returns an accessible generic %s failure", async kind => {

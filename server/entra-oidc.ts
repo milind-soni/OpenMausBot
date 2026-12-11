@@ -21,12 +21,22 @@ type Flow = { idHash: string; stateHash: string; nonce: string; verifier: string
 type VerificationKey = Awaited<ReturnType<typeof importJWK>>;
 type CachedKeys = { at: number; keys: Map<string, VerificationKey> };
 
+export type EntraFlowSubreason = "cookie_missing" | "cookie_shape" | "duplicate_parameter" | "provider_error" | "callback_shape" | "flow_not_found" | "flow_expired" | "source_mismatch" | "state_mismatch";
+export type EntraFlowDiagnostic = {
+  subreason: EntraFlowSubreason;
+  parameter?: "code" | "state" | "error" | "error_description" | "nonce" | "client_id" | "redirect_uri";
+  providerError?: string;
+  sourceEqual?: false;
+};
+
 export class EntraOidcError extends Error {
   readonly kind: "flow" | "provider" | "validation";
-  constructor(kind: "flow" | "provider" | "validation") {
+  readonly flowDiagnostic?: EntraFlowDiagnostic;
+  constructor(kind: "flow" | "provider" | "validation", flowDiagnostic?: EntraFlowDiagnostic) {
     super(kind);
     this.name = "EntraOidcError";
     this.kind = kind;
+    this.flowDiagnostic = flowDiagnostic;
   }
 }
 
@@ -96,17 +106,25 @@ export class EntraOidc {
   }
 
   async callback(url: URL, flowCookie: string | undefined, source: string): Promise<EntraCallbackResult> {
-    if (!flowCookie || !/^[A-Za-z0-9_-]{43}$/.test(flowCookie)) throw new EntraOidcError("flow");
-    for (const name of ["code", "state", "error", "error_description", "nonce", "client_id", "redirect_uri"]) {
-      if (url.searchParams.getAll(name).length > 1) throw new EntraOidcError("flow");
+    if (!flowCookie) throw new EntraOidcError("flow", { subreason: "cookie_missing" });
+    if (!/^[A-Za-z0-9_-]{43}$/.test(flowCookie)) throw new EntraOidcError("flow", { subreason: "cookie_shape" });
+    for (const name of ["code", "state", "error", "error_description", "nonce", "client_id", "redirect_uri"] as const) {
+      if (url.searchParams.getAll(name).length > 1) throw new EntraOidcError("flow", { subreason: "duplicate_parameter", parameter: name });
     }
-    if (url.searchParams.has("error")) throw new EntraOidcError("flow");
+    if (url.searchParams.has("error")) {
+      const value = url.searchParams.get("error") ?? "";
+      const providerError = /^[A-Za-z0-9_]{1,64}$/.test(value) ? value : "unrecognized";
+      throw new EntraOidcError("flow", { subreason: "provider_error", providerError });
+    }
     const code = url.searchParams.get("code"), state = url.searchParams.get("state");
-    if (!code || !state || code.length > 4_096 || !/^[A-Za-z0-9_-]{43}$/.test(state)) throw new EntraOidcError("flow");
+    if (!code || !state || code.length > 4_096 || !/^[A-Za-z0-9_-]{43}$/.test(state)) throw new EntraOidcError("flow", { subreason: "callback_shape" });
     const idHash = digest(flowCookie);
     const flow = this.flows.get(idHash);
     this.flows.delete(idHash);
-    if (!flow || flow.expiresAt <= this.now() || flow.source !== source || flow.stateHash !== digest(state)) throw new EntraOidcError("flow");
+    if (!flow) throw new EntraOidcError("flow", { subreason: "flow_not_found" });
+    if (flow.expiresAt <= this.now()) throw new EntraOidcError("flow", { subreason: "flow_expired" });
+    if (flow.source !== source) throw new EntraOidcError("flow", { subreason: "source_mismatch", sourceEqual: false });
+    if (flow.stateHash !== digest(state)) throw new EntraOidcError("flow", { subreason: "state_mismatch" });
     const idToken = await this.exchange(code, flow);
     const claims = await this.validateIdToken(idToken, flow.nonce);
     if (!Array.isArray(claims.roles) || claims.roles.some(role => typeof role !== "string")) throw new EntraOidcError("validation");
