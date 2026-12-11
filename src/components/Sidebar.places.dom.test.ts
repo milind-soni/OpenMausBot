@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Every place of the person's own in the real Sidebar (behind `features.allPlaces`): two or more places are grouped under
+// Every place of the person's own in the real Sidebar: two or more places are grouped under
 // a header each, with a pill that narrows the list to one; with main sending no `places`, or one place, the sidebar is
 // exactly as it was.
 import { act, createElement } from "react";
