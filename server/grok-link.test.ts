@@ -98,8 +98,10 @@ describe("the MCP link on My Cloud", () => {
     expect(dials).toHaveLength(1);
     writeFileSync(keyFile!, `${SECRET}\n`);
     make();
-    await new Promise((soon) => setImmediate(soon));
-    await new Promise((soon) => setImmediate(soon));
+    // Deleting the kept key happens a few awaits deep; two immediate ticks are not enough on a loaded runner, so wait
+    // for it (bounded), and let the deadline run out into the assertion if the key is never removed.
+    const deadline = Date.now() + 2_000;
+    while (existsSync(keyFile!) && Date.now() < deadline) await new Promise((soon) => setTimeout(soon, 5));
     expect(dials, "a kept secret of an ended link never attaches").toHaveLength(1);
     expect(existsSync(keyFile!)).toBe(false);
   });

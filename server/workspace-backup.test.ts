@@ -591,6 +591,71 @@ describe("encrypted full workspace backups", () => {
     expect(readFileSync(join(staged, "email-key"), "utf8")).toBe("ARCHIVE_MAILBOX_KEY");
   });
 
+  it("still restores an archive from a release that exported checkpoints, without installing them", async () => {
+    const source = directory();
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
+    const history = "SHADOW_GIT_HISTORY";
+    const note = "kept";
+    const file = (path: string, content: string) => ({ path, type: "file", size: Buffer.byteLength(content), mode: 0o600, sha256: createHash("sha256").update(content).digest("hex") });
+    const manifest = {
+      ...base,
+      entries: [{ path: "checkpoints", type: "directory", size: 0, mode: 0o700 }, file("checkpoints/turn.git", history), file("note.txt", note)],
+      summary: { ...base.summary, directories: 1, files: 2, bytes: Buffer.byteLength(history) + Buffer.byteLength(note) },
+    };
+    const archive = encryptedPayload(source, Buffer.concat([
+      tarEntry("manifest.json", "File", JSON.stringify(manifest)), tarEntry("data", "Directory"), tarEntry("data/checkpoints", "Directory"),
+      tarEntry("data/checkpoints/turn.git", "File", history), tarEntry("data/note.txt", "File", note), Buffer.alloc(1024),
+    ]));
+    const target = directory();
+    const staged = await stageWorkspaceBackup(target, archive, { password: PASSWORD });
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "note.txt"), "utf8")).toBe(note);
+    expect(existsSync(join(target, "checkpoints"))).toBe(false);
+  });
+
+  it("starts with a committed restore journal written before checkpoints were excluded", () => {
+    const root = directory();
+    mkdirSync(join(root, ".backups"));
+    const id = "0b7cd6a0-3f6a-4a63-8a56-2f4a6d4f9e22";
+    writeFileSync(join(root, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "committed", existing: ["checkpoints", "note.txt"], incoming: ["checkpoints", "note.txt"] }));
+    expect(applyPendingWorkspaceRestore(root)).toEqual({ restored: false });
+  });
+
+  it("rolls back an interrupted restore whose journal lists checkpoints from before the exclusion", () => {
+    const root = directory();
+    const id = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+    const staged = join(root, ".backups", id, "apply", "data");
+    mkdirSync(staged, { recursive: true });
+    const saved = join(root, ".backups", `safety-${id}`, "data");
+    mkdirSync(join(saved, "checkpoints"), { recursive: true });
+    mkdirSync(join(root, "checkpoints"), { recursive: true });
+    writeFileSync(join(saved, "checkpoints", "turn.git"), "SHADOW_GIT_HISTORY");
+    writeFileSync(join(root, "checkpoints", "turn.git"), "ARCHIVE_SHADOW_GIT_HISTORY");
+    writeFileSync(join(root, ".backups", "restore-journal.json"), JSON.stringify({ id, phase: "applying", existing: ["checkpoints"], incoming: ["checkpoints"] }));
+    expect(applyPendingWorkspaceRestore(root)).toMatchObject({ restored: false, rolledBack: true, id });
+    expect(readFileSync(join(root, "checkpoints", "turn.git"), "utf8")).toBe("SHADOW_GIT_HISTORY");
+    expect(readFileSync(join(staged, "checkpoints", "turn.git"), "utf8")).toBe("ARCHIVE_SHADOW_GIT_HISTORY");
+  });
+
+  it("carries a case-variant Checkpoints folder to a file system that keeps the names apart, but never the lowercase history", async () => {
+    const source = directory();
+    mkdirSync(join(source, "Checkpoints"), { recursive: true });
+    writeFileSync(join(source, "Checkpoints", "user.txt"), "USER_DATA");
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const probe = await stageWorkspaceBackup(source, exported.path, { password: PASSWORD });
+    const base = readJson(join(source, ".backups", probe.id, "staged", "manifest.json"));
+    expect(base.entries.some((entry: { path: string }) => entry.path.startsWith("Checkpoints/")), "exported").toBe(true);
+    const target = directory();
+    const staged = await stageWorkspaceBackup(target, exported.path, { password: PASSWORD });
+    commitPendingWorkspaceRestore(target, staged.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, "Checkpoints", "user.txt"), "utf8")).toBe("USER_DATA");
+    expect(existsSync(join(target, "checkpoints"))).toBe(false);
+  });
+
   it("rejects authenticated credential metadata, saved auth paths, and connection-bearing config", async () => {
     const source = directory();
     const exported = await createWorkspaceBackup(source, { password: PASSWORD });

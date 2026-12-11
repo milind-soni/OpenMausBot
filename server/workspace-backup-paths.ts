@@ -1,3 +1,5 @@
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { escapeAttribute, splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
@@ -158,10 +160,29 @@ export function restorePaths(source: string, destination: string, validSuffix: (
 
 /** A top-level `checkpoints/` entry inside an archive. Checkpoints stopped being backed up in the version that added
  * them to EXCLUDED, but archives and recovery journals written before that change still record them: they must stay
- * readable, only skipped when restoring (they can be taken again, and a destination `checkpoints` stays in place). */
+ * readable, only skipped when restoring (they can be taken again, and a destination `checkpoints` stays in place).
+ * Exactly the lowercase name: a case-variant top-level folder is the user's own data, never checkpoint history. */
 export function archiveCheckpointsEntry(path: string): boolean {
-  const folded = path.toLowerCase();
-  return folded === "checkpoints" || folded.startsWith("checkpoints/");
+  return path === "checkpoints" || path.startsWith("checkpoints/");
+}
+/** A top-level entry that is `checkpoints` only by case (`Checkpoints`): on a file system that keeps the names apart it
+ * is ordinary user data and must be carried like any other folder, never dropped for looking like checkpoint history. */
+export function caseVariantCheckpointsEntry(path: string): boolean {
+  const top = path.split("/")[0]!;
+  return top.toLowerCase() === "checkpoints" && top !== "checkpoints";
+}
+let preservesCase: boolean | null = null;
+/** Whether this host's file system keeps file names apart by case (checked once, by writing a probe file and asking
+ * for its all-lowercase name). Where it does not, `Checkpoints` and `checkpoints` are one folder, and a restore that
+ * carried both would silently merge user data into the checkpoint history it must not touch. */
+export function hostPreservesCase(): boolean {
+  if (preservesCase === null) {
+    const probe = mkdtempSync(join(tmpdir(), "omb-case-"));
+    closeSync(openSync(join(probe, "CaseProbe"), "w"));
+    preservesCase = !existsSync(join(probe, "caseprobe"));
+    rmSync(probe, { recursive: true, force: true });
+  }
+  return preservesCase;
 }
 
 const USER_HOMES = [/^\/Users\/[^/]+$/, /^\/home\/[^/]+$/, /^[A-Za-z]:\\Users\\[^\\]+$/i];

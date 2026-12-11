@@ -13,7 +13,7 @@ import { Worker } from "node:worker_threads";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
-import { archiveCheckpointsEntry, EXCLUDED, INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
+import { archiveCheckpointsEntry, caseVariantCheckpointsEntry, EXCLUDED, hostPreservesCase, INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
 import { setAsideRegistryCopy, threadRowsFile, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
@@ -79,8 +79,12 @@ function excluded(name: string): boolean {
 }
 function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+  const forbidden = !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
     (path !== folded && ["config.json", "webhooks.json"].includes(folded)));
+  // Every guard above folds case, as it always has. A top-level `Checkpoints` folder on a file system that keeps the
+  // names apart is the user's own data, not the protected `checkpoints`: it stays exportable there, and still counts
+  // as the protected folder wherever the names would collide.
+  return forbidden && !(hostPreservesCase() && caseVariantCheckpointsEntry(path));
 }
 function preserved(name: string): boolean {
   // An existing WAL/SHM belongs to the old database, and existing waits to the old chats: neither may accompany restored ones.
@@ -89,6 +93,10 @@ function preserved(name: string): boolean {
 }
 function keptInPlace(name: string): boolean {
   return preserved(name) || name.toLowerCase() === "sessions.json.open";
+}
+/** A top-level `checkpoints` entry exactly as the journals and archives written before the exclusion spell it. */
+function legacyCheckpointsName(name: string): boolean {
+  return name.toLowerCase() === "checkpoints";
 }
 function folder(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -464,10 +472,16 @@ function validateManifest(value: unknown): Manifest {
   let bytes = 0;
   let files = 0;
   for (const raw of value.entries) {
-    if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) || (forbiddenArchivePath(raw.path) && !archiveCheckpointsEntry(raw.path)) ||
+    if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) ||
       Object.keys(raw).some((key) => !["path", "type", "size", "mode", "sha256"].includes(key)) ||
       !["file", "directory"].includes(String(raw.type)) || !Number.isSafeInteger(raw.size) || (raw.size as number) < 0 ||
       ![0o600, 0o700].includes(raw.mode as number) || names.has(raw.path.toLowerCase())) throw new Error("Unsafe or duplicate workspace backup entry.");
+    // Legacy archives may still list `checkpoints` history: read, never installed. A case-variant `Checkpoints` rides
+    // where the file system keeps the names apart, and stops with a word where folding it would merge the two.
+    if (forbiddenArchivePath(raw.path) && !archiveCheckpointsEntry(raw.path)) {
+      if (!hostPreservesCase() && caseVariantCheckpointsEntry(raw.path)) throw new Error("This archive carries a Checkpoints folder that this file system cannot keep apart from checkpoints; restore stopped.");
+      throw new Error("Unsafe or duplicate workspace backup entry.");
+    }
     names.set(raw.path.toLowerCase(), String(raw.type));
     if (raw.type === "file") {
       if (typeof raw.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(raw.sha256)) throw new Error("A backup file has no valid checksum.");
@@ -658,7 +672,9 @@ function readJournal(path: string): RestoreJournal {
   const raw = privateJson(path);
   if (!record(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || !["applying", "committed", "rolled-back"].includes(String(raw.phase))) throw new Error("Invalid restore recovery journal. Original data was preserved; recovery needs attention.");
   for (const key of ["existing", "incoming"] as const) {
-    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
+    // A journal written before `checkpoints` joined EXCLUDED may record a top-level `checkpoints` entry: it was ordinary
+    // data then, so it stays readable now, and rollback can still move it out of the safety copy.
+    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name) || legacyCheckpointsName(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
   }
   return raw as unknown as RestoreJournal;
 }
@@ -695,6 +711,9 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
+  // A case-variant `Checkpoints` folder rides only where the file system keeps it apart from `checkpoints`; merged, a
+  // restore would quietly rewrite the destination's checkpoint history, so it stops with a word instead.
+  if (manifest.entries.some((entry) => caseVariantCheckpointsEntry(entry.path)) && !hostPreservesCase()) throw new Error("This archive carries a Checkpoints folder that this file system cannot keep apart from checkpoints; restore stopped.");
   const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path) && !archiveCheckpointsEntry(entry.path));
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
@@ -931,7 +950,9 @@ export function applyPendingWorkspaceRestore(dataDir: string): WorkspaceRestoreR
   };
   // Names are checked before any move is recorded; a restored root never traverses an archive-controlled directory.
   for (const name of [...journal.existing, ...journal.incoming]) {
-    if (!validRelative(name) || name.includes("/") || preserved(name)) throw new Error("Unsafe workspace restore target.");
+    // A legacy journal's `checkpoints` entry was ordinary data when it was written, and a case-variant `Checkpoints`
+    // rides where the file system keeps the names apart; every other preserved name stays refused.
+    if (!validRelative(name) || name.includes("/") || (preserved(name) && !(legacyCheckpointsName(name) || (hostPreservesCase() && caseVariantCheckpointsEntry(name))))) throw new Error("Unsafe workspace restore target.");
   }
   writeJson(join(safetyCopyPath, "manifest.json"), { id: pending.id, createdAt: new Date().toISOString(), originalEntries: journal.existing });
   if (existsSync(join(root, "last-restore.json"))) writeJson(join(safetyCopyPath, "previous-restore.json"), privateJson(join(root, "last-restore.json")));
