@@ -296,12 +296,17 @@ describe("what a run may reach", () => {
   });
 
   it("measures the process's growth where the runtime can't measure one thread, and says so once", async () => {
+    vi.resetModules();
+    const { runScript: runFresh } = await import("./routine-script-runner.ts");
     const own = Object.getOwnPropertyDescriptor(Worker.prototype, "getHeapStatistics");
     Object.defineProperty(Worker.prototype, "getHeapStatistics", { value: undefined, configurable: true, writable: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       for (let i = 0; i < 2; i++) {
-        expect(await run("const kept = []; while (true) kept.push(new Uint8Array(4 * 1024 * 1024).fill(1));", { timeoutMs: 20_000 }))
+        expect(await runFresh({
+          code: "const kept = []; while (true) kept.push(new Uint8Array(4 * 1024 * 1024).fill(1));",
+          uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 20_000,
+        }))
           .toEqual({ ok: false, error: `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.` });
       }
       expect(warn.mock.calls.filter(([line]) => String(line).includes("can't be measured here"))).toHaveLength(1);

@@ -213,7 +213,9 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     const turnsBefore = atlasTurns();
     home.plan(atlas.id, { reply: "Atlas here: 42 orders this week. @Writer please confirm." });
     computer.plan(writer.id, { reply: "Writer confirms: 42." });
-    await computer.cli("send-channel", "--channel", launch.id, "--text", "@Atlas how many orders this week?");
+    // Typed by the person in the app (a browser origin): a line the local API stamps is not theirs, and stays here.
+    const say = (text: string) => computer.api("POST", `/api/groups/${launch.id}/messages`, { text, threadId: launch.activeTaskId }, { status: 202 });
+    await say("@Atlas how many orders this week?");
     const fromAtlas = async () => (await computer.messages(launch.activeTaskId)).filter((message) => message.kind === "text" && message.from?.botId === standIn.id);
     await expect.poll(async () => (await fromAtlas()).map((message) => message.text), { timeout: 40_000 }).toEqual(["Atlas here: 42 orders this week. @Writer please confirm."]);
     await expect.poll(async () => (await computer.messages(launch.activeTaskId)).some((message) => message.kind === "text" && message.from?.botId === writer.id && message.text === "Writer confirms: 42."), { timeout: 40_000 }).toBe(true);
@@ -242,7 +244,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     const resaved = (await computer.api("PATCH", `/api/groups/${launch.id}`, { memberIds: [writer.id, standIn.id, "link-0000abcd-nobody"] })).group;
     expect(resaved.memberIds).toEqual([writer.id, standIn.id]);
     expect(resaved.farMembers).toEqual([{ id: standIn.id, name: "Atlas", place: "My server", state: "off" }]);
-    await computer.cli("send-channel", "--channel", launch.id, "--text", "@Atlas are you there?");
+    await say("@Atlas are you there?");
     await expect.poll(async () => (await computer.messages(launch.activeTaskId)).some((message) => message.kind === "activity" && /The link to My server is off now/u.test(message.tool?.name ?? "")), { timeout: 20_000 }).toBe(true);
     expect(atlasTurns()).toBe(turnsBefore + 1);
     // The person removes it: then nothing of it is left here.
