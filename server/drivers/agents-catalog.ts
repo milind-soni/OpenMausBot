@@ -257,7 +257,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "close_thread",
     description:
-      "Mark a thread you opened (or one of your own) as finished once you read its result: it leaves the person's default sidebar list (still under all threads, with a note that you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If a close is refused, do not retry it.",
+      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar list (still under all threads, with a note that you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If a close is refused, do not retry it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
