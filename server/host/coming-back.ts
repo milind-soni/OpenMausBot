@@ -9,6 +9,11 @@ export function previousPersonMessageAt(otherChatsAskedAt: readonly number[], th
   return all.length ? Math.max(...all) : undefined;
 }
 
+/** Only the person's own message in their own 1:1 chat, once: not a bot's ask, a continuation, an automation or a recovery resend of the same line. */
+export function comingBackApplies(turn: { conversations: boolean; personLine: boolean; recoveryRetry: boolean; memoryEnabled: boolean }): boolean {
+  return turn.conversations && turn.personLine && !turn.recoveryRetry && turn.memoryEnabled;
+}
+
 export function createComingBack(deps: {
   readUsual: (botId: string) => string | null;
   previousAt: (botId: string, threadId: string) => number | undefined;

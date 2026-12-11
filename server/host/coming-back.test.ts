@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createComingBack, previousPersonMessageAt } from "./coming-back.ts";
+import { comingBackApplies, createComingBack, previousPersonMessageAt } from "./coming-back.ts";
 
 const H = 3_600_000, NOW = Date.parse("2026-12-11T12:00:00");
 const day = (back: number) => new Date(NOW - back * 24 * H).toISOString().slice(0, 10);
@@ -29,5 +29,15 @@ describe("coming back", () => {
     expect(make(usual, previousPersonMessageAt([], [NOW - H, NOW])).note("b", "t")).toBe("");
     expect(previousPersonMessageAt([5, 9], [3, 7, 1])).toBe(9);
     expect(previousPersonMessageAt([], [1])).toBeUndefined();
+  });
+
+  it("applies only to the person's own first send in a 1:1 chat", () => {
+    const person = { conversations: true, personLine: true, recoveryRetry: false, memoryEnabled: true };
+    expect(comingBackApplies(person)).toBe(true);
+    // personLine is false for a peer ask, a card continuation and a computer-selection continuation
+    expect(comingBackApplies({ ...person, personLine: false })).toBe(false);
+    expect(comingBackApplies({ ...person, recoveryRetry: true })).toBe(false);
+    expect(comingBackApplies({ ...person, conversations: false })).toBe(false);
+    expect(comingBackApplies({ ...person, memoryEnabled: false })).toBe(false);
   });
 });

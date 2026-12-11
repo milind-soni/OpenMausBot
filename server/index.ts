@@ -357,7 +357,7 @@ import {
   botSettingsFile,
 } from "./workspace.ts";
 import { memoryDate, readMemoryTopic, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
-import { createComingBack, previousPersonMessageAt } from "./host/coming-back.ts";
+import { comingBackApplies, createComingBack, previousPersonMessageAt } from "./host/coming-back.ts";
 import { USUAL_ASKS_FILE } from "./usual-asks.ts";
 import {
   beginMemoryTurn,
@@ -8266,13 +8266,12 @@ async function beginTurn(
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
       // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
       const conversationsFlag = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
-      const recalled = [
-        autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: conversationsFlag, userName: userNameFor(threadId) }),
-        conversationsFlag && bot.memoryEnabled !== false ? comingBack.note(bot.id, threadId) : "",
-      ].filter(Boolean).join("\n\n");
+      const autoRecalled = autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: conversationsFlag, userName: userNameFor(threadId) });
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
+      // After the claim check: a stopped turn must not spend a missed-rule show.
+      const recalled = [autoRecalled, comingBackApplies({ conversations: conversationsFlag, personLine, recoveryRetry: Boolean(opts?.automaticRecoveryAttempted), memoryEnabled: bot.memoryEnabled !== false }) ? comingBack.note(bot.id, threadId) : ""].filter(Boolean).join("\n\n");
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);
