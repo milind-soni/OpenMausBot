@@ -281,6 +281,23 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "session.started")).toMatchObject([{ rebuilt: true }]);
   });
 
+  it("rebuilds a thread whose resume codex-cli 0.169.0 refuses while loading the configuration", async () => {
+    await fx.create({ mode: "resume" });
+    const dump = join(fx.scratch, "provider-mismatch-0169.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({
+      code: -32600,
+      message: "failed to load configuration: Cannot change this thread's model provider from `provider-a` to `provider-b` on resume.",
+    });
+    const recoveryText = "History\nUser: go on";
+    await fx.instance.adapter.sendTurn({ threadId: "t-provider-moved-0169", text: "go on", resumeCursor: "custom-thread", recoveryText, model: "provider-b::m2" });
+    await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: true });
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.map((call: { method: string }) => call.method)).toEqual(["initialize", "initialized", "config/read", "thread/resume", "thread/start", "turn/start"]);
+    expect(calls.find((call: { method: string }) => call.method === "thread/start").params).toMatchObject({ model: "m2", modelProvider: "provider-b" });
+    expect(fx.recorder.events.filter((e) => e.type === "session.started")).toMatchObject([{ rebuilt: true }]);
+  });
+
   it.each([
     { ...PROVIDER_MISMATCH, data: undefined },
     { ...PROVIDER_MISMATCH, code: -32603 },

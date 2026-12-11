@@ -573,10 +573,9 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
    * Team incidents report about that bot's thread
    * in `threadId`, not its words; `notified`: the person was already buzzed. */
   peerAsk?: { botId: string; name: string; unattended?: boolean; incident?: { threadId: string; notified?: boolean } };
-  /** One reaction per person (shared/reactions.ts REACTIONS). `by` is "user"
-   * on a workspace one person uses, otherwise that person's opaque key, the
-   * one GET /api/auth/session returns as `reactor`. `name` is attribution
-   * only; `at` is when they chose it. */
+  /** One reaction per reactor (shared/reactions.ts REACTIONS). `by` is "user"
+   * on a workspace one person uses, a person's opaque key, or a bot's id.
+   * `name` is attribution only; `at` is when they chose it. */
   reactions?: Array<{ emoji: string; by: string; name?: string; at?: number }>;
   /** user lines a 👍 or 👎 made: the person reacted with this emoji to
    * `replyToId` instead of typing. Clients show the reaction on that message

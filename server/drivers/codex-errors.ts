@@ -150,10 +150,13 @@ export function missingNativeCodexThread(error: unknown, cursor: string): boolea
 }
 
 /** codex-cli 0.167.0 refuses to resume a session saved under another provider: "This chat uses custom, but your current
- * provider is magpie. Switch to custom to continue.", with data { type: "modelProviderMismatch" }. */
+ * provider is magpie. Switch to custom to continue.", with data { type: "modelProviderMismatch" }. codex-cli 0.169.0
+ * refuses while loading the configuration, with no data: "failed to load configuration: Cannot change this thread's
+ * model provider from `a` to `b` on resume." */
 export const codexProviderMismatch = (error: unknown): boolean =>
-  error instanceof CodexRpcError && error.code === -32600 &&
-  plainRecord(error.data)?.type === "modelProviderMismatch";
+  error instanceof CodexRpcError && (
+    (error.code === -32600 && plainRecord(error.data)?.type === "modelProviderMismatch") ||
+    /Cannot change this thread's model provider from .+ to .+ on resume/.test(error.message));
 
 /** Codex refuses to resume an archived session: "session <id> is archived. Run `codex unarchive <id>` to unarchive it first." */
 export const archivedNativeCodexThread = (error: unknown, cursor: string): boolean =>
