@@ -7,6 +7,7 @@ import { type Bot, type InstanceInfo } from "@/state/store";
 import { useBotEditor } from "./BotEditorContext";
 import { ProposalStatus } from "./ProposalStatus";
 import { CheckWorkSetting } from "./CheckWorkSetting";
+import { BotThreadCap } from "./BotThreadCap";
 import { ThreadModelsLine } from "../ThreadModelsLine";
 import { modelName } from "@/lib/simple-model-menu";
 import { t } from "@/lib/i18n";
@@ -61,6 +62,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
       />
       {!draft && <ImageModelRow bot={bot} />}
       {!draft && <CheckWorkSetting bot={bot} />}
+      {!draft && <BotThreadCap bot={bot} />}
       {!draft && <FallbackChain bot={bot} onChange={(fallback) => dispatch({ type: "updateBot", botId: bot.id, patch: { fallback } })} />}
       {!draft && !isPlaceId(bot.id) && state.config?.cacheKeepWarm && (
         <KeepWarmRow bot={bot} workspaceOn={state.config.cacheKeepWarm.enabled}
