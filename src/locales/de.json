@@ -458,6 +458,7 @@
   "server.mcp.problem.notFound": "{name} wurde unter seiner Adresse nicht gefunden. Prüfe die Adresse unter Apps → MCP-Server.",
   "server.mcp.problem.timeout": "{name} hat nicht rechtzeitig geantwortet. Versuch es gleich noch einmal. Passiert das öfter, teste ihn unter Apps → MCP-Server.",
   "server.mcp.problem.cantConnect": "Keine Verbindung zu {name}. Teste ihn unter Apps → MCP-Server, um zu sehen, warum.",
+  "server.mcp.problem.google": "Google hat die Anmeldung von {name} abgelehnt. Wenn du deine eigene Google-App nutzt, muss ihr OAuth-Client mit angehaktem „Use this client for an AI-powered agent“ erstellt sein. Sonst verbinde Google unter Apps erneut.",
   "server.mcp.reconnect.many": "Die MCP-Server {names} haben sich nicht verbunden, daher waren ihre Tools diesmal nicht verfügbar. Bei deiner nächsten Nachricht verbinden sie sich wieder.",
   "server.bots.nameClash": "{person} ist hier auch eine Person, daher erreicht „@{name}“ {person} und nicht diesen Bot. Benenne den Bot um, damit man beide auseinanderhält.",
   "star.title": "Gefällt dir {app}?",

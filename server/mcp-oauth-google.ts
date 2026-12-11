@@ -1,0 +1,147 @@
+// One Google sign-in for every Google service that is on. Each service is its own URL MCP server entry (so bots, each
+// bot's server selection and every engine treat it like any other), but Google signs a person in once per app: the
+// entries share one sign-in, kept under GOOGLE_ACCOUNT_KEY, and a service counts as signed in only when Google granted
+// every scope it needs. Turning on another service later asks Google for that service's scopes alone.
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
+import { GOOGLE_APP_CLIENT_ID, GOOGLE_APP_CLIENT_SECRET } from "../shared/google-mcp-app.ts";
+import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
+import type { McpOAuthClientConfig } from "./mcp-registry.ts";
+
+export interface GoogleSignIn {
+  services: readonly GoogleService[];
+  /** The address the one sign-in is bound to; it also fixes the loopback port Google returns to. */
+  accountUrl: string;
+  /** OpenMausBot's own Google app: empty until it exists. */
+  app: { clientId: string; clientSecret: string };
+  /** Whether an authorization server is Google's: it hands out a refresh token only when asked in its own words. */
+  issuer(issuer: string | undefined): boolean;
+}
+
+/** Google's accounts server, whose metadata names it without the trailing slash its resources list. */
+export function isGoogleIdentityIssuer(issuer: string | undefined): boolean {
+  if (!issuer) return false;
+  try {
+    const url = new URL(issuer);
+    return url.protocol === "https:" && url.hostname === "accounts.google.com";
+  } catch {
+    return false;
+  }
+}
+
+export const GOOGLE_SIGN_IN: GoogleSignIn = {
+  services: GOOGLE_SERVICES,
+  accountUrl: GOOGLE_ACCOUNT_URL,
+  app: { clientId: GOOGLE_APP_CLIENT_ID, clientSecret: GOOGLE_APP_CLIENT_SECRET },
+  issuer: isGoogleIdentityIssuer,
+};
+
+type Clients = (name: string, url: string) => McpOAuthClientConfig | undefined;
+
+/** The Google service an entry is: its kept name at exactly that service's address. Any other entry under such a name
+ * (one made before the name was kept) is a server of its own and never sees the Google sign-in. */
+export function googleServiceOf(google: GoogleSignIn, name: string, url: string): GoogleService | undefined {
+  return google.services.find((service) => service.name === name && service.url === url);
+}
+
+export const isGoogleName = (google: GoogleSignIn, name: string): boolean => google.services.some((service) => service.name === name);
+
+/** The services that are on. The card writes a service's scopes on its entry while it is on and takes them off when it
+ * is turned off, so the entry keeps the person's own Google app either way. */
+export function chosenGoogleServices(google: GoogleSignIn, clients: Clients): GoogleService[] {
+  return google.services.filter((service) => (clients(service.name, service.url)?.scopes?.length ?? 0) > 0);
+}
+
+/** Which Google app signs in: the person's own, kept on the service entries like any MCP server's app, else OpenMausBot's. */
+export function googleClient(google: GoogleSignIn, clients: Clients): { clientId: string; clientSecret?: string } | null {
+  for (const service of google.services) {
+    const configured = clients(service.name, service.url);
+    if (configured?.clientId) return { clientId: configured.clientId, ...(configured.clientSecret ? { clientSecret: configured.clientSecret } : {}) };
+  }
+  return google.app.clientId ? { clientId: google.app.clientId, clientSecret: google.app.clientSecret } : null;
+}
+
+const scopeSet = (scope: string | undefined): Set<string> => new Set((scope ?? "").split(/\s+/).filter(Boolean));
+
+/** Whether Google granted every scope this service needs. A person may untick some on the consent screen. */
+export function googleServiceGranted(service: GoogleService, granted: string | undefined): boolean {
+  const held = scopeSet(granted);
+  return service.scopes.every((scope) => held.has(scope));
+}
+
+export interface GoogleRequest {
+  /** Discovery runs against a real service: the account address is not an MCP server. */
+  discoveryUrl: string;
+  client: McpOAuthClientConfig & { clientId: string };
+  /** Added to the authorization request. */
+  authorize: Array<[string, string]>;
+}
+
+/** What a sign-in asks Google for. Without a refresh token for this app, everything that is on, with consent asked again
+ * (Google hands out a refresh token only then); with one, only the scopes not granted yet, and the earlier ones kept. */
+export function googleRequest(
+  google: GoogleSignIn, clients: Clients, held: { clientId?: string; refresh?: string; scope?: string; account?: string } | undefined,
+): GoogleRequest | { error: "nothing-on" | "no-app" } {
+  const chosen = chosenGoogleServices(google, clients);
+  if (!chosen.length) return { error: "nothing-on" };
+  const app = googleClient(google, clients);
+  if (!app) return { error: "no-app" };
+  const wanted = [...new Set(chosen.flatMap((service) => service.scopes))];
+  const continuing = Boolean(held?.refresh) && held?.clientId === app.clientId;
+  const granted = continuing ? scopeSet(held?.scope) : new Set<string>();
+  const missing = wanted.filter((scope) => !granted.has(scope));
+  return {
+    discoveryUrl: chosen[0]!.url,
+    // openid and email name the account, so a sign-in that comes back for another one is never joined to this one.
+    client: { ...app, scopes: [...(missing.length ? missing : wanted), ...IDENTITY] },
+    authorize: [
+      ["access_type", "offline"],
+      ["include_granted_scopes", "true"],
+      ...(continuing ? [] : [["prompt", "consent"] as [string, string]]),
+      ...(continuing && held?.account ? [["login_hint", held.account] as [string, string]] : []),
+    ],
+  };
+}
+
+/** A sign-in to some other server whose authorization server is Google's: each one replaces the last, so consent is
+ * asked every time, or Google would leave out the refresh token. */
+export const googleIssuerAuthorize: Array<[string, string]> = [["access_type", "offline"], ["prompt", "consent"]];
+
+const IDENTITY = ["openid", "email"];
+
+/** What Google granted after a sign-in. The list it answers with is the whole grant: with include_granted_scopes it names
+ * the earlier scopes too, and leaves out any the person took back at Google since. Only an answer that names none keeps
+ * the earlier ones and adds those asked for (RFC 6749 section 5.1: then they were granted as asked). */
+export function googleGranted(answered: unknown, previous: string | undefined, requested: readonly string[]): string {
+  if (typeof answered === "string") return [...scopeSet(answered)].join(" ");
+  return [...new Set([...scopeSet(previous), ...requested])].join(" ");
+}
+
+/** The Google account an answer's ID token names. Its signature is not checked: the token came straight from Google's
+ * token endpoint over TLS, in answer to this sign-in's own code (OpenID Connect Core 3.1.3.7), and the email only labels
+ * the sign-in and tells which account came back; it never decides what a token may reach. */
+export function idTokenEmail(idToken: unknown): string | undefined {
+  if (typeof idToken !== "string") return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")) as { email?: unknown };
+    return typeof claims.email === "string" && claims.email.length <= 320 ? claims.email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a Google sign-in's answer keeps from the one this app held: its tokens, when the same account came back (Google
+ * may send no new refresh token when adding services), and whose account it is. Another account replaces it whole. */
+export function googleAnswer(body: Record<string, unknown>, held: McpOAuthRecord | undefined, clientId: string): { kept?: McpOAuthTokens; account?: string } {
+  const account = idTokenEmail(body.id_token);
+  const same = held?.clientId === clientId && (!held.account || !account || held.account === account);
+  return {
+    ...(same && held.tokens ? { kept: held.tokens } : {}),
+    ...(account ?? (same ? held.account : undefined) ? { account: account ?? held!.account! } : {}),
+  };
+}
+
+/** The one sign-in carries no RFC 8707 resource: it serves up to nine Google servers, Google's metadata names no support
+ * for resource indicators, and one named resource could narrow the token to that one server. */
+export const googleSendsResource = (key: string): boolean => key !== GOOGLE_ACCOUNT_KEY;
+
+export { GOOGLE_ACCOUNT_KEY };
