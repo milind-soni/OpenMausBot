@@ -1,4 +1,7 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+
+import { under } from "./bot-box/plan.ts";
+import { splitCliString } from "./env-path.ts";
 
 /** The npm prefix engines are installed and updated into. */
 export function npmEnginesPrefix(dataDir: string): string {
@@ -19,4 +22,13 @@ export function standaloneEnginesRoot(dataDir: string): string {
  * setting, which is what lets the bot box show them to every turn (read-only). */
 export function engineInstallRoots(dataDir: string): string[] {
   return [npmEnginesPrefix(dataDir), antigravityRuntimesRoot(dataDir), standaloneEnginesRoot(dataDir)];
+}
+
+/** A CLI the host runs but no boxed turn can start: its path sits in the data folder, which the box replaces with an
+ * empty folder (bot-box/plan.ts), outside the roots above it puts back. A bare name resolves on the box's own PATH. */
+export function cliOutsideBoxMounts(cli: string, dataDir: string): boolean {
+  const word = splitCliString(cli)[0] ?? "";
+  if (!/[/\\]/.test(word)) return false;
+  const full = resolve(word), data = resolve(dataDir);
+  return under(full, data) && !engineInstallRoots(data).some((root) => under(full, root));
 }
