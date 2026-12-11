@@ -19,6 +19,7 @@ vi.mock("./Avatar", () => ({ BotAvatar: () => null, MausAvatar: () => null }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
 const { PlacedBotPanel } = await import("./PlacedBotPanel");
+await (await import("./lazy-screens")).BotSettingsDialog.preload();
 const { BotEditorStore, initialState } = await import("@/state/store");
 const { BOT_SECTIONS } = await import("./bot-settings/sections");
 const { reachesPlace, resetPlacePanelForTest } = await import("@/lib/place-panel");

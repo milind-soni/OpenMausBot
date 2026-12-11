@@ -12,7 +12,8 @@ import { api } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { StoreSourceContext } from "@/state/store-context";
 import { useStoreDispatch, useStoreSelector, useStoreSourceOver } from "@/state/store-select";
-import { BotSettingsDialog } from "./BotSettingsDialog";
+// Lazy, as every bot's panel is: the launch bundle leaves the bot panel out (lazy-screens.test.ts).
+import { BotSettingsDialog } from "./lazy-screens";
 import { BotEditorContext } from "./bot-settings/BotEditorContext";
 import { sidePanelCls } from "./bot-panel/side-panel";
 

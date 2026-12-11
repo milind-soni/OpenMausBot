@@ -102,4 +102,3 @@ export function PlaceChatKeeper() {
 }
 
 export { PlacedModelPill } from "./PlacedModelPill";
-export { PlacedBotPanel } from "./PlacedBotPanel";
