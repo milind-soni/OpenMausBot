@@ -284,7 +284,6 @@ describe("augmentedPath", () => {
 
       augmentedPath();
       await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin));
-      // The background output starts only after the shell's complete answer has been applied.
       writeFileSync(jobGo, "");
       // A write nobody reads any more ends the job by SIGPIPE (141) on macOS and can fail with an error (1) on Linux;
       // 0 would mean it was all read.
