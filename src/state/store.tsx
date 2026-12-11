@@ -34,7 +34,7 @@ import type { ModelVariantOption, RuntimeEvent } from "../../shared/runtime-even
 import type { MausColor, MausMotion } from "@/lib/mascot";
 import type { BotAvatarCrop } from "../../shared/bot-avatar";
 import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode";
-import { askResetBridge, desktopCapabilitiesNow } from "@/lib/desktop"; import { isBotLimitRefusal, showCreatedPaused, stoppedAtBotLimit } from "@/lib/bot-limit";
+import { askResetBridge, desktopCapabilitiesNow } from "@/lib/desktop"; import { isBotLimitRefusal, showCreatedPaused, stoppedAtBotLimit } from "@/lib/bot-limit"; import { saveOrChatAlone, type ChatAlone } from "@/lib/chat-alone";
 import { followBotModel, sameModelSelection } from "../../shared/thread-model";
 import type { BotBodyId } from "../../shared/bot-body";
 import { StoreRefContext } from "./store-ref-context";
@@ -381,7 +381,7 @@ export function currentTaskBot(bot: Bot, threadId = bot.threadId): Bot {
 
 export type TaskUpdatePatch = Partial<Pick<Task, "modelSelection" | "approvalMode" | "autoApprove" | "pinnedMessageId">> & {
   acknowledgeLocalAuto?: boolean;
-  updateBotDefault?: boolean;
+  updateBotDefault?: boolean; /** Bot settings under Switch AI: the chat switches alone if the bot's model is refused. */ orChatAlone?: ChatAlone;
   resetApprovalToAsk?: boolean;
   projectId?: string | null;
   archivedAt?: number | null;
@@ -730,7 +730,7 @@ export type Action =
   | { type: "dataView"; view: AppState["dataView"] }
   | { type: "loadDataSheet"; botId: string; onError?: (message: string) => void }
   | { type: "modelVariantRuntime"; event: RuntimeEvent }
-  | { type: "setModel"; botId: string; selection: ModelSelection; threadId?: string; updateBotDefault?: boolean; resetApprovalToAsk?: boolean }
+  | { type: "setModel"; botId: string; selection: ModelSelection; threadId?: string; updateBotDefault?: boolean; resetApprovalToAsk?: boolean; orChatAlone?: ChatAlone }
   | { type: "interrupt"; botId: string; threadId?: string; onError?: () => void }
   | { type: "connected"; value: boolean }
   | { type: "error"; message: string | null }
@@ -2131,13 +2131,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const defaults = patch.updateBotDefault || patch.approvalMode !== undefined
         ? [...taskWrites.values()].filter((write) => write.botId === botId) : [];
       const promise = Promise.all([previous?.promise, ...defaults.map((write) => write.promise)].map((save) => save?.catch(() => {})))
-        .then(async () => {
-          const askBridge = patch.resetApprovalToAsk && !isPlaceId(botId) ? askResetBridge() : undefined;
-          if (askBridge) return askBridge.setMode(botId, "ask", {
-            threadId, modelSelection: patch.modelSelection, updateBotDefault: Boolean(patch.updateBotDefault),
-          });
-          return persistTaskApproval(botId, threadId, patch, desktopApprovalBridge(botId));
-        });
+        .then(() => saveOrChatAlone(patch, (sent) => {
+          const askBridge = sent.resetApprovalToAsk && !isPlaceId(botId) ? askResetBridge() : undefined;
+          return askBridge ? askBridge.setMode(botId, "ask", { threadId, modelSelection: sent.modelSelection, updateBotDefault: Boolean(sent.updateBotDefault) })
+            : persistTaskApproval(botId, threadId, sent, desktopApprovalBridge(botId));
+        }, wrapped));
       const execution = Promise.all([previous?.execution, promise]);
       void execution.catch(() => {});
       const pending = { botId, updatesDefault: Boolean(patch.updateBotDefault || previous?.updatesDefault), patch: { ...previous?.patch, ...patch }, promise, execution };
@@ -2626,7 +2624,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (action.threadId) {
             persistTaskPatch(action.botId, action.threadId, {
               modelSelection: action.selection,
-              ...(action.updateBotDefault ? { updateBotDefault: true } : {}),
+              ...(action.updateBotDefault ? { updateBotDefault: true, orChatAlone: action.orChatAlone } : {}),
               ...(action.resetApprovalToAsk ? { resetApprovalToAsk: true } : {}),
             });
             break;
