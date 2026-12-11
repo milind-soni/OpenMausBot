@@ -27,6 +27,7 @@ import { parseProtocolAskQuestions, questionAnswersById, type ProtocolAskQuestio
 import type { EffortLevel } from "../../shared/wire.ts";
 import { promptHalves, readPromptSplitReceipt, splitSessionPrompt, writePromptSplitReceipt, type PromptSplitReceipt } from "./prompt-split.ts";
 import { turnStdioMcpServers } from "./turn-mcp.ts";
+import { mcpAuthRo } from "../mcp-gate-config.ts";
 
 const DRIVER_KIND = "museCode";
 const PROVIDER_ID = "meta";
@@ -284,13 +285,13 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
       return env;
     };
 
-    const startHost = async (args: string[], cwd: string, key: string, requestMcp: boolean, owner: CliOwner): Promise<Host> => {
+    const startHost = async (args: string[], cwd: string, key: string, requestMcp: boolean, owner: CliOwner, boxRo?: readonly string[]): Promise<Host> => {
       const env = childEnv();
       // Security: no command interpreter. `cmd.exe /c <cli> <args>` puts the engine's own arguments on a shell
       // command line, where a `&` in any of them starts a second command. Windows runs Muse's .cmd launcher
       // through the shared launcher instead, which resolves an npm shim to the node entry it names.
       // Security: the model list runs in the bot box too while it is on: Muse reads its settings from a HOME a bot can write.
-      const child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: instanceEnvNames(input.environment, env), engine: DRIVER_KIND } }, owner);
+      const child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: instanceEnvNames(input.environment, env), engine: DRIVER_KIND, ...(boxRo?.length ? { ro: boxRo } : {}) } }, owner);
       let spawnError: NodeJS.ErrnoException | undefined;
       child.once("error", (error) => { spawnError = error; });
       const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
@@ -542,7 +543,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
 
     const ensureSession = async (state: ThreadState, turn: SendTurnInput, turnId: string): Promise<{ text: string; rebuilt: boolean; started: boolean }> => {
       const cwd = turn.cwd ?? process.cwd();
-      const servers = turnStdioMcpServers(turn);
+      const authMounts = new Set<string>();
+      const servers = turnStdioMcpServers(turn, { authMounts });
       const mcpServers = Object.fromEntries(servers.map(server => [server.name,
         { transport: "stdio", command: server.command, args: server.args, env: server.env, mode: "optional" }]));
       const approvalMode = museApprovalMode(turn.approvalMode);
@@ -560,7 +562,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         return { text: turn.text, rebuilt: false, started: false };
       }
       await closeHost(state);
-      const host = await startHost(museServeArgs(turn.approvalMode), cwd, key, servers.length > 0, "bot");
+      const host = await startHost(museServeArgs(turn.approvalMode), cwd, key, servers.length > 0, "bot", mcpAuthRo(authMounts));
       if (state.active?.turnId !== turnId) {
         await host.close().catch(() => {});
         throw new Error("Muse Code was stopped while it was starting.");

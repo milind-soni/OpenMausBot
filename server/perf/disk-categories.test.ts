@@ -18,6 +18,7 @@ describe("storage categories", () => {
       ["events/thread-1.ndjson", "conversations"], ["native/thread-1.ndjson", "conversations"], ["checkpoints/a/b", "conversations"], ["memory-journal/bot.jsonl", "conversations"],
       ["config.json", "settings"], ["bots.json", "settings"], ["routines.json", "settings"], ["sessions.json", "settings"], ["environment-id", "settings"],
       ["logins.json.enc", "settings"], ["providers/claude/auth.json", "settings"], ["people/a/b.json", "settings"], ["skills/x/SKILL.md", "settings"],
+      ["mcp-auth/bot/thread/owner/server", "settings"],
       ["engine-homes/team/.claude/projects/x.jsonl", "engine_state"], ["pi-sessions/local/k", "engine_state"],
       ["workspaces/bot1/notes.md", "bot_files"], ["task-workspaces/bot1/thread1/out.csv", "bot_files"], ["bots/bot1/SOUL.md", "bot_files"],
       ["bots/bot1/data.duckdb", "bot_files"], ["team-files/report.pdf", "bot_files"], ["vm-homes/abc/x", "bot_files"],

@@ -13,7 +13,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import type { ToolScope } from "../../shared/tool-scope.ts";
 import { keyedStable } from "./prompt-split.ts";
 import { piAgentDir } from "./pi-agent-dir.ts";
-import { buildMcpServers, piToolMenu } from "./pi-mcp-servers.ts";
+import { buildMcpServers, piToolMenu } from "./pi-mcp-servers.ts"; import { mcpAuthRo } from "../mcp-gate-config.ts";
 import { ensurePiInjectModel, PI_DRIVER_KIND, piEnvironment, piThinkingLevel } from "./pi-models.ts";
 import { PiProcess } from "./pi-process.ts";
 import { piSessionDir, piSessionPath, piTurnArgs } from "./pi-session.ts";
@@ -73,7 +73,7 @@ export interface PiLaunchInput {
 export function planPiLaunch({ cli, instanceId, env, turn, toolScope, askUser, contextWindow }: PiLaunchInput): PiLaunch {
   // Before any credential-bearing temp file, so a model setup failure leaves nothing to clean up.
   const chosen = typeof turn.model === "string" && turn.model ? ensurePiInjectModel(turn.model, env) : null;
-  const mcpServers = buildMcpServers(turn);
+  const authMounts = new Set<string>(), mcpServers = buildMcpServers(turn, authMounts);
   const sessionDir = piSessionDir(turn, instanceId);
   const sessionPath = piSessionPath(turn, sessionDir);
   const baseArgs = [...piTurnArgs(sessionDir),
@@ -112,7 +112,7 @@ export function planPiLaunch({ cli, instanceId, env, turn, toolScope, askUser, c
         const child = spawnCli(cli, args, {
           stdio: ["pipe", "pipe", "pipe"],
           cwd: turn.cwd,
-          box: { rw: [sessionDir, privateDir], engine: PI_DRIVER_KIND },
+          box: { rw: [sessionDir, privateDir], engine: PI_DRIVER_KIND, ro: mcpAuthRo(authMounts) },
           env: { ...childEnv, OMB_MCP_CONFIG: join(privateDir, "mcp.json") },
         }, "bot");
         const proc = new PiProcess(child, turn.threadId, contract, privateDir);

@@ -1,7 +1,7 @@
 // Codex turns on the fake CLI, part 2; the fixture is server/testing/codex-driver-turns.ts.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
 import { flushNativeLog } from "./native.ts";
@@ -14,6 +14,7 @@ import { boxEnvironment } from "../bot-box/env.ts";
 import { autoVerdict } from "../auto-approve.ts";
 import * as procs from "../procs.ts";
 import { launchSettings, useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { mcpAuthBotDir, mcpAuthServerDir } from "../mcp-gate-config.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -111,6 +112,50 @@ describe("CodexDriver turns (fake app-server)", () => {
       }
     },
   );
+
+  it("ends a scoped turn whose own integration cannot be mounted, instead of hanging on the launch", async () => {
+    await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex") } });
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-unmountable", text: "Fixture",
+      toolScope: { allow: ["native:*", "mcp:composio:read"] }, integrations: { composio: { command: "", args: [], env: {} } } });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000)).resolves.toMatchObject({ ok: false, stopReason: "spawn_error" });
+    expect(fx.recorder.events.filter((event) => event.type === "turn.completed" && event.turnId === turnId)).toHaveLength(1);
+    expect(fx.recorder.events.some((event) => event.type === "runtime.error" && event.turnId === turnId)).toBe(true);
+  }, 20_000);
+
+  it.each([false, true])("binds only selected remote credentials with private configuration (scoped: %s)", async (scoped) => {
+    const boxes: Array<readonly string[] | undefined> = [];
+    const realSpawn = procs.spawnCli;
+    const spy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: Parameters<typeof procs.spawnCli>[2], owner?: "bot") => {
+      if (owner === "bot") boxes.push(typeof opts.box === "object" ? opts.box.ro : undefined);
+      return realSpawn(cli, args, opts, owner);
+    }) as typeof procs.spawnCli);
+    try {
+      await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_OVERRIDES: "1" } });
+      const threadId = `auth-private-${scoped}`;
+      const custom = { notes: { type: "http" as const, url: "https://example.test/notes", headers: { Authorization: "Bearer fixture" } } };
+      await fx.instance.adapter.sendTurn({ threadId, botId: "auth-codex", text: "Fixture", integrations: { custom }, ...(scoped ? { toolScope: { allow: ["native:*", "mcp:notes:read"] } } : {}) });
+      await fx.recorder.until((event) => event.type === "turn.completed");
+      expect(boxes.at(-1)).toEqual([mcpAuthServerDir(threadId, "auth-codex", "local", "notes")]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("ends the turn with an error when a remote server's authorization file cannot be written", async () => {
+    const botId = "codex-auth-write", botDir = mcpAuthBotDir(botId);
+    rmSync(botDir, { recursive: true, force: true });
+    mkdirSync(dirname(botDir), { recursive: true });
+    writeFileSync(botDir, "not a directory");
+    try {
+      await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex") } });
+      const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-auth-write", botId, text: "Fixture",
+        integrations: { custom: { notes: { type: "http", url: "https://example.test/notes", headers: { Authorization: "Bearer disposable" } } } } });
+      await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000)).resolves.toMatchObject({ ok: false, stopReason: "spawn_error" });
+      expect(fx.recorder.events.filter((event) => event.type === "turn.completed" && event.turnId === turnId)).toHaveLength(1);
+      expect(fx.recorder.events.some((event) => event.type === "runtime.error" && event.turnId === turnId)).toBe(true);
+    } finally {
+      rmSync(botDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 
   it("reasserts the effective config.toml settings for Custom", async () => {
     await fx.create({ mode: "resume", fullAuto: true });

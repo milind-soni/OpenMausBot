@@ -23,7 +23,7 @@ export interface TurnStdioMcpServer {
 /** URL servers always go through OpenMausBot's remote proxy: agents' own MCP clients add capability
  * fields strict servers refuse. Under a schema profile OpenMausBot fits every tool list: its own proxies and gates read
  * the profile, and the person's stdio servers go through a gate. */
-export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfile?: ToolSchemaProfileId; toolBudget?: number } = {}): TurnStdioMcpServer[] {
+export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfile?: ToolSchemaProfileId; toolBudget?: number; authMounts?: Set<string> } = {}): TurnStdioMcpServer[] {
   const { schemaProfile, toolBudget } = options;
   const servers: TurnStdioMcpServer[] = [];
   const observedCommands = new Map<string, AppMount>();
@@ -41,12 +41,13 @@ export function turnStdioMcpServers(turn: SendTurnInput, options: { schemaProfil
   // server's tools come ahead of composio's pack, and a tool budget's remainder reaches them first. A residual name
   // collision still keeps the built-in, the aggregation included.
   for (const [name, server] of Object.entries(turn.integrations?.custom ?? {})) {
+    if (turn.toolScope !== undefined && !canUseMcpServer(turn.toolScope, name)) continue;
     if (servers.some((existing) => existing.name === name)
       || (name === "composio" && turn.integrations?.composio)
       || (name === OWN_APPS_SERVER && turn.integrations?.composioOwn)) continue;
     const apps = appMountFor(name, turn);
     if (apps && !("url" in server)) observedCommands.set(name, apps);
-    const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}) })
+    const stdio = "url" in server ? mcpStdioServer(server, { nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), auth: { threadId: turn.threadId, ...(turn.botId ? { botId: turn.botId } : {}), name, owner: turn.integrations?.customAuth?.ownerFor(name) ?? "local", current: () => turn.integrations?.customAuth?.current(name) ?? true, mounts: options.authMounts } })
       : (apps || schemaProfile) && turn.toolScope === undefined
         ? gateServer({ name, server, threadId: turn.threadId, budget: 0, nodeEnv: { ELECTRON_RUN_AS_NODE: "1" }, ...(apps ? { apps } : {}), schemaProfile })
       : server;
@@ -120,9 +121,9 @@ export function ownMcpOverHttp(server: TurnStdioMcpServer): { url: string; heade
  * `engine` is the driver kind, whose provider may limit each tool's schema; `toolBudget`, how many MCP tools the model's
  * provider takes in all; `textOnlyTools`, that the model reads text only, so every server's tool results replace images
  * with a note — and the URL form is not used, whose endpoints strip nothing. */
-export function acpMcpServers(turn: SendTurnInput, options: { http?: boolean; engine?: string; toolBudget?: number; textOnlyTools?: boolean } = {}): AcpMcpServer[] {
+export function acpMcpServers(turn: SendTurnInput, options: { http?: boolean; engine?: string; toolBudget?: number; textOnlyTools?: boolean; authMounts?: Set<string> } = {}): AcpMcpServer[] {
   const schemaProfile = toolSchemaProfileFor({ engine: options.engine })?.id;
-  const servers = turnStdioMcpServers(turn, { schemaProfile, toolBudget: options.toolBudget })
+  const servers = turnStdioMcpServers(turn, { schemaProfile, toolBudget: options.toolBudget, authMounts: options.authMounts })
     .map((server) => options.textOnlyTools === true
       ? { ...server, env: { ...server.env, [TEXT_ONLY_TOOLS_ENV]: "1" } }
       : server)

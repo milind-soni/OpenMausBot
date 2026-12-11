@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
 import { DATA_DIR } from "./config.ts";
@@ -6,7 +7,8 @@ import type { SendTurnInput } from "./contracts.ts";
 import { unbridgedServer } from "./drivers/agents-bridge.ts";
 import { GATE_APPS_ENV, REMOTE_MCP_APPS_ENV, type AppMount } from "./mcp-app-observer.ts";
 import { DEFAULT_RESULT_BUDGET, QUERY_TOOL_NAME } from "./mcp-trim.ts";
-import { REMOTE_MCP_CONFIG_ENV, remoteMcpSpec } from "./mcp-http.ts";
+import { REMOTE_MCP_CONFIG_ENV, REMOTE_MCP_AUTH_FILE_ENV, remoteMcpSpec } from "./mcp-http.ts";
+import { mcpAuthBotFolder as authBotFolder, mcpAuthFile as authFile, mcpAuthServerFolder as authServerFolder, writeMcpAuthorization } from "./mcp-auth-files.ts";
 import { SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, type ToolSchemaProfileId } from "./tool-schema-profile.ts";
 
@@ -134,6 +136,22 @@ export interface StdioServerOptions {
   directory?: { name: string; toolScope?: ToolScope } & ToolSearchMount;
   configEnvName?: string;
   apps?: AppMount;
+  auth?: { threadId: string; botId?: string; name: string; owner?: string; current?: () => boolean; dataDir?: string; mounts?: Set<string> };
+}
+
+/** One owner's Authorization folder in a conversation: a box binds only the owner folders its turn uses. */
+export function mcpAuthServerDir(threadId: string, botId: string | undefined, owner: string, name: string): string {
+  return authServerFolder(DATA_DIR, botId, threadId, owner, name);
+}
+
+export function mcpAuthBotDir(botId?: string): string {
+  return authBotFolder(DATA_DIR, botId);
+}
+
+export function mcpAuthRo(files: ReadonlySet<string>): string[] | undefined {
+  const folders = [...new Set([...files].map(dirname))];
+  for (const folder of folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  return folders.length ? folders : undefined;
 }
 
 export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}): StdioServer | null {
@@ -152,11 +170,17 @@ export function mcpStdioServer(server: unknown, options: StdioServerOptions = {}
     const { always, record } = options.directory;
     directory = JSON.stringify({ name: options.directory.name, ...(scope.scope ? { toolScope: scope.scope } : {}), ...(always ? { always: true } : {}), ...(record ? { record } : {}) });
   }
-  const settings = {
+  const settings: Record<string, string> = {
     OMB_REMOTE_MCP_SERVER: JSON.stringify(remote),
     ...(directory ? { OMB_REMOTE_MCP_DIRECTORY: directory } : {}),
     ...(options.apps ? { [REMOTE_MCP_APPS_ENV]: JSON.stringify(options.apps) } : {}),
   };
+  if (options.auth) {
+    const file = authFile(options.auth.dataDir ?? DATA_DIR, options.auth.botId, options.auth.threadId, options.auth.name, options.auth.owner);
+    writeMcpAuthorization(file, Object.entries(remote.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1], options.auth.current);
+    if (!options.auth.dataDir || options.auth.dataDir === DATA_DIR) options.auth.mounts?.add(file);
+    settings[REMOTE_MCP_AUTH_FILE_ENV] = file;
+  }
   return {
     command: options.execPath ?? process.execPath,
     args: [SPAWNED_PROXIES.mcpRemote, ...(options.configEnvName ? ["--config-env", options.configEnvName] : [])],
@@ -173,6 +197,7 @@ export function gateServer(input: {
   name: string;
   server: unknown;
   threadId: string;
+  botId?: string;
   budget: number;
   toolScope?: ToolScope;
   nodeEnv?: Record<string, string>;
@@ -182,6 +207,10 @@ export function gateServer(input: {
   directory?: boolean | ToolSearchMount;
   sourceEnv?: NodeJS.ProcessEnv | Record<string, string | undefined>;
   gateRemote?: boolean;
+  authOwner?: string;
+  authCurrent?: () => boolean;
+  authDataDir?: string;
+  authMounts?: Set<string>;
   apps?: AppMount;
   /** The engine's provider limits each listed tool schema, so the gate fits them to its profile. */
   schemaProfile?: ToolSchemaProfileId;
@@ -203,6 +232,7 @@ export function gateServer(input: {
     sourceEnv: input.sourceEnv,
     ...(directory ? { directory: { name, ...(scoped ? { toolScope: parsed.scope } : {}), ...search } } : {}),
     ...(apps && remote ? { apps } : {}),
+    ...(remote ? { auth: { threadId: input.threadId, ...(input.botId ? { botId: input.botId } : {}), name, owner: input.authOwner ?? "local", ...(input.authCurrent ? { current: input.authCurrent } : {}), ...(input.authDataDir ? { dataDir: input.authDataDir } : {}), ...(input.authMounts ? { mounts: input.authMounts } : {}) } } : {}),
   };
   if (!scoped && remote && !(input.gateRemote === true && budget > 0)) {
     if (!apps && !limitsTools) return null;

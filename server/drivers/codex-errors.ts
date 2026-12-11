@@ -4,6 +4,7 @@ import { USAGE_LIMIT } from "./retry.ts";
 import { CODEX_USAGE_LIMIT_REACHED } from "../../shared/codex-usage-limit.ts";
 import type { ServerText } from "../../shared/server-text.ts";
 import { noticeFailure } from "../chat-notices.ts";
+import type { RuntimeEvent } from "../contracts.ts";
 import { plainRecord } from "./codex-app-approval.ts";
 
 /** How a Codex turn reaches OpenAI: OpenMausBot's ChatGPT plan, Codex's own sign-in, or any other provider. */
@@ -169,4 +170,22 @@ export function codexResumeRebuild(error: unknown, cursor: string, recoveryText:
   const busy = codexThreadBusy(error);
   return missingNativeCodexThread(error, cursor) || archivedNativeCodexThread(error, cursor) || codexProviderMismatch(error) || busy
     ? { busy } : null;
+}
+
+export function codexLaunchFailure(
+  eventBase: () => Pick<RuntimeEvent, "eventId" | "provider" | "threadId" | "turnId" | "createdAt">,
+  emit: (event: RuntimeEvent) => void,
+  isAnnounced: () => boolean,
+  cleanup: () => void,
+): (error: unknown) => void {
+  let failed = false;
+  return (error) => {
+    if (failed) return;
+    failed = true;
+    const announced = isAnnounced();
+    cleanup();
+    if (!announced) emit({ ...eventBase(), type: "turn.started" });
+    emit({ ...eventBase(), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
+    emit({ ...eventBase(), type: "turn.completed", ok: false, stopReason: "spawn_error", cost: null, unsent: true });
+  };
 }

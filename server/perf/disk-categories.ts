@@ -71,7 +71,7 @@ const DATA_FOLDERS: Readonly<Record<string, StorageCategory>> = {
   providers: "settings", people: "settings", "people-connections": "settings", caddy: "settings", ssh: "settings",
   skills: "settings", "skills-library": "settings", "imported-skills": "settings", "skill-state": "settings", "skill-switch": "settings", "skills-for-all-bots": "settings",
   themes: "settings", "org-library": "settings", share: "settings", usage: "settings", decisions: "settings", "admin-activity": "settings",
-  "prompt-split": "settings", "codex-instructions": "settings", "local-vm-stops": "settings", "hook-tokens": "settings",
+  "prompt-split": "settings", "codex-instructions": "settings", "local-vm-stops": "settings", "hook-tokens": "settings", "mcp-auth": "settings",
   "claude-user-skills": "settings", box: "settings", github: "settings",
   // engine-homes/layout.ts (a Team Cloud's per-audience engine homes); drivers/pi-session.ts.
   "engine-homes": "engine_state", "pi-sessions": "engine_state",

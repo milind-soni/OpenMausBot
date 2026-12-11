@@ -97,6 +97,8 @@ describe("workspace backup data boundary", () => {
   it("never exports or restores MCP sign-in tokens", () => {
     for (const path of ["mcp-oauth.json", "mcp-oauth.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
     for (const path of ["mcp-oauth.json.md", "workspaces/bot/mcp-oauth.json"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
+    for (const path of ["mcp-auth", "mcp-auth/bot/thread/server", "mcp-auth/bot/thread/server.4242.05a7b3e0.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    for (const path of ["mcp-auth.json", "workspaces/bot/mcp-auth/token"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 
   it("never exports or restores the Bot API keys saved for teammates on other servers", () => {
