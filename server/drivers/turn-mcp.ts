@@ -91,6 +91,15 @@ type NameValue = Array<{ name: string; value: string }>;
 export type AcpMcpServer = { name: string; command: string; args: string[]; env: NameValue }
   | { type: "http"; name: string; url: string; headers: NameValue };
 
+/** The bearer the turn's "agents" server carries (stdio env or HTTP header); null when the turn mounts none. */
+export function agentsBearerOf(servers: AcpMcpServer[]): string | null {
+  const agents = servers.find((server) => server.name === "agents");
+  if (!agents) return null;
+  const pairs = "command" in agents ? agents.env.filter(({ name }) => name === "OMB_COMMS_TOKEN")
+    : agents.headers.filter(({ name }) => name.toLowerCase() === "authorization");
+  return pairs[0]?.value ?? null;
+}
+
 const HARNESS_KINDS = ["browser", "computer", "data", "email", "device"] as const;
 
 /** OpenMausBot's own server behind a stdio proxy, as its HTTP endpoint on this server; null for any other server (the
