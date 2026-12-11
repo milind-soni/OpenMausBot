@@ -71,7 +71,7 @@ async function json(fetchImpl: typeof fetch, url: string, init: RequestInit, tim
 
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-async function decide(origin: string, model: string, fetchImpl: typeof fetch, memoryBytes: number | undefined): Promise<ServedModel> {
+async function decide(origin: string, model: string, fetchImpl: typeof fetch, memoryBytes: number | undefined, known?: ServedModel): Promise<ServedModel> {
   const facts = showFacts(await json(fetchImpl, `${origin}/api/show`, post({ model }), 3_000));
   if (facts.remote || CLOUD_TAG.test(model)) return { model, ...(facts.trained ? { window: facts.trained } : {}) };
   if (facts.pinned) return { model, window: facts.pinned };
@@ -82,6 +82,7 @@ async function decide(origin: string, model: string, fetchImpl: typeof fetch, me
   const window = windowFor(typeof row?.size === "number" ? row.size : undefined, facts.trained, memoryBytes);
   // Already running with enough, from the person's OLLAMA_CONTEXT_LENGTH or a large machine's default: leave it so.
   if (typeof loaded === "number" && loaded >= window) return { model, window: loaded };
+  if (loaded === undefined && known?.model === model && known.window !== undefined && known.window > window) return known;
   const name = nameFor(model, window);
   await json(fetchImpl, `${origin}/api/create`, post({ model: name, from: model, parameters: { num_ctx: window }, stream: false }), 15_000);
   return { model: name, window };
@@ -97,20 +98,27 @@ export function serveWithWindow(origin: string, model: string, fetchImpl: typeof
   if (isContextName(model)) return Promise.resolve({ model });
   const key = cacheKey(origin, model);
   const known = decided.get(key);
-  if (known && (known.model === model || Date.now() - (checkedAt.get(key) ?? 0) < RECHECK_AFTER_MS)) return Promise.resolve(known);
+  if (known && Date.now() - (checkedAt.get(key) ?? 0) < RECHECK_AFTER_MS) return Promise.resolve(known);
   const running = deciding.get(key);
   if (running) return running;
   // Someone tidying `ollama list` may have removed our name. Only a clear "not found" counts: a busy server is still fine.
-  const stillThere = known
+  // An original name may have been kept only because its running instance
+  // had enough context. Reconsider that decision after it unloads or changes.
+  const stillThere = known && known.model !== model
     ? fetchImpl(`${origin}/api/show`, { ...post({ model: known.model }), signal: AbortSignal.timeout(3_000) }).then((response) => response.status !== 404, () => true)
     : Promise.resolve(false);
   const attempt = stillThere
-    .then((there) => there ? known! : decide(origin, model, fetchImpl, memoryBytes))
+    .then((there) => there ? known! : decide(origin, model, fetchImpl, memoryBytes, known))
     .then((served) => { decided.set(key, served); checkedAt.set(key, Date.now()); return served; })
     .catch(() => {
-      const unchanged = { model };
+      const unchanged = known?.model === model ? { ...known } : { model };
       decided.set(key, unchanged);
-      forgetLater(() => { if (decided.get(key) === unchanged) decided.delete(key); });
+      checkedAt.set(key, Date.now());
+      if (unchanged.window === undefined) forgetLater(() => {
+        if (decided.get(key) !== unchanged) return;
+        decided.delete(key);
+        checkedAt.delete(key);
+      });
       return unchanged;
     })
     .finally(() => { deciding.delete(key); });

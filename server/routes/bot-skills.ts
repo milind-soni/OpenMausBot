@@ -8,6 +8,7 @@ import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
+import { skillBurgerEnabled, workflowSkillListings } from "../skill-burger/store.ts";
 import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";
 import {
   formatSkillScanWarning, installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill,
@@ -79,8 +80,11 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
         });
       }
+      const skills = listBotSkills(bot, threadId);
+      // Only a chat's `/` list names its thread. The settings lists don't, and couldn't switch a burger off for this bot.
+      const burgers = asked && skillBurgerEnabled(cfg) ? workflowSkillListings(bot.id, new Set(skills.filter((skill) => skill.enabled).map((skill) => skill.name))) : [];
       return json(res, 200, {
-        skills: withAllBotsOffer(bot, auth, listBotSkills(bot, threadId)),
+        skills: [...withAllBotsOffer(bot, auth, skills), ...burgers],
         staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
       });
     }
