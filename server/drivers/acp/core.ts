@@ -1,3 +1,4 @@
+import { ActionOutcomes } from "./action-outcomes.ts";
 import { CAPTURE_TURN, type CaptureTurn, completeCapture } from "../../discovery-capture.ts";
 import { bindBoundarySession, boundaryPromptNote } from "../../discovery-boundary.ts";
 import { type ServerText } from "../../../shared/server-text.ts";
@@ -500,6 +501,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       // Detach before the final events: a listener may start the next turn synchronously.
         session.current = null; session.settledAt = Date.now();
         active.delete(threadId); if (current.state.stopped) endBackground(threadId, session);
+        const outcomeSummary = current.actionOutcomes?.summary();
+        if (outcomeSummary) emit({ ...base(threadId, current.turnId), type: "runtime.notice", message: outcomeSummary.message });
         const end = endTurn(current, ok, stopReason, support.displayName, support.signInLost && (() => support.signInLost!(session.env)));
         if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error });
         emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(end.stopReason === "auth_required" && !current.state.promptSent ? { unsent: true as const } : {}) });
@@ -567,14 +570,17 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const params = support.permissionRequest ? support.permissionRequest(msg.params ?? {}, toolCalls) : msg.params ?? {};
           current.flushAssistantText();
           const discovered = externalToolDiscoveryEnabled(support.driverKind, env)
-            ? directoryToolCall(params.toolCall ?? {}, current.turn) : { toolCall: params.toolCall ?? {}, directory: false, invalid: undefined, diagnostic: undefined };
+            ? directoryToolCall(params.toolCall ?? {}, current.turn) : { toolCall: params.toolCall ?? {}, directory: false, invalid: undefined, diagnostic: undefined, rejection: undefined };
           const { options, optionFor, optionAlways, cancelled, missing } = acpPermissionOptions(params.options, discovered.directory, support.displayName,
             (message) => emit({ ...base(threadId, current.turnId), type: "runtime.error", message }));
           if (discovered.invalid) {
-            emit({ ...base(threadId, current.turnId), type: "runtime.error", message: discovered.diagnostic ?? "The discovered action could not be authorized by its original name and arguments." });
+            const message = discovered.diagnostic ?? "The discovered action could not be authorized by its original name and arguments.";
+            current.actionOutcomes?.record(params.toolCall?.toolCallId, discovered.rejection ?? "validation_rejected", true);
+            emit({ ...base(threadId, current.turnId), type: "runtime.error", message });
             return send({ jsonrpc: "2.0", id: msg.id, result: cancelled });
           }
           const toolCall = discovered.toolCall;
+          if (discovered.directory) current.actionOutcomes?.request(toolCall.toolCallId);
           const isQuestion = !discovered.directory && String(toolCall.toolCallId ?? "").startsWith("interaction_");
           if (!discovered.directory && (support.allowsAlone?.(instanceId, current.turn, toolCall) || (current.turnConfig.fullAuto && current.turn.approvalMode === undefined)) && !isQuestion && acpAnswersAlone(toolCall.rawInput)) {
             const allow = optionFor("allow");
@@ -636,6 +642,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 emit({ ...base(threadId, current.turnId), type: "runtime.error", message: QUESTION_NO_MATCH_NOTE });
               }
             }
+            if (discovered.directory) current.actionOutcomes?.record(toolCall.toolCallId, optionId && behavior === "allow" ? "approved" : source === "user" && behavior === "deny" ? "user_denied" : "cancelled", optionId && behavior === "allow" ? false : true);
             send({
               jsonrpc: "2.0",
               id: msg.id,
@@ -697,6 +704,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
           const { toolCall: u, directory: discoveredDirectory } = directoryToolUpdate(filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {}, current.turn, support.driverKind, env);
           if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
+          if (current.actionOutcomes) {
+            if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") current.actionOutcomes?.update(u, u.sessionUpdate === "tool_call");
+          }
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
             // a repeat update names an already-ended tool and emits nothing; the window only opens on a real end
@@ -1013,6 +1023,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           state,
           acknowledge,
           asks,
+          actionOutcomes: externalToolDiscoveryEnabled(support.driverKind, env) ? new ActionOutcomes() : undefined,
           runningTools: new Set(),
           unkeyedToolIds: [],
           endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(),

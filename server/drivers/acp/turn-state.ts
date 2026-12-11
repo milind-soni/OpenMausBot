@@ -1,3 +1,4 @@
+import type { ActionOutcomes } from "./action-outcomes.ts";
 // What the ACP driver keeps for each thread: its session on an agent process (alone or shared with other threads'
 // sessions) and the turn running in it.
 import type { RequestOutcome, SendTurnInput } from "../../contracts.ts";
@@ -20,6 +21,7 @@ export type AcpAskFinish = (
 ) => RequestOutcome;
 
 export interface AcpTurn {
+  actionOutcomes?: ActionOutcomes;
   turnId: string;
   turn: SendTurnInput;
   turnConfig: AcpConfig;
@@ -174,6 +176,8 @@ export function endTurn(current: AcpTurn, ok: boolean, stopReason: string | null
     const { stopReason: failed, ...error } = errorReply;
     return { ok: false, stopReason: failed, error };
   }
+  const outcomes = current.actionOutcomes?.summary();
+  if (ended && outcomes && !outcomes.ok) return { ok: false, stopReason: outcomes.stopReason, error: { message: outcomes.message } };
   if (toolCallTail) return { ok: false, stopReason: "tool_call_fragment", error: noticeFailure("chat.notice.acpToolCallFragment", { provider: ai }) };
   if (ended && !current.state.producedItem) {
     // An engine whose refresh was refused can end the turn as if nothing happened: its sign-in says so.

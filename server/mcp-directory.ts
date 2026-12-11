@@ -6,6 +6,7 @@ export interface CatalogTool {
 }
 
 export interface DirectoryResult {
+  _meta?: { "openmausbot/actionOutcome": "validation_rejected" | "security_rejected" | "stale_catalog" };
   content: Array<{ type: "text"; text: string }>;
   isError?: true;
 }
@@ -348,6 +349,10 @@ function guidance(text: string): DirectoryResult {
 }
 
 export const SELECTION_EXCLUDES = "Tool selection excludes this tool. Check the bot's Access settings.";
+function refused(answer: DirectoryResult, outcome: "validation_rejected" | "security_rejected" | "stale_catalog"): DirectoryResult {
+  return { ...answer, _meta: { "openmausbot/actionOutcome": outcome } };
+}
+
 function excluded(): DirectoryResult {
   return { content: [{ type: "text", text: SELECTION_EXCLUDES }], isError: true };
 }
@@ -471,12 +476,12 @@ export class ToolDirectory {
       },
       {
         name: CALL_TOOL,
-        description: `Run one tool of ${who}. Use {"name":"exact_action","arguments":{}}; replace exact_action with the exact name from ${SEARCH_TOOL} and put its input in arguments. Even a zero-input tool requires name.`,
+        description: `Run one tool of ${who}. Use {"name":"exact_action","arguments":{}}; replace exact_action with the exact name from ${SEARCH_TOOL} and put its input in arguments. Even a zero-input tool requires name. arguments must be an object, never JSON text; arguments_json is only for aliases that explicitly advertise it.`,
         inputSchema: {
           type: "object",
           properties: {
             name: nameField,
-            arguments: { type: "object", description: "The tool's input, matching its input fields.", additionalProperties: true },
+            arguments: { type: "object", description: "The tool's input object, matching its input fields. Pass an object directly, never JSON.stringify output or JSON text.", additionalProperties: true },
           },
           required: ["name"],
           additionalProperties: false,
@@ -543,18 +548,18 @@ export class ToolDirectory {
     const name = isRecord(args) ? args.name : undefined;
     const input = isRecord(args) ? args.arguments : undefined;
     if (typeof name !== "string" || (input !== undefined && !isRecord(input))) {
-      return { answer: guidance(`${CALL_TOOL} needs { "name": "the tool's exact name", "arguments"?: {...} }. ${HOW_TO_SEARCH}`) };
+      return { answer: refused(guidance(`${CALL_TOOL} needs { "name": "the tool's exact name", "arguments"?: {...} }. ${HOW_TO_SEARCH}`), "validation_rejected") };
     }
-    if (this.withheld.has(name)) return { answer: excluded() };
+    if (this.withheld.has(name)) return { answer: refused(excluded(), "security_rejected") };
     const tool = this.index.get(name);
-    if (!tool) return { answer: guidance(unknownTool(name)) };
+    if (!tool) return { answer: refused(guidance(unknownTool(name)), "stale_catalog") };
     const problems = this.check?.(tool, input ?? {});
     if (problems?.length) {
-      return { answer: result({
+      return { answer: refused(result({
         problems,
         input: inputSignature(tool.inputSchema),
         next: `Nothing was run. Call ${CALL_TOOL} again with arguments that fit, or ask ${DESCRIBE_TOOL} for the exact schema.`,
-      }) };
+      }), "validation_rejected") };
     }
     return { name, arguments: input ?? {} };
   }

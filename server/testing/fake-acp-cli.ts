@@ -823,7 +823,7 @@ async function httpMcpCall(entry: AnyMcpEntry, name: string, args: Record<string
   return String(result?.content?.[0]?.text ?? "");
 }
 
-function driveMcp(entry: McpEntry, calls: Array<{ name: string | (() => string); args: (prev: string) => object }>, strict = false): Promise<string> {
+function driveMcp(entry: McpEntry, calls: Array<{ name: string | (() => string); args: (prev: string) => object }>, strict = false, receive?: (result: any) => void, listFirst = false): Promise<string> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env };
     for (const { name, value } of entry.env ?? []) env[name] = value;
@@ -867,9 +867,12 @@ function driveMcp(entry: McpEntry, calls: Array<{ name: string | (() => string);
         }
         if (step === -1) {
           write({ jsonrpc: "2.0", method: "notifications/initialized" });
-          next();
+          if (listFirst) { step = -2; write({ jsonrpc: "2.0", id: "fixture-list", method: "tools/list", params: {} }); }
+          else next();
           continue;
         }
+        if (step === -2) { step = -1; next(); continue; }
+        receive?.(msg.result);
         last = String(msg.result?.content?.[0]?.text ?? "");
         next();
       }
@@ -1954,7 +1957,7 @@ function handle(msg: any) {
         });
       } else if (mode === "interleave") playInterleaveTurn();
       else if (mode === "reasoning-only") playReasoningTurn();
-      else if (mode !== "empty-reply") playTurn();
+      else if (mode !== "empty-reply" && mode !== "outcome-steps" && !(mode === "permission" && process.env.FAKE_ACP_PERMISSION_SILENT === "1")) playTurn();
       if (mode === "safe-agent-reads" && agentsMcp) {
         const entry = agentsMcp;
         void (async () => {
@@ -1980,13 +1983,53 @@ function handle(msg: any) {
         })().catch((error) => out({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: String(error) } }));
         return;
       }
+      if (mode === "outcome-steps") {
+        const steps = JSON.parse(readFileSync(process.env.FAKE_ACP_OUTCOME_STEPS!, "utf8")) as Array<{ id: string; action?: string; arguments: unknown; preamble?: string; after?: string; status?: string; duplicate?: boolean }>;
+        void (async () => {
+          for (const step of steps) {
+            const update = (value: unknown) => out({ jsonrpc: "2.0", method: "session/update", params: { update: value } });
+            if (step.preamble) update({ sessionUpdate: "agent_message_chunk", content: { text: step.preamble } });
+            const rawInput = { ServerName: "synthetic", ToolName: "call_tool", Arguments: { name: step.action ?? "write", arguments: step.arguments } };
+            const call = { toolCallId: step.id, name: "call_mcp_tool", title: "MCP Tool call_tool", rawInput, args: rawInput };
+            update({ ...call, sessionUpdate: "tool_call", status: "pending" });
+            const allowed = await new Promise<boolean>((resolve) => {
+              pendingPermissionId = 9800;
+              onPermissionAnswered = resolve;
+              out({ jsonrpc: "2.0", id: pendingPermissionId, method: "session/request_permission", params: { toolCall: call,
+                options: [{ optionId: "allow-once", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }] } });
+            });
+            let status = "failed";
+            let rawOutput: unknown;
+            if (allowed) {
+              const server = sessionMcp.find(entry => entry.name === "synthetic")!;
+              try {
+                if (server.url) {
+                  const post = await httpMcp(server, { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "synthetic", version: "1" } });
+                  if (process.env.FAKE_ACP_OUTCOME_LIST_FIRST === "1") await post({ id: "fixture-list", method: "tools/list", params: {} });
+                  rawOutput = await post({ id: 2, method: "tools/call", params: { name: "call_tool", arguments: rawInput.Arguments } });
+                  status = (rawOutput as any)?.isError ? "failed" : "completed";
+                } else {
+                  await driveMcp({ command: server.command!, args: server.args, env: server.env }, [{ name: "call_tool", args: () => rawInput.Arguments }], true, result => { rawOutput = result; }, process.env.FAKE_ACP_OUTCOME_LIST_FIRST === "1");
+                  status = "completed";
+                }
+              } catch { status = "failed"; }
+            }
+            update({ toolCallId: step.id, sessionUpdate: "tool_call_update", rawOutput, status: step.status ?? status });
+            if (step.duplicate) update({ toolCallId: step.id, sessionUpdate: "tool_call_update", rawOutput, status: step.status ?? status });
+            if (step.after) update({ sessionUpdate: "agent_message_chunk", content: { text: step.after } });
+          }
+          complete();
+        })().catch(() => out({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Synthetic fixture failed" } }));
+        return;
+      }
       if (mode === "permission") {
         pendingPermissionId = 9001;
         const priorUpdates = process.env.FAKE_ACP_PERMISSION_PRIOR_UPDATES && !permissionPriorSent ? JSON.parse(process.env.FAKE_ACP_PERMISSION_PRIOR_UPDATES) : [];
         permissionPriorSent = true;
         for (const update of priorUpdates) out({ jsonrpc: "2.0", method: "session/update", params: { update } });
         onPermissionAnswered = () => {
-          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "handled the permission decision" } } } });
+          const reply = process.env.FAKE_ACP_PERMISSION_SILENT === "1" ? "" : (process.env.FAKE_ACP_PERMISSION_REPLY ?? "handled the permission decision");
+          if (reply) out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: reply } } } });
           complete();
         };
         out({

@@ -26,7 +26,7 @@ export function externalDiscoveryServers(turn: SendTurnInput): Set<string> {
   return new Set(Object.keys(integrations?.custom ?? {}).filter((server) => !own.has(server)));
 }
 
-export function directoryToolCall(toolCall: Json, turn: SendTurnInput): { toolCall: Json; directory: boolean; invalid?: true; diagnostic?: string } {
+export function directoryToolCall(toolCall: Json, turn: SendTurnInput): { toolCall: Json; directory: boolean; invalid?: true; rejection?: "validation_rejected" | "security_rejected" | "stale_catalog"; diagnostic?: string } {
   const selected = boundaryToolCall(toolCall, turn);
   if (selected) return selected;
   const servers = [...new Set([...externalDiscoveryServers(turn), ...boundaryDirectoryServers(turn)])];
@@ -38,11 +38,11 @@ export function directoryToolCall(toolCall: Json, turn: SendTurnInput): { toolCa
   let emptyNativeCall = false;
   // Antigravity 1.5.26 uses one generic name for lazy MCP calls; identity is inside its arguments.
   if (name === "call_mcp_tool" || titleName.startsWith("MCP Tool ")) {
-    if (!object(raw) || typeof raw.ServerName !== "string") return { toolCall, directory: true, invalid: true };
+    if (!object(raw) || typeof raw.ServerName !== "string") return { toolCall, directory: true, invalid: true, rejection: "validation_rejected" };
     if (!servers.includes(raw.ServerName)) return { toolCall, directory: false };
     server = raw.ServerName;
     if (name !== "call_mcp_tool" || typeof raw.ToolName !== "string" || (titleName && titleName !== `MCP Tool ${raw.ToolName}`)
-      || !object(raw.Arguments)) return { toolCall, directory: true, invalid: true };
+      || !object(raw.Arguments)) return { toolCall, directory: true, invalid: true, rejection: "validation_rejected" };
     emptyNativeCall = raw.ToolName === "call_tool" && Object.keys(raw.Arguments).length === 0;
     metadata = raw.ToolName === "search_tools" || raw.ToolName === "describe_tool";
     raw = raw.ToolName === "call_tool" ? raw.Arguments : { name: raw.ToolName, arguments: raw.Arguments };
@@ -51,21 +51,25 @@ export function directoryToolCall(toolCall: Json, turn: SendTurnInput): { toolCa
       .find((candidate) => name === candidate.name || titleName === candidate.name);
     if (!direct) return { toolCall, directory: false };
     server = direct.server;
-    if (name !== direct.name || (titleName && titleName !== direct.name)) return { toolCall, directory: true, invalid: true };
+    if (name !== direct.name || (titleName && titleName !== direct.name)) return { toolCall, directory: true, invalid: true, rejection: "security_rejected" };
     metadata = direct.entry !== "call_tool";
     if (metadata) raw = { name: direct.entry, arguments: raw };
   }
-  if (toolCall.rawInput !== undefined && toolCall.args !== undefined && !isDeepStrictEqual(toolCall.rawInput, toolCall.args)) return { toolCall, directory: true, invalid: true };
-  if (!canUseMcpServer(turn.toolScope, server)) return { toolCall, directory: true, invalid: true };
+  if (toolCall.rawInput !== undefined && toolCall.args !== undefined && !isDeepStrictEqual(toolCall.rawInput, toolCall.args)) return { toolCall, directory: true, invalid: true, rejection: "security_rejected" };
+  if (!canUseMcpServer(turn.toolScope, server)) return { toolCall, directory: true, invalid: true, rejection: "security_rejected" };
   // Only this exact recognized empty native wrapper gets actionable guidance.
   // Identity agreement and server scope were checked first; never infer an action.
-  if (emptyNativeCall) return { toolCall, directory: true, invalid: true,
+  if (emptyNativeCall) return { toolCall, directory: true, invalid: true, rejection: "validation_rejected",
     diagnostic: `The ${server} tool call omitted the action name. Use {"name":"exact_action","arguments":{}} with the exact name returned by search_tools. Even a zero-input tool requires name.` };
   if (!object(raw) || typeof raw.name !== "string" || !/^[a-zA-Z0-9_.-]{1,200}$/u.test(raw.name)
-    || (!metadata && DIRECTORY_ENTRYPOINTS.some((entry) => entry === raw.name))
-    || (raw.arguments !== undefined && !object(raw.arguments))) return { toolCall, directory: true, invalid: true };
+    || (!metadata && DIRECTORY_ENTRYPOINTS.some((entry) => entry === raw.name))) return { toolCall, directory: true, invalid: true, rejection: "validation_rejected" };
+  // Keep legacy object transport strict. JSON text belongs only to an explicitly
+  // advertised arguments_json alias, never to this wrapper's arguments field.
+  if (raw.arguments !== undefined && !object(raw.arguments)) return { toolCall, directory: true, invalid: true, rejection: "validation_rejected",
+    ...(typeof raw.arguments === "string" && !metadata ? { diagnostic:
+      "The discovered action was not run: call_tool arguments must be an object, not JSON text. Use {\"name\":\"exact_action\",\"arguments\":{}} with the original input fields inside arguments. JSON text is accepted only by an explicitly advertised arguments_json alias." } : {}) };
   const args = raw.arguments ?? {};
-  if (!metadata && !allowsTool(turn.toolScope, { kind: "mcp", server, name: raw.name }, args)) return { toolCall, directory: true, invalid: true };
+  if (!metadata && !allowsTool(turn.toolScope, { kind: "mcp", server, name: raw.name }, args)) return { toolCall, directory: true, invalid: true, rejection: "security_rejected" };
   return { directory: true, toolCall: { ...toolCall, name: `mcp__${server}__${raw.name}`, title: `mcp__${server}__${raw.name}`, kind: "other", rawInput: args } };
 }
 

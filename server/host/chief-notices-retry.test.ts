@@ -486,3 +486,11 @@ describe("a Chief's retry of a thread that failed the Chief's own request", () =
     expect(how).toBe("turn");
   });
 });
+
+
+it.each(["invalid_discovered_action", "security_rejected", "stale_catalog", "user_denied", "partial_action_outcome", "unknown_action_outcome", "action_failed"])("reports %s to the Chief without replaying the teammate's request", stopReason => {
+  const f = fixture();
+  f.notices.reportIncident({ kind: "failed", bot: f.ada as never, threadId: "ada-job", detail: "Action effects may be unknown.", facts: { stopReason } });
+  expect(f.turnsOf("ada")).toEqual([]);
+  expect(f.turnsOf("chief")).toHaveLength(1);
+});

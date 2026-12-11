@@ -1,3 +1,4 @@
+import { ActionOutcomes } from "./action-outcomes.ts";
 import { describe, expect, it } from "vitest";
 
 import { endTurn, type AcpTurn } from "./turn-state.ts";
@@ -161,4 +162,20 @@ describe("endTurn on a reply that ends on tool-call markup", () => {
     const { current } = turnWith('Here is the shape:\n```xml\n<tool_call>\n<parameter name="path">src/a.ts</parameter>');
     expect(endTurn(current, true, null, "Grok")).toEqual({ ok: true, stopReason: null });
   });
+});
+
+
+describe("discovered action outcomes at turn end", () => {
+ it.each(["", "Working", "The action failed; nothing ran."])("keeps a rejection visible after %j", (text) => {
+  const { current } = turnWith(text, { toolsEnded: true });
+  current.actionOutcomes = new ActionOutcomes();
+  current.actionOutcomes.record("call", "validation_rejected", true);
+  expect(endTurn(current, true, null, "Fixture")).toMatchObject({ ok: false, stopReason: "invalid_discovered_action" });
+ });
+ it("preserves explicit stop", () => {
+  const { current } = turnWith("", { toolsEnded: true, stopped: true });
+  current.actionOutcomes = new ActionOutcomes();
+  current.actionOutcomes.record("call", "cancelled", true);
+  expect(endTurn(current, true, null, "Fixture")).toEqual({ ok: true, stopReason: "cancelled" });
+ });
 });

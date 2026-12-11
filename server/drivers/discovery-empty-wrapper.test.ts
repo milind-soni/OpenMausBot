@@ -58,3 +58,31 @@ describe("recognized native empty directory wrapper",()=>{
   for(const t of listed)expect(schemaBytes(t.inputSchema)).toBeLessThanOrEqual(2000);
  });
 });
+
+
+describe("legacy string arguments remain invalid", () => {
+ it.each(['{"n":1}', '[]', 'null', '{broken', '"double encoded"'])("rejects JSON text %s without parsing or dispatch", argumentsText => {
+  const input = { name: "fixture_typed", arguments: argumentsText };
+  const call = envelope(input), before = structuredClone(call);
+  expect(directoryToolCall(call, turn)).toMatchObject({ invalid: true, diagnostic: expect.stringContaining("arguments must be an object, not JSON text") });
+  expect(call).toEqual(before);
+  expect(directory().call(input)).toHaveProperty("answer");
+ });
+ it.each(["title", "mismatch", "server-scope"])("checks identity and server before guidance (%s)", kind => {
+  const call = envelope({ name: "fixture_typed", arguments: '{"n":1}' });
+  const scoped = { ...turn };
+  if (kind === "title") call.title = "MCP Tool describe_tool";
+  if (kind === "mismatch") call.args.Arguments = {};
+  if (kind === "server-scope") scoped.toolScope = { deny: ["mcp:gmail-imap:*"] };
+  const result = directoryToolCall(call, scoped);
+  expect(result.invalid).toBe(true); expect(result.diagnostic).toBeUndefined();
+ });
+ it("preserves objects and original schema and action scope", () => {
+  const args = { n: 7 };
+  const result = directoryToolCall(envelope({ name: "fixture_typed", arguments: args }), turn);
+  expect(result.toolCall).toMatchObject({ name: "mcp__gmail-imap__fixture_typed", rawInput: args });
+  expect(directory().call({ name: "fixture_typed", arguments: result.toolCall.rawInput })).toEqual({ name: "fixture_typed", arguments: args });
+  expect(directoryToolCall(envelope({ name: "fixture_typed", arguments: args }), { ...turn, toolScope: { deny: ["mcp:gmail-imap:fixture_typed"] } }).invalid).toBe(true);
+  expect(directory().call({ name: "fixture_typed", arguments: { n: "7" } })).toHaveProperty("answer");
+ });
+});

@@ -554,3 +554,8 @@ describe("a coded engine error on a run", () => {
     }
   });
 });
+
+
+it.each(["invalid_discovered_action", "security_rejected", "stale_catalog", "user_denied", "partial_action_outcome", "unknown_action_outcome", "action_failed"])("never automatically replays discovery outcome %s", stopReason => {
+  expect(classifyRoutineFailure("Action outcomes; effects may be unknown.", { stopReason })).toEqual({ kind: "final" });
+});

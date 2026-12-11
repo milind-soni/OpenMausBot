@@ -78,7 +78,11 @@ const BUSY_CODES = new Set(["thread_busy", "thread_limit", "workspace_busy", "se
 /** Stop reasons of a turn someone ended on purpose (Stop, a typed "stop", a settings change that cut it short), the AI
  * declined, or a tool call the person denied or that failed after its corrective rounds: a second start would undo or
  * repeat it. */
-const NOT_RETRIED_STOPS = new Set(["cancelled", "interrupted", "refusal", "tool_error"]);
+const NOT_RETRIED_STOPS = new Set(["cancelled", "interrupted", "refusal", "tool_error",
+  // Discovery outcomes may include completed or uncertain effects; never replay the enclosing request automatically.
+  "invalid_discovered_action", "security_rejected", "stale_catalog", "user_denied",
+  "partial_action_outcome", "unknown_action_outcome", "action_failed",
+]);
 /** What the provider answered for a reason a second start would meet again. */
 const REFUSED_KINDS = new Set(["refused", "tool_schema", "tool_count", "image_content"]);
 const OWNER_CAUSES = new Set<RoutineOwnerCause>(["signed_out", "credits", "usage_limit", "setup"]);

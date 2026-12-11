@@ -130,3 +130,29 @@ it("cancels the exact empty native Gmail wrapper with a missing-name diagnostic 
     expect(recorder.events.some(e=>e.type==="runtime.error"&&e.message?.includes("gmail-imap tool call omitted the action name"))).toBe(true);
   } finally {recorder.stop();await instance.dispose();await removeTempDir(scratch);}
 });
+
+
+it.each(["", "The action was rejected; nothing was written."])("rejects stringified native arguments without replay and handles final reply %j", async (reply) => {
+  const scratch = mkdtempSync(join(tmpdir(), "omb-string-wrapper-")), answer = join(scratch, "answer"), rpc = join(scratch, "rpc.ndjson");
+  const raw = { ServerName: "notion", ToolName: "call_tool", Arguments: { name: "notion-update-page", arguments: JSON.stringify({ page_id: "fixture-page", properties: { title: "synthetic-private-marker" } }) } };
+  const call = { name: "call_mcp_tool", title: "MCP Tool call_tool", kind: "execute", toolCallId: "string-action", rawInput: raw, args: raw };
+  const instance = await driver.create({ instanceId: "string-wrapper-fixture", displayName: "Fixture", enabled: true, config: driver.defaultConfig(),
+    environment: { [ANTIGRAVITY_TOOL_DISCOVERY_ENV]: "1", FAKE_ACP_MODE: "permission", FAKE_ACP_PERMISSION_REPLY: reply, FAKE_ACP_PERMISSION_SILENT: reply ? "0" : "1",
+      FAKE_ACP_PERMISSION_ANSWER: answer, FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify(call),
+      FAKE_ACP_PERMISSION_PRIOR_UPDATES: JSON.stringify([{ ...call, sessionUpdate: "tool_call", status: "pending" }]), FAKE_ACP_RPC_APPEND_FILE: rpc } });
+  const recorder = recordEvents(instance.adapter);
+  try {
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "string-wrapper", cwd: scratch, text: "Synthetic fixture only", approvalMode: "full",
+      integrations: { custom: { notion: { command: "fixture-only", args: [], env: {} } } } });
+    const completed = await recorder.until(e => e.type === "turn.completed" && e.turnId === turnId);
+    if (completed.type !== "turn.completed") throw new Error("expected completed turn");
+    expect(completed.ok).toBe(false);
+    if (!reply) expect(completed.stopReason).toBe("invalid_discovered_action");
+    expect(readFileSync(answer, "utf8")).toBe("cancelled");
+    expect(recorder.events.some(e => e.type === "request.opened")).toBe(false);
+    const errors = recorder.events.filter(e => e.type === "runtime.error").map(e => e.message ?? "");
+    expect(errors.some(message => message.includes("arguments must be an object, not JSON text"))).toBe(true);
+    expect(errors.join(" ")).not.toContain("synthetic-private-marker");
+    expect(readFileSync(rpc, "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(call => call.method === "session/prompt")).toHaveLength(1);
+  } finally { recorder.stop(); await instance.dispose(); await removeTempDir(scratch); }
+});

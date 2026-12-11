@@ -94,7 +94,7 @@ export function selectedCall(manifest: BoundaryManifest, name: string, raw: unkn
   if (!compileServerToolSchema(selected.schema)(args)) throw new Error("Selected arguments do not match the original schema");
   return { name: selected.name, arguments: args };
 }
-export function boundaryToolCall(call: Json, turn: SendTurnInput): { toolCall: Json; directory: boolean; invalid?: true } | undefined {
+export function boundaryToolCall(call: Json, turn: SendTurnInput): { toolCall: Json; directory: boolean; invalid?: true; rejection?: "validation_rejected" | "security_rejected" } | undefined {
   const all = (turn as BoundTurn)[BINDING];
   if (!all) return;
   const name = typeof call.name === "string" ? call.name : "";
@@ -104,23 +104,23 @@ export function boundaryToolCall(call: Json, turn: SendTurnInput): { toolCall: J
   for (const manifest of all) for (const selected of manifest.selected) {
     const direct = `mcp_${manifest.server}_${selected.alias}`;
     if (name === direct || title === direct) {
-      if (name !== direct || (title && title !== direct)) return { toolCall: call, directory: true, invalid: true };
+      if (name !== direct || (title && title !== direct)) return { toolCall: call, directory: true, invalid: true, rejection: "security_rejected" };
       match = { manifest, alias: selected.alias, raw };
     }
     if ((name === "call_mcp_tool" || title.startsWith("MCP Tool ")) && object(raw)
       && raw.ServerName === manifest.server && raw.ToolName === selected.alias) {
-      if (name !== "call_mcp_tool" || (title && title !== `MCP Tool ${selected.alias}`)) return { toolCall: call, directory: true, invalid: true };
+      if (name !== "call_mcp_tool" || (title && title !== `MCP Tool ${selected.alias}`)) return { toolCall: call, directory: true, invalid: true, rejection: "security_rejected" };
       match = { manifest, alias: selected.alias, raw: raw.Arguments };
     }
   }
   if (!match) return;
   try {
-    if (call.rawInput !== undefined && call.args !== undefined && !isDeepStrictEqual(call.rawInput, call.args)) throw new Error();
+    if (call.rawInput !== undefined && call.args !== undefined && !isDeepStrictEqual(call.rawInput, call.args)) return { toolCall: call, directory: true, invalid: true, rejection: "security_rejected" };
     const action = selectedCall(match.manifest, match.alias, match.raw)!;
-    if (!allowsTool(turn.toolScope, { kind: "mcp", server: match.manifest.server, name: action.name }, action.arguments)) throw new Error();
+    if (!allowsTool(turn.toolScope, { kind: "mcp", server: match.manifest.server, name: action.name }, action.arguments)) return { toolCall: call, directory: true, invalid: true, rejection: "security_rejected" };
     const original = `mcp__${match.manifest.server}__${action.name}`;
     return { directory: true, toolCall: { ...call, name: original, title: original, kind: "other", rawInput: action.arguments } };
-  } catch { return { toolCall: call, directory: true, invalid: true }; }
+  } catch { return { toolCall: call, directory: true, invalid: true, rejection: "validation_rejected" }; }
 }
 export function queueSelection(manifest: BoundaryManifest, name: unknown, tools: readonly ListedTool[]): void {
   const ownHash = fingerprint(catalogIdentity(tools));
