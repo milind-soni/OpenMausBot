@@ -173,6 +173,29 @@ describe("the server's own devices", () => {
     expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
   });
 
+  it("is nobody when someone else shares this computer: a guest's session is not a device of the server's own", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    // Sharing this computer opens a session with no address for someone else, marked guest (routes/share-computer.ts).
+    const guest = { id: "s-guest", audience: "guest" as const };
+    expect(devices.ownDevice(personKey(guest), [guest]), "their conversations are their own, not the server's").toBe(false);
+    expect(existsSync(file(dir)), "and nothing of theirs is written down").toBe(false);
+  });
+
+  it("counts a device the person shared to their own devices, chat-only or not", () => {
+    const dir = dataDir();
+    const own = { id: "s-own-chat", audience: "own" as const };
+    expect(createOwnerDevices(dir).ownDevice(personKey(own), [own])).toBe(true);
+  });
+
+  it("is never a script's token, a team member or a vouched owner", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    const others = [{ id: "s-token", token: true as const }, { id: "s-team", teamRole: "member" as const }, { id: "s-vouched", owner: "boss@example.invalid" }];
+    for (const session of others) expect(devices.ownDevice(personKey(session), [session]), session.id).toBe(false);
+    expect(existsSync(file(dir))).toBe(false);
+  });
+
   it("starts empty when the record cannot be read, rather than refusing to answer", () => {
     const dir = dataDir();
     mkdirSync(join(dir, "people"), { recursive: true });

@@ -67,12 +67,23 @@ export function createPersonNames(dataDir: string): PersonNames {
   };
 }
 
-/** The server's own devices, by person key: a session signed in with no address is the owner's, and a conversation one
+type OwnDeviceSession = Pick<SessionRecord, "id" | "email" | "owner" | "teamRole" | "token" | "audience">;
+
+/** A session of the server's own person: no address, and not someone else's. Sharing this computer with someone else is
+ * the one way another person holds a session with no address here, and it marks that session `guest`
+ * (routes/share-computer.ts); a pairing code the person made is a device of their own, chat-only or not, so an unmarked
+ * pairing stays theirs. Never a vouched owner, a team member or a script's token. */
+function ownPersonSession(session: OwnDeviceSession): boolean {
+  return !session.email && !session.owner && !session.teamRole && !session.token && session.audience !== "guest";
+}
+
+/** The server's own devices, by person key: a session of the server's own person is the owner's, and a conversation one
  * of them started is the owner's for as long as it exists. A session can be revoked, so the key is kept in
- * <data>/people/owner-devices.json the first time a live session is seen with it; nothing ever removes one. */
+ * <data>/people/owner-devices.json the first time such a session is seen with it; nothing ever removes one. Someone
+ * else sharing this computer is never recorded and never answered for: their own profile is theirs. */
 export interface OwnerDevices {
   /** Whether this key is one of the server's own devices. A key seen live is recorded here before the answer. */
-  ownDevice(person: string, sessions: ReadonlyArray<Person>): boolean;
+  ownDevice(person: string, sessions: ReadonlyArray<OwnDeviceSession>): boolean;
 }
 
 export function createOwnerDevices(dataDir: string): OwnerDevices {
@@ -85,7 +96,7 @@ export function createOwnerDevices(dataDir: string): OwnerDevices {
   return {
     ownDevice(person, sessions) {
       if (keys.has(person)) return true;
-      if (!sessions.some((session) => !session.email && personKey(session) === person)) return false;
+      if (!sessions.some((session) => ownPersonSession(session) && personKey(session) === person)) return false;
       keys.add(person);
       try {
         mkdirSync(dirname(file), { recursive: true, mode: 0o700 });

@@ -70,7 +70,9 @@ function lineIdentity(line: string): string {
 
 /** `ownProfile`: this About me is one person's own, not the server's one profile, so the records here (which are the
  * server's: what was forgotten in it, and the facts removed from it) do not gate it. Without that, a passage the owner
- * forgot would silence the same fact in every member's own About me, with no way for them to say it again. */
+ * forgot would silence the same fact in a member's own About me, with no way for them to say it again. Asked for only
+ * where a person saves their own profile; what a bot learns by itself (index.ts addToAboutMe) is still gated by those
+ * records, wherever it lands. */
 export function planLearned(from: { botId: string; botName: string }, texts: readonly string[], aboutMe: string, today: string, now = Date.now(), ownProfile = false): LearnedFact[] {
   const file = load();
   const known = new Set([...(ownProfile ? [] : file.removed), ...aboutMe.split("\n").map(lineIdentity)]);

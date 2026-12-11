@@ -661,7 +661,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       // Only the desktop's own save has put the key in the encrypted store; a phone's must land in config.json.
       const externalSecretStorage = !pairedDevice && url.searchParams.get("secretStorage") === "external";
       try {
-        // Every check on the rest of the patch has passed, so their profile and the settings beside it stand or fall together.
+        // Every check on the rest of the patch has passed, so the profile goes first. A failure after it leaves the
+        // profile saved and the settings beside it unsaved: a member's own two fields, never a setting of this server's.
         saveOwnProfile?.();
         if (patch.live) patch.live = liveSavePatch(cfg.live, patch.live);
         // Before the provider commit, so a failed write never leaves a foreign voice id to speak.

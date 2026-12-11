@@ -49,8 +49,9 @@ export interface CloudTeamHostDeps {
      * typed into the server's profile later, or moved to someone else, would leave a stale record behind and go on
      * reading a conversation as its own when the server's one profile is now the right answer. */
     ownerKey(): string | null;
-    /** Whether this key is one of the server's own devices rather than a member: a live session signed in with no
-     * address, whose key is its session's and so never equal to `ownerKey`. A device paired with a code is the owner's
+    /** Whether this key is one of the server's own devices rather than a member: a live session of the server's own
+     * person (no address, and not a guest or a pairing made for someone else), whose key is its session's and so never
+     * equal to `ownerKey`. A device paired with a code is the owner's
      * (host/person-names.ts selfHostedMember), so without this a conversation it started would read as a member's. */
     ownDevice(person: string): boolean;
   };
