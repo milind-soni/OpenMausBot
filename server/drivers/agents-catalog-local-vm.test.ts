@@ -7,16 +7,16 @@ const PROFILE: CatalogProfile = {
 };
 
 describe("the Local VM's tools", () => {
-  it("are not listed on a server that cannot give a bot a Local VM", () => {
-    expect(availableTools({ ...PROFILE, localVm: false }).map((tool) => tool.name)).not.toContain("vm_exec");
-  });
-
-  it("are listed when it can", () => {
-    expect(availableTools({ ...PROFILE, localVm: true }).map((tool) => tool.name)).toContain("vm_exec");
-  });
-
-  it("are listed when the server does not say", () => {
-    expect(availableTools(PROFILE).map((tool) => tool.name)).toContain("vm_exec");
+  it.each([
+    { label: "a server without a container runtime", profile: { ...PROFILE, localVm: false }, canExport: false },
+    { label: "a Cloud home", profile: { ...PROFILE, cloudHome: true }, canExport: false },
+    { label: "a server with a Local VM", profile: { ...PROFILE, localVm: true }, canExport: true },
+    { label: "an unspecified server", profile: PROFILE, canExport: true },
+  ])("keeps listing attachments but gates VM tools on $label", ({ profile, canExport }) => {
+    const names = availableTools(profile).map((tool) => tool.name);
+    expect(names).toContain("list_chat_attachments");
+    expect(names.includes("get_chat_attachment")).toBe(canExport);
+    expect(names.includes("vm_exec")).toBe(canExport);
   });
 
   it("are not offered as a place to pick either", () => {

@@ -329,6 +329,22 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "list_chat_attachments",
+    description: "List this chat's files and current-turn images.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+  },
+  {
+    name: "get_chat_attachment",
+    description: "Copy a listed file to this turn's Linux Local VM.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        attachment_ref: { type: "string", description: "Exact attachment_ref returned by list_chat_attachments." },
+        destination_dir: { type: "string", description: "Relative to /home/cua/workspace; default attachments/inbox/<bot>/<thread>. No absolute path or .." },
+      }, required: ["attachment_ref"],
+    },
+  },
+  {
     name: "attach_file",
     description:
       `Use for a finished thing to keep. Attaches a file you made to the chat so the user can preview and download it. Pass its path: a path inside your computer's /home/cua/workspace (for example /home/cua/workspace/report.pdf), or a file in your working folder. Do this instead of pasting a VM path as a link; a path inside a VM cannot be opened from chat. Supported: images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, and archives (zip, rar, 7z, tar, gz, tgz, bz2, xz). Up to ${limitMegabytes(FILE_MAX_BYTES)} MB (images 10 MB). Finish writing the file first, then call this directly: it reports an error if the file is missing, so you do not need to list or open the folder to check.`,
@@ -885,7 +901,7 @@ const CHIEF_TARGET_TOOL_NAMES = new Set(["propose_profile", "propose_model", "re
 const CHIEF_TARGET_FIELDS = new Set(["for_bot_id", "browserProfile"]);
 const WATCHER_TOOL_NAMES = new Set(["create_options_card"]);
 
-const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec"]);
+const LOCAL_VM_TOOL_NAMES = new Set(["vm_exec", "get_chat_attachment"]);
 /** Refused in a room's thread (routes/waits.ts), and list_waits, since a room holds no wait. */
 const ROOM_REFUSED_TOOL_NAMES = new Set([...WAIT_TOOL_NAMES, ...CHECK_BACK_TOOL_NAMES, "burst", "rename_thread", "set_main_thread", "chat_folders"]);
 const CLOUD_HOME_SURFACE = {

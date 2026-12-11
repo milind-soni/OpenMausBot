@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { DecisionRow } from "./decision-log.ts";
+import { readDecisions } from "./decision-log.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
@@ -70,12 +70,6 @@ const undelivered = async (threadId: string) =>
   (await messages(threadId)).filter((m) => typeof m.tool?.name === "string" && m.tool.name.includes(UNDELIVERED));
 const openCard = (threadId: string) => waitFor(async () =>
   (await messages(threadId)).find((m) => m.kind === "options" && m.card?.requestId && !m.card.answered) ?? null);
-const userDecisionsFor = async (requestId: string) => {
-  const { body } = await api("GET", "/api/decisions");
-  return ((body.decisions ?? []) as DecisionRow[]).filter(
-    (row) => row.requestId === requestId && (row.decision === "user-approved" || row.decision === "user-denied"),
-  );
-};
 
 posixOnly("a replayed respond for a settled card", () => {
   beforeAll(async () => {
@@ -119,12 +113,19 @@ posixOnly("a replayed respond for a settled card", () => {
     expect(replay.status, JSON.stringify(replay.body)).toBe(200);
     expect(replay.body.outcome).toBe("unavailable");
     expect(await undelivered(bot.threadId)).toHaveLength(0);
-    expect(await userDecisionsFor(requestId)).toHaveLength(1);
 
     // Control: a requestId that was never issued is a genuine miss, and the message still says so.
     const unknown = await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: "req-never-issued", behavior: "allow" });
     expect(unknown.status, JSON.stringify(unknown.body)).toBe(200);
     expect(unknown.body.outcome).toBe("unavailable");
     expect(await undelivered(bot.threadId)).toHaveLength(1);
+
+    await waitForExit(child, { signal: "SIGTERM" });
+    expect(child.signalCode, log.slice(-2_000)).toBeNull();
+    expect(child.exitCode, log.slice(-2_000)).toBe(0);
+    const decisions = readDecisions(join(home, ".openmausbot"), Infinity).filter(
+      (row) => row.requestId === requestId && (row.decision === "user-approved" || row.decision === "user-denied"),
+    );
+    expect(decisions).toHaveLength(1);
   }, 90_000);
 });
