@@ -17,20 +17,33 @@ export const BROWSER_LICENSE_FILES = [
 ];
 const sourceRoot = fileURLToPath(new URL("../", import.meta.url));
 
-export function targetsForPreparation({ current = false, target, platform = process.platform, arch = process.arch } = {}) {
-  const targets = target ? [target] : current || platform !== "darwin" ? [`${platform}-${arch}`] : ["darwin-arm64", "darwin-x64"];
+export function packageLinuxArch(platform = process.platform, arch = process.arch, env = process.env) {
+  const target = env.OMB_PACKAGE_LINUX_ARCH;
+  if (!target) return arch;
+  if (platform !== "linux" || !["x64", "arm64"].includes(target)) {
+    throw new Error("OMB_PACKAGE_LINUX_ARCH must be x64 or arm64 on Linux");
+  }
+  if (target === "arm64" && arch !== "arm64") {
+    throw new Error("Linux arm64 packaging must run on a native arm64 host: browser, Electron and native modules need architecture-specific artifacts");
+  }
+  return target;
+}
+
+export function targetsForPreparation({ current = false, target, platform = process.platform, arch = process.arch, env = process.env } = {}) {
+  const packageTarget = packageLinuxArch(platform, arch, env);
+  const targets = target ? [target] : current || platform !== "darwin" ? [`${platform}-${packageTarget}`] : ["darwin-arm64", "darwin-x64"];
   for (const value of targets) browserBundleSpec(value);
   return targets;
 }
 
-export function parsePrepareBrowserArgs(args = [], { platform = process.platform, arch = process.arch } = {}) {
+export function parsePrepareBrowserArgs(args = [], { platform = process.platform, arch = process.arch, env = process.env } = {}) {
   const options = { current: false };
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--current" && !options.current && !options.target) options.current = true;
     else if (args[index] === "--target" && !options.target && !options.current && args[index + 1]) options.target = args[++index];
     else throw new Error("Usage: node scripts/prepare-browser.mjs [--current | --target PLATFORM-ARCH]");
   }
-  targetsForPreparation({ ...options, platform, arch });
+  targetsForPreparation({ ...options, platform, arch, env });
   return options;
 }
 
