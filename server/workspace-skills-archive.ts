@@ -210,7 +210,8 @@ export function splitUploadedSkillFiles(entries: readonly SkillFolderFile[]): Ex
   return bundles.length ? bundles : { error: "No valid SKILL.md folder was found." };
 }
 
-export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): ExtractedSkillBundle[] | { error: string } {
+/** Every file of an uploaded archive, within the limits and before any of them is taken as a skill. */
+export function readSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): SkillFolderFile[] | { error: string } {
   if (archiveBytes.length === 0 || archiveBytes.length > ARCHIVE_MAX_BYTES) {
     return { error: "The skill archive is empty or too large to import." };
   }
@@ -233,21 +234,30 @@ export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"
       const executable = (((record.member.externalAttributes >>> 16) & 0o111) !== 0) || SCRIPT_FILE_RE.test(clean);
       entries.push({ path: clean, content, executable });
     }
-    const split = splitUploadedSkillFiles(entries);
-    if ("error" in split) return split;
-    return split.map((bundle) => ({
-      ...bundle,
-      files: bundle.files.map((file) => {
-        if (file.path !== "SKILL.md") return file;
-        const text = asUtf8(file.content);
-        if (!("error" in parseSkillMd(text))) return file;
-        const wrapped = ensureSkillFrontmatter(text, bundle.label || filename);
-        return { ...file, content: wrapped };
-      }),
-    }));
+    return entries;
   } catch (error) {
     return { error: `Could not read ${basename(filename)}: ${error instanceof Error ? error.message : String(error)}` };
   } finally {
     rmSync(tempPath, { force: true });
   }
+}
+
+export function splitSkillArchive(entries: readonly SkillFolderFile[], filename = "skill.zip"): ExtractedSkillBundle[] | { error: string } {
+  const split = splitUploadedSkillFiles(entries);
+  if ("error" in split) return split;
+  return split.map((bundle) => ({
+    ...bundle,
+    files: bundle.files.map((file) => {
+      if (file.path !== "SKILL.md") return file;
+      const text = asUtf8(file.content);
+      if (!("error" in parseSkillMd(text))) return file;
+      const wrapped = ensureSkillFrontmatter(text, bundle.label || filename);
+      return { ...file, content: wrapped };
+    }),
+  }));
+}
+
+export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): ExtractedSkillBundle[] | { error: string } {
+  const entries = readSkillArchive(archiveBytes, filename);
+  return "error" in entries ? entries : splitSkillArchive(entries, filename);
 }
