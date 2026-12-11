@@ -552,7 +552,9 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   }
 
   function renderHostedCard(app: HostedApp) {
-    const server = servers?.find((listed) => hostedOf(listed) === app);
+    // With two servers at the app's address, use the one that makes the card connected, so Disconnect removes it.
+    const server = servers?.find((listed) => hostedOf(listed) === app && hostedConnections([listed])[app.id])
+      ?? servers?.find((listed) => hostedOf(listed) === app);
     const connected = Boolean(connections?.[app.id]);
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);

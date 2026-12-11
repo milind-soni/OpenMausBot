@@ -304,6 +304,15 @@ describe.each(HOSTED_MCP_APPS.filter((app) => "key" in app))("The $label key car
     expect(keyField()).not.toBeNull();
   });
 
+  it("deletes the server that is on when one that is off comes first at the same address", async () => {
+    servers = [listing(app), listing(app, { name: `${app.id}-2`, enabled: true, headerKeys: ["Authorization"] })];
+    await mount();
+    expect(card(app).querySelector('[aria-label="Connected"]')).not.toBeNull();
+    await act(async () => button(app, "Disconnect").click());
+    await settle();
+    expect(calls("DELETE")).toEqual([[`/api/mcp/servers/${app.id}-2`, undefined]]);
+  });
+
   it("opens the service's own page for making a key", async () => {
     await mount();
     await act(async () => button(app, `Get a ${app.label} key`).click());
