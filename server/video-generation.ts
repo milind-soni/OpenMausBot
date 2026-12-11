@@ -328,7 +328,12 @@ async function saveClip(name: string, response: Response, file: string): Promise
     for await (const chunk of response.body) {
       bytes += chunk.byteLength;
       if (bytes > VIDEO_MAX_BYTES) return `the clip is over ${VIDEO_MAX_BYTES / 1024 / 1024} MB, so it was not saved`;
-      await handle.write(chunk);
+      let offset = 0;
+      while (offset < chunk.byteLength) {
+        const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset);
+        if (bytesWritten <= 0) throw new Error("file write made no progress");
+        offset += bytesWritten;
+      }
     }
   } catch {
     return `the clip stopped arriving while it was downloaded from ${name}`;
