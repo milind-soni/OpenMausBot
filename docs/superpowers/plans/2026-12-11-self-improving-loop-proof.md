@@ -157,3 +157,47 @@ The capture and dream rules predate this branch (blame: 2026-10-10 and 2026-10-2
 - Scratch only, not committed: `/private/tmp/claude-501/s/049813088644/scratchpad/selfimprove-run/` (data folder, server
   logs `server*.log`, `omb.sh` wrapper, backup before shift 1) and
   `/private/tmp/claude-501/s/049813088644/scratchpad/selfimprove-scripts/` (`shift.py`, `sent.py`).
+
+## Opener re-run (HEAD 0d424e05bc)
+
+The fix adds the usual-asks offer only when the person's message is at most 5 words (counted with `Intl.Segmenter`)
+and has no attachment. The note now says "If their message asks for anything at all, answer it and do not mention these."
+I re-ran only the usual-asks check.
+
+**Setup.** A fresh scratch server built from this HEAD:
+`OMB_PORT=18998 OMB_DATA_DIR=/private/tmp/claude-501/s/049813088644/scratchpad/selfimprove-run2/.openmausbot`.
+1. I made a new bot, "Ada", on claude-sonnet-5-5, with main chat `857190b2…`.
+2. I seeded the same three MRR asks in the main chat. The bot also posted a card asking for a Stripe key.
+3. With the server stopped, `shift.py` moved the three turns to Dec 8, 9 and 10, and moved everything else, `bots.json`
+   included, back 24 h.
+4. On restart, the first upkeep check dreamed:
+   `memory upkeep: Ada (…) dreamt over 3 chats — 0 learned, 0 updated, 1 idea(s)`.
+   It wrote `memory/usual-asks.md` with the line `- MRR check · seen 3 · last 2026-12-11`.
+
+**(1) "hi" after a gap of 24 h or more: PASS, the offer was made.** The engine got this:
+```
+[Note from OpenMausBot for this turn, not the person's words]
+The person is back after a while. They often ask you for: MRR check. If their message asks for anything at all, answer it and do not mention these. Otherwise offer these in one short line, such as "Want MRR check, or something else?". Never run them unasked.
+[end of note]
+
+hi
+```
+Bot: "Hi! Do you want the MRR check, or something else? The Stripe key card is still waiting in this chat if you want to
+save it." It ran no tools, so the check did not run unasked.
+
+**(2) After another 7 h gap, the exact sentence: PASS, there was no note and no offer.**
+I stopped the server, shifted every time back 7 h and restarted. The person's earlier lines were then at 16:53 and the
+new one at 23:53 local time. Person: "hi, draft an email to my landlord about the heater". The engine got only the
+clock line and the message, with no note:
+```
+Current time when this message was sent: Friday, 2026-12-11 23:53 Asia/Calcutta (India time, UTC+05:30).
+
+hi, draft an email to my landlord about the heater
+```
+Bot: "Here's a draft. I don't know the details, so I used placeholders. **Subject:** Heater not working in
+[unit/address] … Tell me what's wrong with the heater, the landlord's name and how urgent it is, and I'll fill it in. No
+mailbox is connected, so you'd need to send it yourself." The reply did not mention MRR. This fixes finding 1.
+
+**Not covered.** The message was 10 words, so the server left the note out, and the new "answer it and do not mention
+these" wording was never tested against a short request such as "MRR and ARR?". The server is stopped and no VM was
+started. The scratch data is in `/private/tmp/claude-501/s/049813088644/scratchpad/selfimprove-run2/`.
