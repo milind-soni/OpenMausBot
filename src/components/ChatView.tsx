@@ -1143,7 +1143,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       ) : (
       <Composer
         key={bot.threadId}
-        bot={profile}
+        bot={profile} welcome={welcome}
         replyTo={replyTo}
         onClearReply={clearReply}
         onConsumeReply={consumeReply}
