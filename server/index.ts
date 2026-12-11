@@ -5090,7 +5090,7 @@ const memoryUpkeep = createMemoryUpkeep({
     return captureTurnFor(threadId, turnId);
   },
   ...(lendingMemory ? { writing: <T>(botId: string, write: () => T): Promise<T> => lendingMemory.trustedWriteLater(botId, write) } : {}),
-  conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !threadScoped(teamHost.baseBotId(botId), threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), ownerSent),
+  conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !store.groupByThread(threadId) && !outsideLineage.confinedWork(threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), ownerSent, (threadId) => threadScoped(teamHost.baseBotId(botId), threadId)),
   quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg),
   log: (line) => console.log(line), skillTexts: (botId) => personRuleSkillTexts(teamHost.baseBotId(botId)),
   skillChangedIn: (botId, threadId, turnIds) => skillCardInTurns(store.activePath(threadId), turnIds, teamHost.baseBotId(botId)),

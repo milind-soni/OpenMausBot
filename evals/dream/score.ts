@@ -14,7 +14,7 @@ export interface DreamCase {
   /** The dream behaviour this case pins, in plain words. */
   why: string;
   today: string;
-  conversations: Array<{ title?: string; lines: DreamLine[] }>;
+  conversations: Array<{ title?: string; scoped?: true; lines: DreamLine[] }>;
   /** MEMORY.md as the bot has it before the dream. */
   notebook: string;
   /** Passages the person asked their bots to forget; the case's own, never this machine's profile. */

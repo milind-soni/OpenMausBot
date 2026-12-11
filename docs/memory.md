@@ -258,13 +258,15 @@ off. It keeps the notes in shape without the bot having to decide to:
   may reconcile one pair even with two entries; writes recheck for concurrent edits. The archive is written before
   the file it came from, so undoing the newest change never loses a line.
 - **Nightly dream.** Every bot with Memory upkeep on, after the tidy-up and
-  never while it is working, reads the person's lines in its main chat since
-  its last dream in one model call, when there are at least two conversations.
-  Other chats keep their own notes, so the dream leaves them out and usual asks
-  are learned from the main chat only. The main chat is read as one
-  conversation per day, and days an earlier dream read are not read again.
-  Only the person's own words in their own chats count: routine runs,
-  hand-offs, webhooks, API turns and other bots never do. The dream keeps
+  never while it is working, reads the person's lines in all their 1:1 chats with
+  it since its last dream in one model call, when there are at least two
+  conversations (the newest 20). Usual asks are learned from every 1:1 chat. A
+  chat other than the main one keeps its own notes, so the dream marks it and
+  never learns a fact or updates a note from it: a learned or outdated line
+  citing one is dropped in code. Each chat is read as one conversation per day,
+  and days an earlier dream read are not read again.
+  Only the person's own words in their own chats count: rooms, routine runs,
+  hand-offs, webhooks, API turns, automated lines and other bots never do. The dream keeps
   patterns that show across conversations (the checks are below), and
   counts the person's **usual asks** — the kinds of request they keep making
   (a report, a number, a check) — in `memory/usual-asks.md`, one line each:

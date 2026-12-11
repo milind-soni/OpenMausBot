@@ -197,6 +197,19 @@ describe("the chats a dream reads", () => {
     }), "bot", 100, () => true, (sender) => sender?.id === owner.id);
     expect(read).toEqual([{ threadId: "a", lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "Done." }] }]);
   });
+
+  it("reads the bot's other 1:1 chats too, each marked scoped, newest first, never a routine run or an automated line", () => {
+    const read = dreamConversations(source({
+      main: { askedAt: 200, path: [said("mrr?"), replied("$12k.")] },
+      side: { askedAt: 300, path: [said("arr and mrr"), said("Check-back: look at the deploy", { automated: true }), replied("Here.")] },
+      run: { askedAt: 400, routineRunId: "r", path: [said("A routine")] },
+      woke: { askedAt: 500, path: [said("Webhook: new order", { automated: true })] },
+    }), "bot", 100, (threadId) => threadId !== "run", undefined, (threadId) => threadId !== "main");
+    expect(read).toEqual([
+      { threadId: "side", scoped: true, lines: [{ by: "person", text: "arr and mrr" }, { by: "bot", text: "Here." }] },
+      { threadId: "main", lines: [{ by: "person", text: "mrr?" }, { by: "bot", text: "$12k." }] },
+    ]);
+  });
 });
 
 describe("the dream prompt and its answer", () => {
@@ -273,6 +286,12 @@ describe("the dream prompt and its answer", () => {
   it("keeps a usual ask from one conversation (the file's count gates the offer)", () => {
     const answer = parseDream(JSON.stringify({ usual: [{ text: "MRR and ARR", from: [1], evidence: ["mrr?"] }] }), 2, 0);
     expect(answer.usual).toEqual([{ text: "MRR and ARR", from: [1], evidence: ["mrr?"] }]);
+  });
+
+  it("marks a chat that keeps its own notes as good only for usual or declined", () => {
+    const prompt = dreamPrompt({ botName: "Scout", today: "2026-10-22", conversations: [conversations[0]!, { ...conversations[1]!, scoped: true }], notebook: [] });
+    expect(prompt).toContain('Conversation 1 ("Drafts"):');
+    expect(prompt).toContain("Conversation 2 (this chat keeps its own notes: cite it only for usual or declined):");
   });
 
   it("asks for usual asks and declines beside the current ones", () => {
@@ -515,6 +534,34 @@ describe("dreaming in the upkeep loop", () => {
     const rows = await usualRows();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.actor).toBe("upkeep");
+  });
+
+  it("drops a learned or outdated note citing a chat that keeps its own notes, and counts a usual ask from any 1:1 chat", async () => {
+    ensureWorkspace(BOT.id);
+    writeMemoryFile(BOT.id, "# Memory\n\n- 2026-09-01 · The person lives in Pune\n");
+    chats = [
+      { threadId: "main", day: "2026-10-21", lines: [{ by: "person", text: "Drafts under 100 words. mrr?" }] },
+      { threadId: "main", day: "2026-10-20", lines: [{ by: "person", text: "Again, drafts under 100 words" }] },
+      { threadId: "side", scoped: true, lines: [{ by: "person", text: "arr and mrr. I moved to Bangalore" }] },
+      { threadId: "other", scoped: true, lines: [{ by: "person", text: "mrr again" }] },
+    ];
+    const before = memory();
+    answers.push(JSON.stringify({
+      learned: [
+        { text: "The person wants drafts under 100 words", from: [1, 2], evidence: ["Drafts under 100 words", "drafts under 100 words"], confidence: 0.9 },
+        { text: "The person asks about MRR", from: [1, 4], evidence: ["mrr?", "mrr again"], confidence: 0.9, aboutUser: true },
+      ],
+      outdated: [{ line: 0, now: "The person lives in Bangalore", from: [3], evidence: ["I moved to Bangalore"] }],
+      usual: [{ text: "MRR and ARR", from: [1, 3, 4], evidence: ["mrr?", "arr and mrr", "mrr again"] }],
+    }));
+    const report = await upkeep().dream(BOT.id);
+    expect(report.learned.map((item) => item.text)).toEqual(["The person wants drafts under 100 words"]);
+    expect(report.outdated).toEqual([]);
+    expect(aboutMeAdded).toEqual([]);
+    expect(memory()).toContain(before.trim());
+    expect(memory()).not.toContain("Bangalore");
+    expect(usualAsks()).toEqual([{ text: "MRR and ARR", seen: 3, last: "2026-10-22" }]);
+    expect(await usualRows()).toHaveLength(1);
   });
 
   it("a second dream adds to the counts instead of rewriting", async () => {

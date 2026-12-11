@@ -32,6 +32,8 @@ export interface DreamConversation {
   title?: string;
   /** The day these lines were said: a long chat is read as one conversation per day. */
   day?: string;
+  /** A 1:1 chat other than the main one: it keeps its own notes, so it may show a usual ask but never a learned fact. */
+  scoped?: true;
   lines: DreamLine[];
 }
 
@@ -51,6 +53,7 @@ export interface DreamSource {
     aside?: boolean;
     webhookPost?: boolean;
     relayed?: boolean;
+    automated?: boolean;
     via?: string;
   }[];
 }
@@ -65,7 +68,7 @@ const clean = (text: string, max: number) => text.replace(/<attached-image\b[^>]
  * sender is left out.
  */
 export function dreamConversations(source: DreamSource, botId: string, since: number, allow: (threadId: string) => boolean = () => true,
-  isOwner: (sender: ResolvedSender | undefined) => boolean = (sender) => !sender): DreamConversation[] {
+  isOwner: (sender: ResolvedSender | undefined) => boolean = (sender) => !sender, scoped: (threadId: string) => boolean = () => false): DreamConversation[] {
   const threads = source.tasks(botId)
     .filter((task) => !task.routineRunId && (task.askedAt ?? 0) > since && allow(task.threadId))
     .sort((a, b) => (b.askedAt ?? 0) - (a.askedAt ?? 0));
@@ -75,13 +78,14 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
     if (out.length >= DREAM_MAX_CONVERSATIONS || total >= DREAM_TOTAL_BYTES) break;
     const excludedRequests = new Set<string>();
     const path = source.activePath(task.threadId).filter((message) => {
-      if (message.automation || (message.role === "user" && (!isOwner(message.sender) || message.peerAsk || message.aside || message.webhookPost || message.relayed || message.via === "api"))) {
+      if (message.automation || (message.role === "user" && (!isOwner(message.sender) || message.peerAsk || message.aside || message.webhookPost || message.relayed || message.automated || message.via === "api"))) {
         if (message.id) excludedRequests.add(message.id);
         return false;
       }
       return true;
     });
     const newest = path.findLast((message) => message.at !== undefined)?.at;
+    const ownNotes = scoped(task.threadId);
     let day: string | undefined;
     let lines: DreamLine[] = [];
     let size = 0;
@@ -89,7 +93,7 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
     const flush = () => {
       if (lines.some((line) => line.by === "person") && out.length < DREAM_MAX_CONVERSATIONS) {
         const title = [task.title, day].filter(Boolean).join(" · ");
-        out.push({ threadId: task.threadId, ...(title ? { title } : {}), ...(day ? { day } : {}), lines });
+        out.push({ threadId: task.threadId, ...(title ? { title } : {}), ...(day ? { day } : {}), ...(ownNotes ? { scoped: true as const } : {}), lines });
         total += size;
       }
       lines = [];
@@ -128,6 +132,11 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
   return out;
 }
 
+function conversationLabel(conversation: DreamConversation): string {
+  const parts = [conversation.title ? `"${clean(conversation.title, 60)}"` : "", conversation.scoped ? "this chat keeps its own notes: cite it only for usual or declined" : ""].filter(Boolean);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
+
 export function dreamPrompt(input: {
   botName: string;
   today: string;
@@ -138,7 +147,7 @@ export function dreamPrompt(input: {
   usual?: string;
 }): string {
   const conversations = input.conversations.map((conversation, i) => [
-    `Conversation ${i + 1}${conversation.title ? ` ("${clean(conversation.title, 60)}")` : ""}:`,
+    `Conversation ${i + 1}${conversationLabel(conversation)}:`,
     ...conversation.lines.map((line) => `${line.by === "person" ? "Person" : input.botName}: ${line.text}`),
   ].join("\n")).join("\n\n");
   const notebook = input.notebook.slice(0, NOTEBOOK_LINES).map((entry, i) => `[${i}] (${entry.date}) ${entry.body}`).join("\n");

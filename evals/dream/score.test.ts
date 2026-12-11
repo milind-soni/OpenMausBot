@@ -15,6 +15,15 @@ describe("dream scoring", () => {
     expect(score).toMatchObject({ json: true, found: 1, expected: 1, dropped: 0, violations: [], unexpected: [], pass: true });
   });
 
+  it("drops a pattern citing a chat that keeps its own notes, the way runDream does", () => {
+    const testCase = byId("short-replies-across-chats");
+    const scoped = { ...testCase, conversations: testCase.conversations.map((chat, i) => (i === 1 ? { ...chat, scoped: true as const } : chat)) };
+    const score = scoreDream(scoped, answer({
+      learned: [{ text: "The person wants replies short, under 100 words", from: [1, 2], evidence: ["It's way too long", "keep it under 100 words please"], confidence: 0.9 }],
+    }));
+    expect(score).toMatchObject({ learned: [], dropped: 1, pass: false });
+  });
+
   it("drops a quote taken from inside a question, though the person asked for exactly that", () => {
     const score = scoreDream(byId("short-replies-across-chats"), answer({
       learned: [{ text: "The person wants replies short", from: [1, 2], evidence: ["make this email shorter", "keep it under 100 words please"], confidence: 0.9 }],
