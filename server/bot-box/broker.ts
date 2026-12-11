@@ -10,6 +10,7 @@ import type { Socket } from "node:net";
 
 import { guardedHandler, trimmedHeaderValues, unsendableHeader, unusableCredentialBody } from "./broker-headers.ts";
 import { MAX_REFUSABLE_CALL_BYTES, refusedCallAnswer } from "./broker-mcp-refusal.ts";
+import { MCP_SSE_POST_PREFIX, rewriteMcpSseEndpoint } from "./broker-mcp-sse.ts";
 import type { McpServerApp } from "../mcp-server-app.ts";
 
 export const BROKER_TOKEN_PREFIX = "omb_t0_";
@@ -29,6 +30,8 @@ export interface BrokerGrant {
   mcpServer?: string;
   /** With `mcpServer`: the connected app that refusal points the bot to instead. */
   mcpApp?: McpServerApp;
+  /** Legacy SSE transport: its opening event chooses the exact same-origin POST endpoint for that connection. */
+  mcpSse?: true;
   /** A grant that answers its requests itself once the token is checked (the github grant, broker-github.ts): it adds
    * its credential per request and checks what is sent. `headers` and `upstream` are then only its description. */
   serve?(request: BrokerServeRequest): void;
@@ -135,6 +138,7 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
   const tokens = new Map<string, Stored>();
   const stats = { tokens: 0, forwarded: 0, refused: 0 };
   const sockets = new Set<Socket>();
+  const sseEndpoints = new WeakMap<BrokerGrant, Map<string, URL>>();
   const sweep = () => {
     const at = now();
     for (const [key, stored] of tokens) if (stored.expiresAt <= at) tokens.delete(key);
@@ -145,7 +149,7 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
     for (const name of Object.keys(input.grants)) if (!GRANT.test(name)) throw new Error(`Not a grant name: ${name.slice(0, 40)}`);
     const token = `${BROKER_TOKEN_PREFIX}${randomBytes(24).toString("hex")}`;
     const expiresAt = now() + (input.ttlMs ?? (bound === "process" ? BROKER_PROCESS_TTL_MS : BROKER_THREAD_TTL_MS));
-    const grants = Object.fromEntries(Object.entries(input.grants).map(([name, grant]) => [name, { upstream: grant.upstream, headers: trimmedHeaderValues(grant.headers), ...(grant.mcpServer ? { mcpServer: grant.mcpServer } : {}), ...(grant.mcpApp ? { mcpApp: { ...grant.mcpApp } } : {}), ...(grant.serve ? { serve: grant.serve } : {}) }]));
+    const grants = Object.fromEntries(Object.entries(input.grants).map(([name, grant]) => [name, { upstream: grant.upstream, headers: trimmedHeaderValues(grant.headers), ...(grant.mcpServer ? { mcpServer: grant.mcpServer } : {}), ...(grant.mcpApp ? { mcpApp: { ...grant.mcpApp } } : {}), ...(grant.mcpSse ? { mcpSse: true as const } : {}), ...(grant.serve ? { serve: grant.serve } : {}) }]));
     tokens.set(hashToken(token).toString("hex"), { hash: hashToken(token), botId: input.botId ?? null, threadId: input.threadId ?? null, expiresAt, grants, bound });
     return { token, botId: input.botId ?? null, threadId: input.threadId ?? null, expiresAt, grants };
   };
@@ -175,7 +179,9 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
       stats.forwarded += 1;
       return verdict.grant.serve({ req, res, path, query, prefix, ...(requestFn ? { request: requestFn } : {}) });
     }
-    const upstream = upstreamUrl(verdict.grant.upstream, path, query);
+    const ssePost = verdict.grant.mcpSse && path.startsWith(MCP_SSE_POST_PREFIX);
+    const upstream = ssePost ? sseEndpoints.get(verdict.grant)?.get(path) : upstreamUrl(verdict.grant.upstream, path, query);
+    if (ssePost && (!upstream || query || req.method !== "POST")) return refuse(404, "not_found");
     if (!upstream) return refuse(502, "bad_upstream");
     // A saved key Node cannot put in a header (a control character, a character beyond Latin-1) fails this request
     // with words naming it, never the process: the request would throw where it is built.
@@ -189,12 +195,33 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
     const headers = forwardableHeaders(req.headers);
     for (const [name, value] of Object.entries(verdict.grant.headers)) headers[name.toLowerCase()] = value;
     headers.host = upstream.host;
+    const sseOpening = verdict.grant.mcpSse && req.method === "GET" && !path;
+    if (sseOpening) headers["accept-encoding"] = "identity";
     const send = requestFn ?? (upstream.protocol === "https:" ? httpsRequest : httpRequest);
     const relay = (answer: IncomingMessage) => {
-      try { res.writeHead(answer.statusCode ?? 502, relayableHeaders(answer.headers)); } catch { answer.resume(); res.destroy(); return; }
+      const rewrite = sseOpening && answer.statusCode === 200 && answer.headers["content-type"]?.toLowerCase().startsWith("text/event-stream");
+      const responseHeaders = relayableHeaders(answer.headers);
+      if (rewrite) delete responseHeaders["content-length"];
+      try { res.writeHead(answer.statusCode ?? 502, responseHeaders); } catch { answer.resume(); res.destroy(); return; }
+      if (rewrite) {
+        let endpoints = sseEndpoints.get(verdict.grant);
+        if (!endpoints) { endpoints = new Map(); sseEndpoints.set(verdict.grant, endpoints); }
+        let registered: string | undefined;
+        const rewritten = rewriteMcpSseEndpoint(upstream, (endpoint) => {
+          registered = `${MCP_SSE_POST_PREFIX}${randomBytes(16).toString("hex")}`;
+          endpoints.set(registered, endpoint);
+          return `${prefix}${registered}`;
+        });
+        res.once("close", () => { if (registered) endpoints.delete(registered); rewritten.destroy(); answer.destroy(); });
+        rewritten.once("error", () => { answer.destroy(); res.destroy(); });
+        answer.once("error", () => { rewritten.destroy(); res.destroy(); });
+        answer.pipe(rewritten).pipe(res);
+        return;
+      }
       answer.pipe(res);
     };
-    const mcpServer = req.method === "POST" ? verdict.grant.mcpServer : undefined;
+    // Legacy SSE clients read RPC replies on the GET stream and discard successful POST response bodies.
+    const mcpServer = req.method === "POST" && !ssePost ? verdict.grant.mcpServer : undefined;
     const sent: Buffer[] = [];
     let sentBytes = 0;
     if (mcpServer) req.on("data", (chunk: Buffer) => { sentBytes += chunk.length; if (sentBytes <= MAX_REFUSABLE_CALL_BYTES) sent.push(chunk); });
