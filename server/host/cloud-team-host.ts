@@ -54,8 +54,11 @@ export interface CloudTeamHostDeps {
      * equal to `ownerKey`. A device paired with a code is the owner's
      * (host/person-names.ts selfHostedMember), so without this a conversation it started would read as a member's. */
     ownDevice(person: string): boolean;
-    /** The distinct people whose own lines this conversation holds, each by their key, and null for the owner's. */
-    writers(threadId: string): ReadonlyArray<string | null>;
+    /** This turn's own window: the line that began it, and the distinct people who have written from it onwards, each
+     * by their key and null for the owner's. `unnamed` is a window whose first line names no sender and that nobody
+     * else has joined, which is the server's own person. Null when the turn has no request line of its own (a routine,
+     * an automation, or no record), where the conversation's own rule answers instead. */
+    turnWindow(threadId: string, generation: string): { unnamed: boolean; writers: ReadonlyArray<string | null> } | null;
   };
 }
 
@@ -69,6 +72,9 @@ export interface MemberProfile { name: string; email: string; aboutMe: string; a
 export type MemberProfilePatch = Omit<PersonProfilePatch, "email" | "seeded"> & { aboutMe?: string };
 
 type MemberSession = { id: string; email?: string };
+
+/** A turn asking whose profile it gets: the person it acts for, or null, with the generation that names its window. */
+export interface ProfileTurn { actor: string | null; generation: string }
 
 export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   const team = deps.team;
@@ -159,10 +165,15 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   };
   /** Whose About me a turn on a self-hosted server gets: the person it acts for, so nobody reads another person's own
    * profile by writing in their conversation. "server" is the server's one profile, a key is that member's own, and
-   * null is nobody's, which is answered with an empty one. Never called on a team. */
-  const profilePersonFor = (threadId: string, actor: string | null): "server" | string | null => {
-    if (actor !== null) return deps.markers.has(actor) || selfHostedOwnPerson(actor) ? "server" : actor;
-    const whose = new Set(deps.selfHosted!.writers(threadId).map((writer) => writer === null || selfHostedOwnPerson(writer) ? "server" : writer));
+   * null is nobody's, which is answered with an empty one. A turn that acts for no one person is answered from its own
+   * window and never from the conversation's whole history, so one earlier line of someone else's does not take the
+   * owner's own profile away from every later turn there. Never called on a team. */
+  const profilePersonFor = (threadId: string, turn: ProfileTurn): "server" | string | null => {
+    if (turn.actor !== null) return deps.markers.has(turn.actor) || selfHostedOwnPerson(turn.actor) ? "server" : turn.actor;
+    const window = deps.selfHosted!.turnWindow(threadId, turn.generation);
+    if (window?.unnamed) return "server";
+    if (!window?.writers.length) return selfHostedThreadPerson(threadId) ?? "server";
+    const whose = new Set(window.writers.map((writer) => writer === null || selfHostedOwnPerson(writer) ? "server" : writer));
     if (whose.size !== 1) return null;
     const only = [...whose][0]!;
     return only === "server" ? "server" : deps.markers.has(only) ? null : only;
@@ -202,8 +213,8 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** The member whose own conversation this is on a self-hosted server, for the facts a turn there saves. */
     selfHostedThreadPerson,
-    /** Whose About me and whose saved preference a self-hosted turn acting for `actor` belongs to. */
-    profilePersonFor: (threadId: string, actor: string | null): "server" | string | null => (team || !deps.selfHosted ? "server" : profilePersonFor(threadId, actor)),
+    /** Whose About me and whose saved preference this self-hosted turn belongs to. */
+    profilePersonFor: (threadId: string, turn: ProfileTurn): "server" | string | null => (team || !deps.selfHosted ? "server" : profilePersonFor(threadId, turn)),
     /** The layer whose About me facts stated in these conversations belong to: a member's own layer of the bot when
      * every one of those conversations is that member's, the bot's own id when none of them is any member's (so the
      * facts reach the server's one About me exactly as before), and null when they span more than one person's, which
@@ -257,10 +268,10 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** "About the user" for a turn: on a team only a member's own, with their name, in their own conversations; the
      * server's profile otherwise. */
-    profileFor<T extends { aboutMe?: string }>(threadId: string, serverProfile: T | undefined, actor?: string | null): T | { aboutMe: string; person?: string } | undefined {
+    profileFor<T extends { aboutMe?: string }>(threadId: string, serverProfile: T | undefined, turn?: ProfileTurn): T | { aboutMe: string; person?: string } | undefined {
       if (!team) {
-        if (actor !== undefined && deps.selfHosted) {
-          const person = profilePersonFor(threadId, actor);
+        if (turn !== undefined && deps.selfHosted) {
+          const person = profilePersonFor(threadId, turn);
           if (person === "server") return serverProfile;
           if (person === null) return { aboutMe: "" };
           const name = deps.selfHosted.name(person);

@@ -22,7 +22,7 @@ export interface PersonPreferenceDeps<T extends Turn> {
   /** Off a team, on a self-hosted server: whose About me a preference asked for by `actor` here belongs to. "server" is
    * the server's one About me, a key is that member's own, and null is nobody's, which saves nothing: a person who asks
    * in someone else's conversation never writes into that person's profile. */
-  selfHostedProfilePerson?(threadId: string, actor: string | null): "server" | string | null;
+  selfHostedProfilePerson?(threadId: string, turn: { actor: string | null; generation: string }): "server" | string | null;
   /** The name a member of a self-hosted server chose here. */
   selfHostedName?(person: string): string | undefined;
 }
@@ -40,7 +40,9 @@ export function createPersonPreference<T extends Turn>(deps: PersonPreferenceDep
         return { ...(name ? { person: name } : {}), scoped: true, save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text], { ownProfile: true }) };
       }
       if (!deps.userStarted(turn)) return null;
-      const whose = deps.selfHostedProfilePerson ? deps.selfHostedProfilePerson(turn.threadId, deps.requester(turn.threadId, turn.generation)) : "server";
+      const whose = deps.selfHostedProfilePerson
+        ? deps.selfHostedProfilePerson(turn.threadId, { actor: deps.requester(turn.threadId, turn.generation), generation: turn.generation })
+        : "server";
       if (whose === null) return null;
       if (whose === "server") return { save: (text) => deps.aboutMe.learn({ botId: bot.id, botName: bot.name }, [text]) };
       const name = deps.selfHostedName?.(whose);

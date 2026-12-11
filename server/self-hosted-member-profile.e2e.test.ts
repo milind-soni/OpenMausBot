@@ -270,6 +270,16 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
     expect(ownerTold).not.toContain("JO-ABOUT-MARKER");
   }, 240_000);
 
+  it("gives the owner's own paired device the server's profile in a conversation a member started", async () => {
+    const opened = await api("POST", `/api/bots/${ids.bot}/tasks`, { title: "Jo's shared errand" }, JO);
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const threadId = opened.body.task.threadId as string;
+    expect(await told(ids.bot, threadId, "Jo writes first here.", JO)).toContain("JO-ABOUT-MARKER");
+    const deviceTold = await told(ids.bot, threadId, "What do you know about me?", "device");
+    expect(deviceTold).toContain("OWNER-ABOUT-MARKER");
+    expect(deviceTold, "the member who started the conversation keeps their own").not.toContain("JO-ABOUT-MARKER");
+  }, 240_000);
+
   it("sends a member's own profile on their live stream too, never the owner's", async () => {
     const frames = await configFrames(JO, () => api("PUT", "/api/me", { aboutMe: JO_ABOUT }, JO));
     expect(frames.length, `no config frame reached the member:\n${log.slice(-2_000)}`).toBeGreaterThan(0);

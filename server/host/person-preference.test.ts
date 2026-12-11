@@ -90,10 +90,10 @@ describe("a preference saved on a self-hosted server follows the person who aske
   const BEE = "p_bee0000000000000000000";
   function asking(whose: "server" | string | null, requester: string | null) {
     const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[], _opts?: { ownProfile?: boolean }) => 1);
-    const asked: Array<{ threadId: string; actor: string | null }> = [];
+    const asked: Array<{ threadId: string; actor: string | null; generation: string }> = [];
     const preference = createPersonPreference<Turn>({
       team: false, aboutMe: { learn }, requester: () => requester, userStarted: (turn) => turn.origin === "user",
-      personName: () => undefined, selfHostedProfilePerson: (threadId, actor) => { asked.push({ threadId, actor }); return whose; },
+      personName: () => undefined, selfHostedProfilePerson: (threadId, asking) => { asked.push({ threadId, ...asking }); return whose; },
       selfHostedName: () => undefined,
     });
     return { preference, learn, asked };
@@ -102,7 +102,7 @@ describe("a preference saved on a self-hosted server follows the person who aske
   it("asks for the person the turn acts for, not the conversation's starter", () => {
     const { preference, asked } = asking(BEE, BEE);
     preference.target({ threadId: "jo-chat", generation: "g1", origin: "user" }, scout);
-    expect(asked).toEqual([{ threadId: "jo-chat", actor: BEE }]);
+    expect(asked, "and for the generation that names the turn's own window").toEqual([{ threadId: "jo-chat", actor: BEE, generation: "g1" }]);
   });
 
   it("saves into the asker's own About me when they write in another person's conversation", () => {
@@ -118,6 +118,13 @@ describe("a preference saved on a self-hosted server follows the person who aske
     const { preference, learn } = asking(null, null);
     expect(preference.target({ threadId: "shared-chat", generation: "g1", origin: "user" }, scout)).toBeNull();
     expect(learn).not.toHaveBeenCalled();
+  });
+
+  it("saves to the server's one About me on the owner's own unnamed turn, whoever wrote there earlier", () => {
+    const { preference, learn } = asking("server", null);
+    preference.target({ threadId: "jo-wrote-earlier", generation: "g1", origin: "user" }, scout)!.save("Replies in German");
+    expect(learn).toHaveBeenCalledWith({ botId: "scout", botName: "Scout" }, ["Replies in German"]);
+    expect(learn.mock.calls[0]![2], "never scoped: the server's one About me keeps its forgotten records").toBeUndefined();
   });
 
   it("keeps the server's one About me for the owner's own turn and for a room", () => {
