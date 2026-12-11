@@ -9,7 +9,8 @@ import type { CheckHold } from "../routine-check-pacing.ts";
 import { routineLine } from "../routine-lines.ts";
 import { scriptsRefused } from "../routine-script-place.ts";
 import { recordsText } from "../records-block.ts";
-import { boundedOutput, runScript, scriptSha256, SEND_CHARS, type ScriptOutcome, type ScriptTools } from "../routine-script.ts";
+import { boundedOutput, scriptSha256, SEND_CHARS, type ScriptOutcome, type ScriptTools } from "../routine-script.ts";
+import { runScript } from "../routine-script-runner.ts";
 import type { Routine, RoutineCheckResult, RoutineChecks } from "../routines.ts";
 import { createRoutineScriptTools, type RoutineScriptToolsDeps } from "./routine-script-tools.ts";
 
@@ -74,7 +75,7 @@ export function createRoutineScripts(deps: RoutineScriptsDeps): Pick<RoutineChec
       }
       const outcome = await runScript({
         code: script.code, ...(script.args === undefined ? {} : { args: script.args }), uses: script.uses, state: routine.scriptRun?.state ?? null,
-        now: at, runs: routine.scriptRun?.runs ?? 0, tools: deps.tools(routine), ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
+        now: at, runs: routine.scriptRun?.runs ?? 0, tools: deps.tools(routine), owner: routine.botId, ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
       });
       return scriptResult(routine, outcome, context.hold, now());
     },
