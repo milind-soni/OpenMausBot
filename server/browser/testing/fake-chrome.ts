@@ -496,7 +496,7 @@ export class FakeBackend implements Backend {
 
   /** A person pressing a key in the browser's panel. */
   personTyped(): void {
-    for (const listener of [...this.#personInput]) listener();
+    for (const listener of this.#personInput) listener();
   }
 
   async open(request: OpenRequest): Promise<OpenedBrowser> {
