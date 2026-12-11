@@ -9,7 +9,7 @@ const fixture = vi.hoisted(() => ({
   activeView: null as string | null,
   webPanelId: null as string | null,
 }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => ({ available: true, hidden: false }), setChromeRailHidden: () => {}, sayFrameDrawn: () => {} }));
+vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => ({ available: true, hidden: false }), setChromeRailHidden: () => {}, sayFrameDrawn: () => {}, railTabsSupported: () => false, useTabsRoom: () => ({ current: null }) }));
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => null }));
 vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => null }));
 vi.mock("@/state/store", () => ({

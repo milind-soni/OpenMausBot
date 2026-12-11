@@ -7442,7 +7442,6 @@
   "serverError.place.signInAt": "Ten komputer nie jest zalogowany na serwerze {place}. Otwórz raz stronę serwera {place}, a potem spróbuj ponownie.",
   "together.openThereAt": "Otwórz na stronie serwera {place}",
   "together.inPlace.filesAt": "Aby wysłać pliki do bota na serwerze {place}, otwórz go na stronie serwera {place}: z jego menu ⋯ na liście.",
-  "together.inPlace.panelAt": "Ustawienia, pliki, komputer i wszystko inne bota {name} poza tą rozmową znajdziesz na własnej stronie serwera {place}.",
   "together.mark.workingOn": "Pracuje teraz na: {place}",
   "together.mark.offline": "{place} jest teraz nieosiągalne. {name} będzie kontynuować, gdy wróci.",
   "template.download": "Pobierz",
