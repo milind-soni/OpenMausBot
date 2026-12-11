@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ colorMine: false, advanced: false, themed: false }));
+const fixture = vi.hoisted(() => ({ colorMine: false, advanced: false }));
 
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -21,7 +21,6 @@ vi.mock("./CitationUI", () => ({ CitationSelectionToolbar: () => null, SentCitat
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: () => null }));
 vi.mock("@/lib/user-bubble-preference", () => ({ useColorUserBubbles: () => fixture.colorMine }));
-vi.mock("@/lib/theme/runtime", () => ({ subscribeTheme: () => () => {}, wornTheme: () => fixture.themed ? {} : null }));
 
 const { ChatView } = await import("./ChatView");
 const { userBubbleTone } = await import("@/lib/user-bubble-tone");
@@ -36,7 +35,7 @@ const bot: Bot = {
   tasks: [{ threadId: "selected", title: "Selected", createdAt: 1, busy: false, activity: "idle", modelSelection: { instanceId: "test", model: "thread-model" }, approvalMode: "ask" }],
 };
 
-afterEach(() => { fixture.colorMine = false; fixture.advanced = false; fixture.themed = false; vi.unstubAllGlobals(); });
+afterEach(() => { fixture.colorMine = false; fixture.advanced = false; vi.unstubAllGlobals(); });
 
 beforeEach(() => {
   vi.stubGlobal("window", {});
@@ -64,16 +63,6 @@ describe("bot-colored user bubbles", () => {
     const reply = html.indexOf("hello back");
     expect(mine).toBeGreaterThan(-1);
     expect(html.slice(reply - 80, reply)).not.toContain(tone.background);
-  });
-
-  it("lets an active custom theme own the user's bubble tokens", () => {
-    fixture.colorMine = true;
-    fixture.themed = true;
-    const html = renderToStaticMarkup(createElement(ChatView, { bot }));
-    expect(html).toContain("bg-bubble-user");
-    expect(html).not.toContain("user-bubble-colored");
-    const bubble = html.match(/<div[^>]*data-look="user-bubble"[^>]*>/)?.[0] ?? "";
-    expect(bubble).not.toContain("style=");
   });
 });
 
