@@ -5,6 +5,7 @@ import { activityText } from "@/lib/activity-text";
 import { failedTurnCause } from "../../shared/failed-turn";
 import { isStoppedTurnName } from "../../shared/client-cancel";
 import { localDay } from "@/lib/transcript-derivations";
+import { isPlanStep, taskPlans } from "@/lib/task-plan";
 
 export type ActivityTranscriptItem =
   | { kind: "message"; message: Message }
@@ -14,6 +15,11 @@ export type TranscriptItem =
   | ActivityTranscriptItem
   | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] }
   | { kind: "files"; id: string; messages: Message[] };
+
+/** The index of the row holding a message, or -1. */
+export function itemIndexOf(items: readonly TranscriptItem[], id: string): number {
+  return items.findIndex((item) => item.kind === "message" ? item.message.id === id : item.messages.some((row) => row.id === id));
+}
 
 export function statusActivity(message: Message): { kind: "recovery" | "notice" | "stopped"; text: string } | null {
   const tool = message.kind === "activity" ? message.tool : undefined;
@@ -129,9 +135,9 @@ function assistantTurnFolds(messages: Message[]) {
   return settledTurnFolds(messages, (message, turnId) => isNarration(message, turnId) && !askedAbout.has(message.id));
 }
 
-/** A conversation keeps the bot's own progress lines and folds only its finished tool steps. */
+/** A conversation keeps the bot's own progress lines and folds only its finished tool steps; its plan stays out as a card. */
 function toolStepFolds(messages: Message[]) {
-  return settledTurnFolds(messages, (message, turnId) => message.turnId === turnId && foldable(message));
+  return settledTurnFolds(messages, (message, turnId) => message.turnId === turnId && foldable(message) && !isPlanStep(message));
 }
 
 export function roomTurnFolds(messages: Message[]): {
@@ -156,6 +162,8 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
   const folds = foldAssistantTurns
     ? toolStepFolds(messages)
     : { byAnchorId: new Map<string, TurnFold>(), hiddenIds: new Set<string>() };
+  // A turn's plan steps are one card at the first of them: true for that one, false for the ones it stands for.
+  const planAnchors = new Map(foldAssistantTurns ? taskPlans(messages).flatMap((plan) => plan.ids.map((id) => [id, id === plan.anchorId] as const)) : []);
   let run: Message[] = [];
   let files: Message[] = [];
   const flush = () => {
@@ -172,8 +180,8 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
       items.push(turn);
       continue;
     }
-    if (folds.hiddenIds.has(message.id) || message.reaction) continue;
-    if (foldable(message)) {
+    if (folds.hiddenIds.has(message.id) || message.reaction || planAnchors.get(message.id) === false) continue;
+    if (foldable(message) && !planAnchors.has(message.id)) {
       const first = run[0];
       if (
         files.length ||

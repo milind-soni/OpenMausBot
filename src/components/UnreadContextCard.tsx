@@ -52,7 +52,7 @@ export function UnreadContextCard({
           )}
           {citations.map((citation) => (
             <div key={citation.id} className="mt-1.5 rounded-md border border-accent/20 bg-accent/[0.05] px-2.5 py-1.5" data-unread-context-citation>
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-secondary">{t("chat.citation.quoted")}</div>
+              <div className="text-[12px] font-medium text-ink-secondary">{t("chat.citation.quoted")}</div>
               <div dir="auto" data-unread-context-quote className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink">{citation.quote}</div>
               {citation.comment && (
                 <div data-unread-context-comment className="mt-1 line-clamp-2 text-[12px] text-ink-secondary">

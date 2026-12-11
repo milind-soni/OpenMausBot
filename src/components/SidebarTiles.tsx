@@ -79,12 +79,12 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
       onKeyDown={onKeyDown}
       onContextMenu={(event) => openBotContextMenu(onMenu, bot.id, event)}
       className={cn(
-        "flex h-[92px] w-[95px] shrink-0 cursor-pointer flex-col items-center rounded-xl bg-[var(--tile)] px-2 pb-1 pt-1.5 transition-colors duration-150", SIMPLE_ROW_FOCUS,
+        "flex h-[88px] w-[95px] shrink-0 cursor-pointer flex-col items-center rounded-xl bg-[var(--tile)] px-2 pb-1 pt-1 transition-colors duration-150", SIMPLE_ROW_FOCUS,
         selected ? "[--tile:var(--color-raised)]" : "[--tile:var(--color-panel)] hover:[--tile:color-mix(in_srgb,var(--color-ink)_6%,var(--color-panel))]",
         pinnedCircleDragClass({ drag, dragging, drop }),
       )}
     >
-      <span className="relative flex">
+      <span className="relative flex" data-face-rest={selected || waiting || failed ? undefined : ""}>
         <BotAvatar
           bot={bot}
           state={stateForBot({ ...bot, messages: visible })}
@@ -108,7 +108,6 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
           : failed ? dot("failed-dot", "bg-danger")
           : teammateWait ? dot("teammate-wait-dot", "bg-accent")
           : queued ? dot("queued-dot", "bg-ink-tertiary")
-          : unread ? dot("unread-dot", "bg-accent")
           : null}
         {deleting && (
           <span className="absolute inset-0 flex items-center justify-center rounded-full bg-panel/60 text-ink-secondary">
@@ -116,7 +115,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
           </span>
         )}
       </span>
-      <span className="mt-1.5 flex w-full min-w-0 justify-center">
+      <span className="mt-1 flex w-full min-w-0 justify-center">
         <RenameTitle
           value={bot.name}
           editRequest={renameRequest}
@@ -263,7 +262,7 @@ export function SidebarTileGrid({ primary, pinned, row, dispatch, pinnable = tru
   if (order.ranked.length === 0) return null;
   return (
     <div ref={besideCorner.ref} data-sidebar-tiles="" data-beside-corner={besideCorner.beside ? "" : undefined} data-pin-drop={pin.over ? "" : undefined}
-      className={cn("flex max-h-[40vh] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto px-3 pb-4 pt-2.5", DROP_ZONE, pin.over && "bg-ink/[0.04]")}
+      className={cn("flex max-h-[40vh] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto px-3 pb-2 pt-1.5", DROP_ZONE, pin.over && "bg-ink/[0.04]")}
       onDragOver={(event) => { order.frameProps.onDragOver(event); pin.props.onDragOver?.(event); }}
       onDragLeave={(event) => { order.frameProps.onDragLeave(event); pin.props.onDragLeave?.(event); }}
       onDrop={(event) => { order.frameProps.onDrop(event); pin.props.onDrop?.(event); }}>

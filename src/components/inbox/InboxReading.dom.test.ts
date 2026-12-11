@@ -15,6 +15,7 @@ vi.mock("../../state/api", () => ({
   }),
 }));
 
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { initialState, StoreContext, type AppState } from "@/state/store";
 import { closeInbox, currentInboxPanel, currentInbox, openInbox, readInboxLine, setInboxView } from "@/state/inbox";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
@@ -73,6 +74,7 @@ afterEach(() => {
   closeInbox();
   setInboxView(null);
   document.body.innerHTML = "";
+  setAdvancedMode(false);
 });
 
 describe("the inbox's words", () => {
@@ -107,6 +109,7 @@ describe("the inbox's words", () => {
 
 describe("the inbox tab", () => {
   it("is a tab with its count that closes, and lists three-line rows a search filters", async () => {
+    setAdvancedMode(true);
     await mount();
     const chip = document.querySelector("[data-inbox-tab-chip]")!;
     expect(chip.textContent).toContain("Inbox");

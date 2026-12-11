@@ -98,11 +98,11 @@ describe("with the switch off, the bot menu and the moved rows are as they were"
     await render();
     await openMenu();
     const top = labels("[data-bot-menu]:not([data-bot-menu-flyout])");
-    expect(top).toEqual(["Pin", "Move to department", "Mark as unread", "New threadCtrl Shift N", "View threads", "Set as main thread", "Rename", "Publish", "Copy conversation ID", "More", "Archive", "Delete"]);
+    expect(top).toEqual(["Pin", "Move to department", "Mark as unread", "New threadCtrl Shift N", "View threads", "Set as main thread", "Rename", "Publish", "More", "Archive", "Delete"]);
     expect(top).not.toContain("Move to");
     expect(q("[data-bot-menu-place]")).toBeNull();
     await click(q("[data-bot-menu-more]"));
-    expect(labels("[data-bot-menu-flyout=more]")).toEqual(["Edit profile", "Pause bot", "Pause every bot", "Make Chief of Staff", "Duplicate", "Move to My Cloud"]);
+    expect(labels("[data-bot-menu-flyout=more]")).toEqual(["Edit profile", "Pause bot", "Pause every bot", "Make Chief of Staff", "Duplicate", "Move to My Cloud", "Copy conversation ID"]);
   });
 
   it("Advanced: Move to My Cloud is a flat item, and there is no Move to", async () => {

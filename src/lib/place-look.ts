@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
 import type { PlaceColorOutcome, PlaceLook } from "../../electron/place-look.mjs";
-import { cloudColor } from "@/lib/cloud-look";
 
 let current: PlaceLook | null = null;
 let started = false;
@@ -55,11 +54,4 @@ export async function choosePlaceColor(swatch: CloudSwatch | null): Promise<Plac
   if (!answer) return "failed";
   publish(answer.look ?? current);
   return answer.outcome;
-}
-
-/** The sidebar's tint for a place's colour: that colour in the skin's own tone (styles.css .place-tint fades it out);
- * none without a colour, so the sidebar looks as it always did. */
-export function placeTint(color: unknown): { "--place-tint": string } | null {
-  const known = cloudColor(color);
-  return known ? { "--place-tint": `var(--identity-${known})` } : null;
 }

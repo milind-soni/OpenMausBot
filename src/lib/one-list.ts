@@ -14,7 +14,7 @@ import type { ArrangedBot, BotHome } from "./places-together";
 
 /** The department the other place's bots land in until the person moves them: the place's own name, in the person's
  * language when drawn. */
-export const placeDepartment = (home: BotHome): string => t(home === "cloud" ? "cloudSetup.myCloud" : "place.local");
+export const placeDepartment = (home: BotHome): string => t(home === "cloud" ? "cloudSetup.myCloud" : "rail.thisComputer");
 
 /** How main keeps "the place's own department": a mark no department name can be (a server name has no control
  * character), so a change of language never splits it. An entry kept before this, under the department's name as text,

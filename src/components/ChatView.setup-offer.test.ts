@@ -70,7 +70,12 @@ describe("the setup card in the chat", () => {
     const said: Message = { id: "u1", parentId: "g1", role: "user", kind: "text", at: greeting.at + 1, text: "hello", setupRequest: true };
     await draw(profile({ messages: [greeting, said], activeLeafId: "u1" }));
     expect(card()?.textContent).toContain("Your answer");
-    expect(firstAnswer()?.disabled).toBe(true);
+    expect(card()?.textContent).toContain("hello");
+    // A settled card keeps only its heading and the answer: no list of picks nobody can take any more.
+    expect(firstAnswer()).toBeFalsy();
+    // Written past without a setup pick, the card is gone.
+    await draw(profile({ messages: [greeting, { ...said, setupRequest: undefined }], activeLeafId: "u1" }));
+    expect(card()).toBeNull();
     await draw(profile({ soul: "Only water the garden." }));
     expect(card()).toBeNull();
   });

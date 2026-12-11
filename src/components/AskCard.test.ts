@@ -38,7 +38,7 @@ describe("AskCard", () => {
     const html = renderToStaticMarkup(createElement(AskCard, { ariaLabel: "Key", title: "API key", stays: true }));
     const card = classesOf(html, /^<div[^>]*class="([^"]*)"/);
     // z-20 is above RichTable's sticky thead (z-10) and below ChatView's GlassBar (z-[25]).
-    expect(card).toEqual(expect.arrayContaining(["sticky", "z-20", "top-[var(--glass-top,60px)]"]));
+    expect(card).toEqual(expect.arrayContaining(["sticky", "z-20", "top-[calc(var(--glass-top,60px)+var(--top-rest,0px))]"]));
     expect(card).not.toContain("z-10");
     expect(card).not.toContain("top-[60px]");
   });

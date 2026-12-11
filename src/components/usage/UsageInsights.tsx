@@ -274,7 +274,7 @@ function ProviderChart({ data, metric, providers, includesPlan = false }: { data
             })}
             {labelled.map((index) => (
               <text key={index} x={xAt(index)} y={height - 4} textAnchor={axisAnchor(index, buckets.length)}
-                className="fill-ink-tertiary text-[11px] uppercase tracking-[0.04em]">{bucketLabel(buckets[index]!.start, "axis")}</text>
+                className="fill-ink-tertiary text-[11px]">{bucketLabel(buckets[index]!.start, "axis")}</text>
             ))}
             {hover !== null && (
               <g>
@@ -483,7 +483,7 @@ function ActivityHeatmap({ data }: { data: UsageInsights }) {
       </div>
       <div className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2" data-testid="insight-heatmap">
         <div className="grid grid-rows-7 gap-[3px]">
-          {WEEK_ORDER.map((weekday) => <span key={weekday} className="flex items-center text-[11px] uppercase leading-none tracking-[0.04em] text-ink-tertiary">{weekdayName(weekday, "short")}</span>)}
+          {WEEK_ORDER.map((weekday) => <span key={weekday} className="flex items-center text-[11px] leading-none text-ink-tertiary">{weekdayName(weekday, "short")}</span>)}
         </div>
         <div className="grid grid-rows-7 gap-[3px]">
           {WEEK_ORDER.map((weekday) => (
@@ -502,7 +502,7 @@ function ActivityHeatmap({ data }: { data: UsageInsights }) {
           ))}
         </div>
         <span />
-        <div className="relative mt-1.5 h-3 text-[11px] uppercase tracking-[0.04em] text-ink-tertiary">
+        <div className="relative mt-1.5 h-3 text-[11px] text-ink-tertiary">
           {[0, 6, 12, 18].map((hour) => <span key={hour} className="absolute" style={{ left: `${(hour / 24) * 100}%` }}>{hourName(hour)}</span>)}
         </div>
       </div>

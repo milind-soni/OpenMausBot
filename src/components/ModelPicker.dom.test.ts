@@ -74,10 +74,19 @@ const type = (input: HTMLInputElement, value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
   flushSync(() => input.dispatchEvent(new Event("input", { bubbles: true })));
 };
-const openWith = async (key: "ArrowDown" | "click") => {
+const openMain = async (key: "ArrowDown" | "click") => {
   chip().focus();
   if (key === "click") flushSync(() => chip().click());
   else press(key, chip());
+  await settle();
+};
+/** Opens the picker and, in Simple mode, goes on from its first page to the page of models. */
+const openWith = async (key: "ArrowDown" | "click") => {
+  await openMain(key);
+  const models = menu()?.querySelector<HTMLButtonElement>('[data-simple-go="model"]');
+  if (!models) return;
+  if (key === "click") flushSync(() => models.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  else press("Enter", models);
   await settle();
 };
 
@@ -153,24 +162,72 @@ describe("choosing a model with the keyboard", () => {
   it("wraps around the rows, and jumps to a row by the letters typed", async () => {
     await openWith("click");
     press("ArrowUp");
-    expect(focused()?.hasAttribute("data-simple-manage")).toBe(true);
+    expect(focused()?.hasAttribute("data-simple-back")).toBe(true);
+    press("ArrowUp");
+    expect(focused()?.textContent).toBe("Haiku 5.5");
+    press("ArrowDown");
     press("ArrowDown");
     expect(focused()?.hasAttribute("data-current-model")).toBe(true);
     press("h");
     expect(focused()?.textContent).toBe("Haiku 5.5");
-    press("End");
-    expect(focused()?.hasAttribute("data-simple-manage")).toBe(true);
     press("Home");
+    expect(focused()?.hasAttribute("data-simple-back")).toBe(true);
+    press("End");
+    expect(focused()?.textContent).toBe("Haiku 5.5");
+  });
+
+  it("opens on the AI row, opens a page with the right arrow, and Escape steps back to the row it came from before closing", async () => {
+    await openMain("ArrowDown");
+    expect(focused()?.getAttribute("data-simple-go")).toBe("ai");
+    expect(focused()?.textContent).toBe("AIClaude");
+    expect(menu()!.querySelector("[data-menu-search], [data-current-model], [data-simple-manage], [data-simple-provider]")).toBeNull();
+    press("ArrowDown");
+    expect(focused()?.getAttribute("data-simple-go")).toBe("model");
+    expect(focused()?.textContent).toBe("ModelOpus 5.5");
+    press("ArrowRight");
+    await settle();
+    expect(menu()!.querySelector("[data-simple-page-title]")?.textContent).toBe("Claude models");
     expect(focused()?.hasAttribute("data-current-model")).toBe(true);
+    expect(press("Escape").defaultPrevented).toBe(true);
+    await settle();
+    expect(focused()?.getAttribute("data-simple-go")).toBe("model");
+    press("Escape");
+    await settle();
+    expect(menu()).toBeNull();
+    expect(focused()).toBe(chip());
+    expect(parentKey).not.toHaveBeenCalledWith("Escape");
+  });
+
+  it("switches to another AI on its default model from the AI page, back on the first page, and leaves the model alone for the AI it is on", async () => {
+    const options = [{ id: "gpt-5.6-mini", label: "GPT-5.6 mini" }, { id: "gpt-5.6", label: "GPT-5.6" }];
+    const codex: InstanceInfo = { instanceId: "codex", driverKind: "codex", displayName: "Codex", access: "subscription",
+      snapshot: { state: "available", authenticated: true }, models: { default: "gpt-5.6", options } };
+    const missing: InstanceInfo = { ...codex, instanceId: "grok", driverKind: "grokAgent", displayName: "Grok", snapshot: { state: "available", authenticated: false } };
+    fixture.instances = [claude(three), codex, missing];
+    render(scout("claude-haiku-5-5"));
+    await openMain("ArrowDown");
+    press("Enter");
+    await settle();
+    expect(focused()?.getAttribute("data-simple-ai")).toBe("claude");
+    expect([...menu()!.querySelectorAll("[data-simple-ai]")].map((row) => [row.textContent, row.getAttribute("aria-pressed"), row.hasAttribute("data-simple-set-up")]))
+      .toEqual([["Claude", "true", false], ["OpenAI", "false", false]]);
+    expect(menu()!.querySelector("[data-simple-manage]")).not.toBeNull();
+    press("Enter");
+    await settle();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(focused()?.getAttribute("data-simple-go")).toBe("ai");
+    press("Enter");
+    await settle();
+    press("ArrowDown");
+    press("Enter");
+    await settle();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", selection: { instanceId: "codex", model: "gpt-5.6" } }));
   });
 
   it("moves through the Thinking steps with the arrow keys and applies one only on Enter, staying open", async () => {
-    await openWith("click");
-    const toggle = document.querySelector<HTMLElement>("[data-simple-thinking-toggle]")!;
-    expect(toggle.textContent).toBe("ThinkingAuto");
-    expect(document.querySelector("[data-simple-effort]")!.closest("[hidden]")).not.toBeNull();
-    flushSync(() => toggle.click());
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await openMain("click");
+    // The steps show at once: no row folds them away.
+    expect(document.querySelector("[data-simple-thinking-toggle]")).toBeNull();
     expect(document.querySelector("[data-simple-effort]")!.closest("[hidden]")).toBeNull();
     const low = document.querySelector<HTMLElement>("[data-effort-pill]:not([data-effort-auto])")!;
     low.focus();
@@ -200,6 +257,10 @@ describe("choosing a model with the keyboard", () => {
     expect(press("Escape").defaultPrevented).toBe(true);
     expect(document.querySelector<HTMLInputElement>("[data-menu-search]")!.value).toBe("");
     expect(menu()).not.toBeNull();
+    press("Escape");
+    await settle();
+    expect(document.querySelector("[data-menu-search]")).toBeNull();
+    expect(focused()?.getAttribute("data-simple-go")).toBe("model");
     press("Escape");
     await settle();
     expect(menu()).toBeNull();
@@ -232,7 +293,8 @@ describe("choosing a model with the keyboard", () => {
   });
 
   it("closes when Tab leaves its last stop, and hands focus back to the chip", async () => {
-    await openWith("click");
+    await openMain("click");
+    flushSync(() => document.querySelector<HTMLElement>('[data-simple-go="ai"]')!.click());
     document.querySelector<HTMLElement>("[data-simple-manage]")!.focus();
     expect(press("Tab").defaultPrevented).toBe(true);
     await settle();
@@ -365,7 +427,7 @@ describe("DeepSeek thinking choices before a conversation starts", () => {
       snapshot: { state: "available", authenticated: true }, capabilities: { modelVariants: true }, models }];
     const selected = { ...scout(), modelSelection: { instanceId: "deepseek", model } };
     render(selected);
-    await openWith("click");
+    await openMain("click");
     const select = document.querySelector<HTMLSelectElement>('select[aria-label="Reasoning variant"]')!;
     expect(select).not.toBeNull();
     expect([...select.options].map(option => option.textContent)).toEqual(["Use session setting", "off", "low", "high", "max"]);
@@ -377,14 +439,14 @@ describe("DeepSeek thinking choices before a conversation starts", () => {
     flushSync(() => root.unmount());
     root = createRoot(host);
     render({ ...selected, modelSelection: saved.selection });
-    await openWith("click");
+    await openMain("click");
     const restored = document.querySelector<HTMLSelectElement>('select[aria-label="Reasoning variant"]')!;
     expect(restored.selectedOptions[0].textContent).toBe("low");
   });
 });
 
 describe("clearing a search after a pick that keeps the menu open", () => {
-  it("keeps focus in the Simple menu when Escape removes the picked row, so the next Escape still closes it", async () => {
+  it("goes back to the first page on the picked model with focus on its row, so the next Escape still closes it", async () => {
     fixture.instances = [claude(numbered(14))];
     render(scout("model-0"));
     await openWith("click");
@@ -396,13 +458,9 @@ describe("clearing a search after a pick that keeps the menu open", () => {
     await settle();
     render(scout("model-13"));
     await settle();
-    expect(menu()!.contains(focused())).toBe(true);
-
-    press("Escape");
-    await settle();
-    expect(document.querySelector<HTMLInputElement>("[data-menu-search]")!.value).toBe("");
-    expect(menu()).not.toBeNull();
-    expect(menu()!.contains(focused())).toBe(true);
+    expect(document.querySelector("[data-menu-search]")).toBeNull();
+    expect(focused()?.getAttribute("data-simple-go")).toBe("model");
+    expect(focused()?.textContent).toBe("ModelModel 13");
 
     press("Escape");
     await settle();
@@ -678,16 +736,13 @@ describe("starring a model", () => {
     expect(names[0]).toContain("Mistral Small");
   });
 
-  it("pins it above its provider in the open Simple list", async () => {
+  it("puts it first among its AI's models on Simple's Model page, with no Favorites group", async () => {
     fixture.instances = [claude(numbered(8))];
     render(scout("model-0"));
     await openWith("click");
     flushSync(() => document.querySelector<HTMLElement>("[data-simple-show-all]")!.click());
     flushSync(() => starFor("Model 7")!.click());
-    const favorites = document.querySelector("[data-model-favorites]")!;
-    const provider = document.querySelector("[data-simple-provider]")!;
-    expect(favorites.textContent).toContain("Favorites");
-    expect(favorites.textContent).toContain("Model 7");
-    expect(provider.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(document.querySelector("[data-model-favorites]")).toBeNull();
+    expect(document.querySelector("[data-simple-provider] [data-menu-row]")?.textContent).toBe("Model 7");
   });
 });

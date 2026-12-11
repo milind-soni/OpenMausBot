@@ -102,6 +102,9 @@ it("stays a closed pill while it cooks, finishes or fails, opens only on a tap, 
   await render(many);
   expect(fold()?.getAttribute("data-folded")).toBe("true");
   expect(host.querySelector("[data-burger-pill]")?.textContent).toContain("8 steps");
+  expect(host.querySelector("[data-burger-quiet]")?.classList.contains("text-ink-secondary"), "the count is quiet grey words").toBe(true);
+  expect(host.querySelector("[data-burger-pill]")?.className, "no pill fill").not.toMatch(/\bbg-/);
+  expect(host.querySelector(".burger-action")?.className, "Save as skill is grey, not blue or filled").not.toMatch(/accent-text|(^| )bg-/);
   await render([...many, shell("m9", "pnpm deploy", { ok: false })]);
   expect(fold()?.getAttribute("data-folded")).toBe("true");
   expect(host.querySelector("[data-burger-pill] .text-danger")).not.toBeNull();

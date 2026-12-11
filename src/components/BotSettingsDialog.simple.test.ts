@@ -1335,7 +1335,7 @@ describe("what the bot keeps, on Bot settings", () => {
     click(find(rendered, "data-panel-page", "memory"));
     expect(onOpen).toHaveBeenLastCalledWith("memory");
     fixture.memory.docs = [memoryDoc("# Empty\n")];
-    expect(rowValue(keeps(makeBot()), "memory")).toBe("Nothing yet");
+    expect(rowValue(keeps(makeBot()), "memory")).toBe("Empty");
     fixture.memory.thread = { ...memoryDoc("- Acme NDA: two years\n"), path: "memory/threads/t1.md", scoped: true };
     expect(rowValue(keeps(makeBot()), "memory")).toBeUndefined();
     expect(rowValue(keeps(makeBot({ memoryEnabled: false })), "memory")).toBe("Off");

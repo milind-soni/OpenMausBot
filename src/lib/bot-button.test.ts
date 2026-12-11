@@ -40,7 +40,7 @@ function rule(selector: string): string {
 }
 
 describe("a bot's own button", () => {
-  it.each(MAUS_COLOR_NAMES)("paints %s with the very fill and ink of its Simple bubble", (color) => {
+  it.each(MAUS_COLOR_NAMES)("paints %s with its flat fill and that fill's ink", (color) => {
     const bubble = userBubbleTone(color);
     const tone = botButtonTone(color);
     expect(tone.fill).toBe(bubble.background);

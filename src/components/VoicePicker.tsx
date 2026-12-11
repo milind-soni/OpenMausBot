@@ -230,7 +230,7 @@ export function VoicePicker({
 
   const heading = (text: string, hint?: string) => (
     <div role="presentation" className="px-2.5 pb-1 pt-2">
-      <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-secondary">{text}</div>
+      <div className="text-[12px] font-medium text-ink-secondary">{text}</div>
       {hint && <div className="mt-0.5 text-[11px] leading-4 text-ink-tertiary">{hint}</div>}
     </div>
   );
@@ -240,7 +240,7 @@ export function VoicePicker({
     body = (
       <div role="status" aria-label={t("voice.loading")}>
         {Array.from({ length: SKELETON_ROWS }, (_, row) => (
-          <div key={row} data-voice-skeleton className="animate-pulse px-2.5 py-2">
+          <div key={row} data-voice-skeleton className="animate-pulse motion-reduce:animate-none px-2.5 py-2">
             <span className="block h-3.5 w-2/5 rounded bg-raised" />
             <span className="mt-1.5 block h-3 w-4/5 rounded bg-raised/70" />
           </div>

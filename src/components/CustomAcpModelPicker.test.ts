@@ -96,8 +96,10 @@ it.each(["zcode", "codebuddy", "qoder", "qodercn"])("offers discovered models in
   const listed = pane.props.menu.groups.flatMap((group) => group.body.kind === "models" ? group.body.rows.map((row) => row.option.id) : []);
   expect(pane.props.menu.current?.label).toBe("Agent default");
   expect(listed).toEqual(expect.arrayContaining(["glm-5.3", "glm-5.3-flash"]));
-  expect(opened.html).toContain(">GLM-5.3-Flash</span>");
-  expect(opened.html).toContain(">GLM-5.3</span>");
+  pane.props.onPage("model", false);
+  const models = renderPicker(selected).html;
+  expect(models).toContain(">GLM-5.3-Flash</span>");
+  expect(models).toContain(">GLM-5.3</span>");
   pane.props.onPick(fixture.instances[0]!, "glm-5.3-flash");
   expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "setModel", botId: selected.id, threadId: selected.threadId,
     updateBotDefault: false, selection: { instanceId, model: "glm-5.3-flash" } });

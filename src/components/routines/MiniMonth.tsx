@@ -82,7 +82,7 @@ export function MiniMonth({ anchor, onSelect }: MiniMonthProps) {
         {weekdayLabels().map((label, index) => (
           <div
             key={`${label}-${index}`}
-            className="flex h-6 items-center justify-center text-[9px] font-semibold uppercase tracking-[0.08em] text-ink-tertiary"
+            className="flex h-6 items-center justify-center text-[9px] font-semibold text-ink-tertiary"
           >
             {label}
           </div>

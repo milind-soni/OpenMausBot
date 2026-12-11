@@ -103,7 +103,7 @@ const CONNECTOR_COPY: Record<string, string> = {
 
 export function appCategoryLabel(name: string): string {
   const id = APP_CATEGORY_COPY[name.trim().toLowerCase()];
-  return id ? t(`apps.category.${id}` as LocaleKey) : name;
+  return id ? t(`apps.category.${id}` as LocaleKey) : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 export function connectorDescription(card: { label: string; blurb: string }): string {

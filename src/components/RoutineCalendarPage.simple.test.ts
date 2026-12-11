@@ -136,7 +136,8 @@ describe("Automations page", () => {
   it("lists each automation as one sentence with a plain status line and a switch", () => {
     const html = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
     expect(html).toContain("Every day at 6:30 AM, Runner summarises my inbox and calendar".replace("my inbox", "your inbox"));
-    expect(html).toMatch(/On · last ran [^<]+ · next: [^<]+/);
+    expect(html).toMatch(/data-automation-chip=""[^>]*>On<\/span>/);
+    expect(html).toMatch(/>Last ran [^<]+ · next: [^<]+/);
     expect(html).not.toMatch(/Latest: |Not run yet|runs OK this week|Run logs/);
   });
 
@@ -145,7 +146,7 @@ describe("Automations page", () => {
     const html = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
     expect(html.indexOf('data-automation-status="needs-you"')).toBeGreaterThan(-1);
     expect(html.indexOf('data-automation-status="needs-you"')).toBeLessThan(html.indexOf('data-automation-status="working"'));
-    expect(html).toContain("Needs you: It&#x27;s signed out. Sign in again so it can run.");
+    expect(html).toContain("It&#x27;s signed out. Sign in again so it can run.");
     expect(html).toContain("Sign in</button>");
   });
 

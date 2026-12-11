@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale } from "@/lib/i18n";
-import { AttachmentGallery, replyAttachmentGroup } from "./AttachmentGallery";
+import { AttachedFilesCard, AttachmentGallery, replyAttachmentGroup } from "./AttachmentGallery";
 
 setLocale("en");
 const message = { threadId: "t", messageId: "m" };
@@ -64,5 +64,26 @@ describe("the group beneath a reply", () => {
     const markup = renderToStaticMarkup(createElement(AttachmentGallery, { images: ["/store/123e4567-e89b-42d3-a456-426614174000.png"], message, beneath: true }));
     expect(markup).toContain("h-24");
     expect(markup).not.toContain("max-h-72");
+  });
+});
+
+describe("files attached one by one, as one card", () => {
+  const line = (id: string, attachment: { kind: "file" | "image"; path: string; name?: string }) => ({ id, attachments: [attachment] });
+  const card = (messages: Array<ReturnType<typeof line>>) => renderToStaticMarkup(createElement(AttachedFilesCard, { threadId: "t", messages }));
+
+  it("shows the count and a chip for each file", () => {
+    const html = card([line("m1", deliver("notes.md")), line("m2", deliver("summary.md")), line("m3", deliver("decisions.md"))]);
+    expect(html.match(/data-files-card/g)).toHaveLength(1);
+    expect(html).toContain("3 files");
+    expect(html.match(/aria-label="Save a copy of /g)).toHaveLength(3);
+    for (const name of ["notes.md", "summary.md", "decisions.md"]) expect(html).toContain(name);
+  });
+
+  it("keeps a picture as a small thumbnail inside the card, counted with the files", () => {
+    const html = card([line("m1", deliver("notes.md")), line("m2", { kind: "image", path: "/store/123e4567-e89b-42d3-a456-426614174000.png" }), line("m3", deliver("decisions.md"))]);
+    expect(html).toMatch(/^<section[^>]*data-files-card/);
+    expect(html).toContain("3 files");
+    expect(html).toContain("h-24");
+    expect(html.match(/aria-label="Save a copy of /g)).toHaveLength(2);
   });
 });

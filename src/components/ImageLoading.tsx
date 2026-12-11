@@ -9,7 +9,7 @@ export function ImageLoading({ name, className }: { name: string; className: str
   const tile = useRef<HTMLSpanElement>(null);
   const moving = useOnScreen(tile);
   return (
-    <span ref={tile} className={cn("flex items-center justify-center", moving && "animate-pulse", className)} role="status">
+    <span ref={tile} className={cn("flex items-center justify-center", moving && "animate-pulse motion-reduce:animate-none", className)} role="status">
       <LoaderCircle size={17} className={cn("text-ink-tertiary", moving && "animate-spin")} />
       <span className="sr-only">{t("attach.loadingName", { name })}</span>
     </span>

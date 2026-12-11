@@ -17,6 +17,7 @@ vi.mock("../../state/api", () => ({
   }),
 }));
 
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
 import { BOT_BUTTON, botButtonTone } from "@/lib/bot-button";
 import { closeInbox, currentInbox, currentInboxPanel, inboxVersion, openInbox, setInboxView, useInboxLoader } from "@/state/inbox";
@@ -50,6 +51,7 @@ afterEach(() => {
   setInboxView(null);
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  setAdvancedMode(false);
 });
 
 describe("the inbox panel", () => {
@@ -120,6 +122,7 @@ describe("the inbox panel", () => {
   });
 
   it("keeps what it took out of the list where the person can find it again", async () => {
+    setAdvancedMode(true);
     shown(inboxView([approvalRow, { ...reportRow, tab: "done" }]));
     openInbox();
     await mount(createElement(InboxPanel));
@@ -137,7 +140,32 @@ describe("the inbox panel", () => {
     expect(document.querySelector('[data-inbox-panel="side"]')).toBeNull();
   });
 
+  it("keeps pinned, read and done work behind Show earlier in Simple mode on a desktop, without search or filters for a short list", async () => {
+    const reporter = {
+      id: "reporter", name: "Reporter", threadId: "rep-main", tasks: [
+        { threadId: "rep-pin", title: "Pinned digest", createdAt: 0, updatedAt: INBOX_NOW, pinned: true },
+        { threadId: "rep-old", title: "Older digest", createdAt: 0, updatedAt: INBOX_NOW - 60_000 },
+      ],
+    } as unknown as Bot;
+    shown(inboxView([approvalRow, { ...reportRow, tab: "done" }]));
+    openInbox();
+    await mount(createElement(InboxPanel), [reporter]);
+    const panel = document.querySelector<HTMLElement>("[data-inbox-panel]")!;
+    expect(panel.querySelector('input[type="search"]')).toBeNull();
+    for (const earlier of ["[data-inbox-thread-filter]", "[data-inbox-pinned]", "[data-inbox-finished]", "[data-inbox-done]", "[data-inbox-pin]"]) expect(panel.querySelector(earlier), earlier).toBeNull();
+    const toggle = panel.querySelector<HTMLElement>("[data-inbox-earlier-toggle]")!;
+    expect(toggle.textContent).toBe("Show earlier");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await click("[data-inbox-earlier-toggle]");
+    expect(toggle.getAttribute("aria-controls")).toBe(panel.querySelector("[data-inbox-earlier]")!.id);
+    expect(panel.querySelector("[data-pinned-title]")?.textContent).toBe("Pinned digest");
+    expect(panel.querySelector("[data-inbox-finished]")?.textContent).toContain("Older digest");
+    expect(panel.querySelector("[data-inbox-done-toggle]")).not.toBeNull();
+    expect(panel.querySelector("[data-inbox-thread-filter]"), "two conversations need no filter").toBeNull();
+  });
+
   it("shows a pinned conversation once, and counts none of its finished work", async () => {
+    setAdvancedMode(true);
     const reporter = {
       id: "reporter", name: "Reporter", threadId: "rep-main", tasks: [
         { threadId: "rep-daily", title: "Daily digest", createdAt: 0, updatedAt: INBOX_NOW, pinned: true, unread: true },
@@ -264,6 +292,7 @@ describe("the inbox's bot and status filters", () => {
   const shown = (selector: string) => selectTrigger(document.querySelector(selector))?.textContent;
 
   it("lists every bot that has a conversation, and keeps the lists whole until the person picks", async () => {
+    setAdvancedMode(true);
     openInbox();
     await mount(createElement(InboxPanel), [ada, ben]);
     await openSelect(document.querySelector("[data-inbox-filter-owner]")!);
@@ -275,6 +304,7 @@ describe("the inbox's bot and status filters", () => {
   });
 
   it("shows one bot's conversations, including a finished one older than the newest ten", async () => {
+    setAdvancedMode(true);
     openInbox();
     await mount(createElement(InboxPanel), [ada, ben]);
     await choose("[data-inbox-filter-owner]", "bot:ada");
@@ -289,6 +319,7 @@ describe("the inbox's bot and status filters", () => {
   });
 
   it("says when nothing matches, and clears both pickers from there", async () => {
+    setAdvancedMode(true);
     openInbox();
     await mount(createElement(InboxPanel), [ada, ben]);
     await choose("[data-inbox-filter-owner]", "bot:ben");

@@ -19,7 +19,7 @@ export function pinnedThreadRows(bots: readonly Bot[], groups: readonly Group[],
     .sort((a, b) => threadRecency(b.task) - threadRecency(a.task));
 }
 
-export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin }: {
+export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin, className = "border-b border-hairline/40 px-1.5 py-1.5" }: {
   rows: readonly AttentionThread[];
   /** The bots' pictures, from botFaces: each row leads with its own. */
   faces: readonly BotFace[];
@@ -29,10 +29,11 @@ export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin }: {
   current?: OpenThread;
   onOpen(row: AttentionThread): void;
   onUnpin(row: AttentionThread): void;
+  className?: string;
 }) {
   if (!rows.length) return null;
   return (
-    <section data-inbox-pinned aria-label={t("sidebar.pinnedThreads.title")} className="border-b border-hairline/40 px-1.5 py-1.5">
+    <section data-inbox-pinned aria-label={t("sidebar.pinnedThreads.title")} className={className}>
       <div className="flex items-center gap-1.5 px-2 py-0.5">
         <Pin size={12} aria-hidden="true" className="shrink-0 text-ink-secondary" />
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink-secondary">{t("sidebar.pinnedThreads.title")}</span>
@@ -55,7 +56,7 @@ export function PinnedThreads({ rows, faces, now, current, onOpen, onUnpin }: {
               <AttentionFace entry={row} faces={faces} Icon={active ? Icon : Pin} iconClass={active ? colorClass : "text-ink-tertiary"} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate" data-pinned-title>{title}</span>
-                <span className="block truncate text-[11px] text-ink-secondary">
+                <span className="block truncate text-[12px] leading-4 text-ink-secondary">
                   {meta}{when && <> · <time data-pinned-when dateTime={new Date(at).toISOString()} title={formatUpdatedAt(at)}>{when}</time></>}
                 </span>
               </span>
