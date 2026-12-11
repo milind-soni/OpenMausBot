@@ -18,7 +18,6 @@ describe("the server's bundle of the language packs", () => {
     expect(code).toContain("An das MausBot-Team gesendet");
     expect(code).toContain("Sent to the MausBot team");
     expect(code).not.toContain("notice.openFailed");
-    // Allow for complete server-line packs; accidentally including one full renderer pack adds roughly 1 MB.
     expect(code.length).toBeLessThan(1_240_000);
   });
 });
