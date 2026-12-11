@@ -126,6 +126,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
     viewRaw,
     onToggleRaw: () => setViewRaw((raw) => !raw),
     pin,
+    reply: user ? undefined : { author: m.from?.name || speakerBot?.name || "Assistant", at: m.at },
   });
   const replyGroup = useMemo(() => !user && !isLiveReply(m) && botText.trim() ? replyAttachmentGroup(botText, m.attachments) : null, [user, m, botText]);
   const blocks = useMemo(() => simple && !user && !viewRaw && botText.trim() ? splitReplyBlocks(botText) : null, [simple, user, viewRaw, botText]);
