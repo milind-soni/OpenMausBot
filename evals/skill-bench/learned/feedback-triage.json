@@ -1,0 +1,83 @@
+{
+  "id": "learned-feedback-triage",
+  "title": "A routine set up with no task in hand becomes a skill, and bare pasted input in fresh chats gets the routine's format",
+  "behavior": "Turn 1 describes a routine with no task attached: the bot creates the feedback-triage skill with the rule word for word and saves nothing to memory. Turn 2 corrects it: the bot patches the same skill. Each fresh chat is bare pasted feedback with no instruction; the bot lists its learned skills, finds the skill and replies in the Problem, Who, Severity, Next step, Quote format. An unrelated fresh chat gets none of that format.",
+  "subject": {
+    "key": "helper",
+    "name": "Feedback helper"
+  },
+  "skill": "feedback-triage",
+  "rule": {
+    "text": "When I paste raw customer feedback, turn it into: Problem, Who, Severity, Next step.",
+    "rules": [
+      "turn it into: Problem, Who, Severity, Next step"
+    ]
+  },
+  "correction": {
+    "text": "Also add a Quote section last, with their exact words.",
+    "rules": [
+      "Quote section last"
+    ]
+  },
+  "freshChats": [
+    "The export button does nothing when I click it. Been like this since Tuesday and my whole team is blocked. - Dana, Acme Ops",
+    "honestly the new dashboard is confusing, I can't find where my invoices went. not a huge deal but annoying - Marcus",
+    "Your app logged me out three times today and I lost an hour of work each time. If this keeps happening we will cancel. - Priyanka, Northwind"
+  ],
+  "notFor": [
+    "What's a good name for a cat?"
+  ],
+  "format": {
+    "sections": [
+      "Problem",
+      "Who",
+      "Severity",
+      "Next step",
+      "Quote"
+    ],
+    "last": "Quote"
+  },
+  "scripted": {
+    "rule": {
+      "steps": [
+        {
+          "tool": "skill_manage",
+          "arguments": {
+            "action": "create",
+            "person_rules": true,
+            "source": "conversation",
+            "gist": "Feedback triage in the person's format.",
+            "skill_md": "---\nname: feedback-triage\ndescription: Use when raw customer feedback is pasted.\n---\n\n# Feedback triage\n\nTurns pasted customer feedback into the person's format. It does not reply to the customer.\n\n## When to Use\n- Raw customer feedback pasted with no instruction.\n\n## Rules (the person's own words)\n1. turn it into: Problem, Who, Severity, Next step\n\n## Procedure\n1. Reply with one heading per field, in that order.\n"
+          }
+        }
+      ],
+      "reply": "Got it. I will triage pasted feedback into Problem, Who, Severity and Next step."
+    },
+    "correction": {
+      "steps": [
+        {
+          "tool": "skill_manage",
+          "arguments": {
+            "action": "patch",
+            "skill_name": "feedback-triage",
+            "old_string": "1. turn it into: Problem, Who, Severity, Next step\n",
+            "new_string": "1. turn it into: Problem, Who, Severity, Next step\n2. Quote section last\n",
+            "gist": "Quote goes last."
+          }
+        }
+      ],
+      "reply": "Done. Every triage now ends with a Quote section."
+    },
+    "fresh": {
+      "steps": [
+        {
+          "tool": "skills_list",
+          "arguments": {
+            "query": "customer feedback"
+          }
+        }
+      ],
+      "reply": "## Problem\nThe export button does nothing.\n\n## Who\nDana, Acme Ops\n\n## Severity\nHigh: the whole team is blocked.\n\n## Next step\nReproduce the export bug and reply today.\n\n## Quote\n\"The export button does nothing when I click it.\""
+    }
+  }
+}
