@@ -103,6 +103,10 @@ test("a check that finds something missing gets one more pass and check, never a
   assert.deepEqual(healed.calls, ["copy", "check", "copy", "check", "release"]);
   assert.deepEqual(healed.copy.view().left, []);
 
+  const twice = setup({ passes: [sent({ notes: [{ kind: "theirs", item: "Nova" }, { kind: "sign-in", connection: "linear" }], files: { sent: 1, kept: 2 } }), sent({ notes: [{ kind: "sign-in", connection: "linear" }], files: { sent: 0, kept: 1 } })], checks: [short, okReport()] });
+  await twice.copy.start();
+  assert.deepEqual([twice.copy.view().theirs, twice.copy.view().filesKept, twice.copy.view().signIns], [["Nova"], 3, ["linear"]], "what My Cloud kept is counted over both passes, each name once");
+
   const stuck = setup({ passes: [sent({ failed: [{ key: "bot:juno", kind: "bot", label: "Juno", error: "My Cloud said: no room" }] })], checks: [short] });
   await stuck.copy.start();
   assert.deepEqual(stuck.calls, ["copy", "check", "copy", "check", "release"], "twice, then it stops");
@@ -140,6 +144,11 @@ test("a copy goes only to the Cloud the person said yes for: it stops when anoth
   assert.deepEqual(switched.calls, ["copy", "release"], "no check, no second pass, on the other Cloud");
   assert.deepEqual(switched.store.value.last, { account: "acct-1", at: 1_002, ok: false, error: "Another account signed in, so the copy stopped." });
   assert.equal(switched.copy.view(), null, "the other account sees nothing of it");
+
+  const overtaken = setup({ onStep: (step, world) => { if (step === "copy") world.blocked = true; } });
+  await overtaken.copy.start();
+  assert.deepEqual(overtaken.calls, ["copy", "release"], "a move that began meanwhile stops the copy before its next step");
+  assert.equal(overtaken.copy.state().last.ok, false);
 
   const moving = setup({ blocked: true });
   assert.throws(() => moving.copy.start(), { message: "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again." });

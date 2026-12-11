@@ -541,12 +541,36 @@ test("a copy leaves as it is what is different on My Cloud, a key and an app it 
   assert.ok(!copy.calls.includes("PATCH /api/bots/ember"), "the bot that differs there is not written over");
   assert.deepEqual(outcome.result.notes.filter((note) => note.kind === "theirs"), [{ kind: "theirs", item: "ember" }]);
   assert.ok(!copy.calls.includes("PATCH /api/config") && !copy.calls.some((call) => call.endsWith("/api/mcp/servers") || call.includes("/api/mcp/servers/")), `My Cloud's own key and app stay: ${copy.calls.join(", ")}`);
-  assert.deepEqual(told, [{ v: 1, from: { environmentId: "env-desk", label: "Amit's Mac" }, bots: ["ember", "juno"] }]);
+  assert.deepEqual(told, [{ v: 1, from: { environmentId: "env-desk", label: "Amit's Mac" }, bots: ["juno"], seen: ["ember"] }], "only the bot it brought is this computer's copy");
 
   const move = make();
   await createCloudSend(move.deps).send({ reason: "move" });
   assert.ok(move.calls.includes("PATCH /api/config") && move.calls.includes("PUT /api/mcp/servers/linear"), "a move still carries them over My Cloud's");
   assert.ok(!move.calls.includes("POST /api/cloud-send/copied"), "and records no copy");
+});
+
+test("a routine changed on both sides keeps My Cloud's definition in a copy, even when this computer changed it last, and its runs still go", async () => {
+  const routine = { key: "routine:r1", kind: "routine", label: "Morning brief", id: "r1", bot: "ember", parts: { def: "here-new", runs: "x" } };
+  const sentRecords = [];
+  const make = () => sides({ here: [bot("ember", { soul: "s" }), routine], there: [bot("ember", { soul: "s" }), { ...routine, parts: { def: "there-new", runs: "-" } }], bots: { ember: { soul: "s" } },
+    onCall: (method, route, body) => {
+      if (method === "GET" && route.startsWith("/api/cloud-send/kind?key=")) return reply(200, { v: 1, record: { id: "r1", name: "My Cloud's" }, changedAt: 100 });
+      if (method === "PUT" && route === "/api/cloud-send/kind") { sentRecords.push(body.record); return reply(200, { v: 1, ok: true }); }
+      return null;
+    } });
+  const withRecord = (s) => { const local = s.deps.local; s.deps.local = async (route, init) => (route.startsWith("/api/cloud-send/kind?key=") ? json({ v: 1, dataDir: "/desk/.openmausbot", record: { id: "r1", name: "This computer's", enabled: true }, runs: [], changedAt: 200 }) : local(route, init)); return s; };
+  const copy = withRecord(make());
+  copy.deps.store = stored({ v: 1, clouds: { [CLOUD]: { sent: { "routine:r1": { def: ["old", "old"], runs: ["-", "-"] } } } } });
+  const outcome = await createCloudSend(copy.deps).send({ reason: "copy" });
+  assert.deepEqual(outcome.result.failed, []);
+  assert.ok(sentRecords.every((record) => record.name !== "This computer's"), `this computer's definition never goes over My Cloud's: ${JSON.stringify(sentRecords)}`);
+  assert.deepEqual(outcome.result.notes.filter((note) => note.kind === "theirs"), [{ kind: "theirs", item: "Morning brief" }]);
+
+  sentRecords.length = 0;
+  const move = withRecord(make());
+  move.deps.store = stored({ v: 1, clouds: { [CLOUD]: { sent: { "routine:r1": { def: ["old", "old"], runs: ["-", "-"] } } } } });
+  await createCloudSend(move.deps).send({ reason: "move" });
+  assert.deepEqual(sentRecords.map((record) => record.name), ["This computer's"], "a move still takes the one changed last");
 });
 
 /** A move whose workspace differs from My Cloud's, including a git ref: My Cloud keeps its own and the arrival goes beside it. */

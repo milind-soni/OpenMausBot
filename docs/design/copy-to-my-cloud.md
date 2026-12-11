@@ -40,13 +40,14 @@ address. Its own state is `userData/cloud-copy.json`.
   switched off. A webhook gets an address and secret of its own on My Cloud.
 - The profile and language settings, what bots learned about the person, and
   team notes.
-- Where each bot came from: My Cloud keeps, per bot, the computer's environment
-  id and name, when a copy first brought it and when one last did
-  (`server/cloud-send-lineage.ts`, `<data folder>/cloud-copied.json`, read at
-  `GET /api/cloud-send/copied`). Nothing decides anything by it yet. It is there
-  so a later step can say "also on this computer, copied on …", and tell a copy
-  from a bot of another computer that only shares the id. A Cloud too old to
-  have the route keeps nothing and the copy goes on.
+- Where each bot came from: for a bot a copy brought, My Cloud keeps the
+  computer's environment id and name, when a copy first brought it and when one
+  last did (`server/cloud-send-lineage.ts`, `<data folder>/cloud-copied.json`,
+  read at `GET /api/cloud-send/copied`). A bot My Cloud already had under the
+  same id is not marked. Nothing decides anything by it yet. It is there so a
+  later step can say "also on this computer, copied on …", and tell a copy from
+  a bot of another computer that only shares the id. A Cloud too old to have
+  the route keeps nothing and the copy goes on.
 
 ## Credentials and connections, kind by kind
 
@@ -160,7 +161,9 @@ the move does.
 ## Who is offered it
 
 Someone with a My Cloud that is ready and has not ended, on this computer's own
-page, whatever the Admin says about moves. The offer comes up once per account.
+page, whatever the Admin says about moves. (A Cloud home says it takes these
+routes by itself, `server/environment.ts`; the Admin's word about moves only
+ever decided whether the computer started one.) The offer comes up once per account.
 "Not now" is kept; the button in Settings → Import & export → Copy to My Cloud
 still works.
 
@@ -215,7 +218,9 @@ automations.
   computer", and refusing to treat a bot of another computer that shares an id
   (two computers' default bots, say) as the same bot. Today a second computer
   copying a bot with the same id updates the first one's copy by the rules
-  above; the record now says both sources.
+  above. My Cloud's record names only the computer that brought the bot, so the
+  later step can tell.
+- Bots that reached My Cloud by the older "Send" before this have no record.
 - Whether phone notifications arrive from both places.
 - Two computers copying into one My Cloud at the same time do not take turns,
   as two moves do.

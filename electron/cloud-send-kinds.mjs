@@ -273,12 +273,15 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
   }
 
   /** A copy's own, once its bots are on My Cloud: a note for each thing that is different there and was left as it is
-   * (the three-way rule kept My Cloud's), and My Cloud told which bots came from this computer (server/cloud-send-
-   * lineage.ts). A Cloud too old to keep that is not asked twice in a pass and loses nothing else. */
+   * (the three-way rule kept My Cloud's), and My Cloud told which bots this copy brought (`bots`: the ones it lacked
+   * before this pass) and which it had already (`seen`, for which it only notes the time when it knows them as this
+   * computer's; server/cloud-send-lineage.ts). A Cloud too old to keep that loses nothing else. */
   async function copied(ctx, bots) {
     for (const row of ctx.planned.values()) if (row.differs?.length) ctx.result.notes.push({ kind: "theirs", item: row.label });
     if (!ctx.from?.environmentId || !bots.length) return;
-    await ctx.session.call("POST", "/api/cloud-send/copied", { v: 1, from: { environmentId: ctx.from.environmentId, label: ctx.from.label ?? "" }, bots: bots.map((bot) => bot.id) }).catch(() => null);
+    const had = (bot) => ctx.cloudItems.has(`bot:${bot.id}`);
+    await ctx.session.call("POST", "/api/cloud-send/copied", { v: 1, from: { environmentId: ctx.from.environmentId, label: ctx.from.label ?? "" },
+      bots: bots.filter((bot) => !had(bot)).map((bot) => bot.id), seen: bots.filter(had).map((bot) => bot.id) }).catch(() => null);
   }
 
   return { sendKind, sendBotFields, moveMemory, moveSettings, moveFiles, copied };

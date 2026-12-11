@@ -115,29 +115,38 @@ export function createCloudCopy({ store, send, cloud, blocked, frozen, bots, cou
     const at = (next) => {
       const mine = target();
       if (!mine || mine.account !== account || mine.origin !== origin) throw new Error(t("native.cloud.copy.otherCloud"));
+      if (blocked()) throw new Error(t("native.cloud.copy.unavailable"));
       step = next;
       publish();
     };
     const stopped = () => closed;
     at("copy");
-    let outcome = await send.copy();
+    // What My Cloud kept as its own is counted over every pass: the second one finds the first one's already settled.
+    const notes = [];
+    let filesKept = 0;
+    const run = async () => {
+      const result = await send.copy();
+      notes.push(...list(result?.result?.notes));
+      filesKept += whole(result?.result?.files?.kept);
+      return result;
+    };
+    let outcome = await run();
     at("check");
     let report = await send.checkCopy({ stopped });
     // This computer goes on working while it is copied: what changed meanwhile goes once more, then the rest is named.
     if (report?.ok !== true) {
       at("copy");
-      outcome = await send.copy();
+      outcome = await run();
       at("check");
       report = await send.checkCopy({ stopped });
     }
     const on = onHereOffThere(report?.automations);
-    const notes = list(outcome?.result?.notes);
-    const signIns = notes.filter((note) => note?.kind === "sign-in" && typeof note.connection === "string").map((note) => note.connection);
+    const signIns = [...new Set(notes.filter((note) => note?.kind === "sign-in" && typeof note.connection === "string").map((note) => note.connection))];
     // What was different on My Cloud and was left as it is there: things by name, keys and apps by their id's own name.
     const theirs = [...new Set([...notes.filter((note) => note?.kind === "theirs" && typeof note.item === "string").map((note) => note.item),
       ...list(report?.secrets?.theirs).filter((id) => typeof id === "string").map((id) => id.replace(/^(?:mcp|key|secret|login):/u, ""))])];
     return { account, at: now(), ok: true, wereOn: on.slice(0, NAMED_MAX), wereOnMore: Math.max(0, on.length - NAMED_MAX), signIns: signIns.slice(0, NAMED_MAX), theirs: theirs.slice(0, NAMED_MAX),
-      filesKept: whole(outcome?.result?.files?.kept), left: leftOf(outcome, report, t) };
+      filesKept, left: leftOf(outcome, report, t) };
   }
 
   /** Copies now. Refused while a move holds this computer or My Cloud is not ready; a copy already running is that one. */

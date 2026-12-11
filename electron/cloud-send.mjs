@@ -284,12 +284,12 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
 
   /** `everything`: a move's plan, which goes past what the person once kept here. A bot a send made on My Cloud whose
    * fields were not recorded yet has them all sent again. */
-  function plan(origin, mine, theirs, force = [], { everything = false } = {}) {
+  function plan(origin, mine, theirs, force = [], { everything = false, merge = everything } = {}) {
     const kept = entry(origin);
     // A Cloud too old to keep a secret by its id would make a new one every send.
     const going = theirs?.vault ? mine : { ...mine, items: (mine?.items ?? []).filter((item) => item.kind !== "secret") };
     const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything ? removedOnly(kept.off) : kept.off, force: [...force, ...Object.keys(kept.created)] });
-    if (everything && !team) mergeRoutines(planned.rows);
+    if (merge && !team) mergeRoutines(planned.rows);
     let changed = false;
     for (const [key, parts] of Object.entries(planned.baseline)) { kept.sent[key] = { ...kept.sent[key], ...parts }; changed = true; }
     for (const key of planned.removed) { kept.off[key] = "removed"; delete kept.sent[key]; delete kept.created[key]; changed = true; }
@@ -406,7 +406,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
       }
       settleCreating(origin, theirs);
-      const planned = plan(origin, mine, theirs, force, { everything: move });
+      const planned = plan(origin, mine, theirs, force, { everything: move, merge: move && !job.copy });
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
         .filter((row) => row.kind !== "app-event" || job.final || job.copy);
