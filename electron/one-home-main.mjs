@@ -19,7 +19,7 @@ import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
 import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
-import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
+import { awayIn, createOneHome, moveHolds, parseJournal, underWay } from "./one-home.mjs";
 import { heldInProfile, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
@@ -344,13 +344,21 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     onChange: () => { send.publish(); report.changed(); void moveLink(); },
   });
 
-  // Copy my bots to My Cloud (cloud-copy.mjs): whatever the Admin says about moves, and never for a computer with a
-  // move's journal, a bot that moved or is moving, or another folder's server running.
+  // Copy my bots to My Cloud (cloud-copy.mjs): whatever the Admin says about moves, and never for a computer a move's
+  // journal holds (one-home.mjs moveHolds: any but a move the Admin paused before anything froze or switched), with a
+  // bot that moved or is moving, or with another folder's server running.
   copy = createCloudCopy({
     store: jsonFile(() => join(dirname(journalFile()), "cloud-copy.json")),
     send: { copy: () => send.copyPass(), checkCopy: (options) => send.copyCheck(options), snapshot: () => send.snapshot() },
     cloud: () => oneHomeCloud(account()?.state()),
-    blocked: () => journal.read() != null || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
+    blocked: () => moveHolds(journal.read()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
+    // The one-time move starts by itself (one-home.mjs run) when the Admin lets this account move, the bots are not kept
+    // here, and there is nothing to choose: its line comes then, so the offer does not.
+    moveStarts: async () => {
+      const cloud = oneHomeCloud(account()?.state());
+      if (!cloud?.ready || !cloud.moves || cloud.ended || !cloud.origin || home.keeps()) return false;
+      return !(chooses && choice.read()?.answered !== true && (await botsHere()).length > 1);
+    },
     frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
     bots: async () => (await botsHere()).length,
     counts: async () => {

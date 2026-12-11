@@ -86,7 +86,7 @@ const parseFiles = (value) => list(value?.files).filter((file) => record(file) &
  *   localJson(route: string): Promise<any>,
  *   localBytes(route: string): Promise<Uint8Array | null>,
  *   localSend(method: string, route: string): Promise<{ ok: boolean, status: number }>,
- *   entry(origin: string): { files: Record<string, string>, on: Record<string, boolean> },
+ *   entry(origin: string): { files: Record<string, string>, on: Record<string, boolean>, brought?: Record<string, true> },
  *   persist(): void,
  *   progress(value: { done: number, total: number } | null): void,
  *   space?: { disk(): unknown, grow(sizeGb: number): Promise<unknown> },
@@ -119,7 +119,8 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const sent = row.kind === "routine" && ctx.ownMove ? await routineDefinition(ctx, row, held) : held.record;
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: row.key, dataDir: held.dataDir, record: sent, ...(Array.isArray(held.runs) ? { runs: held.runs } : {}) });
     if (!answer.ok) throw Object.assign(new Error(refusal(answer, "My Cloud could not take it.")), answer.status === 400 || answer.status === 403 || answer.body?.final === true ? { final: true } : {});
-    if (AUTOMATIONS.has(row.kind) && record(held.record)) {
+    // Only a move's switch step reads these: a copy switches nothing on, and leaves none for a later move to act on.
+    if (AUTOMATIONS.has(row.kind) && record(held.record) && !ctx.copy) {
       entry(ctx.origin).on[row.key] = row.kind === "call" ? held.record.nextRunAt !== null && held.record.nextRunAt !== undefined : held.record.enabled === true;
       persist();
     }
@@ -129,9 +130,11 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     }
   }
 
-  /** A bot's fields only a move carries, for these parts: one absent here is cleared there. */
+  /** A bot's fields only a move carries, for these parts: one absent here is cleared there. A copy (`ctx.copy`) never
+   * sends the Chief's fields: My Cloud acts only on the fields that are present (server/cloud-send-kinds.ts), so which
+   * bot is its Chief, and what that Chief manages, stay as the person has them there. */
   async function sendBotFields(ctx, botId, parts) {
-    const names = parts.flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
+    const names = parts.filter((part) => !(ctx.copy && part === "chief")).flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
     if (!names.length) return {};
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(`bot:${botId}`)}`);
     const fields = Object.fromEntries(names.map((name) => [name, record(held?.record) && held.record[name] !== undefined ? held.record[name] : null]));
@@ -279,9 +282,12 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
   async function copied(ctx, bots) {
     for (const row of ctx.planned.values()) if (row.differs?.length) ctx.result.notes.push({ kind: "theirs", item: row.label });
     if (!ctx.from?.environmentId || !bots.length) return;
-    const had = (bot) => ctx.cloudItems.has(`bot:${bot.id}`);
-    await ctx.session.call("POST", "/api/cloud-send/copied", { v: 1, from: { environmentId: ctx.from.environmentId, label: ctx.from.label ?? "" },
+    // A bot an earlier pass of a copy made there, cut short before My Cloud was told, is still one this copy brought.
+    const kept = entry(ctx.origin);
+    const had = (bot) => ctx.cloudItems.has(`bot:${bot.id}`) && kept.brought?.[`bot:${bot.id}`] !== true;
+    const told = await ctx.session.call("POST", "/api/cloud-send/copied", { v: 1, from: { environmentId: ctx.from.environmentId, label: ctx.from.label ?? "" },
       bots: bots.filter((bot) => !had(bot)).map((bot) => bot.id), seen: bots.filter(had).map((bot) => bot.id) }).catch(() => null);
+    if (told?.ok && Object.keys(kept.brought ?? {}).length) { kept.brought = {}; persist(); }
   }
 
   return { sendKind, sendBotFields, moveMemory, moveSettings, moveFiles, copied };

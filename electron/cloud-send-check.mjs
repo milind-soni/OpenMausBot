@@ -138,10 +138,11 @@ export function roomsRemovedThere(here, there, chats) {
  * a learned fact, a journal row, a bot file, a routine's finished run or a conversation's own setting it lacks. A part
  * counts as carried when it is equal on both sides, or when, since it last went (`sent`: what each side held then, as
  * cloud-send.mjs keeps it), this computer did not change it or My Cloud did (then My Cloud's is kept).
+ * In a copy's check (`copy`), a part the copy left as My Cloud's own (`theirs`) is not missing either.
  * Left out: what was removed on My Cloud (`removed`, by key, `room:<id>` or conversation id), what this computer never
  * sends (`skip`), and a room no bot of which goes, with its conversations (roomsThatGo).
  */
-export function manifestGaps(here, there, { sent = {}, removed = new Set(), skip = new Set() } = {}) {
+export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = false, removed = new Set(), skip = new Set() } = {}) {
   const gaps = { items: [], parts: [], memory: [], rooms: [], connections: [], conversations: [], files: [], runs: [], journal: [], learned: [], teams: [], settings: [] };
   if (!record(here) || !record(there)) return null;
   const theirs = new Map(list(there.items).map((item) => [item.key, item]));
@@ -161,6 +162,8 @@ export function manifestGaps(here, there, { sent = {}, removed = new Set(), skip
       const cloud = on.parts?.[part] ?? EMPTY;
       const pair = sent[item.key]?.[part];
       // Missing only when this computer changed it since it last went, and My Cloud did not: that change should have gone.
+      // A copy leaves a part as My Cloud's own (`theirs`, cloud-send-parts.mjs settleDiffering), and never carries the Chief.
+      if (copy && (part === "chief" || own[item.key]?.includes(part))) return false;
       return hash !== cloud && !(Array.isArray(pair) && (pair[0] === hash || pair[1] !== cloud));
     }).map(([part]) => part);
     if (differs.length) gaps.parts.push({ key: item.key, label: item.label, parts: differs });
@@ -381,14 +384,15 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   const heads = new Map(list(here?.conversations).filter(record).map((head) => [head.threadId, head]));
   const there = (await ask("GET", scoped("/api/cloud-send/manifest?attachments=0&files=0"), listingMs(heads.size * 20 + list(here?.items).length * 300), undefined, false)).body;
   if (!record(here) || !record(there)) throw new Error("My Cloud did not say what it has. Try again.");
-  const removed = new Set([...Object.entries(kept.off).filter(([, why]) => why === "removed").map(([key]) => key),
+  // A copy also leaves what the person switched off under "Also on My Cloud": it is not missing there.
+  const removed = new Set([...Object.entries(kept.off).filter(([, why]) => why === "removed" || copy).map(([key]) => key),
     ...Object.entries(kept.chats).filter(([, cursor]) => cursor === "removed").map(([threadId]) => threadId),
     ...roomsRemovedThere(here, there, kept.chats)]);
   const refused = new Set(list(kept.whole?.result.failed).filter((failure) => failure.final === true).map((failure) => failure.key));
   const going = new Set(list(here.items).filter((item) => item.kind === "bot" && !removed.has(item.key) && !refused.has(item.key)).map((item) => item.id));
   bots = going.size;
   if (!Array.isArray(there.files)) there.files = await cloudFiles(list(here.files), going, ask, step, scoped);
-  const gaps = manifestGaps(here, there, { sent: kept.sent, removed, skip: refused });
+  const gaps = manifestGaps(here, there, { sent: kept.sent, theirs: kept.theirs, copy, removed, skip: refused });
   const rooms = roomsThatGo(here, going);
   const threads = list(here.conversations).filter((head) => !removed.has(head.threadId)
     && (head.room ? rooms.has(head.room) && !removed.has(`room:${head.room}`) : going.has(head.bot))).map((head) => head.threadId);

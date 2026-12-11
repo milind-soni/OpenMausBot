@@ -1,4 +1,6 @@
 import type { PlanRow, SendKind } from "./cloud-send-parts.mjs";
+import type { CloudCopyBridge, CloudCopyView } from "../shared/cloud-copy.ts";
+export type { CloudCopyBridge, CloudCopyDone, CloudCopyPreview, CloudCopyState, CloudCopyView } from "../shared/cloud-copy.ts";
 
 export type CloudSendPlace = "none" | "asleep" | "unreachable" | "outdated" | "signed-out" | "local-unavailable" | "ready";
 
@@ -95,21 +97,6 @@ export interface CloudSendNotice {
   /** On this computer's page: the copy of its bots to My Cloud, while it has something to say. */
   copy?: CloudCopyView;
 }
-/** Copy my bots to My Cloud (cloud-copy.mjs): the offer; a copy under way, at its pass (`copy`, `chats`) or its check;
- * what it did, until closed; or why it stopped. `wereOn`: the automations that are on here and arrived switched off on My
- * Cloud, by name (`wereOnMore`: how many more); `signIns`: the tools whose sign-in stayed here; `theirs`: what was
- * different on My Cloud and was left as it is there; `filesKept`: files kept beside a different one of My Cloud's;
- * `left`: what did not arrive. */
-export type CloudCopyView =
-  | { phase: "offer" }
-  | { phase: "copying"; step: "copy" | "chats" | "check"; progress?: { done: number; total: number } }
-  | ({ phase: "done" } & CloudCopyDone)
-  | { phase: "failed"; at: number; error: string };
-export interface CloudCopyDone { at: number; wereOn: string[]; wereOnMore: number; signIns: string[]; theirs: string[]; filesKept: number; left: Array<{ label: string; error: string }> }
-/** What a copy would carry now, counted. */
-export interface CloudCopyPreview { bots: number; chats: number; automations: number }
-/** What Settings shows of it: whether this computer's bots can be copied now, a copy under way, and the last one's outcome. */
-export interface CloudCopyState { available: boolean; running: boolean; last: null | ({ ok: true } & CloudCopyDone) | { ok: false; at: number; error: string } }
 export type CloudSendTold = { at: number; reason: string; failed: number; seen: boolean; sent: CloudSendCounts; final?: boolean } & CloudSendFailure;
 export interface CloudSendArrived extends CloudSendCounts { chats: { conversations: number; messages: number } }
 export interface CloudSendCounts {
@@ -117,7 +104,7 @@ export interface CloudSendCounts {
   chats: { conversations: number; messages: number } | null;
 }
 
-export interface CloudSendPageBridge {
+export interface CloudSendPageBridge extends CloudCopyBridge {
   notice(): Promise<CloudSendNotice>;
   dismiss(signature: string): Promise<CloudSendNotice>;
   /** The move's Try again, after a day of failing; absent from an older desktop. */
@@ -152,13 +139,6 @@ export interface CloudSendPageBridge {
   botMoveRetry?(): Promise<BotMoveView | null>;
   /** Shows My Cloud in this window. */
   openMyCloud?(): Promise<void>;
-  /** On this computer's page: Copy my bots to My Cloud. `copyStart` copies now; `copyDecline` is the offer's "Not now",
-   * kept for good; `copySeen` closes the outcome's line. Absent from an older desktop. */
-  copyState?(): Promise<CloudCopyState>;
-  copyStart?(): Promise<CloudCopyState>;
-  copyPreview?(): Promise<CloudCopyPreview | null>;
-  copyDecline?(): Promise<CloudCopyState>;
-  copySeen?(): Promise<CloudCopyState>;
   /** The switch "Keep this computer's bots on this computer"; absent from an older desktop. */
   keepHere?(): Promise<KeepHereState>;
   /** Turns it (a real click on My Cloud's page). */

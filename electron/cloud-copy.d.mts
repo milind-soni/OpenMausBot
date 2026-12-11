@@ -18,8 +18,10 @@ export function createCloudCopy(deps: {
   send: { copy(): Promise<CloudSendOutcome>; checkCopy(options?: { stopped?(): boolean }): Promise<CloudMoveCheck>; snapshot?(): CloudSendSnapshot };
   /** My Cloud by the Admin's verified word, whatever it says about moves. */
   cloud(): null | { origin: string | null; account: string; ready: boolean; ended: boolean; verified?: boolean };
-  /** This computer has a move's journal, a bot or place move, or does not run its own copy. */
+  /** A move's journal holds this computer, it has a bot or place move, or it does not run its own copy. */
   blocked(): boolean;
+  /** The one-time move starts by itself now, so the offer does not come up. */
+  moveStarts?(): Promise<boolean>;
   frozen(): Promise<boolean>;
   bots(): Promise<number>;
   /** What a copy would carry now, counted. */

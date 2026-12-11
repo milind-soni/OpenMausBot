@@ -15,7 +15,7 @@
 // redeemed at that Cloud alone, signed out after, as Copy does. A secret reaches main only over the server's private
 // port (server/login-handoff.ts) and goes only to that session.
 import { createHash } from "node:crypto";
-import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, itemKey, parseSendSummary, pendingRows, planSend, resultKey } from "./cloud-send-parts.mjs";
+import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, itemKey, parseSendSummary, pendingRows, planSend, resultKey, settleDiffering } from "./cloud-send-parts.mjs";
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { botsOnCloud } from "./cloud-logins.mjs";
@@ -109,9 +109,10 @@ function countsOf(value) {
 const addCounts = (total, sent) => countsOf({ ...Object.fromEntries(COUNTED.map((key) => [key, total[key] + sent[key]])), onePassword: total.onePassword || sent.onePassword,
   chats: { conversations: total.chats.conversations + (sent.chats?.conversations ?? 0), messages: total.chats.messages + (sent.chats?.messages ?? 0) } });
 
-/** The state main keeps in its own folder: per Cloud what was sent, what the person kept here, the bots a send made
+/** The state main keeps in its own folder: per Cloud what was sent, the parts a copy left as My Cloud's own (`theirs`,
+ * by item), what the person kept here, the bots a send made
  * there whose fields still wait to be recorded (`created`), the bots a send asked My Cloud to make and has not heard back
- * about (`creating`), the sign-ins My Cloud took that this computer still holds
+ * about (`creating`), the bots a copy made there that My Cloud has not yet kept as this computer's (`brought`), the sign-ins My Cloud took that this computer still holds
  * (`release`), the bot files a move put there (`files`, path to sha256), whether each automation a move carried was
  * on here (`on`), the conversations a move's check found whole (`verified`: this computer's newest row and row count
  * then, and how many rows My Cloud's manifest said it had), and those whose earlier rows My Cloud made its owner's
@@ -123,6 +124,7 @@ export function parseSendState(value) {
       if (!/^https?:\/\/[^/\s]+$/u.test(origin) || !record(entry)) continue;
       clouds[origin] = {
         sent: record(entry.sent) ? entry.sent : {},
+        theirs: record(entry.theirs) ? Object.fromEntries(Object.entries(entry.theirs).filter(([, parts]) => Array.isArray(parts) && parts.every((part) => typeof part === "string"))) : {},
         off: record(entry.off) ? Object.fromEntries(Object.entries(entry.off).filter(([, why]) => why === "you" || why === "removed")) : {},
         dismissed: typeof entry.dismissed === "string" ? entry.dismissed : "",
         last: outcomeOf(entry.last),
@@ -132,6 +134,7 @@ export function parseSendState(value) {
           && (cursor === "removed" || (record(cursor) && Number.isSafeInteger(cursor.after) && typeof cursor.id === "string")))) : {},
         created: record(entry.created) ? Object.fromEntries(Object.entries(entry.created).filter(([key, on]) => key.startsWith("bot:") && on === true)) : {},
         creating: record(entry.creating) ? Object.fromEntries(Object.entries(entry.creating).filter(([key, on]) => key.startsWith("bot:") && on === true)) : {},
+        brought: record(entry.brought) ? Object.fromEntries(Object.entries(entry.brought).filter(([key, on]) => key.startsWith("bot:") && on === true)) : {},
         release: Array.isArray(entry.release) ? entry.release.filter((held) => record(held) && typeof held.id === "string" && typeof held.digest === "string").slice(0, 200) : [],
         files: record(entry.files) ? Object.fromEntries(Object.entries(entry.files).filter(([path, sha]) => typeof sha === "string" && /^[a-f0-9]{64}$/u.test(sha) && path.length <= 4096)) : {},
         on: record(entry.on) ? Object.fromEntries(Object.entries(entry.on).filter(([key, on]) => /^(?:routine|call|webhook|app-event):[\w-]{1,128}$/u.test(key) && typeof on === "boolean")) : {},
@@ -220,7 +223,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
 
   function safeRead(source) { try { return source.read(); } catch { return null; } }
   function persist() { try { store.write(saved); } catch {} }
-  const entry = (origin) => (saved.clouds[origin] ??= { sent: {}, off: {}, dismissed: "", last: null, whole: null, arrived: countsOf(null), chats: {}, created: {}, creating: {}, release: [], files: {}, on: {},
+  const entry = (origin) => (saved.clouds[origin] ??= { sent: {}, theirs: {}, off: {}, dismissed: "", last: null, whole: null, arrived: countsOf(null), chats: {}, created: {}, creating: {}, brought: {}, release: [], files: {}, on: {},
     verified: {}, stamped: {} });
   /** What a move ignores of what the person kept here: everything goes but what was removed on My Cloud. */
   const removedOnly = (off) => Object.fromEntries(Object.entries(off).filter(([, why]) => why === "removed"));
@@ -282,35 +285,20 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     return summary ? { state: "ready", summary } : { state: "unreachable" };
   }
 
-  /** `everything`: a move's plan, which goes past what the person once kept here. A bot a send made on My Cloud whose
-   * fields were not recorded yet has them all sent again. */
-  function plan(origin, mine, theirs, force = [], { everything = false, merge = everything } = {}) {
+  /** `everything`: a move's plan, which goes past what the person once kept here; `copy`: a copy's, which does not, and
+   * which never settles what My Cloud holds otherwise (settleDiffering). A bot a send made on My Cloud has the fields that
+   * were not recorded yet sent again. */
+  function plan(origin, mine, theirs, force = [], { everything = false, copy = false } = {}) {
     const kept = entry(origin);
     // A Cloud too old to keep a secret by its id would make a new one every send.
     const going = theirs?.vault ? mine : { ...mine, items: (mine?.items ?? []).filter((item) => item.kind !== "secret") };
-    const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything ? removedOnly(kept.off) : kept.off, force: [...force, ...Object.keys(kept.created)] });
-    if (merge && !team) mergeRoutines(planned.rows);
+    // A copy leaves what the person switched off under "Also on My Cloud"; a move has to carry it all.
+    const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything && !copy ? removedOnly(kept.off) : kept.off, force, theirs: kept.theirs, made: Object.keys(kept.created) });
+    if (everything && !copy && !team) mergeRoutines(planned.rows);
     let changed = false;
     for (const [key, parts] of Object.entries(planned.baseline)) { kept.sent[key] = { ...kept.sent[key], ...parts }; changed = true; }
     for (const key of planned.removed) { kept.off[key] = "removed"; delete kept.sent[key]; delete kept.created[key]; changed = true; }
-    if (everything) {
-      // A move has nobody to ask: a part both sides hold otherwise is My Cloud's (§2.2), and recorded as settled, so the
-      // move's check (manifestGaps) agrees with this plan instead of calling it missing on every pass.
-      const here = new Map((mine?.items ?? []).map((item) => [item.key, item])), there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
-      for (const row of planned.rows) {
-        // A routine's runs are history My Cloud adds by id and never drops: when they are all that differs, it goes.
-        if (row.kind === "routine" && row.differs?.includes("runs") && !row.differs.includes("def")) {
-          row.differs = row.differs.filter((part) => part !== "runs");
-          row.parts = [...(row.parts ?? []), "runs"];
-          row.state = "to-update";
-          if (!row.differs.length) delete row.differs;
-        }
-        for (const part of row.differs ?? []) {
-          kept.sent[row.key] = { ...kept.sent[row.key], [part]: [here.get(row.key).parts[part], there.get(row.key)?.parts[part] ?? EMPTY] };
-          changed = true;
-        }
-      }
-    }
+    if (everything && settleDiffering(planned, kept, mine, theirs, copy)) changed = true;
     if (changed) persist();
     return planned;
   }
@@ -365,6 +353,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const result = { ...emptyResult(), ...(job.carries ? movedResult() : {}) };
     const mine = parseSendSummary(await localJson(job.carries ? scoped("/api/cloud-send?move=1") : "/api/cloud-send"));
     if (!mine) throw new CloudSendError("local", "OpenMausBot on this computer did not answer. Try again in a moment.");
+    // Which bot is Chief on My Cloud is My Cloud's own: a copy neither compares nor sends it (sendBotFields).
+    if (job.copy) for (const item of mine.items) delete item.parts.chief;
     const withChats = !keys && CHAT_REASONS.has(reason);
     const latest = await sendItems(origin, mine, result, { keys, force, job, withChats });
     const outcome = { at: now(), reason, result };
@@ -406,7 +396,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
       }
       settleCreating(origin, theirs);
-      const planned = plan(origin, mine, theirs, force, { everything: move, merge: move && !job.copy });
+      const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy });
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
         .filter((row) => row.kind !== "app-event" || job.final || job.copy);
@@ -446,7 +436,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         progress = null;
         publish();
         try {
-          await sendChatRows(origin, session, latest, result, { everything: move });
+          await sendChatRows(origin, session, latest, result, { everything: move && !job.copy });
           if (move) await stampHeld(origin, session, latest);
         } catch (error) { result.failed.push({ key: "chats", kind: "chats", label: "Chats", error: sentence(error?.message) ?? "The chats could not be added." }); }
       }
@@ -468,7 +458,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** The bots of this computer's that My Cloud has now, with their names. */
   async function movedBots(ctx) {
     const bots = await localBots(ctx);
-    return [...ctx.cloudBots].filter((id) => bots.has(id) && ctx.localItems.has(itemKey.bot(id))).map((id) => ({ id, name: bots.get(id).name }));
+    const off = ctx.copy ? entry(ctx.origin).off : {}; // a bot the person keeps off My Cloud sends no memory or files in a copy
+    return [...ctx.cloudBots].filter((id) => bots.has(id) && ctx.localItems.has(itemKey.bot(id)) && !off[itemKey.bot(id)]).map((id) => ({ id, name: bots.get(id).name }));
   }
 
   /** This computer's apps and keys, MCP servers, mailboxes and connected apps, over the move's session. A sign-in that
@@ -642,7 +633,9 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const mine = ctx.localItems.get(key), theirs = there.get(key);
       if (!mine || !theirs) continue;
       kept.sent[key] = { ...kept.sent[key] };
-      for (const part of ctx.sentParts[key] ?? Object.keys(mine.parts)) kept.sent[key][part] = [mine.parts[part], theirs.parts[part] ?? EMPTY];
+      // A copy never records a part it left as My Cloud's own as sent: the next copy would take it for unchanged there.
+      const own = ctx.copy ? ctx.planned.get(key)?.differs ?? [] : [];
+      for (const part of (ctx.sentParts[key] ?? Object.keys(mine.parts)).filter((part) => !own.includes(part))) kept.sent[key][part] = [mine.parts[part], theirs.parts[part] ?? EMPTY];
       if (!ctx.keepCreated.has(key)) delete kept.created[key];
       ctx.recorded.add(key);
     }
@@ -681,6 +674,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const kept = entry(ctx.origin);
     kept.sent[key] ??= {};
     kept.created[key] = true;
+    if (ctx.copy) kept.brought[key] = true; // until My Cloud has kept where the bot came from (cloud-send-kinds.mjs copied)
     delete kept.creating[key];
     persist();
   }

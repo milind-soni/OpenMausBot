@@ -54,6 +54,26 @@ function homeStores() {
   }
   return out;
 }
+/** Every file under this computer's data folder, hashed: its settings and keys, bots, chats, logins, sign-ins, memory
+ * and files. Left out is only what its own running server writes by itself whether or not anything is copied
+ * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, database journals and logs); the app events' store is read as in homeStores. */
+const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
+function homeFolder() {
+  const out: Record<string, string> = {};
+  const walk = (folder: string, under: string) => {
+    for (const name of readdirSync(folder).sort()) {
+      const file = join(folder, name), path = under ? `${under}/${name}` : name;
+      const stat = statSync(file, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (stat.isDirectory()) { walk(file, path); continue; }
+      if (!stat.isFile() || OWN_UPKEEP.test(path)) continue;
+      const bytes = path === "app-triggers.json" ? JSON.stringify(JSON.parse(readFileSync(file, "utf8")), (key, value) => (["syncedAt", "drops", "skipped", "cursor"].includes(key) ? undefined : value)) : readFileSync(file);
+      out[path] = createHash("sha256").update(bytes).digest("hex");
+    }
+  };
+  walk(dataDir("desktop"), "");
+  return out;
+}
 /** What this computer says of its own automations and bots, as its pages read them. */
 async function homeSays() {
   const { local } = fx;
@@ -80,6 +100,9 @@ const moveFiles = () => ["one-home.json", "one-home-keep.json", "one-home-choice
 let nova: { id: string; threadId: string };
 let routineId = "", webhookId = "", callId = "", appEventId = "";
 let stores: Record<string, string> = {};
+let folder: Record<string, string> = {};
+let chiefThere: string[] = [];
+const chiefs = async (side: Side) => ((await side("GET", "/api/bots")).body.bots as Array<{ id: string; chiefOfStaff?: boolean }>).filter((bot) => bot.chiefOfStaff).map((bot) => bot.id);
 let says: Awaited<ReturnType<typeof homeSays>>;
 let bound: ReturnType<typeof instances> = [];
 
@@ -135,8 +158,16 @@ it("a copy carries the bots, chats and automations, switched off there, and this
   expect(preview).toMatchObject({ automations: 5 });
   expect(preview.bots).toBeGreaterThanOrEqual(1);
   expect(preview.chats).toBeGreaterThanOrEqual(1);
+  // This computer's Chief is a bot the person made Chief; My Cloud has its own.
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { chiefOfStaff: true })).status).toBe(200);
+  expect(await chiefs(local)).toEqual([nova.id]);
+  chiefThere = await chiefs(onCloud);
+  expect(chiefThere).not.toContain(nova.id);
+  await expect.poll(() => idle(local), { timeout: 30_000, interval: 100 }).toBe(true);
   stores = homeStores();
   expect(Object.keys(stores), "the stores this test watches exist").toEqual(expect.arrayContaining(["mcp-oauth.json"]));
+  folder = homeFolder();
+  expect(Object.keys(folder), "the whole data folder is watched").toEqual(expect.arrayContaining(["config.json", "bots.json", "mcp-oauth.json", "routines.json", "webhooks.json", "app-triggers.json"]));
   says = await homeSays();
   bound = instances();
   expect(says.linear).toBe("signed-in");
@@ -152,6 +183,7 @@ it("a copy carries the bots, chats and automations, switched off there, and this
 
   // This computer: its files, what its pages say, and what it collects from connected apps, all as before.
   expect(homeStores()).toEqual(stores);
+  expect(homeFolder(), "nothing in this computer's data folder changed").toEqual(folder);
   expect(readFileSync(signIns, "utf8")).toContain(REFRESH);
   expect(await homeSays()).toEqual(says);
   expect(instances(), "this computer still collects its app event, and My Cloud asks for none").toEqual(bound);
@@ -163,6 +195,7 @@ it("a copy carries the bots, chats and automations, switched off there, and this
   // My Cloud: the bot with its chat and memory, every automation under its own id and switched off, no sign-in.
   const there = (await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; name: string }>;
   expect(there.filter((bot) => bot.name === "Nova").map((bot) => bot.id)).toEqual([nova.id]);
+  expect(await chiefs(onCloud), "My Cloud's Chief is still its own, whoever is Chief on this computer").toEqual(chiefThere);
   expect((await messages(onCloud, nova.threadId)).map((row) => row.id)).toEqual((await messages(local, nova.threadId)).map((row) => row.id));
   expect((await onCloud("GET", `/api/bots/${nova.id}/memory/file?path=${encodeURIComponent("memory/clients.md")}`)).body.text).toContain("Acme pays on the 5th.");
   const routinesThere = (await onCloud("GET", "/api/routines")).body.routines as Array<{ id: string; enabled: boolean; nextRunAt: number | null }>;
@@ -205,8 +238,10 @@ it("a copy run again adds nothing and switches nothing: what the person turned o
   expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string }>).map((bot) => bot.id).sort()).toEqual(botsBefore);
   expect((await routineThere()).routines.find((entry) => entry.id === routineId)).toMatchObject({ enabled: true, nextRunAt: turnedOn.routines.find((entry) => entry.id === routineId)!.nextRunAt });
   expect(homeStores()).toEqual(stores);
+  expect(homeFolder()).toEqual(folder);
   expect(await homeSays()).toEqual(says);
   expect(moveFiles()).toEqual([]);
+  expect(await chiefs(onCloud)).toEqual(chiefThere);
 
   await fx.call("cloud-copy:seen", "local");
   expect(fx.copy.view(), "its line closed").toBeNull();
@@ -246,6 +281,22 @@ it("a copy never writes over what changed on My Cloud: a bot, a key, an app and 
   // The key My Cloud holds is still its own: this computer's was not written over it.
   for (const where of [...fx.answers, fx.logs()]) for (const value of [cloudKey, OPENROUTER_KEY]) expect(where).not.toContain(value);
   expect(readFileSync(join(dataDir("cloud"), "config.json"), "utf8")).not.toContain(OPENROUTER_KEY);
+
+  // Changed on this computer once more: the next copy still leaves My Cloud's, and says so again.
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova, edited here a second time." })).status).toBe(200);
+  const again = await copyNow() as { phase: string; theirs: string[]; left: unknown[] };
+  expect(again, fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(again.theirs, "named every time, until both sides hold the same").toEqual(expect.arrayContaining(["Nova", "openrouter"]));
+  expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; soul?: string }>).find((bot) => bot.id === nova.id)!.soul).toBe("You are Nova, on My Cloud.");
+  expect(readFileSync(join(dataDir("cloud"), "config.json"), "utf8")).not.toContain(OPENROUTER_KEY);
+  expect(await chiefs(onCloud)).toEqual(chiefThere);
+
+  // The same on both sides again, nothing is left to name; from then on a change only here goes.
+  expect((await onCloud("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova, edited here a second time." })).status).toBe(200);
+  expect((await copyNow() as { theirs: string[] }).theirs).not.toContain("Nova");
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova, the same again." })).status).toBe(200);
+  expect((await copyNow() as { theirs: string[] }).theirs).not.toContain("Nova");
+  expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; soul?: string }>).find((bot) => bot.id === nova.id)!.soul).toBe("You are Nova, the same again.");
 }, hostTimeout(600_000));
 
 it("a computer with a move's journal is not offered the copy and cannot start one", async () => {

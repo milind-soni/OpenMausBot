@@ -3,7 +3,7 @@
 // Main runs the copy (electron/cloud-copy.mjs); nothing on this computer changes.
 import { useEffect, useState } from "react";
 import { Cloud, Copy, Loader2 } from "lucide-react";
-import type { CloudCopyPreview, CloudCopyState, CloudCopyView, CloudSendPageBridge } from "../../electron/cloud-send.mjs";
+import type { CloudCopyBridge, CloudCopyPreview, CloudCopyState, CloudCopyView } from "../../shared/cloud-copy";
 import { copyLine, copyPreviewLine, copyResultLines } from "@/lib/cloud-copy";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { activeLocale, t } from "@/lib/i18n";
@@ -13,7 +13,7 @@ import { SettingRow, SettingsGroup, SettingsRows } from "./SettingsPrimitives";
 const failedText = (cause: unknown) => ipcErrorText(cause) ?? t("cloudCopy.offer.failed");
 
 /** What a copy carries and leaves, before the person says yes. `asked`: main's own offer, whose "Not now" is kept. */
-export function CopyOffer({ bridge, asked, onClose }: { bridge: CloudSendPageBridge; asked: boolean; onClose: () => void }) {
+export function CopyOffer({ bridge, asked, onClose }: { bridge: CloudCopyBridge; asked: boolean; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CloudCopyPreview | null>(null);
@@ -46,7 +46,7 @@ export function CopyOffer({ bridge, asked, onClose }: { bridge: CloudSendPageBri
 }
 
 /** How the copy goes, over this computer's page: on its way, stopped (Try again), or done with what is left to do. */
-export function CopyLine({ copy, bridge }: { copy: CloudCopyView; bridge: CloudSendPageBridge }) {
+export function CopyLine({ copy, bridge }: { copy: CloudCopyView; bridge: CloudCopyBridge }) {
   const line = copyLine(copy);
   if (!line) return null;
   const link = "font-medium text-accent-text underline underline-offset-2 hover:text-ink";
@@ -61,7 +61,7 @@ export function CopyLine({ copy, bridge }: { copy: CloudCopyView; bridge: CloudS
 }
 
 /** Settings → Import & export: the button, and the last copy's outcome with every automation that is on here by name. */
-export function CloudCopySettings({ bridge }: { bridge: CloudSendPageBridge | undefined }) {
+export function CloudCopySettings({ bridge }: { bridge: CloudCopyBridge | undefined }) {
   const read = bridge?.copyState;
   const [state, setState] = useState<CloudCopyState | null>(null);
   const [asking, setAsking] = useState(false);

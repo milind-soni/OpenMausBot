@@ -65,6 +65,7 @@ function leftOf(outcome, report, t) {
  *   send: { copy(): Promise<any>, checkCopy(options?: { stopped?(): boolean }): Promise<any>, snapshot?(): any },
  *   cloud(): null | { origin: string | null, account: string, ready: boolean, ended: boolean, verified?: boolean },
  *   blocked(): boolean,
+ *   moveStarts?(): Promise<boolean>,
  *   frozen(): Promise<boolean>,
  *   bots(): Promise<number>,
  *   counts?(): Promise<{ bots: number, chats: number, automations: number }>,
@@ -74,13 +75,15 @@ function leftOf(outcome, report, t) {
  *   now?(): number,
  *   log?(line: string): void,
  *   t?(key: string, params?: Record<string, string | number>): string,
- * }} deps `cloud`: My Cloud by the Admin's verified word, whatever it says about moves. `blocked`: this computer has a
- * move's journal (any phase), a bot or place move, or does not run its own copy: no copy is offered or started.
+ * }} deps `cloud`: My Cloud by the Admin's verified word, whatever it says about moves. `blocked`: a move's journal
+ * holds this computer (any phase, but not a move the Admin paused before anything froze), it has a bot or place move, or
+ * it does not run its own copy: no copy is offered or started. `moveStarts`: the one-time move starts by itself now (the
+ * Admin lets this account move and there is nothing to choose), so the offer does not come up.
  * `frozen`: this computer's server is frozen for a move. `bots`: how many bots here a person could copy. `counts`: what a copy would carry now, counted, for the offer. `asks`: whether
  * the offer may come up by itself (false with several accounts here, or while the person keeps this computer's bots
  * here); the button in Settings works either way. `release`: signs the copy's session out.
  */
-export function createCloudCopy({ store, send, cloud, blocked, frozen, bots, counts = async () => null, asks = () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
+export function createCloudCopy({ store, send, cloud, blocked, moveStarts = async () => false, frozen, bots, counts = async () => null, asks = () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
   let running = null, step = null, offering = false, closed = false;
 
   const read = () => { try { return parseCopyState(store.read()); } catch { return parseCopyState(null); } };
@@ -105,7 +108,9 @@ export function createCloudCopy({ store, send, cloud, blocked, frozen, bots, cou
     const mine = target();
     let next = false;
     if (mine && !running && !blocked() && asks() && !read().asked[mine.account]) {
-      next = !(await frozen().catch(() => true)) && (await bots().catch(() => 0)) > 0;
+      next = !(await moveStarts().catch(() => true)) && !(await frozen().catch(() => true)) && (await bots().catch(() => 0)) > 0;
+      // A move may have begun while this asked: its line says what happens then, never the offer beside it.
+      if (closed || running || blocked()) next = false;
     }
     if (next !== offering) { offering = next; publish(); }
   }
@@ -180,7 +185,7 @@ export function createCloudCopy({ store, send, cloud, blocked, frozen, bots, cou
       const progress = step === "copy" && sent?.running?.reason === "copy" && sent.running.progress ? { done: sent.running.progress.done, total: sent.running.progress.total } : null;
       return { phase: "copying", step: step === "check" ? "check" : sent?.running?.phase === "chats" ? "chats" : "copy", ...(progress ? { progress } : {}) };
     }
-    if (offering) return { phase: "offer" };
+    if (offering && !blocked()) return { phase: "offer" };
     const mine = cloud();
     const last = mine ? lastOf(mine.account) : null;
     if (!last || last.seen) return null;

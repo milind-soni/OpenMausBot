@@ -65,16 +65,38 @@ two places listen on one outside identity is not copied switched on.
 | MCP server whose program, files or address are the computer's | Marked "runs on this computer" | My Cloud never starts it |
 | Mailboxes with their passwords | Yes, unless My Cloud has that address | Mail is read and sent when a bot asks; nothing polls the inbox |
 | Connected-apps account | Yes: My Cloud acts as the same connected-apps user (or gets the person's own project key) | An account is not a listener |
-| App events (connected-app trigger subscriptions) | The definition, switched off | My Cloud asks the connected-apps service for nothing until the person switches one on there. Switched on in both places, both react to the same event: that is the person's choice, and the result names the ones that are on here |
+| App events (connected-app trigger subscriptions) | The definition, switched off | See "App events" below. Switched on in both places, both react to the same event: that is the person's choice, and the result names the ones that are on here |
 | Webhooks (inbound addresses) | The definition, switched off, with an address and secret of My Cloud's own | The computer's address is never shared |
 | Routines and calls | The definition and finished runs, switched off | See "Schedules" |
 | Chat-channel bot tokens, the phone link, the MausBot MCP link | No | The send has never carried them; each place has its own |
 | A model on the home network | No | My Cloud cannot reach it |
 
+## App events
+
+When an app event arrives, My Cloud registers it with the connected-apps service under the same connected account, and
+then switches its own registration off (`server/app-triggers.ts` `adopt`: create, then disable). The service keeps one
+registration per place for the same event at the app, sends an event only to the places whose registration is on, and
+queues nothing for one that is off. It changes the event at the app itself only for the last place that holds it. So
+the computer goes on collecting as before, and My Cloud is sent nothing until the person switches the event on there.
+
+One moment is not covered: registering an event switches it on at the app. Between My Cloud's two requests its own
+registration is on, and an event that is switched off on the computer is on at the app. The second request ends both.
+
+## The connected-apps account
+
+After a copy both places act as one connected-apps user. Connecting or disconnecting an app in one place does it for
+the other too: an app disconnected on My Cloud is disconnected for the computer, and its app events stop there. This
+is the one copied kind where something done on My Cloud changes what the computer can do. The offer does not say so
+yet.
+
 ## What else a copy leaves on the computer
 
 - Tables loaded in Data and the Custom approval level.
 - A bot that was never used, and a bot that already moved away.
+- Whatever the person switched off under "Also on My Cloud" in an earlier version of the app: that bot with its skills,
+  memory, files, chats and automations, or that login. A move carries these; a copy does not, and its check does not
+  call them missing.
+- Which bot is Chief, and what the Chief manages (see "The first time a bot arrives").
 
 ## Schedules
 
@@ -113,8 +135,10 @@ names it still names it. Nothing breaks on arrival, so nothing is changed here.
 
 ## What a copy changes on the computer
 
-Nothing in its data folder. `cloud-send.json` (what was sent, in the app's own
-folder) and `cloud-copy.json` are written.
+Nothing of the person's in its data folder: the test hashes every file in it before and after a copy
+(`server/cloud-copy.e2e.test.ts`). The computer's own server may rewrite what it keeps for itself while it answers the
+copy's questions, as at any other time: which engines it last found (`providers/engine-status.json`) and memory
+upkeep's queue. `cloud-send.json` (what was sent, in the app's own folder) and `cloud-copy.json` are written.
 
 ## Running it again
 
@@ -122,32 +146,43 @@ A copy adds and updates under the same ids, deletes nothing on My Cloud, and
 never writes over what changed there since the last copy. A second run with
 nothing changed sends nothing.
 
+Once a part of something was changed on My Cloud, it is My Cloud's own from then on, however often the computer's is
+changed afterwards. Every copy leaves it and names the thing in its result. It ends when both sides hold the same again
+(changed by hand on either side); from then on a change made only on the computer goes as before. There is no "use
+this computer's" choice in the app today, so nothing else ends it.
+
+How: the send keeps, per part, what both sides held when they last agreed (`sent` in `cloud-send.json`). The move
+writes a part that differs on both sides into that record as settled, because it happens once. A copy never does: a
+settled part would look unchanged on My Cloud to the next copy. It keeps the parts it left by name instead (`theirs`,
+`electron/cloud-send-parts.mjs` `settleDiffering`), and both the plan and the copy's check read that. A skill and
+1Password are sent whole, so while one part of either is My Cloud's own, none of it goes.
+
 | | Changed only on the computer | Changed on My Cloud (or on both) |
 |---|---|---|
-| A part of a bot, a skill, a login, a setting | Goes | My Cloud's stays; named in the result |
-| An automation's definition | Goes; its switch on My Cloud is kept | My Cloud's stays |
+| A part of a bot, a skill, a login, a setting, a 1Password choice | Goes | My Cloud's stays; named in the result of every copy |
+| An automation's definition | Goes; its switch on My Cloud is kept | My Cloud's stays; named in the result of every copy |
 | Memory | Merged: every fact once | Merged |
 | Chats | New rows are added | My Cloud's own rows stay |
 | A file | Replaced | Both are kept, the computer's beside My Cloud's; counted in the result |
 | An AI key, an MCP server | Not sent again | My Cloud's stays; named in the result when it differs |
 
-The first time a bot arrives, My Cloud treats it as the move does:
+### The first time a bot arrives
 
-- the computer's MausBot becomes My Cloud's MausBot only when nobody used the
-  one My Cloud made for itself, which is then archived (not deleted); when My
-  Cloud's own was used it stays, and the arriving one is named after the
-  computer;
-- the computer's Chief becomes My Cloud's Chief, unless My Cloud keeps its own
-  MausBot as above.
+- The computer's MausBot becomes My Cloud's MausBot only when nobody used the
+  one My Cloud made for itself; when My Cloud's own was used it stays, and the
+  arriving one is named after the computer. This is the move's rule.
+- Which bot is Chief on My Cloud never changes in a copy, on a bot's first arrival or later. The copy does not send
+  the Chief's fields at all (`electron/cloud-send-kinds.mjs` `sendBotFields`; My Cloud acts only on the fields it is
+  sent), does not compare them, and does not name the difference. The move still carries them.
 
 Known limits:
 
-- The Chief rule above can take the Chief role from a bot the person made Chief
-  on My Cloud before the first copy.
-
-- A bot, skill or login deleted on My Cloud after a copy is not brought back.
-  An automation, an MCP server, an AI key or a mailbox deleted there is copied
-  again by the next copy.
+- On a My Cloud nobody used yet, the bot it made for itself is its Chief. When the computer's MausBot arrives there,
+  that bot stops being the MausBot but stays Chief, and because it is Chief it is not archived as the move would
+  archive it. My Cloud then shows both, and its Chief is the empty one until the person makes another bot Chief.
+- A bot, skill, login or automation deleted on My Cloud after a copy is not brought back.
+  An MCP server, an AI key or a mailbox deleted there is copied again by the next copy (an MCP server as it is on the
+  computer, so switched on when it is on here). The result does not say which.
 - A key or MCP server changed on the computer after the first copy does not
   reach My Cloud; change it there too.
 
@@ -171,7 +206,11 @@ Not offered, and the button is not shown:
 
 - with a move journal in any phase (copying, frozen, moved, on its way home,
   back). These people see what they see today: the move's own line and the
-  "Keep this computer's bots on this computer" switch;
+  "Keep this computer's bots on this computer" switch. One journal does not count: a move the Admin paused before its
+  switch (`phase: "copy", paused: true`, written only after any freeze was lifted). That computer never moved, nothing
+  on it is frozen and nothing was switched on in My Cloud, so it is offered the copy. If the Admin lets the move go on
+  again, the journal holds the computer again and a copy under way stops at its next step
+  (`electron/one-home.mjs` `moveHolds`);
 - while one bot has moved or is moving to My Cloud or to another place;
 - while a server of the person's own is chosen as home;
 - while another folder's server runs (a profile or the clean workspace).
@@ -181,7 +220,11 @@ the keep switch is on; the button still works.
 
 The chooser that asked "which bots move" is no longer shown. While the Admin
 still lets an account move, a computer with one bot or none still starts the
-old move by itself at launch, as before, and is then not offered the copy.
+old move by itself at launch, as before, and is not offered the copy: the offer is held back as soon as the move is
+going to start, not only once its journal is written, so the two never show together.
+
+A copy keeps no record of which automations were on here (the move's `on`), so a move that runs later switches on
+only what its own passes carried.
 
 ## The same bot in two places
 
@@ -221,6 +264,9 @@ automations.
   above. My Cloud's record names only the computer that brought the bot, so the
   later step can tell.
 - Bots that reached My Cloud by the older "Send" before this have no record.
+- Saying in the offer that connected apps are shared, and in the result what was skipped because it was deleted on My
+  Cloud and what came back.
+- A choice to use this computer's version of something that was changed on My Cloud.
 - Whether phone notifications arrive from both places.
 - Two computers copying into one My Cloud at the same time do not take turns,
   as two moves do.

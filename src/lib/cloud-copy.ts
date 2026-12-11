@@ -1,5 +1,5 @@
 // What this computer's page says about Copy my bots to My Cloud (electron/cloud-copy.mjs), in words.
-import type { CloudCopyDone, CloudCopyPreview, CloudCopyView } from "../../electron/cloud-send.mjs";
+import type { CloudCopyDone, CloudCopyPreview, CloudCopyView } from "../../shared/cloud-copy";
 import { listOf } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 

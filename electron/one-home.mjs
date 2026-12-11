@@ -121,6 +121,11 @@ export function parseJournal(value) {
   return value;
 }
 
+/** A move's journal that holds this computer, so nothing is copied from it: any but one the Admin paused before its
+ * switch (run: `phase: "copy", paused: true`, written only once a frozen server was lifted), which has frozen nothing,
+ * switched nothing and is not going on. Such a computer never moved; turned on again, the move clears `paused` and holds. */
+export const moveHolds = (journal) => journal != null && !(journal.phase === "copy" && journal.paused === true && !journal.thaw);
+
 /** Home is My Cloud by this journal: its switch happened, and its bots are not on their way back here. */
 export const awayIn = (journal) => AWAY.has(journal?.phase ?? "");
 
