@@ -5,7 +5,7 @@
 // (`exportGrant` then gives an owner's code for it), brings this computer's bots home when the person keeps them here.
 import { randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -49,9 +49,11 @@ export function newer(a, b) {
  *   wait?: (ms: number) => Promise<void>,
  *   now?: () => number,
  *   stalledMs?: number,
- * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given.
+ *   keepDir?: string,
+ * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given. `keepDir`: where
+ * `keep` puts the copies of My Cloud it keeps.
  */
-export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
+export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
   /** My Cloud's backup, taken and staged here, kept while this computer is too busy to restore it. */
   let staged = null;
 
@@ -147,8 +149,34 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
     return { staged: true, switches: { ...staged.switches } };
   }
 
+  /** My Cloud's backup, kept as a file in `keepDir` with its password beside it, for the person to import in Settings
+   * whenever they like; nothing here opens or restores it. `kept`: the backup's file. */
+  async function keep() {
+    const asked = await exportGrant();
+    if ("starting" in asked) return { later: STARTING_MS };
+    if ("notHeld" in asked) return { later: NOT_HELD_MS };
+    if ("deleted" in asked) return { deleted: true };
+    const session = await open(asked.grant);
+    const password = randomBytes(24).toString("base64url");
+    const name = `My Cloud ${new Date(now()).toISOString().slice(0, 19).replace(/[:T]/gu, "-")} ${randomBytes(3).toString("hex")}`;
+    const file = join(keepDir, `${name}.ombbackup`), part = `${file}.part`;
+    try {
+      let id;
+      try { id = await exported(session, password); } catch (error) { if (error?.busy) return { later: CLOUD_BUSY_MS }; throw error; }
+      await mkdir(keepDir, { recursive: true, mode: 0o700 });
+      await save(session, id, part);
+      await writeFile(join(keepDir, `${name} password.txt`), `${password}\n`, { mode: 0o600, flag: "wx" });
+      await rename(part, file);
+      return { kept: file };
+    } finally {
+      await session.close().catch(() => {});
+      await rm(part, { force: true }).catch(() => {});
+    }
+  }
+
   return {
     stage,
+    keep,
     /** `restored`: this computer's restore of My Cloud's backup, ready once the app opens again; `switches`: what was on
      * there. `later`: My Cloud is still starting, not held yet or too busy to back itself up, or this computer's bots are
      * busy. `deleted`: there is nothing left to bring. */

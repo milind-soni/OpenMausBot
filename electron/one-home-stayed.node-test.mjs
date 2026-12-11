@@ -7,7 +7,9 @@ import test from "node:test";
 
 import { profileDir } from "./clean-workspace.mjs";
 import { createOneHome, KEPT_MS, QUIET_MS } from "./one-home.mjs";
-import { heldInProfile, holdsMovedBots, stayedProfile } from "./one-home-stayed.mjs";
+
+const HOUR = 60 * 60_000;
+import { holdsMovedBots, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const DAY = 24 * 60 * 60_000;
@@ -57,7 +59,7 @@ function stuck(t, { phase = "done", journal = {}, profileBots = BOTS, changedAft
 
 test("a profile holds the moved bots only when restored from them and changed since the move", (t) => {
   assert.equal(holdsMovedBots({ dataDir: stuck(t).own, id: "default" }), true);
-  assert.equal(heldInProfile({ dataDir: stuck(t).own }), true);
+  assert.equal(movedBotsProfile({ dataDir: stuck(t).own }), "default");
   const cases = {
     "not frozen": { marker: false },
     "a fresh profile with bots of its own": { profileBots: ["n1", "n2"] },
@@ -67,15 +69,15 @@ test("a profile holds the moved bots only when restored from them and changed si
   for (const [name, options] of Object.entries(cases)) {
     const w = stuck(t, options);
     assert.equal(holdsMovedBots({ dataDir: w.own, id: "default" }), false, name);
-    assert.equal(heldInProfile({ dataDir: w.own }), false, name);
+    assert.equal(movedBotsProfile({ dataDir: w.own }), null, name);
   }
   assert.equal(holdsMovedBots({ dataDir: stuck(t).own, id: "../x" }), false, "never a path");
 });
 
 /** One app run's one-home on these files: My Cloud ready and paid for (unless `cloud` says otherwise), a newer app than
  * the move's, the clock a day past the 30 days, and `running` the profile whose server runs (null: the frozen copy). */
-async function start(w, { running = "default", cloud = {}, gone = null, failOff = false } = {}) {
-  const did = { lent: [], moves: [], forgot: 0, unfrozen: 0, staged: 0, brought: 0, off: [], restarts: 0 };
+async function start(w, { running = "default", cloud = {}, gone = null, failOff = false, keepOn = false, copy = () => ({ kept: "/support/My Cloud copies/My Cloud.ombbackup" }) } = {}) {
+  const did = { lent: [], moves: [], forgot: 0, unfrozen: 0, staged: 0, brought: 0, off: [], restarts: 0, copies: [], timers: [], logs: [] };
   const clock = w.journal.doneAt + KEPT_MS + DAY + QUIET_MS;
   const home = createOneHome({
     journal: w.files.journal, keep: w.files.keep,
@@ -87,20 +89,22 @@ async function start(w, { running = "default", cloud = {}, gone = null, failOff 
       forget: async () => { did.forgot++; },
     },
     session: async () => ({ call: async (method, route, body) => { did.off.push(body.keys); return failOff ? { ok: false, status: 500, body: {} } : { ok: true, status: 200, body: { v: 1, off: [] } }; }, close: async () => {} }),
-    keepHome: { stage: async () => { did.staged++; return { staged: true, switches: {} }; }, bring: async () => { did.brought++; return { restored: "r" }; } },
-    again: { bring: async () => { did.brought++; return { restored: "r", switches: {} }; } },
+    keepHome: { stage: async () => { did.staged++; return { staged: true, switches: {} }; }, bring: async () => { did.brought++; return { restored: "r" }; },
+      keep: async () => { did.copies.push("going on"); return copy(); } },
+    again: { bring: async () => { did.brought++; return { restored: "r", switches: {} }; }, keep: async () => { did.copies.push("ended"); return copy(); } },
     gone: async () => gone,
-    stays: () => (running && holdsMovedBots({ dataDir: w.own, id: running }) ? running : null),
-    heldInProfile: () => heldInProfile({ dataDir: w.own }),
+    stays: () => movedBotsProfile({ dataDir: w.own, running }),
+    heldInProfile: () => movedBotsProfile({ dataDir: w.own }) !== null,
     lend: async (projects) => { did.lent.push(projects); },
     reportKept: async () => true,
     restart: () => { did.restarts++; },
     ownCopy: () => running === null,
     version: "0.1.200",
     now: () => clock,
-    timers: { set: () => ({}), clear: () => {} },
+    log: (line) => did.logs.push(line),
+    timers: { set: (_work, ms) => { did.timers.push(ms); return {}; }, clear: () => {} },
   });
-  await home.kick();
+  await (keepOn ? home.keep(true) : home.kick());
   home.close();
   return did;
 }
@@ -161,7 +165,12 @@ test("My Cloud ending while the profile is on its way home finishes it in the pr
   await start(w, { failOff: true });
   assert.equal(w.journal.phase, "keeping");
   assert.equal(w.journal.profile, "default");
-  const did = await start(w, { running: null, cloud: { ended: true, ready: false, origin: null, machine: null }, gone: "ended" });
+  const ended = { running: null, cloud: { ended: true, ready: false, origin: null, machine: null }, gone: "ended" };
+  const waiting = await start(w, ended);
+  assert.deepEqual([waiting.unfrozen, waiting.brought, waiting.off], [0, 0, []], "waiting out its retry, nothing opens the frozen copy");
+  assert.equal(w.journal.profile, "default");
+  delete w.journal.retryAt;
+  const did = await start(w, ended);
   assert.deepEqual([did.unfrozen, did.brought, did.off], [0, 0, []]);
   assert.equal(stayedProfile(w.journal), "default");
 });
@@ -213,4 +222,68 @@ test("coming home, an automation this computer doesn't have (404) is kept as not
   assert.equal(journal.switchBack, undefined, "nothing more to try: the run ends as before");
   assert.deepEqual(journal.notOn, ["app-event:e1"]);
   assert.match(logs.join("\n"), /app-event:e1 is not on this computer/);
+});
+
+test("keep turned on while My Cloud sleeps chooses the profile then: a relaunch on the frozen copy never brings My Cloud over it", async (t) => {
+  const w = stuck(t);
+  const before = w.fingerprint();
+  const asleep = { ready: false, machine: null, origin: CLOUD };
+  const clicked = await start(w, { running: "default", cloud: asleep, keepOn: true });
+  assert.equal(w.journal.phase, "keeping");
+  assert.equal(w.journal.profile, "default", "chosen as the switch turned on");
+  assert.deepEqual([clicked.off, clicked.copies, clicked.staged], [[], [], 0], "nothing asked of a sleeping Cloud");
+  // Relaunched: the frozen copy's server runs first (or all along, on a hidden start).
+  const relaunched = await start(w, { running: null, cloud: asleep });
+  assert.deepEqual([relaunched.staged, relaunched.unfrozen, relaunched.brought], [0, 0, 0]);
+  const woke = await start(w, { running: null });
+  assert.deepEqual([woke.staged, woke.unfrozen, woke.brought, woke.restarts], [0, 0, 0, 0], "no stage, thaw or restore onto the frozen copy");
+  assert.deepEqual(woke.off, [["routine:r1", "app-event:e1"]]);
+  assert.equal(stayedProfile(w.journal), "default");
+  assert.equal(w.fingerprint(), before, "the frozen copy and the profile are as they were");
+});
+
+test("keep turned on from the frozen copy's page still takes the profile that holds the moved bots", async (t) => {
+  const w = stuck(t);
+  const did = await start(w, { running: null, keepOn: true });
+  assert.deepEqual([did.staged, did.unfrozen, did.brought], [0, 0, 0]);
+  assert.equal(stayedProfile(w.journal), "default");
+});
+
+test("My Cloud's data is kept first as a backup file to import, and its path logged; nothing changes until it is", async (t) => {
+  const w = stuck(t);
+  w.keep = { v: 1, on: true, at: 2 };
+  const busy = await start(w, { copy: () => ({ later: 5 * 60_000 }) });
+  assert.deepEqual([busy.copies, busy.off], [["going on"], []], "My Cloud too busy to back itself up: nothing switched off yet");
+  assert.equal(w.journal.phase, "keeping");
+  delete w.journal.retryAt;
+  const failed = await start(w, { copy: () => { throw new Error("My Cloud's backup could not be downloaded."); } });
+  assert.deepEqual(failed.off, []);
+  assert.equal(w.journal.phase, "keeping");
+  delete w.journal.retryAt;
+  const did = await start(w);
+  assert.deepEqual(did.copies, ["going on"]);
+  assert.equal(w.journal.cloudCopy, "/support/My Cloud copies/My Cloud.ombbackup", "where it is stays in the journal");
+  assert.match(did.logs.join("\n"), /My Cloud's data as it was is kept at \/support\/My Cloud copies\/My Cloud\.ombbackup/);
+  assert.deepEqual(did.off, [["routine:r1", "app-event:e1"]]);
+  assert.equal(stayedProfile(w.journal), "default");
+  const again = await start(w);
+  assert.deepEqual(again.copies, [], "taken once");
+});
+
+test("a Cloud that ended before the profile came home gives its copy by the Admin's export code", async (t) => {
+  const w = stuck(t);
+  w.journal = { ...w.journal, phase: "keeping", keptFrom: "done", keptAt: w.journal.doneAt + KEPT_MS + DAY, profile: "default" };
+  w.keep = { v: 1, on: true, at: 2 };
+  const did = await start(w, { running: null, cloud: { ended: true, ready: false, origin: null, machine: null }, gone: "ended" });
+  assert.deepEqual([did.copies, did.off, did.unfrozen, did.brought], [["ended"], [], 0, 0]);
+  assert.equal(stayedProfile(w.journal), "default");
+});
+
+test("past the 30 days with the copy kept for a profile, it looks again hourly, never in a loop, and says why once", async (t) => {
+  const w = stuck(t);
+  const first = await start(w);
+  const second = await start(w);
+  assert.equal(first.forgot + second.forgot, 0);
+  assert.ok(first.timers.length && first.timers.every((ms) => ms >= HOUR), `waits: ${first.timers}`);
+  assert.equal(first.logs.filter((line) => /kept past 30 days/.test(line)).length, 1);
 });

@@ -190,10 +190,12 @@ export function arrivedCounts(here, there) {
  *   openHome?(): void,
  *   openLocal?(): void,
  *   lastInput?(): number,
- *   again?: { bring(): Promise<{ restored: string, switches: Record<string, boolean> } | { deleted: true } | { later: number }> },
+ *   again?: { bring(): Promise<{ restored: string, switches: Record<string, boolean> } | { deleted: true } | { later: number }>,
+ *     keep?(): Promise<{ kept: string } | { deleted: true } | { later: number }> },
  *   keep?: { read(): unknown, write(value: unknown): void },
  *   keepHome?: { stage(): Promise<{ staged: true, switches: Record<string, boolean> } | { later: number } | { deleted: true }>,
- *     bring(): Promise<{ restored: string, switches: Record<string, boolean> } | { deleted: true } | { later: number }> },
+ *     bring(): Promise<{ restored: string, switches: Record<string, boolean> } | { deleted: true } | { later: number }>,
+ *     keep?(): Promise<{ kept: string } | { deleted: true } | { later: number }> },
  *   installation?(): Promise<string | null>,
  *   stays?(): string | null,
  *   heldInProfile?(): boolean,
@@ -221,6 +223,8 @@ export function createOneHome(deps) {
   /** What the last run found holding the move that only a run can find out; `heldOff`, a first move waits for this
    * computer's own copy, said once in the log. */
   let noted = null, heldOff = false;
+  /** The frozen copy was kept past its 30 days for a profile that holds its bots, said once in the log. */
+  let heldSaid = false;
   /** The other computer whose move into the same Cloud this one waits for (`deps.lease`), by its name ("" without one). */
   let queuedFor = null;
   /** No move has started, and the person is asked first which bots go (`deps.choosing`). */
@@ -496,11 +500,17 @@ export function createOneHome(deps) {
       catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); next = write({ ...next, retryAt: now() + HOUR }); }
     }
     // Not while a profile here holds the bots that moved: this frozen copy is then their only other copy here.
-    if (!next.forgot && cloud?.paid && now() - next.doneAt >= KEPT_MS && deps.local.forget && !deps.heldInProfile?.()) {
-      try { await deps.local.forget(); next = write({ ...next, forgot: true }); }
-      catch (error) { log(`one home: this computer's copy is deleted later (${error?.message ?? error})`); }
+    if (!next.forgot && cloud?.paid && now() - next.doneAt >= KEPT_MS && deps.local.forget) {
+      if (deps.heldInProfile?.()) {
+        if (!heldSaid) log("one home: this computer's frozen copy is kept past 30 days, as a profile here holds the bots that moved");
+        heldSaid = true;
+      } else {
+        try { await deps.local.forget(); next = write({ ...next, forgot: true }); }
+        catch (error) { log(`one home: this computer's copy is deleted later (${error?.message ?? error})`); }
+      }
     }
-    if (!next.forgot) later(next.doneAt + KEPT_MS - now());
+    // Past the 30 days and still kept, it looks again hourly, never in a loop.
+    if (!next.forgot) later(Math.max(next.doneAt + KEPT_MS - now(), HOUR));
     return null;
   }
 
@@ -550,7 +560,7 @@ export function createOneHome(deps) {
   async function frozenFor(journal, cloud) {
     if (!cloud?.verified || !deps.gone) return null;
     // Home in a profile (comeHome): the frozen copy is a safety copy, never opened again by a Cloud ending.
-    if (journal?.phase === "back" && journal.kept && journal.profile) return null;
+    if (journal?.profile) return null;
     if (journal && (awayIn(journal) || journal.phase === "home-again")) return anotherCloud(cloud, journal.cloud) ? journal : null;
     if (journal && journal.phase !== "back") return null;
     const marker = await deps.local.marker?.().catch(() => null);
@@ -659,7 +669,7 @@ export function createOneHome(deps) {
     if (!journal) return null;
     if (journal.phase === "back") return tellKept(journal);
     if (journal.phase === "keeping" && !kept() && !underWay(journal)) {
-      const { keptFrom, keptAt: _at, switchBack: _back, webhooks: _hooks, updating: _updating, retryAt: _retry, profile: _profile, ...rest } = journal;
+      const { keptFrom, keptAt: _at, switchBack: _back, webhooks: _hooks, updating: _updating, retryAt: _retry, profile: _profile, cloudCopy: _copy, ...rest } = journal;
       write({ ...rest, ...NO_FAILURE, phase: keptFrom === "switch" ? "switch" : "done" });
       again = true;
       return null;
@@ -690,21 +700,25 @@ export function createOneHome(deps) {
     const began = next.keptAt ?? next.failingSince;
     if (next.failure?.code === "stopped" && !underWay(next)) return null;
     if (!underWay(next) && Number.isSafeInteger(began) && now() - began >= HOME_STOP_MS) return stop("it did not get under way within a day");
-    if (next.profile && cloud?.ended) return comeHomeIn(next, null, true);
-    if (!deps.keepHome || !cloud?.ready) return null;
-    if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
     const retry = (ms, error, change = {}) => {
       if (error) log(`one home: this computer's bots come home later (${error?.message ?? error})`);
       write({ ...next, ...change, ...(error ? homeFailed(next, error) : {}), retryAt: now() + ms });
       later(ms);
       return null;
     };
-    // Turned on while a profile that holds the moved bots runs (one-home-stayed.mjs): that profile is home.
+    // A profile that holds the moved bots is home (one-home-stayed.mjs), whichever server runs now: chosen as keep was
+    // turned on (keep), or here for a journal from before.
     if (!next.profile && !underWay(next)) {
       const profile = deps.stays?.() ?? null;
       if (profile) next = write({ ...next, profile });
     }
-    if (next.profile) return comeHomeIn(next, retry);
+    if (next.profile) {
+      if (!cloud?.ended && !cloud?.ready) return null;
+      if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
+      return comeHomeIn(next, retry, cloud.ended === true);
+    }
+    if (!deps.keepHome || !cloud?.ready) return null;
+    if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
     // My Cloud's backup is only taken once this computer's own copy runs to restore it.
     if (deps.ownCopy?.() === false) return retry(MINUTE);
     if (!underWay(next)) {
@@ -754,7 +768,19 @@ export function createOneHome(deps) {
   async function comeHomeIn(journal, retry, ended = false) {
     let next = journal;
     if (!kept() && !underWay(next)) return null;
+    // My Cloud's data as it is now, kept as a backup file to import whenever the person likes: whatever was done there
+    // since is never lost by taking the profile as home. An ended Cloud's comes by the Admin's export code for it.
+    const source = ended ? deps.again : deps.keepHome;
+    if (next.cloudCopy === undefined && source?.keep) {
+      let copy;
+      try { copy = await source.keep(); } catch (error) { return retry(homeRetry(next), error); }
+      if ("later" in copy) return retry(copy.later);
+      if ("kept" in copy) log(`one home: My Cloud's data as it was is kept at ${copy.kept}, with its password beside it, to import in Settings whenever wanted`);
+      next = write({ ...next, ...NO_FAILURE, cloudCopy: "kept" in copy ? copy.kept : null });
+      if (!kept() && !underWay(next)) return null;
+    }
     const keys = Object.keys(deps.send.switches() ?? {}).filter((key) => AUTOMATION.test(key)).slice(0, 2_000);
+    if (!keys.length && !ended) log("one home: this computer has no record of the automations it brought, so none were switched off on My Cloud");
     // An ended Cloud runs nothing, so it has nothing to stop.
     if (keys.length && !next.offThere && !ended) {
       let session;
@@ -894,6 +920,12 @@ export function createOneHome(deps) {
     keep(on) {
       if (!on && underWay(read())) throw new Error(t("native.cloud.keepUnderWay"));
       deps.keep?.write(on ? { v: 1, on: true, at: now() } : { v: 1, on: false });
+      // The profile that holds the moved bots is chosen now, so no later run on another server brings My Cloud home over
+      // the frozen copy instead (comeHome).
+      const journal = read(), profile = on && awayIn(journal) && !underWay(journal) && !journal.profile ? deps.stays?.() ?? null : null;
+      if (profile) {
+        write({ ...journal, ...(journal.phase === "keeping" ? {} : { phase: "keeping", keptFrom: journal.phase, keptAt: now(), retryAt: undefined, ...NO_FAILURE }), profile });
+      }
       publish();
       return kick();
     },

@@ -19,7 +19,7 @@ import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
 import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
-import { heldInProfile, holdsMovedBots, stayedProfile } from "./one-home-stayed.mjs";
+import { movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
 import { installTeamMove } from "./team-move-main.mjs";
@@ -234,6 +234,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: HOME_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
+    // Copies of My Cloud kept as this computer's bots come home in a profile (one-home.mjs comeHomeIn), never deleted.
+    keepDir: join(dirname(journalFile()), "My Cloud copies"),
   });
   const keepHome = createHomeAgain({
     async exportGrant() {
@@ -245,6 +247,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: KEEP_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
+    // Copies of My Cloud kept as this computer's bots come home in a profile (one-home.mjs comeHomeIn), never deleted.
+    keepDir: join(dirname(journalFile()), "My Cloud copies"),
   });
 
   // Two computers moving into one Cloud take turns at the heavy part (server/cloud-send-lease.ts).
@@ -324,9 +328,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     lastInput: typed,
     ownCopy: () => clean?.ownCopy() ?? true,
-    // The profile that runs, when it holds the bots that moved: turning keep on takes it as home (one-home-stayed.mjs).
-    stays: () => { const id = clean?.profile() ?? null; return id && dataDir && holdsMovedBots({ dataDir: dataDir(), id }) ? id : null; },
-    heldInProfile: () => Boolean(dataDir) && heldInProfile({ dataDir: dataDir() }),
+    // The profile that holds the bots that moved, the one that runs first: turning keep on takes it as home
+    // (one-home-stayed.mjs).
+    stays: () => (dataDir ? movedBotsProfile({ dataDir: dataDir(), running: clean?.profile() ?? null }) : null),
+    heldInProfile: () => Boolean(dataDir) && movedBotsProfile({ dataDir: dataDir() }) !== null,
     onChange: () => { send.publish(); report.changed(); void moveLink(); },
   });
 

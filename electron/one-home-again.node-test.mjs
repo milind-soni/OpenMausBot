@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -206,4 +206,19 @@ test("a download that stops coming is given up, however long a download may take
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
   await assert.rejects(w.again.bring(), /stopped downloading/u);
   assert.deepEqual([w.uploads, w.restored], [0, []]);
+});
+
+test("a copy of My Cloud is kept as a backup file with its password beside it, never uploaded, restored or deleted here", async (t) => {
+  const w = world([]);
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  const kept = await w.again.keep();
+  assert.ok("kept" in kept, JSON.stringify(kept));
+  assert.ok(kept.kept.startsWith(w.tempRoot) && kept.kept.endsWith(".ombbackup"));
+  assert.equal(readFileSync(kept.kept, "utf8"), "the backup");
+  const names = readdirSync(w.tempRoot).sort();
+  assert.equal(names.length, 2, `the backup and its password, nothing half-written: ${names}`);
+  const password = names.find((name) => name.endsWith(" password.txt"));
+  assert.match(readFileSync(join(w.tempRoot, password), "utf8"), /^[\w-]{32}\n$/u);
+  assert.equal(statSync(join(w.tempRoot, password)).mode & 0o777, 0o600);
+  assert.deepEqual([w.uploads, w.previews, w.restored.length], [0, 0, 0]);
 });
