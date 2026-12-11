@@ -20,7 +20,7 @@ export async function callRenameThreadTool(args: Json, context: ToolCallContext)
 export const RENAME_THREAD_TOOL_DEFINITION = {
   name: RENAME_THREAD_TOOL,
   description:
-    "Rename the thread you are in so the sidebar says what it is about (\"Acme: carousel design\"): when the person asks, or when the title is only the cut start of the first message. Never rename a thread the person named unless asked. In a room, only a thread you opened there can be renamed (to show its latest status, say); automation chats keep their names.",
+    "Rename the thread you are in so the sidebar says what it is about (\"Acme: carousel design\"): when the person asks, or when the title is only the cut start of the first message. Never rename a thread the person named unless asked. In a room, only one you opened; automation chats keep their names.",
   inputSchema: {
     type: "object",
     additionalProperties: false,

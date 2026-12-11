@@ -12,7 +12,7 @@ export { isTalkPanel } from "./talk-panel.mjs";
  * is ready. `speech`: speech.mjs's start/stop/finish/busy. `packaged`: asks go to `localRequest`, this computer's own
  * server; in development to `devUrl`, whose Vite /api proxy reaches `pnpm dev:server`.
  */
-export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t }) {
+export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t }) {
   const callPresence = createCallPresence();
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
   const nativeSpeech = appleSpeech || windowsSpeech;
@@ -25,7 +25,10 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       win.webContents.send("speech:end", { code: 2, reason: "unsupported-platform" });
       return;
     }
-    speech.start(win, options);
+    // The app's language setting picks what Windows listens for; a page never names it.
+    const { language: _page, ...asked } = options ?? {};
+    const chosen = language();
+    speech.start(win, chosen ? { ...asked, language: chosen } : asked);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
     if (nativeSpeech) speech.stop(BrowserWindow.fromWebContents(event.sender));
