@@ -1,0 +1,106 @@
+// A backup file sent to the server in parts, and checked there by a job this page asks after: no request stays open for
+// as long as a multi-GB file takes (server/workspace-backup-transfer.ts says what cuts one that does).
+import type { WorkspaceBackupPreviewStatus, WorkspaceBackupSummary } from "../../shared/workspace-backup";
+import { randomUuid } from "./random-uuid";
+
+type Api = <T>(path: string, init?: RequestInit & { timeoutMs?: number }) => Promise<T>;
+type Progress = { id: string; received: number; total: number; complete: boolean };
+
+/** One part: small enough to arrive in a few minutes on a slow line, large enough that 50 GB is not a million requests. */
+export const UPLOAD_PART_BYTES = 8 * 1024 ** 2;
+const PART_TIMEOUT_MS = 4 * 60_000;
+/** How many tries in a row may fail (no answer, a cut connection, a busy proxy) before the upload gives up. */
+const MAX_FAILURES = 8;
+const POLL_MS = 2_000;
+/** How long the check of an uploaded backup may go unanswered before this page gives up asking. */
+const UNANSWERED_MS = 10 * 60_000;
+
+const statusOf = (cause: unknown) => (cause as { status?: number } | null)?.status;
+/** A failure that says nothing about the request itself: the network, a timeout, a proxy or a restarting server. */
+export function passing(cause: unknown): boolean {
+  const status = statusOf(cause);
+  return status === undefined || status === 408 || status === 425 || status === 429 || status >= 500;
+}
+const progressOf = (value: unknown): Progress | null => {
+  const said = value as Partial<Progress> | null;
+  return said && typeof said.received === "number" && typeof said.total === "number" ? said as Progress : null;
+};
+
+export interface BackupTransferOptions {
+  api: Api;
+  signal?: AbortSignal;
+  wait?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/** `file`, uploaded part by part; the id the server holds it under. A part that fails is sent again from where the
+ * server says the upload stands, so a cut connection costs one part, never the file. */
+export async function uploadBackupFile(file: Blob, onProgress: (sent: number, total: number) => void, { api, signal, wait = pause }: BackupTransferOptions): Promise<string> {
+  const id = randomUuid(), total = file.size, path = `/api/workspace-backup/uploads/${id}`;
+  let offset = 0, failures = 0;
+  onProgress(0, total);
+  for (;;) {
+    signal?.throwIfAborted();
+    try {
+      const said = await api<Progress>(`${path}?offset=${offset}&total=${total}`, {
+        method: "PUT", headers: { "content-type": "application/octet-stream" },
+        body: file.slice(offset, Math.min(total, offset + UPLOAD_PART_BYTES)), timeoutMs: PART_TIMEOUT_MS, signal,
+      });
+      if (!progressOf(said)) throw Object.assign(new Error("Invalid backup upload status."), { status: 400 });
+      failures = 0;
+      offset = said.received;
+      onProgress(offset, total);
+      if (said.complete) return id;
+    } catch (cause) {
+      signal?.throwIfAborted();
+      // Out of turn (an earlier try of this part did arrive): the server says where the upload stands.
+      const stands = statusOf(cause) === 409 ? progressOf((cause as { body?: unknown }).body) : null;
+      if (stands && stands.total === total) {
+        if (++failures > MAX_FAILURES) throw cause;
+        offset = stands.received;
+        continue;
+      }
+      if (!passing(cause) || ++failures > MAX_FAILURES) throw cause;
+      await wait(Math.min(30_000, 1_000 * 2 ** failures));
+      // What arrived of the part that failed is not known here: ask.
+      try {
+        const held = await api<Progress>(path, { timeoutMs: 30_000, signal });
+        if (held.complete) return id;
+        offset = held.received;
+      } catch (asked) {
+        signal?.throwIfAborted();
+        // Nothing held under this id (the first part never arrived, or the server started again): from the start.
+        if (statusOf(asked) === 404) offset = 0;
+        else if (!passing(asked)) throw asked;
+      }
+    }
+  }
+}
+
+/** The uploaded backup `uploadId`, opened and checked by the server: a job started once and asked after. */
+export async function previewUploadedBackup(uploadId: string, password: string, { api, signal, wait = pause, now = Date.now }: BackupTransferOptions): Promise<{ id: string; summary: WorkspaceBackupSummary }> {
+  const path = `/api/workspace-backup/preview-jobs/${randomUuid()}`;
+  let started = false, lostSince: number | null = null;
+  for (;;) {
+    signal?.throwIfAborted();
+    try {
+      const job = await api<WorkspaceBackupPreviewStatus>(path, started ? { timeoutMs: 30_000, signal }
+        : { method: "POST", body: JSON.stringify({ id: uploadId, password }), timeoutMs: 30_000, signal });
+      started = true;
+      lostSince = null;
+      if (job.state === "ready") return { id: job.id, summary: job.summary };
+      if (job.state === "failed") throw Object.assign(new Error(job.error), { failed: job });
+      if (job.state !== "running") throw Object.assign(new Error("Invalid backup check status."), { failed: true });
+    } catch (cause) {
+      signal?.throwIfAborted();
+      if ((cause as { failed?: unknown }).failed || !passing(cause)) throw cause;
+      lostSince ??= now();
+      if (now() - lostSince >= UNANSWERED_MS) throw cause;
+    }
+    await wait(POLL_MS);
+  }
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

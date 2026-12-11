@@ -1,0 +1,115 @@
+import { describe, expect, it, vi } from "vitest";
+import { previewUploadedBackup, UPLOAD_PART_BYTES, uploadBackupFile } from "./workspace-backup-upload";
+
+const refusal = (status: number, body: Record<string, unknown> = {}) => Object.assign(new Error(String(status)), { status, body });
+const wait = () => Promise.resolve();
+/** A server that holds what it is sent in turn, as /api/workspace-backup/uploads does; `fail` may refuse a request first. */
+function holder(fail: (path: string, init: RequestInit | undefined, held: { received: number }) => unknown = () => null) {
+  const held = { received: 0, total: 0, parts: [] as number[], asked: 0 };
+  const api = vi.fn(async (path: string, init?: RequestInit) => {
+    const refused = fail(path, init, held);
+    if (refused) throw refused;
+    if (!init?.method) { held.asked++; if (!held.total) throw refusal(404, { error: "This upload is no longer held." }); return { received: held.received, total: held.total, complete: held.received === held.total }; }
+    const query = new URL(path, "http://localhost").searchParams, offset = Number(query.get("offset"));
+    held.total = Number(query.get("total"));
+    if (offset !== held.received) throw refusal(409, { received: held.received, total: held.total, complete: false, error: "This part of the upload was not the next one." });
+    held.received += (init.body as Blob).size;
+    held.parts.push(offset);
+    return { received: held.received, total: held.total, complete: held.received === held.total };
+  });
+  return { held, api: api as never };
+}
+
+describe("a backup file uploaded in parts", () => {
+  const file = new Blob([new Uint8Array(UPLOAD_PART_BYTES * 2 + 5)]);
+
+  it("sends each part once, in turn, and says how far it is", async () => {
+    const { held, api } = holder(), progress: number[] = [];
+    const id = await uploadBackupFile(file, (sent) => progress.push(sent), { api, wait });
+    expect(id).toMatch(/^[a-f0-9-]{36}$/);
+    expect(held.parts).toEqual([0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
+    expect(progress).toEqual([0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2, file.size]);
+  });
+
+  it("sends a part cut on the way again (a bare 408, no answer at all), and nothing before it", async () => {
+    let cuts = 0;
+    const { held, api } = holder((path, init) => (init?.method === "PUT" && path.includes(`offset=${UPLOAD_PART_BYTES}&`) && cuts++ < 2 ? (cuts === 1 ? refusal(408) : new TypeError("Failed to fetch")) : null));
+    await uploadBackupFile(file, () => {}, { api, wait });
+    expect(held.parts).toEqual([0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
+    expect(held.asked).toBe(2);
+  });
+
+  it("goes on from where the server stands when a part arrived but its answer did not", async () => {
+    let lost = false;
+    const { held, api } = holder((path, init, state) => {
+      if (init?.method !== "PUT" || lost || !path.includes("offset=0&")) return null;
+      lost = true;
+      state.received = UPLOAD_PART_BYTES;
+      (state as { total?: number }).total = file.size;
+      return new TypeError("Failed to fetch");
+    });
+    await uploadBackupFile(file, () => {}, { api, wait });
+    expect(held.parts).toEqual([UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
+  });
+
+  it("starts again from the first byte when the server holds nothing of it any more", async () => {
+    let restarted = false;
+    const { held, api } = holder((path, init, state) => {
+      if (init?.method !== "PUT" || restarted || !path.includes(`offset=${UPLOAD_PART_BYTES}&`)) return null;
+      restarted = true;
+      Object.assign(state, { received: 0, total: 0 });
+      return refusal(502);
+    });
+    await uploadBackupFile(file, () => {}, { api, wait });
+    expect(held.parts).toEqual([0, 0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
+  });
+
+  it("gives up with the server's refusal, and after too many failures in a row", async () => {
+    const refused = holder(() => refusal(413, { error: "Select a backup containing no more than 50 GB of workspace data." }));
+    await expect(uploadBackupFile(file, () => {}, { api: refused.api, wait })).rejects.toMatchObject({ status: 413 });
+    expect(refused.api).toHaveBeenCalledTimes(1);
+    const down = holder(() => new TypeError("Failed to fetch"));
+    await expect(uploadBackupFile(file, () => {}, { api: down.api, wait })).rejects.toThrow("Failed to fetch");
+    expect(down.held.parts).toEqual([]);
+  });
+
+  it("stops when it is abandoned", async () => {
+    const stop = new AbortController();
+    const { api, held } = holder(() => { stop.abort(); return null; });
+    await expect(uploadBackupFile(file, () => {}, { api, wait, signal: stop.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(held.parts).toEqual([0]);
+  });
+});
+
+describe("an uploaded backup checked by a job", () => {
+  const summary = { files: 3 } as never;
+
+  it("starts the job once and asks after it until it is ready, through answers that do not come", async () => {
+    const api = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ state: "running" })
+      .mockRejectedValueOnce(refusal(408))
+      .mockResolvedValueOnce({ state: "running" })
+      .mockResolvedValueOnce({ state: "ready", id: "stage-id", summary });
+    await expect(previewUploadedBackup("upload-id", "the password 123", { api: api as never, wait })).resolves.toEqual({ id: "stage-id", summary });
+    const [first, second, third] = api.mock.calls;
+    expect(first[0]).toMatch(/^\/api\/workspace-backup\/preview-jobs\/[a-f0-9-]{36}$/);
+    // Until the start is answered it is sent again under the same id, where the server finds the first.
+    expect([second[0], second[1].method, JSON.parse(second[1].body)]).toEqual([first[0], "POST", { id: "upload-id", password: "the password 123" }]);
+    expect([third[0], third[1].method]).toEqual([first[0], undefined]);
+  });
+
+  it("fails with the job's own words, and with a refusal", async () => {
+    const failed = vi.fn().mockResolvedValueOnce({ state: "failed", error: "The backup password is incorrect.", errorKey: "serverError.some" });
+    await expect(previewUploadedBackup("upload-id", "x", { api: failed as never, wait })).rejects.toMatchObject({ message: "The backup password is incorrect.", failed: { errorKey: "serverError.some" } });
+    const gone = vi.fn().mockRejectedValueOnce(refusal(404, { error: "This backup has expired." }));
+    await expect(previewUploadedBackup("upload-id", "x", { api: gone as never, wait })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("stops asking once the server has not answered for ten minutes", async () => {
+    let clock = 0;
+    const api = vi.fn().mockResolvedValueOnce({ state: "running" }).mockRejectedValue(refusal(502));
+    await expect(previewUploadedBackup("upload-id", "x", { api: api as never, wait: async (ms) => { clock += ms * 100; }, now: () => clock })).rejects.toMatchObject({ status: 502 });
+    expect(api.mock.calls.length).toBeGreaterThan(2);
+  });
+});

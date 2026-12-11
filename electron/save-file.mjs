@@ -4,7 +4,26 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
-export function revealDownloadWhenDone(item, reveal) {
+/** How many times in a row, without a byte more between, a download that was cut is asked to go on, and how long after
+ * each cut. */
+export const DOWNLOAD_RESUME_TRIES = 20;
+const DOWNLOAD_RESUME_WAIT_MS = 5_000;
+
+/** `reveal`s a download once it is whole. One cut on the way (a full backup is many GB and takes hours on a slow line) goes
+ * on from where it stopped, when its server can send the rest; left alone it would stay half a file for good. */
+export function revealDownloadWhenDone(item, reveal, { waitMs = DOWNLOAD_RESUME_WAIT_MS, later = setTimeout } = {}) {
+  let left = DOWNLOAD_RESUME_TRIES, at = -1, waiting = false;
+  item.on("updated", (_event, state) => {
+    if (state !== "interrupted" || waiting || !item.canResume?.()) return;
+    const received = item.getReceivedBytes?.() ?? 0;
+    if (received > at) { at = received; left = DOWNLOAD_RESUME_TRIES; }
+    if (left-- <= 0) return;
+    waiting = true;
+    later(() => {
+      waiting = false;
+      try { if (item.getState?.() === "interrupted" && item.canResume()) item.resume(); } catch {}
+    }, waitMs);
+  });
   item.once("done", (_event, state) => {
     if (state === "completed") reveal(item.getSavePath());
   });

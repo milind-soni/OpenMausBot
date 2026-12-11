@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
+import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, RESUME_TRIES, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -206,6 +206,57 @@ test("a download that stops coming is given up, however long a download may take
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
   await assert.rejects(w.again.bring(), /stopped downloading/u);
   assert.deepEqual([w.uploads, w.restored], [0, []]);
+});
+
+/** A download of `whole` that is cut once `cut` bytes of it are on this computer's disk (in the `.part` under `root`), and
+ * afterwards answers what `rest` gives for a range; `asked` is each request's range and validator. */
+function cutDownload(whole, cut, root, rest) {
+  const asked = [];
+  const saved = () => readdirSync(root()).filter((name) => name.endsWith(".part")).reduce((bytes, name) => bytes + statSync(join(root(), name)).size, 0);
+  const download = (init) => {
+    const range = init.headers?.range ?? null;
+    asked.push([range, init.headers?.["if-range"] ?? null]);
+    if (range) return rest(Number(/^bytes=(\d+)-$/u.exec(range)[1]));
+    let sent = false;
+    return new Response(new ReadableStream({
+      async pull(controller) {
+        if (!sent) { sent = true; return controller.enqueue(new TextEncoder().encode(whole.slice(0, cut))); }
+        while (saved() < cut) await new Promise((resolve) => setTimeout(resolve, 5));
+        controller.error(new Error("the connection was cut"));
+      },
+    }), { headers: { "accept-ranges": "bytes", etag: '"v1"', "content-length": String(whole.length) } });
+  };
+  return { asked, download };
+}
+
+test("a download cut on the way goes on from where it stopped, when My Cloud sends ranges", async (t) => {
+  const whole = "0123456789".repeat(20);
+  let w;
+  const { asked, download } = cutDownload(whole, 70, () => w.tempRoot, (from) => new Response(whole.slice(from), { status: 206 }));
+  w = world([], { download });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  const kept = await w.again.keep(CLOUD);
+  assert.ok("kept" in kept, JSON.stringify(kept));
+  assert.equal(readFileSync(kept.kept, "utf8"), whole);
+  assert.deepEqual(asked, [[null, null], ["bytes=70-", '"v1"']]);
+  assert.deepEqual([w.exports, w.waited.at(-1)], [1, RESUME_WAIT_MS], "the same backup, not one made again");
+});
+
+test("a download that can't go on is given up: the whole file sent again, a refusal, or no byte more in several tries", async (t) => {
+  const whole = "0123456789".repeat(20);
+  for (const [name, rest, tries] of [
+    ["the whole file again", () => new Response(whole), 2],
+    ["a refusal", () => new Response("{}", { status: 404 }), 2],
+    ["nothing more", () => { throw new Error("no connection"); }, 1 + RESUME_TRIES],
+  ]) {
+    let w;
+    const { asked, download } = cutDownload(whole, 70, () => w.tempRoot, rest);
+    w = world([], { download });
+    t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+    await assert.rejects(w.again.keep(CLOUD), name === "nothing more" ? /no connection/u : /could not be downloaded/u, name);
+    assert.equal(asked.length, tries, name);
+    assert.deepEqual(readdirSync(w.tempRoot), [], `${name}: no part left behind`);
+  }
 });
 
 test("a copy of My Cloud is kept as a backup file with its password beside it, never uploaded, restored or deleted here", async (t) => {

@@ -6,6 +6,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { serverErrorText } from "@/lib/server-error";
 import { collectWorkspaceClientState, WORKSPACE_RESTORE_MARKER } from "@/lib/workspace-backup-client";
+import { previewUploadedBackup, uploadBackupFile } from "@/lib/workspace-backup-upload";
 import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsRows } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { WorkspaceBackupRestartNotice, type BackupStatus } from "./WorkspaceBackupRecovery";
@@ -31,6 +32,16 @@ function rememberExportRequest(id: string | null): void {
 function retryableExportRequest(error: unknown): boolean {
   const status = (error as { status?: number } | null)?.status;
   return status === undefined || status === 408 || status === 429 || status >= 500;
+}
+
+/** What went wrong, as a sentence: a request cut on the way (a proxy's or the server's time limit) arrives as a status
+ * with no words of its own, and a bare "408" tells a person nothing. */
+function backupErrorText(cause: unknown): string {
+  const { status, body, failed } = (cause ?? {}) as { status?: number; body?: { error?: unknown }; failed?: unknown };
+  if (failed && typeof failed === "object" && typeof (failed as { error?: unknown }).error === "string") return serverErrorText(failed, (failed as { error: string }).error);
+  // `api` gives an answer that was not JSON an empty body: nothing from this server, which words every refusal.
+  if (typeof status === "number" && body && typeof body === "object" && !body.error) return t("backup.requestCut", { status });
+  return cause instanceof Error ? cause.message : String(cause);
 }
 
 export function WorkspaceBackupSummaryView({ summary }: { summary: WorkspaceBackupSummary }) {
@@ -66,6 +77,8 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   const [importPassword, setImportPassword] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [uploadedId, setUploadedId] = useState<string | null>(null);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
+  const transfer = useRef<AbortController | null>(null);
   const [preview, setPreview] = useState<{ id: string; summary: WorkspaceBackupSummary } | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [exportRequest, setExportRequest] = useState(savedExportRequest);
@@ -83,13 +96,13 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
       const result: BackupStatus = await api("/api/workspace-backup/status");
       if (alive.current) { setStatus(result); setError(null); }
     } catch (cause) {
-      if (alive.current) { setStatus(null); setError(cause instanceof Error ? cause.message : String(cause)); }
+      if (alive.current) { setStatus(null); setError(backupErrorText(cause)); }
     }
   }, []);
   useEffect(() => {
     alive.current = true;
     void refresh();
-    return () => { alive.current = false; };
+    return () => { alive.current = false; transfer.current?.abort(); };
   }, [refresh]);
 
   useEffect(() => {
@@ -154,7 +167,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     setBusy(operation);
     setError(null);
     try { await work(); }
-    catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : String(cause)); }
+    catch (cause) { if (alive.current && (cause as { name?: string } | null)?.name !== "AbortError") setError(backupErrorText(cause)); }
     finally { lock.current = false; if (alive.current) setBusy(null); }
   };
 
@@ -186,21 +199,21 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
     if (!file || !importPassword) return;
     setPreview(null);
     setConfirmation("");
-    let id = uploadedId;
-    if (!id) {
-      const result: { id: string } = await api("/api/workspace-backup/upload", {
-        method: "POST", headers: { "content-type": "application/octet-stream" }, body: file,
+    // In parts, then checked by a job asked after: a large file takes longer than any one request is left open.
+    const { signal } = transfer.current = new AbortController();
+    try {
+      let id = uploadedId;
+      if (!id) {
+        id = await uploadBackupFile(file, (sent, total) => { if (alive.current && !signal.aborted) setUploadPercent(total > 0 ? Math.floor((sent / total) * 100) : 0); }, { api, signal });
+        if (alive.current && !signal.aborted) setUploadedId(id);
+      }
+      if (alive.current) setUploadPercent(null);
+      const result = await previewUploadedBackup(id, importPassword, { api, signal }).catch((cause: unknown) => {
+        if (cause instanceof Error && "status" in cause && cause.status === 404 && alive.current) setUploadedId(null);
+        throw cause;
       });
-      id = result.id;
-      if (alive.current) setUploadedId(id);
-    }
-    const result: { id: string; summary: WorkspaceBackupSummary } = await api("/api/workspace-backup/preview", {
-      method: "POST", body: JSON.stringify({ id, password: importPassword }),
-    }).catch((cause: unknown) => {
-      if (cause instanceof Error && "status" in cause && cause.status === 404 && alive.current) setUploadedId(null);
-      throw cause;
-    });
-    if (alive.current) { setPreview({ id: result.id, summary: result.summary }); setUploadedId(null); setImportPassword(""); }
+      if (alive.current && !signal.aborted) { setPreview({ id: result.id, summary: result.summary }); setUploadedId(null); setImportPassword(""); }
+    } finally { if (alive.current) setUploadPercent(null); }
   });
 
   const restoreBackup = () => perform("restore", async () => {
@@ -223,8 +236,9 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   });
 
   const disabled = busy !== null || exportPending || !status || status.busy || Boolean(status.pendingRestore);
-  const closeExport = () => { setExporting(false); setExportPassword(""); setConfirmPassword(""); };
-  const closeImport = () => { setImporting(false); setFile(null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); };
+  // Each dialog starts without the other's (or its own last) failure.
+  const closeExport = () => { setExporting(false); setExportPassword(""); setConfirmPassword(""); setError(null); };
+  const closeImport = () => { transfer.current?.abort(); setImporting(false); setFile(null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); };
   if (status?.pendingRestore) {
     return layout({ exportRow: null, importRow: <div className="px-4 py-3"><WorkspaceBackupRestartNotice serverRestarts={status.restarts === true} /></div> });
   }
@@ -288,7 +302,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
             <div className="flex items-center justify-end gap-2">
               <button type="button" className="ui-button" onClick={closeImport}>{t("common.cancel")}</button>
               <button type="submit" disabled={disabled || !file || !importPassword} className="ui-button ui-button-primary gap-1.5">
-                {busy === "preview" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "preview" ? t("backup.validating") : t("backup.validate")}
+                {busy === "preview" && <Loader2 aria-hidden="true" size={14} className="animate-spin" />}{busy === "preview" ? (uploadPercent === null ? t("backup.validating") : t("backup.uploading", { percent: uploadPercent })) : t("backup.validate")}
               </button>
             </div>
           )}

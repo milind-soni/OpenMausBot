@@ -29,6 +29,10 @@ export const ROOM_LEFT_BYTES = 2 * 1024 ** 3;
 export const EXPORT_MAX_MS = 7 * 60 * 60_000;
 /** A download that brings nothing for this long has stopped; one that goes on is never cut short. */
 export const STALLED_MS = 2 * 60_000;
+/** A download that was cut asks for the rest this many times in a row without a byte more before it is given up, this
+ * far apart. */
+export const RESUME_TRIES = 5;
+export const RESUME_WAIT_MS = 5_000;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null);
 /** What My Cloud says when it can't back itself up now but can soon (server/workspace-backup-maintenance.ts,
@@ -96,20 +100,42 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
     }
   }
 
-  /** The backup, saved to `file`: however long it takes, as long as it keeps coming. */
+  /** The backup, saved to `file`: however long it takes, as long as it keeps coming. A download cut on the way goes on
+   * from where it stopped when My Cloud sends ranges (one from before them is given up, and taken again whole). */
   async function save(session, id, file, room = async () => {}) {
-    const stalled = new AbortController();
-    let timer;
-    const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), stalledMs); };
-    watch();
-    try {
-      const download = await session.fetch(`/api/workspace-backup/download/${id}`, { timeoutMs: EXPORT_MAX_MS, signal: stalled.signal });
-      if (!download.ok || !download.body) throw new Error("My Cloud's backup could not be downloaded.");
-      await room(Number(download.headers?.get?.("content-length")) || 0);
-      await mkdir(tempRoot, { recursive: true, mode: 0o700 });
-      const kept = new Transform({ transform(chunk, _encoding, done) { watch(); done(null, chunk); } });
-      await pipeline(Readable.fromWeb(download.body), kept, createWriteStream(file, { flags: "wx", mode: 0o600 }));
-    } finally { clearTimeout(timer); }
+    let written = 0, ranges = false, validator = null, idle = 0;
+    for (;;) {
+      const stalled = new AbortController(), from = written;
+      let timer;
+      const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), stalledMs); };
+      watch();
+      try {
+        const download = await session.fetch(`/api/workspace-backup/download/${id}`, { timeoutMs: EXPORT_MAX_MS, signal: stalled.signal,
+          ...(from ? { headers: { range: `bytes=${from}-`, ...(validator ? { "if-range": validator } : {}) } } : {}) });
+        // Anything but the rest of the same file (the whole file again, a refusal) can't be added to what is saved.
+        if (!download.ok || !download.body || (from && download.status !== 206)) {
+          await download.body?.cancel().catch(() => {});
+          throw Object.assign(new Error("My Cloud's backup could not be downloaded."), { final: true });
+        }
+        if (!from) {
+          await room(Number(download.headers?.get?.("content-length")) || 0);
+          await mkdir(tempRoot, { recursive: true, mode: 0o700 });
+          ranges = download.headers?.get?.("accept-ranges") === "bytes";
+          validator = download.headers?.get?.("etag") ?? null;
+        }
+        const kept = new Transform({ transform(chunk, _encoding, done) { watch(); done(null, chunk); } });
+        await pipeline(Readable.fromWeb(download.body), kept, createWriteStream(file, { flags: from ? "a" : "wx", mode: 0o600 }));
+        return;
+      } catch (error) {
+        clearTimeout(timer);
+        // What reached the file, not what was read: the rest is asked for from there.
+        written = ranges ? await stat(file).then((info) => info.size, () => 0) : 0;
+        if (!written || error?.final) throw error;
+        idle = written > from ? 0 : idle + 1;
+        if (idle >= RESUME_TRIES) throw error;
+        await wait(RESUME_WAIT_MS);
+      } finally { clearTimeout(timer); }
+    }
   }
 
   async function take(grant) {

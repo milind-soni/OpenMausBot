@@ -1,19 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
-import type { WorkspaceBackupExportStatus } from "../shared/workspace-backup.ts";
+import type { WorkspaceBackupExportStatus, WorkspaceBackupPreviewStatus } from "../shared/workspace-backup.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import {
-  createWorkspaceBackup, stageWorkspaceBackup, commitPendingWorkspaceRestore,
+  createWorkspaceBackup, commitPendingWorkspaceRestore,
   MAX_WORKSPACE_BACKUP_UPLOAD_BYTES,
   removeWorkspaceBackupJob,
   type WorkspaceBackupSummary,
 } from "./workspace-backup.ts";
 import type { RequestAuth } from "./request-auth.ts";
+import { noRoomText, sendFile, stageWorkspaceBackupInWorker, uploadPartOf, writeUploadPart } from "./workspace-backup-transfer.ts";
 import { userErrorFields } from "./user-errors.ts";
 
 /** For the gate's flush (server/index.ts): each bot's Data tables written into their files and let go. */
@@ -31,7 +32,8 @@ const SESSION_CHECK_MS = 30_000;
 const passwordSchema = z.string().min(12, "Use a password of at least 12 characters.").max(1024);
 const exportSchema = z.object({ password: passwordSchema, clientState: z.record(z.string(), z.string()).default({}) });
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
-type Artifact = { owner: string; kind: "download" | "upload" | "staged"; path?: string; expires: number; summary?: WorkspaceBackupSummary; keepUntilExpiry?: boolean };
+/** `uploading`: a backup file arriving in parts (`received` of `total` bytes so far); it is an `upload` once whole. */
+type Artifact = { owner: string; kind: "download" | "uploading" | "upload" | "staged"; path?: string; expires: number; summary?: WorkspaceBackupSummary; keepUntilExpiry?: boolean; received?: number; total?: number; writing?: boolean };
 type RestoreResult = { id?: string; restored?: boolean; safetyCopyPath?: string; clientState?: Record<string, string> };
 type ExportJob =
   | Exclude<WorkspaceBackupExportStatus, { state: "ready" }>
@@ -39,7 +41,7 @@ type ExportJob =
 
 function backupError(error: unknown) {
   return {
-    error: error instanceof z.ZodError ? error.issues[0]?.message ?? "Invalid backup request." : error instanceof Error ? error.message : "Backup failed.",
+    error: error instanceof z.ZodError ? error.issues[0]?.message ?? "Invalid backup request." : noRoomText(error) ?? (error instanceof Error ? error.message : "Backup failed."),
     ...userErrorFields(error),
   };
 }
@@ -69,6 +71,7 @@ export function createWorkspaceBackupRoutes(options: {
 }) {
   const artifacts = new Map<string, Artifact>();
   const exportJobs = new Map<string, ExportJob>();
+  const previewJobs = new Map<string, WorkspaceBackupPreviewStatus>();
   let operating = false;
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -80,7 +83,7 @@ export function createWorkspaceBackupRoutes(options: {
   };
   function remove(id: string, artifact: Artifact) {
     if (artifact.path) { try { unlinkSync(artifact.path); } catch {} }
-    if (artifact.kind !== "upload") { try { removeWorkspaceBackupJob(options.dataDir, id); } catch {} }
+    if (artifact.kind !== "upload" && artifact.kind !== "uploading") { try { removeWorkspaceBackupJob(options.dataDir, id); } catch {} }
     artifacts.delete(id);
   }
   // Reclaim only old app-named jobs, never safety copies or pending/committed recovery state.
@@ -161,13 +164,34 @@ export function createWorkspaceBackupRoutes(options: {
   }
   function finishExport(key: string, status: Exclude<ExportJob, { state: "running" }>) {
     exportJobs.set(key, status);
-    setTimeout(() => {
+    const forget = () => {
+      const artifact = status.state === "ready" ? artifacts.get(status.id) : undefined;
+      // A file still being downloaded, or downloaded lately, is kept (its download moves `expires` on): so is its job.
+      if (artifact && artifact.expires > Date.now()) return void setTimeout(forget, artifact.expires - Date.now()).unref();
       exportJobs.delete(key);
-      if (status.state === "ready") {
-        const artifact = artifacts.get(status.id);
-        if (artifact) remove(status.id, artifact);
-      }
-    }, EXPIRES_MS).unref();
+      if (artifact && status.state === "ready") remove(status.id, artifact);
+    };
+    setTimeout(forget, EXPIRES_MS).unref();
+  }
+  /** An uploaded backup, opened and checked; what `/preview` answers. */
+  async function stagePreview(req: IncomingMessage, auth: RequestAuth, body: { id: string; password: string }) {
+    const artifact = get(body.id, auth, "upload");
+    const result = await operate(() => stageWorkspaceBackupInWorker(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion }));
+    try { check(req, auth); } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
+    try { unlinkSync(artifact.path!); } catch {}
+    artifacts.delete(body.id);
+    artifacts.set(result.id, { owner: owner(auth), kind: "staged", summary: result.summary, expires: Date.now() + EXPIRES_MS });
+    return { id: result.id, summary: result.summary };
+  }
+  /** Where uploads are written, made if it is not there. */
+  function uploadsFolder(): string {
+    const root = join(options.dataDir, ".backups");
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (lstatSync(root).isSymbolicLink()) throw failure("Backup storage must not be a symbolic link.");
+    const directory = join(root, "uploads");
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (lstatSync(directory).isSymbolicLink()) throw failure("Backup storage must not be a symbolic link.");
+    return directory;
   }
   return async (req: IncomingMessage, res: ServerResponse, path: string, auth: RequestAuth): Promise<boolean> => {
     if (!path.startsWith(`${PREFIX}/`)) return false;
@@ -208,7 +232,7 @@ export function createWorkspaceBackupRoutes(options: {
         const existing = exportJobs.get(key);
         if (existing) {
           const status: WorkspaceBackupExportStatus = existing.state === "ready"
-            ? { state: "ready", id: existing.id, filename: existing.filename, expiresInMs: existing.expiresAt - Date.now() }
+            ? { state: "ready", id: existing.id, filename: existing.filename, expiresInMs: Math.max(existing.expiresAt, artifacts.get(existing.id)?.expires ?? 0) - Date.now() }
             : existing;
           if (status.state === "ready" && status.expiresInMs <= 0) throw failure("This backup has expired. Start another export.", 404);
           json(res, input ? 202 : 200, status);
@@ -236,28 +260,69 @@ export function createWorkspaceBackupRoutes(options: {
       const download = /^\/api\/workspace-backup\/download\/([\w-]+)$/.exec(path);
       if (method === "GET" && download) {
         const artifact = get(download[1], auth, "download");
-        const file = artifact.path!;
-        res.writeHead(200, {
-          "content-type": "application/octet-stream",
-          "content-length": statSync(file).size,
-          "content-disposition": `attachment; filename="OpenMausBot-${artifact.summary!.createdAt.slice(0, 10)}.ombbackup"`,
-          "x-content-type-options": "nosniff",
-        });
-        await pipeline(createReadStream(file), res);
+        // A large backup takes longer to download than a file is kept: while it is being sent, and for as long again
+        // after (a download that was cut continues from where it stopped), it stays.
+        const held = () => { artifact.expires = Math.max(artifact.expires, Date.now() + EXPIRES_MS); };
+        held();
+        const holding = setInterval(held, 60_000);
+        holding.unref();
+        try {
+          await sendFile(req, res, artifact.path!, {
+            "content-type": "application/octet-stream",
+            "content-disposition": `attachment; filename="OpenMausBot-${artifact.summary!.createdAt.slice(0, 10)}.ombbackup"`,
+            "x-content-type-options": "nosniff",
+          });
+        } finally { clearInterval(holding); }
+        return true;
+      }
+      const part = /^\/api\/workspace-backup\/uploads\/([\w-]+)$/.exec(path);
+      if (part && (method === "GET" || method === "PUT")) {
+        const id = z.string().uuid().parse(part[1]).toLowerCase();
+        expire();
+        let artifact = artifacts.get(id);
+        if (artifact && (artifact.owner !== owner(auth) || (artifact.kind !== "uploading" && artifact.kind !== "upload"))) artifact = undefined;
+        const progress = (held: Artifact) => ({ id, received: held.received ?? 0, total: held.total ?? 0, complete: held.kind === "upload" });
+        if (method === "GET") {
+          if (!artifact) throw failure("This upload is no longer held. Select the file again.", 404);
+          json(res, 200, progress(artifact));
+          return true;
+        }
+        const { offset, total, length } = uploadPartOf(req, MAX_UPLOAD_BYTES);
+        if (!artifact) {
+          if (offset !== 0) throw failure("This upload is no longer held. Select the file again.", 404);
+          replacePrevious(auth, ["uploading", "upload", "staged"]);
+          if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
+          const file = join(uploadsFolder(), `${id}.ombbackup`);
+          // What an upload under this id left before the server started again is not continued: it starts over.
+          try { unlinkSync(file); } catch {}
+          writeFileSync(file, "", { flag: "wx", mode: 0o600 });
+          artifact = { owner: owner(auth), kind: "uploading", path: file, expires: Date.now() + EXPIRES_MS, received: 0, total };
+          artifacts.set(id, artifact);
+        }
+        // A part sent again after its answer was lost, or sent out of turn: told where the upload stands.
+        if (artifact.kind === "upload" || artifact.total !== total || artifact.received !== offset || artifact.writing) {
+          req.resume();
+          json(res, artifact.kind === "upload" && artifact.total === total ? 200 : 409, { ...progress(artifact), ...(artifact.kind === "upload" ? {} : { error: "This part of the upload was not the next one." }) });
+          return true;
+        }
+        artifact.writing = true;
+        try {
+          await writeUploadPart(req, artifact.path!, offset, length);
+          check(req, auth);
+          artifact.received = offset + length;
+          artifact.expires = Date.now() + EXPIRES_MS;
+          if (artifact.received === total) artifact.kind = "upload";
+        } finally { artifact.writing = false; }
+        json(res, 200, progress(artifact));
         return true;
       }
       if (method === "POST" && path === `${PREFIX}/upload`) {
         await operate(async () => {
           const length = Number(req.headers["content-length"]);
           if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_UPLOAD_BYTES) throw failure("Select a backup containing no more than 50 GB of workspace data.", 413);
-          replacePrevious(auth, ["upload", "staged"]);
+          replacePrevious(auth, ["uploading", "upload", "staged"]);
           if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
-          const root = join(options.dataDir, ".backups");
-          mkdirSync(root, { recursive: true, mode: 0o700 });
-          if (lstatSync(root).isSymbolicLink()) throw failure("Backup storage must not be a symbolic link.");
-          const directory = join(root, "uploads");
-          mkdirSync(directory, { recursive: true, mode: 0o700 });
-          if (lstatSync(directory).isSymbolicLink()) throw failure("Backup storage must not be a symbolic link.");
+          const directory = uploadsFolder();
           const id = randomUUID();
           const file = join(directory, `${id}.ombbackup`);
           let bytes = 0;
@@ -277,13 +342,25 @@ export function createWorkspaceBackupRoutes(options: {
       }
       if (method === "POST" && path === `${PREFIX}/preview`) {
         const body = z.object({ id: z.string().uuid(), password: passwordSchema }).parse(await options.readBody(req));
-        const artifact = get(body.id, auth, "upload");
-        const result = await operate(() => stageWorkspaceBackup(options.dataDir, artifact.path!, { password: body.password, currentAppVersion: options.appVersion }));
-        try { check(req, auth); } catch (error) { removeWorkspaceBackupJob(options.dataDir, result.id); throw error; }
-        try { unlinkSync(artifact.path!); } catch {}
-        artifacts.delete(body.id);
-        artifacts.set(result.id, { owner: owner(auth), kind: "staged", summary: result.summary, expires: Date.now() + EXPIRES_MS });
-        json(res, 200, { id: result.id, summary: result.summary });
+        json(res, 200, await stagePreview(req, auth, body));
+        return true;
+      }
+      // The same, as a job asked after: opening a large backup takes longer than a request is left open on the way here.
+      const previewJob = /^\/api\/workspace-backup\/preview-jobs\/([\w-]+)$/.exec(path);
+      if (previewJob && (method === "GET" || method === "POST")) {
+        const key = `${owner(auth)}/${z.string().uuid().parse(previewJob[1]).toLowerCase()}`;
+        const body = method === "POST" ? z.object({ id: z.string().uuid(), password: passwordSchema }).parse(await options.readBody(req)) : null;
+        check(req, auth);
+        const existing = previewJobs.get(key);
+        if (existing) { json(res, body ? 202 : 200, existing); return true; }
+        if (!body) throw failure("This backup check is no longer available. Validate the backup again.", 404);
+        get(body.id, auth, "upload");
+        if (operating) throw failure("Another backup operation is in progress. Wait for it to finish.", 409);
+        const running = { state: "running" } as const;
+        previewJobs.set(key, running);
+        const finish = (status: WorkspaceBackupPreviewStatus) => { previewJobs.set(key, status); setTimeout(() => previewJobs.delete(key), EXPIRES_MS).unref(); };
+        void stagePreview(req, auth, body).then((staged) => finish({ state: "ready", ...staged }), (error: unknown) => finish({ state: "failed", ...backupError(error) }));
+        json(res, 202, running);
         return true;
       }
       if (method === "POST" && path === `${PREFIX}/restore`) {

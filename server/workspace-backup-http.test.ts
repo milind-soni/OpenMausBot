@@ -17,6 +17,10 @@ vi.mock("./workspace-backup.ts", async (original) => ({
   createWorkspaceBackup: archive.create, stageWorkspaceBackup: archive.stage,
   commitPendingWorkspaceRestore: archive.commit, removeWorkspaceBackupJob: archive.remove,
 }));
+// Opening a backup runs in a worker; here it is the same mock a request-thread stage was.
+vi.mock("./workspace-backup-transfer.ts", async (original) => ({
+  ...await original<typeof import("./workspace-backup-transfer.ts")>(), stageWorkspaceBackupInWorker: archive.stage,
+}));
 import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./workspace-backup-http.ts";
 import { MAX_WORKSPACE_BACKUP_UPLOAD_BYTES } from "./workspace-backup.ts";
 
@@ -247,7 +251,7 @@ it("reports a failed job when polled and accepts a new explicit export", async (
   expect(archive.create).toHaveBeenCalledTimes(2);
 });
 
-it("retains each successful async archive for one hour from completion", async () => {
+it("retains each successful async archive for one hour from completion, and for an hour after it was last downloaded", async () => {
   const first = `/api/workspace-backup/export-jobs/${randomUUID()}`;
   const artifact = fakeArchive();
   archive.create.mockResolvedValueOnce(artifact);
@@ -257,9 +261,15 @@ it("retains each successful async archive for one hour from completion", async (
   expect(expiresInMs).toBeGreaterThan(59 * 60_000);
   expect((await post("/api/workspace-backup/export", { password: PASSWORD })).status).toBe(200);
   const download = `/api/workspace-backup/download/${artifact.id}`;
-  expect((await get(download)).status).toBe(200);
-  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + expiresInMs);
+  const made = Date.now(), minutes = (count: number) => made + count * 60_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(minutes(30));
   try {
+    // A large backup is still coming down, or being taken again, when its first hour ends.
+    expect((await get(download)).status).toBe(200);
+    clock.mockReturnValue(minutes(75));
+    expect(await (await get(first)).json()).toMatchObject({ state: "ready", id: artifact.id });
+    expect(existsSync(artifact.path)).toBe(true);
+    clock.mockReturnValue(minutes(95));
     expect((await get(first)).status).toBe(404);
     expect((await get(download)).status).toBe(404);
     expect(existsSync(artifact.path)).toBe(false);
