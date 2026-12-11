@@ -21,7 +21,9 @@ import type { AppTriggerManager } from "./app-triggers.ts";
 import type { CalendarCall, CalendarCallManager } from "./calendar-calls.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import type { CloudSendItem } from "./cloud-send.ts";
-import { keptDefaultBot, retireUnusedStarter, takeArrivingDefaultBot, unusedStarterChief } from "./default-bot.ts";
+import { keptDefaultBot, retireUnusedStarter, spokenTo, takeArrivingDefaultBot, unusedStarterChief } from "./default-bot.ts";
+import { journalIds, memoryFiles } from "./cloud-send-memory.ts";
+import { copiedBots } from "./cloud-send-lineage.ts";
 import { watchAsMade } from "./host/default-watch.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills, storeImportedSkills, type ImportedSkillInput } from "./imported-skills.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -275,6 +277,20 @@ const librarySkillSchema = z.object({ text: z.string().max(512 * 1024), entry: z
   source: z.string().max(2000), reviewState: z.enum(["approved", "disabled"]), license: z.string().max(400).optional(), compatibility: z.string().max(400).optional(),
   tags: z.array(z.string().max(80)).max(40).optional(), warnings: z.array(z.string().max(2000)).max(100).optional() }).passthrough() });
 
+/** This place is as it was made: the bot it made for itself is its Chief under its first name, with no word from the
+ * person, no memory and no journal; there is no automation but the one that bot was made with; and no other bot is here
+ * except the one arriving and those a copy brought (`bringing`: the ones the copy under way made, which My Cloud has
+ * not recorded yet), none of which the person wrote to. Their chats arrive after their fields, so in a first copy they
+ * are still silent; once the person's chats with any of them are here, this place counts as in use. */
+function placeUntouched(deps: MoveKindsDeps, arriving: string, bringing: readonly string[]): boolean {
+  const starter = unusedStarterChief(deps.store, deps.dataDir);
+  if (!starter || memoryFiles(starter.id).length > 0 || journalIds(starter.id).length > 0) return false;
+  if ((deps.routines()?.listRoutines() ?? []).some((routine) => !watchAsMade(routine)) || (deps.calls()?.list() ?? []).length > 0
+    || (deps.webhooks()?.list() ?? []).length > 0 || (deps.appEvents()?.list() ?? []).length > 0) return false;
+  const brought = new Set([...bringing, ...Object.keys(copiedBots(deps.dataDir))]);
+  return deps.store.bots.every((bot) => bot.id === starter.id || bot.id === arriving || (brought.has(bot.id) && !spokenTo(deps.store, bot)));
+}
+
 /** My Cloud sets a bot's move-only fields as they are on this computer: absent ones it clears, its own projects it keeps
  * beside the ones that arrive, and an engine, team or library skill it lacks it leaves out. */
 function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: ArrivingSource = {}): void {
@@ -284,10 +300,10 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
   const fields = parsed.data!;
   if (source.copy) {
     // A copy never changes which bot is this place's Chief or what the Chief manages. The one exception: the other
-    // computer's own MausBot, arriving for the first time, takes the role from the bot this place made for itself when
-    // that bot is the Chief and nobody ever used it. It becomes the MausBot here too, and the unused one is archived
-    // below, as in a move. A Chief the person used or chose here always stays.
-    const takes = source.first === true && Boolean(fields.defaultBot) && !keptDefaultBot(deps.store, id) && Boolean(unusedStarterChief(deps.store, deps.dataDir));
+    // computer's own MausBot, arriving for the first time at a place where nothing was ever done (placeUntouched),
+    // takes the role from the bot this place made for itself. It becomes the MausBot here too, and the unused one is
+    // archived below, as in a move. Wherever anything was done here, the Chief stays.
+    const takes = source.first === true && Boolean(fields.defaultBot) && !keptDefaultBot(deps.store, id) && placeUntouched(deps, id, source.bringing ?? []);
     if (takes) fields.chiefOfStaff = true;
     else { delete fields.chiefOfStaff; delete fields.managedSections; }
   }
@@ -411,10 +427,11 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
 }
 
 const putSchema = z.object({ v: z.literal(1), key: z.string().max(200), dataDir: z.string().min(1).max(4096), record: z.unknown(), runs: z.array(z.unknown()).max(2_000).optional(),
-  computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional(), copy: z.boolean().optional(), first: z.boolean().optional() });
+  computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional(), copy: z.boolean().optional(), first: z.boolean().optional(),
+  bringing: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(10_000).optional() });
 
-/** `copy`: a copy brings it, not a move; `first`: the bot is arriving for the first time. */
-type ArrivingSource = { computer?: string; defaultBot?: boolean; copy?: boolean; first?: boolean };
+/** `copy`: a copy brings it, not a move; `first`: the bot is arriving for the first time; `bringing`: the bots that copy made here so far. */
+type ArrivingSource = { computer?: string; defaultBot?: boolean; copy?: boolean; first?: boolean; bringing?: string[] };
 
 /** This computer's name as a person knows it, which a MausBot that moves away is named for when the place it goes keeps its own. */
 function thisComputerName(): string {
@@ -441,7 +458,7 @@ export async function moveKindsRoute(deps: MoveKindsDeps, context: RouteContext)
       const body = putSchema.safeParse(await readBody(req, KIND_BODY_MAX));
       const key = body.success ? parseKey(body.data.key) : null;
       if (!body.success || !key) { json(res, 400, { error: "send { v: 1, key, dataDir, record }" }); return true; }
-      await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault, copy: body.data.copy, first: body.data.first });
+      await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault, copy: body.data.copy, first: body.data.first, bringing: body.data.bringing });
       json(res, 200, { v: 1, ok: true });
       return true;
     }

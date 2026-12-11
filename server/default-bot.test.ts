@@ -8,6 +8,7 @@ import { chiefLevel, readTeamRolesWith } from "./chief-level.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { defaultBotPatchRefusal, ensureDefaultBot } from "./default-bot.ts";
+import { writeMemoryDoc } from "./memory-store.ts";
 import * as mdb from "./message-db.ts";
 import { Store, type BotRecord } from "./store.ts";
 import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts";
@@ -296,7 +297,10 @@ describe("MausBot, every person's helper", () => {
 
   describe("moves", () => {
     const OWNER = { person: "p_owner0000000000000000", name: "Amit" };
-    const deps = (store: Store): MoveKindsDeps => ({ dataDir: DATA_DIR, store, routines: () => null, calls: () => null, webhooks: () => null, appEvents: () => null,
+    let automations: { routines?: unknown[]; webhooks?: unknown[] } = {};
+    beforeEach(() => { automations = {}; });
+    const deps = (store: Store): MoveKindsDeps => ({ dataDir: DATA_DIR, store, routines: () => (automations.routines ? { listRoutines: () => automations.routines, listRuns: () => [] } : null), calls: () => null,
+      webhooks: () => (automations.webhooks ? { list: () => automations.webhooks } : null), appEvents: () => null,
       claudeCodeSkills: () => [], instanceExists: () => true, owner: () => OWNER, ownRoutine: () => {} } as unknown as MoveKindsDeps);
     async function arrive(store: Store, id: string, record: Record<string, unknown>, computer?: string, extra: Record<string, unknown> = {}) {
       let status = 0;
@@ -338,7 +342,8 @@ describe("MausBot, every person's helper", () => {
       const arriving = cloud.createBot({ name: "MausBot" }, { id: "desk-maus-000011", seedMessages: false });
       cloud.appendMessage(arriving.threadId, { role: "user", kind: "text", text: "Hi" });
       // It was not the Chief on its computer, and it is the one the person talks to: it is the Chief here.
-      expect(await arrive(cloud, arriving.id, fields({ defaultBot: {}, welcomed: true, managedSections: ["General"] }), "Amit's MacBook", { copy: true, first: true, sourceDefault: true })).toBe(200);
+      // Nova is one this copy made a moment ago, and nothing of its chats is here yet: the place is still as it was made.
+      expect(await arrive(cloud, arriving.id, fields({ defaultBot: {}, welcomed: true, managedSections: ["General"] }), "Amit's MacBook", { copy: true, first: true, sourceDefault: true, bringing: [nova.id] })).toBe(200);
       expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([arriving.id]);
       expect(cloud.bot(arriving.id)).toMatchObject({ name: "MausBot", managedSections: ["General"] });
       expect(placeMausBots(cloud).map((bot) => bot.id)).toEqual([arriving.id]);
@@ -351,6 +356,45 @@ describe("MausBot, every person's helper", () => {
       expect(await arrive(cloud, arriving.id, fields({ defaultBot: {}, chiefOfStaff: true, managedSections: ["Other"] }), "Amit's MacBook", { copy: true, sourceDefault: true })).toBe(200);
       expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([nova.id]);
       expect(cloud.bot(arriving.id)?.managedSections).toBeUndefined();
+    });
+
+    describe("a copy leaves the Chief on a My Cloud where anything at all was done, though nobody wrote to its own MausBot", () => {
+      /** A My Cloud as it was made, then `did`; this computer's MausBot arrives for the first time, with Nova made by the same copy. */
+      async function after(did: (cloud: Store, starter: BotRecord, nova: BotRecord) => void, said: { bringing?: boolean } = {}) {
+        const cloud = new Store(selection);
+        cloud.seedIfEmpty();
+        boot(cloud);
+        const starter = placeMausBots(cloud)[0]!;
+        const nova = cloud.createBot({ name: "Nova" }, { id: "desk-nova-000020", seedMessages: false });
+        did(cloud, starter, nova);
+        const arriving = cloud.createBot({ name: "MausBot" }, { id: "desk-maus-000021", seedMessages: false });
+        expect(await arrive(cloud, arriving.id, fields({ defaultBot: {}, chiefOfStaff: true, managedSections: ["General"] }), "Amit's MacBook",
+          { copy: true, first: true, sourceDefault: true, ...(said.bringing === false ? {} : { bringing: [nova.id] }) })).toBe(200);
+        return { chiefs: cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id), starter: cloud.bot(starter.id)!, arriving: cloud.bot(arriving.id)! };
+      }
+      const stays = (seen: Awaited<ReturnType<typeof after>>) => {
+        expect(seen.chiefs).toEqual([seen.starter.id]);
+        expect(seen.starter.hidden).toBeFalsy();
+        expect([seen.arriving.chiefOfStaff, seen.arriving.managedSections]).toEqual([undefined, undefined]);
+      };
+
+      it("nothing done: the control, where the arriving MausBot does become the Chief", async () => {
+        const seen = await after(() => {});
+        expect(seen.chiefs).toEqual([seen.arriving.id]);
+        expect(seen.starter.hidden).toBe(true);
+      });
+      it("another bot made there", async () => stays(await after((cloud) => { cloud.createBot({ name: "Work" }, { id: "cloud-work-000022", seedMessages: false }); })));
+      it("another bot there the person wrote to", async () => stays(await after((cloud) => {
+        const work = cloud.createBot({ name: "Work" }, { id: "cloud-work-000023", seedMessages: false });
+        cloud.appendMessage(work.threadId, { role: "user", kind: "text", text: "Hi" });
+      })));
+      it("a bot the copy brought, once the person's chat with it is there", async () => stays(await after((cloud, _starter, nova) => { cloud.appendMessage(nova.threadId, { role: "user", kind: "text", text: "Hi" }); })));
+      it("a bot there that no copy is known to have brought", async () => stays(await after(() => {}, { bringing: false })));
+      it("a routine on its own MausBot", async () => stays(await after((_cloud, starter) => { automations.routines = [{ id: "r1", botId: starter.id, name: "Morning report", prompt: "Report.", enabled: true }]; })));
+      it("a webhook", async () => stays(await after((_cloud, starter) => { automations.webhooks = [{ id: "w1", botId: starter.id, name: "Orders" }]; })));
+      it("its own MausBot renamed", async () => stays(await after((cloud, starter) => { cloud.patchBot(starter.id, { name: "Jarvis" }); })));
+      it("its own MausBot with memory", async () => stays(await after((_cloud, starter) => { writeMemoryDoc(starter.id, "memory/clients.md", "Acme pays on the 5th.\n"); })));
+      it("a second conversation with its own MausBot", async () => stays(await after((cloud, starter) => { cloud.patchBot(starter.id, { tasks: [...(starter.tasks ?? []), { id: "task-2", threadId: "t-second", title: "Second" }] as never }); })));
     });
 
     it("a copy never takes the Chief's role from a bot the person used or chose on My Cloud", async () => {

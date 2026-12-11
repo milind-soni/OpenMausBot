@@ -56,8 +56,8 @@ function homeStores() {
 }
 /** Every file under this computer's data folder, hashed: its settings and keys, bots, chats, logins, sign-ins, memory
  * and files. Left out is only what its own running server writes by itself whether or not anything is copied
- * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, the record of its own store checks, database journals and logs); the app events' store is read as in homeStores. */
-const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|registry-history\.json|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
+ * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, the record of its own store checks, the engines it started and started ahead (engine-records.ts, engine prestart), database journals and logs); the app events' store is read as in homeStores. */
+const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|registry-history\.json|engine-launches\.json|engine-runs\/.*|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
 function homeFolder() {
   const out: Record<string, string> = {};
   const walk = (folder: string, under: string) => {
@@ -102,6 +102,7 @@ let routineId = "", webhookId = "", callId = "", appEventId = "";
 let stores: Record<string, string> = {};
 let folder: Record<string, string> = {};
 let chiefThere: string[] = [];
+let starterThere: string[] = [];
 const chiefs = async (side: Side) => ((await side("GET", "/api/bots")).body.bots as Array<{ id: string; chiefOfStaff?: boolean }>).filter((bot) => bot.chiefOfStaff).map((bot) => bot.id);
 let says: Awaited<ReturnType<typeof homeSays>>;
 let bound: ReturnType<typeof instances> = [];
@@ -154,14 +155,17 @@ it("a copy carries the bots, chats and automations, switched off there, and this
   mkdirSync(join(dataDir("desktop"), "workspaces", nova.id), { recursive: true });
   writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "notes.md"), "Notes from this computer.\n");
   writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "plan.md"), "Plan, first draft.\n");
+  // The person talks to this computer's own MausBot too, so it is copied with the rest.
+  const mausBot = ((await local("GET", "/api/bots")).body.bots as Array<{ id: string; threadId: string; defaultBot?: unknown }>).find((bot) => bot.defaultBot)!;
+  await turn(local, mausBot, "Hello MausBot.");
   const preview = await fx.call<{ bots: number; chats: number; automations: number }>("cloud-copy:preview", "local");
-  // Nobody used this computer's own MausBot yet: it is not copied, so neither it nor its greeting is counted.
-  expect(preview).toEqual({ bots: 1, chats: 1, automations: 5 });
+  // Nova's five automations and the MausBot's own watch.
+  expect(preview).toEqual({ bots: 2, chats: 2, automations: 6 });
   // This computer's Chief is a bot the person made Chief; My Cloud has its own.
   expect((await local("PATCH", `/api/bots/${nova.id}`, { chiefOfStaff: true })).status).toBe(200);
   expect(await chiefs(local)).toEqual([nova.id]);
-  chiefThere = await chiefs(onCloud);
-  expect(chiefThere).not.toContain(nova.id);
+  starterThere = await chiefs(onCloud);
+  expect(starterThere, "My Cloud's Chief is the MausBot it made for itself").toHaveLength(1);
   await expect.poll(() => idle(local), { timeout: 30_000, interval: 100 }).toBe(true);
   stores = homeStores();
   expect(Object.keys(stores), "the stores this test watches exist").toEqual(expect.arrayContaining(["mcp-oauth.json"]));
@@ -194,7 +198,9 @@ it("a copy carries the bots, chats and automations, switched off there, and this
   // My Cloud: the bot with its chat and memory, every automation under its own id and switched off, no sign-in.
   const there = (await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; name: string }>;
   expect(there.filter((bot) => bot.name === "Nova").map((bot) => bot.id)).toEqual([nova.id]);
-  expect(await chiefs(onCloud), "My Cloud's Chief is still its own, whoever is Chief on this computer").toEqual(chiefThere);
+  // Nothing was ever done on My Cloud, so this computer's own MausBot is its Chief now; this computer's Chief (Nova) is not.
+  chiefThere = await chiefs(onCloud);
+  expect(chiefThere, "whoever is Chief on this computer, the Chief there is the MausBot").toEqual([mausBot.id]);
   expect((await messages(onCloud, nova.threadId)).map((row) => row.id)).toEqual((await messages(local, nova.threadId)).map((row) => row.id));
   expect((await onCloud("GET", `/api/bots/${nova.id}/memory/file?path=${encodeURIComponent("memory/clients.md")}`)).body.text).toContain("Acme pays on the 5th.");
   const routinesThere = (await onCloud("GET", "/api/routines")).body.routines as Array<{ id: string; enabled: boolean; nextRunAt: number | null }>;
@@ -298,19 +304,13 @@ it("a copy never writes over what changed on My Cloud: a bot, a key, an app and 
   expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; soul?: string }>).find((bot) => bot.id === nova.id)!.soul).toBe("You are Nova, the same again.");
 }, hostTimeout(600_000));
 
-it("this computer's own MausBot, arriving for the first time, is the Chief on a My Cloud whose own was never used; a Chief chosen there after stays", async () => {
+it("on a My Cloud where nothing was ever done, this computer's own MausBot arrived as the one MausBot and the Chief; a Chief chosen there after stays", async () => {
   const { local, onCloud } = fx;
-  type Listed = { id: string; threadId: string; name: string; defaultBot?: unknown; hidden?: boolean; chiefOfStaff?: boolean };
+  type Listed = { id: string; threadId: string; name: string; defaultBot?: unknown; hidden?: boolean; chiefOfStaff?: boolean; soul?: string };
   const listed = async (side: Side) => (await side("GET", "/api/bots")).body.bots as Listed[];
   const mine = (await listed(local)).find((bot) => bot.defaultBot)!;
-  const starter = (await listed(onCloud)).find((bot) => bot.defaultBot)!;
-  expect(mine.id).not.toBe(starter.id);
-  expect(chiefThere, "My Cloud's Chief is the MausBot it made for itself, which nobody used").toEqual([starter.id]);
-  expect((await listed(onCloud)).map((bot) => bot.id), "unused here, this computer's MausBot was never copied").not.toContain(mine.id);
-  await turn(local, mine, "Hello MausBot.");
-
-  expect(await copyNow(), fx.logs()).toMatchObject({ phase: "done", left: [] });
-  expect(await chiefs(onCloud), "the one the person talks to is the Chief there too").toEqual([mine.id]);
+  expect(starterThere).not.toContain(mine.id);
+  expect(chiefThere).toEqual([mine.id]);
   const there = await listed(onCloud);
   expect(there.filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([mine.id]);
   expect(there.filter((bot) => !bot.hidden && bot.name === mine.name).map((bot) => bot.id), "one MausBot, not two").toEqual([mine.id]);
