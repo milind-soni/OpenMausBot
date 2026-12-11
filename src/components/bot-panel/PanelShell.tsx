@@ -3,11 +3,9 @@ import { Settings, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import type { Bot, BotSettingsSection } from "@/state/store";
 import { ChatShareMenu } from "@/components/ChatMoreMenu";
 import { useCaptionChrome } from "../DesktopCapabilities";
-import { KeepOpen } from "../EdgePull";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { AllBotsButton } from "./AllBotsLibrary";
 import { AvatarEditorCard } from "./AvatarEditorCard";
@@ -31,7 +29,6 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   onClose: () => void;
 }) {
   const { dragProps } = useCaptionChrome();
-  const phone = useMediaQuery(PHONE_LAYOUT, false);
   const link = usePanelLink();
   const [tab, setTab] = useState<PanelTab>(() => initialTarget(linkedSection, link).tab);
   const [stack, setStack] = useState<SimplePageId[]>(() => {
@@ -102,7 +99,6 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
   return (
     <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       <div {...dragProps} className="flex h-[50px] shrink-0 items-start justify-end gap-2.5 px-[13px] pt-[13px]">
-        {!phone && <KeepOpen edge="right" className="me-auto mt-1" />}
         <ChatShareMenu bot={bot} className={roundButtonCls} />
         <button
           type="button"

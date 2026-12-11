@@ -77,9 +77,10 @@ describe("sidebar header", () => {
     fixture.advanced = false;
     fixture.density = density;
     const html = render();
-    expect(html).toContain('aria-label="Inbox"');
+    // The rail of faces carries neither: they come with the sidebar it pulls in.
+    if (density === "comfortable") { expect(html).toContain('aria-label="Inbox"'); expect(html).toContain('aria-label="New or share"'); }
+    else { expect(html).not.toContain('aria-label="Inbox"'); expect(html).not.toContain('aria-label="New or share"'); }
     expect(html).not.toContain('aria-label="Active Threads"');
-    expect(html).toContain('aria-label="New or share"');
     expect(html).not.toMatch(collapse);
     expect(html, "the edge that is dragged, open or as avatars, so the avatars are never a dead end").toMatch(/role="separator" aria-label="Resize sidebar"/);
   });
@@ -244,7 +245,7 @@ describe("sidebar top row", () => {
     expect(buttons).toBeGreaterThan(spacer);
   });
 
-  it("collapses Simple mode to a rail: round search and + on top (the frame's top bar holds the lights), nothing on the edge, and Apps and the account at the foot", () => {
+  it("collapses Simple mode to a rail of faces: no search, + or Apps (they come with the sidebar it pulls in), nothing on the edge, the account at the foot", () => {
     fixture.advanced = false;
     fixture.density = "icons";
     fixture.windowChrome = "mac-inset";
@@ -254,9 +255,9 @@ describe("sidebar top row", () => {
     expect(top).not.toContain("data-traffic-light-space");
     expect(top).not.toContain("data-sidebar-top-buttons");
     expect(top).not.toContain("data-workspace-switcher");
-    expect(top.indexOf('aria-label="Search bots and messages"')).toBeLessThan(top.indexOf('aria-label="New or share"'));
-    expect(top).toMatch(/data-sidebar-rail-top="true" class="flex flex-col items-center gap-2 pt-1"/);
-    expect(top).toMatch(/aria-label="New or share" class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
+    expect(top, "the search pill waits, hidden, for the sidebar the rail pulls in").not.toMatch(/<button[^>]*aria-label="Search bots and messages"/);
+    expect(top).not.toContain('aria-label="New or share"');
+    expect(top).not.toContain("data-sidebar-rail-top");
     const foot = html.slice(html.indexOf("data-sidebar-rail-footer"));
     const at = (marker: string) => {
       const index = foot.indexOf(marker);
@@ -265,17 +266,13 @@ describe("sidebar top row", () => {
     };
     expect(html).not.toContain("data-sidebar-edge-toggle");
     expect(foot).not.toContain('aria-label="Search bots and messages"');
-    const positions = [
-      at('data-sidebar-nav="apps"'),
-      at("data-sidebar-account"),
-    ];
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    expect(foot).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"[^>]*aria-label="Connect apps"[^>]*class="[^"]*\bsize-9\b[^"]*"><svg[^>]*lucide-puzzle/);
+    at("data-sidebar-account");
+    expect(foot).not.toContain('data-sidebar-nav="apps"');
     expect(foot).not.toContain("data-workspace-switcher");
     expect(foot).not.toContain('data-sidebar-nav="automations"');
     expect(foot).not.toContain('data-sidebar-nav="team-map"');
     expect(html).not.toContain("Switch server:");
-    expect(html.match(/aria-label="New or share"/g)).toHaveLength(1);
+    expect(html).not.toContain('aria-label="New or share"');
   });
 
   it("stacks the icons rail unchanged and keeps the icon-only switcher beneath it", () => {
@@ -342,7 +339,7 @@ describe("the button that hides and shows the window's rail of places", () => {
     expect(toggle(column)).toMatch(/class="[^"]*\bsize-\[46px\][^"]*\brounded-xl\b/);
     fixture.advanced = false;
     const rail = render();
-    expect(rail.indexOf("data-rail-toggle")).toBeLessThan(rail.indexOf("data-sidebar-rail-top"));
+    expect(rail.indexOf("data-rail-toggle")).toBeLessThan(rail.indexOf("data-sidebar-rail-footer"));
     expect(toggle(rail)).toMatch(/class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
   });
 

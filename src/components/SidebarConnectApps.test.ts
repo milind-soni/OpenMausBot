@@ -47,10 +47,10 @@ describe("the Connect apps faces", () => {
     expect(html, "an empty first item, so even the first logo can wrap away whole").toMatch(/data-app-faces="" class="[^"]*"><span data-app-faces-start="" class="-me-1 h-\[18px\] w-0"><\/span><span data-app-face=/);
   });
 
-  it("is a round 36px puzzle button on the collapsed rail, named for screen readers", () => {
+  it("is a round 36px blocks button when drawn as a circle, named for screen readers", () => {
     const html = renderToStaticMarkup(createElement(SidebarConnectApps, { circle: true }));
     expect(html).toMatch(/data-tour="nav-apps"[^>]*aria-label="Connect apps" title="Connect apps" class="[^"]*\bsize-9\b[^"]*\brounded-full\b/);
-    expect(html).toContain("lucide-puzzle");
+    expect(html).toContain("lucide-blocks");
     expect(html).not.toContain("data-app-face");
   });
 

@@ -379,22 +379,16 @@ describe("Simple-mode sidebar layout", () => {
     expect(tree.some((node) => node.props["data-sidebar-top-buttons"] !== undefined)).toBe(false);
   });
 
-  it("puts round search and the same + menu at the top of the rail, and dragging its edge out opens it again", () => {
+  it("keeps only bot faces in the rail (no search, + or inbox), pulls the sidebar in when the cursor rests on it, and dragging its edge out keeps it open", () => {
     setEdgePin("left", false);
-    const top = () => render().tree.find((node) => node.props["data-sidebar-rail-top"] !== undefined)!;
-    const plus = () => nodes(top().props.children).find((node) => node.type === "button" && node.props["aria-label"] === "New or share")!;
-    expect(plus().props.className).toEqual(expect.stringContaining("size-9"));
-    (plus().props.onClick as () => void)();
-    const menu = nodes(top().props.children).find((node) => /\bmin-w-\[200px\]/.test(node.props.className ?? ""))!;
-    expect(menu.props.className).toEqual(expect.stringContaining("start-full top-0"));
-    expect(menu.props.className).toEqual(expect.stringContaining("rounded-[var(--radius-menu)]"));
-    const item = (label: string) => nodes(top().props.children).find((node) => node.type === "button" && nodes(node.props.children).concat(node).some((part) => Children.toArray(part.props.children).includes(label)));
-    expect(item("Add department"), "Add department is offered in both modes").toBeDefined();
-    expect(item("Import…")).toBeDefined();
-    expect(item("New chat"), "a new conversation starts from the bot panel").toBeUndefined();
-    expect(nodes(top().props.children).some((node) => node.type === NewBotItems), "New bot is its own item").toBe(true);
-    expect(item("New group chat")).toBeDefined();
-    expect(item("Templates")).toBeDefined();
+    const tree = render().tree;
+    expect(tree.some((node) => node.props["data-sidebar-rail-top"] !== undefined)).toBe(false);
+    expect(tree.some((node) => node.type === "button" && ["New or share", "Search bots and messages", "Inbox"].includes(String(node.props["aria-label"])))).toBe(false);
+    const root = tree.find((node) => node.props["data-sidebar-root"] !== undefined)!;
+    (root.props.onPointerEnter as () => void)();
+    expect(readEdgePull().arming).toBe("left");
+    (root.props.onPointerLeave as () => void)();
+    expect(readEdgePull().arming).toBe(null);
     edge(render().tree)!.onAvatars(false);
     expect(readEdgePull().pinned.left).toBe(true);
     expect(render().tree.some((node) => node.type === SimpleRailFooter)).toBe(false);
@@ -420,27 +414,6 @@ describe("Simple-mode sidebar layout", () => {
     expect(item("Templates")).toBeDefined();
     (item("New bot")!.props.onNewBot as () => void)();
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newBot" }]);
-  });
-
-  const railSearch = (tree: ReactElement<Props>[]) => tree.find((node) => node.type === "button" && node.props["aria-label"] === "Search bots and messages")!.props.onClick as () => void;
-
-  it("opens the search pill from the rail's search button by expanding the sidebar", () => {
-    setEdgePin("left", false);
-    expect(render().tree.some((node) => node.type === SidebarSearchPill)).toBe(false);
-    railSearch(render().tree)();
-    const { tree } = render();
-    expect(tree.some((node) => node.type === SimpleRailFooter)).toBe(false);
-    expect(tree.find((node) => node.type === SidebarSearchPill)?.props.autoFocus, "the pill it opened takes the keyboard").toBe(true);
-  });
-
-  it("opens the command palette instead when a side panel holds the sidebar collapsed", () => {
-    const opened = vi.fn();
-    window.addEventListener("omb:open-command-palette", opened);
-    const search = railSearch(render(true).tree);
-    expect(edge(render(true).tree), "no edge to drag while a side panel holds it collapsed").toBeUndefined();
-    search();
-    expect(opened).toHaveBeenCalledOnce();
-    expect(render(true).tree.some((node) => node.type === SimpleRailFooter)).toBe(true);
   });
 });
 

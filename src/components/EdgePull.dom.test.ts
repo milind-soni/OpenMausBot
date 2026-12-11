@@ -68,16 +68,29 @@ it("the right edge opens the bot panel and lets it go; closing a kept panel some
   expect(readEdgePull().pinned.right, "its X closed it").toBe(false);
 });
 
-it("Keep open is a labelled toggle; Esc lets every panel go and keeps none", async () => {
+it("Keep open is a pin named in its label; Esc lets every panel go and keeps none", async () => {
   await show();
   const toggle = container.querySelector<HTMLButtonElement>('[data-keep-open="left"]')!;
-  expect(toggle.textContent).toBe("Keep open");
+  expect(toggle.getAttribute("aria-label")).toBe("Keep the sidebar open");
   await act(async () => toggle.click());
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
-  expect(toggle.textContent).toBe("Kept open");
   await rest("top");
   await wait(ARM_MS);
   await press({ key: "Escape" });
   expect(readEdgePull()).toMatchObject({ open: { top: false, left: false, right: false }, pinned: { top: false, left: false, right: false } });
-  expect(toggle.textContent).toBe("Keep open");
+  expect(toggle.getAttribute("aria-label")).toBe("Keep the sidebar open");
+});
+
+it("in full screen the cursor leaving through the top of the screen, into macOS's menu bar, brings the top bar down", async () => {
+  await show();
+  const leave = async (clientY: number) => { await act(async () => { document.documentElement.dispatchEvent(new MouseEvent("mouseleave", { clientY })); }); };
+  await leave(0);
+  expect(readEdgePull().open.top, "in a window the strip is there to push on; leaving the window is not a push").toBe(false);
+  document.documentElement.setAttribute("data-window-fullscreen", "");
+  try {
+    await leave(400);
+    expect(readEdgePull().open.top, "leaving by a side is not the top").toBe(false);
+    await leave(0);
+    expect(readEdgePull().open.top).toBe(true);
+  } finally { document.documentElement.removeAttribute("data-window-fullscreen"); }
 });

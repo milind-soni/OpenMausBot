@@ -3,7 +3,7 @@ import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import {
-  armEdge, closeEdges, disarmEdge, EDGES, edgeShown, leaveEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
+  armEdge, closeEdges, disarmEdge, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
 } from "@/lib/edge-pull";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
@@ -30,17 +30,16 @@ export function onPanel(edge: Edge, target: EventTarget | null, doc: Document = 
   return typing || (target instanceof Node && panel.contains(target)) || (target instanceof Element && target.closest(FLOATING) !== null);
 }
 
-/** Keep open: a small labelled toggle on each pulled panel; filled while the panel is kept. */
+/** Keep open: a small pin on each pulled panel (its name in the tooltip); filled while the panel is kept. */
 export function KeepOpen({ edge, className }: { edge: Edge; className?: string }) {
   const on = useEdgePull().pinned[edge];
   const key = KEY[edge], keys = key ? ` (${isMacPlatform() ? "⌘" : "Ctrl+"}${key})` : "";
   return (
     <button type="button" data-keep-open={edge} aria-pressed={on} aria-label={t(LABEL[edge])} title={`${t(LABEL[edge])}${keys}`}
       onClick={() => toggleEdgePin(edge)} style={NO_DRAG}
-      className={cn("flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full ps-2 pe-2.5 text-[12px] leading-4 transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus",
+      className={cn("flex size-7 shrink-0 items-center justify-center rounded-full transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus",
         on ? "bg-ink text-app" : "bg-ink/[0.07] text-ink-secondary hover:text-ink", className)}>
       <Pin size={13} aria-hidden="true" fill={on ? "currentColor" : "none"} />
-      {t(on ? "edgePull.keptOpen" : "edgePull.keepOpen")}
     </button>
   );
 }
@@ -65,7 +64,12 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
       for (const edge of EDGES) if (now.open[edge] && !now.pinned[edge]) (onPanel(edge, event.target) ? stayOnEdge : leaveEdge)(edge);
     };
     // Off the window's edge: the sidebar and the bot panel go. Not the top bar: the cursor on its tabs is in another view.
-    const out = () => { for (const edge of ["left", "right"] as const) leaveEdge(edge); };
+    // Full screen: macOS takes the top of the screen for its own menu bar, so a page edge there is hardly ever reached; the
+    // cursor leaving through the top is the push, and the bar comes down with the system's.
+    const out = (event: MouseEvent) => {
+      if (event.clientY <= 2 && document.documentElement.hasAttribute("data-window-fullscreen")) openEdge("top");
+      for (const edge of ["left", "right"] as const) leaveEdge(edge);
+    };
     const keys = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const now = readEdgePull();

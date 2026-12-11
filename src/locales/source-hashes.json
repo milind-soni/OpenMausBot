@@ -48862,8 +48862,6 @@
       "limits.gauge.fiveHour": "3c4e417f8d4c5887e4c4057a5fdd69fde112e79ab991e765068848f1cefc3891",
       "limits.gauge.week": "e78041ab51a818a22e2cfea6c15fe72e9e20092246f496f1670f7be3e42177a6",
       "limits.gauge.now": "fe18013d93d22f4f2a70344d30c00fe62d2ef29189ae5d25ccbda81fbd9c92b0",
-      "edgePull.keepOpen": "333f4727347bb91cb8f57b9fb206c412e4ad74a74bc88fbc53ac320bb9ddb132",
-      "edgePull.keptOpen": "5e786bd7b71377c1d36ee308a3f6a8425ad8ca7cea8902ded390fd3084d28b77",
       "edgePull.keepOpen.top": "d15c6264fe8045949c6f47c09169addfd4b17c1d4eac3b014d7ee852f8e9efc0",
       "edgePull.keepOpen.left": "dc35d645704b21f65ee6530653109bd3a458a90dc48dfe719e767c29b8236d94",
       "edgePull.keepOpen.right": "3cebf57b6211c8fd5d859a808bd31974929f8a5b38eeb598bd923e4bd4decaf2"

@@ -1,4 +1,4 @@
-import { Puzzle } from "lucide-react";
+import { Blocks } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/cn";
@@ -85,7 +85,7 @@ export function SidebarConnectApps({ circle = false }: { circle?: boolean }) {
       onClick={() => dispatch({ type: "togglePlugins", open: true })}
       className={circle ? SIMPLE_TOP_BUTTON : "group/apps flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full pl-4 pr-3 text-[14px] font-medium leading-5 text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:text-ink"}
     >
-      {circle ? <Puzzle size={16} aria-hidden="true" /> : <>
+      {circle ? <Blocks size={16} aria-hidden="true" /> : <>
         <span data-apps-label="" className="shrink-0 whitespace-nowrap">{label}</span>
         {/* The logos rest grey and apart, with no tile, so the sidebar's loudest colour is never an ad; hover brings the tiles and colour back.
             In a tight row the label stays whole and whole logos drop instead: they wrap onto a second line that the one-line

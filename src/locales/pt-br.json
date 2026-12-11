@@ -13681,8 +13681,6 @@
   "limits.gauge.fiveHour": "5h",
   "limits.gauge.week": "Semana",
   "limits.gauge.now": "Agora",
-  "edgePull.keepOpen": "Manter aberto",
-  "edgePull.keptOpen": "Mantido aberto",
   "edgePull.keepOpen.top": "Manter a barra superior aberta",
   "edgePull.keepOpen.left": "Manter a barra lateral aberta",
   "edgePull.keepOpen.right": "Manter as configurações do bot abertas"
