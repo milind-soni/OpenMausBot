@@ -68,10 +68,13 @@ function lineIdentity(line: string): string {
   return factIdentity(line.replace(LEARNED_LINE, ""));
 }
 
-export function planLearned(from: { botId: string; botName: string }, texts: readonly string[], aboutMe: string, today: string, now = Date.now()): LearnedFact[] {
+/** `ownProfile`: this About me is one person's own, not the server's one profile, so the records here (which are the
+ * server's: what was forgotten in it, and the facts removed from it) do not gate it. Without that, a passage the owner
+ * forgot would silence the same fact in every member's own About me, with no way for them to say it again. */
+export function planLearned(from: { botId: string; botName: string }, texts: readonly string[], aboutMe: string, today: string, now = Date.now(), ownProfile = false): LearnedFact[] {
   const file = load();
-  const known = new Set([...file.removed, ...aboutMe.split("\n").map(lineIdentity)]);
-  const forgotten = forgottenIn(file);
+  const known = new Set([...(ownProfile ? [] : file.removed), ...aboutMe.split("\n").map(lineIdentity)]);
+  const forgotten = ownProfile ? () => false : forgottenIn(file);
   const out: LearnedFact[] = [];
   for (const raw of texts) {
     const text = redactSecretsInText(raw.replace(/\s+/g, " ").trim()).slice(0, TEXT_MAX);

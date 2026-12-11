@@ -190,7 +190,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         patch.threadTitles.model = checked.selection;
       }
       // Set when the profile in this patch is the caller's own: held until the rest of the patch has passed, so a
-      // refused patch saves no part of it.
+      // refused patch saves no part of the profile it asked for. Telling whose profile it is does write one field of
+      // its own, the address of the caller's verified claim (host/cloud-team-host.ts selfHostedPerson), which the
+      // Settings read writes anyway and which the patch does not name.
       let saveOwnProfile: (() => void) | null = null;
       if (patch.profile && ownProfile) {
         // The address is the verified claim's; a profile names no other.

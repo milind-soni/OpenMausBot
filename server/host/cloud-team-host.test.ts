@@ -218,6 +218,36 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
       "null sends the fact to the server's one About me").toBeNull();
   });
 
+  it("records a device of the server's own before the profile names an address, so a later address keeps it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-device-before-owner-")); dirs.push(dir);
+    // The record, as host/person-names.ts keeps it: a key seen with a live no-email session, kept after it is revoked.
+    const recorded = new Set<string>();
+    let live = [personKey(DEVICE)];
+    let owner: string | undefined;
+    const host = createCloudTeamHost({
+      team: null, dataDir: dir, store: { groupByThread: () => undefined },
+      starters: new Map([["device-chat", personKey(DEVICE)]]), markers: new Set(["nobody"]),
+      selfHosted: {
+        member: (session) => selfHostedMember(session, owner), name: () => undefined,
+        ownerKey: () => (owner ? personKey({ id: "", email: owner }) : null),
+        ownDevice: (person) => {
+          if (recorded.has(person)) return true;
+          if (!live.includes(person)) return false;
+          recorded.add(person);
+          return true;
+        },
+      },
+    });
+    const server = { aboutMe: "The owner's own notes." };
+    expect(host.selfHostedThreadPerson("device-chat"), "nobody is a member yet, so the conversation is the server's").toBeNull();
+    expect(recorded.has(personKey(DEVICE)), "and the device was recorded all the same").toBe(true);
+    // The session is revoked, and only then does the owner type their address into the profile.
+    live = [];
+    owner = OWNER;
+    expect(host.selfHostedThreadPerson("device-chat"), "still the server's own, not a member's").toBeNull();
+    expect(host.profileFor("device-chat", server)).toBe(server);
+  });
+
   it("changes nothing on a server that keeps no per-person profiles", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-plain-")); dirs.push(dir);
     const plain = createCloudTeamHost({

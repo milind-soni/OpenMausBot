@@ -83,7 +83,9 @@ export interface PreferenceTarget {
   /** Their name on a Team Cloud, for the bot's words; none for the one person of a desktop or My Cloud. */
   person?: string;
   /** This About me is one person's own, not the server's one profile: the forgotten records and the removed-fact
-   * identity of the server's profile are not theirs to lift. Absent on the server's own target. */
+   * identity of the server's profile are neither theirs to lift nor applied to them (the save asks profile-learned.ts
+   * for its own records). Absent on the server's own target. It covers the save only: `forget` still writes the
+   * server's one record from any layer (rememberForgotten below), which is older than this and left as it is. */
   scoped?: true;
   /** Adds the line; 0 when it was there already or the person removed it before. */
   save(text: string): number;

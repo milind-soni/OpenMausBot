@@ -36,14 +36,14 @@ export function createPersonPreference<T extends Turn>(deps: PersonPreferenceDep
         const name = deps.personName(person);
         // Their own layer of this bot, which is how About me finds the person it belongs to.
         const layer = layerId(bot.id, memberAudience(person));
-        return { ...(name ? { person: name } : {}), scoped: true, save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text]) };
+        return { ...(name ? { person: name } : {}), scoped: true, save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text], { ownProfile: true }) };
       }
       if (!deps.userStarted(turn)) return null;
       const member = deps.selfHostedMember?.(turn.threadId) ?? null;
       if (!member) return { save: (text) => deps.aboutMe.learn({ botId: bot.id, botName: bot.name }, [text]) };
       const name = deps.selfHostedName?.(member);
       const layer = layerId(bot.id, memberAudience(member));
-      return { ...(name ? { person: name } : {}), scoped: true, save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text]) };
+      return { ...(name ? { person: name } : {}), scoped: true, save: (text) => deps.aboutMe.learn({ botId: layer, botName: bot.name }, [text], { ownProfile: true }) };
     },
   };
 }

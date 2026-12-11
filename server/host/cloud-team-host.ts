@@ -139,8 +139,12 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
    * where nobody is a member (host/person-names.ts selfHostedMember), so a conversation and a memory layer stay the
    * server's one profile's just as a session does. */
   const selfHostedOwnPerson = (person: string): boolean => {
+    // Asked first, and for its own sake: the device is recorded the moment it is seen (host/person-names.ts
+    // ownDevice), which must not wait for the server's profile to name an address. A device that starts a
+    // conversation before the owner types one in, and whose session is revoked after, is still the server's own.
+    const device = deps.selfHosted!.ownDevice(person);
     const owner = deps.selfHosted!.ownerKey();
-    return owner === null || person === owner || deps.selfHosted!.ownDevice(person);
+    return owner === null || person === owner || device;
   };
   /** Whose About me a turn on a self-hosted server gets: the member whose own conversation this is, which is the person
    * the server already records as its starter (server/thread-starters.ts). Nobody for a room, for a conversation with no

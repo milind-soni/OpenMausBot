@@ -7,7 +7,7 @@ const ADA = "p_ada0000000000000000000";
 const scout = { id: "scout", name: "Scout" };
 
 function make(team: boolean, requester: string | null) {
-  const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[]) => 1);
+  const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[], _opts?: { ownProfile?: boolean }) => 1);
   const preference = createPersonPreference<Turn>({
     team, aboutMe: { learn }, requester: () => requester, userStarted: (turn) => turn.origin === "user",
     personName: (person) => (person === ADA ? "Ada" : undefined),
@@ -21,7 +21,7 @@ describe("whose About me a preference goes to", () => {
     const target = preference.target({ threadId: "t1", generation: "g1", origin: "outside" }, scout)!;
     expect(target.person).toBe("Ada");
     expect(target.save("Reminders go to the task app")).toBe(1);
-    expect(learn).toHaveBeenCalledWith({ botId: `scout--member-${ADA}`, botName: "Scout" }, ["Reminders go to the task app"]);
+    expect(learn).toHaveBeenCalledWith({ botId: `scout--member-${ADA}`, botName: "Scout" }, ["Reminders go to the task app"], { ownProfile: true });
   });
 
   it("on a Team Cloud, no one when no one person's own words began the work", () => {
@@ -33,6 +33,7 @@ describe("whose About me a preference goes to", () => {
     const target = preference.target({ threadId: "t1", generation: "g1", origin: "user" }, scout)!;
     expect(target.person).toBeUndefined();
     target.save("Replies in German");
+    // No third argument: the server's one About me is the profile the forgotten records are about, so they gate it.
     expect(learn).toHaveBeenCalledWith({ botId: "scout", botName: "Scout" }, ["Replies in German"]);
     expect(preference.target({ threadId: "t2", generation: "g2", origin: "outside" }, scout), "a routine, a webhook or an outside app").toBeNull();
   });
@@ -41,7 +42,7 @@ describe("whose About me a preference goes to", () => {
 describe("whose About me a preference goes to on a self-hosted server", () => {
   const JO = "p_jo00000000000000000000";
   function selfHosted(member: string | null) {
-    const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[]) => 1);
+    const learn = vi.fn((_from: { botId: string; botName: string }, _texts: readonly string[], _opts?: { ownProfile?: boolean }) => 1);
     const preference = createPersonPreference<Turn>({
       team: false, aboutMe: { learn }, requester: () => null, userStarted: (turn) => turn.origin === "user",
       personName: () => undefined, selfHostedMember: () => member, selfHostedName: (person) => (person === JO ? "Jo" : undefined),
@@ -54,13 +55,22 @@ describe("whose About me a preference goes to on a self-hosted server", () => {
     const target = preference.target({ threadId: "jo-chat", generation: "g1", origin: "user" }, scout)!;
     expect(target.person).toBe("Jo");
     expect(target.save("Replies in German")).toBe(1);
-    expect(learn).toHaveBeenCalledWith({ botId: `scout--member-${JO}`, botName: "Scout" }, ["Replies in German"]);
+    expect(learn).toHaveBeenCalledWith({ botId: `scout--member-${JO}`, botName: "Scout" }, ["Replies in German"], { ownProfile: true });
   });
 
   it("the server's one About me in the owner's own conversation and in a room, exactly as before", () => {
     const { preference, learn } = selfHosted(null);
     preference.target({ threadId: "boss-chat", generation: "g1", origin: "user" }, scout)!.save("Replies in German");
     expect(learn).toHaveBeenCalledWith({ botId: "scout", botName: "Scout" }, ["Replies in German"]);
+  });
+
+  it("asks for the person's own records on a scoped save, so the server's forgotten passages do not gate it", () => {
+    const { preference, learn } = selfHosted(JO);
+    preference.target({ threadId: "jo-chat", generation: "g1", origin: "user" }, scout)!.save("Replies in German");
+    expect(learn.mock.calls[0]![2]).toEqual({ ownProfile: true });
+    const owner = selfHosted(null);
+    owner.preference.target({ threadId: "boss-chat", generation: "g1", origin: "user" }, scout)!.save("Replies in German");
+    expect(owner.learn.mock.calls[0]![2], "never for the server's one About me").toBeUndefined();
   });
 
   it("no one when no person's own message began the work, even in a member's conversation", () => {
