@@ -3,7 +3,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import formats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 
-import { announcementProblems, lf, MAX_DAYS_AHEAD, MAX_FILE_BYTES, MAX_IMAGE_BYTES, schemaText } from "./check-announcements.mjs";
+import { announcementProblems, lf, MAX_DAYS_AHEAD, MAX_FILE_BYTES, MAX_IMAGE_BYTES, promptsProblems, schemaText } from "./check-announcements.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const committed = read("announcements/announcements.json");
@@ -85,5 +85,32 @@ describe("what the check refuses", () => {
     expect(problems(edited, { previous: before })[0]).toMatch(/updatedAt did not move forward/);
     expect(problems({ ...edited, updatedAt: "2026-12-01T09:30:00Z" }, { previous: before })).toEqual([]);
     expect(problems(example, { previous: before }), "an unchanged file").toEqual([]);
+  });
+});
+
+describe("the upgrade prompts' switch", () => {
+  const flag = (off, updatedAt = "2026-12-09T00:00:00Z") => JSON.stringify({ updatedAt, off });
+
+  it("the committed file is valid", () => {
+    expect(promptsProblems(read("announcements/prompts.json"))).toEqual([]);
+  });
+
+  it("refuses a name no install knows, which would switch nothing off, and a shape an install would refuse", () => {
+    expect(promptsProblems(flag(["upgrade-cards", "cloud-popup"]), { now: NOW + 10 * DAY })).toEqual([]);
+    expect(promptsProblems(flag(["upgrade-card"]), { now: NOW + 10 * DAY })).toEqual(['announcements/prompts.json: off entry "upgrade-card" names no prompt']);
+    expect(promptsProblems("{")).toEqual(["announcements/prompts.json is not valid JSON"]);
+    expect(promptsProblems(JSON.stringify({ off: [] }))).toEqual(["announcements/prompts.json: updatedAt is not a date"]);
+  });
+
+  it("a change must move updatedAt forward, or installs keep the copy they have", () => {
+    const before = flag([]);
+    expect(promptsProblems(before, { previous: before, now: NOW + 10 * DAY })).toEqual([]);
+    expect(promptsProblems(flag(["cloud-popup"]), { previous: before, now: NOW + 10 * DAY })).toEqual(["announcements/prompts.json changed but updatedAt did not move forward; installs keep the copy with the newest updatedAt"]);
+    expect(promptsProblems(flag(["cloud-popup"], "2026-12-10T00:00:00Z"), { previous: before, now: NOW + 10 * DAY })).toEqual([]);
+  });
+
+  it("refuses an updatedAt in the future, which would hold every later edit back until then", () => {
+    expect(promptsProblems(flag([], "2027-12-09T00:00:00Z"), { now: NOW })).toEqual(["announcements/prompts.json: updatedAt is in the future; installs would refuse every later edit until then"]);
+    expect(promptsProblems(flag([], "2026-12-01T12:00:00Z"), { now: NOW }), "the day it is written").toEqual([]);
   });
 });

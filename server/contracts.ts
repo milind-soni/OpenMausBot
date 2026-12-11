@@ -139,8 +139,8 @@ export interface SendTurnInput {
   approvalModeNow?: () => ApprovalMode;
   /** Fresh owner selection, independent of execution approval and resume state. */
   toolScope?: ToolScope;
-  /** The engine's own picture tools are off for this turn: no person's message started it, or today's image cap is
-   * reached. A driver whose engine makes pictures under the person's sign-in turns that tool off. */
+  /** The engine's own picture tools are off for this turn: no person's message started it, or the bot has Images off.
+   * A driver whose engine makes pictures under the person's sign-in turns that tool off. */
   noEngineImages?: true;
   /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
   guestConfined?: boolean;

@@ -886,7 +886,7 @@ export function PhoneSetupFlowView({ controller }: { controller: PhoneSetupContr
 
   if (c.phase === "sign-in") {
     const unavailable = !c.account?.available;
-    const failed = c.account?.status === "error" || c.setupTimedOut;
+    const failed = (c.account?.status === "error" && c.account.problem !== "sign_in") || c.setupTimedOut; // An ended sign-in gets the email form, not Retry.
     return (
       <div className="mx-auto flex w-full max-w-[430px] flex-col">
         <button onClick={c.cancel} className="mb-4 flex w-fit items-center gap-1.5 text-[12px] text-ink-secondary hover:text-ink">

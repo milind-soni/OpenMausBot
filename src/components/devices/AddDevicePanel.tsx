@@ -5,11 +5,13 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Device, PrivateNetwork } from "@/lib/devices";
 import { DESKTOP_DOWNLOAD_URL } from "../../../shared/computer-ask";
+import { Segmented } from "../bot-panel/rows";
 import { OwnServerLink } from "../PlaceAddSheet";
-import { SettingsLinkRow, SettingsMark, SettingsRows } from "../SettingsPrimitives";
+import { SettingsMark } from "../SettingsPrimitives";
 import { networkLine, networkShort } from "./device-words";
 import type { SettingsShell } from "../settings/settings-shell";
 import type { NetworkAction } from "./DeviceRows";
+import { DeviceMoveControls } from "./DeviceMoveBots";
 import { CommandRow, PairCodePanel, SERVER_COMMANDS } from "./PairCodePanel";
 import { StatusMark } from "./device-parts";
 import { ServerSetup } from "./ServerSetup";
@@ -30,6 +32,7 @@ export const withinPage = (element: Element | null) =>
   !element || element === document.body || Boolean(element.closest("[data-settings-page-body], [data-settings-header], [data-add-panel], [data-devices-page]"));
 
 export type AddKind = "phone" | "computer" | "server" | "cloud";
+type ComputerDirection = "connect" | "share";
 
 const CARD = "settings-card relative flex flex-col gap-5 rounded-[12px] bg-menu p-4 after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:shadow-[inset_0_0_0_0.5px_var(--settings-edge)] after:content-['']";
 const BODY = "text-[13px] leading-[18px] text-ink-secondary";
@@ -60,7 +63,7 @@ function Steps({ children }: { children: ReactNode }) {
 const stepLine = (network: PrivateNetwork) => (network.state === "unknown" ? t("devicesPage.network.line.setUpChecks")
   : network.state === "not-installed" ? t("devicesPage.network.line.notInstalled") : networkLine(network));
 
-/** The private network's state and its one button, as a step of adding a computer. */
+/** The private network's state and its one button, as a step of sharing this computer over Tailscale. */
 function NetworkStep({ network, action, waiting, onCheck, checking }: { network: PrivateNetwork; action: NetworkAction | null; waiting: boolean; onCheck?: () => void; checking: boolean }) {
   return (
     <div data-add-network={waiting ? "waiting" : network.state} className="flex flex-col items-start gap-2">
@@ -76,7 +79,7 @@ function NetworkStep({ network, action, waiting, onCheck, checking }: { network:
   );
 }
 
-/** A device that joined while this panel was open: the confirmation, and Done back to the list with it open. */
+/** A device that joined while this panel was open: confirmation, optional quick bot move, and Done back to the list. */
 function Connected({ device, onDone }: { device: Device; onDone: (id: string) => void }) {
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { done.current?.focus(); }, []);
@@ -87,14 +90,69 @@ function Connected({ device, onDone }: { device: Device; onDone: (id: string) =>
         {t("devicesPage.addFlow.connected", { name: device.name })}
       </span>
       <p className={BODY}>{t("devicesPage.addFlow.connectedLine")}</p>
+      {!device.here && <DeviceMoveControls device={device} />}
       <button ref={done} type="button" data-add-done="" className="ui-button ui-button-primary" onClick={() => onDone(device.id)}>{t("devices.pair.done")}</button>
+    </div>
+  );
+}
+
+interface ModeOption {
+  kind: AddKind;
+  title: string;
+  subtitle: string;
+  icon: ReactNode;
+}
+
+function ModeCards({ options, selected, compact, onChoose }: {
+  options: readonly ModeOption[];
+  selected: AddKind | null;
+  compact: boolean;
+  onChoose: (kind: AddKind) => void;
+}) {
+  return (
+    <div
+      data-add-mode-cards=""
+      className={cn(
+        "grid gap-2.5",
+        compact
+          ? options.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"
+          : "grid-cols-1 sm:grid-cols-2",
+      )}
+    >
+      {options.map((option) => {
+        const active = selected === option.kind;
+        return (
+          <button
+            key={option.kind}
+            type="button"
+            data-add-kind={option.kind}
+            aria-pressed={active}
+            onClick={() => onChoose(option.kind)}
+            className={cn(
+              "group relative flex cursor-pointer text-start rounded-xl bg-menu transition-colors duration-[120ms] motion-reduce:transition-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus",
+              compact ? "flex-row items-center gap-2.5 px-3 py-2.5" : "flex-col items-start gap-2 p-4",
+              active
+                ? "bg-ink/[0.06] shadow-[inset_0_0_0_1px_var(--color-accent)]"
+                : "shadow-[inset_0_0_0_0.5px_var(--settings-edge)] hover:bg-menu-hover",
+            )}
+          >
+            <span aria-hidden="true" className={cn("flex shrink-0 items-center justify-center", active ? "text-accent-text" : "text-ink-secondary")}>
+              {compact ? option.icon : <SettingsMark>{option.icon}</SettingsMark>}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className={cn("truncate font-medium leading-5 text-ink", compact ? "text-[13px]" : "text-[14px]")}>{option.title}</span>
+              {!compact && <span className="text-[13px] leading-[18px] text-ink-secondary">{option.subtitle}</span>}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
 const GROUP_OF: Record<AddKind, (device: Device) => boolean> = {
   phone: (device) => device.kind === "phone",
-  computer: (device) => device.kind === "laptop" || device.kind === "desktop",
+  computer: (device) => device.kind === "laptop" || device.kind === "desktop" || device.kind === "server",
   server: (device) => device.kind === "server" || device.kind === "desktop",
   cloud: (device) => device.kind === "cloud",
 };
@@ -130,22 +188,21 @@ export interface AddDeviceProps {
 }
 
 /**
- * Add a device, in the page: what kind, then that kind's few steps, numbered, with the next one always in view, and a
- * confirmation once the new device shows up. Back (or Escape) goes up one step and then to the list. Nothing opens over
- * Settings: a phone on This computer gets its own steps, a server Connect to another computer's own form.
+ * Add a device, in the page: clean selectable mode cards (Phone, Computer, Your own server, Cloud) with the active
+ * kind's streamlined form right below. Back (or Escape) steps cleanly back and returns focus.
  */
 export function AddDevicePanel(props: AddDeviceProps) {
   const { here, cloud, devices, network, networkAction, tailnetAddress, start, onBack, onConnected, phoneSteps, canConnectServer, onGetCloud, onCheck, checking = false, setSub } = props;
   const [kind, setKind] = useState<AddKind | null>(start);
+  const [computerDir, setComputerDir] = useState<ComputerDirection>(() => (canConnectServer && !cloud ? "connect" : "share"));
   // The devices there before this step, read once every source has answered: one that joins after is the new one.
   const [known, setKnown] = useState<ReadonlySet<string> | null>(() => (props.loaded ? new Set(devices.map((device) => device.id)) : null));
   useEffect(() => { if (props.loaded && !known) setKnown(new Set(devices.map((device) => device.id))); }, [props.loaded, known, devices]);
   const heading = useRef<HTMLDivElement>(null);
   const left = useRef<AddKind | null>(null);
-  // Keys move focus to the step's first control; a pointer leaves it on the step itself, with no ring.
   const keys = useRef(props.viaKeys ?? false);
   const choose = (next: AddKind) => { keys.current = lastInputWasKeys(); setKind(next); };
-  // Into a step, focus goes to its heading; back on the choices, to the choice just left.
+
   useEffect(() => {
     const panel = heading.current?.parentElement;
     const chosen = !kind && left.current ? panel?.querySelector<HTMLElement>(`[data-add-kind="${left.current}"]`) : null;
@@ -153,23 +210,24 @@ export function AddDevicePanel(props: AddDeviceProps) {
     document.querySelector("[data-settings-scroll]")?.scrollTo?.({ top: 0 });
     (chosen ?? first ?? heading.current)?.focus({ preventScroll: true });
   }, [kind]);
+
   const back = () => {
     if (kind && !start) { left.current = kind; setKind(null); return; }
     onBack();
   };
   const backTo = kind && !start ? t("devicesPage.add") : t("settings.page.devices");
   const [serverByHand, setServerByHand] = useState(false);
-  // Setting a server up has its own Ready; the generic one is for a server connected by hand.
-  const joined = kind && known && (kind !== "server" || serverByHand || !window.ogb?.serverInstall) ? devices.find((device) => !known.has(device.id) && GROUP_OF[kind](device)) : undefined;
+  const joined = kind && known && (kind !== "server" || serverByHand || !window.ogb?.serverInstall)
+    ? devices.find((device) => !known.has(device.id) && GROUP_OF[kind](device))
+    : undefined;
   const shared = network?.state === "ready" && network.shared;
   const networkReady = Boolean(shared && tailnetAddress);
-  // On and shared, but nothing answers at the address yet: the step is to check again.
   const stepAction: NetworkAction | null = shared && !tailnetAddress ? (onCheck ? { label: t("remote.checkAgain"), run: onCheck, busy: checking } : null) : networkAction;
   const title = kind ? t(TITLE[kind]) : t("devicesPage.add");
   const lede = kind ? t(kind === "server" && !serverByHand && window.ogb?.serverInstall ? "serverSetup.lede" : LEDE[kind], { app: productName() }) : t("devicesPage.addFlow.chooseLede");
   const backRef = useRef(back);
   backRef.current = back;
-  // Escape steps back wherever focus is in this page or its header (or nowhere, after a step swapped), never past it.
+
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !withinPage(document.activeElement)) return;
@@ -184,6 +242,15 @@ export function AddDevicePanel(props: AddDeviceProps) {
     setSub?.({ title, back: backTo, onBack: () => backRef.current() });
   }, [setSub, title, backTo]);
   useEffect(() => () => setSub?.(null), [setSub]);
+
+  const savedAddresses = devices.flatMap((device) => (device.address ? [device.address] : []));
+  const modeOptions: ModeOption[] = [
+    { kind: "phone", title: t("devicesPage.add.phone"), subtitle: t("devicesPage.add.phoneLine", { app: productName() }), icon: <Smartphone size={16} /> },
+    { kind: "computer", title: t("devicesPage.add.computer"), subtitle: t("devicesPage.add.computerLine"), icon: <Laptop size={16} /> },
+    { kind: "server", title: t("devicesPage.add.server"), subtitle: t("devicesPage.add.serverLine"), icon: <Server size={16} /> },
+    ...(onGetCloud ? [{ kind: "cloud" as const, title: t("devicesPage.add.cloud"), subtitle: t("devicesPage.add.cloudAlwaysOn"), icon: <Cloud size={16} /> }] : []),
+  ];
+
   return (
     <div data-add-panel="" data-add-step={kind ?? "choose"} className="flex flex-col gap-4">
       <div ref={heading} tabIndex={-1} role="group" aria-label={title} className="flex flex-col gap-1 px-4 outline-none!">
@@ -196,38 +263,51 @@ export function AddDevicePanel(props: AddDeviceProps) {
         </>}
         <p className={BODY}>{lede}</p>
       </div>
-      {!kind && (
-        <SettingsRows icons>
-          <SettingsLinkRow leading={<SettingsMark><Smartphone /></SettingsMark>} title={t("devicesPage.add.phone")} subtitle={t("devicesPage.add.phoneLine", { app: productName() })} onClick={() => choose("phone")} data={{ "data-add-kind": "phone" }} />
-          <SettingsLinkRow leading={<SettingsMark><Laptop /></SettingsMark>} title={t("devicesPage.add.computer")} subtitle={t("devicesPage.add.computerLine")} onClick={() => choose("computer")} data={{ "data-add-kind": "computer" }} />
-          <SettingsLinkRow leading={<SettingsMark><Server /></SettingsMark>} title={t("devicesPage.add.server")} subtitle={t("devicesPage.add.serverLine")} onClick={() => choose("server")} data={{ "data-add-kind": "server" }} />
-          {onGetCloud && <SettingsLinkRow leading={<SettingsMark><Cloud /></SettingsMark>} title={t("devicesPage.add.cloud")} subtitle={t("devicesPage.add.cloudAlwaysOn")} onClick={() => choose("cloud")} data={{ "data-add-kind": "cloud" }} />}
-        </SettingsRows>
-      )}
+
+      <ModeCards options={modeOptions} selected={kind} compact={kind !== null} onChoose={choose} />
+
       {kind && (
         <div data-add-card="" className={CARD}>
           {joined ? <Connected device={joined} onDone={(id) => onBack(id)} /> : <>
             {kind === "phone" && (phoneSteps ?? <PairCodePanel kind="phone" address={null} onConnected={onConnected} cloudHome={cloud} advanced={props.advanced} />)}
             {kind === "computer" && (cloud
               ? <p className={BODY}>{t("devicesPage.addFlow.computerCloud", { app: productName() })}</p>
-              : <Steps>
-                {here && network && <Step n={1} title={t("devicesPage.addFlow.networkFirst")} state={networkReady ? "done" : "now"}>
-                  {!networkReady && <>
-                    <p data-add-network-why="" className={BODY}>{t("devicesPage.addFlow.networkWhy", { app: productName() })}</p>
-                    <NetworkStep network={network} action={stepAction} waiting={Boolean(shared && !tailnetAddress)} onCheck={onCheck} checking={checking} />
-                  </>}
-                </Step>}
-                <Step n={here && network ? 2 : 1} title={t(here && network ? "devicesPage.addFlow.installOther" : "devicesPage.addFlow.installStep", { app: productName() })} state={!here || networkReady ? "now" : "later"}>
-                  {here && network && <p data-add-install-why="" className={BODY}>{t("devicesPage.addFlow.installOtherLine")}</p>}
-                  <span className="flex flex-wrap gap-2">
-                    <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className="ui-button ui-button-sm w-fit">{t("computerAsk.action.getApp", { app: productName() })}</a>
-                    {here && network && <a href={TAILSCALE_GET} target="_blank" rel="noreferrer" className="ui-button ui-button-sm w-fit">{t("remote.tailscale.getIt")}</a>}
-                  </span>
-                </Step>
-                <Step n={here && network ? 3 : 2} title={t("devicesPage.addFlow.pasteStep")} state={!here || networkReady ? "now" : "later"}>
-                  <PairCodePanel kind="computer" address={tailnetAddress} onConnected={onConnected} />
-                </Step>
-              </Steps>)}
+              : <div className="flex flex-col gap-4">
+                {canConnectServer && (
+                  <Segmented<ComputerDirection>
+                    label={t("devicesPage.addFlow.computerModeLabel")}
+                    attr="data-add-computer-mode"
+                    value={computerDir}
+                    onChange={setComputerDir}
+                    options={[
+                      { value: "connect", label: t("devicesPage.addFlow.computerConnect") },
+                      { value: "share", label: t("devicesPage.addFlow.computerShare") },
+                    ]}
+                  />
+                )}
+                {canConnectServer && computerDir === "connect" ? (
+                  <OwnServerLink inline onBack={null} onConnected={onConnected} excludeAddresses={savedAddresses} />
+                ) : (
+                  <Steps>
+                    {here && network && <Step n={1} title={t("devicesPage.addFlow.networkFirst")} state={networkReady ? "done" : "now"}>
+                      {!networkReady && <>
+                        <p data-add-network-why="" className={BODY}>{t("devicesPage.addFlow.networkWhy", { app: productName() })}</p>
+                        <NetworkStep network={network} action={stepAction} waiting={Boolean(shared && !tailnetAddress)} onCheck={onCheck} checking={checking} />
+                      </>}
+                    </Step>}
+                    <Step n={here && network ? 2 : 1} title={t(here && network ? "devicesPage.addFlow.installOther" : "devicesPage.addFlow.installStep", { app: productName() })} state={!here || networkReady ? "now" : "later"}>
+                      {here && network && <p data-add-install-why="" className={BODY}>{t("devicesPage.addFlow.installOtherLine")}</p>}
+                      <span className="flex flex-wrap gap-2">
+                        <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className="ui-button ui-button-sm w-fit">{t("computerAsk.action.getApp", { app: productName() })}</a>
+                        {here && network && <a href={TAILSCALE_GET} target="_blank" rel="noreferrer" className="ui-button ui-button-sm w-fit">{t("remote.tailscale.getIt")}</a>}
+                      </span>
+                    </Step>
+                    <Step n={here && network ? 3 : 2} title={t("devicesPage.addFlow.pasteStep")} state={!here || networkReady ? "now" : "later"}>
+                      <PairCodePanel kind="computer" address={tailnetAddress} onConnected={onConnected} />
+                    </Step>
+                  </Steps>
+                )}
+              </div>)}
             {kind === "server" && <ServerSetup advanced={props.advanced === true} byHand={serverByHand} onByHand={setServerByHand}
               onFinished={(id) => onBack(id ? `place:${id}` : undefined)} manual={<Steps>
               <Step n={1} title={t("devicesPage.addFlow.serverRunTerminal")}>
@@ -237,7 +317,7 @@ export function AddDevicePanel(props: AddDeviceProps) {
               </Step>
               <Step n={2} title={t("devicesPage.addFlow.pasteLink")}>
                 {canConnectServer
-                  ? <OwnServerLink inline onBack={null} onConnected={onConnected} />
+                  ? <OwnServerLink inline onBack={null} onConnected={onConnected} excludeAddresses={savedAddresses} />
                   : <p className={BODY}>{t("devicesPage.addFlow.serverDesktopOther", { app: productName() })}</p>}
               </Step>
             </Steps>} />}

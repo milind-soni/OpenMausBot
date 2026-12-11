@@ -30,7 +30,8 @@ import { callStarted } from "@/lib/product-events";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { callCapabilityHelp, type CallCapabilityHelp } from "@/lib/call-capability";
 import { onCallStartRequest } from "@/lib/call-start-request";
-import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
+import { callSpeechEndFix, callSpeechEndNote, listenKeyId, missingListenKey, speechBridge } from "@/lib/speech";
+import { callPauseMs } from "../../shared/live-call";
 import { openKeySettings } from "./keys/key-focus";
 import { VoiceSetupDialog } from "./lazy-screens";
 import { openBotSettings } from "./bot-panel/panel-link";
@@ -579,6 +580,9 @@ function Call({ bot }: { bot: Bot }) {
     if (alive.current) setPhase(next);
   }, []);
 
+  const endpointMs = useRef(callPauseMs(config?.tts?.callPauseMs));
+  endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
+
   const hush = useCallback(() => {
     void bridge?.speechStop();
   }, [bridge]);
@@ -589,7 +593,7 @@ function Call({ bot }: { bot: Bot }) {
     setHeard("");
     setNote(null);
     if (mutedRef.current) return;
-    void bridge?.speechStart({ endpointMs: CALL_ENDPOINT_MS }).catch(() => {
+    void bridge?.speechStart({ endpointMs: endpointMs.current }).catch(() => {
       if (alive.current && currentCall() === bot.id) {
         setNote(t("call.turns.micFailed"));
       }

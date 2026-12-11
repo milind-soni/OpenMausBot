@@ -6,7 +6,7 @@ import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { leaveSidePanel, sidePanelCls, useSidePanelLeave } from "./side-panel";
+import { holdSidePanelForHandoff, leaveSidePanel, sidePanelCls, useSidePanelLeave } from "./side-panel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -142,6 +142,54 @@ describe("closing a side panel beside the chat", () => {
     expect(leaving()).toHaveLength(0);
   });
 
+  it("holds still for the panel it hands off to, and gives it the room the moment it arrives", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      holdSidePanelForHandoff();
+      const aside = panel();
+      leaveSidePanel(aside);
+      aside.remove();
+      await Promise.resolve();
+      expect(leaving()).toHaveLength(1);
+      vi.advanceTimersByTime(1199);
+      expect(animate).not.toHaveBeenCalled();
+      row.append(document.createElement("aside"));
+      await Promise.resolve();
+      expect(leaving()).toHaveLength(0);
+      vi.advanceTimersByTime(10);
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("slides out after 1.2s when the panel it held for never comes, and holds only the next close", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      holdSidePanelForHandoff();
+      const held = panel();
+      leaveSidePanel(held);
+      held.remove();
+      await Promise.resolve();
+      vi.advanceTimersByTime(1199);
+      expect(animate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(animate).toHaveBeenCalledOnce();
+      finish();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(leaving()).toHaveLength(0);
+
+      const next = panel();
+      leaveSidePanel(next);
+      next.remove();
+      await Promise.resolve();
+      expect(animate).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a panel that is still in the page alone", async () => {
     const aside = panel();
     leaveSidePanel(aside);
@@ -155,15 +203,26 @@ describe("closing a side panel beside the chat", () => {
 describe("the panel's way in", () => {
   it("slides in at its full width from md up, floating or beside the chat, and holds still with reduced motion", () => {
     for (const overlay of [false, true]) {
-      const cls = sidePanelCls(overlay, true);
+      const cls = sidePanelCls(overlay, "bot");
       expect(cls).toContain("md:animate-panel-beside-in");
       expect(cls).toContain("md:w-(--side-panel-w)");
-      expect(cls).toContain("[--side-panel-w:320px]");
+      expect(cls).toContain("[--side-panel-w:370px]");
       expect(cls).toContain("motion-reduce:animate-none");
     }
-    expect(sidePanelCls(false, false)).toContain("[--side-panel-w:min(420px,42vw)]");
-    expect(sidePanelCls(false), "beside the chat it comes from the left in right-to-left").toContain("rtl:[--side-panel-toward:-1]");
-    expect(sidePanelCls(true), "a floating panel is pinned right in both directions").not.toContain("--side-panel-toward");
+    expect(sidePanelCls(false, "room")).toContain("[--side-panel-w:320px]");
+    expect(sidePanelCls(false, "advanced")).toContain("[--side-panel-w:min(420px,42vw)]");
+    expect(sidePanelCls(false, "bot"), "beside the chat it comes from the left in right-to-left").toContain("rtl:[--side-panel-toward:-1]");
+    expect(sidePanelCls(true, "bot"), "a floating panel is pinned right in both directions").not.toContain("--side-panel-toward");
+  });
+
+  it("draws Simple's panels flat beside the chat, and Advanced's or a floating one raised", () => {
+    for (const kind of ["bot", "room"] as const) {
+      expect(sidePanelCls(false, kind)).toContain("bg-app");
+      expect(sidePanelCls(false, kind)).not.toContain("bg-panel");
+      expect(sidePanelCls(true, kind)).toContain("bg-panel");
+    }
+    expect(sidePanelCls(false, "advanced")).toContain("bg-panel");
+    expect(sidePanelCls(true, "advanced")).toContain("bg-panel");
   });
 
   it("moves only on the compositor", () => {

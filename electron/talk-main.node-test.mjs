@@ -17,7 +17,7 @@ const json = body => Promise.resolve(new Response(JSON.stringify(body), { status
 const names = windows => windows.map(win => win?.name ?? null);
 const englishLabels = { labels: TALK_LABELS, dismiss: "Dismiss", release: "Let go to send" };
 
-function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined } = {}) {
+function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, remote = false, register, serve = () => undefined, language } = {}) {
   const h = { handlers: new Map(), guards: new Map(), started: [], stopped: [], finished: [], requests: [], links: [], reveals: 0, log: [],
     registered: new Map(), windows: [], busy: false, fail: {}, away: false, starting: false };
   const owners = new Map();
@@ -49,7 +49,7 @@ function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, r
   const guard = kind => (channel, handler) => { h.guards.set(channel, kind); return handler; };
   h.talk = installTalk({
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
-    localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech,
+    localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language,
     speech: {
       start: (target, options) => { h.started.push([target, options]); },
       stop: failing("stop", owner => { h.stopped.push(owner); }),
@@ -113,6 +113,17 @@ test("every microphone channel answers only this computer's page; a call can be 
     "talk-shortcut:state": "localOnly", "talk-shortcut:set": "localOnly", "call:active": "localOrHome",
   });
   assert.deepEqual([...handlers.keys()], [...guards.keys()]);
+});
+
+test("dictation listens in the app's own language setting, never one a page names", () => {
+  const chosen = harness({ windowsSpeech: true, appleSpeech: false, language: () => "es" });
+  chosen.handle("speech:start", { sender: chosen.page("page").webContents }, { endpointMs: 900, language: "de" });
+  chosen.handle("speech:start", { sender: chosen.page("plain").webContents });
+  assert.deepEqual(chosen.started.map(([, options]) => options), [{ endpointMs: 900, language: "es" }, { language: "es" }]);
+
+  const system = harness({ windowsSpeech: true, appleSpeech: false, language: () => "" });
+  system.handle("speech:start", { sender: system.page("page").webContents }, { language: "de" });
+  assert.deepEqual(system.started.map(([, options]) => options), [{}]);
 });
 
 test("a page's speech stop and finish name that page's own window, so they touch only the session it started", () => {

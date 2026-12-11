@@ -460,3 +460,53 @@ describe("on a Windows server", () => {
     }
   });
 });
+
+describe("every never-list class on every automatic path", () => {
+  const cases = [
+    ["rm -rf /", "delete-root", "recursive delete of the filesystem root"],
+    ["rm -rf ~", "delete-home", "recursive delete of the home directory"],
+    ["rm -rf /etc", "delete-system-directory", "recursive delete of /etc"],
+    ["mkfs.ext4 /dev/sda1", "format-disk", "formatting a disk"],
+    ["dd if=/dev/zero of=/dev/sda bs=1M", "overwrite-disk", "overwriting a disk device"],
+    [":(){ :|:& };:", "fork-bomb", "a fork bomb"],
+  ] as const;
+
+  it.each(cases)("%s", async (command, rule, label) => {
+    bindSafetyFloor(() => ON, undefined, HOST);
+
+    const floored = request(command);
+    expect(floored.blocked).toBe(true);
+    await floored.settled;
+    expect(floored.adapter.answers).toEqual([{
+      threadId: floored.threadId,
+      requestId: "request-1",
+      decision: { behavior: "deny", message: expect.stringContaining(`Blocked by the safety floor: ${label}.`) },
+    }]);
+    expect(await floored.rows()).toEqual([
+      expect.objectContaining({ decision: "auto-denied", source: "safety-floor", rule }),
+    ]);
+
+    const threadId = `thread-every-${rule}`;
+    expect(floorBlockForToolCall({ threadId, botId: "bot-9", tool: "computer_exec", input: { command } })).toMatchObject({
+      rule,
+      line: `Blocked by the safety floor: ${label}`,
+    });
+    await flushDecisionLog(DATA_DIR);
+    expect(readDecisions(DATA_DIR, 200).filter((row) => row.threadId === threadId)).toEqual([
+      expect.objectContaining({ decision: "auto-denied", source: "safety-floor", rule }),
+    ]);
+
+    expect(safetyFloorClears(command)).toBe(false);
+  });
+
+  it("leaves every never-list class alone while the floor is off", () => {
+    bindSafetyFloor(() => ({}));
+    for (const [command, rule] of cases) {
+      const floored = request(command);
+      expect(floored.blocked).toBe(false);
+      const threadId = `thread-every-off-${rule}`;
+      expect(floorBlockForToolCall({ threadId, botId: "bot-9", tool: "computer_exec", input: { command } })).toBeNull();
+      expect(safetyFloorClears(command)).toBe(true);
+    }
+  });
+});

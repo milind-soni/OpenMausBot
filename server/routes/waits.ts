@@ -125,13 +125,12 @@ export function parseWaitRequest(body: unknown, home: string): { ok: true; reque
 export function waitSourceRefusal(turn: {
   owned: boolean; room: boolean; depth: number; handedOff: boolean; routineRun: boolean; outsideDriven: boolean; personStarted: boolean; guest: boolean;
   op?: "create" | "cancel"; assignmentId?: string; waitContinuation?: boolean;
-  /** A Cloud home confines outside work; off a Cloud its record only stops a level travelling (outside-lineage.ts). */
   cloudHome?: boolean;
 }): string | null {
   if (!turn.owned) return WAIT_MESSAGES.notYours;
   if (turn.room) return WAIT_MESSAGES.room;
   if (turn.waitContinuation && turn.routineRun && turn.depth === 0 && !turn.handedOff && !turn.guest && turn.op === "create") return null;
-  // Off a Cloud, mail read or work handed on from such a conversation does not undo the person's own request that started this turn.
+  // Off a Cloud a person's own request stands, whatever outside event's work runs alongside it.
   const outside = turn.outsideDriven && (turn.cloudHome !== false || !turn.personStarted);
   if (turn.routineRun || outside) return WAIT_MESSAGES.notPerson;
   if (turn.depth > 0 || turn.handedOff) {
@@ -181,6 +180,7 @@ export interface WaitRouteContext {
   guest: () => boolean;
   /** Whose turn this provably is, kept on the wait it sets (wait-host.ts waitSetBy); absent or undefined, nobody's. */
   setBy?: () => WaitSetBy | undefined;
+  lends?: () => boolean;
   peer: (nameOrId: string) => { id: string; name: string } | "self" | null;
   /** Why no bot here has that name: where it lives among the person's other places, or that bots work as one place. */
   elsewhere?: (name: string) => { where: string } | { hint: string } | null;
@@ -254,6 +254,7 @@ export function createWaitRoutes(deps: { waits: Pick<WaitManager, "create" | "li
       hours: request.hours,
       ...(assignmentId ? { assignmentId } : {}),
       ...(ctx.setBy ? { setBy: ctx.setBy } : {}),
+      ...(ctx.lends ? { lends: ctx.lends } : {}),
       ...(assignmentId || continuation ? {
         stillAllowed: () => {
           if (assignmentId && ctx.assignmentId?.() !== assignmentId) return WAIT_MESSAGES.notPerson;

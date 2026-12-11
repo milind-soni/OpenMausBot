@@ -165,7 +165,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
       <PlaceIcon place={where} size={12} className="text-ink-tertiary" />
       <ChevronDown size={12} className={cn("text-ink-tertiary transition-transform", shown && "rotate-180")} />
     </button>
-  ) : <SimpleModelTrigger {...triggerProps} active={active} selection={selection} attention={undefined} contained={false} size="md" folded={folded} summary={summary} badge={badge} />;
+  ) : <SimpleModelTrigger {...triggerProps} active={active} selection={selection} attention={undefined} contained={false} size="md" folded={folded} summary={summary} badge={badge} usage={false} />;
 
   const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.defaultPrevented || !(event.target instanceof HTMLElement)) return;

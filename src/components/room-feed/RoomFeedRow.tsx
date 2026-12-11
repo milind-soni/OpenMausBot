@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState } from "react";
 import { MoreHorizontal, Pin } from "lucide-react";
-import type { RoomThreadSpeaker } from "../../../shared/room-threads";
-import { splitTranscriptCitations } from "@/lib/citations";
+import type { RoomThreadLine, RoomThreadSpeaker } from "../../../shared/room-threads";
+import { splitTranscriptCitations, withoutCutCitationMarker } from "@/lib/citations";
 import { cn } from "@/lib/cn";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
 import { opensRowMenuFromKey } from "@/lib/bulk-select";
@@ -28,6 +28,8 @@ export interface FeedRowData {
   replies: number;
   lastReplyAt: number | null;
   repliers: RoomThreadSpeaker[];
+  /** The thread's last replies, oldest first, shown under its first line. */
+  latest?: RoomThreadLine[];
   /** Waiting for the person wins over unread. */
   mark: "waiting" | "unread" | null;
   /** The bot answering in it now. */
@@ -88,16 +90,16 @@ function Name({ who: speaker }: { who: Who }) {
     className={cn("min-w-0 truncate text-[13px] font-semibold leading-[18px]", known ? "bot-identity" : "text-ink-secondary")}>{speaker.name}</span>;
 }
 
-/** What the first line says, without the markers an attachment or a quote leaves in a person's text. */
-function previewText(row: FeedRowData, bot: boolean): string {
-  const text = bot ? stripLeakedSystemHarnessMessages(row.text) : splitTranscriptAttachments(splitTranscriptCitations(row.text).display).display;
+/** What a line says, without the markers an attachment or a quote leaves in a person's text. */
+function previewText(line: { text: string; clipped?: boolean }, bot: boolean): string {
+  const text = bot ? stripLeakedSystemHarnessMessages(line.text) : splitTranscriptAttachments(splitTranscriptCitations(line.clipped ? withoutCutCitationMarker(line.text) : line.text).display).display;
   const trimmed = text.trim();
   if (!trimmed) return "";
-  return row.clipped ? `${trimmed.trimEnd()}…` : trimmed;
+  return line.clipped ? `${trimmed.trimEnd()}…` : trimmed;
 }
 
-/** One thread in a room's feed: its first line and who said it, then how many replies it has, who wrote them and when
- * the last came. The whole row opens the thread beside the feed. */
+/** One thread in a room's feed: its first line and who said it, its last replies, then how many replies it has, who
+ * wrote them and when the last came. The whole row opens the thread beside the feed. */
 export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, yourPicture, now, open, onOpen, actions }: {
   row: FeedRowData;
   /** The room, which the menu's thread link names. */
@@ -134,12 +136,17 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
     const seen = new Set<string>();
     return row.repliers.map((one) => who(one, bots, you, yourPicture)).filter((one) => !seen.has(one.key) && Boolean(seen.add(one.key))).slice(0, FACES);
   }, [row.repliers, bots, you, yourPicture]);
+  const latest = useMemo(() => (row.latest ?? []).map((line) => {
+    const fromBotLine = "botId" in line.speaker;
+    const said = previewText(line, fromBotLine);
+    return { who: who(line.speaker, bots, you, yourPicture), bot: fromBotLine, text: fromBotLine ? plainPreviewText(said) : said };
+  }), [row.latest, bots, you, yourPicture]);
   const workingBot = row.workingBotId ? bots.find((bot) => bot.id === row.workingBotId) : undefined;
   const replies = row.replies === 1 ? t("room.feed.replyOne") : t("room.feed.replyMany", { count: row.replies });
   const markLabel = row.mark === "waiting" ? t("sidebar.preview.waiting") : row.mark === "unread" ? t("task.unread") : null;
   // A work status stands where "Closed" would; a bot working on it now is already said by the line under it.
   const work = row.work && !row.archived && !(row.work.kind === "working" && row.working) ? row.work : null;
-  const label = [heading, speaker.name, text || t("room.feed.attachment"), row.replies > 0 ? replies : t("room.feed.noReplies"), row.owner ? t("room.thread.owner", { name: row.owner.name }) : null, work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
+  const label = [heading, speaker.name, text || t("room.feed.attachment"), ...latest.map((line) => `${line.who.name}, ${line.text || t("room.feed.attachment")}`), row.replies > 0 ? replies : t("room.feed.noReplies"), row.owner ? t("room.thread.owner", { name: row.owner.name }) : null, work ? work.label : row.closedBy ? t("task.closed") : null, markLabel].filter(Boolean).join(", ");
   const quiet = row.archived || Boolean(row.closedBy);
   const openMenuAt = (x: number, y: number) => setMenu(threadMenuAt(x, y));
   const rename = (title: string | null) => {
@@ -181,6 +188,13 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
                 : <div className="whitespace-pre-wrap"><ThreadRefText text={text} peers={bots} everyone /></div>}
           </div>
         </>)}
+        {!renaming && latest.length > 0 && <ul data-feed-latest="" className="mt-1.5 flex flex-col gap-1 border-s-2 border-ink/[0.08] ps-2.5">
+          {latest.map((line, index) => <li key={index} dir="auto" className="flex min-w-0 items-start gap-1.5 text-[13px] leading-[18px]">
+            <span className="mt-px inline-flex shrink-0"><Face who={line.who} size={16} /></span>
+            <span className="line-clamp-2 min-w-0 text-ink-secondary [overflow-wrap:anywhere]"><span className="font-semibold text-ink">{line.who.name}</span>{" "}
+              {!line.text ? t("room.feed.attachment") : line.bot ? line.text : <ThreadRefText text={line.text} peers={bots} everyone />}</span>
+          </li>)}
+        </ul>}
         <div className="mt-1.5 flex min-w-0 items-center gap-2 text-[12px] leading-4">
           {row.working ? (
             <span className="flex min-w-0 items-center gap-1.5 text-ink-secondary">

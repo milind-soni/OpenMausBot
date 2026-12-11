@@ -18,7 +18,7 @@ function deferred<T>() {
 
 function fakeClient() {
   const client = {
-    closed: false, extensions: "ok" as const, serverInfo: { name: "fixture" },
+    closed: false, extensions: "ok" as const, serverInfo: { name: "fixture" }, capabilities: undefined,
     request: vi.fn(async (_method: string, _params: unknown, signal: AbortSignal) => {
       if (signal.aborted) throw new McpHttpError("network", "aborted");
       return { ok: true };
@@ -28,11 +28,14 @@ function fakeClient() {
   return client;
 }
 
-async function remoteFixture(holdInitialization = false) {
+async function remoteFixture(holdInitialization = false, holdTools = false) {
   const initialization = deferred<void>();
   const releaseInitialization = deferred<void>();
   const slowCall = deferred<void>();
-  const state = { initializes: 0, deletes: 0, slowResponse: undefined as ServerResponse | undefined };
+  const toolsCall = deferred<void>();
+  const releaseTools = deferred<void>();
+  const tools = [{ name: "fixture_tool", inputSchema: { type: "object" } }];
+  const state = { initializes: 0, deletes: 0, toolsLists: 0, slowResponse: undefined as ServerResponse | undefined };
   const server = createServer(async (req, res) => {
     if (req.method === "DELETE") { state.deletes++; res.writeHead(200).end(); return; }
     let body = "";
@@ -44,8 +47,13 @@ async function remoteFixture(holdInitialization = false) {
       initialization.resolve();
       if (holdInitialization) await releaseInitialization.promise;
       res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "fixture-session" }).end(JSON.stringify({
-        jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "fixture", version: "1" } },
+        jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-06-18", capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } }, serverInfo: { name: "fixture", version: "1" } },
       }));
+    } else if (frame.method === "tools/list") {
+      state.toolsLists++;
+      toolsCall.resolve();
+      if (holdTools) await releaseTools.promise;
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { tools } }));
     } else if (frame.params?.uri === "ui://slow") {
       state.slowResponse = res;
       slowCall.resolve();
@@ -57,10 +65,11 @@ async function remoteFixture(holdInitialization = false) {
   await once(server, "listening");
   const connections = new AppConnections();
   return {
-    state, initialization, releaseInitialization, slowCall, connections,
+    state, initialization, releaseInitialization, slowCall, toolsCall, releaseTools, tools, connections,
     server: { type: "http" as const, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: {} },
     async close() {
       releaseInitialization.resolve();
+      releaseTools.resolve();
       connections.closeAll();
       state.slowResponse?.destroy();
       server.closeAllConnections();
@@ -116,6 +125,16 @@ describe("MCP app request cancellation", () => {
       await expect(fixture.connections.request("app", fixture.server, "resources/read", { uri: "ui://next" }, freshSignal())).resolves.toEqual({ ok: true });
       expect(fixture.state.initializes).toBe(1);
       expect(fixture.state.deletes).toBe(0);
+      expect(fixture.connections.size).toBe(1);
+    } finally { await fixture.close(); }
+  });
+
+  it("reads the server's declared capabilities over the same connection its requests use", async () => {
+    const fixture = await remoteFixture();
+    try {
+      await expect(fixture.connections.capabilities("app", fixture.server, freshSignal())).resolves.toEqual({ resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } });
+      await expect(fixture.connections.request("app", fixture.server, "resources/read", { uri: "ui://next" }, freshSignal())).resolves.toEqual({ ok: true });
+      expect(fixture.state.initializes).toBe(1);
       expect(fixture.connections.size).toBe(1);
     } finally { await fixture.close(); }
   });
@@ -193,5 +212,51 @@ describe("MCP app request cancellation", () => {
       await expect(connections.request("app", spec, "resources/read", {}, freshSignal())).resolves.toEqual({ ok: true });
       expect(open).toHaveBeenCalledTimes(2);
     } finally { connections.closeAll(); }
+  });
+});
+
+describe("MCP app tool-list cancellation", () => {
+  it("does not open a connection for an already cancelled catalog read", async () => {
+    const open = vi.fn(async () => fakeClient());
+    const connections = new AppConnections({ open });
+    try {
+      await expect(connections.tools("app", spec, AbortSignal.abort())).rejects.toThrow("aborted");
+      expect(open).not.toHaveBeenCalled();
+      expect(connections.size).toBe(0);
+    } finally { connections.closeAll(); }
+  });
+
+  it("rejects an already cancelled reader even when the catalog is cached", async () => {
+    const fixture = await remoteFixture();
+    try {
+      await expect(fixture.connections.tools("app", fixture.server, freshSignal())).resolves.toEqual(fixture.tools);
+      await expect(fixture.connections.tools("app", fixture.server, AbortSignal.abort())).rejects.toThrow("aborted");
+      expect(fixture.state.toolsLists).toBe(1);
+    } finally { await fixture.close(); }
+  });
+
+  it("cancels a shared catalog waiter without cancelling its real HTTP read or losing the cached result", async () => {
+    const fixture = await remoteFixture(false, true);
+    const controller = new AbortController();
+    const first = fixture.connections.tools("app", fixture.server, freshSignal());
+    let second: Promise<unknown> | undefined;
+    try {
+      await fixture.toolsCall.promise;
+      second = fixture.connections.tools("app", fixture.server, controller.signal);
+      const outcome = second.then(() => "resolved", (error: Error) => error.message);
+      controller.abort();
+      expect(await Promise.race([outcome, setImmediate().then(() => "still waiting")])).toBe("aborted");
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+      fixture.releaseTools.resolve();
+      await expect(first).resolves.toEqual(fixture.tools);
+      const later = freshSignal();
+      await expect(fixture.connections.tools("app", fixture.server, later)).resolves.toEqual(fixture.tools);
+      expect(getEventListeners(later, "abort")).toHaveLength(0);
+      expect(fixture.state).toMatchObject({ initializes: 1, deletes: 0, toolsLists: 1 });
+    } finally {
+      fixture.releaseTools.resolve();
+      await Promise.allSettled([first, second]);
+      await fixture.close();
+    }
   });
 });

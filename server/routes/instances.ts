@@ -48,6 +48,7 @@ import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
 import { completeFromBody, type ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "../provider-icon.ts";
 import { fromPairedDevice, isLoopbackHost, isProxied, ownerOrAdmin } from "../request-auth.ts";
+import { isLoopback, keySafeUrl } from "../provider-key-check.ts";
 import { claudeSignInForRequest } from "../claude-sign-in-viewer.ts";
 import { engineHomes } from "../engine-homes/engine-homes.ts";
 import type { SessionRegistry } from "../sessions.ts";
@@ -99,6 +100,20 @@ function memberInstances(described: unknown): unknown[] {
     snapshot: { state: instance.snapshot?.state, ...(typeof instance.snapshot?.authenticated === "boolean" ? { authenticated: instance.snapshot.authenticated } : {}) },
   }));
 }
+
+/** What a paired device is told when it sends what only the computer sets. None starts "forbidden: a paired device may"
+ * or "no route:", which a phone reads as "update your computer". */
+const PAIRED_DEVICE_REFUSAL = {
+  settings: "Set on the computer: an engine's command path, folder, server address, key, headers, tools, models and reply wait. From your phone you can rename, hide, show or remove it.",
+  address: "Set on the computer: a server at a plain http address other than this computer. From your phone, use an https address, or http on localhost.",
+  configDir: "Set on the computer: a Claude account's configuration folder.",
+  headers: "Set on the computer: custom request headers.",
+  ollama: "Set on the computer: looking for Ollama anywhere but this computer. From your phone, use a localhost address.",
+} as const;
+
+/** A paired device sends its own key or token with the address it names, so that address may be https anywhere, or plain
+ * http only to this computer itself. */
+const phoneMayName = (url: string): boolean => keySafeUrl(url, "") !== null;
 
 export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   const {
@@ -173,6 +188,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const asked = url.searchParams.get("url")?.trim();
       const address = asked ? endpointBaseUrl(asked) : null;
       if (asked && !address) return json(res, 400, { error: "Enter an http or https address, such as http://127.0.0.1:11434." });
+      if (address && fromPairedDevice(req, auth) && !isLoopback(new URL(address).hostname)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.ollama });
       return json(res, 200, { status: address ? await probeOllama(address) : await findOllama() });
     }
     // How many engines could start a bot now, never which: the check an update makes that the new version still can
@@ -237,6 +253,10 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
       const parsed = addEndpointSchema.safeParse(await readBody(req, 8192));
       if (!parsed.success) return json(res, 400, { error: "Enter a display name (up to 80 characters), a base URL and an API key." });
+      if (fromPairedDevice(req, auth)) {
+        if (parsed.data.customHeaders !== undefined) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.headers });
+        if (!phoneMayName(parsed.data.url)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.address });
+      }
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
@@ -264,6 +284,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const codex = path.endsWith("/codex-endpoint");
       const parsed = (codex ? codexEndpointSchema : claudeEndpointSchema).safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { error: codex ? parsed.error.issues[0]?.message ?? "Check the endpoint settings." : "Enter a name, an http(s) base URL, an API key." });
+      if (fromPairedDevice(req, auth) && !phoneMayName(parsed.data.baseUrl)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.address });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
@@ -296,6 +317,10 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         const { instances } = (codex ? updateCodexEndpoint : updateClaudeEndpoint)(cfg, instanceId, parsed.data);
         const previous = persistableInstanceConfigs(cfg)[instanceId];
         const addressChanged = agentEndpointAddress(previous) !== agentEndpointAddress(instances[instanceId]);
+        // A new address comes with a new token (updateClaudeEndpoint and updateCodexEndpoint refuse it without one).
+        if (addressChanged && fromPairedDevice(req, auth) && !phoneMayName(agentEndpointAddress(instances[instanceId]))) {
+          return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.address });
+        }
         if (!parsed.data.model && !hasExplicitModel(previous) && (parsed.data.token !== undefined || addressChanged)) await discoverAgentEndpointModels(instances[instanceId]);
         await persistProviderInstance(instanceId, instances);
         return json(res, 200, { instances: await describeInstances() });
@@ -359,6 +384,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       }
       const parsed = createClaudeAccountSchema.safeParse(await readBody(req, 8192));
       if (!parsed.success) return json(res, 400, { error: "Enter an account name (up to 80 characters) and an optional configuration directory." });
+      if (parsed.data.configDir !== undefined && fromPairedDevice(req, auth)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.configDir });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
@@ -567,6 +593,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const parsed = instanceSettingsSchema.safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { ...userError("serverError.instance.settingsInvalid") });
       const body = parsed.data;
+      if (fromPairedDevice(req, auth) && Object.keys(body).some((field) => field !== "displayName" && field !== "hidden")) {
+        return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.settings });
+      }
       const instanceId = instancePatch[1];
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       if (busyProviderSelections().some((selection) => selection.instanceId === instanceId)) {
