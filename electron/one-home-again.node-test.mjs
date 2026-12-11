@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, RESUME_TRIES, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
+import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -242,12 +242,12 @@ test("a download cut on the way goes on from where it stopped, when My Cloud sen
   assert.deepEqual([w.exports, w.waited.at(-1)], [1, RESUME_WAIT_MS], "the same backup, not one made again");
 });
 
-test("a download that can't go on is given up: the whole file sent again, a refusal, or no byte more in several tries", async (t) => {
+test("a download that can't go on is given up: the whole file sent again, a refusal, or no byte more for as long as polls may go unanswered", async (t) => {
   const whole = "0123456789".repeat(20);
   for (const [name, rest, tries] of [
     ["the whole file again", () => new Response(whole), 2],
     ["a refusal", () => new Response("{}", { status: 404 }), 2],
-    ["nothing more", () => { throw new Error("no connection"); }, 1 + RESUME_TRIES],
+    ["nothing more", () => { throw new Error("no connection"); }, 2 + UNANSWERED_MS / RESUME_WAIT_MS],
   ]) {
     let w;
     const { asked, download } = cutDownload(whole, 70, () => w.tempRoot, rest);

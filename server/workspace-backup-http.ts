@@ -289,7 +289,8 @@ export function createWorkspaceBackupRoutes(options: {
         }
         const { offset, total, length } = uploadPartOf(req, MAX_UPLOAD_BYTES);
         if (!artifact) {
-          if (offset !== 0) throw failure("This upload is no longer held. Select the file again.", 404);
+          // Nothing of this session's under the id; one held for another session is never written over.
+          if (offset !== 0 || artifacts.has(id)) throw failure("This upload is no longer held. Select the file again.", 404);
           replacePrevious(auth, ["uploading", "upload", "staged"]);
           if (artifacts.size >= 4) throw failure("There are already four backup files in progress. Restart or wait an hour before uploading another.", 409);
           const file = join(uploadsFolder(), `${id}.ombbackup`);

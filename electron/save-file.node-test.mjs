@@ -166,9 +166,9 @@ describe("attachment download destination", () => {
   it("asks a download that was cut to go on, while its server can send the rest and it gets further", () => {
     const item = new EventEmitter(), timers = [];
     let state = "interrupted", resumable = true, received = 100, resumed = 0;
-    Object.assign(item, { getSavePath: () => "/downloads/backup.ombbackup", getState: () => state, canResume: () => resumable, getReceivedBytes: () => received, resume: () => { resumed++; } });
-    const revealed = [];
-    revealDownloadWhenDone(item, (filePath) => revealed.push(filePath), { later: (run) => timers.push(run) });
+    Object.assign(item, { getSavePath: () => "/downloads/backup.ombbackup", getState: () => state, canResume: () => resumable, getReceivedBytes: () => received, getTotalBytes: () => 400, resume: () => { resumed++; } });
+    const revealed = [], shown = [];
+    revealDownloadWhenDone(item, (filePath) => revealed.push(filePath), { later: (run) => timers.push(run), progress: (part) => shown.push(part) });
     const cut = () => { item.emit("updated", {}, "interrupted"); item.emit("updated", {}, "interrupted"); for (const run of timers.splice(0)) run(); };
     item.emit("updated", {}, "progressing");
     cut();
@@ -186,8 +186,10 @@ describe("attachment download destination", () => {
     resumable = true; state = "progressing"; received = 400;
     cut();
     assert.equal(resumed, DOWNLOAD_RESUME_TRIES + 1);
+    item.emit("updated", {}, "progressing");
     item.emit("done", {}, "completed");
     assert.deepEqual(revealed, ["/downloads/backup.ombbackup"]);
+    assert.deepEqual(shown, [0.25, 1, -1], "how far it is while it comes, then cleared");
   });
 });
 

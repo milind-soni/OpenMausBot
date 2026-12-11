@@ -15,6 +15,7 @@ const POLL_MS = 2_000;
 /** How long the check of an uploaded backup may go unanswered before this page gives up asking. */
 const UNANSWERED_MS = 10 * 60_000;
 
+const backoff = (failures: number) => Math.min(30_000, 1_000 * 2 ** failures);
 const statusOf = (cause: unknown) => (cause as { status?: number } | null)?.status;
 /** A failure that says nothing about the request itself: the network, a timeout, a proxy or a restarting server. */
 export function passing(cause: unknown): boolean {
@@ -57,11 +58,20 @@ export async function uploadBackupFile(file: Blob, onProgress: (sent: number, to
       const stands = statusOf(cause) === 409 ? progressOf((cause as { body?: unknown }).body) : null;
       if (stands && stands.total === total) {
         if (++failures > MAX_FAILURES) throw cause;
+        // Standing where this part starts: the server is still writing an earlier try of it. Not asked again at once.
+        if (stands.received === offset) await wait(backoff(failures));
         offset = stands.received;
         continue;
       }
+      // Nothing held under this id any more (the server started again): from the start, as when it is asked below.
+      if (statusOf(cause) === 404 && offset > 0) {
+        if (++failures > MAX_FAILURES) throw cause;
+        offset = 0;
+        onProgress(0, total);
+        continue;
+      }
       if (!passing(cause) || ++failures > MAX_FAILURES) throw cause;
-      await wait(Math.min(30_000, 1_000 * 2 ** failures));
+      await wait(backoff(failures));
       // What arrived of the part that failed is not known here: ask.
       try {
         const held = await api<Progress>(path, { timeoutMs: 30_000, signal });

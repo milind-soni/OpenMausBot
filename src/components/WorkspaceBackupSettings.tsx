@@ -41,6 +41,8 @@ function backupErrorText(cause: unknown): string {
   if (failed && typeof failed === "object" && typeof (failed as { error?: unknown }).error === "string") return serverErrorText(failed, (failed as { error: string }).error);
   // `api` gives an answer that was not JSON an empty body: nothing from this server, which words every refusal.
   if (typeof status === "number" && body && typeof body === "object" && !body.error) return t("backup.requestCut", { status });
+  // No answer at all (the network, a time limit): the browser's own words for it ("Failed to fetch") say less.
+  if (status === undefined && (cause instanceof TypeError || (cause as { name?: string } | null)?.name === "TimeoutError")) return t("serverError.request.bodyTimeout");
   return cause instanceof Error ? cause.message : String(cause);
 }
 

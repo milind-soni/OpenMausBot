@@ -64,6 +64,27 @@ describe("a backup file uploaded in parts", () => {
     expect(held.parts).toEqual([0, 0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
   });
 
+  it("starts again when a part is answered that nothing is held, and waits while the server still writes an earlier try", async () => {
+    let gone = false;
+    const lost = holder((path, init, state) => {
+      if (init?.method !== "PUT" || gone || !path.includes(`offset=${UPLOAD_PART_BYTES}&`)) return null;
+      gone = true;
+      Object.assign(state, { received: 0, total: 0 });
+      return refusal(404, { error: "This upload is no longer held. Select the file again." });
+    });
+    await uploadBackupFile(file, () => {}, { api: lost.api, wait });
+    expect(lost.held.parts).toEqual([0, 0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
+
+    // The server answers "not the next one" with the very offset sent while an earlier try of that part is being written.
+    let writing = 3;
+    const waits: number[] = [];
+    const busy = holder((path, init) => (init?.method === "PUT" && path.includes("offset=0&") && writing-- > 0
+      ? refusal(409, { received: 0, total: file.size, complete: false, error: "This part of the upload was not the next one." }) : null));
+    await uploadBackupFile(file, () => {}, { api: busy.api, wait: async (ms) => { waits.push(ms); } });
+    expect(waits).toHaveLength(3);
+    expect(busy.held.parts).toEqual([0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
+  });
+
   it("gives up with the server's refusal, and after too many failures in a row", async () => {
     const refused = holder(() => refusal(413, { error: "Select a backup containing no more than 50 GB of workspace data." }));
     await expect(uploadBackupFile(file, () => {}, { api: refused.api, wait })).rejects.toMatchObject({ status: 413 });

@@ -349,6 +349,29 @@ it("keeps a validated stage after rejecting a malformed or oversized upload", as
   expect(archive.commit).toHaveBeenCalledWith(dataDir, preview.id);
 });
 
+it("keeps an upload in parts, and the check of it, to the admin session that sent it", async () => {
+  const id = randomUUID(), bytes = Buffer.from("fixture encrypted bytes");
+  const part = (token: string, offset: number, body: Buffer) => fetch(`${url}/api/workspace-backup/uploads/${id}?offset=${offset}&total=${bytes.length}`, {
+    method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body,
+  });
+  const member = sessions.issue({ label: "Fixture member", scopes: ["client"] });
+  const other = sessions.issue({ label: "Other admin", scopes: ["admin", "client"] });
+  expect((await part(member.token, 0, bytes.subarray(0, 10))).status).toBe(403);
+  expect((await part(admin.token, 0, bytes.subarray(0, 10))).status).toBe(200);
+  // Another admin's session neither sees it, adds to it, nor starts one of its own over it.
+  expect((await get(`/api/workspace-backup/uploads/${id}`, other.token)).status).toBe(404);
+  expect((await part(other.token, 10, bytes.subarray(10))).status).toBe(404);
+  expect((await part(other.token, 0, bytes.subarray(0, 10))).status).toBe(404);
+  expect(await (await part(admin.token, 10, bytes.subarray(10))).json()).toMatchObject({ received: bytes.length, complete: true });
+  const job = `/api/workspace-backup/preview-jobs/${randomUUID()}`;
+  expect((await post(job, { id, password: PASSWORD }, other.token)).status).toBe(404);
+  expect((await post(job, { id, password: PASSWORD }, member.token)).status).toBe(403);
+  expect((await post(job, { id, password: PASSWORD })).status).toBe(202);
+  await expect.poll(async () => (await get(job)).json()).toMatchObject({ state: "ready" });
+  expect((await get(job, other.token)).status).toBe(404);
+  expect(archive.stage).toHaveBeenCalledOnce();
+});
+
 it("accepts drafts between 1 and 2 MiB and enforces the preference cap in UTF-8 bytes", async () => {
   const clientState = { "omb-drafts": "a".repeat(1536 * 1024) };
   expect((await post("/api/workspace-backup/export", { password: PASSWORD, clientState })).status).toBe(200);

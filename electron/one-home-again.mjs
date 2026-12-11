@@ -29,9 +29,7 @@ export const ROOM_LEFT_BYTES = 2 * 1024 ** 3;
 export const EXPORT_MAX_MS = 7 * 60 * 60_000;
 /** A download that brings nothing for this long has stopped; one that goes on is never cut short. */
 export const STALLED_MS = 2 * 60_000;
-/** A download that was cut asks for the rest this many times in a row without a byte more before it is given up, this
- * far apart. */
-export const RESUME_TRIES = 5;
+/** How long after a download was cut the rest of it is asked for. */
 export const RESUME_WAIT_MS = 5_000;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null);
@@ -103,7 +101,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
   /** The backup, saved to `file`: however long it takes, as long as it keeps coming. A download cut on the way goes on
    * from where it stopped when My Cloud sends ranges (one from before them is given up, and taken again whole). */
   async function save(session, id, file, room = async () => {}) {
-    let written = 0, ranges = false, validator = null, idle = 0;
+    let written = 0, ranges = false, validator = null, stuckSince = null;
     for (;;) {
       const stalled = new AbortController(), from = written;
       let timer;
@@ -131,8 +129,9 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
         // What reached the file, not what was read: the rest is asked for from there.
         written = ranges ? await stat(file).then((info) => info.size, () => 0) : 0;
         if (!written || error?.final) throw error;
-        idle = written > from ? 0 : idle + 1;
-        if (idle >= RESUME_TRIES) throw error;
+        // As long without a byte more as an export's polls may go unanswered (no network, a lid closed), then given up.
+        if (written > from) stuckSince = null;
+        else if (now() - (stuckSince ??= now()) >= UNANSWERED_MS) throw error;
         await wait(RESUME_WAIT_MS);
       } finally { clearTimeout(timer); }
     }

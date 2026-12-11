@@ -11,11 +11,14 @@ const DOWNLOAD_RESUME_WAIT_MS = 5_000;
 
 /** `reveal`s a download once it is whole. One cut on the way (a full backup is many GB and takes hours on a slow line) goes
  * on from where it stopped, when its server can send the rest; left alone it would stay half a file for good. */
-export function revealDownloadWhenDone(item, reveal, { waitMs = DOWNLOAD_RESUME_WAIT_MS, later = setTimeout } = {}) {
+export function revealDownloadWhenDone(item, reveal, { waitMs = DOWNLOAD_RESUME_WAIT_MS, later = setTimeout, progress = () => {} } = {}) {
   let left = DOWNLOAD_RESUME_TRIES, at = -1, waiting = false;
+  /** `progress`: how much of it has come (0 to 1) while it comes, and -1 once it has ended. */
+  const said = (part) => { try { progress(part); } catch {} };
   item.on("updated", (_event, state) => {
+    const received = item.getReceivedBytes?.() ?? 0, total = item.getTotalBytes?.() ?? 0;
+    if (state === "progressing" && total > 0) said(Math.min(1, received / total));
     if (state !== "interrupted" || waiting || !item.canResume?.()) return;
-    const received = item.getReceivedBytes?.() ?? 0;
     if (received > at) { at = received; left = DOWNLOAD_RESUME_TRIES; }
     if (left-- <= 0) return;
     waiting = true;
@@ -25,6 +28,7 @@ export function revealDownloadWhenDone(item, reveal, { waitMs = DOWNLOAD_RESUME_
     }, waitMs);
   });
   item.once("done", (_event, state) => {
+    said(-1);
     if (state === "completed") reveal(item.getSavePath());
   });
 }
