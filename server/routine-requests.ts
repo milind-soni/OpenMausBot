@@ -879,7 +879,6 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
   }
 }
 
-/** `pushLine` only matters to an undone delete, which makes the routine anew: an undone update leaves the live line alone. */
 function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
   if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
