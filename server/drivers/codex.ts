@@ -54,7 +54,7 @@ import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { mes
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
 import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
 import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts"; import { openCodexElicitationForm } from "./mcp-elicitation-form.ts";
-import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXPIRED, CodexRpcError, codexLimitFacts, codexNotSignedIn, codexPlanModelRefused, codexPlanUnsupportedInput, codexResumeRebuild, codexSignInExpired, codexSignInRefused, codexUserError, codexUserFailure, type CodexRoute } from "./codex-errors.ts";
+import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXPIRED, CodexRpcError, codexLaunchFailure, codexLimitFacts, codexNotSignedIn, codexPlanModelRefused, codexPlanUnsupportedInput, codexResumeRebuild, codexSignInExpired, codexSignInRefused, codexUserError, codexUserFailure, type CodexRoute } from "./codex-errors.ts";
 import { codexTierOf } from "./codex-tier.ts"; import { codexLoginCheck, keptCodexLogin, readCodexLogin, storedCodexLogin } from "./codex-login.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import { classifyResumeFailure, mayReplay, recoveryPromptFor, sessionRebuildNotice } from "../resume-recovery.ts";
@@ -414,6 +414,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       }
       const retryScale = Number(process.env.FAKE_CODEX_RETRY_SCALE ?? "1"), ownScreen = new Set<string>();
       let announced = false;
+      const failLaunch = codexLaunchFailure(() => base(threadId, turnId), emit, () => announced, () => {
+        authBridge?.close(); announced = true;
+        if (active.get(threadId)?.turnId === turnId) active.delete(threadId);
+      });
       const waitForLaunchSlot = async (attempt: number) => {
         const waiting: Turn = { stop: async () => { stopRequested = true; stopSignal.abort(); return true; }, turnId, asks: new Map() };
         active.set(threadId, waiting);
@@ -496,14 +500,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         // A `-c` override merges with a same-named server in config.toml, and stdio over url is
         // "invalid configuration" that kills the turn, so such a server mounts under its own name.
         const takenMcpNames = new Set([...declaredInCodexConfig, ...selectedMcp.keys(), ...(turn.integrations?.phone ? ["openmausbot_phone"] : [])]);
-        try {
-          for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
-            const mountName = mountedMcpServerName(name, takenMcpNames);
-            takenMcpNames.add(mountName);
-            if (mountName !== name) noteRenamedMcpServer(name, mountName);
-            mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames() : [], turn.toolScope === undefined ? customMcpConfig : appServerArgs);
-          }
-        } catch (error) { authBridge?.close(); if (!announced) { announced = true; emit({ ...base(threadId, turnId), type: "turn.started" }); } emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) }); emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "spawn_error", cost: null, unsent: true }); return; }
+        for (const [name, server] of Object.entries(turn.integrations?.custom ?? {}).filter(([name, server]) => turn.toolScope !== undefined || !codexConfigRunsServer(codexConfig, name, server))) {
+          const mountName = mountedMcpServerName(name, takenMcpNames);
+          takenMcpNames.add(mountName);
+          if (mountName !== name) noteRenamedMcpServer(name, mountName);
+          mountSelected(name, mountName, server, "prompt", turn.toolScope === undefined && !("url" in server) ? boxProxyEnvNames() : [], turn.toolScope === undefined ? customMcpConfig : appServerArgs);
+        }
         if (turn.integrations?.phone) {
           if (turn.toolScope !== undefined) {
             mountSelected("phone", "openmausbot_phone", turn.integrations.phone);
@@ -1377,22 +1379,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
       }
     };
-
-    let launchFailed = false;
-    const failLaunch = (error: unknown) => {
-      if (launchFailed) return;
-      launchFailed = true;
-      authBridge?.close();
-      if (!announced) { announced = true; emit({ ...base(threadId, turnId), type: "turn.started" }); }
-      emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
-      if (active.get(threadId)?.turnId === turnId) active.delete(threadId);
-      emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "spawn_error", cost: null, unsent: true });
-    };
-
     void launchAttempt(0).catch(failLaunch);
     return { turnId };
   };
-
   const readCliVersion = cliVersionProbe(config.cli), signedIn = keptCodexLogin();
   const snapshot = async (): Promise<ProviderSnapshot> => {
     const env = childEnv();
