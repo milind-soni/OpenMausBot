@@ -10,7 +10,7 @@ import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
 import { mergeTopicText } from "./memory-topics.ts";
 import { isForgotten } from "./profile-learned.ts";
-import { mergeUsualAsks, parseUsualAsks, renderUsualAsks, USUAL_ASKS_FILE } from "./usual-asks.ts";
+import { mergeUsualAsks, otherUsualLines, parseUsualAsks, renderUsualAsks, USUAL_ASKS_FILE } from "./usual-asks.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
@@ -851,7 +851,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const { kept } = candidates.length ? fileCandidates(botId, candidates, { source, via: "dream" }) : { kept: [] };
       const usualBefore = readRaw(botId, usualPath);
       const asks = mergeUsualAsks(parseUsualAsks(usualBefore ?? ""), dreamt.usual.map((item) => ({ text: item.text, count: item.from.length })), dreamt.declined.map((item) => item.text), today);
-      const usualAfter = asks.length || usualBefore !== null ? renderUsualAsks(asks) : usualBefore;
+      const usualAfter = asks.length || usualBefore !== null ? renderUsualAsks(asks, otherUsualLines(usualBefore ?? "")) : usualBefore;
       if (usualAfter !== usualBefore) {
         try {
           writeMemoryTopic(botId, USUAL_ASKS_FILE, usualAfter!);

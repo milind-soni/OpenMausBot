@@ -25,7 +25,7 @@ export interface Candidate {
 export function topicFileName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const name = raw.toLowerCase().replace(/\.md$/, "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-  if (!name || name === "archive" || name === "memory") return null;
+  if (!name || name === "archive" || name === "memory" || name === "usual-asks") return null;
   return `${name}.md`;
 }
 
@@ -218,18 +218,19 @@ const SENTENCE_END = /[.!?\n\u3002\uff01\uff1f\u061f]/u;
 const QUESTION = /[?\uff1f\u061f]/u;
 const HYPOTHETICAL = /\b(?:suppose|supposing|imagine|pretend|hypothetical(?:ly)?|let'?s say|let us say|what if)\b/i;
 
-/** Whether `evidence` sits in `said` as a statement: not inside a question, not in a "suppose…" sentence. */
-function statedIn(said: string, evidence: string): boolean {
+/** Whether `evidence` sits in `said` as a statement: not inside a question (unless `questions`), not in a "suppose…"
+ * sentence. */
+function statedIn(said: string, evidence: string, questions = false): boolean {
   const text = foldForMatch(said);
   const quote = foldForMatch(evidence).replace(/[\s.!]+$/, "");
-  if (quote.length < 3 || QUESTION.test(quote)) return false;
+  if (quote.length < 3 || (!questions && QUESTION.test(quote))) return false;
   for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
     let start = at;
     while (start > 0 && !SENTENCE_END.test(text[start - 1]!)) start -= 1;
     const rest = text.slice(at + quote.length);
     const stop = rest.search(SENTENCE_END);
     const sentence = text.slice(start, at + quote.length + (stop < 0 ? rest.length : stop + 1));
-    if (!QUESTION.test(sentence.slice(-1)) && !HYPOTHETICAL.test(sentence)) return true;
+    if ((questions || !QUESTION.test(sentence.slice(-1))) && !HYPOTHETICAL.test(sentence)) return true;
   }
   return false;
 }
@@ -260,13 +261,13 @@ export function ruleStated(signal: RuleSignal, turns: readonly CaptureTurn[]): b
 
 /** A preference or fact is kept only when what was said to the bot states it in so many words; for About me
  * (`aboutMe`), only the Person's own words count. Decisions and outcomes may rest on the bot's verified words. */
-export function statedInConversation(candidate: Candidate, turns: readonly CaptureTurn[], aboutMe: boolean): boolean {
+export function statedInConversation(candidate: Candidate, turns: readonly CaptureTurn[], aboutMe: boolean, questions = false): boolean {
   if (candidate.kind !== "preference" && candidate.kind !== "fact") return true;
   if (!candidate.evidence) return false;
   const said = turns.flatMap((turn) => turn.room
     ? turn.room.filter((line) => line.by === "person" || (!aboutMe && line.by === "other")).map((line) => line.text)
     : [turn.person]);
-  return said.some((text) => statedIn(text, candidate.evidence!));
+  return said.some((text) => statedIn(text, candidate.evidence!, questions));
 }
 
 const STOP_WORDS = new Set(["from", "this", "that", "then", "than", "with", "what", "when", "will", "your", "they", "them", "have", "always", "every", "each", "should", "would", "please", "into", "about"]);

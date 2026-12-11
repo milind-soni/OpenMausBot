@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeUsualAsks, offered, parseUsualAsks, renderUsualAsks, type UsualAsk } from "./usual-asks.ts";
+import { mergeUsualAsks, offered, otherUsualLines, parseUsualAsks, renderUsualAsks, type UsualAsk } from "./usual-asks.ts";
 
 const ask = (text: string, seen: number, last: string): UsualAsk => ({ text, seen, last });
 
@@ -12,6 +12,15 @@ describe("usual asks", () => {
     expect(file).toContain("description: What the person keeps asking this bot for; offered when they come back.");
     expect(file).toContain("- MRR and ARR · seen 4 · last 2026-12-10");
     expect(parseUsualAsks(file)).toEqual(asks);
+  });
+
+  it("keeps lines that are not asks when the file is rewritten", () => {
+    const file = `${renderUsualAsks([ask("MRR and ARR", 1, "2026-12-10")])}Ask about churn on Mondays\n- not an ask · seen x\n`;
+    const other = otherUsualLines(file);
+    expect(other).toEqual(["Ask about churn on Mondays", "- not an ask · seen x"]);
+    const again = renderUsualAsks(mergeUsualAsks(parseUsualAsks(file), [{ text: "MRR and ARR", count: 1 }], [], "2026-12-11"), other);
+    expect(again).toContain("- MRR and ARR · seen 2 · last 2026-12-11");
+    expect(otherUsualLines(again)).toEqual(other);
   });
 
   it("merges a repeat into one ask", () => {

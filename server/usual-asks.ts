@@ -1,6 +1,7 @@
 // The person's usual asks: kinds of request they keep making to one bot, counted across nightly dreams in
 // memory/usual-asks.md, so the bot can offer them when the person comes back.
 import { factIdentity } from "./memory-entries.ts";
+import { topicBody } from "./memory-topics.ts";
 
 export const USUAL_ASKS_FILE = "usual-asks.md", OFFER_AT = 3, MAX_OFFERED = 3, USUAL_TTL_DAYS = 30, COMING_BACK_MS = 6 * 60 * 60_000;
 
@@ -32,7 +33,12 @@ export function mergeUsualAsks(current: readonly UsualAsk[], found: readonly { t
   return [...asks].filter(([k, ask]) => !no.has(k) && ask.last >= oldest).map(([, ask]) => ask);
 }
 
-export function renderUsualAsks(asks: readonly UsualAsk[]): string {
+/** Lines in the file that are not asks (a hand edit), kept as they are when the file is rewritten. */
+export function otherUsualLines(file: string): string[] {
+  return topicBody(file).split("\n").map((line) => line.trimEnd()).filter((line) => line.trim() && !LINE.test(line));
+}
+
+export function renderUsualAsks(asks: readonly UsualAsk[], other: readonly string[] = []): string {
   return [
     "---",
     "title: Usual asks",
@@ -40,6 +46,7 @@ export function renderUsualAsks(asks: readonly UsualAsk[]): string {
     "---",
     "",
     ...asks.map((ask) => `- ${ask.text} · seen ${ask.seen} · last ${ask.last}`),
+    ...other,
     "",
   ].join("\n");
 }

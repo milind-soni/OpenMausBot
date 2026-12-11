@@ -15,7 +15,7 @@ import { closeMessageDb } from "./message-db.ts";
 import type { Message } from "./store.ts";
 import { createMemoryUpkeep, NO_DREAM_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
 import { parseUsualAsks } from "./usual-asks.ts";
-import { ensureWorkspace, memoryDate, readMemoryTopic, workspaceDir, writeMemoryFile, WORKSPACES_DIR } from "./workspace.ts";
+import { ensureWorkspace, listMemoryTopics, memoryDate, memoryTopicIndex, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 type Path = ReturnType<DreamSource["activePath"]>;
 const said = (text: string, extra: Partial<Path[number]> = {}): Path[number] => ({ role: "user", kind: "text", text, ...extra });
@@ -506,8 +506,12 @@ describe("dreaming in the upkeep loop", () => {
       ],
       declined: [{ text: "Inbox summary", from: [2], evidence: ["no thanks, not today"] }],
     }));
+    writeMemoryTopic(BOT.id, "usual-asks.md", "---\ntitle: Usual asks\n---\n\nNote to self: ask about churn too\n");
     await upkeep().dream(BOT.id);
     expect(usualAsks()).toEqual([{ text: "MRR and ARR", seen: 2, last: "2026-10-22" }]);
+    expect(readMemoryTopic(BOT.id, "usual-asks.md")).toContain("Note to self: ask about churn too");
+    expect(listMemoryTopics(BOT.id).map((topic) => topic.name)).toContain("usual-asks.md");
+    expect(memoryTopicIndex(BOT.id)).not.toContain("usual-asks");
     const rows = await usualRows();
     expect(rows).toHaveLength(1);
     expect(rows[0]!.actor).toBe("upkeep");

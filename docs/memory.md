@@ -570,4 +570,9 @@ unchanged when its replacement fails the check. Entries that look like secrets
 are rejected with the existing secret detector. These checks also apply before
 a dream adds a fact to About me. They do not merge notes into summaries.
 A usual ask or a turned-down offer passes the same checks, except that its
-quote may be a question, since asking is how a request is made.
+quote may be a question, since asking is how a request is made; a quote
+shorter than three characters or inside a "suppose…" or "what if…" sentence
+still fails. `memory/usual-asks.md` is left out of the topic list every turn
+sees and that capture, organizing and the dream file into, and no step files a
+note there; it still shows in the Memory panel, and lines in it that are not
+asks are kept when the dream rewrites it.
