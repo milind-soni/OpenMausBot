@@ -7037,6 +7037,8 @@
   "serverError.auth.loopbackPair": "prohibido: se requiere un host de loopback (vincula este dispositivo para usar el servidor desde otra máquina)",
   "serverError.auth.lacksScope": "prohibido: a esta sesión le falta el ámbito {scope}",
   "shortcuts.focus-composer": "Enfocar la entrada del chat",
+  "shortcuts.toggle-inbox": "Abrir o cerrar la bandeja de entrada",
+  "shortcuts.toggle-notifications": "Abrir o cerrar las notificaciones (con el panel de notificaciones activado)",
   "server.reports.off": "Los comentarios de @devs están desactivados, así que no se envió nada al equipo de MausBot. Para enviar informes, activa Compartir datos de uso y cargar iconos de sitios web en [Ajustes → Privacidad]({link}).",
   "settings.privacy.usageData.title": "Compartir datos de uso y cargar iconos de sitios web",
   "settings.privacy.usageData.subtitle": "Los datos de uso anónimos ayudan a mejorar MausBot. Nunca tus mensajes, archivos ni claves. Al desactivarlo también se desactivan los comentarios de @devs y no se cargan iconos de sitios web.",

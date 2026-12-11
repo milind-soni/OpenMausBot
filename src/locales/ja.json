@@ -13114,6 +13114,8 @@
   "botAccess.tools.grok": "Grok CLI のネイティブツール選択にはバージョン 1.0.41 が必要です。MCP ツールを使う場合は native:search_tool と native:use_tool も許可するか、Pi を使ってください。",
   "grokMove.warning.mergedFields": "{name} の各部分でタイトル、説明、指示が一致していませんでした。長いほうのテキストを残したので、インポート後に確認してください。",
   "shortcuts.focus-composer": "チャット入力欄にフォーカス",
+  "shortcuts.toggle-inbox": "受信トレイを開く／閉じる",
+  "shortcuts.toggle-notifications": "通知を開く／閉じる（通知フィードがオンのとき）",
   "server.reports.off": "@devs フィードバックはオフのため、MausBot チームには何も送信されませんでした。レポートを送るには、[設定 → プライバシー]({link}) で「使用状況データを共有し、Web サイトのアイコンを取得する」をオンにしてください。",
   "settings.privacy.usageData.title": "使用状況データを共有し、Web サイトのアイコンを取得する",
   "settings.privacy.usageData.subtitle": "匿名の使用状況データは MausBot の改善に役立ちます。メッセージ、ファイル、キーは送信されません。オフにすると @devs フィードバックもオフになり、Web サイトのアイコンは読み込まれません。",

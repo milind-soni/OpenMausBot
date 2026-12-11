@@ -9463,6 +9463,8 @@
   "shortcuts.new-line": "ขึ้นบรรทัดใหม่โดยไม่ส่ง",
   "shortcuts.edit-last-message": "แก้ไขข้อความล่าสุด (เมื่อช่องเขียนว่าง)",
   "shortcuts.focus-composer": "ไปที่ช่องพิมพ์แชต",
+  "shortcuts.toggle-inbox": "เปิดหรือปิดกล่องข้อความ",
+  "shortcuts.toggle-notifications": "เปิดหรือปิดการแจ้งเตือน (เมื่อเปิดฟีดการแจ้งเตือนอยู่)",
   "shortcuts.dictation-toggle": "เริ่มหรือหยุดการป้อนตามคำบอก",
   "shortcuts.close-panel": "ปิดแถบด้านข้าง หน้าต่างโมดอล หรือแถบค้นหาที่ใช้งานอยู่",
   "shortcuts.shortcuts-cheat-sheet": "แสดงรายการแป้นพิมพ์ลัด",

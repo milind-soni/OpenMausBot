@@ -4458,6 +4458,8 @@
   "serverError.auth.loopbackPair": "interdit : un hôte loopback est requis (associez cet appareil pour utiliser le serveur depuis une autre machine)",
   "serverError.auth.lacksScope": "interdit : cette session n’a pas la portée {scope}",
   "shortcuts.focus-composer": "Aller à la zone de saisie du chat",
+  "shortcuts.toggle-inbox": "Ouvrir ou fermer la boîte de réception",
+  "shortcuts.toggle-notifications": "Ouvrir ou fermer les notifications (si le fil de notifications est activé)",
   "server.reports.off": "Les retours @devs sont désactivés, donc rien n'a été envoyé à l'équipe MausBot. Pour envoyer des rapports, activez Partager les données d'utilisation et charger les icônes des sites dans [Paramètres → Confidentialité]({link}).",
   "settings.privacy.usageData.title": "Partager les données d'utilisation et charger les icônes des sites",
   "settings.privacy.usageData.subtitle": "Les données d'utilisation anonymes aident à améliorer MausBot. Jamais vos messages, fichiers ou clés. Désactiver ceci désactive aussi les retours @devs et ne charge aucune icône de site.",

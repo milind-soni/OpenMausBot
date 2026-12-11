@@ -4908,6 +4908,8 @@
   "pair.deviceOs.windows": "Windows",
   "pair.deviceOs.linux": "Linux",
   "shortcuts.focus-composer": "Chat-Eingabe fokussieren",
+  "shortcuts.toggle-inbox": "Posteingang öffnen oder schließen",
+  "shortcuts.toggle-notifications": "Mitteilungen öffnen oder schließen (wenn der Mitteilungsfeed an ist)",
   "server.reports.off": "Das @devs-Feedback ist ausgeschaltet, deshalb wurde nichts an das MausBot-Team gesendet. Um Berichte zu senden, schalte „Nutzungsdaten teilen und Website-Symbole laden“ in [Einstellungen → Datenschutz]({link}) ein.",
   "settings.privacy.usageData.title": "Nutzungsdaten teilen und Website-Symbole laden",
   "settings.privacy.usageData.subtitle": "Anonyme Nutzungsdaten helfen, MausBot zu verbessern. Niemals deine Nachrichten, Dateien oder Schlüssel. Wenn du das ausschaltest, ist auch das @devs-Feedback aus und es werden keine Website-Symbole geladen.",
