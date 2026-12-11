@@ -1,0 +1,17 @@
+# Release and namespace are operational inputs, not Helm values:
+# helm upgrade mausbot ./deploy/kubernetes --namespace delorean -f deploy/kubernetes/values-mxm-production.yaml
+
+publicURL: https://mausbot.mxmfarm.dev
+
+image:
+  digest: "sha256:REPLACE_WITH_IMAGE_DIGEST"
+
+entraOidc:
+  enabled: true
+  issuer: "https://login.microsoftonline.com/REPLACE_WITH_ENTRA_TENANT_ID/v2.0"
+  tenantId: "REPLACE_WITH_ENTRA_TENANT_ID"
+  clientId: "REPLACE_WITH_ENTRA_CLIENT_ID"
+  clientSecretName: openmausbot-entra-client-v1
+
+emailOtp:
+  enabled: false

@@ -1,5 +1,6 @@
 {{- include "openmausbot.validateValues" . }}
 {{- include "openmausbot.validateComputerProvider" . }}
+{{- include "openmausbot.validateEntraOidc" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,6 +43,19 @@ spec:
           configMap:
             name: {{ include "openmausbot.fullname" . }}-caddy
             defaultMode: 0444
+        {{- if .Values.entraOidc.enabled }}
+        - name: entra-oidc-client
+          secret:
+            secretName: {{ .Values.entraOidc.clientSecretName }}
+            defaultMode: 0440
+            items:
+              - key: client-key.pem
+                path: client-key.pem
+                mode: 0440
+              - key: client-cert.pem
+                path: client-cert.pem
+                mode: 0440
+        {{- end }}
       containers:
         - name: {{ include "openmausbot.harnessContainerName" . }}
           image: "{{ include "openmausbot.imageRef" . }}"
@@ -63,6 +77,22 @@ spec:
               value: {{ include "openmausbot.hostFromPublicURL" . | quote }}
             - name: OMB_TURNS_MAX_RUNNING
               value: {{ .Values.turnsMaxRunning | int | quote }}
+            {{- if .Values.entraOidc.enabled }}
+            - name: OMB_ENTRA_OIDC_ENABLED
+              value: "true"
+            - name: OMB_ENTRA_OIDC_ISSUER
+              value: {{ .Values.entraOidc.issuer | quote }}
+            - name: OMB_ENTRA_OIDC_TENANT_ID
+              value: {{ .Values.entraOidc.tenantId | quote }}
+            - name: OMB_ENTRA_OIDC_CLIENT_ID
+              value: {{ .Values.entraOidc.clientId | quote }}
+            - name: OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE
+              value: /var/run/secrets/openmausbot/entra/client-key.pem
+            - name: OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE
+              value: /var/run/secrets/openmausbot/entra/client-cert.pem
+            - name: OMB_EMAIL_OTP_ENABLED
+              value: "false"
+            {{- end }}
             {{- if .Values.computerProvider.enabled }}
             - name: OMB_COMPUTER_PROVIDER
               value: "kubernetes"
@@ -83,6 +113,11 @@ spec:
               mountPath: /data
             - name: edge
               mountPath: /run/openmausbot
+            {{- if .Values.entraOidc.enabled }}
+            - name: entra-oidc-client
+              mountPath: /var/run/secrets/openmausbot/entra
+              readOnly: true
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /api/health

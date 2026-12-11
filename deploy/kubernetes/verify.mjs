@@ -186,6 +186,23 @@ assert(harnessEnv.OMB_PUBLIC_URL === "https://maus.example.com", "OMB_PUBLIC_URL
 assert(harnessEnv.OMB_WEBHOOK_PUBLIC_URL === "https://maus.example.com", "OMB_WEBHOOK_PUBLIC_URL set");
 assert(harnessEnv.OMB_SERVER_NAME === "maus.example.com", "OMB_SERVER_NAME derived from publicURL");
 assert(harnessEnv.OMB_TURNS_MAX_RUNNING === "5", "OMB_TURNS_MAX_RUNNING defaults to 5");
+const disabledOidcEnvNames = [
+  "OMB_ENTRA_OIDC_ENABLED",
+  "OMB_ENTRA_OIDC_ISSUER",
+  "OMB_ENTRA_OIDC_TENANT_ID",
+  "OMB_ENTRA_OIDC_CLIENT_ID",
+  "OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE",
+  "OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE",
+  "OMB_ENTRA_OIDC_USERS_FILE",
+  "OMB_EMAIL_OTP_ENABLED",
+  "OMB_SIGNIN_EMAILS",
+  "OMB_SIGNIN_MEMBER_EMAILS",
+];
+for (const name of disabledOidcEnvNames) {
+  assert(!(name in harnessEnv), `${name} absent when Entra OIDC is disabled`);
+}
+assert(!volNames.includes("entra-oidc-client"), "no Entra client Secret volume when disabled");
+assert(!volNames.includes("entra-oidc-users"), "no Entra users ConfigMap volume when disabled");
 
 const harnessPorts = harness.ports.map((p) => p.containerPort);
 assert(harnessPorts.includes(8799), "harness port 8799");
@@ -194,6 +211,8 @@ assert(harnessPorts.includes(8800), "harness port 8800");
 const harnessMounts = harness.volumeMounts.map((v) => v.name);
 assert(harnessMounts.includes("data"), "harness mounts /data");
 assert(harnessMounts.includes("edge"), "harness mounts /run/openmausbot");
+assert(!harnessMounts.includes("entra-oidc-client"), "no Entra client mount in harness when disabled");
+assert(!harnessMounts.includes("entra-oidc-users"), "no Entra users mount in harness when disabled");
 
 assert(harness.livenessProbe?.httpGet?.path === "/api/health", "harness liveness probe path");
 assert(harness.livenessProbe?.httpGet?.port === 8080, "harness liveness probe port");
@@ -213,6 +232,8 @@ assert(caddyPorts.includes(8080), "caddy port 8080");
 const caddyMounts = caddy.volumeMounts.map((v) => v.name);
 assert(caddyMounts.includes("edge"), "caddy mounts edge");
 assert(caddyMounts.includes("caddy-config"), "caddy mounts caddy-config");
+assert(!caddyMounts.includes("entra-oidc-client"), "no Entra client mount in Caddy when disabled");
+assert(!caddyMounts.includes("entra-oidc-users"), "no Entra users mount in Caddy when disabled");
 const edgeMount = caddy.volumeMounts.find((v) => v.name === "edge");
 assert(edgeMount.readOnly === true, "caddy edge mount is readOnly");
 
@@ -502,6 +523,138 @@ const enabledEnv = Object.fromEntries((enabledHarness.env || []).map((e) => [e.n
 assert(enabledEnv.OMB_COMPUTER_PROVIDER === "kubernetes", "OMB_COMPUTER_PROVIDER = kubernetes");
 assert(enabledEnv.OMB_COMPUTER_NAMESPACE === "default", "OMB_COMPUTER_NAMESPACE = default (test release namespace)");
 assert(enabledEnv.OMB_COMPUTER_CLASS === "linux-desktop-standard", "OMB_COMPUTER_CLASS set from className");
+
+console.log("--- Entra OIDC enabled render invariants ---");
+const entraArgs = [
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "entraOidc.enabled=true",
+  "--set-string", "entraOidc.issuer=https://login.microsoftonline.com/test-tenant/v2.0",
+  "--set-string", "entraOidc.tenantId=test-tenant",
+  "--set-string", "entraOidc.clientId=test-client",
+  "--set-string", "entraOidc.clientSecretName=test-entra-client-v1",
+  "--set", "emailOtp.enabled=false",
+];
+const entraOut = helm(["template", "test-omb", chartDir, ...entraArgs]);
+assert(typeof entraOut === "string", "helm template produces output with Entra OIDC enabled");
+if (typeof entraOut !== "string") process.exit(1);
+const entraDocs = parseManifests(entraOut);
+const entraDeploy = entraDocs.find((d) => d.kind === "Deployment");
+assert(entraDeploy, "Deployment found with Entra OIDC enabled");
+const entraPodSpec = entraDeploy.spec.template.spec;
+const entraHarness = entraPodSpec.containers.find((c) => c.name === "harness");
+const entraCaddy = entraPodSpec.containers.find((c) => c.name === "caddy");
+const entraEnv = Object.fromEntries((entraHarness.env || []).map((e) => [e.name, e.value]));
+const expectedEntraEnv = {
+  OMB_ENTRA_OIDC_ENABLED: "true",
+  OMB_ENTRA_OIDC_ISSUER: "https://login.microsoftonline.com/test-tenant/v2.0",
+  OMB_ENTRA_OIDC_TENANT_ID: "test-tenant",
+  OMB_ENTRA_OIDC_CLIENT_ID: "test-client",
+  OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE: "/var/run/secrets/openmausbot/entra/client-key.pem",
+  OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE: "/var/run/secrets/openmausbot/entra/client-cert.pem",
+  OMB_EMAIL_OTP_ENABLED: "false",
+};
+for (const [name, value] of Object.entries(expectedEntraEnv)) {
+  assert(entraEnv[name] === value, `${name} has the exact enabled value`);
+}
+const actualEntraEnvNames = Object.keys(entraEnv).filter((name) =>
+  name.startsWith("OMB_ENTRA_OIDC_") || name === "OMB_EMAIL_OTP_ENABLED"
+).sort();
+assert(JSON.stringify(actualEntraEnvNames) === JSON.stringify(Object.keys(expectedEntraEnv).sort()),
+  "enabled render has exactly the contracted Entra and email OTP environment names");
+assert(entraEnv.OMB_PUBLIC_URL === "https://maus.example.com", "publicURL remains the callback origin");
+assert(!Object.keys(entraEnv).some((name) => name.includes("CALLBACK")), "no callback URL environment setting");
+assert(!("OMB_SIGNIN_EMAILS" in entraEnv), "no OMB_SIGNIN_EMAILS when enabled");
+assert(!("OMB_SIGNIN_MEMBER_EMAILS" in entraEnv), "no OMB_SIGNIN_MEMBER_EMAILS when enabled");
+assert((entraHarness.env || []).every((e) => e.valueFrom === undefined), "no environment valueFrom or secretKeyRef");
+assert(!entraOut.includes("secretKeyRef"), "render contains no secretKeyRef");
+assert(!entraDocs.some((d) => d.kind === "Secret"), "chart creates no inline Secret");
+
+const entraClientVolume = entraPodSpec.volumes.find((v) => v.name === "entra-oidc-client");
+assert(entraClientVolume?.secret?.secretName === "test-entra-client-v1", "external client Secret name");
+assert(entraClientVolume.secret.defaultMode === 0o440 || entraClientVolume.secret.defaultMode === 440,
+  "client Secret defaultMode = 0440");
+assert(entraClientVolume.secret.items.length === 2, "client Secret projects exactly two items");
+assert(JSON.stringify(entraClientVolume.secret.items) === JSON.stringify([
+  { key: "client-key.pem", path: "client-key.pem", mode: 440 },
+  { key: "client-cert.pem", path: "client-cert.pem", mode: 440 },
+]), "client Secret projects only the key and certificate with mode 0440");
+assert(!entraPodSpec.volumes.some((v) => v.name === "entra-oidc-users"),
+  "no Entra users ConfigMap volume when enabled");
+assert(!Object.keys(entraEnv).includes("OMB_ENTRA_OIDC_USERS_FILE"),
+  "no users file environment setting when enabled");
+
+const entraHarnessMounts = entraHarness.volumeMounts || [];
+const entraClientMount = entraHarnessMounts.find((v) => v.name === "entra-oidc-client");
+assert(entraClientMount?.mountPath === "/var/run/secrets/openmausbot/entra" && entraClientMount.readOnly === true,
+  "harness client mount path and readOnly");
+assert(!entraHarnessMounts.some((v) => v.name === "entra-oidc-users"),
+  "no Entra users mount in harness when enabled");
+const entraCaddyMounts = entraCaddy.volumeMounts || [];
+assert(!entraCaddyMounts.some((v) => v.name.startsWith("entra-oidc-")), "no Entra mounts in Caddy when enabled");
+assert(entraDeploy.spec.replicas === 1 && entraDeploy.spec.strategy?.type === "Recreate",
+  "Entra render preserves one replica and Recreate");
+const entraPvc = entraDocs.find((d) => d.kind === "PersistentVolumeClaim");
+assert(entraPvc.spec.accessModes.includes("ReadWriteOnce"), "Entra render preserves RWO storage");
+
+console.log("--- negative: every required Entra OIDC value ---");
+for (const field of ["issuer", "tenantId", "clientId", "clientSecretName"]) {
+  const missing = helm([
+    "template", "test-omb", chartDir,
+    ...entraArgs,
+    "--set-string", `entraOidc.${field}=`,
+  ]);
+  if (typeof missing === "object" && missing.status) {
+    assert(missing.stderr.includes(`entraOidc.${field} is required`), `fails when entraOidc.${field} is missing`);
+  } else {
+    assert(false, `expected failure for missing entraOidc.${field}`);
+  }
+}
+
+console.log("--- negative: Entra issuer and tenant mismatch ---");
+const issuerMismatch = helm([
+  "template", "test-omb", chartDir,
+  ...entraArgs,
+  "--set-string", "entraOidc.issuer=https://login.microsoftonline.com/other-tenant/v2.0",
+]);
+if (typeof issuerMismatch === "object" && issuerMismatch.status) {
+  assert(issuerMismatch.stderr.includes("tenant must match entraOidc.tenantId"), "fails when issuer tenant differs from tenantId");
+} else {
+  assert(false, "expected failure for issuer and tenant mismatch");
+}
+const issuerForm = helm([
+  "template", "test-omb", chartDir,
+  ...entraArgs,
+  "--set-string", "entraOidc.issuer=https://login.microsoftonline.com/test-tenant/v2.0/",
+]);
+if (typeof issuerForm === "object" && issuerForm.status) {
+  assert(issuerForm.stderr.includes("entraOidc.issuer must be exactly"), "fails when issuer has a trailing slash");
+} else {
+  assert(false, "expected failure for non-exact issuer form");
+}
+
+console.log("--- negative: Entra with non-HTTPS publicURL ---");
+const entraHttp = helm([
+  "template", "test-omb", chartDir,
+  ...entraArgs,
+  "--set", "publicURL=http://maus.example.com",
+]);
+if (typeof entraHttp === "object" && entraHttp.status) {
+  assert(entraHttp.stderr.includes("publicURL must start with https://"), "fails for non-HTTPS publicURL with Entra enabled");
+} else {
+  assert(false, "expected failure for Entra with non-HTTPS publicURL");
+}
+
+console.log("--- negative: Entra with email OTP enabled ---");
+const entraEmailOtp = helm([
+  "template", "test-omb", chartDir,
+  ...entraArgs,
+  "--set", "emailOtp.enabled=true",
+]);
+if (typeof entraEmailOtp === "object" && entraEmailOtp.status) {
+  assert(entraEmailOtp.stderr.includes("emailOtp.enabled must be false"), "fails when email OTP remains enabled");
+} else {
+  assert(false, "expected failure for Entra with email OTP enabled");
+}
 
 console.log("--- image.digest support ---");
 const digestOut = helm([
