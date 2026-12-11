@@ -215,6 +215,18 @@ describe("WaitManager", () => {
     expect(h.followUp.mock.calls.map(([wait]) => wait.setBy)).toEqual(["owner", undefined, undefined]);
   });
 
+  it("keeps that the turn which set a wait could use the lent computer across a restart, and nothing else", async () => {
+    const h = harness();
+    const lent = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the deploy", condition: { kind: "file_exists", path: "/d.txt" }, followUp: "Read it.", lends: () => true });
+    expect(lent).toMatchObject({ state: "created", wait: { lends: true } });
+    const unlent = await h.manager.create({ botId: "bot-1", threadId: "t-1", label: "the docs", condition: { kind: "file_exists", path: "/e.txt" }, followUp: "Read it.", lends: () => false });
+    expect(unlent.state === "created" && "lends" in unlent.wait).toBe(false);
+    const saved = JSON.parse(readFileSync(h.file, "utf8"));
+    saved.waits[1].lends = "yes";
+    writeFileSync(h.file, JSON.stringify(saved));
+    expect(h.reload().list("bot-1").map((wait) => wait.lends)).toEqual([true, undefined]);
+  });
+
   it("creates nothing when the condition is already true", async () => {
     const h = harness();
     h.stamp = { size: 1, mtimeMs: 1 };
