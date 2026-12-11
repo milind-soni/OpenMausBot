@@ -578,15 +578,7 @@ const classDocs = renderedClasses.split("---\n")
   })
   .filter(Boolean);
 
-assert(classDocs.length === 3, "computerclasses.yaml.tmpl produces 3 documents");
-
-const pvcClass = classDocs.find((d) => d.kind === "ComputerClass" && d.metadata.name === "linux-desktop-pvc");
-assert(pvcClass, "PVC ComputerClass found");
-assert(pvcClass.metadata.namespace === "omb-computer-fixture", "PVC ComputerClass namespace");
-assert(pvcClass.spec.persistence.reclaimPolicy === "Retain", "PVC ComputerClass reclaimPolicy = Retain");
-assert(pvcClass.spec.persistence.storageClassName === "gp3", "PVC ComputerClass storageClassName from envsubst");
-assert(pvcClass.spec.persistence.mode === undefined || pvcClass.spec.persistence.mode === "PVC",
-  "PVC ComputerClass mode is PVC (default)");
+assert(classDocs.length === 2, "computerclasses.yaml.tmpl produces 2 documents");
 
 const s3Class = classDocs.find((d) => d.kind === "ComputerClass" && d.metadata.name === "linux-desktop-s3");
 assert(s3Class, "S3 ComputerClass found");
@@ -606,8 +598,7 @@ assert(s3Sa.metadata.annotations["eks.amazonaws.com/role-arn"] === "arn:aws:iam:
   "S3 ServiceAccount IRSA annotation from envsubst");
 
 // Verify gateway image digest is hardcoded (not templated)
-const gatewayImage = "620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/gateway@sha256:804a949dc978047d3f539c833f9dd56c89266b393a7924994f12da8da097d772";
-assert(pvcClass.spec.image === gatewayImage, "PVC ComputerClass gateway image is hardcoded");
+const gatewayImage = "620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/gateway@sha256:0375409b6f5f5e5fd46050450de0a7c7db725139d8eb4b7f72aa6dfed650a006";
 assert(s3Class.spec.image === gatewayImage, "S3 ComputerClass gateway image is hardcoded");
 
 console.log("");
