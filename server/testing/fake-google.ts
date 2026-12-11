@@ -2,8 +2,10 @@
 // endpoint that never rotates refresh tokens, revocation that ends the whole grant) and one MCP endpoint per service with
 // its protected-resource document. It behaves as Google does where tests lean on it: no dynamic registration; a refresh
 // token only with access_type=offline, and only on the first consent or when consent is asked again; include_granted_scopes
-// joins earlier grants; an MCP call without a token still answers initialize and tools/list; any token it does not accept,
-// or one from an app not made for an AI agent, gets 401 with error="invalid_token".
+// joins earlier grants of the same account, and the answer's scope names the whole grant; openid adds an ID token naming
+// the account; an MCP call without a token still answers initialize and tools/list; any token it does not accept, or one
+// from an app not made for an AI agent, gets 401 with error="invalid_token". `account` is whoever approves next, and
+// `endGrant` is the person removing the app at myaccount.google.com/permissions.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,9 +24,12 @@ export interface FakeGoogleOptions {
   expiresIn?: number;
   /** OpenMausBot's own app, as the shared constants would name it. */
   builtIn?: { clientId: string; clientSecret: string };
+  /** The revocation endpoint is down. */
+  revokeFails?: boolean;
 }
 
-interface Grant { clientId: string; scopes: Set<string>; refresh: string | null; alive: boolean }
+interface Grant { clientId: string; account: string; scopes: Set<string>; refresh: string | null; alive: boolean }
+const EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
 
 export interface FakeGoogle {
   origin: string;
@@ -38,6 +43,10 @@ export interface FakeGoogle {
   /** The bearer tokens each MCP call carried, by service id. */
   calls: Array<{ service: string; method: string; bearer: string | null }>;
   options: FakeGoogleOptions;
+  /** The Google account that approves the next sign-in. */
+  account: string;
+  /** The person removes the app at Google: its grant for that account ends, behind the sign-in manager's back. */
+  endGrant(clientId: string, account?: string): void;
   close(): Promise<void>;
 }
 
@@ -57,9 +66,9 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
   const refresh = new Map<string, Grant>();
   /** One grant per app: Google joins every consent of one person to one app. */
   const grants = new Map<string, Grant>();
-  const fake = {
-    authorizations: [] as URLSearchParams[], tokenRequests: [] as URLSearchParams[],
-    counts: { token: 0, refresh: 0, revoke: 0 }, calls: [] as FakeGoogle["calls"], options,
+  const fake: Pick<FakeGoogle, "authorizations" | "tokenRequests" | "counts" | "calls" | "options" | "account" | "endGrant"> = {
+    authorizations: [], tokenRequests: [], counts: { token: 0, refresh: 0, revoke: 0 }, calls: [], options, account: "ada@example.com",
+    endGrant(clientId: string, account = fake.account) { const grant = grants.get(`${clientId} ${account}`); if (grant) grant.alive = false; },
   };
   let origin = "";
 
@@ -75,9 +84,11 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       grant.refresh = `1//${randomBytes(10).toString("hex")}`;
       refresh.set(grant.refresh, grant);
     }
+    const segment = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
     return {
       access_token: token, token_type: "Bearer", expires_in: options.expiresIn ?? 3600, scope: [...grant.scopes].join(" "),
       ...(withRefresh ? { refresh_token: grant.refresh } : {}),
+      ...(grant.scopes.has("openid") ? { id_token: `${segment({ alg: "RS256" })}.${segment({ iss: origin, email: grant.account, sub: grant.account })}.c2ln` } : {}),
     };
   };
   const services = GOOGLE_SERVICES.map((service) => ({ ...service, url: "" }));
@@ -135,11 +146,12 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
         return res.writeHead(302, { location: redirect.toString() }).end();
       }
       const asked = (params.get("scope") ?? "").split(" ").filter((scope) => scope && !options.withhold?.includes(scope));
-      const earlier = grants.get(clientId);
+      const key = `${clientId} ${fake.account}`;
+      const earlier = grants.get(key);
       const joined = params.get("include_granted_scopes") === "true" && earlier?.alive;
-      const grant: Grant = joined ? earlier! : { clientId, scopes: new Set(), refresh: null, alive: true };
-      for (const scope of asked) grant.scopes.add(scope);
-      grants.set(clientId, grant);
+      const grant: Grant = joined ? earlier! : { clientId, account: fake.account, scopes: new Set(), refresh: null, alive: true };
+      for (const scope of asked) grant.scopes.add(scope === "email" ? EMAIL_SCOPE : scope);
+      grants.set(key, grant);
       const code = `4/${randomBytes(8).toString("hex")}`;
       const offline = params.get("access_type") === "offline";
       codes.set(code, {
@@ -165,6 +177,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       if (form.get("grant_type") === "refresh_token") {
         fake.counts.refresh += 1;
         const grant = refresh.get(form.get("refresh_token") ?? "");
+        if (grant && !grant.alive) return json(res, 400, { error: "invalid_grant", error_description: "Token has been expired or revoked." });
         if (!grant?.alive || grant.clientId !== id) return json(res, 400, { error: "invalid_grant" });
         // Google keeps the refresh token: the answer carries none.
         return json(res, 200, issue(grant, false));
@@ -173,6 +186,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
     }
     if (req.method === "POST" && url.pathname === "/revoke") {
       fake.counts.revoke += 1;
+      if (options.revokeFails) return json(res, 503, { error: "backend_error" });
       const token = new URLSearchParams(await read(req)).get("token") ?? "";
       const grant = refresh.get(token) ?? access.get(token);
       if (!grant) return json(res, 400, { error: "invalid_token" });

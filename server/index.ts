@@ -6376,7 +6376,7 @@ bus.subscribe((event: RuntimeEvent) => {
           const existing = store.messagesFor(event.threadId).find((m) => m.id === messageId)?.tool;
           toolName = existing?.name ?? "tool";
           store.patchMessage(event.threadId, messageId, {
-            tool: { ...existing, name: toolName, ok: event.ok, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output, eventBotId), ...mcpToolProblem(toolName, event.ok, event.output, Object.keys(cfg.mcpServers ?? {}), threadLanguage(event.threadId)) },
+            tool: { ...existing, name: toolName, ok: event.ok, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output, eventBotId), ...mcpToolProblem(toolName, event.ok, event.output, cfg.mcpServers ?? {}, threadLanguage(event.threadId)) },
           }); void connectionHealth.toolStep({ threadId: event.threadId, generation: activeInternalGenerationByThread.get(event.threadId), tool: toolName, ok: event.ok, output: event.output }).catch(() => {}); noteToolStep(bot?.id ?? speaker?.botId, toolName, Object.keys(cfg.mcpServers ?? {}));
         }
         if (bot) { // Only computer tools change the screen, and each capture competes with the agent for the Boat's command endpoint.
@@ -12172,7 +12172,7 @@ ROUTES.push(createMcpServerRoutes({
   cfg, bot: (id) => store.bot(id), sessions, mcpOAuth, teamConnections,
   cloudHome: CLOUD_HOME,
   fallbackPublicUrl: FALLBACK_PUBLIC_URL,
-  mcpServerResponse, savedCustomDomain, appCatalog: chatAppsMcp, config: mcpConfig, lender: sessionLendingPrincipal, connectionHealth, ownsVault: () => !CLOUD_TEAM && !HOSTED_WORKSPACE, place: (server, auth) => lentMcp.place(server, { principal: sessionLendingPrincipal(auth), ...(auth.kind === "session" ? { session: auth.session.id } : {}), newest: true }) }));
+  mcpServerResponse, savedCustomDomain, appCatalog: chatAppsMcp, config: mcpConfig, lender: sessionLendingPrincipal, connectionHealth, ownsVault: () => !CLOUD_TEAM && !HOSTED_WORKSPACE, teamCloud: Boolean(CLOUD_TEAM), place: (server, auth) => lentMcp.place(server, { principal: sessionLendingPrincipal(auth), ...(auth.kind === "session" ? { session: auth.session.id } : {}), newest: true }) }));
 ROUTES.push(createSetupImportRoutes({ local: DESKTOP_MANAGED && !CLOUD_HOME && !HOSTED_WORKSPACE, link: mcpLinkPlace({ desktopManaged: DESKTOP_MANAGED, cloudHome: CLOUD_HOME !== null, cloudPersonal: CLOUD_PERSONAL, hosted: HOSTED_WORKSPACE, hold: (start, stop) => moveFreeze.hold(start, stop), brokerUrl: cloudConnectedAppsBrokerUrl }), cfg, mcpPolicyRefusal, persistMcpServers: persistAnnouncedMcpServers,
   mcpConfigBusy: mcpConfig.busy, grokHost: createGrokHandoff({ store, coordinator, startTurn }), store, grokAssets: { apps: chatApps, workspace: workspaceDir } }));
 ROUTES.push(createComputerRoutes({

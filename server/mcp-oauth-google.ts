@@ -4,6 +4,7 @@
 // every scope it needs. Turning on another service later asks Google for that service's scopes alone.
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
 import { GOOGLE_APP_CLIENT_ID, GOOGLE_APP_CLIENT_SECRET } from "../shared/google-mcp-app.ts";
+import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
 export interface GoogleSignIn {
@@ -78,7 +79,7 @@ export interface GoogleRequest {
 /** What a sign-in asks Google for. Without a refresh token for this app, everything that is on, with consent asked again
  * (Google hands out a refresh token only then); with one, only the scopes not granted yet, and the earlier ones kept. */
 export function googleRequest(
-  google: GoogleSignIn, clients: Clients, held: { clientId?: string; refresh?: string; scope?: string } | undefined,
+  google: GoogleSignIn, clients: Clients, held: { clientId?: string; refresh?: string; scope?: string; account?: string } | undefined,
 ): GoogleRequest | { error: "nothing-on" | "no-app" } {
   const chosen = chosenGoogleServices(google, clients);
   if (!chosen.length) return { error: "nothing-on" };
@@ -90,11 +91,13 @@ export function googleRequest(
   const missing = wanted.filter((scope) => !granted.has(scope));
   return {
     discoveryUrl: chosen[0]!.url,
-    client: { ...app, scopes: missing.length ? missing : wanted },
+    // openid and email name the account, so a sign-in that comes back for another one is never joined to this one.
+    client: { ...app, scopes: [...(missing.length ? missing : wanted), ...IDENTITY] },
     authorize: [
       ["access_type", "offline"],
       ["include_granted_scopes", "true"],
       ...(continuing ? [] : [["prompt", "consent"] as [string, string]]),
+      ...(continuing && held?.account ? [["login_hint", held.account] as [string, string]] : []),
     ],
   };
 }
@@ -103,11 +106,38 @@ export function googleRequest(
  * asked every time, or Google would leave out the refresh token. */
 export const googleIssuerAuthorize: Array<[string, string]> = [["access_type", "offline"], ["prompt", "consent"]];
 
-/** What Google granted after a sign-in: its own list, joined to what an earlier sign-in of this app holds (asked for with
- * include_granted_scopes); the scopes asked for when it names none (RFC 6749 section 5.1: then they were granted as asked). */
+const IDENTITY = ["openid", "email"];
+
+/** What Google granted after a sign-in. The list it answers with is the whole grant: with include_granted_scopes it names
+ * the earlier scopes too, and leaves out any the person took back at Google since. Only an answer that names none keeps
+ * the earlier ones and adds those asked for (RFC 6749 section 5.1: then they were granted as asked). */
 export function googleGranted(answered: unknown, previous: string | undefined, requested: readonly string[]): string {
-  const now = typeof answered === "string" ? scopeSet(answered) : new Set(requested);
-  return [...new Set([...scopeSet(previous), ...now])].join(" ");
+  if (typeof answered === "string") return [...scopeSet(answered)].join(" ");
+  return [...new Set([...scopeSet(previous), ...requested])].join(" ");
+}
+
+/** The Google account an answer's ID token names. Its signature is not checked: the token came straight from Google's
+ * token endpoint over TLS, in answer to this sign-in's own code (OpenID Connect Core 3.1.3.7), and the email only labels
+ * the sign-in and tells which account came back; it never decides what a token may reach. */
+export function idTokenEmail(idToken: unknown): string | undefined {
+  if (typeof idToken !== "string") return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")) as { email?: unknown };
+    return typeof claims.email === "string" && claims.email.length <= 320 ? claims.email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a Google sign-in's answer keeps from the one this app held: its tokens, when the same account came back (Google
+ * may send no new refresh token when adding services), and whose account it is. Another account replaces it whole. */
+export function googleAnswer(body: Record<string, unknown>, held: McpOAuthRecord | undefined, clientId: string): { kept?: McpOAuthTokens; account?: string } {
+  const account = idTokenEmail(body.id_token);
+  const same = held?.clientId === clientId && (!held.account || !account || held.account === account);
+  return {
+    ...(same && held.tokens ? { kept: held.tokens } : {}),
+    ...(account ?? (same ? held.account : undefined) ? { account: account ?? held!.account! } : {}),
+  };
 }
 
 /** The one sign-in carries no RFC 8707 resource: it serves up to nine Google servers, Google's metadata names no support

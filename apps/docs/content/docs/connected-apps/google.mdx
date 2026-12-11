@@ -12,7 +12,9 @@ The services on the card are Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks
 
 - **One sign-in.** When you connect, Google asks once for everything the services you turned on need.
 - **Turning on another service later** asks Google only for what that service adds. The services you already use keep working.
-- **Disconnect** signs every Google service out and tells Google to end the sign-in.
+- **Disconnect** signs every Google service out and tells Google to end the sign-in. If Google can't be reached, the card says so: remove the app yourself at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- **Untick a box on Google's consent screen**, and the service it belongs to stays signed out. The card names it, so you can connect again and allow it, or turn it off.
+- The card shows which Google account is signed in.
 - Each service shows up as an MCP server named `google-gmail`, `google-calendar` and so on. These names are kept for the Google card, so you can't add another server with one of them.
 
 The Google card is separate from the Gmail and Google Calendar tiles that connect through Composio. Both can be on at once.
@@ -40,6 +42,7 @@ When you sign in from another device, such as a phone or a MausBot Cloud you rea
 
 ## Limits
 
+- **Not on a Team Cloud yet.** Every bot on a Team Cloud would use one person's Google account, so the card isn't offered there.
 - **One Google account.** The card connects one Google account at a time. To switch accounts, disconnect and connect again.
 - **Google's daily limits.** Google limits how many requests each Google Cloud project can make per day. Every bot that uses your Google app shares that project's limits.
 - **Test users must sign in again.** While an External consent screen is in testing, Google may end the sign-in after 7 days. Connect again when the card asks.

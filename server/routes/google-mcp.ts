@@ -5,15 +5,18 @@
 //   DELETE /api/mcp/google          sign out of Google: every service, and the grant ended at Google
 //   POST   /api/mcp/google/check    try a service with the sign-in; says when Google refuses a token it just issued
 import { createGoogleConnection, type GoogleAppInput, type GoogleConnectionDeps } from "../google-connection.ts";
+import { GOOGLE_NOT_ON_TEAM } from "../../shared/google-mcp.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
-export function createGoogleRoutes(deps: GoogleConnectionDeps): RouteHandler {
+export function createGoogleRoutes(deps: GoogleConnectionDeps & { teamCloud?: boolean }): RouteHandler {
   const google = createGoogleConnection(deps);
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/mcp/google" && path !== "/api/mcp/google/check") return PASS;
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can manage the Google connection." });
     res.setHeader("Cache-Control", "no-store");
+    // Each Google service would serve every member with one person's Google account, and members can't sign in their own.
+    if (deps.teamCloud) return json(res, 409, { error: GOOGLE_NOT_ON_TEAM, code: "team-cloud" });
     if (path === "/api/mcp/google/check") {
       if (method !== "POST") return json(res, 405, { error: "method not allowed" });
       const controller = new AbortController();

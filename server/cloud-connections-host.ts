@@ -96,7 +96,7 @@ export function createCloudConnectionsHost(deps: CloudConnectionsHostDeps) {
       }
       if (what.kind === "connection-fingerprints") return { ok: true, secrets: connectionFingerprints(what.nonce, sources()) };
       if (what.kind === "connection-release") {
-        return releaseConnection(what.id, what.digest, { ...sources(), forgetSignIn: (name) => deps.mcpOAuth.forget(name) });
+        return releaseConnection(what.id, what.digest, { ...sources(), forgetSignIn: (name) => deps.mcpOAuth.forget(name, true) });
       }
       return answerConnection(what.id, sources());
     },

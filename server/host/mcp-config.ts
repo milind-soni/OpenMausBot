@@ -298,6 +298,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           // the sign-in serves every Google service, so it stays and the Google card says what to change.
           else if (refusedAgain && renewed && !oauth.isGoogleService(name, target.url)) oauth.markNeedsSignIn(name, target.url);
         }
+        if (sentSignIn && isRemoteMcpServer(target) && oauth.isGoogleService(name, target.url)) oauth.noteRefused(name, target.url, !result.ok && result.auth === "required");
         return { status: 200, body: result };
       } finally {
         mcpProbesInFlight -= 1;

@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
-import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, type GoogleSignIn } from "./mcp-oauth-google.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -231,15 +231,16 @@ function neverSent(error: unknown): boolean {
   return typeof code === "string" && NOT_CONNECTED.has(code);
 }
 
-function tokensFrom(body: Record<string, unknown>, previous?: McpOAuthTokens): McpOAuthTokens | null {
+/** `carryScope`: an answer that names no scope keeps the earlier ones (RFC 6749 section 5.1), for the Google sign-in, whose
+ * services each count only with their scopes. Other servers keep only what an answer names, as they always have. */
+function tokensFrom(body: Record<string, unknown>, previous?: McpOAuthTokens, carryScope = false): McpOAuthTokens | null {
   if (typeof body.access_token !== "string" || !body.access_token) return null;
   const refresh = typeof body.refresh_token === "string" && body.refresh_token ? body.refresh_token : previous?.refresh;
   return {
     access: body.access_token,
     ...(refresh ? { refresh } : {}),
     ...(typeof body.expires_in === "number" && body.expires_in > 0 ? { expiresAt: Date.now() + body.expires_in * 1000 } : {}),
-    // RFC 6749 section 5.1: a refresh that names no scope granted the same ones.
-    ...(typeof body.scope === "string" ? { scope: body.scope } : previous?.scope ? { scope: previous.scope } : {}),
+    ...(typeof body.scope === "string" ? { scope: body.scope } : carryScope && previous?.scope ? { scope: previous.scope } : {}),
   };
 }
 
@@ -457,21 +458,33 @@ export class McpOAuthManager {
     return this.answer(match, new URL(`${new URL(match.redirectUri).origin}${CALLBACK_PATH}${search.startsWith("?") ? search : ""}`));
   }
 
-  async signOut(name: string, url: string): Promise<void> {
+  /** Signs out here and ends the grant at the server: `held`, a record read before, when it is gone from here already.
+   * False when the server could not be told (it is signed out here all the same). */
+  async signOut(name: string, url: string, held?: McpOAuthRecord): Promise<boolean> {
     [name, url] = this.keyOf(name, url);
     this.cancelKey(name);
-    const record = this.store.get(name, url);
+    const record = this.store.get(name, url) ?? held;
     this.store.delete(name);
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
-    if (record?.revocationEndpoint && token) {
-      await postForm(record.revocationEndpoint, { token }, this.recordClient(name, record) ?? undefined).catch(() => undefined);
-    }
+    if (!record?.revocationEndpoint || !token) return true;
+    const answer = await postForm(record.revocationEndpoint, { token }, this.recordClient(name, record) ?? undefined).catch(() => null);
+    // A token the server no longer knows has nothing left to end (RFC 7009 section 2.2).
+    return answer !== null && (answer.status < 300 || answer.body.error === "invalid_token");
   }
 
-  /** Never revokes: a sign-in moved to the person's Cloud is forgotten here while it lives on there. */
-  forget(name: string): void {
-    // The one Google sign-in goes with the last Google service that is on, not with each.
-    const keys = isGoogleName(this.google, name) && !chosenGoogleServices(this.google, this.clients).length ? [name, GOOGLE_ACCOUNT_KEY] : [name];
+  /** Whether Google refuses every call made with the Google sign-in: kept until a call works or a new sign-in. */
+  noteRefused(name: string, url: string, refused: boolean): void {
+    [name, url] = this.keyOf(name, url);
+    const record = this.store.get(name, url);
+    if (name !== GOOGLE_ACCOUNT_KEY || !record || Boolean(record.refused) === refused) return;
+    const { refused: _was, ...rest } = record;
+    this.store.put(name, refused ? { ...rest, refused: "agent-app" } : rest);
+  }
+
+  /** Never revokes: a sign-in moved to the person's Cloud (`moved`) is forgotten here while it lives on there. */
+  forget(name: string, moved = false): void {
+    // The one Google sign-in goes with the last Google service that is on, not with each, or all at once when it moved.
+    const keys = isGoogleName(this.google, name) && (moved || !chosenGoogleServices(this.google, this.clients).length) ? [name, GOOGLE_ACCOUNT_KEY] : [name];
     for (const key of keys) {
       this.cancelKey(key);
       this.flows.delete(key);
@@ -499,12 +512,14 @@ export class McpOAuthManager {
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
    * it, the sign-in has ended. A token refused again right after a refresh is left as it is. */
   async tokenRefused(name: string, url: string): Promise<McpTokenRefusal> {
+    // Per entry, not per sign-in: one Google service refusing says nothing yet about the others that share it.
+    const entry = JSON.stringify([name, url]);
     [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
-    const renewed = this.renewedAfterRefusal.get(name);
+    const renewed = this.renewedAfterRefusal.get(entry);
     if (renewed !== undefined && Date.now() - renewed < REFUSED_RENEW_MS) return "again";
-    this.renewedAfterRefusal.set(name, Date.now());
+    this.renewedAfterRefusal.set(entry, Date.now());
     const { outcome } = await this.renew(name, record, true);
     return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
   }
@@ -579,7 +594,7 @@ export class McpOAuthManager {
       return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
     }
     if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
-    const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens) : null;
+    const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
     if (!next) {
       const dead = (answer.status === 400 || answer.status === 401)
         && (answer.body.error === "invalid_grant" || answer.body.error === "invalid_client");
@@ -656,7 +671,7 @@ export class McpOAuthManager {
     const previous = this.flows.get(name);
     if (previous) this.finish(previous, "cancelled", "Sign-in cancelled.");
     const held = name === GOOGLE_ACCOUNT_KEY ? this.store.get(name, url) : undefined;
-    const google = name === GOOGLE_ACCOUNT_KEY ? googleRequest(this.google, this.clients, held && { clientId: held.clientId, ...held.tokens }) : null;
+    const google = name === GOOGLE_ACCOUNT_KEY ? googleRequest(this.google, this.clients, held && { clientId: held.clientId, account: held.account, ...held.tokens }) : null;
     if (google && "error" in google) {
       throw google.error === "nothing-on"
         ? new McpSignInError("Turn on a Google service first.", 409)
@@ -898,10 +913,9 @@ export class McpOAuthManager {
         code_verifier: flow.verifier,
         ...resourceField(flow.meta.issuer, flow.meta.resource, flow.name),
       }, flow.client);
-      // A Google sign-in that adds services keeps what this app already held: Google may send no new refresh token, and
-      // the scopes granted before still count (include_granted_scopes).
-      const held = flow.name === GOOGLE_ACCOUNT_KEY ? this.store.get(flow.name, flow.url) : undefined;
-      const kept = held?.clientId === flow.client.id ? held.tokens : undefined;
+      // A Google sign-in that adds services keeps what this app held for the same account (mcp-oauth-google.ts).
+      const google = flow.name === GOOGLE_ACCOUNT_KEY ? googleAnswer(answer.body, this.store.get(flow.name, flow.url), flow.client.id) : undefined;
+      const kept = google?.kept;
       const issued = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, kept) : null;
       const tokens = issued && flow.name === GOOGLE_ACCOUNT_KEY ? { ...issued, scope: googleGranted(answer.body.scope, kept?.scope, flow.scopes ?? []) } : issued;
       if (!tokens) return "The server did not accept this sign-in. Start again.";
@@ -925,6 +939,7 @@ export class McpOAuthManager {
         tokenEndpoint: flow.meta.tokenEndpoint,
         ...(flow.meta.revocationEndpoint ? { revocationEndpoint: flow.meta.revocationEndpoint } : {}),
         tokens,
+        ...(google?.account ? { account: google.account } : {}),
       });
       return null;
     } catch {

@@ -52,12 +52,14 @@ export const GOOGLE_MCP_DOCS_URL = "https://docs.openmausbot.com/docs/connected-
 
 const BY_NAME: ReadonlyMap<string, GoogleService> = new Map(GOOGLE_SERVICES.map((service) => [service.name, service]));
 
-/** The Google service a server name is kept for, whatever its entry says. */
-export function googleServiceNamed(name: string): GoogleService | undefined {
-  return BY_NAME.get(name);
+/** The Google service an entry is: the name kept for it, at exactly its address. Any other entry under such a name was
+ * set up before the name was kept, and is a server of the person's own. */
+export function googleService(name: string, url: unknown): GoogleService | undefined {
+  const service = BY_NAME.get(name);
+  return service && service.url === url ? service : undefined;
 }
 
-/** Whether a server name is kept for a Google service: no custom server may take one. */
+/** Whether a server name is kept for a Google service: no new custom server may take one. */
 export function isGoogleServiceName(name: string): boolean {
   return BY_NAME.has(name);
 }
@@ -79,4 +81,13 @@ export interface GoogleConnectionStatus {
     /** A server of another kind already uses this name: this card leaves it alone. */
     taken?: true;
   }>;
+  /** The Google account signed in, when Google named it. */
+  email?: string;
+  /** Google refuses every call with this sign-in: its app was not made for an AI agent. */
+  problem?: "agent-app";
+  /** Signed out here, but Google could not be told to end the grant: the person removes it themselves. */
+  revokeFailed?: true;
 }
+
+/** Why the Google card is not offered on a Team Cloud: each service would sign in as one person for every member. */
+export const GOOGLE_NOT_ON_TEAM = "Google isn't on a Team Cloud yet: every bot there would use one person's Google account.";

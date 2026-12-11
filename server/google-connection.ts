@@ -10,12 +10,13 @@ import type { McpConfig, McpConfigRefusal } from "./host/mcp-config.ts";
 import { mcpOAuthRedirectUri, type McpOAuthManager } from "./mcp-oauth.ts";
 import { GOOGLE_SIGN_IN, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import type { McpProbeResult } from "./mcp-probe.ts";
+import type { McpOAuthRecord } from "./mcp-oauth-store.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpOAuthClientConfig, type StoredRemoteMcpServer } from "./mcp-registry.ts";
 
 export interface GoogleConnectionDeps {
   servers(): Record<string, unknown> | undefined;
   config: Pick<McpConfig, "add" | "replace" | "test">;
-  mcpOAuth: Pick<McpOAuthManager, "authState" | "signOut">;
+  mcpOAuth: Pick<McpOAuthManager, "authState" | "signOut" | "signInRecord">;
   /** A test's own fake Google; the real one otherwise. */
   google?: GoogleSignIn;
 }
@@ -56,19 +57,23 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
     }));
     const on = services.filter((service) => service.on);
     const own = ownApp();
+    const first = google.services[0]!;
+    const held = deps.mcpOAuth.signInRecord(first.name, first.url);
     return {
       account: !on.length ? "none" : on.every((service) => service.signedIn) ? "signed-in" : "needs-sign-in",
       app: own?.clientId ? { source: "own", clientId: own.clientId } : google.app.clientId ? { source: "built-in" } : { source: "none" },
       redirectUri: mcpOAuthRedirectUri(google.accountUrl),
       services,
+      ...(held?.state === "signed-in" && held.account ? { email: held.account } : {}),
+      ...(held?.state === "signed-in" && held.refused ? { problem: held.refused } : {}),
     };
   };
 
   /** Sign out of Google: every service at once, and the grant ended at Google too. */
-  const disconnect = async (): Promise<GoogleConnectionStatus> => {
+  const disconnect = async (held?: McpOAuthRecord): Promise<GoogleConnectionStatus> => {
     const first = google.services[0]!;
-    await deps.mcpOAuth.signOut(first.name, first.url);
-    return status();
+    const told = await deps.mcpOAuth.signOut(first.name, first.url, held);
+    return { ...status(), ...(told ? {} : { revokeFailed: true as const }) };
   };
 
   /** Turn services on and off, and set or clear the person's own Google app (`null` goes back to OpenMausBot's). */
@@ -100,11 +105,13 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
       return { ok: false, status: 400, error: "Set up your own Google app first: paste its client ID and secret." };
     }
 
-    // A sign-in belongs to the app that made it, and goes with the last service: end it at Google while the app that
-    // made it can still prove itself.
+    // A sign-in belongs to the app that made it, and goes with the last service. It is ended at Google only once every
+    // entry is written: a write that fails leaves the person signed in as before. Writing may already forget it here
+    // (mcp-config.ts), so it is read first.
     const appChanged = (client?.clientId ?? null) !== (before?.clientId ?? null);
     const nothingOn = !wanted.length && current.some(({ entry }) => isOn(entry));
-    if (appChanged || nothingOn) await disconnect();
+    const first = google.services[0]!;
+    const held = appChanged || nothingOn ? deps.mcpOAuth.signInRecord(first.name, first.url) : undefined;
 
     for (const { service, entry } of current) {
       if (entry === null) continue;
@@ -118,7 +125,7 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
       const result = entry ? deps.config.replace(service.name, next) : deps.config.add(service.name, next);
       if ("error" in result) return { ok: false, ...result };
     }
-    return { ok: true, status: status() };
+    return { ok: true, status: appChanged || nothingOn ? await disconnect(held) : status() };
   };
 
   /** Try the first service that is on with the sign-in: Google refusing a token it has just issued means its app was not

@@ -436,8 +436,9 @@ export function parseMcpServerMutation(
 ): Parsed {
   const nameError = mcpServerNameError(name);
   if (nameError) return { ok: false, error: nameError };
-  // The Google card alone writes these entries (server/google-connection.ts); a bot may still pick one by its name.
-  if (isGoogleServiceName(name)) return { ok: false, error: GOOGLE_NAME_KEPT };
+  // The Google card alone writes these entries (server/google-connection.ts); a bot may still pick one by its name. A server
+  // someone set up under such a name before it was kept stays theirs to change.
+  if (isGoogleServiceName(name) && !existing) return { ok: false, error: GOOGLE_NAME_KEPT };
   return looksRemote(raw) ? parseRemote(raw, true, existing) : parseStdio(raw, true, existing);
 }
 

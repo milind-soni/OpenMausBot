@@ -3,10 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES } from "../shared/google-mcp.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_NOT_ON_TEAM, GOOGLE_SERVICES } from "../shared/google-mcp.ts";
+import { releaseConnection, signInDigest } from "./cloud-connections.ts";
 import { createGoogleConnection, type GoogleAppInput } from "./google-connection.ts";
 import { createMcpConfig } from "./host/mcp-config.ts";
-import type { TeamConnectionsHost } from "./host/team-connections-host.ts";
+import { createTeamConnectionsHost, type TeamConnectionsHost } from "./host/team-connections-host.ts";
 import { mcpToolProblem } from "./mcp-failure.ts";
 import { McpOAuthError, McpOAuthManager, type McpSignInStatus, withMcpSignIn } from "./mcp-oauth.ts";
 import { googleClient, isGoogleIdentityIssuer, type GoogleSignIn } from "./mcp-oauth-google.ts";
@@ -97,7 +98,7 @@ describe("one Google sign-in for the services that are on", () => {
     expect(done.phase).toBe("succeeded");
     expect(google.authorizations).toHaveLength(1);
     const asked = google.authorizations[0]!;
-    expect(new Set(asked.get("scope")!.split(" "))).toEqual(new Set([...service("gmail").scopes, ...service("calendar").scopes, ...service("drive").scopes]));
+    expect(new Set(asked.get("scope")!.split(" "))).toEqual(new Set([...service("gmail").scopes, ...service("calendar").scopes, ...service("drive").scopes, "openid", "email"]));
     expect(asked.get("client_id")).toBe(OWN.clientId);
     expect(asked.get("access_type")).toBe("offline");
     expect(asked.get("prompt")).toBe("consent");
@@ -125,7 +126,8 @@ describe("one Google sign-in for the services that are on", () => {
     await connect(["gmail", "tasks"], { clientId: OWN.clientId, clientSecret: true });
     expect(google.authorizations).toHaveLength(2);
     const added = google.authorizations[1]!;
-    expect(added.get("scope")!.split(" ").sort()).toEqual([...service("tasks").scopes].sort());
+    expect(added.get("scope")!.split(" ").sort()).toEqual([...service("tasks").scopes, "openid", "email"].sort());
+    expect(added.get("login_hint")).toBe("ada@example.com");
     expect(added.get("include_granted_scopes")).toBe("true");
     expect(added.get("access_type")).toBe("offline");
     expect(added.has("prompt")).toBe(false);
@@ -273,6 +275,9 @@ describe("names kept for Google", () => {
     expect(parseMcpServerMutation("google-gmail", { url: "https://example.com/mcp" })).toEqual({ ok: false, error: expect.stringMatching(/kept for the Google connection/) });
     expect(parseMcpServerMutation("google-gmail", { url: GOOGLE_SERVICES[0]!.url })).toMatchObject({ ok: false });
     expect(parseMcpServerMutation("my-gmail", { url: "https://example.com/mcp" })).toMatchObject({ ok: true });
+    // One someone set up under the name before it was kept stays theirs to change.
+    const older = { type: "http" as const, url: "https://drive.example.com/mcp", headers: {}, enabled: true };
+    expect(parseMcpServerMutation("google-drive", { url: "https://drive.example.com/v2/mcp" }, older)).toMatchObject({ ok: true });
   });
 
   it("never gives an older server under a kept name the Google sign-in, and leaves it alone", async () => {
@@ -345,11 +350,136 @@ describe("a Google app not made for an AI agent", () => {
   });
 
   it("is named in chat when a Google service refuses its sign-in", () => {
-    const line = mcpToolProblem("mcp__google-gmail__search_threads", false, "HTTP 401 dialing https://gmailmcp.googleapis.com/mcp/v1", ["google-gmail"], "en");
+    const failed = "HTTP 401 dialing https://gmailmcp.googleapis.com/mcp/v1";
+    const line = mcpToolProblem("mcp__google-gmail__search_threads", false, failed, { "google-gmail": { url: GOOGLE_SERVICES[0]!.url } }, "en");
     expect(line.problem).toMatch(/Use this client for an AI-powered agent/);
     expect(line.problem).toMatch(/^Google turned down Gmail’s sign-in/);
+    // A server of the person's own that had the name first is not the Google card's.
+    const theirs = mcpToolProblem("mcp__google-gmail__search_threads", false, failed, { "google-gmail": { url: "https://mail.example.com/mcp" } }, "en");
+    expect(theirs.problem).not.toMatch(/AI-powered agent/);
     const plain = mcpToolProblem("mcp__docs__x", false, "HTTP 401 dialing https://example.com", ["docs"], "en");
     expect(plain.problem).not.toMatch(/AI-powered agent/);
+  });
+});
+
+describe("what Google granted, and to whom", () => {
+  it("counts only what Google names: a grant ended at Google leaves its services signed out", async () => {
+    await setup();
+    await connect(["gmail"]);
+    expect(connection.status().email).toBe("ada@example.com");
+    google.endGrant(OWN.clientId);
+    await connect(["gmail", "tasks"], { clientId: OWN.clientId, clientSecret: true });
+    expect(manager.authState("google-tasks", service("tasks").url)).toBe("signed-in");
+    expect(manager.authState("google-gmail", service("gmail").url)).toBe("needs-sign-in");
+    expect(connection.status()).toMatchObject({ account: "needs-sign-in", email: "ada@example.com" });
+  });
+
+  it("replaces the sign-in when another Google account comes back, and never joins the two", async () => {
+    await setup();
+    await connect(["gmail"]);
+    const ada = manager.signInRecord("google-gmail", service("gmail").url)!.tokens!;
+    google.account = "bob@example.com";
+    await connect(["gmail", "tasks"], { clientId: OWN.clientId, clientSecret: true });
+    expect(google.authorizations[1]!.get("login_hint")).toBe("ada@example.com");
+    const record = manager.signInRecord("google-tasks", service("tasks").url)!;
+    expect(record.account).toBe("bob@example.com");
+    expect(record.tokens!.refresh).not.toBe(ada.refresh);
+    expect(manager.authState("google-tasks", service("tasks").url)).toBe("signed-in");
+    expect(manager.authState("google-gmail", service("gmail").url)).toBe("needs-sign-in");
+  });
+
+  it("renews a refused token once per service, not once for every service that shares it", async () => {
+    await setup();
+    await connect(["gmail", "drive"]);
+    expect(await manager.tokenRefused("google-gmail", service("gmail").url)).toBe("refreshed");
+    expect(await manager.tokenRefused("google-drive", service("drive").url)).toBe("refreshed");
+    expect(await manager.tokenRefused("google-gmail", service("gmail").url)).toBe("again");
+  });
+});
+
+describe("ending the Google sign-in", () => {
+  it("writes every entry before telling Google: a failed write leaves the person signed in", async () => {
+    await setup();
+    await connect(["gmail"]);
+    const config = { add: () => ({ status: 500, error: "disk full" }), replace: () => ({ status: 500, error: "disk full" }), test: async () => ({ status: 500, error: "x" }) };
+    const failing = createGoogleConnection({ servers: () => cfg.mcpServers, config, mcpOAuth: manager, google: signIn });
+    expect(await failing.choose([], undefined)).toMatchObject({ ok: false, error: "disk full" });
+    expect(await failing.choose(["gmail"], { clientId: "new.apps.googleusercontent.com", clientSecret: "GOCSPX-new" })).toMatchObject({ ok: false });
+    expect(google.counts.revoke).toBe(0);
+    expect(manager.authState("google-gmail", service("gmail").url)).toBe("signed-in");
+  });
+
+  it("signs out here and says so when Google can't be told", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, revokeFails: true });
+    await connect(["gmail"]);
+    const status = await connection.disconnect();
+    expect(google.counts.revoke).toBe(1);
+    expect(status.revokeFailed).toBe(true);
+    expect(manager.signInRecord("google-gmail", service("gmail").url)).toBeUndefined();
+  });
+
+  it("lets go of the whole sign-in when it moves to the person's Cloud, without ending it at Google", async () => {
+    await setup();
+    await connect(["gmail", "drive"]);
+    const cloud = new McpOAuthManager({ file: join(dir, "cloud.json"), google: signIn, clients: (name) => (cfg.mcpServers[name] as { oauth?: never } | undefined)?.oauth });
+    try {
+      const record = manager.signInRecord("google-gmail", service("gmail").url)!;
+      expect(cloud.adopt("google-gmail", service("gmail").url, record)).toBe("adopted");
+      expect(cloud.adopt("google-drive", service("drive").url, record)).toBe("kept");
+      const sources = { config: cfg as never, mcpSignIn: (name: string, url: string) => manager.signInRecord(name, url), forgetSignIn: (name: string) => manager.forget(name, true) };
+      expect(releaseConnection("mcp:google-gmail", signInDigest(record.tokens), sources)).toEqual({ ok: true, release: { released: true } });
+      expect(releaseConnection("mcp:google-drive", signInDigest(record.tokens), sources)).toEqual({ ok: true, release: { released: true } });
+      expect(JSON.parse(readFileSync(join(dir, "mcp-oauth.json"), "utf8")).servers).toEqual({});
+      // Disconnect on the side that let go ends nothing at Google: the Cloud still holds it.
+      expect((await connection.disconnect()).revokeFailed).toBeUndefined();
+      expect(google.counts.revoke).toBe(0);
+      expect(await cloud.accessToken("google-drive", service("drive").url)).toBeTruthy();
+      expect(cloud.authState("google-gmail", service("gmail").url)).toBe("signed-in");
+    } finally {
+      cloud.dispose();
+    }
+  });
+});
+
+describe("where the Google card is offered", () => {
+  it("is refused on a Team Cloud", async () => {
+    await setup();
+    const route = createGoogleRoutes({ servers: () => cfg.mcpServers, config: { add: () => ({ status: 500, error: "x" }), replace: () => ({ status: 500, error: "x" }), test: async () => ({ status: 500, error: "x" }) }, mcpOAuth: manager, google: signIn, teamCloud: true });
+    const answers: Array<[number, unknown]> = [];
+    await route({ req: { headers: {} }, res: { setHeader: () => {} }, url: new URL("http://x/api/mcp/google"), path: "/api/mcp/google", method: "GET",
+      auth: { kind: "loopback", trust: "owner", scopes: ["admin"] }, json: (_res: unknown, status: number, body: unknown) => { answers.push([status, body]); }, readBody: async () => ({}) } as never);
+    expect(answers).toEqual([[409, { error: GOOGLE_NOT_ON_TEAM, code: "team-cloud" }]]);
+  });
+
+  it("mounts each service that is on in a bot's turn with the Google token, on a personal Cloud or desktop", async () => {
+    await setup();
+    await connect(["gmail", "calendar"]);
+    const host = createTeamConnectionsHost({
+      team: null, dataDir: dir, cfg: () => cfg as never, adminOrigin: "https://cloud.example.test", harnessUrl: "http://127.0.0.1:1",
+      audienceOf: () => "team", requester: () => null, mint: () => "tok", mcpOAuth: manager,
+      botMcp: () => Object.fromEntries(Object.entries(cfg.mcpServers).map(([name, raw]) => [name, { type: "http" as const, url: (raw as { url: string }).url, headers: {} }])),
+      isOwnerLive: () => true, brokerUrl: () => null, composio: { configured: () => false } as never,
+    });
+    const mounted = await host.turnMcp({ id: "bot-1", name: "Ada's bot" } as never, "thread-1", "gen-1");
+    expect(Object.keys(mounted).sort()).toEqual(["google-calendar", "google-gmail"]);
+    const token = await manager.accessToken("google-gmail", service("gmail").url);
+    for (const spec of Object.values(mounted)) expect("headers" in spec && spec.headers.Authorization).toBe(`Bearer ${token}`);
+  });
+});
+
+describe("a refusal that signing in again won't fix", () => {
+  it("is kept until a call works or the person signs in again", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, notForAgents: [OWN.clientId] });
+    await connect(["gmail"]);
+    expect(connection.status().problem).toBeUndefined();
+    await connection.check(new AbortController().signal);
+    expect(connection.status().problem).toBe("agent-app");
+    const reloaded = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn });
+    expect(reloaded.signInRecord("google-gmail", service("gmail").url)!.refused).toBe("agent-app");
+    reloaded.dispose();
+    google.options.notForAgents = [];
+    expect(await connection.check(new AbortController().signal)).toEqual({ ok: true });
+    expect(connection.status().problem).toBeUndefined();
   });
 });
 

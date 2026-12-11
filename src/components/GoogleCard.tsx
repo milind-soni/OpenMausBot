@@ -57,7 +57,9 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
       setPicked(new Set(next.services.filter((service) => service.on).map((service) => service.id)));
       return next;
     } catch (cause) {
-      if (mounted.current && (cause as { status?: number }).status === 403) setHidden(true);
+      // 403: only the owner or an admin manages it; 409: not offered on a Team Cloud.
+      const code = (cause as { status?: number }).status;
+      if (mounted.current && (code === 403 || code === 409)) setHidden(true);
       return null;
     }
   }, []);
@@ -96,6 +98,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
       const saved = await api(API, { method: "PUT", body: JSON.stringify({ services: [...services], ...appBody() }) }) as GoogleConnectionStatus;
       if (!mounted.current) return;
       setStatus(saved);
+      if (saved.revokeFailed) setError(t("google.revokeFailed"));
       const waiting = saved.services.find((service) => service.on && !service.signedIn);
       if (!withSignIn || !waiting) return;
       const result = await runMcpSignIn(waiting.name, {
@@ -109,6 +112,11 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
         return;
       }
       setFlow({ ...result, phase: "succeeded" });
+      // The person may untick some of what Google asks for: those services stay off until they allow them.
+      const after = await load();
+      const withheld = after?.services.filter((service) => service.on && !service.signedIn) ?? [];
+      if (withheld.length && mounted.current) setError(t("google.notAllowed", { services: withheld.map((service) => LABEL.get(service.id) ?? service.id).join(", ") }));
+      if (!after?.services.some((service) => service.on && service.signedIn)) return;
       const checked = await api(`${API}/check`, { method: "POST" }) as { ok: boolean; problem?: string; error?: string };
       if (!checked.ok && mounted.current) setError(checked.problem === "agent-app" ? t("google.agentApp") : checked.error || t("mcp.auth.failed"));
       if (checked.ok && mounted.current) { setOwnOpen(false); setClientSecret(""); }
@@ -129,6 +137,8 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
   const toggle = (id: GoogleServiceId) => {
     const next = new Set(picked);
     if (next.has(id)) next.delete(id); else next.add(id);
+    // The last service going off ends the Google sign-in, as Disconnect does: ask the same.
+    if (connected && next.size === 0 && !window.confirm(t("google.disconnectConfirm"))) return;
     setPicked(next);
     if (connected) void save(next, next.has(id));
   };
@@ -149,7 +159,9 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
     setBusy("disconnect");
     setError(null);
     try {
-      setStatus(await api(API, { method: "DELETE" }) as GoogleConnectionStatus);
+      const next = await api(API, { method: "DELETE" }) as GoogleConnectionStatus;
+      setStatus(next);
+      if (next.revokeFailed) setError(t("google.revokeFailed"));
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -161,7 +173,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
   const waiting = busy === "sign-in";
   const anyOn = status?.services.some((service) => service.on) ?? false;
   const description = !status ? t("google.description")
-    : connected ? t("google.connected")
+    : connected ? (status.email ? t("google.connectedAs", { email: status.email }) : t("google.connected"))
       : anyOn ? t("google.needsSignIn")
         : t("google.description");
   const canConnect = picked.size > 0 && (!needsApp || formFilled) && busy === null;
@@ -187,7 +199,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[14px] font-semibold leading-5 text-ink">Google</span>
-            {connected && <Check size={13} strokeWidth={2.5} className="shrink-0 text-success" aria-label={t("apps.connected")} />}
+            {connected && !status?.problem && <Check size={13} strokeWidth={2.5} className="shrink-0 text-success" aria-label={t("apps.connected")} />}
           </div>
           <p className="truncate text-[13px] leading-[18px] text-ink-secondary" title={description}>{description}</p>
         </div>
@@ -210,7 +222,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
             {status.services.map((service) => {
               const label = LABEL.get(service.id) ?? service.id;
               const on = picked.has(service.id);
-              const note = service.taken ? t("google.service.taken") : connected && on && !service.signedIn ? t("google.service.needsSignIn") : null;
+              const note = service.taken ? t("google.service.taken") : service.on && !service.signedIn ? t("google.service.needsSignIn") : null;
               return (
                 <li key={service.id} data-google-service={service.id} className="flex min-h-8 items-center gap-3 py-0.5">
                   <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
@@ -244,7 +256,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
             )}
           </div>
         )}
-        {error && <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-danger">{error}</p>}
+        {(error || (status?.problem === "agent-app" && !waiting)) && <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-danger">{error || t("google.agentApp")}</p>}
         {status && !waiting && (showOwnForm ? (
           <form data-google-own-app className="mt-2 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void save(picked, true); }}>
             <p className="text-[12px] leading-relaxed text-ink">{t(needsApp ? "google.ownApp.needed" : "google.ownApp.intro")}</p>

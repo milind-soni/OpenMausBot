@@ -27,7 +27,10 @@ function statusOf(on: string[], signedIn: string[], app: GoogleConnectionStatus[
   };
 }
 
-let status: GoogleConnectionStatus;
+let status: GoogleConnectionStatus | null;
+/** Services the person unticks on Google's consent screen. */
+let withheld: string[];
+let revokeFails: boolean;
 let check: { ok: boolean; problem?: string };
 let calls: Array<[string, string, unknown]>;
 let host: HTMLDivElement;
@@ -46,19 +49,25 @@ function serve() {
     const method = init?.method ?? "GET";
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push([method, path, body]);
-    if (path === "/api/mcp/google" && method === "GET") return status;
+    if (path === "/api/mcp/google" && method === "GET") {
+      if (status === null) throw Object.assign(new Error("Google isn't on a Team Cloud yet."), { status: 409 });
+      return status;
+    }
     if (path === "/api/mcp/google" && method === "PUT") {
-      const app = body.app ? { source: "own" as const, clientId: body.app.clientId } : status.app;
-      const signedIn = status.services.filter((service) => service.signedIn).map((service) => service.id);
+      const app = body.app ? { source: "own" as const, clientId: body.app.clientId } : status!.app;
+      const signedIn = status!.services.filter((service) => service.signedIn).map((service) => service.id);
       status = statusOf(body.services, signedIn, app);
       return status;
     }
-    if (path === "/api/mcp/google" && method === "DELETE") { status = statusOf(status.services.filter((s) => s.on).map((s) => s.id), [], status.app); return status; }
+    if (path === "/api/mcp/google" && method === "DELETE") {
+      status = statusOf(status!.services.filter((s) => s.on).map((s) => s.id), [], status!.app);
+      return revokeFails ? { ...status, revokeFailed: true } : status;
+    }
     if (/^\/api\/mcp\/servers\/google-\w+\/sign-in$/.test(path) && method === "POST") {
       return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl, expiresAt: "2026-12-12T12:00:00Z" } };
     }
     if (/^\/api\/mcp\/servers\/google-\w+\/sign-in\/flow-1$/.test(path) && method === "GET") {
-      status = statusOf(status.services.filter((s) => s.on).map((s) => s.id), status.services.filter((s) => s.on).map((s) => s.id), status.app);
+      status = { ...statusOf(status!.services.filter((s) => s.on).map((s) => s.id), status!.services.filter((s) => s.on && !withheld.includes(s.id)).map((s) => s.id), status!.app), email: "ada@example.com" };
       return { auth: { phase: "succeeded", flowId: "flow-1", authorizationUrl: null } };
     }
     if (path === "/api/mcp/google/check") return check;
@@ -66,7 +75,7 @@ function serve() {
   });
 }
 
-async function mount(initial: GoogleConnectionStatus) {
+async function mount(initial: GoogleConnectionStatus | null) {
   status = initial;
   calls = [];
   serve();
@@ -88,6 +97,8 @@ beforeEach(() => {
   setLocale("en");
   fixture.api.mockReset();
   check = { ok: true };
+  withheld = [];
+  revokeFails = false;
   openExternal = vi.fn<(url: string) => Promise<boolean>>(async () => true);
   onConnection = vi.fn<(connected: boolean | null) => void>();
   window.confirm = vi.fn(() => true);
@@ -144,7 +155,7 @@ describe("the Google card", () => {
     expect(calls).toContainEqual(["PUT", "/api/mcp/google", { services: ["gmail", "calendar", "drive"], app: { clientId: "own.apps.googleusercontent.com", clientSecret: "GOCSPX-secret" } }]);
     expect(calls.filter(([method, path]) => method === "POST" && path.endsWith("/sign-in"))).toHaveLength(1);
     expect(calls).toContainEqual(["POST", "/api/mcp/google/check", undefined]);
-    expect(text()).toContain("Signed in to Google.");
+    expect(text()).toContain("Signed in to Google as ada@example.com.");
     expect(text()).toContain("Signing in with your Google app own.apps.googleusercontent.com");
     expect(onConnection).toHaveBeenLastCalledWith(true);
   });
@@ -183,5 +194,54 @@ describe("the Google card", () => {
     await settle();
     expect(calls).toContainEqual(["DELETE", "/api/mcp/google", undefined]);
     expect(text()).toContain("Sign in to Google to use the services that are on.");
+  });
+
+  it("names the account, and each service Google did not allow", async () => {
+    withheld = ["calendar"];
+    await mount(statusOf([], [], { source: "built-in" }));
+    for (const label of ["Gmail", "Calendar"]) await act(async () => host.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!.click());
+    await act(async () => button("Connect")!.click());
+    await finishSignIn();
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Google didn’t allow Calendar. Connect again and tick every box Google shows, or turn those off.");
+    expect(host.querySelector('[data-google-service="calendar"]')!.textContent).toContain("Needs sign-in");
+    expect(host.querySelector('[data-google-service="gmail"]')!.textContent).not.toContain("Needs sign-in");
+    expect(button("Reconnect")).toBeTruthy();
+    withheld = [];
+    status = { ...statusOf(["gmail"], ["gmail"], { source: "built-in" }), email: "ada@example.com" };
+    await act(async () => root.render(createElement(GoogleCard, { onConnection, refreshKey: 1 })));
+    await settle();
+    expect(text()).toContain("Signed in to Google as ada@example.com.");
+  });
+
+  it("asks before the last switch going off signs out of Google", async () => {
+    await mount(statusOf(["gmail"], ["gmail"], { source: "built-in" }));
+    window.confirm = vi.fn(() => false);
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Gmail"]')!.click());
+    await settle();
+    expect(window.confirm).toHaveBeenCalledWith("Disconnect Google? Bots stop using every Google service until you connect again.");
+    expect(calls.some(([method]) => method === "PUT")).toBe(false);
+    expect(host.querySelector('[role="switch"][aria-label="Gmail"]')!.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("keeps saying what to fix while Google refuses every call", async () => {
+    await mount({ ...statusOf(["gmail"], ["gmail"], { source: "own", clientId: "own" }), problem: "agent-app" });
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain("Use this client for an AI-powered agent");
+    expect(host.querySelector('[aria-label="Connected"]')).toBeNull();
+  });
+
+  it("says how to remove access when Google can't be told", async () => {
+    revokeFails = true;
+    await mount(statusOf(["gmail"], ["gmail"], { source: "built-in" }));
+    await act(async () => button("Google options")!.click());
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((element) => element.textContent?.trim() === "Disconnect");
+    await act(async () => item!.click());
+    await settle();
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain("myaccount.google.com/permissions");
+  });
+
+  it("is not offered on a Team Cloud", async () => {
+    await mount(null);
+    expect(host.querySelector('[data-app-tile="google"]')).toBeNull();
   });
 });

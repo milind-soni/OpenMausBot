@@ -47,6 +47,8 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   /** Whoever may change servers here owns every Vault item (not a Team Cloud or a hosted workspace), so a server arriving
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
+  /** A Team Cloud, where the Google card is not offered (shared/google-mcp.ts). */
+  teamCloud?: boolean;
   /** Who added a server and what Test found, for the team's connections (server/host/connection-health-host.ts). */
   connectionHealth?: {
     added(kind: "mcp", name: string, email: string | null): void;
@@ -79,7 +81,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     ? send(res, result.status, withServerDetails(result.body))
     : send(res, result.status, { error: result.error, ...userErrorFields(result), ...(result.code ? { code: result.code } : {}) });
   // The Google card's own routes: its services are entries on this list, written through the same config.
-  const google = createGoogleRoutes({ servers: () => cfg.mcpServers, config, mcpOAuth });
+  const google = createGoogleRoutes({ servers: () => cfg.mcpServers, config, mcpOAuth, teamCloud: deps.teamCloud === true });
   return async (context) => {
     const { req, res, path, method, auth, json, readBody } = context;
     if (path.startsWith("/api/mcp/google")) return google(context);
