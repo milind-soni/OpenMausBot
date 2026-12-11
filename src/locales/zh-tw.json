@@ -3167,6 +3167,7 @@
   "task.bulk.confirmTitle": "要刪除選取的對話（{count} 個）嗎？",
   "task.bulk.confirmBody": "這會永久移除這些對話及其訊息。產生的專案檔案會保留。",
   "task.bulk.pinnedNote": "包含已釘選的對話：{count} 個。",
+  "task.bulk.runsNote": "包含自動化執行：{count} 次。",
   "task.bulk.freshNote": "已選取所有對話，因此會開始一個新的空白對話。",
   "task.bulk.channelLimit": "頻道至少要保留一個對話，因此會有一個保持未選取。",
   "task.bulk.result": "已刪除：{count} 個。",

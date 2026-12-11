@@ -2807,6 +2807,7 @@
   "task.bulk.confirmTitle": "선택한 스레드 {count}개를 삭제할까요?",
   "task.bulk.confirmBody": "이 대화와 메시지를 영구 삭제해요. 생성된 프로젝트 파일은 유지돼요.",
   "task.bulk.pinnedNote": "고정된 스레드 포함: {count}개.",
+  "task.bulk.runsNote": "자동화 실행 포함: {count}개.",
   "task.bulk.freshNote": "모든 스레드를 선택해서 빈 대화가 새로 시작돼요.",
   "task.bulk.channelLimit": "채널에는 스레드가 최소 1개 남아야 해서 하나는 선택되지 않아요.",
   "task.bulk.result": "삭제됨: {count}개.",

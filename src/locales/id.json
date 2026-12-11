@@ -3734,6 +3734,7 @@
   "task.bulk.confirmTitle": "Hapus percakapan yang dipilih ({count})?",
   "task.bulk.confirmBody": "Tindakan ini menghapus percakapan ini beserta pesannya secara permanen. File proyek yang dihasilkan tetap disimpan.",
   "task.bulk.pinnedNote": "Termasuk percakapan yang disematkan: {count}.",
+  "task.bulk.runsNote": "Termasuk eksekusi otomatisasi: {count}.",
   "task.bulk.freshNote": "Semua percakapan dipilih, jadi percakapan kosong baru akan dimulai.",
   "task.bulk.channelLimit": "Setiap channel menyimpan minimal satu percakapan, jadi satu percakapan tetap tidak dipilih.",
   "task.bulk.result": "Dihapus: {count}.",

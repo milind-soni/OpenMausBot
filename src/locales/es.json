@@ -2441,6 +2441,7 @@
   "task.bulk.confirmTitle": "¿Eliminar los hilos seleccionados ({count})?",
   "task.bulk.confirmBody": "Esto elimina de forma permanente estas conversaciones y sus mensajes. Los archivos de proyecto generados se conservan.",
   "task.bulk.pinnedNote": "Incluye hilos fijados: {count}.",
+  "task.bulk.runsNote": "Incluye ejecuciones de automatizaciones: {count}.",
   "task.bulk.freshNote": "Están seleccionados todos los hilos, así que se iniciará una conversación nueva vacía.",
   "task.bulk.channelLimit": "Un chat de grupo conserva al menos un hilo, así que uno queda sin seleccionar.",
   "task.bulk.result": "Eliminados: {count}.",

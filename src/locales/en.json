@@ -3771,6 +3771,7 @@
   "task.bulk.confirmTitle": "Delete selected threads ({count})?",
   "task.bulk.confirmBody": "This permanently removes these conversations and their messages. Generated project files are kept.",
   "task.bulk.pinnedNote": "Pinned threads included: {count}.",
+  "task.bulk.runsNote": "Automation runs included: {count}.",
   "task.bulk.freshNote": "Every thread is selected, so a new empty conversation will be started.",
   "task.bulk.channelLimit": "A channel keeps at least one thread, so one stays unselected.",
   "task.bulk.result": "Deleted: {count}.",

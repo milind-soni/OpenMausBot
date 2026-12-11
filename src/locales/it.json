@@ -3576,6 +3576,7 @@
   "task.bulk.confirmTitle": "Eliminare le conversazioni selezionate ({count})?",
   "task.bulk.confirmBody": "Rimuove in modo permanente queste conversazioni e i loro messaggi. I file di progetto generati restano.",
   "task.bulk.pinnedNote": "Conversazioni fissate incluse: {count}.",
+  "task.bulk.runsNote": "Esecuzioni di automazioni incluse: {count}.",
   "task.bulk.freshNote": "Tutte le conversazioni sono selezionate, quindi ne partirà una nuova vuota.",
   "task.bulk.channelLimit": "Un canale tiene almeno una conversazione, quindi una resta non selezionata.",
   "task.bulk.result": "Eliminate: {count}.",
