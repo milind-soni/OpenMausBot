@@ -8273,7 +8273,7 @@ async function beginTurn(
       // After the claim check: a stopped turn must not spend a missed-rule show.
       // The owner's own line only: a teammate on a shared bot or a Cloud guest never sees the owner's asks or words.
       const owner = !cloudGuestDriven(threadId) && (CLOUD_PERSONAL ? cloudProvenOwnerPerson(userMessage.sender?.id) : !userMessage.sender);
-      const recalled = [comingBackApplies({ conversations: conversationsFlag, personLine, recoveryRetry: Boolean(opts?.automaticRecoveryAttempted), memoryEnabled: bot.memoryEnabled !== false, owner }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring }) : "", autoRecalled].filter(Boolean).join("\n\n");
+      const recalled = [comingBackApplies({ conversations: conversationsFlag, personLine, recoveryRetry: Boolean(opts?.automaticRecoveryAttempted), memoryEnabled: bot.memoryEnabled !== false, owner }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring, text: resolvedImages.text, attached: resolvedImages.images.length + resolvedImages.videos.length > 0 || Boolean(userMessage.attachments?.length) }) : "", autoRecalled].filter(Boolean).join("\n\n");
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);

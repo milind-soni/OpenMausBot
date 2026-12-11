@@ -586,6 +586,7 @@ placed before any recalled passages. A teammate on a shared bot or a guest on
 a personal Cloud never gets them. A rule the owner stated that the bot did not
 save is repeated, at most twice, and only while bots may write skills. After six hours away, up to three of their
 usual asks from `memory/usual-asks.md` (seen three or more times, last seen in
-the past 30 days) are offered in one line; the bot never runs them unasked.
+the past 30 days) are offered in one line, only when the message is a short greeting
+(five words or fewer, nothing attached); the bot never runs them unasked.
 Rooms, routines, webhooks, other bots, continuations and automatic-recovery resends get neither, and neither appears
 when memory is off for the bot.
