@@ -33,6 +33,13 @@ describe("coming back", () => {
     expect(make(usual, NOW - 7 * H).note("b", "t", "hi", true)).toBe("");
     expect(make(usual, NOW - 7 * H).note("b", "t", '<attached-image path="/x.png" />')).toBe("");
   });
+  it("counts words in a language written without spaces", () => {
+    expect(make(usual, NOW - 7 * H).note("b", "t", "帮我写一封给房东的邮件关于暖气问题")).toBe("");
+  });
+  it("offers on an empty message with nothing attached, and not with a file marker", () => {
+    expect(make(usual, NOW - 7 * H).note("b", "t", "")).toBe(framed(OPENER));
+    expect(make(usual, NOW - 7 * H).note("b", "t", '<attached-file path="/x.pdf" />')).toBe("");
+  });
   it("a missed rule still shows on a long message", () => {
     expect(make(usual, NOW - 7 * H, "Remember: X").note("b", "t", "hi, draft an email to my landlord about the heater")).toBe(framed("Remember: X"));
   });

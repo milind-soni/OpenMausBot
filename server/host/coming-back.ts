@@ -18,8 +18,9 @@ export const COMING_BACK_OPEN = "[Note from OpenMausBot for this turn, not the p
 export const COMING_BACK_CLOSE = "[end of note]";
 export const OPENER_MAX_WORDS = 5;
 
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
 // Only a short, greeting-like message with nothing attached: anything longer is a request and the offer would tag onto its answer.
-const greetingOnly = (text: string, attached: boolean) => !attached && !/<attached-(image|file)\b/.test(text) && text.trim().split(/\s+/).filter(Boolean).length <= OPENER_MAX_WORDS;
+const greetingOnly = (text: string, attached: boolean) => !attached && !/<attached-(image|file)\b/.test(text) && [...words.segment(text)].filter((part) => part.isWordLike).length <= OPENER_MAX_WORDS;
 
 export function createComingBack(deps: {
   readUsual: (botId: string) => string | null;
