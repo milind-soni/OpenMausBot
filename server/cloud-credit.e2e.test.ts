@@ -177,7 +177,7 @@ afterAll(async () => {
 });
 
 type Instance = { instanceId: string; readOnly?: boolean; trialCredit?: string; snapshot: { state: string; authenticated?: boolean; reason?: string }; models: { default: string; options: Array<{ id: string }> } };
-type Message = { role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean } };
+type Message = { id: string; role: string; kind: string; tool?: { name: string; setup?: boolean; ok?: boolean } };
 type Bot = { id: string; name: string; busy?: boolean; modelSelection: { instanceId: string; model: string }; messages: Message[] };
 const SONNET = { instanceId: CLOUD_CREDIT_INSTANCE, model: "claude-sonnet-5" };
 const instances = async () => (await api("GET", "/api/instances?fresh=1")).body.instances as Instance[];
@@ -189,12 +189,13 @@ const moved = () => JSON.parse(readFileSync(join(data, "providers", "trial-credi
 /** One message to `bot`, answered (or failed) and settled. */
 async function turn(text: string, bot?: Bot): Promise<Bot> {
   const target = bot ?? (await bots())[0]!;
-  const before = (await bots()).find((entry) => entry.id === target.id)!.messages.length;
+  const lastSeen = (await bots()).find((entry) => entry.id === target.id)!.messages.at(-1)?.id;
   expect((await api("POST", `/api/bots/${target.id}/messages`, { body: { text } })).status).toBe(202);
   let settled: Bot | undefined;
   await expect.poll(async () => {
     settled = (await bots()).find((entry) => entry.id === target.id);
-    return Boolean(settled && !settled.busy && settled.messages.length > before + 1);
+    const added = settled ? settled.messages.length - 1 - settled.messages.findIndex((message) => message.id === lastSeen) : 0;
+    return Boolean(settled && !settled.busy && added > 1);
   }, { timeout: 20_000, interval: 150 }).toBe(true);
   return settled!;
 }
