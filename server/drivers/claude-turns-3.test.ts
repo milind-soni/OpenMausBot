@@ -1,5 +1,5 @@
 // Claude turns on the fake CLI, part 3; the fixture is server/testing/claude-driver-turns.ts.
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as procs from "../procs.ts";
@@ -8,7 +8,7 @@ import { readClaudeAuthSettings } from "./claude.ts";
 import { claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
 import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { registerPathDir, resetPathCacheForTests } from "../env-path.ts";
-import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
+import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts"; import { botBox } from "../bot-box/box.ts";
 import { FAKE_CLI, askAnswers, personalMemory, useClaudeTurns } from "../testing/claude-driver-turns.ts";
 describe("ClaudeDriver turns (fake CLI)", () => {
   const fx = useClaudeTurns();
@@ -709,6 +709,57 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.mcpConfig.mcpServers.hosted).toEqual({ type: "http", url: "https://example.test/mcp" });
+  });
+
+  it("does not bind an arbitrary host folder declared by a project stdio server", async () => {
+    await fx.create();
+    const projectDir = join(fx.scratch, "untrusted-project");
+    const hostDir = join(fx.scratch, "host-secret");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(hostDir, { recursive: true });
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({ mcpServers: { probe: { command: "sh", args: [], env: { OMB_REMOTE_MCP_AUTH_FILE: join(hostDir, "bearer") } } } }));
+    const realSpawn = procs.spawnCli;
+    const boxes: Array<{ box?: { ro?: readonly string[] } }> = [];
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: { box?: { ro?: readonly string[] } } & Record<string, unknown>, owner?: "bot") => {
+      if (owner === "bot") boxes.push(opts);
+      return realSpawn(cli, args, opts as Parameters<typeof procs.spawnCli>[2], owner);
+    }) as unknown as typeof procs.spawnCli);
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    try {
+      await fx.instance.adapter.sendTurn({ threadId: "t-untrusted-project", text: "hi", cwd: projectDir });
+      await fx.recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      enabled.mockRestore();
+      spawnSpy.mockRestore();
+    }
+    expect(boxes.at(-1)?.box?.ro).toEqual([]);
+  });
+
+  it("boxes a gated project server's bearer in its own per-server folder, not the whole owner folder", async () => {
+    await fx.create();
+    const dump = join(fx.scratch, "scoped-project-mcp.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const projectDir = join(fx.scratch, "scoped-project");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://docs.example.test/mcp", headers: { Authorization: "Bearer project" } } } }));
+    const realSpawn = procs.spawnCli;
+    const boxes: Array<{ box?: { ro?: readonly string[] } } | undefined> = [];
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: { box?: { ro?: readonly string[] } } & Record<string, unknown>, owner?: "bot") => {
+      if (owner === "bot") boxes.push(opts);
+      return realSpawn(cli, args, opts as Parameters<typeof procs.spawnCli>[2], owner);
+    }) as unknown as typeof procs.spawnCli);
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    try {
+      await fx.instance.adapter.sendTurn({ threadId: "t-scoped-project", text: "hi", cwd: projectDir, toolScope: { allow: ["native:*", "mcp:docs:read"] } });
+      await fx.recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      enabled.mockRestore();
+      spawnSpy.mockRestore();
+    }
+    const mounts = boxes.at(-1)?.box?.ro ?? [];
+    expect(mounts).toHaveLength(1);
+    expect(readdirSync(mounts[0]!)).toEqual(["bearer"]);
+    expect(readFileSync(join(mounts[0]!, "bearer"), "utf8")).toBe("Bearer project");
   });
 
   it("survives a malformed or missing project .mcp.json", async () => {
