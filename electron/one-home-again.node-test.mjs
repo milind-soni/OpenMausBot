@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, newer, POLL_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
+import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -206,4 +206,45 @@ test("a download that stops coming is given up, however long a download may take
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
   await assert.rejects(w.again.bring(), /stopped downloading/u);
   assert.deepEqual([w.uploads, w.restored], [0, []]);
+});
+
+test("a copy of My Cloud is kept as a backup file with its password beside it, never uploaded, restored or deleted here", async (t) => {
+  const w = world([]);
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  const kept = await w.again.keep(CLOUD);
+  assert.ok("kept" in kept, JSON.stringify(kept));
+  assert.ok(kept.kept.startsWith(join(w.tempRoot, "My Cloud omb-t-1.fly.dev ")) && kept.kept.endsWith(".ombbackup"), kept.kept);
+  assert.equal(readFileSync(kept.kept, "utf8"), "the backup");
+  const names = readdirSync(w.tempRoot).sort();
+  assert.equal(names.length, 2, `the backup and its password, nothing half-written: ${names}`);
+  const password = names.find((name) => name.endsWith(" password.txt"));
+  assert.match(readFileSync(join(w.tempRoot, password), "utf8"), /^[\w-]{32}\n$/u);
+  assert.equal(statSync(join(w.tempRoot, password)).mode & 0o777, 0o600);
+  assert.deepEqual([w.uploads, w.previews, w.restored.length], [0, 0, 0]);
+});
+
+test("a copy of the same Cloud kept within the day is the copy: keep off and on again downloads nothing; a leftover part is removed", async (t) => {
+  const w = world([]);
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  w.clock = Date.now();
+  writeFileSync(join(w.tempRoot, "My Cloud omb-t-1.fly.dev 2026-01-01-00-00-00 abcdef.ombbackup.part"), "cut short");
+  const first = await w.again.keep(CLOUD);
+  assert.deepEqual(readdirSync(w.tempRoot).filter((name) => name.endsWith(".part")), [], "the part of a download cut short is gone");
+  assert.deepEqual(await w.again.keep(CLOUD), first);
+  assert.equal(w.downloads, 1, "one download");
+  assert.equal(w.asked, 1, "My Cloud asked once");
+  assert.ok("kept" in await w.again.keep("https://omb-t-2.fly.dev"), "another Cloud has a copy of its own");
+  assert.equal(w.downloads, 2);
+  w.clock += KEPT_COPY_MS;
+  assert.notDeepEqual(await w.again.keep(CLOUD), first, "a day on, a new copy");
+  assert.equal(w.downloads, 3);
+});
+
+test("a copy of My Cloud is never saved onto a disk without room for it: nothing is written, and how much is needed is said", async (t) => {
+  const w = world([], { download: () => new Response("the backup", { headers: { "content-length": String(2 ** 52) } }) });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  const short = await w.again.keep(CLOUD);
+  assert.ok("short" in short, JSON.stringify(short));
+  assert.ok(short.short.need > short.short.free);
+  assert.deepEqual(readdirSync(w.tempRoot), [], "no part, no password left behind");
 });

@@ -3490,6 +3490,7 @@
   "model.switchItToo": "Trocar essa também",
   "model.busyThreadKeptModelOne": "O bot está trabalhando em 1 conversa, que manteve o próprio modelo. Tente novamente quando ele terminar.",
   "model.busyThreadsKeptModel": "O bot está trabalhando em {count} conversas, que mantiveram o próprio modelo. Tente novamente quando ele terminar.",
+  "model.switch.botModelKept": "Só esta conversa mudou. O modelo do próprio {name}, que as salas usam, ficou como estava.",
   "model.account": "Conta",
   "model.refreshing": "Atualizando os modelos de {name}",
   "model.refresh": "Atualizar os modelos de {name}",
@@ -13921,5 +13922,12 @@
   "app.liveHeld.tooManyFiles": "Esta página parou de atualizar: a pasta dela tem arquivos demais.",
   "app.liveHeld.noIndex": "Esta página parou de atualizar: a pasta dela não tem index.html.",
   "app.liveHeld.missing": "Esta página parou de atualizar: a pasta dela foi movida ou apagada.",
-  "app.liveHeld.told": "{bot} recebeu um pedido para corrigir isso."
+  "app.liveHeld.told": "{bot} recebeu um pedido para corrigir isso.",
+  "routines.model.specific": "Modelo específico",
+  "routines.model.default": "Modelo padrão atual do bot",
+  "routines.model.label": "Modelo para esta rotina",
+  "routines.model.control": "Modelo da rotina",
+  "routines.model.permissions": "Novas conversas desta rotina usam este modelo, que precisa ser compatível com as permissões atuais do bot. Ao continuar uma conversa, o modelo dela é mantido.",
+  "routines.model.follows": "Novas conversas seguem o modelo padrão do bot, inclusive alterações futuras. Ao continuar uma conversa, o modelo dela é mantido.",
+  "routines.model.cloudUnavailable": "Este modelo não está disponível na área de trabalho na nuvem selecionada. Escolha outro modelo ou execute neste computador."
 }
