@@ -166,6 +166,81 @@ describe("the Reach line", () => {
     expect(dohCalls).toBe(0);
   });
 
+  it("continues probing remaining DoH addresses after a response without a usable descriptor", async () => {
+    const enotfound = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
+    const localOnly = fetching(() => { throw enotfound(); });
+
+    const probedOk: string[] = [];
+    const recovered = await checkReach(8799, "https://bot.example.com", localOnly, () => 1, {
+      resolveDoh: async () => ["104.20.23.154", "172.66.147.243"],
+      probeAddress: async (_origin, address) => {
+        probedOk.push(address);
+        if (address === "104.20.23.154") return { kind: "response", status: 503, body: null };
+        return { kind: "response", status: 200, body: { environmentId: "mine" } };
+      },
+    });
+    expect(probedOk).toEqual(["104.20.23.154", "172.66.147.243"]);
+    expect(recovered).toEqual({ ok: true, at: 1, viaPublicDns: true });
+
+    const laterOther = await checkReach(8799, "https://bot.example.com", localOnly, () => 1, {
+      resolveDoh: async () => ["104.20.23.154", "172.66.147.243"],
+      probeAddress: async (_origin, address) => (
+        address === "104.20.23.154"
+          ? { kind: "response", status: 503, body: null }
+          : { kind: "response", status: 200, body: { environmentId: "someone-else" } }
+      ),
+    });
+    expect(laterOther).toEqual({ ok: false, kind: "other-server" });
+
+    const probedOtherFirst: string[] = [];
+    const immediateOther = await checkReach(8799, "https://bot.example.com", localOnly, () => 1, {
+      resolveDoh: async () => ["104.20.23.154", "172.66.147.243"],
+      probeAddress: async (_origin, address) => {
+        probedOtherFirst.push(address);
+        return { kind: "response", status: 200, body: { environmentId: address === "104.20.23.154" ? "someone-else" : "mine" } };
+      },
+    });
+    expect(probedOtherFirst).toEqual(["104.20.23.154"]);
+    expect(immediateOther).toEqual({ ok: false, kind: "other-server" });
+
+    const probedThenError: string[] = [];
+    const retained503 = await checkReach(8799, "https://bot.example.com", localOnly, () => 1, {
+      resolveDoh: async () => ["104.20.23.154", "172.66.147.243"],
+      probeAddress: async (_origin, address) => {
+        probedThenError.push(address);
+        if (address === "104.20.23.154") return { kind: "response", status: 503, body: null };
+        return { kind: "error", code: "ECONNREFUSED" };
+      },
+    });
+    expect(probedThenError).toEqual(["104.20.23.154", "172.66.147.243"]);
+    expect(retained503).toEqual({ ok: false, kind: "unreachable", reason: "HTTP 503" });
+
+    const probedTwoHttpFailures: string[] = [];
+    const latestHttpFailure = await checkReach(8799, "https://bot.example.com", localOnly, () => 1, {
+      resolveDoh: async () => ["104.20.23.154", "172.66.147.243"],
+      probeAddress: async (_origin, address) => {
+        probedTwoHttpFailures.push(address);
+        if (address === "104.20.23.154") return { kind: "response", status: 503, body: null };
+        return { kind: "response", status: 502, body: { error: "bad gateway" } };
+      },
+    });
+    expect(probedTwoHttpFailures).toEqual(["104.20.23.154", "172.66.147.243"]);
+    expect(latestHttpFailure).toEqual({ ok: false, kind: "unreachable", reason: "HTTP 502" });
+
+    const probedSlow: string[] = [];
+    const budgetExhausted = await checkReach(8799, "https://bot.example.com", localOnly, () => 1, {
+      fallbackBudgetMs: 60,
+      resolveDoh: async () => ["104.20.23.154", "172.66.147.243"],
+      probeAddress: async (_origin, address) => {
+        probedSlow.push(address);
+        await new Promise((done) => setTimeout(done, 80));
+        return { kind: "response", status: 503, body: null };
+      },
+    });
+    expect(probedSlow).toEqual(["104.20.23.154"]);
+    expect(budgetExhausted).toEqual({ ok: false, kind: "unreachable", reason: "HTTP 503" });
+  });
+
   it("stops probing DoH addresses once the total fallback budget expires", async () => {
     const enotfound = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } });
     const localOnly = fetching(() => { throw enotfound(); });

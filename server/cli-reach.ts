@@ -189,15 +189,21 @@ export async function checkReach(port: number, origin: string, fetchImpl: typeof
     const addresses = (await resolveDoh(parsed.hostname, fallbackSignal).catch(() => [])).filter(isPublicIp).slice(0, MAX_DOH_ADDRESSES);
     if (addresses.length === 0) return { ok: false, kind: "unreachable", reason: "no such name yet" };
     let lastCode: string | undefined;
+    let lastResponseFailure: ReachCheck | undefined;
     for (const address of addresses) {
       const remainingMs = deadline - Date.now();
       if (fallbackSignal.aborted || remainingMs <= 0) { lastCode ??= "ETIMEDOUT"; break; }
       const probed = await probeAddress(parsed, address, { timeoutMs: Math.min(PROBE_TIMEOUT_MS, remainingMs), signal: fallbackSignal });
-      if (probed.kind === "response") return evaluateDescriptor(localId, probed.status, probed.body, now(), true);
-      lastCode = probed.code;
+      if (probed.kind === "response") {
+        const result = evaluateDescriptor(localId, probed.status, probed.body, now(), true);
+        if (result.ok || result.kind === "other-server") return result;
+        lastResponseFailure = result;
+      } else {
+        lastCode = probed.code;
+      }
       if (fallbackSignal.aborted || Date.now() >= deadline) { lastCode ??= "ETIMEDOUT"; break; }
     }
-    return { ok: false, kind: "unreachable", reason: reasonFromCode(lastCode) };
+    return lastResponseFailure ?? { ok: false, kind: "unreachable", reason: reasonFromCode(lastCode) };
   }
 }
 
