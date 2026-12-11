@@ -1,0 +1,88 @@
+---
+title: Privacy policy
+description: What MausBot keeps on your computer, what reaches us and other companies, and what happens to data from the apps you connect, including Google.
+icon: Lock
+---
+
+Last updated: 12 December 2026.
+
+MausBot is made by SUPAMAUS PRIVATE LIMITED ("we"). This policy covers the MausBot app, MausBot Cloud, and this website. Questions go to [milind.soni@supamaus.com](mailto:milind.soni@supamaus.com).
+
+## The short version
+
+- MausBot runs on your computer. Your bots, chats, files and bot memory are stored there, not with us.
+- If you buy MausBot Cloud, the same data lives on a hosted machine that we run for you.
+- What a bot reads is sent to the AI model provider you chose for that bot, so the model can do the work.
+- We do not sell your data, show ads, or use your content to train AI models.
+
+## What stays on your computer
+
+The desktop app keeps everything it makes in its data folder on your computer: bots, conversations, the results of the tools a bot ran, files, bot memory, settings, and the sign-ins for the apps you connected. We cannot see any of it. It stays until you delete it: deleting a conversation or a bot removes its data, and removing the app's data folder removes everything.
+
+If you export a backup, it is encrypted with a password you choose. Sign-ins for Google and other directly connected apps are left out of it.
+
+## What reaches us
+
+| What | When | What it contains |
+| --- | --- | --- |
+| Usage data | While **Share usage data** is on in Settings → Privacy | Anonymous product events, such as which screen was opened. Never keys, names, addresses or content. Sent to PostHog. |
+| Daily check-in | While **Daily check-in** is on | One event a day: a random install id, the app version, the operating system and the kind of app. |
+| Problem reports | When you send one with @devs | The message you wrote, a short summary your bot writes, and recent technical log lines with secrets removed. |
+| Account details | If you sign in or buy MausBot Cloud | Your email address, your plan, and payment status. Payments are handled by Dodo Payments. |
+| Support email | If you write to us | Whatever you send. |
+
+**Off the grid** in Settings → Privacy turns off usage data, the daily check-in and problem reports together. [Privacy and usage data](/docs/security/analytics) lists every event the app can send and every address it contacts.
+
+## AI model providers
+
+A bot's work is done by an AI model. Whatever the bot reads during a conversation, including your messages, files it opens and results from connected apps, is sent to the provider of the model that bot uses. You choose the provider in the app: for example Anthropic, OpenAI, Google, xAI, OpenRouter, or a model running on your own computer. Each provider handles that data under its own terms, and when you use your own account or key with a provider, we are not part of that exchange.
+
+If you use the AI credit included with a MausBot Cloud plan, the conversation passes through our servers on its way to the model provider (Anthropic, or OpenRouter). We record how much was used. We do not keep the content.
+
+## MausBot Cloud
+
+A MausBot Cloud is a hosted machine that holds your bots, chats, files, bot memory and connected-app sign-ins, the same data the desktop app keeps on your computer. It is hosted with Fly.io or Hetzner. We make encrypted backups so it can be restored.
+
+Our staff do not read your content. Operating the service sometimes requires access to the machines, for example to restore a Cloud you asked us to restore, and that access is limited to the people who run the service.
+
+When you cancel, the Cloud is stopped and later deleted. Write to us if you want it deleted sooner or want a copy first.
+
+## The phone app
+
+If you pair a phone with hosted access on, what passes between the phone and your computer or MausBot Cloud travels through Cloudflare's network on the way. It is not stored there.
+
+## Connected apps
+
+You can connect other services so your bots can use them.
+
+- **Apps connected through Composio.** The sign-in is held by Composio, which makes the requests to the app on your bot's behalf. Composio's own privacy policy applies to what it holds.
+- **Apps connected directly**, such as servers you add yourself. The sign-in is stored with your MausBot data and requests go straight from your computer or MausBot Cloud to that service.
+
+### Google account data
+
+If you connect a Google account with the **Google** card, your bots can use the Google services you turn on, such as Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat, Contacts and Gmail, through Google's own servers for AI tools. You choose which services are on, and you can turn any of them off or disconnect at any time.
+
+- **What we access.** Only what a bot needs for a task you gave it, for example your calendar events when you ask about your week. When you sign in with MausBot's own Google app, bots can reach only the Drive files they created or that you opened with MausBot. We also read the email address of the account, to show you which account is connected.
+- **How it is used.** Only to carry out the tasks you ask your bots to do and to show you the results. We do not use Google data for advertising, we do not sell it, and we do not use it to train, fine-tune or evaluate AI models.
+- **Where it goes.** What a bot reads from Google is sent to the AI model provider that runs that bot, as described above. It is not sent to anyone else.
+- **Where it is stored.** Results are kept with the conversation they belong to, on your computer or MausBot Cloud, and a bot may write notes from them into its memory there. Your Google sign-in is stored in the same place. None of this is stored on our servers, except as part of a MausBot Cloud that holds your data.
+- **Signing in with MausBot's own Google app.** The sign-in passes through our sign-in service, which completes it with Google and hands it to your app. That service does not store your sign-in or any Google data. If you use your own Google app instead, we are not involved at all.
+- **Who can see it.** Our staff do not read your Google data.
+- **Keeping and deleting.** Disconnecting removes the sign-in from MausBot and tells Google to end it. Conversations and bot memory that already contain Google data stay until you delete them: delete the conversation, edit or clear the bot's memory, or delete the bot. You can also remove MausBot's access at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+
+MausBot's use and transfer of information received from Google APIs to any other app will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
+
+## Your choices
+
+- Turn off usage data, the daily check-in, or everything with **Off the grid**, in Settings → Privacy.
+- Disconnect any connected app in **Apps**.
+- Delete conversations, bots, or the whole data folder.
+- Ask us for a copy of the account details we hold about you, or to delete them, by email.
+
+## Children
+
+MausBot is not meant for children under 13, and we do not knowingly collect their data.
+
+## Changes
+
+When this policy changes, we update the date at the top. If a change is significant, we say so in the app or by email.
