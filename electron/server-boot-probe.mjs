@@ -1,9 +1,15 @@
+import fs from "node:fs";
+import { join } from "node:path";
+
 export const BOOT_PROBE_FAST_INTERVAL_MS = 25;
 export const BOOT_PROBE_FAST_WINDOW_MS = 5_000;
 export const BOOT_PROBE_INTERVAL_MS = 500;
 
 export const SERVER_BOOT_TIMEOUT_MS = 60_000;
 export const SERVER_LISTENING_GRACE_MS = 180_000;
+/** A start that first installs a backup someone chose to restore: the server child checks every file of it and copies
+ * it before it listens, all in one go, and a child stopped part-way starts that over at the next start. */
+export const SERVER_RESTORE_BOOT_TIMEOUT_MS = 30 * 60_000;
 const LISTENING_LINE = "openmausbot server on ";
 
 export function listeningSignal() {
@@ -23,6 +29,16 @@ export function listeningSignal() {
     /** Settles when the line is heard. */
     announced,
   };
+}
+
+/** How long a server child on `dataDir` may take to answer: longer while a restore waits there to be installed at start
+ * (server/workspace-backup.ts applyPendingWorkspaceRestore), which the usual wait would stop and repeat for good.
+ * @param {string} dataDir @param {{ existsSync(path: string): boolean }} [fsImpl] */
+export function bootTimeoutFor(dataDir, fsImpl = fs) {
+  try {
+    if (fsImpl.existsSync(join(dataDir, ".backups", "pending-restore.json"))) return SERVER_RESTORE_BOOT_TIMEOUT_MS;
+  } catch {}
+  return SERVER_BOOT_TIMEOUT_MS;
 }
 
 /** @param {number} port @param {{ outcome: string, waitedMs?: number }} identity */
