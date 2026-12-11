@@ -40,3 +40,24 @@
 :is(:hover, :focus-visible) > [data-face-rest] > :first-child {
   opacity: 1;
 }
+
+/* The header model's usage ring (EngineUsage.tsx UsageOutline): a status, not a button. Light green while every window has
+   room; amber once any is at 30% or under, flashing twice as it turns; red at 10% or under. */
+[data-usage-outline] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-success) 30%, transparent);
+}
+[data-usage-outline="low"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-warning);
+}
+[data-usage-outline="out"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-danger);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-usage-outline="low"] {
+    animation: usage-low-flash 3.2s ease-in-out;
+  }
+}
+@keyframes usage-low-flash {
+  0%, 40%, 100% { box-shadow: inset 0 0 0 1.5px var(--color-warning); }
+  20%, 60% { box-shadow: inset 0 0 0 1.5px var(--color-warning), 0 0 0 4px color-mix(in srgb, var(--color-warning) 28%, transparent); }
+}
