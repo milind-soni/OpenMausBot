@@ -30,6 +30,12 @@ describe("earlierAnswers", () => {
     expect(earlierAnswers([ask("q"), answer("a1"), found("f1", 1), ask("q2"), answer("b1")]).size).toBe(0);
   });
 
+  it("keeps the answer whole when the fix wrote only its list of changes", () => {
+    const list = "<what-changed>\n- dusk to dawn\n</what-changed>";
+    expect(earlierAnswers([ask("q"), answer("a1"), found("f1", 1), answer("a2", list)]).size).toBe(0);
+    expect([...earlierAnswers([ask("q"), answer("a1"), found("f1", 1), answer("a2", `The chapter, at dawn.\n\n${list}`)])]).toEqual([["a1", 1]]);
+  });
+
   it("skips empty lines and lines from another bot", () => {
     const messages = [ask("q"), answer("blank", "  "), row("peer", { text: "from a teammate", from: { botId: "x", name: "X", color: "blue" } }), answer("a1"), found("f1", 1), answer("a2")];
     expect([...earlierAnswers(messages)]).toEqual([["a1", 1]]);

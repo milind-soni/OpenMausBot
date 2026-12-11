@@ -161,7 +161,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
         name: deps.line(flow.threadId, closing.key, closing.params), ok: closing.ok,
         input: deps.line(flow.threadId, "server.checkWork.by", { checker: flow.label ?? flow.checker?.name ?? "", rounds: Math.max(flow.round, 1), max: CHECK_WORK_ROUNDS }),
         output: (flow.report ?? "").slice(0, REPORT_SHOWN), ...(flow.ran && flow.check ? { ref: flow.check } : {}),
-        ...(flow.changes.length ? { changes: flow.changes.join("\n\n").slice(0, REPORT_SHOWN) } : {}),
+        ...(flow.changes.length ? { changes: flow.changes.join("\n\n") } : {}),
       });
       deps.done(flow.botId, flow.threadId, flow.answer);
     }

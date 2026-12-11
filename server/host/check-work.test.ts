@@ -179,6 +179,13 @@ describe("check before done", () => {
     expect(f.done).toEqual(["Fixed chapter, dawn, no scar."]);
   });
 
+  it("keeps a long change list whole", async () => {
+    const list = Array.from({ length: 400 }, (_, i) => `- line ${i}: dusk to dawn`).join("\n");
+    const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: `Fixed chapter, dawn.\n<what-changed>${list}</what-changed>` }] });
+    await f.start();
+    expect(f.posted.at(-1)!.changes).toBe(list);
+  });
+
   it("closes with no change list when the fix wrote none", async () => {
     const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: "Fixed chapter, dawn." }] });
     await f.start();
