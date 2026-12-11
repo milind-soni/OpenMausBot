@@ -881,7 +881,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
 
 function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestSnapshot | undefined {
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
-  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt)) return undefined;
+  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? ""))) return undefined;
   const snapshot: RoutineRequestSnapshot = {
     name: enabledOnly ? name.slice(0, 80) : name,
     instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
@@ -891,7 +891,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestS
     ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
     ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
-    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}),
+    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(!enabledOnly && routine.pushLine ? { pushLine: routine.pushLine } : {}),
     enabled: routine.enabled,
     ...(!enabledOnly && routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
     ...(!enabledOnly && routine.groupId ? { groupId: routine.groupId } : {}),
@@ -1131,7 +1131,7 @@ export class RoutineRequestService {
             ...(before.timeoutMinutes === undefined ? {} : { timeoutMinutes: before.timeoutMinutes }),
             ...(before.continuity ? { continuity: true } : {}), sameConversation: before.sameConversation === true,
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
-            ...(before.runOnStartup ? { runOnStartup: true } : {}),
+            ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
           }).id;
           break;

@@ -131,7 +131,7 @@ export function createGoalCards(deps: GoalCardDeps) {
           notificationBot,
           deps.routineSourceThread(routineRun) ?? routineRun.threadId ?? threadId,
           safeDetail || routineRun.routineName,
-          { avatarUrl: notificationBot.avatarUrl },
+          { avatarUrl: notificationBot.avatarUrl, pushLine: routineRun.pushLine },
         ));
       }
     }
