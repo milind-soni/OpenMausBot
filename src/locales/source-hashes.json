@@ -50059,7 +50059,10 @@
       "routines.model.control": "d7b1c9a7994263986b0ecd9f2b5744b8edb846d59f0453ee360274bc85439d7e",
       "routines.model.permissions": "d0296b136d07af114b108aebbfa20db340dff14eda8b5482be3449ce39e94ad9",
       "routines.model.follows": "07dd9d5df7cfc0f6ad545aca9f2d033b23eb42b61332f7cf83b90d29c8be0265",
-      "routines.model.cloudUnavailable": "0ca9931f7c25ad50c15d80fe95f5db783f78890aacc827a62d68a4f5b09e470b"
+      "routines.model.cloudUnavailable": "0ca9931f7c25ad50c15d80fe95f5db783f78890aacc827a62d68a4f5b09e470b",
+      "shortcuts.zoom-in": "0e47f09a748fa1321dbaee5c8983f8e8f2880b1212956fb4f21ae9d60b88a8b2",
+      "shortcuts.zoom-out": "bc7b631a689b45ca5c51923515d31eb3597b2d9b129d88d0dbee066ee5c35453",
+      "shortcuts.zoom-reset": "74cdbe70e394d0047b4512ca5bdfba49e6e7a617cd847e764f737474efe5242d"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

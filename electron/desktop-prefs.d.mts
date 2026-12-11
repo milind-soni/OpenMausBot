@@ -66,6 +66,10 @@ export interface DesktopPrefs {
   /** True until the person turns the window's frame off. */
   windowFrame(): boolean;
   setWindowFrame(on: boolean): void;
+  /** null until the person zooms the window from the app. */
+  zoom(): number | null;
+  /** Kept only for one of app-zoom.mjs's ZOOM_STEPS. */
+  setZoom(zoom: unknown): void;
   /** True until the person turns automatic updates off. */
   autoUpdates(): boolean;
   setAutoUpdates(on: boolean): void;
