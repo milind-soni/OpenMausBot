@@ -27,36 +27,6 @@ export type BrowserControlTransitionFailure =
   | "durable-release"
   | "native-release";
 
-/** Scoped host tokens can bypass the renderer: take is native-first, release durable-first, and a failure stays held. */
-export async function transitionBrowserControlLease(input: {
-  action: "take" | "release";
-  requestDurableControl: (action: "take" | "release") => Promise<boolean>;
-  setNativeControl: (held: boolean) => Promise<boolean>;
-}): Promise<{ ok: true } | { ok: false; failed: BrowserControlTransitionFailure }> {
-  const { action, requestDurableControl, setNativeControl } = input;
-  if (action === "take") {
-    if (!(await setNativeControl(true))) return { ok: false, failed: "native-take" };
-    if (!(await requestDurableControl("take"))) return { ok: false, failed: "durable-take" };
-    return { ok: true };
-  }
-
-  if (!(await requestDurableControl("release"))) {
-    await setNativeControl(true);
-    return { ok: false, failed: "durable-release" };
-  }
-  if (!(await setNativeControl(false))) return { ok: false, failed: "native-release" };
-  return { ok: true };
-}
-
-/** Positive-only: loopback callers can influence server state, so a false snapshot never releases the Electron gate. */
-export function heldComputerControlBotIds(
-  snapshots: Record<string, Pick<ComputerControlSnapshot, "held">>,
-): string[] {
-  return Object.entries(snapshots)
-    .filter(([, snapshot]) => snapshot.held)
-    .map(([botId]) => botId);
-}
-
 /** Take is local-first, release server-first; BrowserPanel owns the same choreography itself. */
 export async function transitionComputerControlLease<
   Action extends ComputerControlAction,

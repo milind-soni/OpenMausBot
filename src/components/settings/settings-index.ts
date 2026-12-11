@@ -37,6 +37,8 @@ export interface SettingsContext {
   storage?: boolean;
   /** this place's server can repeat a computer task's saved steps (a Mac) */
   savedSteps?: boolean;
+  /** an engine here takes the person's own sign-in (a Team Cloud member's own Claude), which the AI page offers them */
+  ownSignIn?: boolean;
 }
 
 export interface SettingsPage {
@@ -67,7 +69,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       "phone", "phones", "phone & devices", "pair", "pairing", "qr", "code", "iphone", "android", "mobile", "tablet", "wifi", "wi-fi", "anywhere", "relay", "remote", "companion", "tailscale",
       "connect your phone", "get the phone app", "pair a device", "this server", "remote access",
       "office network", "on-prem", "on premises", "network connector", "connector", "intranet", "internal sites"] },
-  { id: "ai", owner: "place", labelKey: "settings.group.ai", icon: Sparkles, when: adminPage,
+  { id: "ai", owner: "place", labelKey: "settings.group.ai", icon: Sparkles, when: (ctx) => adminPage(ctx) || (!ctx.client && ctx.ownSignIn === true),
     synonyms: ["ai", "models", "model providers", "providers", "engines", "api keys", "keys", "key", "claude", "codex", "openai", "anthropic", "ollama", "lm studio", "local model"] },
   { id: "bots", owner: "place", labelKey: "settings.page.bots", icon: Bot, when: advancedOnly(notClient),
     synonyms: ["all bots", "bots", "about you", "about me", "profile", "new bots", "defaults", "effort", "limits", "rules"] },
@@ -239,7 +241,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "saved-steps", page: "desktops", anchor: "automation", labelKey: "settings.savedSteps.title", advanced: true, when: (ctx) => ctx.savedSteps === true, synonyms: ["repeat", "saved steps", "without ai"] },
   { id: "vault", page: "vault", labelKey: "settings.section.vault", topFor: ["password", "passwords", "login", "logins"], synonyms: ["secrets", "1password", "2fa", "totp"] },
   { id: "spending", page: "usage", labelKey: "settings.page.spending", topFor: ["spending", "cost", "costs", "tokens", "money"], synonyms: ["usage"] },
-  { id: "mausbot-mcp", page: "ai", anchor: "mausbot-mcp", labelKey: "grokMove.connector.title", sectionKey: "grokMove.connector.group", when: (ctx) => desk(ctx) && ctx.here && !ctx.cloud,
+  { id: "mausbot-mcp", page: "transfer", anchor: "mausbot-mcp", labelKey: "grokMove.connector.title", sectionKey: "grokMove.connector.group",
+    note: "The link comes from the desktop app, on this computer's own page. On any other page the row says to open This computer's Settings there.",
     topFor: ["mcp", "mausbot mcp", "claude code", "agent", "connector"], synonyms: ["agents", "codex", "cursor", "chatgpt", "grok bot", "mcp link", "mcp server", "hand off", "tasks from"] },
   { id: "grok-move", page: "transfer", anchor: "grok-move", labelKey: "settings.import.grokTitle", sectionKey: "settings.data.bringIn", topFor: ["grok", "grok bot", "move from"], synonyms: ["import", "bring", "another app"] },
   { id: "ai-apps", page: "transfer", anchor: "bring-in", labelKey: "settings.import.appsTitle", sectionKey: "settings.data.bringIn", synonyms: ["import", "bring", "skills", "mcp", "claude code", "codex", "cursor", "gemini", "hermes", "openclaw"] },

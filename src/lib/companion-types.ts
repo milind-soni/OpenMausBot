@@ -71,6 +71,12 @@ export interface CompanionState {
   error?: string;
 }
 
+export interface TailscaleProbe {
+  state: "ready" | NonNullable<CompanionState["tailscaleProblem"]>;
+  name?: string | null;
+  https?: boolean;
+}
+
 export type CompanionBridge = {
   state: () => Promise<CompanionState>;
   /** Turns on `routes` (Same Wi-Fi and the relay when omitted) and starts the phone link. */
@@ -79,6 +85,8 @@ export type CompanionBridge = {
   keepAwake: (enabled: boolean) => Promise<CompanionState>;
   /** Check again: asks Tailscale for this computer's name while its route is on; starts nothing. */
   refreshTailscale: () => Promise<CompanionState>;
+  /** Read-only check of Tailscale status without enabling any route. */
+  probeTailscale?: () => Promise<TailscaleProbe>;
   /** The rest are absent on an app build before per-route switches. */
   setTailscale?: (on: boolean) => Promise<CompanionState>;
   /** Whether the person's other computers may open this one over Tailscale. */

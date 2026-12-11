@@ -140,6 +140,18 @@ const waitForGate = (path: string | undefined, timeoutMs = 15_000): Promise<void
 
 const updated = Boolean(process.env.FAKE_CODEX_UPDATED_FILE && existsSync(process.env.FAKE_CODEX_UPDATED_FILE));
 
+// Codex takes `-c key=value` (or `--config`) before any subcommand, as a CLI setting with overrides launches its probes;
+// without this the probe would run as an app-server waiting on its input, and the driver would wait out its timeout.
+for (let index = 2; ;) {
+  const token = process.argv[index];
+  const width = (token === "-c" || token === "--config") && process.argv[index + 1]?.includes("=") ? 2 : token?.startsWith("--config=") ? 1 : 0;
+  if (!width) {
+    if (index > 2 && ["--version", "login", "logout", "exec"].includes(token ?? "")) process.argv.splice(2, index - 2);
+    break;
+  }
+  index += width;
+}
+
 if (process.argv[2] === "--version") {
   process.stdout.write(`${updated ? "codex-cli 0.162.1" : process.env.FAKE_CODEX_VERSION ?? "codex-cli 0.147.0"}\n`);
   process.exit(0);

@@ -184,11 +184,26 @@ function killTree(child) {
 
 /** No inherited API keys or provider credentials. On Windows a child without SystemRoot cannot start Winsock, one
  * without USERPROFILE has no home, one without TEMP or TMP puts temporary files in the Windows folder, and scripts
- * relying on LOCALAPPDATA/APPDATA/ProgramData/ComSpec fail when those standard folders are stripped. */
-const hostEnvironment = () => Object.fromEntries(
-  ["PATH", "PATHEXT", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "LANG", "LOCALAPPDATA", "APPDATA", "ProgramData", "SystemDrive", "windir", "ComSpec"]
-    .filter(key => process.env[key]).map(key => [key, process.env[key]]),
-);
+ * relying on LOCALAPPDATA/APPDATA/ProgramData/ComSpec fail when those standard folders are stripped. Rebuild the
+ * folders that follow from USERPROFILE/SystemRoot when the service session did not carry them. */
+export function standardHostEnvironment(env = process.env, platform = process.platform) {
+  const kept = Object.fromEntries(
+    ["PATH", "PATHEXT", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "LANG", "LOCALAPPDATA", "APPDATA", "ProgramData", "SystemDrive", "windir", "ComSpec"]
+      .filter(key => env[key]).map(key => [key, env[key]]),
+  );
+  if (platform !== "win32") return kept;
+  const profile = kept.USERPROFILE || kept.HOME;
+  if (profile) {
+    kept.LOCALAPPDATA ||= path.win32.join(profile, "AppData", "Local");
+    kept.APPDATA ||= path.win32.join(profile, "AppData", "Roaming");
+  }
+  const drive = (kept.SystemDrive || "C:").replace(/\\+$/u, "");
+  kept.ProgramData ||= `${drive}\\ProgramData`;
+  kept.ComSpec ||= `${kept.SystemRoot || `${drive}\\Windows`}\\System32\\cmd.exe`;
+  return kept;
+}
+
+const hostEnvironment = () => standardHostEnvironment();
 
 export const validCommandSeconds = value => value === undefined || (Number.isInteger(value) && value >= 1 && value <= MAX_COMMAND_SECONDS);
 
@@ -204,7 +219,7 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
     // first and avoid cmdlets in the outer wrapper. A ScriptBlock wrapper would lose native failure status, so a child CLI runs
     // the original text under a UTF-8 console code page.
     const script = windows
-      ? `$env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; if ($env:SystemRoot -and [IO.File]::Exists("$env:SystemRoot\\System32\\chcp.com")) { $null = & "$env:SystemRoot\\System32\\chcp.com" 65001 2>$null }; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
+      ? `try { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8 } catch { }; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; if ($env:SystemRoot -and [IO.File]::Exists("$env:SystemRoot\\System32\\chcp.com")) { $null = & "$env:SystemRoot\\System32\\chcp.com" 65001 2>$null }; & "$PSHOME\\powershell.exe" -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand '${Buffer.from(command, "utf16le").toString("base64")}'; exit $LASTEXITCODE`
       : command;
     const child = spawn(windows ? "powershell.exe" : "/bin/sh", windows ? ["-NoProfile", "-NonInteractive", "-Command", script] : ["-c", script], {
       cwd, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
@@ -274,7 +289,8 @@ export function createSharedCua(connection, { platform = process.platform, t } =
     if (closed || signal?.aborted) return reject(new Error("Computer control is disconnected"));
     const id = ++sequence;
     const abort = () => fail(new Error("Computer control stopped. An action already admitted by the driver may have completed."));
-    const timer = setTimeout(abort, 30_000);
+    // `requestMs`: tests only, so a driver that stops answering need not be waited out for half a minute.
+    const timer = setTimeout(abort, connection.requestMs ?? 30_000);
     const cleanup = () => { clearTimeout(timer); signal?.removeEventListener("abort", abort); };
     pending.set(id, { resolve: result => { cleanup(); resolve(result); }, reject: error => { cleanup(); reject(error); } });
     signal?.addEventListener("abort", abort, { once: true });

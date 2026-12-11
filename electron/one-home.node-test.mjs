@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { arrivedCounts, CHECK_PASSES, COPY_RETRY_MS, createOneHome, FAILING_LINE_MS, FROZEN_RETRY_MAX_MS, FROZEN_RETRY_MS, INCOMPLETE, KEPT_MS, missingOf, QUIET_MS, switchOn } from "./one-home.mjs";
+import { arrivedCounts, CHECK_PASSES, COPY_RETRY_MS, createOneHome, FAILING_LINE_MS, FROZEN_RETRY_MAX_MS, FROZEN_RETRY_MS, HOME_RETRY_MS, INCOMPLETE, KEPT_MS, missingOf, QUIET_MS, switchOn } from "./one-home.mjs";
 import { oneHomeCloud } from "./one-home-main.mjs";
 import nativeText from "./native-text.cjs";
 
@@ -452,6 +452,27 @@ test("when My Cloud ends after the move, this computer is home again at once, th
   assert.deepEqual(deleted.home.view(), { phase: "back", lost: true });
 });
 
+test("an ended Cloud whose backup can't be taken is asked again every few minutes, with what failed kept for the Admin", async () => {
+  const w = world();
+  await w.home.kick();
+  w.cloud.ended = true;
+  w.again = () => { throw new Error("My Cloud's backup could not be downloaded."); };
+  await w.home.kick();
+  const waits = [];
+  for (let failure = 1; failure <= 4; failure++) {
+    assert.equal(w.journal.phase, "home-again");
+    assert.deepEqual([w.journal.error, w.journal.tries, w.journal.failure.phase], ["My Cloud's backup could not be downloaded.", failure, "home_again"]);
+    waits.push(w.journal.retryAt - w.now());
+    w.advance(w.journal.retryAt - w.now());
+    if (failure === 4) w.again = () => ({ restored: "restore-1", switches: {} });
+    await w.tick();
+  }
+  // This computer is open again from the start: its own copy is not left waiting longer each time for what My Cloud had.
+  assert.deepEqual(waits, [HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0], HOME_RETRY_MS[0]]);
+  assert.equal(w.journal.phase, "back");
+  assert.deepEqual([w.journal.error, w.journal.tries, w.journal.failingSince, w.journal.failure], [undefined, undefined, undefined, undefined]);
+});
+
 test("another account's Cloud never moves this computer's copy, nor lifts its freeze once the move is done", async () => {
   const w = world();
   await w.home.kick();
@@ -489,6 +510,35 @@ test("a newer app tops up once from the frozen copy, which is deleted 30 days af
   assert.equal(w.server.forgot, 1);
   await w.home.kick();
   assert.equal(w.server.forgot, 1);
+});
+
+test("when My Cloud ends after this computer's copy was deleted, My Cloud's backup still comes home here", async () => {
+  const w = world();
+  await w.home.kick();
+  w.cloud.paid = true;
+  w.advance(KEPT_MS);
+  await w.home.kick();
+  assert.equal(w.server.forgot, 1);
+  assert.equal(w.journal.forgot, true);
+
+  w.cloud.ended = true;
+  w.again = () => ({ restored: "restore-1", switches: { "routine:r1": true } });
+  await w.home.kick();
+  assert.equal(w.brought.length, 1, "the deleted copy's bots are taken from My Cloud while the Admin still holds it");
+  assert.equal(w.journal.phase, "back");
+  assert.equal(w.journal.lost, undefined);
+  assert.equal(w.journal.restoreId, "restore-1");
+  assert.equal(w.restarted, 1, "the app opens again to finish the restore");
+
+  const deleted = world();
+  await deleted.home.kick();
+  deleted.cloud.paid = true;
+  deleted.advance(KEPT_MS);
+  await deleted.home.kick();
+  deleted.cloud.ended = true;
+  deleted.again = () => ({ deleted: true });
+  await deleted.home.kick();
+  assert.deepEqual(deleted.home.view(), { phase: "back", lost: true }, "only a Cloud with nothing left to bring leaves it lost");
 });
 
 test("a top-up after the move is done never sends workspace files, and a failed one retries the same way", async () => {

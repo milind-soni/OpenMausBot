@@ -15,7 +15,7 @@ import type { SessionRegistry } from "../sessions.ts";
 export interface CloudSignedHostDeps {
   cloudHome: CloudHomeConfig | null;
   health: Omit<CloudHealthDeps, "box">;
-  sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "attemptAllowed" | "noteFailure" | "clearFailures">;
+  sessions: Pick<SessionRegistry, "openPairing" | "revokeMember" | "revokeInstallation" | "attemptAllowed" | "noteFailure" | "clearFailures">;
   /** The home's power once the server listens (a late-bound singleton of index.ts). */
   power: () => Pick<CloudPower, "report" | "prepareSleep"> | null;
   box: () => BoxReport;
@@ -33,6 +33,8 @@ export interface CloudSignedHostDeps {
   plan?: (cancelled: boolean) => void;
   /** Which plan this Cloud is on now (the Admin's signed request). */
   planTier?: (tier: string) => void;
+  /** The limits the Admin sets for this Cloud (host/cloud-turn-cap.ts); what is in force after them is sent back. */
+  planLimits?: (limits: unknown) => unknown;
   /** Tests: the clock watch to use instead of the home's own (which measures over the network and is registered for wakes). */
   clock?: CloudClock;
 }
@@ -50,7 +52,7 @@ export function createCloudSignedHost(deps: CloudSignedHostDeps): { cloudHealth:
   const cloudSigned = deps.cloudHome && cloudHealth
     ? createCloudSignedRoutes({ secret: deps.cloudHome.bootstrapSecret, sessions: deps.sessions, team: deps.cloudHome.team, health: cloudHealth, power: deps.power, box: deps.box, clock,
       ...(deps.cloudHome.team && deps.teamAdmin ? { teamAdmin: deps.teamAdmin } : {}), ...(deps.cloudHome.team && deps.invited ? { invited: deps.invited } : {}), ...(deps.cloudHome.team && deps.memberBrowserOff ? { memberBrowserOff: deps.memberBrowserOff } : {}),
-      ...(deps.cloudHome.team && deps.memberLeft ? { memberLeft: deps.memberLeft } : {}), ...(deps.cloudHome.team && deps.policyChanged ? { policyChanged: deps.policyChanged } : {}), ...(deps.plan ? { plan: deps.plan } : {}), ...(deps.planTier ? { planTier: deps.planTier } : {}), diagnose })
+      ...(deps.cloudHome.team && deps.memberLeft ? { memberLeft: deps.memberLeft } : {}), ...(deps.cloudHome.team && deps.policyChanged ? { policyChanged: deps.policyChanged } : {}), ...(deps.plan ? { plan: deps.plan } : {}), ...(deps.planTier ? { planTier: deps.planTier } : {}), ...(deps.planLimits ? { planLimits: deps.planLimits } : {}), diagnose })
     : null;
   return { cloudHealth, cloudSigned };
 }

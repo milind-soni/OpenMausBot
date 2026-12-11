@@ -9,10 +9,10 @@ import type { SessionState } from "@/lib/session";
 import { readSharedSessionState } from "@/lib/shared-session";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
-import { canPairDevices, computerLink, pairingBlockedReason, phoneRefusedHost, phoneSecretNote, sameWifiOnlyLink, type PairingOffer } from "../ServerPairingCard";
+import { canPairDevices, computerLink, pairingBlockedReason, phoneRefusedHost, phoneSecretNote, relayInvite, sameWifiOnlyLink, type PairingOffer } from "../ServerPairingCard";
 import { Select } from "../Select";
 import { TeamPhoneCard } from "../TeamPhoneCard";
-import { PhoneCodeCard, TypedCode, Waiting } from "./CodeCard";
+import { EncryptedNoCode, PhoneCodeCard, TypedCode, Waiting } from "./CodeCard";
 
 /** One copyable line to run on a new server: the sign-in a tunnel needs, then the server, in one go. */
 export const SERVER_COMMANDS = {
@@ -166,7 +166,10 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
     if (unused) void api(`/api/auth/pairing/${encodeURIComponent(unused.id)}`, { method: "DELETE" }).catch(() => {});
   }, []);
 
-  const link = offer ? (kind === "computer" ? computerLink(offer, address) : offer.url ? { link: offer.url, address: "" } : null) : null;
+  // Through the relay only the QR's credential pairs a phone, never a typed code.
+  const relay = offer && kind === "phone" ? relayInvite(offer) : null;
+  const phoneLink = offer?.url ?? relay;
+  const link = offer ? (kind === "computer" ? computerLink(offer, address) : phoneLink ? { link: phoneLink, address: "" } : null) : null;
   const { state: copied, copy } = useCopyFeedback(link?.link ?? "");
 
   if (session?.kind === "session" && session.team && config?.team?.name) {
@@ -201,7 +204,8 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
       {secretNote && <p data-pair-no-phone-secrets="" className="text-[12px] leading-4 text-ink-secondary">{secretNote}</p>}
       {!refusedHost && sameWifiOnlyLink(offer.url) && <p data-pair-same-wifi="" className="text-[12px] leading-4 text-ink-secondary">{t("remote.serverPairing.sameWifiOnly", { app: productName() })}</p>}
     </>;
-    if (link && !refusedHost) return <PhoneCodeCard link={link.link} code={offer.code} expiresAt={offer.expiresAt} connected={connected}>{notes}</PhoneCodeCard>;
+    if (link && !refusedHost) return <PhoneCodeCard link={link.link} code={relay ? null : offer.code} expiresAt={offer.expiresAt} connected={connected}
+      noCode={<EncryptedNoCode />}>{notes}</PhoneCodeCard>;
     return <div className="flex flex-col gap-3" data-pair-panel="phone">
       {refusedHost
         ? <p data-pair-app-refuses="" className="text-[13px] leading-[18px] text-ink">{t("phone.code.appRefusesAddress", { app: productName(), host: refusedHost })}</p>

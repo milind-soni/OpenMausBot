@@ -68,11 +68,56 @@ test("only while My Cloud is home: signed out, another account or a computer tha
   assert.equal(await world({ clean: null }).home.openProfile("default"), false, "an app with no profiles");
 });
 
+test("each of those says why in the log, so a click that didn't open can be told apart from a server that didn't start", async () => {
+  const said = async (setup) => { const logs = [], w = world({ ...setup, deps: { log: (line) => logs.push(line) } }); await w.home.show(); await w.home.openProfile("default"); return logs.filter((line) => line.includes("profile default")); };
+  assert.deepEqual(await said({ clean: profiles(), state: { status: "signed-out" } }), ["home: profile default not opened (My Cloud is not home: computer, clean workspace)"]);
+  assert.deepEqual(await said({ clean: profiles(), journal: null }), ["home: profile default not opened (My Cloud is not home: computer)"]);
+  assert.deepEqual(await said({ clean: null }), ["home: profile default not opened (this app has no profiles)"]);
+});
+
+// A computer whose home rests on its freeze marker alone (no journal of the move): the marker is read from its server at
+// every look, and one read that fails must not read as "not frozen".
+test("the freeze marker can't be read at the click: home is worked out from the last one read, so My Cloud stays home and the profile opens", async () => {
+  const read = { fails: false }, logs = [], clean = profiles();
+  const w = world({ clean, journal: null, marker: { frozen: true, cloud: CLOUD },
+    deps: { log: (line) => logs.push(line), frozen: async () => { if (read.fails) throw new Error("OpenMausBot on this computer did not answer."); return w.marker; } } });
+  await w.home.show();
+  assert.equal(w.home.cloudOrigin(), CLOUD, "home by the marker");
+  w.url = `${CLOUD}/`;
+  read.fails = true;
+  assert.equal(await w.home.openProfile("default"), true);
+  assert.deepEqual(clean.opened, ["default"]);
+  assert.equal(w.home.cloudOrigin(), CLOUD);
+  assert.ok(logs.length > 0 && logs.every((line) => /freeze marker could not be read \(OpenMausBot on this computer did not answer\.\); going by the last one read/.test(line)), logs.join("\n"));
+});
+
+test("only the click goes by the last marker read: any other look at home takes a failed read as no marker, as it always did", async () => {
+  const read = { fails: false }, logs = [], clean = profiles();
+  const w = world({ clean, journal: null, marker: { frozen: true, cloud: CLOUD }, deps: { log: (line) => logs.push(line), frozen: async () => { if (read.fails) throw new Error("no answer"); return w.marker; } } });
+  await w.home.show();
+  read.fails = true;
+  assert.equal((await w.home.refresh()).kind, "computer", "as before: nothing but a click is answered from memory");
+  assert.deepEqual(logs, []);
+  read.fails = false;
+  w.marker = { frozen: false };
+  assert.equal((await w.home.refresh()).kind, "computer");
+  read.fails = true;
+  assert.equal(await w.home.openProfile("default"), false, "the last marker read says the freeze was lifted: My Cloud is not home, and the click says so");
+  assert.deepEqual(clean.opened, []);
+});
+
+test("a marker never read says nothing: a first read that fails is this computer as before, never a Cloud made up", async () => {
+  const w = world({ clean: profiles(), journal: null, deps: { frozen: async () => { throw new Error("no answer"); } } });
+  assert.equal((await w.home.refresh()).kind, "computer");
+  assert.equal(await w.home.openProfile("default"), false);
+});
+
 test("a profile that can't open leaves the window on My Cloud", async () => {
-  const clean = profiles(), w = world({ clean });
+  const logs = [], clean = profiles(), w = world({ clean, deps: { log: (line) => logs.push(line) } });
   clean.fails = true;
   await w.home.show();
   assert.equal(await w.home.openProfile("default"), false);
+  assert.deepEqual(logs, ["home: profile default is not the place on screen (it did not start, or another place was asked for meanwhile)"]);
   assert.equal(new URL(w.url).origin, CLOUD);
   assert.deepEqual(w.local, []);
   assert.equal(w.home.profile(), null);
