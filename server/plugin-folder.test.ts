@@ -186,6 +186,25 @@ describe("importing a plugin folder", () => {
     expect(names()).toEqual([]);
   });
 
+  it("refuses a zip that holds a plugin file it can't read, and names it, instead of reviewing the plugin without it", async () => {
+    const hooks = JSON.stringify({ hooks: { PreToolUse: [] }, padding: "x".repeat(2 * 1024 * 1024) });
+    const { ".claude-plugin/plugin.json": last, ...rest } = PLUGIN;
+
+    for (const files of [{ ...PLUGIN, "hooks/hooks.json": hooks }, { ...rest, "hooks/hooks.json": hooks, ".claude-plugin/plugin.json": last! }]) {
+      const answer = await send("/import", "POST", asZip(files));
+      expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("release-kit/hooks/hooks.json") });
+      expect(answer.plugin).toBeUndefined();
+    }
+    expect(names()).toEqual([]);
+  });
+
+  it("still adds an ordinary skill zip without its oversized file", async () => {
+    const answer = await send("/import", "POST", asZip({ "SKILL.md": skill("loose"), "big.txt": "x".repeat(2 * 1024 * 1024) }));
+
+    expect(answer.status).toBe(201);
+    expect(names()).toEqual(["loose"]);
+  });
+
   it.each([
     ["another plugin", asFiles(PLUGIN, "other-kit/").files],
     ["an unrelated file", asFiles({ "notes.md": "# Notes" }, "").files],

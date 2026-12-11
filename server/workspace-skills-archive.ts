@@ -223,13 +223,14 @@ export function readSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): 
     const { records } = listZipSync(tempPath, { maxEntries: ARCHIVE_MAX_ENTRIES, maxDirectoryBytes: 2 * 1024 * 1024 });
     const entries: SkillFolderFile[] = [];
     let totalBytes = 0;
+    let isPlugin = false;
+    let unread = "";
     for (const record of records) {
-      if (!record.member || record.name.endsWith("/")) continue;
-      if (!safeArchivePath(record.name)) continue;
       const clean = record.name;
-      if (clean.startsWith("__MACOSX/") || clean.split("/").some((part) => part === ".DS_Store")) continue;
-      if (record.uncompressedBytes > SKILL_FOLDER_LIMITS.fileBytes) {
-        if (isPluginManifest(clean)) return { error: "This plugin's .claude-plugin/plugin.json is too large to read." };
+      if (clean.endsWith("/") || clean.startsWith("__MACOSX/") || clean.split("/").some((part) => part === ".DS_Store")) continue;
+      isPlugin ||= isPluginManifest(clean);
+      if (!record.member || !safeArchivePath(clean) || record.uncompressedBytes > SKILL_FOLDER_LIMITS.fileBytes) {
+        unread ||= clean;
         continue;
       }
       const content = readZipMemberSync(tempPath, record.member);
@@ -239,6 +240,8 @@ export function readSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): 
       const executable = (((record.member.externalAttributes >>> 16) & 0o111) !== 0) || SCRIPT_FILE_RE.test(clean);
       entries.push({ path: clean, content, executable });
     }
+    // A plugin is reviewed as a whole, so a file left out here would be missing from what the person accepts.
+    if (isPlugin && unread) return { error: `This plugin can't be reviewed: ${unread} is too large or can't be read.` };
     return entries;
   } catch (error) {
     return { error: `Could not read ${basename(filename)}: ${error instanceof Error ? error.message : String(error)}` };
