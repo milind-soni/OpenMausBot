@@ -50102,7 +50102,11 @@
       "app.liveHeld.tooManyFiles": "b2bb15b6e645df366e51e90c5db787b0fcdb47d19d0f60d14a11aafffa7e1241",
       "app.liveHeld.noIndex": "11fd3cc6f76dc99e7653998bbb617cb1015faafdc757b7193a0c3d50b41308e5",
       "app.liveHeld.missing": "e92c4c22dd7ff80bad79fe97d72b932d8935f5ce39f1b228c6b5a42f672636b3",
-      "app.liveHeld.told": "7284e7cd9c671513345d4681f05df767a47a35b66b1df1f69d7927f3d9ded78e"
+      "app.liveHeld.told": "7284e7cd9c671513345d4681f05df767a47a35b66b1df1f69d7927f3d9ded78e",
+      "composer.queued.roomSteerAddressee": "52c6df7650b6f407a11ba288916802da37c51ec72564bbf80307f8ded3a4dba1",
+      "composer.queued.roomSteerSpeaker": "6c9281d5e9c9594c54a0e54da99aea6da0b90e3e56e06683d0446b7f985619cd",
+      "composer.queued.roomSteerEngine": "2a1a6210d48759d8975ad478be795db22486d7f0d9e97fdb36a76ed631e618cb",
+      "composer.queued.roomSteerTurn": "36c2ba85119dce7619439bd024725c41696d528d923017da78ddae2e5c5d3eae"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

@@ -653,7 +653,6 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           queued: true,
           threadId: targetThreadId,
           ...(decision.action === "queue" && decision.blockedBy ? { blockedBy: decision.blockedBy } : {}),
-          ...(decision.action !== "queue" ? { blockedBy: !steerInput ? "images" : "addressee" } : {}),
         });
       }
       const replyTo = resolveHeldReplyTarget(held, resolveReplyTarget);
