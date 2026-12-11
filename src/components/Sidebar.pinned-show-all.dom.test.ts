@@ -117,7 +117,6 @@ describe("a bot's ungrouped threads", () => {
   });
 
   it("bounds a long list while keeping show all, search and bulk selection available", async () => {
-    // An older filed chat the short list hides, so Show all has something to reveal (the archived chat stays in its group).
     const withHidden: Bot = { ...crowded, tasks: [...crowded.tasks!, { threadId: "filed-old", title: "Filed old", createdAt: 50, projectId: "folder" }] };
     await mount(withHidden);
     expect(looseRows()).toHaveLength(10);

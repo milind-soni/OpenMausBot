@@ -12,7 +12,6 @@ const { BotThreadList, botRowProps } = await import("./Sidebar");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Eight open loose chats (the short list keeps six), one archived loose chat and one archived chat in a folder.
 const bot: Bot = {
   id: "maus", threadId: "open-7", name: "Maus", title: "", description: "", notifications: true,
   color: "green", unread: false, messages: [], modelSelection: { instanceId: "fake", model: "test" },
