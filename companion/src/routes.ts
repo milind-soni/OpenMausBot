@@ -77,6 +77,10 @@ export function isBrowserControlAccess(method: string, path: string): boolean {
     || (method === BROWSER_ACTION_ROUTE.method && BROWSER_ACTION_ROUTE.path.test(path));
 }
 
+/** A Vault item's own route: the store names every item with randomUUID(). */
+const VAULT_ITEM = (collection: string) =>
+  new RegExp(`^\\/api\\/${collection}\\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`);
+
 /** Every request the iOS app makes, and nothing else. Paths arrive undecoded
  * and are anchored at both ends, so an encoded traversal fails to match. */
 const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
@@ -90,9 +94,20 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The harness refuses it while any Claude turn runs. Instance ids may carry
   // dots, so a dots-only segment is refused outright.
   { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/claude-update$/ },
+  // The engine's own CLI from its fixed npm package or pinned build: the request names an engine, never a command or path.
+  { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/install$/ },
   // Engine sign-in. The harness refuses browser-based methods from a paired device. Dots-only ids are refused as above.
   { method: "POST", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/auth\/(?:start|complete|cancel|sign-out)$/ },
   { method: "GET", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/auth\/status$/ },
+  // Engine accounts and servers. The harness keeps a command, CLI path, folder or headers on the host, sends a saved
+  // token only to the address it was entered for, takes plain http only to the computer itself, and looks for Ollama
+  // only there.
+  { method: "GET", path: /^\/api\/instances\/(?:hidden|ollama)$/ },
+  { method: "POST", path: /^\/api\/instances\/(?:claude-accounts|chatgpt-accounts|antigravity-accounts|openai-compat|claude-endpoint|codex-endpoint|claude-bedrock)$/ },
+  { method: "PATCH", path: /^\/api\/instances\/(?!\.+\/)[\w.-]+\/(?:claude-endpoint|codex-endpoint|claude-bedrock)$/ },
+  // Rename, hide or show; remove an added account or server.
+  { method: "PATCH", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
+  { method: "DELETE", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
   { method: "GET", path: /^\/api\/team-map$/ },
   // Sidecar-owned: the proxy answers it locally.
   { method: "GET", path: /^\/api\/companion\/endpoints$/ },
@@ -135,16 +150,30 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
-  // Capacity counters only; the memory overview and files stay closed because they carry memory contents.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/capacity$/ },
+  // The bot's memory, as the owner's Cloud phone has it: the harness keeps every file inside the bot's memory folder,
+  // refuses links and checks the hash it was shown. Deleting a file stays on the host.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory$/ },
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/file$/ },
+  { method: "PUT", path: /^\/api\/bots\/[\w-]+\/memory\/file$/ },
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/journal$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/memory\/journal\/[\w-]+\/revert$/ },
+  // Saved command permissions: an exact command in one folder, less than Full access, which a phone may already choose.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/command-allowlist$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/command-allowlist$/ },
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/command-allowlist\/[\w-]+$/ },
   // Read-only: no settings reachable through it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/activity$/ },
   // Names and on/off only. The MCP settings list, which carries commands and
   // addresses, stays closed.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/mcp-servers$/ },
-  // Read-only: a bot's skills by name, with what each is for and whether it is on. Adding, editing and switching them
-  // stay on the host.
+  // A bot's skills: switch one, remove one, import from a GitHub or skills.sh link (they land off), or write a command.
+  // The harness refuses a folder upload from a paired device; reading a skill's text stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/skills$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/skills$/ },
+  { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
+  { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST
   // only for its body), a chart card's picture. Running SQL stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/data$/ },
@@ -156,6 +185,17 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/team-memory$/ },
   { method: "PATCH", path: /^\/api\/team-memory\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/team-memory\/[\w-]+$/ },
+  // The Vault: names, sites and who may use each item; answers never carry a
+  // secret's value or a login's password (summarizeSecret/summarizeLogin).
+  // An item is named by its UUID, so the password-manager routes beside them
+  // (/api/logins/1password, /api/logins/bitwarden) stay closed.
+  { method: "GET", path: /^\/api\/vault$/ },
+  { method: "POST", path: /^\/api\/vault\/secrets$/ },
+  { method: "PATCH", path: VAULT_ITEM("vault\\/secrets") },
+  { method: "DELETE", path: VAULT_ITEM("vault\\/secrets") },
+  { method: "POST", path: /^\/api\/logins$/ },
+  { method: "PATCH", path: VAULT_ITEM("logins") },
+  { method: "DELETE", path: VAULT_ITEM("logins") },
   // The harness rejects fields outside identity, soul (byte-capped), avatar,
   // notifications and voice preferences.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/profile$/ },
@@ -194,6 +234,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
+  // Dashboards on the phone: the apps the person saved and the sites their bots put online, read only.
+  // The server lists only what this viewer may see; renaming, pinning, deleting and taking down stay on the computer.
+  { method: "GET", path: /^\/api\/local-apps$/ },
+  { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
+  { method: "GET", path: /^\/api\/published-apps$/ },
   MESSAGE_FILE_ROUTE,
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/export$/ },

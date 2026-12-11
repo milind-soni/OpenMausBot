@@ -32,17 +32,17 @@ permissions:
   contents: read
 
 concurrency:
-  # A new PR push supersedes that PR's older checks. Main's pushes keep one run
-  # going and one waiting: each merge replaces the waiting run, so a burst of
-  # merges costs two runs, not one per merge (fifteen queued behind each other
-  # in October 2026). The running one always finishes. Every other run has a
-  # group no push can join: a merge group its own ref, the nightly run and each
-  # manual run (the release branch's, and the release-ci/v<version> lane that
-  # scripts/release-ci.mjs starts) their event and branch. A PR's group is
+  # A new PR push supersedes that PR's older checks. Each push to main has a
+  # group of its own (its commit), so every merge gets its own whole run and a
+  # red main names the merge that broke it; a burst of merges queues runs
+  # rather than skipping them. Every other run has a group no push can join: a
+  # merge group its own ref, the nightly run and each manual run (the release
+  # branch's, and the release-ci/v<version> lane that scripts/release-ci.mjs
+  # starts) their event and branch. A PR's group is
   # named by its number, never by github.ref: a merged PR's closed event
   # reports the base branch as github.ref, so a ref-named group let every merge
   # cancel main's run (ci-stop-closed.yml).
-  group: ci-${{ github.event_name == 'merge_group' && github.event.merge_group.head_ref || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || format('{0}-{1}', github.event_name, github.ref) }}
+  group: ci-${{ github.event_name == 'merge_group' && github.event.merge_group.head_ref || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('push-{0}', github.sha) || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

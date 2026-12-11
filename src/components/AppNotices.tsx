@@ -8,13 +8,15 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { APP_REPOSITORY, appVersion } from "@/lib/app-links";
 import { track } from "@/lib/analytics";
 import { announcementConditions, announcementPlan, announcementPlatform, announcementSurface, markLaunchAnnouncement, pickAnnouncement, providersRestricted, rememberCardSeen, rememberSponsorDay,
-  reportAnnouncement, SPONSOR_CARDS_FOR_TEAM_MEMBERS, useAnnouncementCards, type SeenRecord } from "@/lib/announcements";
+  reportAnnouncement, SPONSOR_CARDS_FOR_TEAM_MEMBERS, useAnnouncementCards, usePromptSwitches, type SeenRecord } from "@/lib/announcements";
 import { brandStatus } from "@/lib/brand";
 import { modelgoOfferable, reportModelgoOffer } from "@/lib/modelgo-offer";
 import { buyOfferAllowed, cloudNoticeKind, cloudPlanView, cloudTrialNotice, cloudTrialView, offerTrialDays } from "@/lib/cloud-plan";
 import { jobRoutine, useCloudIntent } from "@/lib/cloud-intent";
 import { CLOUD_INTENT_GIVEN, cloudSetupStage } from "@/lib/cloud-setup";
 import { CLOUD_OFFER_IDLE_MS, CLOUD_OFFER_SOURCE, cloudOfferFor, cloudOfferView, reportCloudOffer } from "@/lib/cloud-offer-popup";
+import { cardWithinDay, CLOUD_POPUP_SOURCE, cloudPopupPatch, cloudPopupRest, firstUsedAt, planLimitMet, rememberCloudPopupHere, upgradePopupView, withCloudPopupHere, type UpgradePopupView } from "@/lib/cloud-popup";
+import { futureMarksPatch, planStep, trialRunning, withUpgradeCardsHere } from "@/lib/upgrade-card";
 import { cornerPopupWaits, firstChatQuiet, firstReplyPending } from "@/lib/corner-popup";
 import { ANNOUNCEMENT_NOTICE, CLOUD_INTRO, CLOUD_NOTICE, CLOUD_OFFER_NOTICE, CLOUD_TRIAL_NOTICE, dismissNotice, dismissNotices, GROK_MOVE_NOTICE, introShown, introStage, launchNotice, markLaunchNotice, MODELGO_CARD_CAMPAIGN, MODELGO_CARD_NOTICE, nextNotice, noticeSeen, PHONE_UPDATE_NOTICE, phoneUpdateHint, PRODUCT_HUNT_NOTICE, TOGETHER_NOTICE, PRODUCT_HUNT_UNTIL, PRODUCT_HUNT_URL, SIMPLE_MODE_NOTICE, STAR_NOTICE, TEAMS_NOTICE, TWO_PLACES_NOTICE, UPDATES_CONSENT_NOTICE, usedBefore, TEAM_NEWS_NOTICE, WHATS_NEW_COVERS, WHATS_NEW_NOTICE } from "@/lib/notices";
 import { rememberNoticeSeen } from "@/lib/announcement-history";
@@ -36,6 +38,9 @@ import { activeLocale, t } from "@/lib/i18n";
 import { AnnouncementCard, announcementPlaceAction } from "./AnnouncementCard";
 import { engineReady } from "./EngineLibrary";
 import { CloudOfferPopup } from "./CloudOfferPopup";
+import { CloudUpgradePopup } from "./CloudUpgradePopup";
+import { upgradeCardOnScreen, useCloudPlans } from "./UpgradeCard";
+import { upgradePath } from "@/lib/usage-meter";
 import { CLOUD_NOTICE_CARD, cloudNoticeStep, CloudNoticeCard } from "./CloudNotice";
 import { CloudTrialIntroCard } from "./CloudTrialIntro";
 import { hasBotsHere } from "@/lib/move-changes";
@@ -87,7 +92,7 @@ const FIRST_MESSAGES_MS = 6_000;
 export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { quiet?: boolean; viewer?: WelcomeViewer | null; now?: () => number }) {
   const {
     config, connected, routines, liveCall, enginesKnown, hasReadyEngine,
-    modelgoEngineReady, existing, firstChat, firstChatQuietNow, botsHere,
+    modelgoEngineReady, existing, firstChat, firstChatQuietNow, usedSince, botsHere,
     no_api_key, one_bot_only, no_routine, awaitingYou,
   } = useStoreSelector((s) => ({
     config: s.config,
@@ -100,6 +105,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     existing: usedBefore(s.bots),
     firstChat: firstReplyPending(s),
     firstChatQuietNow: firstChatQuiet(s),
+    usedSince: firstUsedAt(s.config?.onboarding, s.bots),
     botsHere: hasBotsHere({ bots: s.bots, cloudHome: s.config?.cloudHome === true, desktop: Boolean(window.ogb), remote: window.ogb?.remoteClient?.active === true }),
     // A bot or a room waiting on the person: the Cloud popup never goes over that.
     awaitingYou: s.bots.some((bot) => bot.activity === "waiting-on-you" || bot.tasks?.some((task) => task.activity === "waiting-on-you"))
@@ -137,6 +143,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const [cloudOfferIdle, setCloudOfferIdle] = useState(false);
   // On screen now: counted seen as it showed, it stays up until it is closed.
   const [cloudOfferOpen, setCloudOfferOpen] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState<UpgradePopupView | null>(null);
   const consentHere = (local || viewer?.cloudHome === true) && brandStatus().source !== "file";
   const consent = useUpdatesConsent(consentHere ? updatesConsentBridge() : undefined);
   const [consentDone, setConsentDone] = useState(false);
@@ -193,8 +200,39 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const plansDue = !whatsNewHere || !bridge || !desktop || organization === true ? false : !desktopState || organization === null ? null : desktopState.cloud;
   const whatsNewFor = plansDue === false ? null : whatsNewAudience(account);
   // The MausBot Cloud popup: once per desktop, on this computer's page, to someone with no Cloud plan (cloud-offer-popup.ts).
-  const cloudOfferSeen = noticeSeen(record, CLOUD_OFFER_NOTICE) || Boolean(desktopState?.seen.includes(CLOUD_OFFER_NOTICE));
-  const cloudOfferHere = cloudOfferOpen ? true : cloudOfferSeen ? false : cloudOfferFor({ here: Boolean(bridge), sold: !desktop ? false : desktopState ? desktopState.cloud : null,
+  const offeredOnce = noticeSeen(record, CLOUD_OFFER_NOTICE) || Boolean(desktopState?.seen.includes(CLOUD_OFFER_NOTICE));
+  // Where this page's server lets it come back (src/lib/cloud-popup.ts), its rest stands in for "once per desktop", and on
+  // their own Cloud's page someone who pays for a plan below the top one gets what the next plan adds instead.
+  const popupSwitch = usePromptSwitches(promotions && Boolean(bridge || planBridge));
+  const popupOn = popupSwitch?.cloudPopup === true;
+  // Never in a free trial, on a team's Cloud or a branded build, nor from an app before the catalog, whose main lets none of
+  // its upgrades through; main hands an organization's desktop no catalog, so nothing shows there either.
+  const paidUsage = popupOn && !local && viewer?.cloudHome === true && !config?.team && brandStatus().source !== "file" && plan?.status === "paid" && !trialRunning(plan.trial, plan.usage, now())
+    && Boolean(planBridge?.plans) ? plan.usage ?? null : null;
+  const catalog = useCloudPlans(paidUsage && upgradePath(paidUsage) === "app" ? planBridge : undefined);
+  const upgradeView = paidUsage ? upgradePopupView(paidUsage, catalog, plan?.room, now()) : null;
+  const cardRecord = upgradeView ? withUpgradeCardsHere(record) : record;
+  const firstTurnAt = Date.parse(record?.firstTurnAt ?? "");
+  const popupRecord = popupOn ? withCloudPopupHere(record) : record;
+  const popupRest = !popupOn ? null
+    : upgradeView ? cloudPopupRest({ record: popupRecord, now: now(), since: Number.isFinite(firstTurnAt) ? firstTurnAt : null, cardToday: cardWithinDay(cardRecord, now()) || upgradeCardOnScreen(),
+      limitMet: planLimitMet(cardRecord, paidUsage!, plan?.room, planStep(paidUsage, catalog, plan?.room), now()) }, "plan")
+      : cloudPopupRest({ record: popupRecord, now: now(), since: usedSince, seenBefore: offeredOnce }, "none");
+  const cloudOfferSeen = popupOn ? popupRest !== null : offeredOnce;
+  const savePopup = (off = false) => {
+    rememberCloudPopupHere(now(), off);
+    if (!upgradeOpen && !upgradeView) { dismissNotices(record, [CLOUD_OFFER_NOTICE]); void desktop?.seen(CLOUD_OFFER_NOTICE).catch(() => {}); }
+    const patch = cloudPopupPatch(record, now(), { off, also: upgradeOpen || upgradeView ? [] : [CLOUD_OFFER_NOTICE] });
+    if (patch) void api("/api/config", { method: "PUT", body: JSON.stringify(patch) }).then(config => dispatch({ type: "configStatus", config })).catch(() => {});
+  };
+  // A mark a clock that was ahead dated after now is dated now, once, so the popup's rest ends when its rule says.
+  const popupRepair = popupOn ? futureMarksPatch(record, now()) : null;
+  useEffect(() => {
+    if (popupRepair) void api("/api/config", { method: "PUT", body: JSON.stringify(popupRepair) }).then(config => dispatch({ type: "configStatus", config })).catch(() => {});
+  }, [Boolean(popupRepair)]);
+  // Only once the record has loaded: a save made before it would replace every hint with these.
+  useEffect(() => { if (popupRest === "adopt" && bridge && record) savePopup(); }, [popupRest, Boolean(record)]);
+  const cloudOfferHere = cloudOfferOpen ? true : cloudOfferSeen ? false : upgradeView ? true : popupSwitch === undefined ? null : cloudOfferFor({ here: Boolean(bridge), sold: !desktop ? false : desktopState ? desktopState.cloud : null,
     branded: brandStatus().source === "file", organization, team: Boolean(config?.team), promotions, account });
   const wantOffer = promotions && Boolean(bridge?.offer) && ((introAllowed && view !== null && buyOfferAllowed(view) && stage !== "done")
     || whatsNewFor === "none" || whatsNewFor === "own" || cloudOfferHere === true);
@@ -410,7 +448,8 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
       reportModelgoOffer("shown", "popup", MODELGO_CARD_CAMPAIGN);
     } else if (shownKey === CLOUD_OFFER_NOTICE && !cloudOfferShown) {
       // Shown is seen: quitting with it open never brings it back.
-      setCloudOfferShown(true); setCloudOfferOpen(true);
+      setCloudOfferShown(true); setCloudOfferOpen(true); setUpgradeOpen(upgradeView);
+      if (popupOn) { reportCloudOffer("shown", upgradeView ? "upgrade" : "cloud"); savePopup(); return; }
       reportCloudOffer("shown");
       rememberNoticeSeen(CLOUD_OFFER_NOTICE, record, { team, desktop, saved: config => dispatch({ type: "configStatus", config }) });
     }
@@ -446,6 +485,17 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   }
 
   if (notice === CLOUD_OFFER_NOTICE) {
+    const upgradeNow = upgradeOpen ?? (cloudOfferShown ? null : upgradeView);
+    if (popupOn) {
+      const variant = upgradeNow ? "upgrade" : "cloud";
+      const end = (action: "clicked" | "dismissed" | "never") => {
+        reportCloudOffer(action, variant); setCloudOfferOpen(false); setUpgradeOpen(null); close();
+        if (action === "never") savePopup(true);
+        if (action === "clicked") dispatch({ type: "openCloudAdd", source: CLOUD_POPUP_SOURCE });
+      };
+      if (upgradeNow) return <CloudUpgradePopup view={upgradeNow} usage={plan?.usage ?? null} bridge={planBridge} onClicked={() => reportCloudOffer("clicked", variant)} onDismiss={() => end("dismissed")} onNever={() => end("never")} />;
+      return <CloudOfferPopup view={cloudOfferView(offerRead, account)} onBuy={() => end("clicked")} onDismiss={() => end("dismissed")} onNever={() => end("never")} />;
+    }
     const done = (action: "clicked" | "dismissed") => {
       reportCloudOffer(action); setCloudOfferOpen(false); close(); rememberNoticeSeen(CLOUD_OFFER_NOTICE, record, writer);
       if (action === "clicked") dispatch({ type: "openCloudAdd", source: CLOUD_OFFER_SOURCE });
@@ -470,7 +520,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   if (notice === TOGETHER_NOTICE) return <TogetherNotice onClose={() => { setTogetherOpen(false); close(); }} />;
 
   if (notice === SIMPLE_MODE_NOTICE) {
-    return SIMPLE_ONLY || advancedBack ? <NewLookNotice onClose={close} back={advancedBack} /> : <SimpleModePrompt onClose={close} />;
+    return SIMPLE_ONLY || advancedBack ? <NewLookNotice onClose={close} back={advancedBack} /> : <SimpleModePrompt onClose={close} serverLanguage={config?.language} />;
   }
 
   if (notice === WHATS_NEW_NOTICE && whatsNew) {
