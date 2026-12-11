@@ -4,8 +4,15 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 
 export type Json = Record<string, unknown>;
+export const LOCAL_TURN_ACTION_PATH = "/api/internal/local-turn-action";
+export const LOCAL_TURN_ACTION_FLAG = "OMB_LOCAL_TURN_ACTION";
+export const LOCAL_TURN_ACTION_TOKEN = "OMB_LOCAL_TURN_ACTION_TOKEN";
+type LocalActionReply =
+  | { outcome: "completed"; result: object }
+  | { outcome: "refused"; error: string }
+  | { outcome: "unknown" };
 
-export type HarnessRequest = { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal };
+export type HarnessRequest = { method?: string; body?: string; headers?: Record<string, string>; signal?: AbortSignal; maxResponseBytes?: number };
 
 export interface HarnessClient {
   /** The route's JSON body; a refusal throws an Error carrying the route's `error` sentence. */
@@ -20,7 +27,15 @@ function send(url: URL, init: HarnessRequest): Promise<{ status: number; text: s
   return new Promise((resolve, reject) => {
     const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method: init.method ?? "GET", headers: init.headers, signal: init.signal }, (response) => {
       const chunks: Buffer[] = [];
-      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      let bytes = 0;
+      response.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (init.maxResponseBytes !== undefined && bytes > init.maxResponseBytes) {
+          request.destroy(new Error("harness response exceeds its byte limit"));
+          return;
+        }
+        chunks.push(chunk);
+      });
       response.on("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
       response.on("error", reject);
     });
@@ -57,4 +72,34 @@ export function createHarnessClient(baseUrl: string, token: string): HarnessClie
  *   OMB_COMMS_TOKEN  the capability token for the internal endpoints */
 export function harnessClientFromEnv(env: NodeJS.ProcessEnv): HarnessClient {
   return createHarnessClient(env.OMB_HARNESS_URL ?? "http://127.0.0.1:8799", env.OMB_COMMS_TOKEN ?? "");
+}
+
+export function localActionClientFromEnv(env: NodeJS.ProcessEnv): ((payload: Json) => Promise<LocalActionReply>) | null {
+  const token = env[LOCAL_TURN_ACTION_TOKEN];
+  if (env[LOCAL_TURN_ACTION_FLAG] !== "1" || !token || !env.OMB_HARNESS_URL) return null;
+  let url: URL;
+  try { url = new URL(env.OMB_HARNESS_URL); } catch { return null; }
+  if (url.protocol !== "http:" || !["127.0.0.1", "[::1]"].includes(url.hostname) ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  const client = createHarnessClient(url.origin, token);
+  return async (payload) => {
+    try {
+      const { ok, status, body } = await client.apiResponse(LOCAL_TURN_ACTION_PATH, {
+        method: "POST",
+        body: JSON.stringify({ payload }),
+        signal: AbortSignal.timeout(70_000),
+        maxResponseBytes: 2048,
+      });
+      if (ok && body.outcome === "completed" && Object.keys(body).length === 2 &&
+          typeof body.result === "object" && body.result !== null && !Array.isArray(body.result)) {
+        return { outcome: "completed", result: body.result };
+      }
+      if ([400, 401, 403, 404, 405, 409, 413].includes(status) && typeof body.error === "string") {
+        return { outcome: "refused", error: body.error };
+      }
+    } catch {
+      return { outcome: "unknown" };
+    }
+    return { outcome: "unknown" };
+  };
 }

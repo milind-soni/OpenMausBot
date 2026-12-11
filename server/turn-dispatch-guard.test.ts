@@ -30,6 +30,24 @@ describe("retryable turn admission", () => {
 });
 
 describe("provider turn capability correlation", () => {
+  it("returns a current provider ID only for one registered turn in the exact generation", () => {
+    const turns = new ProviderTurnGenerationRegistry();
+    expect(turns.uniqueTurn("thread-1", "generation-1")).toBeUndefined();
+    turns.bind("thread-1", "old-generation", "older");
+    turns.bind("thread-2", "generation-1", "unrelated");
+    expect(turns.uniqueTurn("thread-1", "generation-1")).toBeUndefined();
+    turns.bind("thread-1", "generation-1", "active");
+    expect(turns.uniqueTurn("thread-1", "generation-1")).toBe("active");
+    turns.bind("thread-1", "generation-1", "ambiguous");
+    expect(turns.uniqueTurn("thread-1", "generation-1")).toBeUndefined();
+    turns.complete("thread-1", "ambiguous");
+    expect(turns.uniqueTurn("thread-1", "generation-1")).toBe("active");
+    turns.deleteGeneration("thread-1", "generation-1");
+    expect(turns.uniqueTurn("thread-1", "generation-1")).toBeUndefined();
+    expect(turns.bind("thread-1", "generation-2", "active")).toBe(false);
+    expect(turns.uniqueTurn("thread-1", "generation-2")).toBeUndefined();
+  });
+
   it("rejects a bind when completion arrived before sendTurn resolved", () => {
     const turns = new ProviderTurnGenerationRegistry();
     expect(turns.complete("thread-1", "turn-1")).toBeNull();

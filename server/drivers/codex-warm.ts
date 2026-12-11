@@ -272,6 +272,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
   interface Loan { session: KeptCodex<Carried>; invalidated: boolean; ending?: Promise<void> }
   const lent = new Map<string, Loan>();
   const stopping = new Set<Promise<unknown>>();
+  const unconfirmedByThread = new Map<string, Set<KeptCodex<Carried>>>();
   const lentEndings = new Set<Promise<void>>();
   let closing = 0;
   const idleKey = (threadId: string) => `${instanceId}\0${threadId}`;
@@ -286,21 +287,27 @@ export function codexWarmSessions<Carried>(instanceId: string) {
   };
 
   /** Ends the whole tree: an app-server's MCP servers and shells can outlive it. */
-  const end = async (session: KeptCodex<Carried>): Promise<boolean> => {
+  const end = async (threadId: string, session: KeptCodex<Carried>): Promise<boolean> => {
+    const unconfirmed = unconfirmedByThread.get(threadId) ?? new Set();
+    unconfirmed.add(session);
+    unconfirmedByThread.set(threadId, unconfirmed);
     const stopped = killCliTree(session.connection.child);
     stopping.add(stopped);
     try {
-      return await stopped;
+      if (!await stopped) return false;
+      unconfirmed.delete(session);
+      if (!unconfirmed.size && unconfirmedByThread.get(threadId) === unconfirmed) unconfirmedByThread.delete(threadId);
+      return true;
     } finally {
       stopping.delete(stopped);
     }
   };
 
   /** A lent process's one full ending, shared by whoever ends it: the first attempt, then retries while it is not gone. */
-  const endLoan = (loan: Loan): Promise<void> => {
+  const endLoan = (threadId: string, loan: Loan): Promise<void> => {
     if (loan.ending) return loan.ending;
     const ending = (async () => {
-      if (!await end(loan.session)) await keepStopping(() => killCliTree(loan.session.connection.child), () => true);
+      if (!await end(threadId, loan.session)) await keepStopping(() => end(threadId, loan.session), () => true);
     })();
     loan.ending = ending;
     lentEndings.add(ending);
@@ -315,10 +322,10 @@ export function codexWarmSessions<Carried>(instanceId: string) {
         loan.invalidated = true;
         appendNative(threadId, { dir: "out", source: "codex.session", msg: { close: why } });
       }
-      await endLoan(loan);
+      await endLoan(threadId, loan);
     }
     const session = forget(threadId, why, contractChanged);
-    if (session) await end(session);
+    if (session) await end(threadId, session);
   };
 
   const place = (threadId: string, session: KeptCodex<Carried>, reread: Promise<void>): void => {
@@ -337,7 +344,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     };
     kept.set(threadId, entry);
     connection.exitedIdle = () => {
-      if (kept.get(threadId) === entry && forget(threadId, "exited while idle")) void end(session);
+      if (kept.get(threadId) === entry && forget(threadId, "exited while idle")) void end(threadId, session);
     };
   };
 
@@ -389,7 +396,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
           give();
           if (loan.invalidated) return;
           if (!keepEnabled() || !session.connection.alive || kept.has(threadId) || closing > 0) {
-            await end(session);
+            await end(threadId, session);
             return;
           }
           place(threadId, session, Promise.resolve());
@@ -398,12 +405,21 @@ export function codexWarmSessions<Carried>(instanceId: string) {
           give();
           loan.invalidated = true;
           appendNative(threadId, { dir: "out", source: "codex.session", msg: { close: why } });
-          await endLoan(loan);
+          await endLoan(threadId, loan);
         },
       };
     },
 
     close,
+
+    /** Do not displace a lent process or mistake an empty warm slot for proof of exit. */
+    async retireForLocalAction(threadId: string): Promise<boolean> {
+      if (lent.has(threadId)) return false;
+      const prior = new Set(unconfirmedByThread.get(threadId));
+      const current = forget(threadId, "local action requires a fresh process");
+      if (current) prior.add(current);
+      return (await Promise.all([...prior].map((session) => end(threadId, session)))).every(Boolean);
+    },
 
     /** The first termination attempt of every ending has settled, so a new process may load a native thread. A lent
      * process's retries are not waited for here: `closeAll` and the lease's `discard` wait for those. */

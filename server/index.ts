@@ -515,6 +515,8 @@ import {
   guardTurnDispatch,
   isTurnEventQuarantined, TURN_ENDED_REFUSAL,
 } from "./turn-dispatch-guard.ts";
+import { LOCAL_TURN_ACTION_PATH } from "./drivers/agents-client.ts";
+import { bindLocalActionTurn, handleLocalActionPost, startupLocalAction } from "./local-turn-action.ts";
 import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { publishListenUrl } from "./listen-url.ts";
 import { acquireDataDirLeaseForProcess, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, licenseRefreshWanted, loadEnterpriseLayer, refreshLicense, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts"; import { licensePlace, startLicenseRefresh } from "./license-source.ts";
@@ -531,6 +533,8 @@ import {
   clearSessionCookie,
   isLoopbackHost,
   isProxied,
+  ipcPeer,
+  networkPeer,
   pairingWireFromRequest,
   requestOrigin,
   requestSource,
@@ -778,6 +782,7 @@ let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 const FALLBACK_PUBLIC_URL = process.env.OMB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null; const tailnetShare = createTailnetShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), log: (line) => console.log(line) }); const lanShare = createLanShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), wanted: () => (managedPolicy.remoteAccessRefusal() ? [] : sessions.homeAddresses()), log: (line) => console.log(line) });
 const cfg = loadConfig();
+const localAction = !CLOUD_HOME && !HOSTED_WORKSPACE && !DESKTOP_MANAGED ? startupLocalAction(cfg.localTurnAction) : null;
 const hostedModels = hostedModelPolicy(DATA_DIR);
 const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg);
 const decorateHostedProvider = hostedModels ? (instance: ProviderInstance) => hostedModels.decorate(instance) : undefined;
@@ -1579,7 +1584,7 @@ type InternalCapability = {
   threadId: string;
   generation: string;
   depth: number;
-  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device" | "lent";
+  kind: "agents" | "connectors" | "computer" | "browser" | "hooks" | "phone" | "data" | "email" | "device" | "lent" | "local-turn-proof";
   skillAuthoring: boolean;
   createdBots: number;
   createdRooms?: number;
@@ -8266,10 +8271,22 @@ async function beginTurn(
       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
       const held = runsOnOwnSubscription(instanceId) ? null : limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
-      burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
+      const action = localAction?.allows(bot.id) && instance.driverKind === "codex" && !quickModel &&
+        !opts?.app && !guestConfined && !confined && !apiFenced && !linkLimits.held(threadId) &&
+        !botBox.enabled() && !botBox.refusing() && !managedDesktop.enrolled() && managedPolicy.current() === null &&
+        Boolean(integrations.agents) && !toolScope && !dispatchContext.sessionReset &&
+        typeof dispatchContext.resumeCursor === "string" && Boolean(dispatchContext.resumeCursor) &&
+        directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)
+        ? { token: mintInternalCapability({
+          kind: "local-turn-proof", botId: bot.id, threadId, generation: dispatchClaimId, depth: commsDepth,
+          skillAuthoring: false, createdBots: 0, openedThreads: 0,
+        }, { perTurn: true }) }
+        : undefined;
+      burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, !action && personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
         threadId,
         botId: bot.id,
-        startupRecovery,
+        startupRecovery: !action && startupRecovery,
+        ...(action ? { localTurnAction: action } : {}),
         text: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.turnText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)) + (CLOUD_HOME ? idleReclaimNote(DATA_DIR, threadId) : "") + settingNudges.note(threadId, { tools: Boolean(integrations.agents) && personLine && !opts?.unattended, owner: phones.turnOwner({ botId: bot.id, threadId, generation: dispatchClaimId }) !== null && !cloudGuestDriven(threadId), model: `${instanceId}/${model}` }))),
         ...(recalled ? { recalled } : {}),
         images: dispatchContext.images, videos: dispatchContext.videos,
@@ -8293,7 +8310,7 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }), (input) => action ? instance.adapter.sendTurn(input) : quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
@@ -12724,7 +12741,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 201, { token });
     }
     if (path.startsWith("/api/internal/")) {
-      const internalCapability: InternalCapability | null = authorizedInternalCapability(req.headers.authorization) ?? lateToolResults.endedTurnCapability(req.headers.authorization);
+      const localActionRoute = path === LOCAL_TURN_ACTION_PATH;
+      const action = localActionRoute && localAction && !managedDesktop.enrolled() && managedPolicy.current() === null ? localAction : null;
+      if (localActionRoute && !action) return json(res, 404, { error: "local_action_disabled" });
+      if (action && (networkPeer(req) || ipcPeer(req) || isProxied(req) || !isLoopbackHost(req.headers.host))) {
+        return json(res, 403, { error: "local_action_requires_loopback" });
+      }
+      const internalCapability: InternalCapability | null = authorizedInternalCapability(req.headers.authorization) ??
+        (localActionRoute ? null : lateToolResults.endedTurnCapability(req.headers.authorization));
       if (!internalCapability) {
         return json(res, 401, { error: "unauthorized" });
       }
@@ -12737,7 +12761,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       }
       if (proactive.fence.refusesRoute(internalSender, internalCapability.threadId, method, path)) return json(res, 403, { error: READ_AND_DRAFT_REFUSAL }); if (botApiThread(internalCapability.threadId) && botApiRouteRefused(method, path)) return json(res, 403, { error: BOT_API_REFUSAL });
       if (cloudGuestDriven(internalCapability.threadId) && outsideRouteRefused(method, path)) return json(res, 403, { error: OUTSIDE_REFUSAL }); const linkHeldNow = linkLimits.held(internalCapability.threadId); if (linkHeldNow && linkRouteRefused(method, path)) return json(res, 403, { error: linkHeldNow.lines.routeRefusal });
-      const requiredCapabilityKind = path === "/api/internal/hook"
+      const requiredCapabilityKind = localActionRoute ? "local-turn-proof" : path === "/api/internal/hook"
         ? "hooks"
         : path === "/api/internal/browser/mcp"
         ? "browser"
@@ -12755,6 +12779,22 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : "agents";
       if (internalCapability.kind !== requiredCapabilityKind) {
         return json(res, 403, { error: "this internal capability cannot access that service" });
+      }
+      if (action) {
+        if (!action.allows(internalSender.id)) return json(res, 403, { error: "local_action_not_allowed" });
+        if (url.search) return json(res, 400, { error: "invalid_request" });
+        const signal = turnCallSignals.signal(internalCapability, res);
+        const { botId, threadId, generation, roomHandoffId } = internalCapability;
+        await handleLocalActionPost(req, res, () => bindLocalActionTurn({
+          botId, threadId, generation, roomHandoffId, coordinatedHandoffId: directCoordinationSettlers.get(generation)?.nodeId,
+        }, {
+          activeGeneration: (id) => !signal.aborted && internalCapabilityIsActive(internalCapability) &&
+            !managedDesktop.enrolled() && managedPolicy.current() === null ? activeInternalGenerationByThread.get(id) : undefined,
+          providerTurn: (id, owner) => internalGenerationByProviderTurn.uniqueTurn(id, owner),
+          nativeTurnIsRunning: (id) => runningTurnEngines.get(threadId)?.adapter.localActionTurnIsRunning?.(threadId, id) === true,
+          child: (id) => coordinator.node(id),
+        }), (invocation) => action.run(invocation, signal));
+        return;
       }
       if (requiredCapabilityKind !== "agents" && requiredCapabilityKind !== "hooks") usageTrace.timeServed(req, res, internalCapability.threadId);
       // The opaque bearer is the authority: refuse disagreeing sender ids, so a Full bot cannot reuse its token to impersonate a peer.

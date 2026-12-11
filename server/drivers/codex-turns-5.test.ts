@@ -1,5 +1,5 @@
 // Codex turns on the fake CLI, part 5; the fixture is server/testing/codex-driver-turns.ts.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -288,6 +288,50 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.instance.dispose();
       expect(processIsAlive(pid)).toBe(false);
     });
+
+    it("does not launch a local-action replacement until the prior kept tree is confirmed stopped", async () => {
+      await fx.create({ mode: "resume", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
+      const threadId = "local-action-delay-exit";
+      const { done } = await runTurn({ threadId, text: "Fixture first turn." });
+      expect(done).toMatchObject({ ok: true });
+      const prior = seen().pid;
+      expect(processIsAlive(prior)).toBe(true);
+      const log = join(fx.scratch, "local-action-starts.jsonl");
+      vi.stubEnv("FAKE_CODEX_STARTUP_LOG", log);
+      const stop = procs.killCliTree;
+      let markRetiring = () => {}, release = () => {};
+      const retiring = new Promise<void>((resolve) => { markRetiring = resolve; });
+      const exitGate = new Promise<void>((resolve) => { release = resolve; });
+      const observeStop = vi.spyOn(procs, "killCliTree").mockImplementation(async (child, timeout) => {
+        if (child.pid === prior) { markRetiring(); await exitGate; }
+        return stop(child, timeout);
+      });
+      const started = runTurn({
+        threadId, text: "Fixture replacement.", resumeCursor: "codex-thread-1",
+        localTurnAction: { token: "fixture-local-action-replacement" },
+        integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } },
+      });
+      try {
+        const gate = await Promise.race([retiring.then(() => "retiring"), started.then(() => "launched")]);
+        expect(gate).toBe("retiring");
+        expect(processIsAlive(prior)).toBe(true);
+        expect(existsSync(log)).toBe(false);
+        await expect(fx.instance.adapter.compactSession!(threadId, { session: "codex-thread-1" }))
+          .resolves.toEqual({ ok: false, reason: "a turn is running on this thread" });
+        release();
+        expect((await started).done).toMatchObject({ ok: true });
+        expect(processIsAlive(prior)).toBe(false);
+        expect(seen().pid).not.toBe(prior);
+        expect(methods("thread/resume")).toHaveLength(1);
+        await expect(fx.instance.adapter.compactSession!(threadId, { session: "codex-thread-1" }))
+          .resolves.toEqual({ ok: false, reason: "no kept Codex process holds this session" });
+        expect(methods("thread/compact/start")).toHaveLength(0);
+      } finally {
+        release();
+        await started.catch(() => {});
+        observeStop.mockRestore();
+      }
+    }, 20_000);
 
     it.each([
       ["model", { model: "gpt-other" }, "thread"],

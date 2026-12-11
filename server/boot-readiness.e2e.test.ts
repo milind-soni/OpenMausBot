@@ -1,17 +1,19 @@
 // Real server, fake Claude CLI with a slow `auth status` (each probe may take up to its 8 s timeout).
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { readHandoffs } from "./testing/handoff-rows.ts";
 import { freePortBlock } from "./testing/ports.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FAKE_CLI = join(ROOT, "server/testing/fake-claude-cli.ts");
+const LOCAL_ACTION = "/api/internal/local-turn-action";
 
 const homes: string[] = [];
 const children: ChildProcess[] = [];
@@ -21,21 +23,23 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await removeTempDir(home);
 });
 
-function freshHome(more: Record<string, unknown> = {}): string {
+function freshHome(more: Record<string, unknown> = {}, config: Record<string, unknown> = {}): string {
   const home = mkdtempSync(join(tmpdir(), "omb-boot-readiness-"));
   homes.push(home);
   mkdirSync(join(home, "tmp"), { recursive: true });
   writeFileSync(join(home, "config.json"), JSON.stringify({
     instances: { claude: { driver: "claudeAgent", displayName: "Verification fixture", config: { cli: FAKE_CLI } }, ...more },
+    ...config,
   }));
   return home;
 }
 
-async function boot(home: string, knobs: Record<string, string> = {}) {
+async function boot(home: string, knobs: Record<string, string> = {}, bundle?: string) {
   const port = await freePortBlock([0, 1]);
   const base = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server/index.ts")], {
-    cwd: ROOT,
+  const args = bundle ? [join(bundle, "index.js")] : ["--experimental-strip-types", join(ROOT, "server/index.ts")];
+  const child = spawn(process.execPath, args, {
+    cwd: bundle ?? ROOT,
     env: verificationServerEnvironment({ ...process.env, ...knobs }, home, port),
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -54,8 +58,130 @@ async function boot(home: string, knobs: Record<string, string> = {}) {
   };
   const control = (...args: string[]) => runControlOmb([...args, "--url", base]) as Promise<any>;
   const stop = () => waitForExit(child, { signal: "SIGTERM" });
-  return { get, control, stop };
+  return { base, get, control, stop };
 }
+
+it.skipIf(process.platform !== "linux")("keeps the local action closed on default boot and rejects forwarded or uncredentialed calls after opt-in", async () => {
+  const off = await boot(freshHome());
+  const post = (base: string, headers: Record<string, string> = {}) => fetch(base + LOCAL_ACTION, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ payload: { marker: "readiness-fixture" } }),
+  });
+  const disabled = await post(off.base);
+  expect(disabled.status).toBe(404);
+  expect(await disabled.json()).toEqual({ error: "local_action_disabled" });
+  await off.stop();
+
+  const on = await boot(freshHome({}, { localTurnAction: { enabled: true, executable: "/usr/bin/true", botIds: ["fixture"] } }));
+  const unauthenticated = await post(on.base);
+  expect(unauthenticated.status).toBe(401);
+  expect(await unauthenticated.json()).toEqual({ error: "unauthorized" });
+  const pairing = await fetch(on.base + "/api/auth/pairing", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  });
+  expect(pairing.status).toBe(200);
+  const { code } = await pairing.json() as { code: string };
+  const paired = await fetch(on.base + "/api/auth/pair", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }),
+  });
+  expect(paired.status).toBe(200);
+  const { token } = await paired.json() as { token: string };
+  const forwarded = await post(on.base, { authorization: `Bearer ${token}`, "x-forwarded-for": "192.0.2.1" });
+  expect(forwarded.status).toBe(403);
+  expect(await forwarded.json()).toEqual({ error: "local_action_requires_loopback" });
+}, 60_000);
+
+it.skipIf(process.platform !== "linux").each(["direct", "goal"] as const)(
+  "launches the installed helper only after the opted-in Codex %s turn is acknowledged", async (dispatch) => {
+  const home = freshHome(), configFile = join(home, "config.json");
+  const bundle = process.env.OMB_TEST_LOCAL_ACTION_PACKAGE === "1" ? join(home, "server-bundle") : undefined;
+  if (bundle) cpSync(join(ROOT, "dist-server"), bundle, { recursive: true });
+  const gate = join(home, "ack"), cursorLog = join(home, "local-action-receipt.json");
+  const helperHome = mkdtempSync(join(userInfo().homedir, ".omb-action-fixture-"));
+  homes.push(helperHome);
+  const helper = join(helperHome, "fixture-action"), cli = join(home, "fixture-codex");
+  const codex = {
+    driver: "codex", displayName: "Fixture Codex", config: { cli },
+  };
+  writeFileSync(cli, `#!${process.execPath}\nimport(${JSON.stringify(pathToFileURL(join(ROOT, "server/testing/fake-codex-app-server.ts")).href)});\n`, { mode: 0o700 });
+  writeFileSync(helper, `#!${process.execPath}
+const { Socket } = require("node:net");
+const { createInterface } = require("node:readline");
+const control = new Socket({ fd: 3, readable: true, writable: true });
+const lines = createInterface({ input: control })[Symbol.asyncIterator]();
+(async () => {
+  const start = JSON.parse((await lines.next()).value);
+  control.write(JSON.stringify({schema:"local-turn-action/recheck-v1",nonce:start.nonce}) + "\\n");
+  const reply = JSON.parse((await lines.next()).value);
+  require("node:fs").appendFileSync(${JSON.stringify(cursorLog)}, JSON.stringify({
+    turn:start.turn, marker:start.payload.marker, decision:reply.decision, nonceMatches:reply.nonce === start.nonce
+  }) + "\\n");
+  control.destroy();
+  process.stdout.write(JSON.stringify({schema:"local-turn-action/result-v1",result:{decision:reply.decision}})+"\\n");
+})().catch(() => { process.exitCode = 1; control.destroy(); });
+`, { mode: 0o700 });
+  writeFileSync(configFile, JSON.stringify({ instances: { codex: { ...codex, environment: { FAKE_CODEX_MODE: "resume" } } } }));
+  const seed = await boot(home, {}, bundle);
+  const { bot } = (await seed.control("new-bot", "--name", "Local action fixture")) as { bot: { id: string; activeTaskId: string } };
+  const threadId = bot.activeTaskId;
+  const selection = await fetch(seed.base + `/api/bots/${bot.id}`, { method: "PATCH", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ modelSelection: { instanceId: "codex", model: "fake-model" } }) });
+  expect(selection.status).toBe(200);
+  const send = (server: typeof seed, text: string) => server.control("send", "--bot", bot.id, "--task", threadId, "--text", text);
+  const wait = (server: typeof seed) => server.control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "20");
+  await send(seed, "Fixture seed turn.");
+  const seeded = await wait(seed);
+  expect(seeded.status, JSON.stringify(seeded)).toBe("settled");
+  await seed.stop();
+
+  writeFileSync(configFile, JSON.stringify({
+    instances: { codex: { ...codex, environment: { FAKE_CODEX_MODE: "local-action-before-registration",
+      FAKE_CODEX_MCP_OVERRIDES: "1", FAKE_CODEX_LOCAL_ACTION_GATE: gate,
+      ...(dispatch === "goal" ? { FAKE_CODEX_LOCAL_ACTION_REPLY: '<openmaus-goal>{"status":"completed","detail":"Fixture completed."}</openmaus-goal>' } : {}),
+    } } },
+    localTurnAction: { enabled: true, executable: helper, botIds: [bot.id] },
+  }));
+  const enabled = await boot(home, {}, bundle);
+  if (dispatch === "goal") {
+    const queued = await fetch(enabled.base + `/api/bots/${bot.id}/messages`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "goal", threadId, text: "Fixture opted-in goal." }),
+    });
+    expect(queued.status, await queued.text()).toBe(202);
+  } else {
+    await send(enabled, "Fixture opted-in turn.");
+  }
+  try {
+    await expect.poll(() => existsSync(`${gate}.refused`), { timeout: 15_000 }).toBe(true);
+  } catch (error) {
+    throw new Error(JSON.stringify(await wait(enabled)), { cause: error });
+  }
+  expect(existsSync(cursorLog)).toBe(false);
+  const root = dispatch === "goal"
+    ? readHandoffs(home).find((row) => row.threadId === threadId && row.status === "source" && row.goalRunId)
+    : undefined;
+  if (dispatch === "goal") expect(root?.id).toEqual(expect.any(String));
+  const native = join(home, "native", `${threadId}.ndjson`);
+  const countAcks = () => readFileSync(native, "utf8").trim().split("\n").filter((line) => {
+    const event = JSON.parse(line);
+    return event.dir === "in" && event.msg?.result?.turn?.id;
+  }).length;
+  const seedAcks = countAcks();
+  writeFileSync(gate, "");
+  await expect.poll(countAcks, { timeout: 5_000 }).toBe(seedAcks + 1);
+  writeFileSync(`${gate}.call`, "");
+  await expect.poll(() => existsSync(`${gate}.outcomes`), { timeout: 7_000 }).toBe(true);
+  const invoked = JSON.parse(readFileSync(`${gate}.outcomes`, "utf8").split("\n")[0]!);
+  expect(invoked, JSON.stringify(invoked)).toMatchObject({ isError: false });
+  expect((await wait(enabled)).status).toBe("settled");
+  const receipts = readFileSync(cursorLog, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  expect(receipts).toEqual([{
+    turn: { bot_id: bot.id, thread_id: threadId, generation: root?.id ?? expect.any(String),
+      provider_turn_id: expect.any(String), native_handoff_id: null },
+    marker: "local-action-fixture", decision: "allow", nonceMatches: true,
+  }]);
+}, 60_000);
 
 it("makes a first run's starter bot on the engine a new bot gets", async () => {
   const server = await boot(freshHome());

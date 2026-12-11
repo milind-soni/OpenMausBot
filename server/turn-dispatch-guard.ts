@@ -65,6 +65,16 @@ export class ProviderTurnGenerationRegistry<Outcome = never> {
     return true;
   }
 
+  uniqueTurn(threadId: string, generation: string): string | undefined {
+    let result: string | undefined;
+    for (const [turnId, owner] of this.#owners) {
+      if (owner.threadId !== threadId || owner.generation !== generation) continue;
+      if (result !== undefined) return undefined;
+      result = turnId;
+    }
+    return result;
+  }
+
   complete(threadId: string, turnId: string, outcome?: Outcome): ProviderTurnGenerationOwner | null {
     if (this.#completed.has(turnId)) return null;
     const owner = this.#owners.get(turnId);

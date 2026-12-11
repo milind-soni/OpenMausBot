@@ -36,6 +36,10 @@ export function json(res: ServerResponse, status: number, body: unknown) {
 }
 
 export function readBody(req: IncomingMessage, limit = 1_000_000): Promise<any> {
+  return readDecodedBody(req, limit, (bytes) => bytes.length ? JSON.parse(bytes.toString("utf8")) : {});
+}
+
+export function readDecodedBody<T>(req: IncomingMessage, limit: number, decode: (bytes: Buffer) => T): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
@@ -58,10 +62,9 @@ export function readBody(req: IncomingMessage, limit = 1_000_000): Promise<any> 
     req.on("end", () => {
       if (done) return;
       // Decode once: a character split across two chunks turns into U+FFFD when each is decoded alone.
-      const data = Buffer.concat(chunks).toString("utf8");
-      let body: any;
+      let body: T;
       try {
-        body = data ? JSON.parse(data) : {};
+        body = decode(Buffer.concat(chunks));
       } catch {
         return fail(400, "invalid JSON body");
       }

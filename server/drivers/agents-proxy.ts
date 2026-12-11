@@ -10,11 +10,11 @@
 // scripts/bundle-server.mjs inlines agents-mcp and agents-catalog/-call/-client/-bridge into this file, which the harness spawns.
 
 import { agentsMcp } from "./agents-mcp.ts";
-import type { Json } from "./agents-client.ts";
+import { localActionClientFromEnv, type Json } from "./agents-client.ts";
 import { noteToolsListed } from "../mcp-start-clock.ts";
 import { readStdioLines } from "../stdio-lines.ts";
 
-const handle = agentsMcp(process.env);
+const handle = agentsMcp(process.env, localActionClientFromEnv(process.env) ?? undefined);
 const send = (msg: Json) => process.stdout.write(JSON.stringify(msg) + "\n");
 
 readStdioLines(process.stdin, (line) => {

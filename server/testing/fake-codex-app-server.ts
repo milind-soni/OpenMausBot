@@ -39,6 +39,7 @@
 //     device code and writes it (FAKE_CODEX_DEVICE_EMAIL names the account), `login status` and account/read report it,
 //     `logout` removes it; each call appends {args, codexHome} to FAKE_CODEX_LOGIN_LOG
 //   FAKE_CODEX_RESUME_ERROR  JSON-RPC error rejecting thread/resume
+//   FAKE_CODEX_RESUMED_THREAD  return a different thread ID from thread/resume
 //   FAKE_CODEX_ARCHIVED  "1": thread/resume says the session is archived until thread/unarchive; "unarchive-fails": unarchive is refused too
 //   FAKE_CODEX_INSTRUCTIONS_FILE  while this file exists, config/read reports its text as developer_instructions: the
 //     person's configuration changed while the process ran (codex-cli 0.160.1 reads the files on every config/read)
@@ -70,6 +71,8 @@
 //     and model/list also offers gpt-6.1-sol
 //   FAKE_CODEX_MCP_START  "1": on thread/start, start each `-c mcp_servers.*` mount as codex-cli 0.160.1 does
 //     (its initialize, or FAKE_CODEX_MCP_HANDSHAKE) and dump mcpStartup[name]
+//   FAKE_CODEX_LOCAL_ACTION_GATE  local-action-before-registration: call the stdio tool before the gate permits turn/start's reply;
+//     call it again after the .call gate confirms dispatch observed the reply.
 //   FAKE_CODEX_MCP_READY_MS  each `-c mcp_servers.*` mount is reported starting after the thread/start or
 //     thread/resume reply and ready at once, as codex-cli 0.166.0 does; with this, ready only this many ms
 //     later, and the dump records mcpReadyAtTurnStart
@@ -269,7 +272,7 @@ for (let index = 0; process.env.FAKE_CODEX_MCP_OVERRIDES === "1" && index < proc
     for (const [, key] of process.argv[index]!.matchAll(/("(?:[^"\\]|\\.)*") = \{ enabled = false \}/g)) mcpOverrides[JSON.parse(key!) as string] = { enabled: false };
     continue;
   }
-  const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.]+)=(.*)$/.exec(process.argv[index]!) : null;
+  const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.=]+)\.([^.=]+)=(.*)$/.exec(process.argv[index]!) : null;
   if (match) (mcpOverrides[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
 }
 // codex-cli 0.160 config/read reports every shell_environment_policy field, null when unset. A `-c
@@ -330,7 +333,7 @@ const resolvedSandbox = (params: Record<string, unknown>) => {
   return { type: "readOnly" };
 };
 
-type McpStartup = { status: "ready"; tools: string[] } | { status: "failed"; error: string };
+type McpStartup = { status: "ready"; tools: string[]; actionResult?: unknown } | { status: "failed"; error: string };
 let mcpStartup: Record<string, McpStartup> | undefined;
 /** codex-cli 0.160.1's initialize for every server it connects. */
 const CODEX_MCP_HANDSHAKE = { protocolVersion: "2025-06-18", capabilities: { elicitation: { form: {}, url: {} } }, clientInfo: { name: "codex-mcp-client", title: "Codex", version: "0.160.1" } };
@@ -350,7 +353,7 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
   return mounts;
 };
 const mcpError = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
-const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown): Promise<McpStartup> => new Promise((resolve) => {
+const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown, localAction = false): Promise<McpStartup> => new Promise((resolve) => {
   const env: Record<string, string> = {};
   for (const name of ["PATH", "HOME"]) if (process.env[name]) env[name] = process.env[name]!;
   for (const name of (mount.env_vars ?? []) as string[]) if (process.env[name] !== undefined) env[name] = process.env[name]!;
@@ -361,6 +364,7 @@ const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown): Prom
   child.on("error", (error) => done({ status: "failed", error: mcpError(error) }));
   const write = (frame: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
   let pending = "";
+  let tools: string[] = [];
   child.stdout.on("data", (chunk) => {
     pending += chunk;
     for (let nl = pending.indexOf("\n"); nl !== -1; nl = pending.indexOf("\n")) {
@@ -370,7 +374,13 @@ const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown): Prom
       try { frame = JSON.parse(line); } catch { continue; }
       if (frame.error) return done({ status: "failed", error: mcpError(frame.error.message) });
       if (frame.id === 1) { write({ method: "notifications/initialized" }); write({ id: 2, method: "tools/list", params: {} }); }
-      if (frame.id === 2) return done({ status: "ready", tools: (frame.result?.tools ?? []).map((tool: { name: string }) => tool.name) });
+      if (frame.id === 2) {
+        tools = (frame.result?.tools ?? []).map((tool: { name: string }) => tool.name);
+        if (!localAction) return done({ status: "ready", tools });
+        if (!tools.includes("local_turn_action")) return done({ status: "failed", error: "local action was not advertised by stdio" });
+        write({ id: 3, method: "tools/call", params: { name: "local_turn_action", arguments: { payload: { marker: "local-action-fixture" } } } });
+      }
+      if (frame.id === 3 && localAction) return done({ status: "ready", tools, actionResult: frame.result });
     }
   });
   write({ id: 1, method: "initialize", params: handshake });
@@ -484,7 +494,7 @@ const contextReading = (): number => {
   return schedule[Math.min(turnsFinished, schedule.length) - 1] ?? 7;
 };
 
-const finishTurn = () => {
+const finishTurn = (text = "done from fake codex") => {
   for (const plan of JSON.parse(process.env.FAKE_CODEX_PLANS ?? "[]") as unknown[]) notify("turn/plan/updated", { turnId: nativeTurnId, explanation: null, plan });
   if (process.env.FAKE_CODEX_COMPACTION === "1") {
     notify("item/started", { item: { id: "c1", type: "contextCompaction" } });
@@ -516,7 +526,7 @@ const finishTurn = () => {
       },
     });
   }
-  notify("item/completed", { item: { id: "m1", type: "agentMessage", text: "done from fake codex" } });
+  notify("item/completed", { item: { id: "m1", type: "agentMessage", text } });
   const carried = process.env.FAKE_CODEX_RESTORED_USAGE ? { inputTokens: 100, cachedInputTokens: 50, outputTokens: 10 } : { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
   notify("thread/tokenUsage/updated", { tokenUsage: {
     total: { inputTokens: carried.inputTokens + 7 * ++turnsFinished + compactedUsage.inputTokens, cachedInputTokens: carried.cachedInputTokens + 4 * turnsFinished + compactedUsage.cachedInputTokens, outputTokens: carried.outputTokens + 3 * turnsFinished + compactedUsage.outputTokens },
@@ -805,9 +815,9 @@ process.stdin.on("data", (chunk) => {
           threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
-        } else if (mode === "resume" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "instructions-unknown-variant" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
+        } else if (mode === "resume" || mode === "local-action-before-registration" || mode === "plan-unsupported-input" || mode === "review-events" || mode === "helper-events" || mode === "instructions-unsupported" || mode === "instructions-unknown-variant" || mode === "config-profile" || mode === "config-profile-unsupported" || mode === "async-question" ||
             (mode === "resume-then-missing" && !existsSync(process.env.FAKE_CODEX_STATE ?? ""))) {
-          threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: msg.params?.threadId, ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
+          threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: process.env.FAKE_CODEX_RESUMED_THREAD ?? msg.params?.threadId, ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, sandbox: resolvedSandbox(msg.params ?? {}) } });
         } else {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: `no rollout found for thread id ${msg.params?.threadId}` } });
         }
@@ -923,6 +933,32 @@ process.stdin.on("data", (chunk) => {
         if (Number(process.env.FAKE_CODEX_DIE_ON_TURN) === turnsStarted) process.kill(process.pid, "SIGKILL");
         logStartup("turn/start");
         nativeThreadId = msg.params?.threadId ?? nativeThreadId;
+        if (mode === "local-action-before-registration") {
+          void (async () => {
+            const gate = process.env.FAKE_CODEX_LOCAL_ACTION_GATE;
+            const mount = mcpMounts().agents;
+            if (!gate || typeof mount?.command !== "string" || mount.url !== undefined) throw new Error("missing local stdio fixture");
+            const before = await startStdioMcp(mount, CODEX_MCP_HANDSHAKE, true);
+            if (before.status !== "ready" || (before.actionResult as { isError?: unknown } | undefined)?.isError !== true) {
+              throw new Error("tool was not refused before acknowledgement");
+            }
+            writeFileSync(`${gate}.refused`, "");
+            await waitForGate(gate);
+            if (!existsSync(gate)) throw new Error("acknowledgement gate was not released");
+            out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+            const gateCall = `${gate}.call`;
+            await waitForGate(gateCall);
+            if (!existsSync(gateCall)) throw new Error("tool-call gate was not released");
+            const after = await startStdioMcp(mount, CODEX_MCP_HANDSHAKE, true);
+            if (after.status !== "ready") throw new Error("local action MCP did not start after acknowledgement");
+            appendFileSync(`${gate}.outcomes`, `${JSON.stringify(after.actionResult)}\n`);
+            if ((after.actionResult as { isError?: unknown } | undefined)?.isError !== false) {
+              throw new Error("tool was not completed after acknowledgement");
+            }
+            finishTurn(process.env.FAKE_CODEX_LOCAL_ACTION_REPLY);
+          })().catch((error: unknown) => { console.error(mcpError(error)); process.exit(1); });
+          break;
+        }
         if (mode === "early-tool-timeout" || mode === "early-tool-error") {
           if (process.env.FAKE_CODEX_ACTION_LOG) appendFileSync(process.env.FAKE_CODEX_ACTION_LOG, `${JSON.stringify({ action: "record", pid: process.pid })}\n`);
           notify("item/completed", { item: { id: "early-tool", type: "commandExecution", command: "record", status: "completed", aggregatedOutput: "recorded" } });

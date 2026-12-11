@@ -57,6 +57,25 @@ const reloaded = (patch: object, cfg: AppConfig = {}) =>
   changedInstanceIds(engineLaunches(instanceConfigs(cfg), {}), engineLaunches(instanceConfigs({ ...cfg, ...patch } as AppConfig), {}));
 
 describe("configuration boundaries", () => {
+  it("restricts local actions to the closed startup configuration and defaults to no action", () => {
+    const enabled = { enabled: true, executable: "/usr/local/libexec/local-fixture", botIds: ["qa"] };
+    expect(parseStoredConfig({}).localTurnAction).toBeUndefined();
+    expect(parseStoredConfig({ localTurnAction: enabled }).localTurnAction).toEqual(enabled);
+    expect(parseStoredConfig({ localTurnAction: { ...enabled, enabled: false } }).localTurnAction?.enabled).toBe(false);
+    expect(parseConfigPatch({ localTurnAction: enabled })).not.toHaveProperty("localTurnAction");
+    for (const rejected of [
+      { ...enabled, executable: "relative-helper" },
+      { ...enabled, executable: "/usr/local/libexec/../helper" },
+      { ...enabled, executable: "/usr/local/libexec/helper\0" },
+      { ...enabled, botIds: [] },
+      { ...enabled, botIds: ["qa", "qa"] },
+      { ...enabled, botIds: [" qa"] },
+      { ...enabled, args: ["unexpected"] },
+    ]) {
+      expect(parseStoredConfig({ localTurnAction: rejected }).localTurnAction).toBeUndefined();
+    }
+  });
+
   it("keeps the optional promotions preference in stored config and patches", () => {
     expect(parseStoredConfig({ features: { promotions: false } }).features).toEqual({ promotions: false });
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });

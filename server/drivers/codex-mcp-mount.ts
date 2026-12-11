@@ -30,10 +30,11 @@ export function mountMcpServer(
   written: Set<string> = new Set(),
   /** More names Codex hands the server from its own environment; a name it does not have is skipped. */
   forward: readonly string[] = [],
+  transport: "auto" | "stdio" = "auto",
 ): void {
   const prefix = `mcp_servers.${name}`;
   const set = configSetter(target);
-  if (mountOwnOverHttp(set, env, prefix, server, approval, written)) return;
+  if (transport === "auto" && mountOwnOverHttp(set, env, prefix, server, approval, written)) return;
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
   set(`${prefix}.command`, server.command);

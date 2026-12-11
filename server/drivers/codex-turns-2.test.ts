@@ -1,9 +1,14 @@
 // Codex turns on the fake CLI, part 2; the fixture is server/testing/codex-driver-turns.ts.
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, NATIVE_DIR } from "../config.ts";
+import { json as sendJson, readBody } from "../harness/http.ts";
+import { engineFacts, retriesTeammateThread } from "../routine-recovery.ts";
 import { flushNativeLog } from "./native.ts";
 import { codexThreadBusyHelp } from "./codex-errors.ts";
 import { turnClockLine } from "../turn-clock.ts";
@@ -13,7 +18,8 @@ import { botBox } from "../bot-box/box.ts";
 import { boxEnvironment } from "../bot-box/env.ts";
 import { autoVerdict } from "../auto-approve.ts";
 import * as procs from "../procs.ts";
-import { launchSettings, useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { FAKE_CLI, launchSettings, useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -437,6 +443,144 @@ describe("CodexDriver turns (fake app-server)", () => {
       .toContain(busySessionNotice("Codex"));
     expect(fx.recorder.events.some((e) => e.type === "runtime.error" && e.message.includes("already has an active writer"))).toBe(false);
   });
+
+  it("refuses a local-action dispatch on a busy native writer without rebuilding or retrying", async () => {
+    const instanceId = "codex-test-local-action-busy";
+    const personHome = unlinkedHome(instanceId);
+    process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({ code: -32600, message: "thread busy-thread already has an active writer" });
+    const dump = join(fx.scratch, "local-action-busy.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await fx.create({ instanceId, environment: { HOME: fx.scratch, USERPROFILE: fx.scratch, CODEX_HOME: personHome, FAKE_CODEX_MCP_OVERRIDES: "1" } });
+
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "local-action", text: "hello", resumeCursor: "busy-thread", recoveryText: "User: previous",
+      localTurnAction: { token: "synthetic-action-token" },
+      integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: { OMB_HARNESS_URL: "http://127.0.0.1:1" } } },
+    });
+    const terminal = await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+    const failure = fx.recorder.events.find((e) => e.type === "runtime.error" && e.turnId === turnId);
+    if (terminal.type !== "turn.completed" || failure?.type !== "runtime.error") throw new Error("missing busy refusal events");
+    expect(terminal.ok).toBe(false);
+    expect(retriesTeammateThread(failure.message, { ...engineFacts(failure), stopReason: terminal.stopReason })).toBe(false);
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.calls.map((call: { method: string }) => call.method))
+      .toEqual(["initialize", "initialized", "config/read", "thread/resume"]);
+    expect(fx.recorder.events.some((e) => e.type === "session.started" && e.turnId === turnId)).toBe(false);
+  });
+
+  it.each([
+    ["archived", { FAKE_CODEX_ARCHIVED: "1" }],
+    ["substituted", { FAKE_CODEX_RESUMED_THREAD: "different-thread" }],
+  ] as const)("refuses an unsafe local-action resume (%s) without recovering or prompting", async (caseName, knobs) => {
+    const instanceId = `codex-test-local-action-${caseName}`;
+    const personHome = unlinkedHome(instanceId);
+    const dump = join(fx.scratch, "local-action-archived.json");
+    vi.stubEnv("FAKE_CODEX_DUMP", dump);
+    await fx.create({ mode: "resume", instanceId, environment: {
+      HOME: fx.scratch, CODEX_HOME: personHome, FAKE_CODEX_MCP_OVERRIDES: "1", ...knobs,
+    } });
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "local-action-archived", text: "Fixture prompt.", resumeCursor: "archived-thread",
+      localTurnAction: { token: "fixture-local-action" },
+      integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } },
+    });
+    await expect(fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId))
+      .resolves.toMatchObject({ ok: false, stopReason: "refusal" });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.calls.map((call: { method: string }) => call.method))
+      .toEqual(["initialize", "initialized", "config/read", "thread/resume"]);
+  });
+
+  it.each([true, false])("gates the local-action stdio mount on positive shell snapshot readback (%s)", async (confirmed) => {
+    const instanceId = "codex-test-local-action-mount";
+    const personHome = unlinkedHome(instanceId);
+    const dump = join(fx.scratch, "local-action-mount.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    vi.stubEnv(OWN_MCP_HTTP_ENV, "1");
+    await fx.create({ mode: "resume", instanceId, environment: {
+      HOME: fx.scratch, CODEX_HOME: personHome, FAKE_CODEX_MCP_OVERRIDES: "1", FAKE_CODEX_IGNORE_FEATURES: confirmed ? "0" : "1",
+    } });
+    const token = "synthetic-local-action";
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "local-action-mount", text: "Fixture prompt.", resumeCursor: "persisted-thread",
+      localTurnAction: { token },
+      integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {
+        OMB_HARNESS_URL: "http://127.0.0.1:1", OMB_COMMS_TOKEN: "ordinary-fixture",
+      } } },
+    });
+    const completed = await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+    const errors = fx.recorder.events.flatMap((e) => e.type === "runtime.error" && e.turnId === turnId ? [e.message] : []);
+    if (!confirmed) {
+      expect(completed).toMatchObject({ ok: false });
+      expect(errors.some((text) => text.includes("shell snapshots"))).toBe(true);
+      expect(fx.recorder.events.some((e) => e.type === "session.started" && e.turnId === turnId)).toBe(false);
+      return;
+    }
+    expect(completed, errors.join("\n")).toMatchObject({ ok: true });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    const settings = launchSettings(seen).join("\n");
+    const calls = seen.calls as { method: string; params?: { config?: Record<string, unknown> } }[];
+    expect(settings).toContain("mcp_servers.agents.command=");
+    expect(settings).not.toContain("mcp_servers.agents.url=");
+    expect(settings).not.toContain(token);
+    expect(settings).toMatch(/mcp_servers\.agents\.env_vars=.*"OMB_LOCAL_TURN_ACTION".*"OMB_LOCAL_TURN_ACTION_TOKEN"/);
+    const resumed = calls.find((call) => call.method === "thread/resume");
+    expect(resumed?.params?.config?.["shell_environment_policy.exclude"]).toEqual(
+      expect.arrayContaining(["OMB_LOCAL_TURN_ACTION", "OMB_LOCAL_TURN_ACTION_TOKEN"]),
+    );
+    expect(JSON.stringify(calls)).not.toContain(token);
+    expect(calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+  });
+
+  it("refuses a real stdio tool call before native acknowledgement but admits the same active turn afterward", async () => {
+    const gate = join(fx.scratch, "release-local-action-ack");
+    const calls: { auth?: string; ready: boolean }[] = [];
+    let turnId: string | undefined;
+    const threadId = "local-action-before-registration";
+    const harness = createServer(async (req, res) => {
+      const body = await readBody(req);
+      if (req.method !== "POST" || req.url !== "/api/internal/local-turn-action" || body?.payload?.marker !== "local-action-fixture") {
+        return sendJson(res, 400, { error: "not the fixture call" });
+      }
+      const ready = turnId !== undefined && fx.instance.adapter.localActionTurnIsRunning?.(threadId, turnId) === true;
+      calls.push({ auth: req.headers.authorization, ready });
+      if (!ready) return sendJson(res, 409, { error: "provider_turn_unbound" });
+      return sendJson(res, 200, { outcome: "completed", result: { observation: "fixture" } });
+    });
+    harness.listen(0, "127.0.0.1");
+    await once(harness, "listening");
+    try {
+      const instanceId = "codex-test-local-action-ack";
+      await fx.create({ mode: "local-action-before-registration", instanceId, environment: {
+        HOME: fx.scratch, CODEX_HOME: unlinkedHome(instanceId), FAKE_CODEX_MCP_OVERRIDES: "1",
+        FAKE_CODEX_LOCAL_ACTION_GATE: gate,
+      } });
+      ({ turnId } = await fx.instance.adapter.sendTurn({
+        threadId, text: "Fixture prompt.", resumeCursor: "fixture-thread",
+        localTurnAction: { token: "fixture-action-bearer" },
+        integrations: { agents: { command: process.execPath,
+          args: [join(dirname(FAKE_CLI), "..", "drivers", "agents-proxy.ts")], env: {
+            OMB_HARNESS_URL: `http://127.0.0.1:${(harness.address() as AddressInfo).port}`,
+            OMB_COMMS_TOKEN: "ordinary-fixture",
+          } } },
+      }));
+      await expect.poll(() => calls, { timeout: 5_000 }).toEqual([{ auth: "Bearer fixture-action-bearer", ready: false }]);
+      expect(fx.instance.adapter.localActionTurnIsRunning?.(threadId, turnId)).toBe(false);
+      writeFileSync(gate, "");
+      await expect.poll(() => turnId !== undefined && fx.instance.adapter.localActionTurnIsRunning?.(threadId, turnId), { timeout: 5_000 }).toBe(true);
+      writeFileSync(`${gate}.call`, "");
+      expect(await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId))
+        .toMatchObject({ ok: true });
+      expect(calls).toEqual([
+        { auth: "Bearer fixture-action-bearer", ready: false },
+        { auth: "Bearer fixture-action-bearer", ready: true },
+      ]);
+      expect(fx.instance.adapter.localActionTurnIsRunning?.(threadId, turnId)).toBe(false);
+    } finally {
+      harness.closeAllConnections();
+      await new Promise<void>((resolve) => harness.close(() => resolve()));
+    }
+  }, 20_000);
 
   it("explains an active-writer conflict for a turn that cannot rebuild", async () => {
     const personHome = join(fx.scratch, "person-codex-error");

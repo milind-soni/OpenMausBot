@@ -128,6 +128,8 @@ export interface SendTurnInput {
   threadId: ThreadId;
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;
+  /** Only the local harness can mint this credential for the opted-in Codex dispatch. */
+  localTurnAction?: { token: string };
   text: string;
   /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
    * later request starts with this one and the provider's prompt cache keeps matching. */
@@ -342,6 +344,8 @@ export interface ProviderAdapter {
    * A driver that cannot read an attached image refuses the whole steer. */
   steer?(threadId: ThreadId, text: string, images?: readonly TurnImageInput[]): Promise<SteerOutcome>;
   hasSession(threadId: ThreadId): boolean;
+  /** An opted-in local-action turn has been acknowledged by the native provider and has not begun settlement. */
+  localActionTurnIsRunning?(threadId: ThreadId, turnId: TurnId): boolean;
   /** The local process running this thread's engine, while there is one: a long tool call's own processes are under it. */
   enginePid?(threadId: ThreadId): number | undefined;
   stopAll(): Promise<void>;

@@ -9,7 +9,7 @@ import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
 import { DEFER_TOOLS_ENV, withDeferMarks } from "./agents-claude-defer.ts";
 import { callTool, capResult, toolCallContextFromEnv } from "./agents-call.ts";
 import { sendToolReceipt } from "./agents-timing.ts";
-import type { Json } from "./agents-client.ts";
+import type { Json, localActionClientFromEnv } from "./agents-client.ts";
 import { capToolListResult, toolLimitFromEnv } from "../tool-count-limit.ts";
 import { fitToolListForBudget, toolSchemaProfileFromEnv } from "../tool-schema-profile.ts";
 
@@ -23,7 +23,15 @@ export function agentsToolList(env: NodeJS.ProcessEnv) {
   return { available, bridge, listed: toolsForShareProfile(listed as readonly ListedTool[], env[TOOL_SCHEMA_PROFILE_ENV], (line) => console.warn(`[agents] ${line}`)) as typeof listed };
 }
 
-export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json | undefined> {
+const LOCAL_ACTION_TOOL = {
+  name: "local_turn_action",
+  description: "Invoke the installed local action for this turn. Do not retry an unknown outcome.",
+  inputSchema: {
+    type: "object", properties: { payload: { type: "object" } }, required: ["payload"], additionalProperties: false,
+  },
+};
+
+export function agentsMcp(env: NodeJS.ProcessEnv, localAction?: NonNullable<ReturnType<typeof localActionClientFromEnv>>): (msg: Json) => Promise<Json | undefined> {
   const { available, bridge, listed } = agentsToolList(env);
   const limit = toolLimitFromEnv(env);
   const schemaProfile = toolSchemaProfileFromEnv(env);
@@ -49,9 +57,19 @@ export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json |
       case "ping":
         return ok(id, {});
       case "tools/list":
-        return ok(id, capToolListResult({ tools: fitToolListForBudget(listed as Array<{ name: string; inputSchema?: unknown }>, schemaProfile, (line) => console.warn(`[agents] ${line}`)) }, limit, (line) => console.warn(`[agents] ${line}`)));
+        return ok(id, capToolListResult({ tools: fitToolListForBudget(localAction ? [LOCAL_ACTION_TOOL, ...listed] : listed, schemaProfile, (line) => console.warn(`[agents] ${line}`)) }, limit, (line) => console.warn(`[agents] ${line}`)));
       case "tools/call": {
         const called = { name: params.name as string, arguments: (params.arguments ?? {}) as Json };
+        if (localAction && called.name === LOCAL_ACTION_TOOL.name) {
+          const args = called.arguments;
+          const payload = args.payload;
+          if (Object.keys(args).length !== 1 || !payload || typeof payload !== "object" || Array.isArray(payload)) {
+            return textResult(id, '{"outcome":"refused","error":"invalid_request"}', true);
+          }
+          // The ordinary receipt can record arguments. Only this explicitly selected stdio path handles the opaque payload.
+          const result = await localAction(payload as Json);
+          return textResult(id, JSON.stringify(result), result.outcome !== "completed");
+        }
         // Security: past the bridge a use_tool call is a direct call: same unknown-tool check, callTool and result bounds.
         const bridged = bridge ? await bridge.route(called.name, called.arguments) : undefined;
         if (bridged && "answer" in bridged) return textResult(id, bridged.answer.text, bridged.answer.isError);

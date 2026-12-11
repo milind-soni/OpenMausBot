@@ -1,8 +1,11 @@
 import { decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
 export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
+import { bindCodexTurnConfig } from "./codex-turn-config-proof.ts";
+import { LOCAL_TURN_ACTION_FLAG, LOCAL_TURN_ACTION_TOKEN } from "./agents-client.ts";
+import { botBox } from "../bot-box/box.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
-import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
+import { codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { boxAdmittedEnv, boxProxyEnvNames, codexInSeccompBox, customServerEnvBox, type McpApprovalMode, type McpConfigTarget, mountMcpServer } from "./codex-mcp-mount.ts";
@@ -53,8 +56,8 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
 import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
-import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts"; import { openCodexElicitationForm } from "./mcp-elicitation-form.ts";
-import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXPIRED, CodexRpcError, codexLimitFacts, codexNotSignedIn, codexPlanModelRefused, codexPlanUnsupportedInput, codexResumeRebuild, codexSignInExpired, codexSignInRefused, codexUserError, codexUserFailure, type CodexRoute } from "./codex-errors.ts";
+import { mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined } from "./codex-app-approval.ts"; import { openCodexElicitationForm } from "./mcp-elicitation-form.ts";
+import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXPIRED, CodexRpcError, codexLimitFacts, codexNotSignedIn, codexPlanModelRefused, codexPlanUnsupportedInput, codexResumeRebuild, codexSignInExpired, codexSignInRefused, codexThreadBusy, codexUserError, codexUserFailure, type CodexRoute } from "./codex-errors.ts";
 import { codexTierOf } from "./codex-tier.ts"; import { codexLoginCheck, keptCodexLogin, readCodexLogin, storedCodexLogin } from "./codex-login.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import { classifyResumeFailure, mayReplay, recoveryPromptFor, sessionRebuildNotice } from "../resume-recovery.ts";
@@ -96,6 +99,7 @@ function decodeConfig(raw: unknown): CodexConfig {
 }
 
 const PRIVATE_ENV_FAMILIES = ["OMB_GATE_CONFIG_", "OMB_REMOTE_MCP_CONFIG_"];
+class LocalActionResumeRefused extends Error {}
 const PROXY_LITERAL_ENV = ["NODE_USE_ENV_PROXY", "NO_PROXY", "no_proxy"];
 const SHELL_ESSENTIALS = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ"]);
 
@@ -123,29 +127,6 @@ function additionalPermissionSummary(permissions: unknown, reason: unknown): str
   const exact = JSON.stringify(requested);
   const prefix = typeof reason === "string" && reason.trim() ? `${reason.trim()} — ` : "";
   return `${prefix}Requested permissions: ${exact}`;
-}
-
-/** Thread-config overrides adding `patterns` to the person's shell exclusions. Codex keeps two
- * representations, the `exclude`/`include_only` lists and the `filters` table, and a higher layer
- * that writes one drops the other below it (codex-cli 0.160, which reports unset fields as null). */
-function extendShellExclusions(policy: Record<string, unknown>, patterns: readonly string[]): Record<string, unknown> {
-  const unconfirmed = () => new Error("Codex could not confirm its shell environment exclusions. No prompt was sent.");
-  const exclude = policy.exclude ?? undefined;
-  const filters = policy.filters ?? undefined;
-  if (exclude !== undefined && (!Array.isArray(exclude) || exclude.some(name => typeof name !== "string"))) throw unconfirmed();
-  if (filters === undefined) {
-    return { "shell_environment_policy.exclude": [...new Set([...(exclude ?? []) as string[], ...patterns])] };
-  }
-  const table = plainRecord(filters);
-  if (!table || Object.values(table).some(action => action !== "exclude" && action !== "include")) throw unconfirmed();
-  // One Codex layer cannot mix the two; writing filters would drop the lists.
-  if (exclude !== undefined || (policy.include_only ?? undefined) !== undefined) throw unconfirmed();
-  // Patterns match, merge across layers, and must be unique ignoring case.
-  const ours = new Set(patterns.map(pattern => pattern.toLowerCase()));
-  return { "shell_environment_policy.filters": Object.fromEntries([
-    ...Object.entries(table).filter(([pattern]) => !ours.has(pattern.toLowerCase())),
-    ...patterns.map(pattern => [pattern, "exclude"]),
-  ]) };
 }
 
 /** Native instructions and image bytes stay out of diagnostics; the provider still gets the unmodified request. */
@@ -230,6 +211,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       delete env.OPENMAUSBOT_CHATGPT_TOKEN;
       delete env.OPENMAUSBOT_CODEX_API_KEY;
       for (const name of PLAN_TOKEN_BRIDGE_ENV) delete env[name];
+      delete env[LOCAL_TURN_ACTION_FLAG];
+      delete env[LOCAL_TURN_ACTION_TOKEN];
       if (config.endpoint) {
         env.OPENMAUSBOT_CODEX_API_KEY = input.environment.OPENMAUSBOT_CODEX_API_KEY;
         env.CODEX_HOME = input.environment.CODEX_HOME;
@@ -324,6 +307,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     interface Turn {
       stop: () => Promise<boolean>;
       steer?: (text: string) => Promise<SteerOutcome>;
+      localActionRunning?: () => boolean;
       turnId: string;
       asks: Map<string, CodexAsk>;
       pid?: number;
@@ -345,6 +329,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
+      const action = turn.localTurnAction;
+      if (action && (process.platform !== "linux" || config.authMode === "chatgpt-plan" || config.managed ||
+          botBox.enabled() || turn.toolScope !== undefined || turn.guestConfined || turn.ephemeral ||
+          typeof turn.resumeCursor !== "string" || !turn.resumeCursor || !turn.integrations?.agents ||
+          Object.hasOwn(turn.integrations.custom ?? {}, "agents"))) {
+        throw new Error("The local action requires an unscoped, local Codex turn with an existing native thread and its own agents proxy.");
+      }
       const generation = planGeneration;
       const assertPlanCurrent = () => {
         if (disposed) throw new Error("This provider was removed. Select a connected account and send again.");
@@ -412,6 +403,17 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "auth_required", cost: null, unsent: true });
         return { turnId };
       }
+      if (action) {
+        const retiring: Turn = { stop: async () => { stopRequested = true; return false; }, turnId, asks: new Map() };
+        active.set(threadId, retiring);
+        try {
+          const stopped = await warm.retireForLocalAction(threadId);
+          assertPlanCurrent();
+          if (stopRequested || !stopped) throw new Error("Codex could not confirm the previous process exited. No prompt was sent.");
+        } finally {
+          if (active.get(threadId) === retiring) active.delete(threadId);
+        }
+      }
       const retryScale = Number(process.env.FAKE_CODEX_RETRY_SCALE ?? "1"), ownScreen = new Set<string>();
       let announced = false;
       const waitForLaunchSlot = async (attempt: number) => {
@@ -475,7 +477,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           if (selected) {
             selectedMcp.set(mountName, selected); if (ownScreenMounts([mountName]).size) ownScreen.add(mountName);
             selectedApprovals.set(mountName, approval);
-            mountMcpServer(target, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward);
+            mountMcpServer(target, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward,
+              action && name === "agents" ? "stdio" : "auto");
             if (turn.toolScope !== undefined && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
           }
         };
@@ -483,7 +486,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (turn.integrations?.composioOwn) mountSelected(OWN_APPS_SERVER, `openmausbot_${OWN_APPS_SERVER}`, turn.integrations.composioOwn);
         if (turn.integrations?.agents) {
           // OpenMausBot's own coordination tools never ask: "auto" quiets only read-only tools.
-          mountSelected("agents", "agents", turn.integrations.agents, "approve"); if (selectedMcp.has("agents")) appServerArgs.push("-c", `mcp_servers.agents.tool_timeout_sec=${AGENTS_TOOL_TIMEOUT_SECONDS}`);
+          const agents = turn.integrations.agents;
+          mountSelected("agents", "agents", action ? { ...agents, env: {
+            ...agents.env, [LOCAL_TURN_ACTION_FLAG]: "1", [LOCAL_TURN_ACTION_TOKEN]: action.token,
+          } } : agents, "approve"); if (selectedMcp.has("agents")) appServerArgs.push("-c", `mcp_servers.agents.tool_timeout_sec=${AGENTS_TOOL_TIMEOUT_SECONDS}`);
         }
         if (turn.integrations?.localComputer) {
           mountSelected("computer", "computer", turn.integrations.localComputer); if (selectedMcp.has("computer")) appServerArgs.push("-c", `mcp_servers.computer.tool_timeout_sec=${COMPUTER_PROXY_TIMEOUT_MS / 1_000 + 10}`);
@@ -530,7 +536,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...mountedEnv.filter((name) => !PRIVATE_ENV_FAMILIES.some((family) => name.startsWith(family))).sort(),
         ])];
         // Records this turn writes never run without proof that shell snapshots are off.
-        const provenPrivateEnv = turn.toolScope !== undefined || directoryMounts.size > 0;
+        const provenPrivateEnv = Boolean(action) || turn.toolScope !== undefined || directoryMounts.size > 0;
         if (privateEnv.length && turn.toolScope === undefined) appServerArgs.push("-c", "features.shell_snapshot=false");
 
         const threadConfig: { config?: Record<string, unknown> } = turn.toolScope === undefined ? Object.keys(customMcpConfig).length ? { config: customMcpConfig } : {} : { config: { mcp_servers: Object.fromEntries(
@@ -541,7 +547,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
         const commandCwd = permissionLaunchCwd(turn.cwd ?? homedir());
         // A plan login reaches its process through this turn's token or bridge, which end with the turn.
-        const contract = plan ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
+        const contract = plan || turn.localTurnAction ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
           login: codexOwnLogin(ownLogin, env), thread: { model: turn.model ?? null, approvalMode, ...threadConfig } });
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
         const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot(attempt);
@@ -679,8 +685,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         completeStoppedTurn = complete;
         if (await stop()) return;
         emit({ ...base(threadId, turnId), type: "runtime.error", message: "codex did not shut down after termination was requested" });
-        await keepStopping(terminate, () => active.get(threadId)?.stop === stop);
-        complete();
+        const stopped = await keepStopping(terminate, () => active.get(threadId)?.stop === stop);
+        // A later opted-in turn must not acquire a new writer while this process tree may still hold its grant.
+        if (!action || stopped) complete();
       };
 
       // Retires this process before anything async, so a late rpc timer rejection cannot relaunch again.
@@ -879,7 +886,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       // Each bot's Codex reads auth.json when it starts, possibly while another one rewrites it.
       const retryLoginRace = (raw: string, refused: boolean): boolean => {
         const missing = CODEX_MISSING_CREDENTIALS.test(raw);
-        if (!chatgptTurn || loginRaceRetried || state.streamed || attempt >= RETRY_MAX_ATTEMPTS - 1 || !(refused || missing)) return false;
+        if (action || !chatgptTurn || loginRaceRetried || state.streamed || attempt >= RETRY_MAX_ATTEMPTS - 1 || !(refused || missing)) return false;
         const mark = loginMark();
         if (!mark || (!missing && mark[1] === launchedLogin)) return false;
         loginRaceRetried = true;
@@ -888,7 +895,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
       const turnError = (error: { message?: unknown; codexErrorInfo?: unknown }) => {
         const raw = String(error.message);
-        if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(() => {}); return; }
+        if (!action && !droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(() => {}); return; }
         const refused = chatgptTurn && loginMark() !== null && (codexSignInRefused(error) ||
           (state.authRecovery && !/\b403\b|forbidden/i.test(raw) && /\b401\b|unauthorized/i.test(raw)));
         if (retryLoginRace(raw, refused)) return;
@@ -1158,7 +1165,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           recentStderr ? `: ${recentStderr.slice(-300)}` : hadStreamedOutput && connection.stderr.trim() ? "; no stderr after the last app-server output" : ""
         }`;
         // Relaunch only when turn/start was never acknowledged: a replay could re-run tools the user saw.
-        if (!stopRequested && codexTurnId === null && earlyNotifications.length === 0 && (reused || (verdict.transient && attempt < RETRY_MAX_ATTEMPTS - 1))) {
+        if (!action && !stopRequested && codexTurnId === null && earlyNotifications.length === 0 && (reused || (verdict.transient && attempt < RETRY_MAX_ATTEMPTS - 1))) {
           void relaunch(verdict.reason, exitMessage, "exit_before_result", Boolean(reused)).catch(() => {});
           return;
         }
@@ -1167,7 +1174,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
       connection.attach({ message, error, close });
 
-      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid });
+      active.set(threadId, {
+        stop, turnId, asks, steer: steerActiveTurn, pid: child.pid,
+        ...(turn.localTurnAction ? {
+          localActionRunning: () => codexTurnId !== null && !stopRequested && !state.settled && !abandoned && connection.alive,
+        } : {}),
+      });
       if (attempt === 0 && !announced) emit({ ...base(threadId, turnId), type: "turn.started" });
 
       try {
@@ -1198,41 +1210,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const configDigest = codexConfigDigest(effectiveConfig);
         if (reused && reused.configDigest !== configDigest) { appendNative(threadId, { dir: "out", source: "codex.session", msg: { close: "configuration changed", contractChanged: codexContractDiff(reused.configDigest, configDigest) } }); return relaunch("", "Codex configuration changed", "rpc_error", true); }
         if (!reused) await warm.retired();
-        if (privateEnv.length || authBridge) {
-          const snapshot = (effectiveConfig as { features?: { shell_snapshot?: unknown } } | null)?.features?.shell_snapshot;
-          if (provenPrivateEnv || authBridge ? snapshot !== false : snapshot === true) {
-            throw new Error("Codex could not disable inherited shell snapshots. No prompt was sent.");
-          }
-        }
-        if (privateEnv.length || plan) {
-          const rawPolicy = (effectiveConfig as { shell_environment_policy?: unknown } | null)?.shell_environment_policy;
-          if (rawPolicy !== undefined && (!rawPolicy || typeof rawPolicy !== "object" || Array.isArray(rawPolicy))) {
-            throw new Error("Codex could not confirm its shell environment policy. No prompt was sent.");
-          }
-          threadConfig.config = { ...threadConfig.config,
-            ...extendShellExclusions((rawPolicy ?? {}) as Record<string, unknown>, [...(plan ? ["OPENMAUSBOT_CHATGPT_TOKEN"] : []), ...(authBridge ? PLAN_TOKEN_BRIDGE_ENV : []), ...privateEnv]) };
-        }
-        if (turn.toolScope !== undefined) {
-          const catalog = (effectiveConfig as { mcp_servers?: unknown } | null)?.mcp_servers;
-          if (!catalog || typeof catalog !== "object" || Array.isArray(catalog)) throw new Error("Codex could not confirm its selected MCP configuration. No prompt was sent.");
-          for (const [name, entry] of Object.entries(catalog)) {
-            if (entry && typeof entry === "object" && (entry as { enabled?: unknown }).enabled === false) continue;
-            const expected = selectedMcp.get(name);
-            const actual = entry as { command?: unknown; args?: unknown; env_vars?: unknown; env?: unknown; default_tools_approval_mode?: unknown; tools?: unknown } | null;
-            if (!expected || actual?.command !== expected.command
-              || JSON.stringify(actual?.args ?? []) !== JSON.stringify(expected.args ?? [])
-              || !Array.isArray(actual?.env_vars) || JSON.stringify([...actual.env_vars].sort()) !== JSON.stringify(Object.keys(expected.env).sort())
-              || actual.default_tools_approval_mode !== (selectedApprovals.get(name) ?? "prompt")
-              || (actual.env != null && (typeof actual.env !== "object" || Array.isArray(actual.env) || Object.keys(actual.env).length > 0))
-              || (actual.tools != null && (typeof actual.tools !== "object" || Array.isArray(actual.tools) || Object.keys(actual.tools).length > 0))) {
-              throw new Error("Codex has an MCP server outside the selected configuration. Disable native MCP entries for this account before using tool selection. No prompt was sent.");
-            }
-          }
-        }
-        // A Codex that did not take the overrides runs nothing for a guest.
-        if (shellOff(turn) && !codexShellDisabled(effectiveConfig)) {
-          throw new Error(`This Codex could not turn its shell off, so it can't run this turn. Update Codex, or switch this bot to Claude.${turn.confinedWhy ? ` ${turn.confinedWhy}` : ""}`);
-        }
+        bindCodexTurnConfig(effectiveConfig, threadConfig, turn, {
+          privateEnv, provenPrivateEnv, plan: Boolean(plan), authBridge: Boolean(authBridge), selectedMcp, selectedApprovals,
+        });
         const stableInstructions = typeof turn.systemStable === "string" && typeof turn.systemVolatile === "string"
           ? turn.systemStable
           : null;
@@ -1268,11 +1248,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           try {
             let resumed;
             try {
-              resumed = await resumeUnarchived();
+              resumed = await (action ? resumeThread() : resumeUnarchived());
             } catch (error) {
-              if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
+              if (action || !approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
               approvalParams = approvalParams.fallback;
               resumed = await resumeUnarchived();
+            }
+            if (action && resumed?.thread?.id !== cursor) {
+              throw new LocalActionResumeRefused("Codex did not confirm the requested native thread. No prompt was sent.");
             }
             approvalParams = withResolvedSandbox(approvalParams, resumed);
             codexThreadId = resumed?.thread?.id ?? cursor;
@@ -1281,7 +1264,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           } catch (error) {
             const failure = classifyResumeFailure({ attempted: true, rejected: error instanceof CodexRpcError, promptSubmitted, producedOutput: state.sawStreamDelta });
             const recoverable = codexResumeRebuild(error, cursor, turn.recoveryText);
-            if (recoveredSession || stopRequested || state.settled || !recoverable || !mayReplay(failure)) throw error;
+            if (action || recoveredSession || stopRequested || state.settled || !recoverable || !mayReplay(failure)) throw error;
             // Rebuild once, or every later turn fails the same way.
             recoveredSession = true;
             busySession = recoverable.busy;
@@ -1317,7 +1300,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
         const { deliverVolatile, hadVolatile, deliverRoster, hadRoster, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
           promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused });
-        if (resetSession) { droppedSession = "instruction-overflow"; return relaunch("instruction_overflow", "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
+        if (resetSession) {
+          if (action) throw new Error("Codex could not keep the local action on its existing native thread. No prompt was sent.");
+          droppedSession = "instruction-overflow"; return relaunch("instruction_overflow", "Codex did not shut down while moving this conversation to a fresh session", "rpc_error");
+        }
         if (deliverVolatile) promptText = withContextNote(volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile), promptText);
         if (deliverRoster) promptText = withContextNote(rosterContextNote(promptSplit ? turn.systemRoster ?? "" : "", hadRoster), promptText);
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: codexThreadId, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay || busySession ? { rebuilt: true } : {}) });
@@ -1347,7 +1333,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         try {
           await startTurn();
         } catch (error) {
-          if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
+          if (action || !approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
           approvalParams = approvalParams.fallback;
           await startTurn();
         }
@@ -1363,7 +1349,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const needsAuth = refused || /(?:\b401\b|unauthorized|missing bearer|authentication required)/i.test(raw);
         const verdict = classifyError(failure);
         if (reused && !state.settled && !abandoned && !stopRequested && codexTurnId === null && earlyNotifications.length === 0) return relaunch("", reported.message, "rpc_error", true);
-        if (!state.settled && !abandoned && !recoveredSession && !stopRequested && !needsAuth && codexTurnId === null && earlyNotifications.length === 0 && verdict.transient && attempt < RETRY_MAX_ATTEMPTS - 1 && state.sawStreamDelta === false) {
+        if (!action && !state.settled && !abandoned && !recoveredSession && !stopRequested && !needsAuth && codexTurnId === null && earlyNotifications.length === 0 && verdict.transient && attempt < RETRY_MAX_ATTEMPTS - 1 && state.sawStreamDelta === false) {
           return relaunch(verdict.reason, reported.message, "rpc_error");
         }
         if (!state.settled && !abandoned) {
@@ -1373,7 +1359,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             ...codexActionFailure(reported.message, earlyNotifications.some((event) => ["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(event.params?.item?.type)), reported.text),
             ...(needsAuth ? { setup: true } : codexLimitFacts(raw, route)),
           });
-          await settle(false, needsAuth ? "auth_required" : verdict.reason === "provider_safety" ? "provider_safety" : "rpc_error");
+          const localResumeRefused = action && (
+            e instanceof LocalActionResumeRefused || codexThreadBusy(e) ||
+            (typeof turn.resumeCursor === "string" && archivedNativeCodexThread(e, turn.resumeCursor))
+          );
+          await settle(false, localResumeRefused ? "refusal" : needsAuth ? "auth_required" : verdict.reason === "provider_safety" ? "provider_safety" : "rpc_error");
         }
       }
     };
@@ -1548,6 +1538,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ?? (decision.behavior === "allow" ? "allowed-once" : decision.behavior === "answer" ? "answered" : "rejected");
       },
       hasSession: (threadId) => active.has(threadId),
+      localActionTurnIsRunning: (threadId, turnId) => {
+        const turn = active.get(threadId);
+        return turn?.turnId === turnId && turn.localActionRunning?.() === true;
+      },
       enginePid: (threadId) => active.get(threadId)?.pid,
       stopAll: async () => {
         await Promise.all([...active.values()].map(({ stop }) => stop())); await warm.closeAll("stopAll");
