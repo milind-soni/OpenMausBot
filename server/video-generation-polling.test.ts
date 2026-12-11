@@ -6,7 +6,10 @@ const NOW = Date.parse("2026-12-11T12:00:00Z");
 const future = new Date(NOW + 45_000).toUTCString();
 const signal = new AbortController().signal;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe.each([
   ["openrouter", "https://openrouter.ai/api/v1/videos/job-1"],
@@ -37,6 +40,27 @@ describe.each([
         const response = new Response("unavailable", { status, headers: retryAfter === null ? {} : { "retry-after": retryAfter } });
         const entry = createVideoProviders(async () => response)[provider];
         expect(await entry.poll("fixture-key", job, signal)).toEqual({ state: "running" });
+      }
+    }
+  });
+
+  it.each(["UTC", "America/New_York", "Asia/Tokyo"])("interprets HTTP-date formats as UTC under %s", async (zone) => {
+    vi.stubEnv("TZ", zone);
+    const now = vi.spyOn(Date, "now");
+    for (const [retryAfter, at, delay] of [
+      [future, NOW, 45_000],
+      ["Friday, 11-Dec-26 12:00:45 GMT", NOW, 45_000],
+      ["Fri Dec 11 12:00:45 2026", NOW, 45_000],
+      ["Tue Dec  1 12:00:45 2026", Date.parse("2026-12-01T12:00:00Z"), 45_000],
+      ["Fri Dec 11 11:59:59 2026", NOW, undefined],
+      ["Fri Dec 11 13:00:00 2026", NOW, 120_000],
+    ] as const) {
+      now.mockReturnValue(at);
+      for (const status of [429, 503]) {
+        const response = new Response("unavailable", { status, headers: { "retry-after": retryAfter } });
+        const entry = createVideoProviders(async () => response)[provider];
+        expect(await entry.poll("fixture-key", job, signal)).toEqual({ state: "running", ...(delay === undefined ? {} : { retryAfterMs: delay }) });
+        expect(response.bodyUsed).toBe(true);
       }
     }
   });

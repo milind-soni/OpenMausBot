@@ -314,7 +314,8 @@ async function unreadPoll(name: string, response: Response): Promise<Polled | nu
   if (response.status !== 429 && response.status < 500) return { state: "lost", error: `${name} could not say how the job is going (HTTP ${response.status})` };
   const retryAfter = response.headers.get("retry-after") ?? "";
   const seconds = Number(retryAfter);
-  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+  const httpDate = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(retryAfter) ? `${retryAfter} GMT` : retryAfter;
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(httpDate) - Date.now();
   return { state: "running", ...(delay > 0 ? { retryAfterMs: Math.min(delay, RETRY_AFTER_MAX_MS) } : {}) };
 }
 
