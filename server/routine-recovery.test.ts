@@ -113,6 +113,7 @@ describe("classifyRoutineFailure", () => {
     ["You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)", {}, { kind: "owner", cause: "usage_limit" }],
     ["Claude Code is too old for this model. Update it.", { setup: true, stopReason: "update_required" }, { kind: "owner", cause: "setup" }],
     ["The engine stopped without saying why (stop reason: cancelled).", { stopReason: "cancelled" }, { kind: "final" }],
+    ["The model kept repeating a call to read that had already failed 3 times the same way, so the turn was stopped.", { stopReason: "incomplete_action" }, { kind: "final" }],
     ["the turn was interrupted", {}, { kind: "final" }],
     // Any other failure gets one retry...
     [CRASH, {}, { kind: "retry", cause: "failed" }],

@@ -37,6 +37,8 @@ const VIEW_ROWS = 200;
 const ROW_TEXT_MAX = 4_000;
 /** Questions one person's assistant may answer in an hour; past it they wait for the person. */
 export const ASSISTANT_HOURLY = 20;
+/** Consecutive assistant auto-replies into one direct bot thread without a person stepping in; past it the person answers. */
+export const ASSISTANT_THREAD_CONSECUTIVE = 2;
 const HOUR_MS = 60 * 60_000;
 
 const id = z.string().min(1).max(512);
@@ -341,10 +343,27 @@ export function createPersonInbox(deps: PersonInboxDeps) {
   }
 
   const asked = new Map<string, number[]>();
+  const threadAssistantReplies = new Map<string, { count: number; lastHumanAt: number; at: number }>();
+  const threadLastHumanAt = (threadId: string): number =>
+    store.messagesFor(threadId).findLast((message) => message.role === "user" && !message.peerAsk && !message.relay)?.at ?? 0;
+  const threadStreakKey = (item: Item): string | null =>
+    item.to === "bot" && item.origin && !item.origin.groupId ? `${item.person}:${item.origin.threadId}` : null;
+  const threadAssistantCapped = (item: Item): boolean => {
+    const key = threadStreakKey(item);
+    if (!key) return false;
+    const entry = threadAssistantReplies.get(key);
+    if (!entry) return false;
+    const humanAt = threadLastHumanAt(item.origin!.threadId);
+    if (now() - entry.at >= HOUR_MS || entry.lastHumanAt !== humanAt) {
+      threadAssistantReplies.delete(key);
+      return false;
+    }
+    return entry.count >= ASSISTANT_THREAD_CONSECUTIVE;
+  };
   /** Their assistant answers a fact, or leaves the question for them; either way one notification says which. */
   async function represent(item: Item, delivery: Delivery, bot: BotRecord): Promise<void> {
     const recent = (asked.get(item.person) ?? []).filter((at) => now() - at < HOUR_MS);
-    const person = recent.length < ASSISTANT_HOURLY ? deps.person(item.person) : undefined;
+    const person = recent.length < ASSISTANT_HOURLY && !threadAssistantCapped(item) ? deps.person(item.person) : undefined;
     if (person) asked.set(item.person, [...recent, now()]);
     let answer: string | null = null;
     try {
@@ -404,6 +423,15 @@ export function createPersonInbox(deps: PersonInboxDeps) {
       if (!delivered) return { status: 409, text: `${item.from} has no inbox here, so the answer can't reach them.` };
       passed = { status: 200, text: room ? `Posted in ${room.title}, and passed back to ${item.from}'s inbox; they were notified.` : `Passed back to ${item.from}'s inbox; they were notified.` };
     } else return { status: 409, text: "Nothing waits on an answer there." };
+    const streakKey = threadStreakKey(item);
+    if (streakKey) {
+      if (by === "assistant") {
+        const humanAt = threadLastHumanAt(item.origin!.threadId);
+        const prev = threadAssistantReplies.get(streakKey);
+        const count = prev && now() - prev.at < HOUR_MS && prev.lastHumanAt === humanAt ? prev.count + 1 : 1;
+        threadAssistantReplies.set(streakKey, { count, lastHumanAt: humanAt, at: now() });
+      } else threadAssistantReplies.delete(streakKey);
+    }
     item.answered = true;
     const posted = line(item);
     if (posted?.inbox) store.patchMessage(item.threadId, item.id, { inbox: { ...posted.inbox, answers: [...(posted.inbox.answers ?? []), { by, text: oneLine(text, 600), at: now() }] } });

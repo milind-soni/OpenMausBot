@@ -293,4 +293,45 @@ describe("a local model repeating itself", () => {
     expect(await f.completed()).toMatchObject({ ok: false, stopReason: "tool_error" });
     expect(f.requests).toHaveLength(2);
   });
+
+  it("stops a hosted model repeating the same failing tool call instead of looping to the step cap", async () => {
+    let id = 0;
+    const f = await fixture((_body, response) => structured(response, "audit_fail", `call-${++id}`), "hosted");
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: false, stopReason: "incomplete_action" });
+    expect(f.effects()).toHaveLength(3);
+  });
+
+  it("does not double-count a repeat refusal when the call appears inside a multi-tool batch", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round <= 3) structured(response, "audit_fail", `call-${round}`);
+      else if (round === 4) {
+        sse(response, [
+          chunk({
+            tool_calls: [
+              { index: 0, id: "call-4a", type: "function", function: { name: "audit_fail", arguments: '{"name":"same"}' } },
+              { index: 1, id: "call-4b", type: "function", function: { name: "audit_status", arguments: '{"name":"same"}' } },
+            ],
+          }, "tool_calls"),
+        ]);
+      } else if (round === 5) structured(response, "audit_write", "call-5");
+      else say(response, "Recovered after warning.");
+    });
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.replies()).toEqual(["Recovered after warning."]);
+  });
+
+  it("keeps assistant reply in message history before a corrective round prompt", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) structured(response, "audit_fail", "call-1");
+      else if (round === 2) say(response, "Premature answer.");
+      else if (round === 3) structured(response, "audit_write", "call-3");
+      else say(response, "Verified answer.");
+    });
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    const beforeCorrective = f.requests[2]!.messages.slice(-3).map((message: any) => message.role);
+    expect(beforeCorrective).toEqual(["tool", "assistant", "user"]);
+  });
 });

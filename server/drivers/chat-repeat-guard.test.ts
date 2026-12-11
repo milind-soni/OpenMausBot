@@ -68,4 +68,32 @@ describe("ChatRepeatGuard", () => {
     guard.noteAfter("status", "{}", { ok: true, text: "b" });
     expect(guard.noteAfter("status", "{}", { ok: true, text: "b" })).toBeUndefined();
   });
+
+  it("wouldRefuse is pure and does not consume refusal strikes", () => {
+    const guard = new ChatRepeatGuard();
+    for (let i = 0; i < 3; i++) guard.noteAfter("read", "{}", failed);
+    expect(guard.wouldRefuse("read", "{}")).toBe(true);
+    expect(guard.wouldRefuse("read", "{}")).toBe(true);
+    expect(guard.stopped).toBeNull();
+    expect(guard.refuses("read", "{}")).toContain("was not run");
+    expect(guard.stopped).toBeNull();
+    expect(guard.refuses("read", "{}")).toContain("was not run");
+    expect(guard.stopped).toContain("read");
+  });
+
+  it("in read-only-success mode stops repeated failures and read-only answers while ignoring repeated mutating successes", () => {
+    const guard = new ChatRepeatGuard({ sameSuccessOnlyReadOnly: true });
+    for (let i = 0; i < 15; i++) expect(guard.noteAfter("write", "{}", { ok: true, text: "saved" }, false)).toBeUndefined();
+    expect(guard.stopped).toBeNull();
+    for (let i = 0; i < 3; i++) guard.noteAfter("write", "{}", failed, false);
+    expect(guard.refuses("write", "{}")).toContain("was not run");
+    expect(guard.refuses("write", "{}")).toContain("was not run");
+    expect(guard.stopped).toContain("write");
+
+    const readGuard = new ChatRepeatGuard({ sameSuccessOnlyReadOnly: true });
+    for (let i = 0; i < 9; i++) readGuard.noteAfter("list_bots", "{}", { ok: true, text: "same" }, true);
+    expect(readGuard.stopped).toBeNull();
+    readGuard.noteAfter("list_bots", "{}", { ok: true, text: "same" }, true);
+    expect(readGuard.stopped).toContain("list_bots");
+  });
 });

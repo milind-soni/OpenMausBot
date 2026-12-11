@@ -67,6 +67,8 @@ interface LiveTurn { controller: AbortController; rootId: string; activeAt: numb
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
+const MAX_SAME_BRIEF_REWORKS = 10;
+
 /** Work nobody is waiting on (a routine's, a webhook's): the caps that only failures in a row or a total can end apply to
  * it alone. A person's request always gets its requester's turn to react. */
 const unattendedRoot = (root: Assignment | undefined): boolean => root !== undefined && root.origin.kind !== "person";
@@ -245,6 +247,12 @@ export class Runtime {
       const existing = siblings.findLast(c => c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
         c.assignee.destination.threadId === target.destination.threadId && c.assignee.destination.groupId === target.destination.groupId);
       if (existing && !(req.rework && isTerminal(existing))) return { ok: true, assignment: existing, duplicate: true };
+      const sameBrief = !unattendedRoot(root) ? siblings.filter(c => c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
+        c.assignee.destination.groupId === target.destination.groupId).length : 0;
+      if (sameBrief >= MAX_SAME_BRIEF_REWORKS) {
+        if (root) this.store.update(root, { kind: "budget", at: now, detail: `reworks: ${sameBrief} identical requests` });
+        return refuse(`Same request already ran ${sameBrief} times under this turn; stop retrying and report what is blocking.`, "budget");
+      }
       if (parent.depth + 1 > this.limits.depth) return refuse(`Assignment depth limit reached (${this.limits.depth})`);
       sameCall = req.fanOut !== undefined && siblings.some(c => c.fanOut === req.fanOut);
       if (!sameCall && unattendedRoot(root) && root?.budgets && (root.budgets.total ?? 0) >= this.limits.totalExecutions) {
@@ -620,8 +628,7 @@ export class Runtime {
     const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
     if (outstanding) {
       n.status = "waiting"; n.lastActivityAt = now;
-      if (root && unattendedRoot(root)) root.lastActivityAt = now;
-      else if (root) this.renew(root, now);
+      if (root) root.lastActivityAt = now;
       this.store.transaction(() => {
         this.store.update(n, { kind: "waiting", at: now, detail: result.kind === "failed" ? `waiting: turn ${result.outcome}` : "waiting" });
         if (root && root.id !== n.id) this.store.update(root);
@@ -817,10 +824,10 @@ export class Runtime {
     this.store.transaction(() => {
       this.store.update(n, { kind, at: now, detail: `${status}: ${outcome}${detail ? ` — ${clip(detail, DETAIL_MAX)}` : ""}` });
       if (root && root.id !== n.id && !isTerminal(root)) {
-        if (status === "completed" || !unattendedRoot(root)) this.renew(root, now);
+        if (status === "completed") this.renew(root, now);
         else {
           root.lastActivityAt = now;
-          if (status === "failed" && outcome !== "budget" && outcome !== "stopped" && detail !== STOPPED_WITH_REQUEST && root.budgets) root.budgets.failed = (root.budgets.failed ?? 0) + 1;
+          if (unattendedRoot(root) && status === "failed" && outcome !== "budget" && outcome !== "stopped" && detail !== STOPPED_WITH_REQUEST && root.budgets) root.budgets.failed = (root.budgets.failed ?? 0) + 1;
         }
         this.store.update(root);
       }

@@ -101,6 +101,18 @@ describe("decideRoomPost", () => {
     expect(answered.allowed).toBe(true);
   });
 
+  it("trips the breaker on a four-post two-bot ping-pong loop even when answered", () => {
+    const budget = seed([
+      { botId: "a", text: "one", now: T0 },
+      { botId: "b", text: "two", now: T0 + 1_000 },
+      { botId: "a", text: "three", now: T0 + 2_000, lastHumanAt: T0 + 1_500 },
+    ]);
+    const fourth = post(budget, "b", "four", T0 + 3_000, T0 + 2_500);
+    expect(fourth.allowed).toBe(false);
+    expect(fourth.allowed === false && fourth.refusal).toBe("ring");
+    expect(fourth.budget.trippedAt).toBe(T0 + 3_000);
+  });
+
   it("sends the room to the human on its third unanswered bot post", () => {
     const budget = seed([
       { botId: "a", text: "one", now: T0 },
