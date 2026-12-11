@@ -98,6 +98,10 @@ export function TeamLeftPage({ team }: { team: string | null }) {
   </main>;
 }
 
+export function microsoftOnlyLanding(environment: EnvironmentDescriptor | null, initialCode: string | null): boolean {
+  return environment?.capabilities.entraSignIn === true && environment.capabilities.emailSignIn !== true && !initialCode;
+}
+
 export function PairPage({ initialCode, initialEmail = null, reason }: { initialCode: string | null; initialEmail?: string | null; reason?: string }) {
   const [code, setCode] = useState(initialCode ?? "");
   const [label, setLabel] = useState(defaultDeviceLabel());
@@ -139,6 +143,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
 
   const connected = isConnected(session);
   const emailOffered = environment?.capabilities.emailSignIn === true;
+  const microsoftOnly = microsoftOnlyLanding(environment, initialCode);
   const cloudHome = environment?.capabilities.cloudHome === true;
   const hint = noCodeHint(environment);
   const problem = codeProblem(code);
@@ -190,7 +195,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         <h1 className="text-[20px] font-semibold">{pairTitle(environment, mode)}</h1>
         <p className="mt-1.5 text-[14px] leading-relaxed text-ink-secondary">
           {environment && !cloudHome ? `${t("pair.version", { version: environment.version, platform: environment.platform })} ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome })}
+          {microsoftOnly ? t("pair.intro.microsoft") : pairIntro({ mode, sent, email, cloudHome })}
         </p>
         {reasonWorthShowing(reason) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">{t("pair.expired", { app: productName(), open: t("cloudHome.connect"), section: t("settings.section.cloudAccount") })}</p> : null}
@@ -206,6 +211,11 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               {t("pair.openApp")}
             </a>
           </p>
+        ) : microsoftOnly ? (
+          <div>
+            <a href="/api/auth/entra/start" className={`${button} block text-center no-underline`}>{t("pair.microsoft")}</a>
+            {reason ? <p role="status" className="mt-3 text-[13px] text-ink-secondary">{t("pair.sessionExpired")}</p> : null}
+          </div>
         ) : mode === "email" ? (
           <form onSubmit={submitEmail}>
             <label className={fieldLabel} htmlFor="signin-email">

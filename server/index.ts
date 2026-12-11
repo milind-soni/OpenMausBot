@@ -86,6 +86,10 @@ import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userE
 import { chatNotice, failedNoticeTool, noticeTool, runtimeNoticeTool } from "./chat-notices.ts";
 import type { ServerErrorBody } from "../shared/server-text.ts";
 import { emailSignInRoute } from "./routes/email-sign-in.ts";
+import { loadEntraOidcConfig, readEntraRoster } from "./entra-oidc-config.ts";
+import { EntraOidc } from "./entra-oidc.ts";
+import { entraSignInRoute } from "./routes/entra-sign-in.ts";
+import { redeemOwnerRecovery } from "./owner-recovery.ts";
 import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
@@ -664,6 +668,8 @@ dataFormatAtStart("check", DATA_DIR, serverVersion()); ensureDirs(); roomFeedSin
 const dataDirLease = acquireDataDirLeaseForProcess(DATA_DIR); void startEngineRecords(DATA_DIR); const cacheSweeper = createCacheSweepHost(DATA_DIR); // stops what an earlier server left; the cache cap (cache-sweep/), off unless OMB_CACHE_SWEEP
 const releaseDataDirLeaseAtExit = releaseOnceAtExit(dataDirLease);
 process.once("exit", releaseDataDirLeaseAtExit);
+const entraConfig = loadEntraOidcConfig();
+const entra = entraConfig ? new EntraOidc({ config: entraConfig }) : null;
 // Restore before constructing any long-lived config, Store, session or provider objects.
 let workspaceRestore: WorkspaceRestoreResult = { restored: false };
 let restoredAtStart: string | undefined;
@@ -686,6 +692,8 @@ const sessions = new SessionRegistry({
     return (email) => allowedScopes(email, membership);
   },
   portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
+  entraRoster: entraConfig ? (identity) => readEntraRoster(entraConfig.usersFile, { issuer: entraConfig.issuer, tenantId: entraConfig.tenantId }).byIdentity(identity.issuer, identity.tenantId, identity.objectId) : undefined,
+  onRosterRevoked: (session) => appendAdminAction(DATA_DIR, { category: "session", action: "session.roster_revoke", target: { kind: "entra-identity", id: `${session.issuer}|${session.tenantId}|${session.objectId}`, name: session.email }, after: { requestId: randomUUID(), outcome: "revoked", authMethod: session.authMethod }, actor: { kind: "worker" } }),
 }); onConfigSaved(() => sessions.membershipChanged());
 const deviceLinks = new DeviceLinks(); const sharedComputers = new SharedComputers(id => sessions.isLive(id), new LentComputers(join(DATA_DIR, "lent-computers.json")), deviceLinks, lentCopies); sharedComputers.wokeAt = () => cloudPowerNow()?.sleptUntil() ?? null; let startedFromSleep = false;
 // A Cloud home's secrets come over the launcher's pipe, never this process's environment.
@@ -12436,8 +12444,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     // Two public routes come first; everything else needs the loopback owner or a paired session with the right scope.
     if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && (moveFreeze.screen(path) ? (res.writeHead(302, { location: moveFreeze.screen(path)!, "cache-control": "no-store" }).end(), true) : serveStatic(res, path, STATIC_DIR, req))) return;
+    if (await entraSignInRoute({ entra, sessions, cookieName: SESSION_COOKIE, dataDir: DATA_DIR }, req, res, url)) return;
     if (method === "GET" && path === "/.well-known/openmausbot/environment") {
-      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove() }));
+      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), entraSignIn: entraConfig !== null, sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove() }));
     }
     const domainCheck = /^\/\.well-known\/openmausbot\/domain-check\/([a-f0-9]{64})$/.exec(path);
     if (method === "GET" && domainCheck) {
@@ -12466,13 +12475,17 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return preview ? json(res, 200, { ...preview, ...(CLOUD_TEAM ? { team: CLOUD_TEAM.name } : {}) }) : json(res, 401, { ...userError("serverError.pair.linkExpired"), code: "pairing_link_expired" satisfies PairingErrorCode });
       }
       if (browser && !wantsCookie) return json(res, 400, { error: "a browser sign-in sets this browser's cookie; send cookie: true", code: "pairing_bad_request" satisfies PairingErrorCode });
-      const result = sessions.exchange({ code, label, attemptId, browser, source: requestSource(req), fallbackLabel: labelFromUserAgent(req.headers["user-agent"]) });
+      const recovered = redeemOwnerRecovery({
+        dataDir: DATA_DIR, code, browser, cookie: wantsCookie, label, source: requestSource(req), requestId: randomUUID(), sessions,
+        roster: (identity) => entraConfig ? readEntraRoster(entraConfig.usersFile, { issuer: entraConfig.issuer, tenantId: entraConfig.tenantId }).byIdentity(identity.issuer, identity.tenantId, identity.objectId) : null,
+      });
+      const result = recovered ?? sessions.exchange({ code, label, attemptId, browser, source: requestSource(req), fallbackLabel: labelFromUserAgent(req.headers["user-agent"]) });
       if (!result.ok) {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { ...refusalBody(result), code: result.code });
       }
       if (CLOUD_TEAM) { teamHost.met(result.session); await teamHost.drainServerProfileClear(); }
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove() });
+      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), entraSignIn: entraConfig !== null, sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove() });
       if (wantsCookie) {
         const previous = browser ? sessions.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE)) : null;
         if (previous && previous.id !== result.session.id) sessions.revoke(previous.id);
@@ -12596,9 +12609,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 200, sessions.issueStreamTicket(auth.session.id));
     }
     if (method === "POST" && path === "/api/auth/logout") {
-      if (auth.kind === "session") sessions.revoke(auth.session.id);
+      if (auth.kind === "session") {
+        sessions.revoke(auth.session.id);
+        if (auth.session.authMethod) appendAdminAction(DATA_DIR, { category: "session", action: "session.logout", target: { kind: "entra-identity", id: `${auth.session.issuer}|${auth.session.tenantId}|${auth.session.objectId}`, name: auth.session.email }, after: { requestId: randomUUID(), outcome: "logout" }, actor: decisionActorFor(auth) });
+      }
       res.setHeader("set-cookie", clearSessionCookie(SESSION_COOKIE));
       return json(res, 200, { ok: true });
+    }
+    if (method === "POST" && path === "/api/auth/entra/revoke") {
+      const body = await readBody(req, 4_096);
+      if (typeof body?.issuer !== "string" || typeof body?.tenantId !== "string" || typeof body?.objectId !== "string") return json(res, 400, { error: "issuer, tenantId and objectId are required" });
+      const count = sessions.revokeEntraIdentity(body.issuer, body.tenantId, body.objectId);
+      appendAdminAction(DATA_DIR, { category: "session", action: "session.revoke_all", target: { kind: "entra-identity", id: `${body.issuer}|${body.tenantId}|${body.objectId}` }, after: { requestId: randomUUID(), outcome: "revoked", count }, actor: adminActorFor(auth, req) });
+      return json(res, 200, { ok: true, count });
     }
     if (method === "POST" && path === "/api/auth/pairing") {
       const body = await readBody(req);
@@ -12659,7 +12682,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     m = path.match(/^\/api\/auth\/sessions\/([\w-]+)$/);
     if (m && method === "DELETE") {
+      const revokedSession = sessions.record(m[1]);
       const revoked = sessions.revoke(m[1]);
+      if (revoked && revokedSession?.authMethod) appendAdminAction(DATA_DIR, { category: "session", action: "session.revoke", target: { kind: "entra-identity", id: `${revokedSession.issuer}|${revokedSession.tenantId}|${revokedSession.objectId}`, name: revokedSession.email }, after: { requestId: randomUUID(), outcome: "revoked" }, actor: adminActorFor(auth, req) });
       if (auth.kind === "session" && auth.session.id === m[1]) res.setHeader("set-cookie", clearSessionCookie(SESSION_COOKIE));
       return json(res, revoked ? 200 : 404, revoked ? { ok: true } : { error: "no such session" });
     }

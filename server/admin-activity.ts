@@ -72,6 +72,21 @@ export function pruneAdminActivity(dataDir: string, days = boundRetentionDays(),
   return pruneMonthFiles(join(dataDir, DIR), days, now);
 }
 
+export async function appendAdminActionDurable(dataDir: string, row: Omit<AdminActionRow, "at"> & { at?: string }): Promise<void> {
+  const record: AdminActionRow = {
+    ...row,
+    at: row.at ?? new Date().toISOString(),
+    ...(row.before ? { before: auditValues(row.before) } : {}),
+    ...(row.after ? { after: auditValues(row.after) } : {}),
+  };
+  const previous = writeQueues.get(dataDir) ?? Promise.resolve();
+  const queued = previous.catch(() => undefined).then(() => writeRow(dataDir, record));
+  writeQueues.set(dataDir, queued);
+  try { await queued; } finally {
+    if (writeQueues.get(dataDir) === queued) writeQueues.delete(dataDir);
+  }
+}
+
 export async function flushAdminActivity(dataDir: string): Promise<void> {
   await writeQueues.get(dataDir);
 }

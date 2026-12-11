@@ -35,6 +35,7 @@ export const SESSION_TTL_MS = daysMs(process.env.OMB_SESSION_TTL_DAYS, 30);
 /** OMB_SESSION_MAX_DAYS (default 180): renewal never passes this, so a stolen cookie has a bounded life. */
 export const SESSION_MAX_AGE_MS = daysMs(process.env.OMB_SESSION_MAX_DAYS, 180);
 export const SESSION_RENEW_WHEN_LEFT_MS = SESSION_TTL_MS / 2;
+export const ENTRA_SESSION_TTL_MS = 8 * 60 * 60_000;
 /** A team session the roster check keeps alive was used within this long. */
 const TEAM_ACTIVE_MS = 60 * 60_000;
 
@@ -71,6 +72,10 @@ const sessionSchema = z.object({
   expiresAt: z.number(),
   userId: z.string().max(256).optional(),
   email: z.string().max(320).optional(),
+  authMethod: z.enum(["entra-oidc", "owner-recovery"]).optional(),
+  issuer: z.string().max(2_048).optional(),
+  tenantId: z.string().uuid().optional(),
+  objectId: z.string().uuid().optional(),
   /** `portal`: set only by the internal verified-portal issuance path. `team`: the Admin's signed member claim on a
    * Team Cloud. Never by email or pairing input. */
   membershipAuthority: z.enum(["portal", "team"]).optional(),
@@ -230,6 +235,8 @@ export interface SessionStoreOptions {
   emailScopes?: EmailScopesResolver;
   emailScopesSnapshot?: () => EmailScopesResolver;
   portalMembership?: boolean;
+  entraRoster?: (identity: { issuer: string; tenantId: string; objectId: string }) => { email: string; role: "admin" | "member" } | null;
+  onRosterRevoked?: (session: SessionRecord) => void;
   /** Between membershipChanged() calls, the hot paths (each request, stream frame and liveness check) recheck email
    * membership at most this often. Default 0: every call. */
   recheckMs?: number;
@@ -555,6 +562,33 @@ export class SessionRegistry {
     return this.issueAccount(input);
   }
 
+  issueEntra(input: { label: string; issuer: string; tenantId: string; objectId: string; email: string; role: "admin" | "member"; authMethod?: "entra-oidc" | "owner-recovery" }): { token: string; session: PublicSession } {
+    const mapped = this.options.entraRoster?.({ issuer: input.issuer, tenantId: input.tenantId, objectId: input.objectId });
+    if (!mapped || mapped.email !== input.email || mapped.role !== input.role) throw new Error("The Entra identity is not in the current local roster.");
+    this.refusePersonal(input.role === "admin" ? ["admin", "client"] : ["client"]);
+    this.prune();
+    const now = this.now();
+    const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
+    const record: SessionRecord = {
+      id: randomUUID(), tokenHash: sha256(token), label: (deviceLabel(input.label) || "Microsoft sign-in").slice(0, 80),
+      scopes: input.role === "admin" ? ["admin", "client"] : ["client"],
+      createdAt: now, lastSeenAt: now, expiresAt: now + ENTRA_SESSION_TTL_MS,
+      cookieOnly: true, authMethod: input.authMethod ?? "entra-oidc",
+      issuer: input.issuer, tenantId: input.tenantId, objectId: input.objectId, email: input.email,
+    };
+    this.sessions.push(record);
+    this.lastSeenWrites.set(record.id, now);
+    this.persist();
+    for (const listener of this.onIssued) listener(record);
+    return { token, session: publicSession(record) };
+  }
+
+  revokeEntraIdentity(issuer: string, tenantId: string, objectId: string): number {
+    const ended = this.sessions.filter(session => session.issuer === issuer && session.tenantId === tenantId && session.objectId === objectId);
+    for (const session of ended) this.revoke(session.id);
+    return ended.length;
+  }
+
   /** The one sign-in that moves `bot` in for this team member, as long-lived as their own team session. Only the caller's
    * own team session may ask for it (server/team-move-in.ts). */
   issueMoveIn(input: { label: string; email: string; teamRole: TeamRole; bot: string }): { token: string; session: PublicSession } {
@@ -613,6 +647,21 @@ export class SessionRegistry {
     return { token, session: publicSession(record) };
   }
 
+  pairingAttemptAllowed(source: string): { ok: true } | { ok: false; retryAfterMs: number } {
+    if (unnamedSource(source)) return { ok: true };
+    const lock = this.lockState(this.codeFailures, source);
+    return lock.locked ? { ok: false, retryAfterMs: lock.retryAfterMs } : { ok: true };
+  }
+
+  notePairingFailure(source: string): void {
+    if (unnamedSource(source)) this.wrongFromUnnamed();
+    else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, source);
+  }
+
+  clearPairingFailures(source: string): void {
+    this.codeFailures.delete(source);
+  }
+
   attemptAllowed(source: string): { ok: true } | { ok: false; retryAfterMs: number } {
     const lock = this.lockState(this.failures, source);
     return lock.locked ? { ok: false, retryAfterMs: lock.retryAfterMs } : { ok: true };
@@ -633,7 +682,7 @@ export class SessionRegistry {
 
   /** revalidateEmailSessions(), unless one ran within `recheckMs` and membershipChanged() has not been called since. */
   recheckMembership(): void {
-    if (this.now() - this.membershipCheckedAt < (this.options.recheckMs ?? 0)) return;
+    if (!this.sessions.some(session => session.authMethod) && this.now() - this.membershipCheckedAt < (this.options.recheckMs ?? 0)) return;
     this.revalidateEmailSessions();
   }
 
@@ -642,8 +691,8 @@ export class SessionRegistry {
     if (this.closed) throw new Error("Session registry is closed.");
     this.membershipCheckedAt = this.now();
     // A team session's membership is the Admin's signed claim, checked at each pairing (cloud-team.ts), never the sign-in list.
-    const eligible = this.sessions.filter(session => session.email !== undefined && session.membershipAuthority !== "team" && !(this.options.portalMembership && session.membershipAuthority === "portal"));
-    if (!eligible.length) return;
+    const eligible = this.sessions.filter(session => session.email !== undefined && !session.authMethod && session.membershipAuthority !== "team" && !(this.options.portalMembership && session.membershipAuthority === "portal"));
+    if (!eligible.length && !this.sessions.some(session => session.authMethod)) return;
     let resolveScopes = this.options.emailScopes;
     try {
       if (this.options.emailScopesSnapshot) resolveScopes = this.options.emailScopesSnapshot();
@@ -658,10 +707,24 @@ export class SessionRegistry {
         return true; // missing or unreadable membership must fail closed
       }
     });
+    const entra = this.sessions.filter(session => session.authMethod);
+    for (const session of entra) {
+      let mapped: { email: string; role: "admin" | "member" } | null = null;
+      try {
+        mapped = this.options.entraRoster?.({ issuer: session.issuer!, tenantId: session.tenantId!, objectId: session.objectId! }) ?? null;
+      } catch {
+        mapped = null;
+      }
+      const scopes = mapped?.role === "admin" ? ["admin", "client"] : mapped?.role === "member" ? ["client"] : [];
+      if (!mapped || mapped.email !== session.email || scopes.length !== session.scopes.length || scopes.some(scope => !session.scopes.includes(scope as Scope))) revoked.push(session);
+    }
     if (!revoked.length) return;
     const ids = new Set(revoked.map((session) => session.id));
     this.sessions = this.sessions.filter((session) => !ids.has(session.id));
-    for (const session of revoked) this.forget(session.id);
+    for (const session of revoked) {
+      if (session.authMethod) this.options.onRosterRevoked?.(session);
+      this.forget(session.id);
+    }
     try {
       this.persist();
     } catch {
@@ -691,7 +754,7 @@ export class SessionRegistry {
     this.recheckMembership();
     const record = this.sessions.find((s) => s.id === sessionId);
     const now = this.now();
-    if (!record || record.expiresAt <= now || record.token) return false;
+    if (!record || record.expiresAt <= now || record.token || record.authMethod) return false;
     if (record.expiresAt - now > SESSION_RENEW_WHEN_LEFT_MS) return false;
     const proposed = Math.min(now + SESSION_TTL_MS, record.createdAt + SESSION_MAX_AGE_MS);
     const next = record.membershipAuthority === "team" ? teamSessionExpiresAt(Math.max(record.memberCheckedAt ?? record.createdAt, record.vouchedAt ?? 0), proposed) : proposed;

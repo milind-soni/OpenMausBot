@@ -49,6 +49,8 @@ export interface EnvironmentDescriptor {
     install?: ServerInstall;
     /** Whether /pair offers "sign in with your email" (an allow-list is set). */
     emailSignIn?: boolean;
+    /** Microsoft Entra OIDC is fully configured; /api/auth/entra/start is available. */
+    entraSignIn?: true;
     /** GET /api/threads/:id/job answers, long-polled (the headless CLI needs it). */
     jobs: true;
   };

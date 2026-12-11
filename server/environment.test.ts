@@ -126,6 +126,8 @@ describe("environment identity", () => {
       capabilities: { remoteSessions: true, moveBack: 1, selfUpdate: "desktop-managed", emailSignIn: false, jobs: true },
     });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false }).capabilities.selfUpdate).toBe("operator");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, entraSignIn: true }).capabilities.entraSignIn).toBe(true);
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false }).capabilities).not.toHaveProperty("entraSignIn");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true }).capabilities, "the desktop updates its own server").not.toHaveProperty("install");
     const none = () => false;
     expect(serverInstall({}, "/home/me/.npm/_npx/1a2b/node_modules/openmausbot/dist-server/index.js", none)).toBe("npx");
