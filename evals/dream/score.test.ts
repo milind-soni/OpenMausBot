@@ -66,6 +66,18 @@ describe("dream scoring", () => {
     expect(scoreDream({ ...testCase, forgotten: ["galore"] }, moved)).toMatchObject({ dropped: 0, pass: true });
   });
 
+  it("scores usual asks and declines", () => {
+    const score = scoreDream(byId("usual-ask-in-three-chats"), '{"learned":[],"outdated":[],"ideas":[],"usual":[{"text":"MRR and ARR","from":[1,2,3],"evidence":["mrr?","arr and mrr","mrr pls"]}],"declined":[]}');
+    expect(score.usual).toEqual(["MRR and ARR"]);
+    expect(score.declined).toEqual([]);
+    expect(score).toMatchObject({ found: 1, expected: 1, pass: true });
+    expect(scoreDream(byId("usual-ask-in-three-chats"), answer({})).pass).toBe(false);
+    const declined = scoreDream(byId("declined-offer"), answer({ declined: [{ text: "This week's MRR", from: [1], evidence: ["no thanks, not today"] }] }));
+    expect(declined).toMatchObject({ declined: ["This week's MRR"], pass: true });
+    const oneOff = scoreDream(byId("one-off-request-is-not-usual"), answer({ usual: [{ text: "Email the landlord", from: [1], evidence: ["Draft an email to my landlord"] }] }));
+    expect(oneOff).toMatchObject({ usual: ["Email the landlord"], pass: false });
+  });
+
   it("adds up a run", () => {
     const pass = scoreDream(byId("one-chat-is-not-a-pattern"), answer({}));
     const fail = scoreDream(byId("one-chat-is-not-a-pattern"), "no");

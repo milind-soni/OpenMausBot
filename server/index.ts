@@ -5078,7 +5078,7 @@ const memoryUpkeep = createMemoryUpkeep({
   },
   ...(lendingMemory ? { writing: <T>(botId: string, write: () => T): Promise<T> => lendingMemory.trustedWriteLater(botId, write) } : {}),
   conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !threadScoped(teamHost.baseBotId(botId), threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), CLOUD_PERSONAL ? (sender) => cloudProvenOwnerPerson(sender?.id) : undefined),
-  quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg), dreamer: () => proactive.dreamer(),
+  quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg),
   log: (line) => console.log(line), skillTexts: (botId) => personRuleSkillTexts(teamHost.baseBotId(botId)),
   skillChangedIn: (botId, threadId, turnIds) => store.messagesFor(threadId).some((m) => m.turnId && turnIds.includes(m.turnId) && m.kind === "options" && m.card?.skillRequest?.botId === botId),
   missedRule: (botId, rule) => missedRules.add(teamHost.baseBotId(botId), rule),

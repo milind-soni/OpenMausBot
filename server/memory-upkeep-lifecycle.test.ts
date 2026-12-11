@@ -83,7 +83,6 @@ describe("scheduled memory upkeep", () => {
     loop = createMemoryUpkeep({
       bots: () => [BOT], bot: () => BOT, engine: () => ({ generateText }), busy: () => false,
       addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
-      dreamer: () => BOT.id,
       conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
     });
     try {
@@ -135,7 +134,6 @@ describe("scheduled memory upkeep", () => {
         bots: () => [BOT, other], bot: (id) => id === BOT.id ? BOT : other,
         engine: () => ({ generateText }), busy: () => false,
         addToAboutMe: () => 0, sourceLabel: () => "chat", quietMs: () => 60_000, tidyHour: () => 3,
-        dreamer: () => BOT.id,
         conversations: () => ["a", "b"].map((threadId) => ({ threadId, lines: [{ by: "person", text: "Keep project updates brief." }] })),
       });
       const freeze = createMoveFreeze({ dataDir: DATA_DIR });

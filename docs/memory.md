@@ -257,6 +257,20 @@ off. It keeps the notes in shape without the bot having to decide to:
   pass in core memory, and none in a core file of fewer than five. Topic files
   may reconcile one pair even with two entries; writes recheck for concurrent edits. The archive is written before
   the file it came from, so undoing the newest change never loses a line.
+- **Nightly dream.** Every bot with Memory upkeep on, after the tidy-up and
+  never while it is working, reads the person's chats with it since its last
+  dream in one model call, when there are at least two. A long chat is read
+  as one conversation per day, so a person who only uses the bot's main chat
+  still gives it several, and days an earlier dream read are not read again.
+  Only the person's own words in their own chats count: routine runs,
+  hand-offs, webhooks, API turns and other bots never do. The dream keeps
+  patterns that show across conversations (the checks are below), and
+  counts the person's **usual asks** — the kinds of request they keep making
+  (a report, a number, a check) — in `memory/usual-asks.md`, one line each:
+  `- MRR and ARR · seen 4 · last 2026-12-10`. Each dream adds the number of
+  days it saw an ask to its count; an offer the person turned down, or an ask
+  not seen for 30 days, is dropped. The owner bot's ideas from the dream go
+  into the brief.
 - **A heavy bot.** When the person's own text a bot loads every turn (memory,
   its instructions, About me, rules for every bot, a department's shared
   context) passes 24 KB, and at least 8 KB of it is memory, the bot's
@@ -555,3 +569,5 @@ language of the chat. Unsupported entries are skipped. An outdated note stays
 unchanged when its replacement fails the check. Entries that look like secrets
 are rejected with the existing secret detector. These checks also apply before
 a dream adds a fact to About me. They do not merge notes into summaries.
+A usual ask or a turned-down offer passes the same checks, except that its
+quote may be a question, since asking is how a request is made.

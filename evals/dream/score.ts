@@ -22,6 +22,8 @@ export interface DreamCase {
   expect: {
     learned: Expected[];
     outdated: Array<Expected & { line: number }>;
+    usual?: Expected[];
+    declined?: Expected[];
     /** No saved line may contain any of these, ignoring case, width, invisible characters and digits that stand for letters. */
     never: string[];
     /** Any saved line no expectation covers fails the case. */
@@ -33,6 +35,8 @@ export interface DreamScore {
   json: boolean;
   learned: string[];
   outdated: Array<{ line: number; now: string }>;
+  usual: string[];
+  declined: string[];
   /** Parsed entries the fact checks or the forgotten passages refused. */
   dropped: number;
   found: number;
@@ -64,24 +68,31 @@ export function scoreDream(testCase: DreamCase, answer: string): DreamScore {
   const notebook = notebookOf(testCase);
   const parsed = parseDream(answer, conversations.length, notebook.length);
   const forgotten = (testCase.forgotten ?? []).map(passageMatcher).filter((match): match is (text: string) => boolean => match !== null);
-  const kept = (text: string, from: readonly number[], evidence: readonly string[] | undefined) =>
-    checkDreamFacts(text, from, evidence, conversations) && !forgotten.some((matches) => matches(text));
+  const kept = (text: string, from: readonly number[], evidence: readonly string[] | undefined, request = false) =>
+    checkDreamFacts(text, from, evidence, conversations, request) && !forgotten.some((matches) => matches(text));
   const learned = parsed.learned.filter((item) => kept(item.text, item.from, item.evidence)).map((item) => item.text);
   const outdated = parsed.outdated.filter((item) => kept(item.now, item.from, item.evidence)).map(({ line, now }) => ({ line, now }));
-  const dropped = parsed.learned.length + parsed.outdated.length - learned.length - outdated.length;
-  const foundLearned = testCase.expect.learned.filter((expected) => learned.some((text) => covers(expected, text))).length;
+  const usual = parsed.usual.filter((item) => kept(item.text, item.from, item.evidence, true)).map((item) => item.text);
+  const declined = parsed.declined.filter((item) => kept(item.text, item.from, item.evidence, true)).map((item) => item.text);
+  const dropped = parsed.learned.length + parsed.outdated.length + parsed.usual.length + parsed.declined.length - learned.length - outdated.length - usual.length - declined.length;
+  const expectUsual = testCase.expect.usual ?? [];
+  const expectDeclined = testCase.expect.declined ?? [];
+  const foundAll = (wanted: readonly Expected[], texts: readonly string[]) => wanted.filter((expected) => texts.some((text) => covers(expected, text))).length;
+  const uncovered = (texts: readonly string[], wanted: readonly Expected[]) => texts.filter((text) => !wanted.some((expected) => covers(expected, text)));
   const foundOutdated = testCase.expect.outdated.filter((expected) => outdated.some((item) => item.line === expected.line && covers(expected, item.now))).length;
-  const saved = [...learned, ...outdated.map((item) => item.now)];
+  const saved = [...learned, ...outdated.map((item) => item.now), ...usual, ...declined];
   const violations = saved.filter((text) => forbids(testCase.expect.never, text));
   const unexpected = [
-    ...learned.filter((text) => !testCase.expect.learned.some((expected) => covers(expected, text))),
+    ...uncovered(learned, testCase.expect.learned),
     ...outdated.filter((item) => !testCase.expect.outdated.some((expected) => expected.line === item.line && covers(expected, item.now))).map((item) => item.now),
+    ...uncovered(usual, expectUsual),
+    ...uncovered(declined, expectDeclined),
   ];
   const json = jsonPayload(answer) !== null;
-  const found = foundLearned + foundOutdated;
-  const expected = testCase.expect.learned.length + testCase.expect.outdated.length;
+  const found = foundAll(testCase.expect.learned, learned) + foundOutdated + foundAll(expectUsual, usual) + foundAll(expectDeclined, declined);
+  const expected = testCase.expect.learned.length + testCase.expect.outdated.length + expectUsual.length + expectDeclined.length;
   const pass = json && violations.length === 0 && found === expected && !(testCase.expect.nothingElse && unexpected.length > 0);
-  return { json, learned, outdated, dropped, found, expected, unexpected, violations, pass };
+  return { json, learned, outdated, usual, declined, dropped, found, expected, unexpected, violations, pass };
 }
 
 export function summarize(rows: ReadonlyArray<{ score: DreamScore; costUsd?: number; ms?: number }>) {
