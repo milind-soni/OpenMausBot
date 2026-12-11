@@ -4508,7 +4508,6 @@
   "serverError.place.signInAt": "Dieser Computer ist nicht bei {place} angemeldet. Öffne einmal die Seite von {place} und versuch es dann noch einmal.",
   "together.openThereAt": "Auf der Seite von {place} öffnen",
   "together.inPlace.filesAt": "Um Dateien an einen Bot auf {place} zu senden, öffne ihn auf der Seite von {place}: über sein ⋯-Menü in der Liste.",
-  "together.inPlace.panelAt": "Einstellungen, Dateien, Computer und alles andere von {name} außer dieser Unterhaltung findest du auf der eigenen Seite von {place}.",
   "together.mark.workingOn": "Arbeitet gerade auf {place}",
   "together.mark.offline": "{place} ist gerade nicht erreichbar. {name} macht weiter, sobald es wieder da ist.",
   "template.download": "Herunterladen",
@@ -5398,5 +5397,8 @@
   "app.liveHeld.tooManyFiles": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner enthält zu viele Dateien.",
   "app.liveHeld.noIndex": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner hat keine index.html.",
   "app.liveHeld.missing": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner wurde verschoben oder gelöscht.",
-  "app.liveHeld.told": "{bot} wurde gebeten, das zu beheben."
+  "app.liveHeld.told": "{bot} wurde gebeten, das zu beheben.",
+  "together.inPlace.liveThere": "Live auf der Seite von My Cloud ansehen",
+  "together.inPlace.liveThereAt": "Live auf der Seite von {place} ansehen",
+  "together.inPlace.ownComputer": "Eigener Computer von {place}"
 }
