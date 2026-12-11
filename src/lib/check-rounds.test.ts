@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WireMessage as Message } from "../../shared/wire.ts";
-import { earlierAnswers } from "./check-rounds";
+import { earlierAnswers, fixLines } from "./check-rounds";
 
 const row = (id: string, fields: Partial<Message>): Message => ({ id, at: 1, role: "bot", kind: "text", ...fields }) as Message;
 const ask = (id: string) => row(id, { role: "user", text: "Write the chapter" });
@@ -45,5 +45,17 @@ describe("earlierAnswers", () => {
   it("skips empty lines and lines from another bot", () => {
     const messages = [ask("q"), answer("blank", "  "), row("peer", { text: "from a teammate", from: { botId: "x", name: "X", color: "blue" } }), answer("a1"), found("f1", 1), answer("a2")];
     expect([...earlierAnswers(messages)]).toEqual([["a1", 1]]);
+  });
+});
+
+describe("fixLines", () => {
+  it("marks each line of a fix, with whether the list of changes is open before it", () => {
+    const messages = [ask("q"), answer("a1"), found("f1", 1), answer("a2", "Fixed.\n<what-changed>\n- a"), answer("a3", "- b"), answer("a4", "- c\n</what-changed>"), answer("a5")];
+    expect([...fixLines(messages)]).toEqual([["a2", false], ["a3", true], ["a4", true], ["a5", false]]);
+  });
+
+  it("marks nothing outside a fix", () => {
+    expect(fixLines([ask("q"), answer("a1", "<what-changed>"), answer("a2")]).size).toBe(0);
+    expect([...fixLines([ask("q"), answer("a1"), found("f1", 1), answer("a2", "<what-changed>- a"), row("p", { kind: "activity", checkChanges: "- a" }), answer("a3"), ask("q2"), answer("b1")]).keys()]).toEqual(["a2"]);
   });
 });

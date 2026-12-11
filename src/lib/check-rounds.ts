@@ -1,5 +1,5 @@
 // Check before done sends an answer back for fixing with a line that carries `checkRound`; the fixed answer follows it.
-import { splitChangeList } from "../../shared/check-work.ts";
+import { changeListOpen, splitChangeList } from "../../shared/check-work.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
 
 /** The bot's own answer lines a later check sent back for fixing, by message id, with that check's round: each answer
@@ -17,7 +17,7 @@ export function earlierAnswers(messages: readonly Message[]): ReadonlyMap<string
       answer = [];
     } else if (message.role === "bot" && message.kind === "text" && !message.from) {
       const text: string = sentBack ? `${sentBack.fix}\n\n${message.text ?? ""}` : message.text ?? "";
-      if (!splitChangeList(text).answer.trim()) {
+      if (!(sentBack ? splitChangeList(text).answer : text).trim()) {
         if (sentBack) sentBack.fix = text;
         continue;
       }
@@ -27,4 +27,21 @@ export function earlierAnswers(messages: readonly Message[]): ReadonlyMap<string
     }
   }
   return earlier;
+}
+
+/** The lines a fix wrote, by message id, each with whether an earlier line of that fix left its list of changes open.
+ * Only these hide a list: anywhere else the same tag is the bot's own words. */
+export function fixLines(messages: readonly Message[]): ReadonlyMap<string, boolean> {
+  const lines = new Map<string, boolean>();
+  let fixing = false, open = false;
+  for (const message of messages) {
+    if (message.role === "user" || message.checkRound || message.checkChanges !== undefined) {
+      fixing = message.role !== "user" && Boolean(message.checkRound);
+      open = false;
+    } else if (fixing && message.role === "bot" && message.kind === "text" && !message.from) {
+      lines.set(message.id, open);
+      open = changeListOpen(message.text ?? "", open);
+    }
+  }
+  return lines;
 }
