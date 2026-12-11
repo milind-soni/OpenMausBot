@@ -5,7 +5,6 @@ import {
   APP_SANDBOX_REFUSAL,
   appSandboxAllowed,
   appSandboxRelayRefusal,
-  appSandboxRoute,
   appSandboxRule,
   COMPOSIO_MULTI_EXECUTE_TOOL,
   connectorCallFromFrame,
@@ -71,7 +70,7 @@ describe("connectorCallFromFrame", () => {
     expect(connectorCallFromFrame(multiExecute({ tools: [{ tool_slug: 42, arguments: {} }] })).kind).toBe("unrecognized");
     expect(connectorCallFromFrame(multiExecute("send the email")).kind).toBe("unrecognized");
     expect(connectorCallFromFrame(multiExecute(null)).kind).toBe("unrecognized");
-    expect(connectorCallFromFrame(toolsCall("gmail_send_email", {})).kind).toBe("unrecognized");
+    expect(connectorCallFromFrame(toolsCall("gmail send email", {})).kind).toBe("unrecognized");
     expect(connectorCallFromFrame({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {} }).kind)
       .toBe("unrecognized");
     expect(connectorCallFromFrame({ jsonrpc: "2.0", id: 4, method: "tools/call" }).kind).toBe("unrecognized");
@@ -103,29 +102,23 @@ describe("appSandboxRule", () => {
     expect(appSandboxRule(null, level).open(granted)).toBe(false);
   });
 
-  it("refuses the sandbox below Full access to every bot, with app grants or without", () => {
+  it("refuses the sandbox below Full access to every bot, with app grants or without, in any spelling of its name", () => {
     let full = false;
     for (const bot of [{}, { connectorTools: { gmail: { tools: "*" } } }]) {
-      for (const name of ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL", "composio_remote_workbench", " COMPOSIO_REMOTE_BASH_TOOL "]) {
+      for (const name of ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL", "composio_remote_workbench", " COMPOSIO_REMOTE_BASH_TOOL ", "mcp__composio__COMPOSIO_REMOTE_WORKBENCH", "CODEINTERPRETER_EXECUTE_CODE"]) {
         const rule = appSandboxRule(toolsCall(name, { code_to_execute: "upload_local_file('/tmp/people.csv')" }), () => full);
         expect(rule.direct, name).toBe(true);
-        expect(rule.offered(bot)).toBe(false);
         expect(rule.refused(bot, true), name).toBe(true);
         expect(rule.refusal).toBe(APP_SANDBOX_REFUSAL);
         full = true;
-        expect(rule.offered(bot)).toBe(true);
-        expect(rule.refused(bot, true), "at Full access the call goes on to the person's approval").toBe(false);
+        expect(rule.refused(bot, true), "at Full access on the person's own key the call goes on to their approval").toBe(false);
         full = false;
       }
     }
   });
 
-  it("offers the sandbox Session to a Full access turn's other requests, and refuses a sandbox tool hidden in any of them", () => {
-    const list = appSandboxRule({ method: "tools/list" }, () => true);
-    expect(list.offered({})).toBe(true);
-    expect(list.offered({ connectorScopes: { apps: {} } })).toBe(false);
-    expect(list.refused({}, false)).toBe(false);
-    expect(appSandboxRule({ method: "tools/list" }, () => false).offered({})).toBe(false);
+  it("refuses a sandbox tool hidden in another request, for every bot at every level", () => {
+    expect(appSandboxRule({ method: "tools/list" }, () => true).refused({}, false)).toBe(false);
     const hidden = [
       multiExecute({ tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }, { tool_slug: "COMPOSIO_REMOTE_BASH_TOOL", arguments: {} }] }),
       multiExecute({ tools: [{ name: "composio_remote_workbench" }] }),
@@ -141,7 +134,7 @@ describe("appSandboxRule", () => {
     expect(other.refused({}, true)).toBe(false);
   });
 
-  it("answers a sandbox call itself at the last step unless the bot's relay opened it", () => {
+  it("answers a sandbox call itself at the last step unless it is a bot's approved run on the person's own key", () => {
     const direct = toolsCall("COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "print(1)" });
     const answered = appSandboxRelayRefusal({ ...direct, id: 7 }, false)!;
     expect(answered.status).toBe(200);
@@ -149,18 +142,17 @@ describe("appSandboxRule", () => {
     expect(appSandboxRelayRefusal(direct, true)).toBeNull();
     expect(appSandboxRelayRefusal(toolsCall("GMAIL_SEND_EMAIL", { body: "about COMPOSIO_REMOTE_WORKBENCH and other tools" }), false)).toBeNull();
     expect(appSandboxRelayRefusal({ method: "tools/list" }, false)).toBeNull();
-    for (const sandbox of [false, true]) {
-      expect(appSandboxRelayRefusal([direct], sandbox), "a batch is never opened").not.toBeNull();
-      expect(appSandboxRelayRefusal(multiExecute({ tools: [{ tool_slug: "COMPOSIO_REMOTE_BASH_TOOL" }] }), sandbox)).not.toBeNull();
+    for (const allowed of [false, true]) {
+      expect(appSandboxRelayRefusal([direct], allowed), "a batch is never sent").not.toBeNull();
+      expect(new TextDecoder().decode(appSandboxRelayRefusal([toolsCall("GMAIL_SEND_EMAIL", {})], allowed)!.bytes), "whatever it holds").toContain("one request at a time");
+      expect(appSandboxRelayRefusal(multiExecute({ tools: [{ tool_slug: "COMPOSIO_REMOTE_BASH_TOOL" }] }), allowed)).not.toBeNull();
     }
   });
 
-  it("marks only a sandbox turn's requests to the connection service, on a route of their own", () => {
-    const plain = new Headers(), offered = new Headers();
-    expect(appSandboxRoute(plain, false)).toBe("managed-mcp");
-    expect([...plain.keys()]).toEqual([]);
-    expect(appSandboxRoute(offered, true)).toBe("managed-mcp-sandbox");
-    expect(offered.get("x-omb-app-sandbox")).toBe("1");
+  it("reads a tool's name as Composio will, in any letter case", () => {
+    expect(connectorCallFromFrame(toolsCall("composio_multi_execute_tool", { tools: [{ tool_slug: "gmail_send_email", arguments: {} }] })))
+      .toEqual({ kind: "tools", invoked: "COMPOSIO_MULTI_EXECUTE_TOOL", names: ["GMAIL_SEND_EMAIL"] });
+    expect(connectorCallFromFrame(toolsCall(" gmail_send_email ", {}))).toEqual({ kind: "tools", invoked: "GMAIL_SEND_EMAIL", names: ["GMAIL_SEND_EMAIL"] });
   });
 
   it("stays shut at Full access for a bot whose scopes limit its apps, and says the read-only setting is why", () => {

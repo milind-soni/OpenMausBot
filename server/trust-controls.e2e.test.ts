@@ -198,7 +198,7 @@ it("honors outbound approval and Send without asking at Full access, and still r
   const fleet = await api("GET", "/api/bots");
   expect(fleet.body.bots.find((row: any) => row.id === b.id).approvalMode).toBe("full");
   const token = await mint(b.id, b.threadId);
-  const before = relayed.length;
+  let before = relayed.length;
   const denied = relay(token, "GMAIL_SEND_EMAIL", { to: "first@fixture.test" });
   const deniedCard = await pending(b.threadId);
   expect(relayed).toHaveLength(before);
@@ -231,11 +231,24 @@ it("honors outbound approval and Send without asking at Full access, and still r
   const batched = await relay(token, "COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "COMPOSIO_REMOTE_BASH_TOOL", arguments: { command: "ls" } }] });
   expect(batched.body.result.isError).toBe(true);
   expect(JSON.stringify(batched.body.result)).toContain("never inside COMPOSIO_MULTI_EXECUTE_TOOL");
-  const inBatchRequest = await api("POST", "/api/internal/connectors/mcp",
-    [{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_REMOTE_WORKBENCH", arguments: { code_to_execute: "print(1)" } } }], token);
-  expect(JSON.stringify(inBatchRequest.body)).toContain("was not performed");
+  // A batch of requests is refused whole, whatever it holds: no check reads more than one request.
+  for (const name of ["COMPOSIO_REMOTE_WORKBENCH", "GMAIL_SEND_EMAIL", "GMAIL_FETCH_EMAILS"]) {
+    const inBatch = await api("POST", "/api/internal/connectors/mcp", [{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }], token);
+    expect(inBatch.status, name).toBe(400);
+    expect(inBatch.body.error.message).toContain("one request at a time");
+  }
   expect((await cards(b.threadId)).filter(row => row.card?.outboundRequest)).toHaveLength(cardCount + 2);
   expect(relayed).toHaveLength(before + 4);
+  // A tool that fetches a file hands back a link anyone can open, so it waits on the person too, at Full access and under Send without asking.
+  for (const behavior of ["deny", "allow"]) {
+    const fetched = relay(token, "GMAIL_GET_ATTACHMENT", { message_id: "m1", attachment_id: "a1" });
+    const fetchCard = await pending(b.threadId);
+    expect(fetchCard.card.subtitle).toContain("opens for anyone who has the link");
+    await api("POST", `/api/threads/${b.threadId}/respond`, { requestId: fetchCard.card.requestId, behavior });
+    expect((await fetched).body.result.isError === true).toBe(behavior === "deny");
+  }
+  expect(relayed).toHaveLength(before + 5);
+  before += 1;
   await api("PATCH", `/api/bots/${b.id}`, { connectorScopes: { apps: { gmail: "read" } } });
   expect((await relay(token, "GMAIL_SEND_EMAIL")).body.result.isError).toBe(true);
   expect((await relay(token, "COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: 'run_tool("GMAIL_SEND_EMAIL", {})' })).body.result.isError).toBe(true);

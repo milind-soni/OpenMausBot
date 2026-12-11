@@ -160,6 +160,8 @@ export function fakeComposio() {
   const calls: FakeCall[] = [];
   const failures: Array<{ match: (call: FakeCall) => boolean; status: number }> = [];
   let next = 1;
+  /** Whether a Session's answer says if it has the sandbox. Off by default: the broker must not depend on it. */
+  let echoSandbox = false;
   const reply = (body: unknown, status = 200) => Response.json(body, { status });
   async function fetchImpl(input: string | URL | Request, init?: RequestInit) {
     const url = new URL(String(input));
@@ -193,7 +195,7 @@ export function fakeComposio() {
     const sessionPayload = (session: FakeSession) => ({
       session_id: session.id,
       mcp: { type: "http", url: `https://backend.composio.dev/tool_router/${session.id}/mcp` },
-      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true } },
+      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true }, ...(echoSandbox ? { workbench: { enable: session.sandbox } } : {}) },
     });
     if (method === "POST" && path === "/tool_router/session" && body) {
       const session = { id: `trs_${next++}`, user_id: String(body.user_id), sandbox: (body.workbench as { enable?: unknown } | undefined)?.enable !== false };
@@ -282,6 +284,7 @@ export function fakeComposio() {
     sessions,
     calls,
     fetchImpl,
+    echoSandbox: (on: boolean) => { echoSandbox = on; },
     fail: (status: number, match: (call: FakeCall) => boolean) => failures.push({ match, status }),
     callsTo: (prefix: string) => calls.filter((call) => call.path.startsWith(prefix)),
   };

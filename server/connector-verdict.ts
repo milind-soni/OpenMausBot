@@ -3,22 +3,28 @@
 // must hold even against a model that garbles the protocol.
 import { CONNECTOR_TOOL_NAME_PATTERN, type ConnectorToolGrant } from "../shared/wire.ts";
 import { EMAIL_SLUG } from "../shared/email.ts";
-import { APP_SANDBOX_HEADER, APP_SANDBOX_TOOLS, appSandboxUse } from "../shared/app-sandbox.ts";
+import { canonicalToolName } from "../shared/outbound.ts";
+import { APP_SANDBOX_TOOLS, appSandboxUse } from "../shared/app-sandbox.ts";
 
 /** The connected apps' sandbox: Composio's code tools. Code run there can reach any connected app, past a bot's per-app
- * grants and scopes, and can put a file in Composio's storage behind a link anyone can open. So every bot runs it only
- * at Full access, only by a direct call, never while its scopes limit its apps (a read-only app holds even at Full
- * access), and each run waits on the person's approval (server/outbound-hold.ts). */
+ * grants and scopes, and can put a file in Composio's storage behind a link anyone can open. The managed connection
+ * service never has it. With the person's own Composio key every bot runs it only at Full access, only by a direct call,
+ * never while its scopes limit its apps (a read-only app holds even at Full access), and each run waits on the person's
+ * approval (server/outbound-hold.ts). */
 export { APP_SANDBOX_TOOLS };
 
 /** The service Composio's own tools are named for (COMPOSIO_REMOTE_WORKBENCH → composio). */
 export const APP_SANDBOX_SERVICE = "composio";
 
 /** A bot asked to run code in the apps' sandbox below Full access, with its apps limited, or inside a batch. */
-export const APP_SANDBOX_REFUSAL = "This call was not performed. A bot runs code in the apps' sandbox only at Full access, only by "
-  + "calling COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL or a batch of "
-  + "requests), and only after the person approves that run. It never runs while the bot's settings limit its connected apps, such as "
-  + "an app set to read only, because that code could reach past the limit. Use a direct app tool, or tell the person what this needs.";
+export const APP_SANDBOX_REFUSAL = "This call was not performed. Running code in the apps' sandbox is not available on OpenMausBot's "
+  + "connected-apps service. With the person's own Composio key, a bot runs it only at Full access, only by calling "
+  + "COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL), and only after the "
+  + "person approves that run. It never runs while the bot's settings limit its connected apps, such as an app set to read only, "
+  + "because that code could reach past the limit. Use a direct app tool, or tell the person what this needs.";
+
+/** A JSON-RPC batch: the checks here read one request, so more than one at a time is never sent on. */
+export const BATCH_REFUSAL = "This request was not performed. Send one request at a time: batches of requests are not accepted.";
 
 const OPAQUE_CODE_REFUSAL = "OpenMausBot cannot verify this code against this bot's tool grants. Use a direct app tool.";
 
@@ -29,46 +35,40 @@ type SandboxBot = { connectorScopes?: unknown; connectorTools?: unknown };
 export const appSandboxAllowed = (bot: { connectorScopes?: unknown }): boolean => bot.connectorScopes === undefined;
 
 /** The relay's rule for the apps' sandbox, judged again each time it is asked (at dispatch too, with the bot as it is then).
- * `offered`: the turn runs at Full access and the bot's scopes limit nothing, so its requests go to the Session that has the
- * sandbox. `open`: this request is a direct call (`direct`) on such a turn. `refused`: the request must not go out. That is
+ * `available`: the bot's apps run on the person's own Composio key and the turn is at Full access. `open`: this request is a
+ * direct call (`direct`), it is available, and the bot's scopes limit nothing. `refused`: the request must not go out. That is
  * any bot's sandbox call that is not open or that hides inside another tool or a batch, and any other code call (`opaque`)
  * by a bot with per-app grants. `refusal` is what the bot is told. */
-export function appSandboxRule(frame: unknown, fullAccess: () => boolean): {
+export function appSandboxRule(frame: unknown, available: () => boolean): {
   direct: boolean;
-  offered(bot: SandboxBot): boolean;
   open(bot: SandboxBot): boolean;
   refused(bot: SandboxBot, opaque: boolean): boolean;
   refusal: string;
 } {
   const use = appSandboxUse(frame);
   const direct = use === "direct";
-  const offered = (bot: SandboxBot) => appSandboxAllowed(bot) && fullAccess();
-  const open = (bot: SandboxBot) => direct && offered(bot);
+  const open = (bot: SandboxBot) => direct && appSandboxAllowed(bot) && available();
   return {
-    direct, offered, open,
+    direct, open,
     refused: (bot, opaque) => use === "hidden" || (direct && !open(bot)) || (opaque && bot.connectorTools !== undefined && !open(bot)),
     refusal: use === "none" ? OPAQUE_CODE_REFUSAL : APP_SANDBOX_REFUSAL,
   };
 }
 
-/** The last check before a request leaves for Composio (composio.relayMcp). Security: `sandbox` is true only from a bot's
- * relay, for a turn the sandbox is offered to and, for a sandbox call, a run the person approved. Any other caller's sandbox
- * call, and one hidden inside another tool or a batch of requests (which no check upstream of here reads), is answered here
- * and never sent. */
-export function appSandboxRelayRefusal(payload: unknown, sandbox: boolean): { status: number; bytes: Uint8Array; contentType: string } | null {
+/** The last check before a request leaves for Composio (composio.relayMcp). Security: `allowed` is true only from a bot's
+ * relay, on the person's own Composio key, for a run the person approved on a card. Any other caller's sandbox call is answered
+ * here and never sent: the managed connection service has no sandbox. So is one hidden inside another tool, and any batch of
+ * requests, which no check upstream of here reads. */
+export function appSandboxRelayRefusal(payload: unknown, allowed: boolean): { status: number; bytes: Uint8Array; contentType: string } | null {
   const use = appSandboxUse(payload);
-  if (use === "none" || (use === "direct" && sandbox)) return null;
+  if (!Array.isArray(payload) && (use === "none" || (use === "direct" && allowed))) return null;
   const id = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as { id?: unknown }).id ?? null : null;
-  const answer = { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: APP_SANDBOX_REFUSAL }], isError: true } };
+  const text = Array.isArray(payload) && use === "none" ? BATCH_REFUSAL : APP_SANDBOX_REFUSAL;
+  const answer = { jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } };
   return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(answer)), contentType: "application/json" };
 }
 
-/** Marks a request to the managed connection service for the installation's sandbox Session, and names the route. The
- * service keeps the sandbox in a Session of its own, so the two routes never share a transport session. */
-export function appSandboxRoute(headers: Headers, sandbox: boolean): string {
-  if (sandbox) headers.set(APP_SANDBOX_HEADER, "1");
-  return sandbox ? "managed-mcp-sandbox" : "managed-mcp";
-}
+export { withheldFileLinks } from "./connector-file-links.ts";
 
 /** The only Composio meta-tool whose arguments name target tools. */
 export const COMPOSIO_MULTI_EXECUTE_TOOL = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -121,10 +121,12 @@ export function connectorCallFromFrame(payload: unknown): ConnectorCall {
   if (!params || typeof params !== "object" || Array.isArray(params)) {
     return { kind: "unrecognized", invoked: "tools/call", reason: "the call carried no params object" };
   }
-  const name = (params as { name?: unknown }).name;
-  if (typeof name !== "string" || !name) {
+  const given = (params as { name?: unknown }).name;
+  if (typeof given !== "string" || !given) {
     return { kind: "unrecognized", invoked: "tools/call", reason: "the call named no tool" };
   }
+  // Composio reads a name in any letter case; so does every check from here on.
+  const name = canonicalToolName(given);
   if (name === COMPOSIO_MULTI_EXECUTE_TOOL) {
     return multiExecuteCall(name, (params as { arguments?: unknown }).arguments);
   }
@@ -158,12 +160,12 @@ function multiExecuteCall(invoked: string, args: unknown): ConnectorCall {
       if (typeof slug !== "string" || !slug) {
         return { kind: "unrecognized", invoked, reason: "an entry in the tools list named no tool_slug" };
       }
-      names.push(slug);
+      names.push(canonicalToolName(slug));
     }
     return { kind: "tools", invoked, names };
   }
   if (typeof singleSlug === "string" && singleSlug) {
-    return { kind: "tools", invoked, names: [singleSlug] };
+    return { kind: "tools", invoked, names: [canonicalToolName(singleSlug)] };
   }
   return { kind: "unrecognized", invoked, reason: "the arguments named no tools to execute" };
 }

@@ -30,26 +30,29 @@ server with a Composio project key remains the no-Cloudflare self-host path.
 Set `REGISTRATION_MODE` to `closed` to stop issuing new installation tokens
 without affecting existing users.
 
-## The apps' sandbox is off by default
+## The apps' sandbox is never available here
 
 Composio's code tools (`COMPOSIO_REMOTE_WORKBENCH`, `COMPOSIO_REMOTE_BASH_TOOL`) run on Composio's servers, reach
-every connected app, and can put a file in Composio's storage behind a link anyone can open. So:
+every connected app, and can put a file in Composio's storage behind a link anyone can open. This service has no way
+to turn them on:
 
-- Every installation's Session is created with `workbench: { enable: false }`. `installations.sandbox_off_session_id`
-  records the Session known to be made that way; a `session_id` from before (made with Composio's default, the
-  sandbox on) is replaced the next time the installation makes any request, and its old Session is never used again.
-- `POST /v1/mcp` reads each request and answers a sandbox call itself, without forwarding it, unless the request
-  carries `x-omb-app-sandbox: 1`. The app's server sends that header only on a turn the person set to Full access, and
-  for a sandbox call only after the person approved that run. An older app never sends it, so it gets no sandbox.
-- A request with the header goes to the installation's second Session (`installations.sandbox_session_id`), made with
-  the sandbox on the first time it is needed. Without the header nothing reaches that Session.
-- A sandbox tool named inside another tool's arguments or in a batch of requests is always refused, and a body that is
-  not JSON is answered 400: nothing the Worker cannot read is forwarded.
+- Every Session is created with `workbench: { enable: false }`.
+- `POST /v1/mcp` parses each request and answers a sandbox call itself, never forwarding it: a code tool called
+  directly in any spelling of its name, a code-interpreter toolkit tool, or either named anywhere inside another
+  tool's arguments. No header, token or request field changes this. It holds even on a Session that still has the
+  sandbox.
+- A batch of requests (a JSON array) and a body that is not JSON are answered 400. What is forwarded is the request
+  as parsed and written out again, never the caller's bytes.
+- Existing installations: `installations.sandbox_off_session_id` records the Session known to be made without the
+  sandbox. Any other `session_id` (every one from before) is replaced the next time the installation makes a request,
+  unless Composio's own answer says that Session has no sandbox.
+- If Composio cannot make the replacement, the old Session keeps serving ordinary calls and the replacement is tried
+  again ten minutes later; the name check above still refuses the sandbox meanwhile. A new Session that Composio says
+  has the sandbox on is logged as an error (`sandbox on though it was asked off`) and not replaced again and again.
 
 Deploy order: apply `0007_app_sandbox.sql` first (additive), then the code; the CI deploy stops until it is applied.
-On a database without it the code still keeps the sandbox off and answers every sandbox call with the refusal, but it
-has nowhere to record which Session is safe, so Workers keep replacing one another's Sessions until it is applied.
-The first request of each installation after the deploy makes one new Session.
+On a database without it the sandbox is refused all the same, and each Worker instance replaces an installation's
+Session at most once. The first request of each installation after the deploy makes one new Session.
 
 ## App events (Composio triggers)
 

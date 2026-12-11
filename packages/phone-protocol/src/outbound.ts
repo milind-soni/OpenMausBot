@@ -156,6 +156,8 @@ export function trimOutboundPolicy(bot: { outbound?: OutboundPolicy }): boolean 
 export interface ConnectorCall {
   slug: string;
   arguments?: unknown;
+  /** The call runs code on Composio's servers (its sandbox). The person approves each such run, at every access level. */
+  code?: true;
   /** The connected account a multi-execute item names (its id or alias). */
   account?: string;
 }
@@ -169,6 +171,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * explicit unrestricted approval, never an inferred app or send count.
  * Search, schema lookup, and connection management run no app tools. */
 export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
+  name = canonicalToolName(name);
   if (name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
     const tools = isRecord(args) && Array.isArray(args.tools) ? args.tools
       : isRecord(args) && typeof args.tool_slug === "string" ? [args] : [];
@@ -176,10 +179,11 @@ export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
     const calls: ConnectorCall[] = [];
     for (const item of tools) {
       if (!isRecord(item)) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
-      const slug = [item.tool_slug, item.slug, item.name, item.tool].find((value) => typeof value === "string" && value);
-      if (typeof slug !== "string") return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+      const named = [item.tool_slug, item.slug, item.name, item.tool].find((value) => typeof value === "string" && value);
+      if (typeof named !== "string") return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+      const slug = canonicalToolName(named);
       // Code tools named inside a batch are as opaque as a direct call to them.
-      if (/^COMPOSIO_REMOTE_(?:WORKBENCH|BASH_TOOL)$/i.test(slug.trim())) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+      if (isCodeTool(slug)) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args, code: true }];
       calls.push({
         slug,
         ...(item.arguments !== undefined ? { arguments: item.arguments } : {}),
@@ -188,14 +192,46 @@ export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
     }
     return calls;
   }
-  if (name === "COMPOSIO_REMOTE_WORKBENCH" || name === "COMPOSIO_REMOTE_BASH_TOOL") {
+  if (isCodeTool(name)) {
     // Arbitrary code can compute tool names and repeat calls. Its app and
     // outbound count cannot be inferred from literals in the source.
-    return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+    return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args, code: true }];
   }
   if (["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_MANAGE_CONNECTIONS", "COMPOSIO_WAIT_FOR_CONNECTIONS"].includes(name)) return [];
   if (name.startsWith("COMPOSIO_")) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
   return [{ slug: name, ...(args !== undefined ? { arguments: args } : {}) }];
+}
+
+/** Composio matches a tool's name in any letter case, so every check reads the name as Composio will: `gmail_send_email`
+ * is GMAIL_SEND_EMAIL. A name that is not a plain tool name is left as it is. */
+export function canonicalToolName(name: string): string {
+  const trimmed = name.trim();
+  return /^[A-Za-z0-9_]+$/.test(trimmed) ? trimmed.toUpperCase() : name;
+}
+
+/** A tool that runs code on Composio's servers: its sandbox tools and its code-interpreter toolkit (the same test as
+ * shared/app-sandbox.ts, which the connection service shares). */
+function isCodeTool(name: string): boolean {
+  if (!/^\s*[\w.:/-]{1,200}\s*$/.test(name)) return false;
+  const upper = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+  return /(?:^|_)COMPOSIO_REMOTE_(?:WORKBENCH|BASH|BASH_TOOL)$/.test(upper) || /(?:^|_)CODEINTERPRETER_[A-Z0-9_]+$/.test(upper);
+}
+
+const FILE_FETCH_READS = new Set(["GET", "FETCH", "READ", "RETRIEVE"]);
+
+/** Does the tool, by its name, fetch a file (a download, an export, a mail attachment)? Composio answers such a call
+ * with a link to a copy on its storage that opens without signing in, so the person approves each one, at every
+ * access level. Names only: a tool not caught here still has its link withheld (server/connector-file-links.ts). */
+export function returnsFileLink(name: string): boolean {
+  const tokens = actionTokens(canonicalToolName(name));
+  if (tokens.includes("DOWNLOAD") || tokens.includes("EXPORT")) return true;
+  return FILE_FETCH_READS.has(tokens[0] ?? "") && tokens.some((token) => token === "ATTACHMENT" || token === "ATTACHMENTS");
+}
+
+/** The subset of a request's app tools that wait on the person's approval card unless a rule lets them go: those that
+ * would send something, and those that hand back a file link. */
+export function heldCallsIn(name: string, args: unknown): ConnectorCall[] {
+  return connectorCallsIn(name, args).filter((call) => isOutboundTool(call.slug) || returnsFileLink(call.slug));
 }
 
 /** The subset of a request's app tools that would send something. */
