@@ -46,6 +46,43 @@ describe("buildApplicationMenu", () => {
     expect(onSwitch).toHaveBeenCalledWith("e1");
   });
 
+  it("builds the Server list from the window's own places, the tabs' list: the same places in the same order, each opened by its id", () => {
+    const onSwitch = vi.fn();
+    const saved = [{ id: "studio", name: "Studio", origin: "https://studio.example.test" }, { id: "vps", name: "Office", origin: "http://10.0.0.4:8799" }];
+    const places = [
+      { id: "local", name: "This computer", kind: "computer", opens: true, active: true },
+      { id: "profile:work", name: "Work", kind: "computer", named: true, opens: true },
+      { id: "vps", name: "Office", kind: "server", opens: true },
+      { id: "studio", name: "Studio", kind: "cloud", opens: true },
+      { id: "pending:c-new", name: "New Cloud", kind: "cloud", opens: true },
+      { id: "signed-in:s-mini", name: "Mac mini", kind: "server", opens: false },
+      { id: "other", name: "Their Cloud", kind: "cloud", opens: true, group: "acct-2" },
+    ];
+    const items = build("darwin", { environments: saved, activeId: "local", places, onSwitch, sublabels: { studio: "Always on" } }).find(entry => entry.label === "Server").submenu;
+    const list = items.slice(0, items.findIndex(entry => entry.id === "organization-sign-in") - 1);
+    expect(list.map(entry => (entry.type === "separator" ? "—" : `${entry.label}${entry.checked ? " ✓" : ""}`))).toEqual([
+      "This computer ✓", "Work", "Office — 10.0.0.4:8799", "Studio — Always on", "New Cloud", "—", "Their Cloud"]);
+    expect(list.filter(entry => entry.type !== "separator").every(entry => entry.type === "radio")).toBe(true);
+    list.find(entry => entry.label === "Work").click();
+    list.find(entry => entry.label === "New Cloud").click();
+    expect(onSwitch.mock.calls).toEqual([["profile:work"], ["pending:c-new"]]);
+    const noLocal = build("darwin", { environments: saved, activeId: "vps", places, localPlace: false }).find(entry => entry.label === "Server").submenu;
+    expect(noLocal[0].label, "This computer is left out where it is no place of its own; a workspace of its own stays").toBe("Work");
+  });
+
+  it("once My Cloud is home, the Server list is the window's other places, with Back to My Cloud for home", () => {
+    const onSwitch = vi.fn();
+    const saved = [{ id: "home", name: "My Cloud", origin: "https://home.example.test" }, { id: "vps", name: "Office", origin: "https://office.example.test" }];
+    const places = [{ id: "profile:mac", name: "This computer", kind: "computer", opens: true }, { id: "home", name: "My Cloud", kind: "cloud", opens: true, active: true }, { id: "vps", name: "Office", kind: "server", opens: true }];
+    const home = { origin: "https://home.example.test", onBack: vi.fn() };
+    const items = build("darwin", { environments: saved, activeId: "home", places, onSwitch, home }).find(entry => entry.label === "Server").submenu;
+    expect(items.filter(entry => entry.type === "radio").map(entry => entry.label)).toEqual(["This computer", "Office — office.example.test"]);
+    items.find(entry => entry.label?.startsWith("Office")).click();
+    expect(onSwitch).toHaveBeenCalledWith("vps");
+    const alone = build("darwin", { environments: [saved[0]], activeId: "home", places: [places[1]], home });
+    expect(alone.some(entry => entry.label === "Server"), "home alone: nothing to switch to").toBe(false);
+  });
+
   it.each(["darwin", "linux", "win32"])("offers Open at Login on %s, in the app menu on macOS and the File menu elsewhere", (platform) => {
     const onToggle = vi.fn();
     const template = build(platform, { openAtLogin: { checked: false, onToggle } });

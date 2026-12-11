@@ -42,7 +42,7 @@ import { CloudTile } from "./cloud-buy/parts";
 import { usageBridge } from "./CloudUsageMeter";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
 import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
-import { railShown, usePlaces } from "@/lib/places";
+import { railShown, usePlaces, type RailState } from "@/lib/places";
 import { railTabsSupported } from "@/lib/chrome-rail";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -632,6 +632,10 @@ export function usePlanEntry(session: SessionState | null): PlanEntry | null {
  * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), not while the places are tabs in
  * the window's top bar (`tabs`), which have no foot, and not on an app too old for the foot, beside which a newer Cloud's
  * page keeps them. */
+/** Switch place stays in the account menu while the places are tabs in the top bar, so there is a second way to switch;
+ * beside the rail at the window's edge it isn't offered twice. */
+export const switchPlaceOffered = (places: RailState): boolean => !railShown(places) || places.tabs === true;
+
 export function railFootBeside(besideRail: boolean, circle: boolean, tabs = false): boolean {
   return besideRail && !circle && !tabs && typeof window.ogb?.rail?.onAct === "function";
 }
@@ -663,7 +667,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const profile = profileForSession(configProfile, session);
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
-  const besideRail = railShown(usePlaces());
+  const places = usePlaces(), besideRail = railShown(places);
   const sidebarShortcuts = railFootBeside(besideRail, circle, windowFramed(useDesktopCapabilities().capabilities) && railTabsSupported());
   const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
@@ -695,7 +699,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     },
     invite: invite ? () => void openExternalLink(invite) : null,
     plan: plan ? { key: "plan", label: t("settings.page.plan"), ...(plan.line ? { subtitle: plan.line } : {}), icon: <CreditCard size={16} />, onSelect: plan.open } : null,
-    switchPlace: !besideRail && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
+    switchPlace: switchPlaceOffered(places) && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),
     // Simple's own places to go, at every width: the phone's round avatar has them too.

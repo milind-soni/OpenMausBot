@@ -80,18 +80,64 @@ it("a click on a tab switches to that place through main, and a right-click open
   expect(expand, "the view covers the window while the menu is open").toHaveBeenLastCalledWith(true);
 });
 
-it("folds to marks alone when the names don't fit the bar, and names them again in a wider one", async () => {
+it("folds to marks when the names don't fit the bar, all but the place on screen, and names them again in a wider one", async () => {
   // happy-dom lays nothing out: say the row overflows.
   Object.defineProperty(HTMLElement.prototype, "scrollWidth", { configurable: true, get: () => 900 });
   await mount();
   expect(tabs()!.getAttribute("data-place-tabs")).toBe("marks");
-  expect(host.querySelector("[data-place-tab-name]")).toBeNull();
+  expect(tab("home")!.querySelector("[data-place-tab-name]")).toBeNull();
   expect(tab("home")!.className).toContain("w-7");
   expect(tab("home")!.getAttribute("aria-label"), "still named for a screen reader").toBe("My Cloud: needs you, Cloud");
   delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
   await act(async () => tell({ ...ROOM, width: 900 }));
   expect(tabs()!.getAttribute("data-place-tabs")).toBe("named");
   expect(host.querySelectorAll("[data-place-tab-name]")).toHaveLength(2);
+});
+
+it("folded, the place on screen keeps its name, cut short if it must be; the others are marks alone", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollWidth", { configurable: true, get: () => 900 });
+  rail = { ...rail, places: [...TWO, place("vps", "Office", { kind: "server" })] };
+  await mount();
+  expect(tabs()!.getAttribute("data-place-tabs")).toBe("marks");
+  expect([...host.querySelectorAll("[data-place-tab]")].map((node) => node.querySelector("[data-place-tab-name]")?.textContent ?? null)).toEqual(["This computer", null, null]);
+  expect(tab("local")!.className.split(" "), "it gives way before the marks do").toEqual(expect.arrayContaining(["max-w-44", "min-w-7", "shrink"]));
+  expect(tab("home")!.className.split(" ")).toEqual(expect.arrayContaining(["w-7", "shrink-0"]));
+  // A click names the place being opened instead, at once.
+  workspaces.open.mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () => { tab("vps")!.click(); await Promise.resolve(); });
+  expect([...host.querySelectorAll("[data-place-tab]")].map((node) => node.querySelector("[data-place-tab-name]")?.textContent ?? null)).toEqual([null, null, "Office"]);
+});
+
+it("a place that can't be used is a quiet tab: offline, ended, its sign-in over or this app's access removed; its mark and name faded", async () => {
+  rail = { ...rail, places: [TWO[0]!, place("off", "Studio", { offline: true }), place("old", "Old", { ended: true }), place("theirs", "Theirs", { signIn: true, email: "b@example.test", group: "b" }),
+    place("vps", "Office", { kind: "server", reach: "access-removed" }), place("behind", "Behind", { kind: "server", reach: "needs-update" }), place("fine", "Fine")] };
+  await mount();
+  const quiet = (id: string) => tab(id)!.hasAttribute("data-place-tab-quiet");
+  expect(["local", "off", "old", "theirs", "vps", "behind", "fine"].filter(quiet)).toEqual(["off", "old", "theirs", "vps"]);
+  for (const id of ["off", "old", "theirs", "vps"]) {
+    expect(tab(id)!.querySelector("[data-place-tab-name]")!.className, id).toContain("opacity-55");
+    expect(tab(id)!.querySelector(".grayscale"), `${id}: its mark fades as the rail's tile does`).not.toBeNull();
+  }
+  expect(tab("off")!.querySelector("[data-rail-offline]")).not.toBeNull();
+  expect(tab("old")!.querySelector("[data-rail-ended]")).not.toBeNull();
+  expect(tab("fine")!.querySelector(".grayscale")).toBeNull();
+  expect(tab("fine")!.querySelector("[data-place-tab-name]")!.className).not.toContain("opacity-55");
+  expect(tab("off")!.title, "the tooltip still says which").toBe("Studio: offline");
+  expect(tab("theirs")!.title).toContain("Sign in again");
+});
+
+it("a switch main started elsewhere (the menu bar's Server list) shows on its tab as a click does, until main is done", async () => {
+  await mount();
+  expect(tab("home")!.hasAttribute("aria-busy")).toBe(false);
+  rail = { ...rail, switching: { id: "home" } };
+  await act(async () => { await refreshPlaces(); });
+  expect(tab("home")!.getAttribute("aria-busy")).toBe("true");
+  expect(tab("home")!.querySelector("[data-place-tab-busy]"), "its spinner").not.toBeNull();
+  expect(tab("home")!.className, "and it reads as chosen").toContain("bg-ink/[0.08]");
+  expect(host.querySelector("[data-rail-veil]"), "the page beside stays in view: only a click on the rail covers it").toBeNull();
+  rail = { places: rail.places, add: rail.add };
+  await act(async () => { await refreshPlaces(); });
+  expect(tab("home")!.hasAttribute("aria-busy")).toBe(false);
 });
 
 it("past eight, ⋯ at the tabs' end opens the searchable list under it", async () => {

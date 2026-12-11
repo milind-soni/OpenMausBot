@@ -1497,8 +1497,8 @@ function refreshApplicationMenu() {
   Menu.setApplicationMenu(
     buildApplicationMenu({
       environments: environmentsState.environments,
-      activeId: environmentsState.activeId,
-      onSwitch: (id) => void workspaceMenuAction(() => switchEnvironment(id)),
+      activeId: environmentsState.activeId, places: (() => { try { return railList(); } catch { return null; } })(),
+      onSwitch: (id) => void workspaceMenuAction(() => rail.open(id)),
       onAddFromClipboard: () => void addServerFromClipboard(),
       onConnect: () => void workspaceMenuAction(openWorkspaceSettings),
       onOrganizationSignIn: () => queueOrganizationEntry("openmausbot://organization"),
@@ -2592,7 +2592,7 @@ const railActs = (event, id) => chromeRail.owns(event) || (senderIsLocal(event) 
   guard: handler => (event, ...args) => (chromeRail.owns(event) ? handler(event, ...args) : workspaceOnly(handler)(event, ...args)),
   lists: event => chromeRail.owns(event), acts: railActs, trusted: event => chromeRail.owns(event) || senderIsLocal(event), beside: () => chromeRail.shown(), tabs: () => chromeRail.tabs() !== null,
   targets: () => [mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null, { send: channel => chromeRail.send(channel), isDestroyed: () => false }],
-  places: railList, ask: placeSwitch.ask, switching: placeSwitch.target, open: openPlace, makeHome: id => ownHome.start(id), forget: id => forgetEnvironment(id, false, true), rename: (id, name) => { const next = withPlaceName(environmentsState, id, name); if (next) persistEnvironments(next); return Boolean(next); }, openProfile: (id, stale = () => false) => workspaceMenuAction(async () => { await cleanWorkspace.settled(); if (stale()) return; const opened = await localProfiles.open(id, stale); railChanged(); if (opened === false) throw new Error(nativeT("native.places.profileFailed")); }), local: localProfiles,
+  places: railList, ask: placeSwitch.ask, switching: placeSwitch.target, listChanged: () => refreshApplicationMenu(), open: openPlace, makeHome: id => ownHome.start(id), forget: id => forgetEnvironment(id, false, true), rename: (id, name) => { const next = withPlaceName(environmentsState, id, name); if (next) persistEnvironments(next); return Boolean(next); }, openProfile: (id, stale = () => false) => workspaceMenuAction(async () => { await cleanWorkspace.settled(); if (stale()) return; const opened = await localProfiles.open(id, stale); railChanged(); if (opened === false) throw new Error(nativeT("native.places.profileFailed")); }), local: localProfiles,
   add: { choices: () => ({ cloud: cloudOffersAllowed(), link: !desktopRemoteAccess, address: !desktopRemoteAccess && !homeWindow.cloudOrigin(), account: !desktopRemoteAccess && Boolean(accounts.view().active) }),
     probe: serverConnect.probe, tailscalePeers: () => listTailscalePeers(), run: (choice, link, code) => (choice === "link" ? (link ? (code === null ? connectHostedWorkspace(link) : serverConnect.connect(link, code)) : addServerFromClipboard()) : choice === "address" ? openWorkspaceSettings() : homeWindow.cloudOrigin() ? undefined : openCloudAdd("app_menu")) } });
 const announceAddedCloud = createAddedCloudNotice({ t: nativeT, Notification, focused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()), sheetOpen: rail.sheetOpen,
@@ -2634,7 +2634,7 @@ ipcMain.handle("environments:state", localWorkspaceOnly("environments:state", (e
   activeId: environmentsState.activeId,
   environments: environmentsState.environments,
 })));
-ipcMain.handle("environments:switch", localWorkspaceOnly("environments:switch", (_event, id) => switchEnvironment(typeof id === "string" ? id : LOCAL_ID))); const newBotThere = createNewBotThere({ open: id => workspaceMenuAction(() => switchEnvironment(id)), shown: () => { const page = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null; return page && !page.isLoadingMainFrame() ? page.getURL() : null; }, waking: url => homeOfUrl(url) === "waking", send: (...args) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(...args); } }); installNewBotThere({ ipcMain, guard: localWorkspaceOnly, saved: () => environmentsState.environments, cloudOrigin: () => myCloud(), there: newBotThere, t: nativeT, inPlace: entry => placesTogether.newBotInPlace("computer", entry.id) });
+ipcMain.handle("environments:switch", localWorkspaceOnly("environments:switch", (_event, id) => placeSwitch.ask(typeof id === "string" ? id : LOCAL_ID, stale => switchEnvironment(typeof id === "string" ? id : LOCAL_ID, stale)))); const newBotThere = createNewBotThere({ open: id => workspaceMenuAction(() => switchEnvironment(id)), shown: () => { const page = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null; return page && !page.isLoadingMainFrame() ? page.getURL() : null; }, waking: url => homeOfUrl(url) === "waking", send: (...args) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(...args); } }); installNewBotThere({ ipcMain, guard: localWorkspaceOnly, saved: () => environmentsState.environments, cloudOrigin: () => myCloud(), there: newBotThere, t: nativeT, inPlace: entry => placesTogether.newBotInPlace("computer", entry.id) });
 ipcMain.handle("environments:create", localWorkspaceOnly("environments:create", (_event, name, dataDir) => createLocalEnvironment(
   typeof name === "string" ? name : "",
   typeof dataDir === "string" ? dataDir : undefined,
@@ -2665,7 +2665,7 @@ ipcMain.handle("workspaces:menu", workspaceOnly(async (event, from) => {
   try {
     await cloudOffersReady();
     const menu = Menu.buildFromTemplate(workspaceMenuTemplate(environmentsState, {
-      onSwitch: (id) => void workspaceMenuAction(() => switchEnvironment(id)),
+      onSwitch: (id) => void workspaceMenuAction(() => placeSwitch.ask(id, stale => switchEnvironment(id, stale))),
       onConnect: () => void workspaceMenuAction(openWorkspaceSettings),
       onForget: (id) => void workspaceMenuAction(() => forgetEnvironment(id)),
       ...cloudMenuOptions(from === "howto" ? "app_howto" : "app_menu"),
