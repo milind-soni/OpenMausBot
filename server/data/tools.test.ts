@@ -483,7 +483,7 @@ describe("data_show", () => {
     const card = sheet.card("c_1")!;
     expect(card).toMatchObject({ status: "ready", result: "c_1", rowCount: 12, truncated: false, by: "bot", sql: "SELECT * FROM orders" });
     expect(card.columns).toHaveLength(2);
-    expect(database.calls.find((call) => call.method === "materialise")).toMatchObject({ sql: `SELECT * FROM (SELECT * FROM orders\n) LIMIT ${DATA_LIMITS.showTableRowsMax}`, name: "c_1" });
+    expect(database.calls.find((call) => call.method === "materialise")).toMatchObject({ sql: `SELECT * FROM (SELECT * FROM orders\n) LIMIT ${DATA_LIMITS.showTableRowsMax + 1}`, name: "c_1" });
   });
 
   it("points a card at a loaded table through resolveTable", async () => {

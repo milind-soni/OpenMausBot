@@ -3,6 +3,7 @@ import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartpho
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
+import { googleService } from "../../shared/google-mcp";
 import { POSTIZ_SERVER } from "../../shared/postiz";
 
 export interface HostedMcpApp {
@@ -159,9 +160,9 @@ export function hostedConnections(
   ])) as HostedConnections;
 }
 
-/** A server of the person's own: a hosted app's, and Postiz's, show as their own cards instead. */
+/** A server of the person's own: a hosted app's, Postiz's and the Google services show as their own cards instead. */
 export function ownMcpServer(server: ServerAddress & { name: string }): boolean {
-  return server.url === undefined || !(hostedMcpApp(server) || server.name === POSTIZ_SERVER);
+  return server.url === undefined || !(hostedMcpApp(server) || server.name === POSTIZ_SERVER || googleService(server.name, server.url));
 }
 
 /** The one rule for "connected" for such a server: on, and signed in if it takes a sign-in. */

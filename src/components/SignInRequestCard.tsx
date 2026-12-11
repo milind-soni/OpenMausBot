@@ -34,6 +34,7 @@ type CardProps = {
   message: Message;
   /** False when the host already pins the card in a reserved slot outside the scrollport. */
   stays?: boolean;
+  onSettled?: () => void;
 };
 
 /** A bot's handoff (its own instruction) or a site sign-in. */
@@ -43,7 +44,7 @@ export function SignInRequestCard(props: CardProps) {
 
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
-export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true }: CardProps) {
+export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true, onSettled }: CardProps) {
   const dispatch = useStoreDispatch();
   const card = message.signIn!;
   // A login saved here is kept to every bot this browser signs in (server/bot-logins.ts cardBots).
@@ -73,6 +74,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
     setLocalError(null);
     try {
       await answerSignIn(ref, choice);
+      onSettled?.();
       returnFocusToComposer();
     } catch (cause) {
       setLocalError(cause instanceof Error ? cause.message : String(cause));
@@ -166,7 +168,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
           <bdi dir="auto">“{card.reason}”</bdi> <span className="text-ink-tertiary">— {botName}</span>
         </blockquote>
       )}
-      {canSave && !saving && <div className="mt-2.5"><VaultChoices kind="login" botId={botId} botName={botName} threadId={threadId} messageId={message.id} /></div>}
+      {canSave && !saving && <div className="mt-2.5"><VaultChoices kind="login" botId={botId} botName={botName} threadId={threadId} messageId={message.id} onUsed={onSettled} /></div>}
       {saving ? (
         <div className="mt-2.5" data-testid="sign-in-save">
           <p className="mb-2 text-[13px] leading-snug text-ink-secondary">{mates.length
@@ -176,6 +178,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
             onSubmit={async (fields) => {
               await saveLoginFromCard({ botId, threadId, messageId: message.id }, fields, alsoThere ? target?.signInHost : undefined);
               setSaving(false);
+              onSettled?.();
               returnFocusToComposer();
             }}>
             {target?.signInHost && (

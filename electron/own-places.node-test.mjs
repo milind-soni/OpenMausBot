@@ -22,7 +22,7 @@ const saved = (id, origin, more = {}) => ({ id, kind: "remote", name: `Server ${
 
 function setup(over = {}) {
   const f = {
-    switch: "switch" in over ? over.switch : { v: 1, on: true }, seen: over.seen ?? null, seenWrites: 0, seenReads: 0, flag: over.flag ?? true,
+    switch: "switch" in over ? over.switch : { v: 1, on: true }, seen: over.seen ?? null, seenWrites: 0, seenReads: 0,
     environments: over.environments ?? [saved("a", A)], servers: over.servers ?? { [A]: own(ID_A) }, tunnels: over.tunnels ?? null, home: null,
     asked: [], local: [], cloudAsked: 0, changes: 0, clock: 1_000_000, focused: true, tick: null, computer: "computer" in over ? over.computer : "computer:/data",
   };
@@ -32,7 +32,6 @@ function setup(over = {}) {
     cloud: () => ({ origin: CLOUD, account: "acct-a", asleep: false }), computer: () => f.computer, powerChecked: async () => true,
     local: async (route) => {
       f.local.push(route);
-      if (route === "/api/config") return response(200, { features: { allPlaces: f.flag } });
       if (route === "/.well-known/openmausbot/environment") return response(200, { environmentId: SELF });
       return response(200, { bots: [bot("here", "Here")] });
     },
@@ -223,23 +222,13 @@ test("a sign-in that ended there reads as signed out and keeps the rows; a serve
   assert.equal(f.servers_(await f.look())[0].state, "outdated");
 });
 
-test("with the flag off nothing new is read, kept or sent, and the state is today's", async () => {
-  const off = setup({ flag: false }), plain = setup({ own: false });
-  const twice = async (f) => { const first = await f.look(); f.later(); f.tick(); return [first, await f.look()]; };
-  const [state, later] = await twice(off);
-  assert.deepEqual([state, later], await twice(plain));
-  assert.equal("places" in state, false);
-  assert.deepEqual([off.asked, off.seenReads, off.seenWrites], [[], 0, 0]);
-  assert.equal(off.cloudAsked, plain.cloudAsked, "My Cloud is read as it was");
-  assert.equal(off.together.ownPlaces().place(KEY_A), null);
-  const kept = JSON.stringify(off.switch);
-  assert.throws(() => off.together.setPlace("computer", "cloud", false));
-  assert.equal(JSON.stringify(off.switch), kept, "and no place is turned off in the switch's file");
+test("with no places of the person's own wired in, no place can be turned off", async () => {
+  const plain = setup({ own: false });
+  await plain.look();
   assert.throws(() => plain.together.setPlace("computer", "cloud", false));
-  assert.deepEqual(off.local.filter((route) => route !== "/api/config"), plain.local, "this computer's server is asked for the flag and nothing else new");
 });
 
-test("with the switch off, or never chosen, nothing is asked at all: not the flag, not a server, not the file", async () => {
+test("with the switch off, or never chosen, nothing is asked at all: not this computer's server, not a server, not the file", async () => {
   for (const kept of [{ v: 1, on: false }, null, { v: 1, choices: { "acct-a": false } }]) {
     const f = setup({ switch: kept, seen: { v: 1, pins: { a: ID_A }, seen: { "acct-a": { [KEY_A]: { name: "Server a", kind: "own-server", lastSeenAt: 5, bots: [] } } } } });
     const state = await f.look();
@@ -259,16 +248,6 @@ test("turning the switch off forgets every server's rows, here and in the file, 
   f.later();
   await f.look();
   assert.equal(f.asked.length, asked);
-});
-
-test("the flag turned off while listing drops the list", async () => {
-  const f = setup();
-  assert.equal((await f.look()).places.length, 3);
-  f.flag = false;
-  f.later();
-  const state = await f.look();
-  assert.equal(state.places, undefined);
-  assert.equal(f.together.ownPlaces().row(KEY_A, "ada"), null);
 });
 
 test("a place turned off in `places` is named, never asked and lists no bots; the switch file keeps what it does not know", async () => {
@@ -422,12 +401,11 @@ test("the file is read back strictly, and written for this person only", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("while every place works together, each server says how its links stand, and Settings' commands go only between places listed and on", async () => {
+test("each server says how its links stand, and Settings' commands go only between places listed and on", async () => {
   const sets = [];
   const between = { read: async () => [{ from: "cloud", to: KEY_A, on: false, state: "ready" }], set: async (...args) => { sets.push(args); return []; } };
   const lent = [];
-  let together = true;
-  const f = setup({ links: { place: (key, id) => (together && key === KEY_A && id === ID_A ? { link: "linked", cloud: "asleep" } : null), commands: () => (together ? between : null), cloudsHere: async (on) => { lent.push(on); } } });
+  const f = setup({ links: { place: (key, id) => (key === KEY_A && id === ID_A ? { link: "linked", cloud: "asleep" } : null), commands: () => between, cloudsHere: async (on) => { lent.push(on); } } });
   const state = await f.look();
   assert.deepEqual(state.places.find((place) => place.key === KEY_A).link, { link: "linked", cloud: "asleep" });
   assert.equal(state.places.some((place) => place.key !== KEY_A && "link" in place), false, "only a server says it");
@@ -448,9 +426,9 @@ test("while every place works together, each server says how its links stand, an
   assert.equal("link" in ((await f.look()).places.find((place) => place.key === KEY_A) ?? {}), false);
   await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_A, true), /this computer's page/);
   f.together.setPlace("computer", KEY_A, true);
-  // The flag off: no line, and no switch.
-  together = false;
-  assert.equal("link" in (await f.look()).places.find((place) => place.key === KEY_A), false);
+  // The person's places apart: no line, and no switch.
+  f.together.set("computer", false);
+  assert.equal((await f.look()).places, undefined);
   assert.deepEqual(await f.together.commandsBetween("computer"), []);
   await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_A, true), /this computer's page/);
   await assert.rejects(f.together.setCommandsBetween("computer", "cloud", "computer", true), /this computer's page/);
@@ -458,7 +436,7 @@ test("while every place works together, each server says how its links stand, an
   assert.deepEqual(lent, [true]);
 });
 
-test("a read outside the minute's pacing, after a bot was made at a place, lists it at once; with the list off it asks nobody", async () => {
+test("a read outside the minute's pacing, after a bot was made at a place, lists it at once; with the switch off it asks nobody", async () => {
   const f = setup();
   await f.look();
   const own = f.together.ownPlaces();
@@ -469,7 +447,7 @@ test("a read outside the minute's pacing, after a bot was made at a place, lists
   assert.equal(own.row(KEY_A, "nova")?.name, "Nova");
   assert.ok(f.askedOf(A) > before);
 
-  const off = setup({ flag: false });
+  const off = setup({ switch: { v: 1, on: false } });
   await off.look();
   await off.together.ownPlaces().again();
   assert.equal(off.asked.length, 0);
