@@ -379,6 +379,17 @@ describe("mounts and probes", () => {
     mcp.forgetServer("draw");
     expect(mcp.catalog.get("draw", draw)).toBeUndefined();
   }, 30_000);
+
+  it("logs the probe error reason when a background probe fails", async () => {
+    const probe = vi.fn<typeof probeMcpServer>(async () => ({ ok: false as const, error: "The server answered HTTP 400: Unsupported protocol version" }));
+    const { mcp, lines } = setup({
+      servers: { draw: { type: "http", url: "https://mcp.example/v1", enabled: true } },
+      probe,
+    });
+    mcp.serverChanged("draw");
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(lines).toContain("probed draw: failed (The server answered HTTP 400: Unsupported protocol version)"));
+  });
 });
 
 describe("a server whose key is kept in the Vault", () => {

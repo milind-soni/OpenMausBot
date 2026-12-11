@@ -4,7 +4,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import type { AppDocument, AppPayload } from "../../../shared/app";
-import { appBlockedLine } from "./app-blocked";
+import { appBlockedLine, appLiveHeldLine } from "./app-blocked";
 import { APP_FRAME_LIMITS } from "../../../shared/app-frame/bridge";
 import { AppDocumentError, fetchAppDocument, type AppFetchFailure } from "./app-api";
 import { APP_POOL_LIMITS, useAppPoolSlot, type AppPool } from "./app-pool";
@@ -261,6 +261,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       return blocked.reason === "signed-out" ? { text, action: { label: t("app.strip.signInAction"), onClick: signIn } } : { text };
     }
     if (payload.blocked) return { text: appBlockedLine(payload.blocked, serverName) };
+    if (payload.live && payload.liveHeld) return { text: appLiveHeldLine(payload.liveHeld, botName) };
     return null;
   })();
 
