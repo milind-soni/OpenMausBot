@@ -37,6 +37,6 @@ export function copyLine(copy: CloudCopyView): { kind: "sending" | "failed" | "d
 
 /** What a copy would carry now, in one line; null when there is nothing to say. */
 export function copyPreviewLine(preview: CloudCopyPreview | null): string | null {
-  if (!preview || !preview.bots) return null;
+  if (!preview || !(preview.bots || preview.chats || preview.automations)) return null;
   return t("cloudCopy.offer.preview", { bots: preview.bots, chats: preview.chats, automations: preview.automations });
 }

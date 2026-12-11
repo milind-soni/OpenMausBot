@@ -266,6 +266,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const kept = entry(origin), listed = new Set(theirs.items.map((item) => item.key));
     const missing = team || only ? [] : (mine?.items ?? []).filter((item) => item.kind === "bot" && item.id && !listed.has(item.key) && kept.off[item.key] !== "you");
     theirs.held = [];
+    for (const key of listed) if (kept.off[key] === "removed") delete kept.off[key]; // My Cloud holds it: it was never removed there
     if (!missing.length) return theirs;
     const bots = await read("/api/bots?messages=0").catch(() => null);
     const there = Array.isArray(bots?.bots) ? new Set(bots.bots.map((bot) => bot?.id)) : null;
@@ -963,8 +964,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (origin && typeof signature === "string") { entry(origin).dismissed = signature.slice(0, 20_000); persist(); }
       return publish();
     },
-    /** `off`: what is off under "Also on My Cloud" or was removed there, by key; `moved`: when a move last planned for `origin` (0: never; Infinity: a record from before that was kept shows a move's pass). */
-    forCopy(origin = cloud.origin()) { const kept = saved.clouds[origin]; return { off: { ...kept?.off }, moved: kept?.moved || (kept?.whole?.reason === "move" || Object.keys(kept?.on ?? {}).length ? Infinity : 0) }; },
+    /** `off`: what is off under "Also on My Cloud" or was removed there, by key; `sent`: the keys of what My Cloud is known to hold; `chats`: how far each conversation went; `moved`: when a move last planned for `origin` (0: never; Infinity: a record from before that was kept shows a move's pass). */
+    forCopy(origin = cloud.origin()) { const kept = saved.clouds[origin]; return { off: { ...kept?.off }, sent: Object.keys(kept?.sent ?? {}), chats: { ...kept?.chats }, moved: kept?.moved || (kept?.whole?.reason === "move" || Object.keys(kept?.on ?? {}).length ? Infinity : 0) }; },
     /** Each automation a move carried, by key, and whether it was on here when it went: what the switch turns on there. */
     switches() {
       const origin = cloud.origin();

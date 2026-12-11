@@ -386,7 +386,10 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   const there = (await ask("GET", scoped("/api/cloud-send/manifest?attachments=0&files=0"), listingMs(heads.size * 20 + list(here?.items).length * 300), undefined, false)).body;
   if (!record(here) || !record(there)) throw new Error("My Cloud did not say what it has. Try again.");
   // A copy also leaves what the person switched off under "Also on My Cloud": it is not missing there.
-  const removed = new Set([...Object.entries(kept.off).filter(([, why]) => why === "removed" || copy).map(([key]) => key),
+  // A "removed" mark for something My Cloud says it holds is wrong (one was made from a summary that left a bot out):
+  // it excuses nothing, so what that bot owns and never arrived is named.
+  const held = new Set(list(there.items).filter(record).map((item) => item.key));
+  const removed = new Set([...Object.entries(kept.off).filter(([key, why]) => (why === "removed" && !held.has(key)) || (copy && why === "you")).map(([key]) => key),
     ...Object.entries(kept.chats).filter(([, cursor]) => cursor === "removed").map(([threadId]) => threadId),
     ...roomsRemovedThere(here, there, kept.chats)]);
   const refused = new Set(list(kept.whole?.result.failed).filter((failure) => failure.final === true).map((failure) => failure.key));

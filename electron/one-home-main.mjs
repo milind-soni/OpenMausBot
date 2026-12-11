@@ -372,7 +372,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     bots: async () => (await botsHere()).length,
     counts: async () => {
       const [items, chats] = await Promise.all([local.json("/api/cloud-send?move=1"), local.json("/api/cloud-send/chats")]);
-      return countCopy(items?.items, chats?.conversations, send.off());
+      return countCopy(items?.items, chats?.conversations, send.forCopy());
     },
     asks: () => accountsHere() <= 1 && !home.keeps(),
     release: () => copySession.end(),

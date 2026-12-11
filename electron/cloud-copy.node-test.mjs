@@ -189,9 +189,13 @@ test("the count leaves out what a copy leaves: a bot switched off under \"Also o
     { key: "call:c1", kind: "call", bot: "gone" }, { key: "app-event:a1", kind: "app-event", bot: "ember" }, { key: "setting:profile", kind: "setting" }, null, { kind: "bot" }];
   const chats = [{ threadId: "t1", bot: "ember" }, { threadId: "t2", bot: "juno" }, { threadId: "t3", bot: "gone" }, { threadId: "t4" }, "x", { threadId: "t5", bot: "never-used" }];
   assert.deepEqual(countCopy(items, chats), { bots: 3, chats: 4, automations: 5 });
-  assert.deepEqual(countCopy(items, chats, { "bot:juno": "you", "bot:gone": "removed", "webhook:w1": "you" }), { bots: 1, chats: 2, automations: 2 },
+  assert.deepEqual(countCopy(items, chats, { off: { "bot:juno": "you", "bot:gone": "removed", "webhook:w1": "you" } }), { bots: 1, chats: 2, automations: 2 },
     "an off bot's chats and automations stay with it, an automation switched off by itself stays too, and so does the chat of a bot that is not going");
   assert.deepEqual(countCopy(null, undefined), { bots: 0, chats: 0, automations: 0 });
+  // A later copy brings what is new: a bot and an automation My Cloud is not known to hold, and a chat with rows since it last went.
+  const heads = [{ threadId: "t1", bot: "ember", last: 4, lastId: "m4" }, { threadId: "t2", bot: "juno", last: 2, lastId: "m2" }, { threadId: "t3", bot: "gone", last: 1, lastId: "m1" }, { threadId: "t6", bot: "ember", last: 1, lastId: "n1" }];
+  assert.deepEqual(countCopy(items, heads, { sent: ["bot:ember", "bot:juno", "routine:r1", "webhook:w1", "skill:ember:notes"],
+    chats: { t1: { after: 4, id: "m4" }, t2: { after: 1, id: "m1" }, t3: "removed" } }), { bots: 1, chats: 2, automations: 3 }, "t1 went whole, t3 was removed there; t2 has a new row and t6 never went");
 });
 
 test("in the app: the copy is there with moves off, only on this computer's page, and never for a computer with a move's journal in any phase", async () => {

@@ -48,17 +48,21 @@ export function onHereOffThere(automations) {
   return list(automations).filter((entry) => record(entry) && entry.on === true && entry.there === false && typeof entry.name === "string" && entry.name.trim()).map((entry) => entry.name.trim());
 }
 
-/** What a copy would carry now, counted from this computer's own lists: its bots, their conversations and their
- * automations, without what the person switched off under "Also on My Cloud" or what was removed there (`off`, by key;
- * a bot's goes with it), which a copy leaves. A conversation counts when its bot goes (a bot nobody used is not in
- * `items`, and its greeting stays with it); a room's counts. */
-export function countCopy(items, conversations, off = {}) {
+/** What a copy would bring now, counted from this computer's own lists and the send's own record, with no question to
+ * My Cloud: the bots and automations My Cloud is not known to hold yet (`sent`, by key) and the conversations with
+ * something new since they last went (`chats`: how far each went). Left out is what a copy leaves: what the person
+ * switched off under "Also on My Cloud" or what was removed there (`off`, by key; a bot's goes with it), and a
+ * conversation whose bot does not go (a bot nobody used is not in `items`, and its greeting stays with it). A room's
+ * counts. Something only changed is not counted: the line says what is new. */
+export function countCopy(items, conversations, { off = {}, sent = [], chats = {} } = {}) {
   const left = (item) => Boolean(off[item.key]) || (typeof item.bot === "string" && Boolean(off[`bot:${item.bot}`]));
   const going = list(items).filter((item) => record(item) && typeof item.key === "string" && !left(item));
+  const known = new Set(sent), fresh = going.filter((item) => !known.has(item.key));
   const bots = new Set(going.filter((item) => item.kind === "bot").map((item) => (typeof item.id === "string" ? item.id : item.key.slice("bot:".length))));
-  return { bots: bots.size,
-    chats: list(conversations).filter((head) => record(head) && (typeof head.bot !== "string" || bots.has(head.bot))).length,
-    automations: going.filter((item) => ["routine", "webhook", "call", "app-event"].includes(item.kind)).length };
+  const waits = (head) => { const cursor = chats[head.threadId]; return cursor !== "removed" && !(record(cursor) && cursor.after === head.last && cursor.id === head.lastId); };
+  return { bots: fresh.filter((item) => item.kind === "bot").length,
+    chats: list(conversations).filter((head) => record(head) && (typeof head.bot !== "string" || bots.has(head.bot)) && waits(head)).length,
+    automations: fresh.filter((item) => ["routine", "webhook", "call", "app-event"].includes(item.kind)).length };
 }
 
 /** What a copy did not get across, one line per thing the person knows: what a pass could not send, then what the check

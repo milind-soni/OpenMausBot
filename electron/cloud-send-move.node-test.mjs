@@ -668,7 +668,7 @@ test("a move never reads what a copy left as My Cloud's own: a part the two side
 test("the send keeps when a move last planned, which a copy and a look never set", async () => {
   const s = sides({ here: [bot("ember", { soul: "h:a" })], bots: { ember: { soul: "a" } }, there: [bot("ember", { soul: "h:b" })] });
   const send = createCloudSend({ ...s.deps, now: () => 7_000 });
-  assert.deepEqual(send.forCopy(), { off: {}, moved: 0 });
+  assert.deepEqual(send.forCopy(), { off: {}, sent: [], chats: {}, moved: 0 });
   await send.compare();
   await send.send({ reason: "copy" });
   assert.equal(send.forCopy().moved, 0);
@@ -676,7 +676,7 @@ test("the send keeps when a move last planned, which a copy and a look never set
   assert.equal(send.forCopy().moved, 7_000);
   assert.equal(createCloudSend({ ...s.deps, store: stored(s.deps.store.value) }).forCopy().moved, 7_000, "kept across a restart");
   assert.equal(send.forCopy(CLOUD).moved, 7_000);
-  assert.deepEqual(send.forCopy("https://omb-u-2.fly.dev"), { off: {}, moved: 0 }, "another Cloud's is its own");
+  assert.deepEqual(send.forCopy("https://omb-u-2.fly.dev"), { off: {}, sent: [], chats: {}, moved: 0 }, "another Cloud's is its own");
   assert.equal(s.deps.store.value.clouds["https://omb-u-2.fly.dev"], undefined, "and asking keeps nothing");
 });
 
@@ -823,11 +823,15 @@ test("the offer's count is what a copy then carries: nothing of a bot that is of
     } });
   s.deps.store = stored({ v: 1, clouds: { [CLOUD]: { off: { "bot:juno": "you", "webhook:w1": "you" } } } });
   const send = createCloudSend(s.deps);
-  const count = countCopy(here, conversations, send.forCopy().off);
+  const count = countCopy(here, conversations, send.forCopy());
   // A bot's automations go on the pass after the one that made the bot: the copy runs passes until nothing is left.
   for (let pass = 0; pass < 3; pass++) assert.deepEqual((await send.send({ reason: "copy" })).result.failed, []);
   assert.deepEqual([made.sort(), kinds.sort(), chats.sort()], [["ember", "kit"], ["call:c1", "routine:r1"], ["t-ember-0", "t-ember-3", "t-kit-2"]]);
   assert.deepEqual(count, { bots: made.length, chats: chats.length, automations: kinds.length });
+  assert.deepEqual(countCopy(here, conversations, send.forCopy()), { bots: 0, chats: 0, automations: 0 }, "and after it nothing is left to bring");
+  here.push(bot("lee", { soul: "s" }), auto("routine", "r3", "ember"));
+  conversations[0].last = 2; conversations[0].lastId = "t-ember-0-2";
+  assert.deepEqual(countCopy(here, conversations, send.forCopy()), { bots: 1, chats: 1, automations: 1 }, "then only what is new");
 });
 
 test("a copy never sends which bot is Chief or what it manages, when a bot first arrives or later, and never calls the difference My Cloud's own", async () => {

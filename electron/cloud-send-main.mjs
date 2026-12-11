@@ -174,7 +174,7 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     /** Each automation the move carried, and whether it was on here when it went. */
     switches: () => send.switches(),
     /** What is switched off under "Also on My Cloud" or was removed there, by key: a copy leaves these. */
-    off: () => send.forCopy().off,
+    forCopy: () => send.forCopy(),
     /** When a move last planned a pass to that Cloud (0: never): from then its record of both sides is a move's. */
     movedAt: (origin) => send.forCopy(origin).moved,
     snapshot: () => send.snapshot(),

@@ -34,6 +34,8 @@ export interface CloudSendSources {
   inRoom?(botId: string): boolean;
   /** The bot has routines here the person set up or changed, which a move takes to My Cloud only with their bot. */
   automated?(botId: string): boolean;
+  /** The bots a copy brought here from another computer: never left out as unused, whatever has arrived of them yet. */
+  brought?(): ReadonlySet<string>;
   skills(bot: BotRecord): ReadonlyArray<{ name: string; description?: string; sha256: string; enabled: boolean }>;
   /** The stored picture's bytes, or null when it is gone. */
   picture(avatarUrl: string): Uint8Array | null;
@@ -91,7 +93,9 @@ export function botParts(bot: BotRecord, picture: (avatarUrl: string) => Uint8Ar
 }
 
 /** A bot nobody has touched since it was made (a fresh install's starter): left out, so it never lands beside My Cloud's
- * own starter. A bot sent from another computer arrives without a greeting, so it never reads as unused. */
+ * own starter. A bot a copy brought from another computer is never left out (`brought`): its greeting arrives with its
+ * chats, and its automations a pass later, so until then it would read as unused and its computer would take it for
+ * removed here. */
 export function unused(bot: BotRecord, skills: number, greetingOnly: (threadId: string, name: string) => boolean, inRoom: (botId: string) => boolean = () => false,
   automated: (botId: string) => boolean = () => false): boolean {
   return !bot.soul?.trim() && !bot.title && !bot.description && !bot.avatarUrl && !bot.sidebarHidden && !bot.welcomed && skills === 0 && (bot.tasks?.length ?? 1) <= 1 && greetingOnly(bot.threadId, bot.name)
@@ -106,12 +110,13 @@ export function unused(bot: BotRecord, skills: number, greetingOnly: (threadId: 
 export function cloudSendSummary(sources: CloudSendSources, { move = false, bot: only, bots: chosen, leaving = false }: { move?: boolean; bot?: string; bots?: ReadonlySet<string>; leaving?: boolean } = {}): CloudSendSummary {
   const items: CloudSendItem[] = [];
   const carried = new Set<string>(), returning = new Set<string>();
+  const brought = sources.brought?.() ?? new Set<string>();
   const marked = (list: CloudSendItem[]) => list.map((item) => (item.bot && returning.has(item.bot) ? { ...item, returning: true as const } : item));
   for (const bot of sources.bots()) {
     if ((only !== undefined && bot.id !== only) || (chosen && !chosen.has(bot.id)) || (leaving && bot.movedTo?.state === "moved")) continue;
     const back = (bot.movedTo as { back?: true } | undefined)?.back === true;
     const skills = sources.skills(bot);
-    if (only === undefined && !back && unused(bot, skills.length, sources.greetingOnly, sources.inRoom, move ? sources.automated : undefined)) continue;
+    if (only === undefined && !back && !brought.has(bot.id) && unused(bot, skills.length, sources.greetingOnly, sources.inRoom, move ? sources.automated : undefined)) continue;
     carried.add(bot.id);
     if (back) returning.add(bot.id);
     const parts: Record<string, string> = { ...botParts(bot, sources.picture), ...(move && sources.move ? sources.move.botParts(bot) : {}) };

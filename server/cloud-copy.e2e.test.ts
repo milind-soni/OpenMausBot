@@ -325,6 +325,43 @@ it("this computer's own MausBot, arriving for the first time, is the Chief on a 
   expect((await listed(onCloud)).find((bot) => bot.id === mine.id)).toMatchObject({ soul: "Answer briefly." });
 }, hostTimeout(600_000));
 
+it("a bot nobody wrote to that owns a routine arrives with its routine, is never taken for removed on My Cloud, and the offer's count is what goes", async () => {
+  const { local, onCloud } = fx;
+  const sendState = () => Object.values(JSON.parse(readFileSync(join(fx.root, "cloud-send.json"), "utf8")).clouds as Record<string, { off: Record<string, string>; sent: Record<string, unknown> }>)[0]!;
+  const quiet = (await local("POST", "/api/bots", { name: "Quiet" })).body.bot as { id: string; threadId: string };
+  const made = (await local("POST", "/api/routines", { name: "Quiet report", prompt: "Report.", botId: quiet.id, schedule: { type: "daily", time: "09:00", weekdays: [1] }, durationMinutes: 15 })).body;
+  const routineOfQuiet = (made.routine ?? made).id as string;
+  await expect.poll(() => idle(local), { timeout: 30_000, interval: 100 }).toBe(true);
+  // Everything else was copied before: only this bot, its greeting and its routine would go now.
+  expect(await fx.call("cloud-copy:preview", "local")).toEqual({ bots: 1, chats: 1, automations: 1 });
+
+  expect(await copyNow(), fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string }>).map((bot) => bot.id)).toContain(quiet.id);
+  const there = (await onCloud("GET", "/api/routines")).body.routines as Array<{ id: string; enabled: boolean; botId: string }>;
+  expect(there.find((routine) => routine.id === routineOfQuiet), "the routine arrived with its bot").toMatchObject({ botId: quiet.id, enabled: false });
+  expect((await messages(onCloud, quiet.threadId)).length).toBe(1);
+  expect(sendState().off, "nothing My Cloud holds is marked removed there").toEqual({});
+  expect(((await onCloud("GET", "/api/cloud-send?move=1")).body.items as Array<{ key: string }>).map((item) => item.key), "My Cloud lists the bot the copy brought").toEqual(expect.arrayContaining([`bot:${quiet.id}`, `routine:${routineOfQuiet}`]));
+  expect(await fx.call("cloud-copy:preview", "local"), "nothing is left to bring").toEqual({ bots: 0, chats: 0, automations: 0 });
+
+  // A later move's check, asked of the same two servers, finds nothing of this bot missing.
+  const report = await fx.check();
+  expect(report.gaps.items.filter((gap: { key: string }) => gap.key.includes(quiet.id) || gap.key.includes(routineOfQuiet))).toEqual([]);
+  // Were the bot marked removed there while My Cloud holds it (as a copy of an earlier build left it) and its routine gone,
+  // the next copy takes the mark back and the check names the routine, where it used to pass with nothing to say.
+  expect((await onCloud("DELETE", `/api/routines/${routineOfQuiet}`)).status).toBeLessThan(300);
+  const file = join(fx.root, "cloud-send.json");
+  const kept = JSON.parse(readFileSync(file, "utf8"));
+  const cloudState = Object.values(kept.clouds as Record<string, { off: Record<string, string>; sent: Record<string, unknown>; proof: Record<string, unknown> }>)[0]!;
+  cloudState.off[`bot:${quiet.id}`] = "removed";
+  for (const key of [`bot:${quiet.id}`, `routine:${routineOfQuiet}`]) { delete cloudState.sent[key]; delete cloudState.proof[key]; }
+  writeFileSync(file, JSON.stringify(kept));
+  await fx.relaunch({ kill: false });
+  expect(await copyNow(), fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(sendState().off).toEqual({});
+  expect(((await onCloud("GET", "/api/routines")).body.routines as Array<{ id: string }>).map((routine) => routine.id), "and the routine is brought").toContain(routineOfQuiet);
+}, hostTimeout(600_000));
+
 it("a computer with a move's journal is not offered the copy and cannot start one", async () => {
   writeFileSync(fx.journalFile, JSON.stringify({ v: 1, phase: "back", cloud: { origin: fx.cloudBase, account: "acct-fixture" }, endedAt: Date.now() }));
   try {

@@ -43,4 +43,5 @@ it("the offer says in one line what a copy would carry now, and nothing when thi
   expect(copyPreviewLine({ bots: 3, chats: 41, automations: 5 })).toBe("To copy now: bots 3, chats 41, automations 5.");
   expect(copyPreviewLine(null)).toBeNull();
   expect(copyPreviewLine({ bots: 0, chats: 0, automations: 0 })).toBeNull();
+  expect(copyPreviewLine({ bots: 0, chats: 2, automations: 0 })).toBe("To copy now: bots 0, chats 2, automations 0.");
 });

@@ -12,6 +12,7 @@ import { botAvatarUrlSchema } from "../../shared/bot-avatar.ts";
 import { readAttachment } from "../attachments.ts";
 import { arrivedRoute, automationsOffRoute, homeRoute } from "../cloud-send-arrived.ts";
 import { moveFilesRoute } from "../cloud-send-files.ts";
+import { copiedBots } from "../cloud-send-lineage.ts";
 import { createMoveLeases, moveLeaseRoute } from "../cloud-send-lease.ts";
 import { createMoveScopes, moveScopeRoute } from "../cloud-send-scope.ts";
 import { automatedBot, moveBotParts, moveItems, moveKindsRoute, type MoveKindsDeps } from "../cloud-send-kinds.ts";
@@ -69,6 +70,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     },
     inRoom: (botId) => (deps.chats?.store.groups ?? []).some((group) => !group.dm && group.memberIds.includes(botId)),
     automated: (botId) => Boolean(deps.move && automatedBot(deps.move, botId)),
+    brought: () => new Set(deps.move ? Object.keys(copiedBots(deps.move.dataDir)) : []),
     skills: deps.skills,
     picture: (avatarUrl) => botAvatarUrlSchema.safeParse(avatarUrl).success ? readAttachment(avatarUrl.slice("/api/attachments/".length))?.bytes ?? null : null,
     logins: () => deps.logins.changes(),

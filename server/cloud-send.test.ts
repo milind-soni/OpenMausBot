@@ -58,6 +58,8 @@ describe("what a server reports for Send to My Cloud", () => {
     expect(unused(starter, 1, () => true)).toBe(false);
     expect(unused(bot({ soul: "", title: "Research" }), 0, () => true)).toBe(false);
     expect(cloudSendSummary(sources({ bots: () => [starter], greetingOnly: () => true, skills: () => [] })).items.some((item) => item.kind === "bot")).toBe(false);
+    // One a copy brought from another computer is listed whatever has arrived of it: left out, its computer would take it for removed here.
+    expect(cloudSendSummary(sources({ bots: () => [starter], greetingOnly: () => true, skills: () => [], brought: () => new Set([starter.id]) })).items.filter((item) => item.kind === "bot").map((item) => item.id)).toEqual([starter.id]);
   });
 
   it("keys a login kept to one exact host apart from another account on the same site", () => {
