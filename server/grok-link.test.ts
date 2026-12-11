@@ -105,7 +105,6 @@ describe("the MCP link on My Cloud", () => {
     await move.end();
     writeFileSync(keyFile!, `${SECRET}\n`);
     make();
-    // Startup hashes the kept secret asynchronously before it removes an ended link's key.
     await vi.waitFor(() => expect(existsSync(keyFile!)).toBe(false));
     expect(dials, "a kept secret of an ended link never attaches").toHaveLength(2);
   });
