@@ -417,6 +417,17 @@ describe("list_rooms discovery", () => {
     const borrowed = await internal("GET", `/api/internal/rooms?fromBotId=${a.id}&fromThreadId=${b.threadId}`);
     expect(borrowed.status).toBe(403);
   }, hostTimeout(40_000));
+
+  it("explains that rooms on the person's other places are not synced here", async () => {
+    const scout = await makeBot("Remote room scout", "Discovery");
+    await api("PUT", "/api/places/elsewhere", { v: 1, self: { name: "Garage server", kind: "server" }, places: [{ name: "Work laptop", kind: "computer", bots: ["Scout"] }] });
+    const listed = await internal("GET", `/api/internal/rooms?fromBotId=${scout.id}&fromThreadId=${scout.threadId}`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.rooms).toEqual([]);
+    expect(listed.body.elsewhere).toContain("Work laptop");
+    expect(listed.body.elsewhere).toContain("not synced");
+    await api("PUT", "/api/places/elsewhere", { v: 1, self: { name: "Garage server", kind: "server" }, places: [] });
+  }, hostTimeout(40_000));
 });
 
 describe("post_to_room", () => {
