@@ -19,6 +19,7 @@ import { CustomThemesSettings } from "../../CustomThemesSettings";
 import { DiagnosticsRow } from "../../DiagnosticsRow";
 import { NotificationRows } from "../../NotificationSettingsRows";
 import { OpenAtLoginRow } from "../../OpenAtLoginRow";
+import { PointAndAskRow } from "../../PointAndAskRow";
 import { PinnedPanelsSettings } from "../../PinnedPanelsSettings";
 import { RemoteComputerSection } from "../../RemoteComputerSection";
 import { SettingRow, SettingsGroup, SettingsLinkRow, SettingsRows, Switch } from "../../SettingsPrimitives";
@@ -65,6 +66,7 @@ export function AppPage() {
         <SettingsRows selectWidth={208}>
           <LanguageRow simple />
           <NotificationRows simple />
+          <PointAndAskRow />
         </SettingsRows>
       </SettingsGroup>
     )}
@@ -137,6 +139,7 @@ export function GeneralPage() {
         <SendKeyRow simple />
         <FollowUpRow simple />
         {window.ogb?.talkShortcut ? <TalkShortcutRow /> : elsewhere(window.ogb?.talkShortcut, ctx) && ctx.cloud ? <InertRow title={t("settings.search.talk")} control={<span className="text-[13px] leading-5 text-ink-secondary">{t("settings.general.talkOff")}</span>} /> : null}
+        <PointAndAskRow />
       </SettingsRows>
     </SettingsGroup></AdvancedPagePart>
     <AdvancedPagePart anchor="notifications"><SettingsGroup label={t("notifications.title")} block="notifications"

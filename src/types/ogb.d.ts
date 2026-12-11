@@ -143,6 +143,8 @@ const __APP_VERSION__: string;
   }
 
   interface Window {
+    /** The Point and ask input's own bridge (electron/point-preload.cjs). */
+    pointCard?: import("../../shared/point-and-ask").PointCardBridge;
     ogb?: {
       platform: NodeJS.Platform;
       softwareRendering?: boolean;
@@ -411,6 +413,8 @@ const __APP_VERSION__: string;
       speechFinish?(): Promise<void>;
       /** This computer's page only: Settings → General's talk shortcut. */
       talkShortcut?: import("../../electron/talk-shortcut.mjs").TalkShortcutBridge;
+      /** This computer's page on a Mac only: Settings' Point and ask switch. */
+      pointAndAsk?: import("../../shared/point-and-ask").PointAndAskBridge;
       /** A call holds the microphone, so the talk shortcut waits. */
       callActive?(active: boolean): Promise<void>;
       onSpeechTranscript(
