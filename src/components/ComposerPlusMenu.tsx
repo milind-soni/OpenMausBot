@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Target, X } from "lucide-react";
+import { AudioLines, Check, ListChecks, Paperclip, Phone, Plus, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -133,14 +133,12 @@ export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice
 }
 
 /**
- * The composer's round +: attach files, Work until done (Finish together in a group) and Teach a task. A phone's + and
+ * The composer's round +: attach files and Work until done (Finish together in a group). A phone's + and
  * Advanced mode's also hold the thread's approval level, the call mode and where the bot works.
  * With attaching the only choice, the + opens the file picker.
  */
-export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, extraItems = [], circle = false, quiet = false }: {
+export function ComposerPlusMenu({ onAttach, goal, approval, callBotId, extraItems = [], circle = false, quiet = false }: {
   onAttach: () => void;
-  /** Starts a /learn draft in the field, where the composer offers /learn. */
-  teach?: () => void;
   /** Entries a phone composer moves here from its hidden buttons, such as where the bot works. */
   extraItems?: SidebarMenuItem[];
   /** The phone dock: a round button of its own beside the field, not a small chip inside it. */
@@ -175,7 +173,6 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
       trailing: goal.on ? check : undefined,
       onSelect: goal.onToggle,
     } satisfies SidebarMenuItem] : []),
-    ...(teach ? [{ key: "teach", label: t("composer.teachTask"), icon: <GraduationCap size={16} />, onSelect: teach } satisfies SidebarMenuItem] : []),
     ...extraItems,
     ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),
     ...(callBotId === undefined ? [] : CALL_MODES.map((entry, index): SidebarMenuItem => {

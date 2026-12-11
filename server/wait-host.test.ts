@@ -100,6 +100,10 @@ describe("the store side of waits", () => {
     host.followUp({ ...wait, followUp: "Deploy it." });
     expect(enqueue).toHaveBeenLastCalledWith({ webhookId: "wait:w1", webhookName: "the build", prompt: "[Wait finished: the build] Deploy it.",
       botId: "bot-1", runOn: "maus", deliveryId: "w1", receivedAt: NOW, eventSource: "wait", resultsThreadId: "t-1" });
+    host.followUp({ ...wait, followUp: "Deploy it.", lends: true });
+    expect(enqueue.mock.lastCall![0]).toMatchObject({ eventSource: "wait", waitLends: true });
+    host.followUp({ ...wait, followUp: "Deploy it." });
+    expect(enqueue.mock.lastCall![0]).not.toHaveProperty("waitLends");
     cloudHost.followUp({ ...wait, followUp: "Deploy it." });
     expect(enqueue.mock.lastCall![0]).not.toHaveProperty("resultsThreadId");
     expect(waitRunChat({ botId: "bot-1", resultsThreadId: "t-1" }, () => true, false)).toBe("t-1");
