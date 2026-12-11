@@ -63,8 +63,8 @@ describe("composer slash commands", () => {
       replaceComposerSlashTrigger("/go later", { query: "go", start: 0, end: 3 }, ""),
     ).toEqual({ text: " later", caret: 0 });
     expect(
-      replaceComposerSlashTrigger("/le", { query: "le", start: 0, end: 3 }, "/learn "),
-    ).toEqual({ text: "/learn ", caret: 7 });
+      replaceComposerSlashTrigger("/se", { query: "se", start: 0, end: 3 }, "/setup "),
+    ).toEqual({ text: "/setup ", caret: 7 });
   });
 
   it("turns a manually typed goal command into a goal request", () => {
@@ -139,7 +139,6 @@ describe("composer slash commands", () => {
 describe("burst", () => {
   it("leaves /burst in the composer for the person to finish, and /goal only flips the mode", () => {
     expect(builtInCommandText("burst")).toBe("/burst ");
-    expect(builtInCommandText("learn")).toBe("/learn ");
     expect(builtInCommandText("setup")).toBe("/setup ");
     expect(builtInCommandText("archive")).toBe("/archive ");
     expect(builtInCommandText("delete")).toBe("/delete ");

@@ -28,6 +28,7 @@ import type { RequestAuth } from "./request-auth.ts";
 import { routineBots } from "./routine-lanes.ts";
 import { withCheckFields } from "./routine-load.ts";
 import { routineOf, runsByRoutine } from "./routine-list.ts";
+import { routinePushLine } from "./routine-push-line.ts";
 import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import type { RouteContext } from "./routes/table.ts";
 import { installLibrarySkill, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillReviewState, updateLibrarySkill, type SkillLibraryEntry } from "./skill-library.ts";
@@ -42,7 +43,7 @@ const KIND_BODY_MAX = 8 * 1024 * 1024;
 // A routine's `accounts` name connected accounts of this computer's own, so a move leaves them out: on My Cloud its checks
 // pick an account there by themselves.
 const ROUTINE_FIELDS = ["name", "prompt", "target", "botId", "botIds", "groupId", "runOn", "schedule", "durationMinutes", "timeoutMinutes", "attachments", "continuity", "sameConversation", "modelSelection",
-  "overlap", "runOnStartup", "sourceThreadId", "resultsThreadId", "createdAt", "checks", "access", "deliver"] as const;
+  "overlap", "runOnStartup", "pushLine", "sourceThreadId", "resultsThreadId", "createdAt", "checks", "access", "deliver"] as const;
 const CALL_FIELDS = ["name", "description", "botIds", "schedule", "durationMinutes", "attachments", "roomId", "createdAt"] as const;
 const WEBHOOK_FIELDS = ["name", "prompt", "botId", "runOn", "delivery", "groupId", "eventTypes", "payloadFilter", "maxPendingRuns", "sameConversation", "resultsThreadId", "createdAt"] as const;
 const APP_EVENT_FIELDS = ["name", "prompt", "botId", "runOn", "app", "event", "accountId", "config", "filter", "sourceThreadId", "sameConversation"] as const;
@@ -330,6 +331,7 @@ function adoptRoutine(deps: MoveKindsDeps, raw: unknown, runs: unknown, from: st
   const parsed = routineSchema.safeParse(raw);
   if (!parsed.success) refuse(400, "send the routine as this computer holds it");
   const routine = withCheckFields(rebased({ id: parsed.data!.id, ...pick(parsed.data!, ROUTINE_FIELDS) }, from, deps.dataDir) as unknown as Routine);
+  routine.pushLine = routinePushLine(routine.pushLine);
   if (!routineBots(routine).every((botId) => deps.store.bot(botId))) refuse(409, "This routine's bot is not on My Cloud yet.");
   if (routine.target === "room-goal" && routine.groupId && !deps.store.group(routine.groupId)) refuse(409, "This routine's room is not on My Cloud yet.");
   const arriving = (Array.isArray(runs) ? runs : []).flatMap((run) => {
