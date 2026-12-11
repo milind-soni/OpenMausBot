@@ -3554,6 +3554,7 @@
   "task.bulk.confirmTitle": "Excluir as conversas selecionadas ({count})?",
   "task.bulk.confirmBody": "Isso remove permanentemente essas conversas e suas mensagens. Os arquivos gerados para o projeto ficam salvos.",
   "task.bulk.pinnedNote": "Conversas fixadas incluídas: {count}.",
+  "task.bulk.runsNote": "Execuções de automações incluídas: {count}.",
   "task.bulk.freshNote": "Todas as conversas estão selecionadas. Por isso, o app vai abrir uma nova conversa vazia.",
   "task.bulk.channelLimit": "Todo chat em grupo precisa manter pelo menos uma conversa. Por isso, uma fica fora da seleção.",
   "task.bulk.result": "Excluídas: {count}.",

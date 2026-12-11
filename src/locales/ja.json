@@ -3635,6 +3635,7 @@
   "task.bulk.confirmTitle": "選択したスレッド（{count}件）を削除しますか？",
   "task.bulk.confirmBody": "これらの会話とメッセージが完全に削除されます。生成されたプロジェクトファイルは残ります。",
   "task.bulk.pinnedNote": "固定されたスレッドが含まれています：{count}件。",
+  "task.bulk.runsNote": "自動化の実行が含まれています：{count}件。",
   "task.bulk.freshNote": "すべてのスレッドが選択されているため、新しい空の会話が開始されます。",
   "task.bulk.channelLimit": "チャンネルには最低1つのスレッドが残るため、1件は選択されません。",
   "task.bulk.result": "削除：{count}件。",

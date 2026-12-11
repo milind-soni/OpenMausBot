@@ -2146,6 +2146,7 @@
   "task.bulk.confirmTitle": "Seçili konular silinsin mi ({count})?",
   "task.bulk.confirmBody": "Bu işlem bu sohbetleri ve mesajlarını kalıcı olarak kaldırır. Oluşturulan proje dosyaları korunur.",
   "task.bulk.pinnedNote": "Dahil edilen sabitlenmiş konular: {count}.",
+  "task.bulk.runsNote": "Dahil edilen otomasyon çalıştırmaları: {count}.",
   "task.bulk.freshNote": "Tüm konular seçili olduğundan yeni ve boş bir sohbet başlatılacak.",
   "task.bulk.channelLimit": "Bir kanalda en az bir konu kalır, bu yüzden biri seçilmeden bırakılır.",
   "task.bulk.result": "Silinen: {count}.",

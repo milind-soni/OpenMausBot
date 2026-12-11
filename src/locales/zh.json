@@ -3577,6 +3577,7 @@
   "task.bulk.confirmTitle": "删除选中的对话（{count} 个）？",
   "task.bulk.confirmBody": "这会永久删除这些对话及其消息。生成的项目文件会保留。",
   "task.bulk.pinnedNote": "包含已置顶的对话：{count} 个。",
+  "task.bulk.runsNote": "包含自动化运行：{count} 次。",
   "task.bulk.freshNote": "已选中所有对话，因此会新建一个空白对话。",
   "task.bulk.channelLimit": "群组聊天至少要保留一个对话，因此会有一个未被选中。",
   "task.bulk.result": "已删除：{count} 个。",

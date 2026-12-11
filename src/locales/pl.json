@@ -2611,6 +2611,7 @@
   "task.bulk.confirmTitle": "Usunąć zaznaczone wątki ({count})?",
   "task.bulk.confirmBody": "Spowoduje to trwałe usunięcie tych rozmów i ich wiadomości. Wygenerowane pliki projektu zostaną zachowane.",
   "task.bulk.pinnedNote": "W tym przypięte wątki: {count}.",
+  "task.bulk.runsNote": "W tym uruchomienia automatyzacji: {count}.",
   "task.bulk.freshNote": "Zaznaczono wszystkie wątki, więc zostanie rozpoczęta nowa pusta rozmowa.",
   "task.bulk.channelLimit": "Czat grupowy zachowuje co najmniej jeden wątek, więc jeden pozostanie niezaznaczony.",
   "task.bulk.result": "Usunięte: {count}.",
