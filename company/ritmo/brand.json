@@ -1,0 +1,62 @@
+{
+  "name": "Ritmo",
+  "accent": "#FC532E",
+  "theme": {
+    "name": "Ritmo",
+    "skin": "system",
+    "light": {
+      "colors": {
+        "app": "#FFFFFF",
+        "panel": "#F4F4F4",
+        "frame": "#F4F4F4",
+        "raised": "#F4F4F4",
+        "raised-hover": "#e5e5e5",
+        "card": "#F4F4F4",
+        "inset": "#F4F4F4",
+        "control": "#e5e5e5",
+        "composer": "#FFFFFF",
+        "composer-ring": "#13131314",
+        "menu": "#FFFFFF",
+        "hairline": "#C8C8C8",
+        "edge": "#13131314",
+        "ink": "#131313",
+        "ink-secondary": "#666666",
+        "ink-tertiary": "#666666",
+        "accent": "#FC532E",
+        "accent-border": "#B83818",
+        "accent-text": "#B83818",
+        "accent-ink": "#131313",
+        "focus": "#B83818",
+        "bubble-user": "#131313",
+        "bubble-user-ink": "#FFFFFF"
+      }
+    },
+    "dark": {
+      "colors": {
+        "app": "#131313",
+        "panel": "#1F1F1F",
+        "frame": "#1F1F1F",
+        "raised": "#343434",
+        "raised-hover": "#404040",
+        "card": "#1F1F1F",
+        "inset": "#343434",
+        "control": "#343434",
+        "composer": "#1F1F1F",
+        "composer-ring": "#404040",
+        "menu": "#1F1F1F",
+        "scrollbar": "#404040",
+        "hairline": "#353535",
+        "ink": "#FFFFFF",
+        "ink-secondary": "#BDBDBD",
+        "ink-tertiary": "#BDBDBD",
+        "accent": "#FC532E",
+        "accent-border": "#FF8A73",
+        "accent-text": "#FF8A73",
+        "accent-ink": "#131313",
+        "focus": "#FF8A73",
+        "bubble-user": "#FFFFFF",
+        "bubble-user-ink": "#131313"
+      }
+    }
+  }
+}

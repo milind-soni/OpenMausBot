@@ -38,7 +38,17 @@ export const modeOf = (hex: string): Mode => (luminance(parseHex(hex)) < 0.2 ? "
 function legible(color: Rgb, on: Rgb, ratio: number): Rgb {
   const toward = luminance(on) < 0.2 ? WHITE : BLACK;
   let next = color;
-  for (let step = 1; step <= 20 && contrast(next, on) < ratio; step++) next = mix(color, toward, step / 20);
+  for (let step = 1; step <= 100 && contrast(next, on) < ratio; step++) next = mix(color, toward, step / 100);
+  return next;
+}
+
+function legibleOnGrounds(color: Rgb, grounds: readonly Rgb[], ratio: number): Rgb {
+  let next = color;
+  for (let pass = 0; pass < grounds.length; pass++) {
+    const failing = grounds.find((ground) => contrast(next, ground) < ratio);
+    if (!failing) break;
+    next = legible(next, failing, ratio);
+  }
   return next;
 }
 
@@ -78,14 +88,17 @@ export function canvasPalette(canvas: string, mode: Mode): Partial<Record<ThemeC
   };
 }
 
-/** The accent's fill, edge, text and focus ring, readable on `ground`. */
-export function accentPalette(accent: string, mode: Mode, ground: string): Partial<Record<ThemeColorRole, string>> {
+/** The accent's fill, edge, text and focus ring, readable on the app's grounds in this mode. */
+export function accentPalette(accent: string, mode: Mode, ground: string, extraGrounds: readonly string[] = []): Partial<Record<ThemeColorRole, string>> {
   const fill = parseHex(accent);
-  const text = legible(fill, parseHex(ground), 4.5);
+  const defaults = mode === "dark" ? ["#1f1f1f", "#343434", "#404040"] : ["#f4f4f4", "#e5e5e5"];
+  const grounds = [ground, ...defaults, ...extraGrounds].map(parseHex);
+  const text = legibleOnGrounds(fill, grounds, 4.5);
+  const border = legibleOnGrounds(fill, grounds, 3);
   return {
     accent: toHex(fill),
     "accent-ink": toHex(inkOn(fill)),
-    "accent-border": toHex(mode === "dark" ? mix(fill, WHITE, 0.2) : mix(fill, BLACK, 0.1)),
+    "accent-border": toHex(border),
     "accent-text": toHex(text),
     focus: toHex(text),
   };

@@ -15,16 +15,23 @@ describe("brand", () => {
     expect(luminance("#000000")).toBe(0);
   });
 
-  it("overrides every accent variable, or none when there is no accent", () => {
+  it("derives every accent role for its mode and grounds, or none when there is no accent", () => {
     expect(brandVars({ name: "X" })).toEqual({});
     expect(brandVars({ name: "X", accent: "not-a-colour" })).toEqual({});
-    expect(brandVars({ name: "X", accent: "#1D4ED8" })).toEqual({
-      "--color-accent": "#1D4ED8",
-      "--color-accent-border": "#1D4ED8",
-      "--color-focus": "#1D4ED8",
-      "--color-accent-text": "#1D4ED8",
-      "--color-accent-ink": "#ffffff",
-    });
+    const ratio = (a: string, b: string) => {
+      const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (high + 0.05) / (low + 0.05);
+    };
+    for (const [mode, grounds] of [["light", ["#ffffff", "#f4f4f4", "#e5e5e5"]], ["dark", ["#121212", "#1f1f1f", "#343434", "#404040"]]] as const) {
+      const vars = brandVars({ name: "X", accent: "#ffcc00" }, mode, grounds);
+      expect(vars["--color-accent"]).toBe("#ffcc00");
+      expect(vars["--color-accent-ink"]).toBe("#111111");
+      for (const ground of grounds) {
+        expect(ratio(vars["--color-accent-text"], ground)).toBeGreaterThanOrEqual(4.5);
+        expect(ratio(vars["--color-focus"], ground)).toBeGreaterThanOrEqual(3);
+        expect(ratio(vars["--color-accent-border"], ground)).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 
   it("keeps the default brand when the server is old, slow, or refuses", async () => {

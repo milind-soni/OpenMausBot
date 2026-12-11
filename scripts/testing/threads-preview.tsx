@@ -1,11 +1,13 @@
 import { createRoot } from "react-dom/client";
 import App from "../../src/App";
 import { setAnalyticsEnabled, setEmailGateDone } from "../../src/lib/analytics";
+import { bootstrapBrand } from "../../src/lib/brand";
 import { ADVANCED_MODE_KEY, setAdvancedMode } from "../../src/lib/interface-mode";
 import { languageChoice, setLanguageChoice } from "../../src/lib/language-preference";
 import { GROK_MOVE_NOTICE, MODELGO_CARD_NOTICE, TEAMS_NOTICE, WHATS_NEW_NOTICE } from "../../src/lib/notices";
 import { markSimpleModePromptSeen } from "../../src/lib/simple-mode-prompt";
 import { applySkinChoice, readSkinChoice } from "../../src/lib/skins";
+import { loadTheme, startTheme } from "../../src/lib/theme/runtime";
 import "../../src/styles.css";
 
 // This entry point is served only by the disposable verification launcher.
@@ -32,4 +34,7 @@ if (!new URLSearchParams(location.search).has("whatsNew")) localStorage.setItem(
 // And for the once-per-person ModelGo sponsor card, with ?modelgoCard=1: it sits over the sidebar's foot, where tests click.
 if (!new URLSearchParams(location.search).has("modelgoCard")) localStorage.setItem(MODELGO_CARD_NOTICE, "1");
 applySkinChoice(readSkinChoice());
-createRoot(document.getElementById("root")!).render(<App />);
+startTheme();
+void Promise.all([bootstrapBrand(), loadTheme()]).then(() => {
+  createRoot(document.getElementById("root")!).render(<App />);
+});

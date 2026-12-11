@@ -3,15 +3,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { ThemeFile } from "../../../shared/theme";
 
+vi.mock("../relay-server", () => ({ serverFetch: vi.fn(async () => new Response(null, { status: 200 })) }));
+
 const values = new Map<string, string>();
 
 beforeEach(() => {
   values.clear();
-  vi.stubGlobal("localStorage", {
+  const store = {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value); },
     removeItem: (key: string) => { values.delete(key); },
-  });
+  };
+  vi.stubGlobal("localStorage", store);
+  vi.stubGlobal("sessionStorage", store);
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   vi.resetModules();
 });
@@ -75,6 +79,57 @@ it("follows the system's light or dark change while a theme with both blocks is 
     expect(document.documentElement.dataset.skin).toBe(skin);
     expect(appColor()).toBe(canvas);
   }
+});
+
+it("puts the deployment theme under an explicit personal theme and returns to it on reset", async () => {
+  const runtime = await import("./runtime");
+  const { applyBrand, DEFAULT_BRAND } = await import("../brand");
+  applyBrand({
+    brand: {
+      name: "Deployment",
+      accent: "#ffcc00",
+      theme: { name: "Deployment default", skin: "system", light: { canvas: "#ffffff", accent: "#654321" }, dark: { canvas: "#121212" } },
+    },
+    source: "file",
+    file: "/fixture/brand.json",
+  });
+  values.set("omb-skin", "daylight");
+  runtime.wearTheme(null);
+  expect(appColor()).toBe("#ffffff");
+  expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#654321");
+  expect(document.documentElement.dataset.theme).toBe("deployment");
+
+  runtime.wearTheme({ id: "personal", theme: { name: "Personal", colors: { app: "#eeeeee", accent: "#123456" } } });
+  expect(appColor()).toBe("#eeeeee");
+  expect(document.documentElement.dataset.theme).toBe("personal");
+  expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#123456");
+
+  runtime.resetLook();
+  expect(appColor()).toBe("#ffffff");
+  expect(document.documentElement.dataset.theme).toBe("deployment");
+  applyBrand({ brand: DEFAULT_BRAND, source: "default", file: "" });
+});
+
+it("does not let a later brand accent paint over a personal theme", async () => {
+  const runtime = await import("./runtime");
+  const { applyBrand, DEFAULT_BRAND } = await import("../brand");
+  runtime.startTheme();
+  runtime.wearTheme({ id: "personal", theme: { name: "Personal", colors: { accent: "#123456" } } });
+  applyBrand({ brand: { name: "Deployment", accent: "#ffcc00" }, source: "file", file: "/fixture/brand.json" });
+  expect(document.documentElement.style.getPropertyValue("--color-accent")).toBe("#123456");
+  expect(document.documentElement.dataset.theme).toBe("personal");
+  applyBrand({ brand: DEFAULT_BRAND, source: "default", file: "" });
+});
+
+it("safe look removes both personal and deployment themes for the tab", async () => {
+  values.set("omb-safe-look", "1");
+  const runtime = await import("./runtime");
+  const { applyBrand, DEFAULT_BRAND } = await import("../brand");
+  applyBrand({ brand: { name: "Deployment", theme: { name: "Default", colors: { app: "#eeeeee" } } }, source: "file", file: "/fixture/brand.json" });
+  runtime.wearTheme({ id: "personal", theme: { name: "Personal", colors: { app: "#dddddd" } } });
+  expect(appColor()).toBe("");
+  expect(document.documentElement.dataset.theme).toBeUndefined();
+  applyBrand({ brand: DEFAULT_BRAND, source: "default", file: "" });
 });
 
 it("drops the interface tracking for a theme with its own font, and brings it back when the theme comes off", async () => {

@@ -140,6 +140,12 @@ volume in Docker) or point `OMB_BRAND_FILE` at one:
   "name": "Reliable Platform",
   "tagline": "Back office, on autopilot",
   "accent": "#1D4ED8",
+  "theme": {
+    "name": "Deployment default",
+    "skin": "system",
+    "light": { "canvas": "#ffffff", "accent": "#1D4ED8" },
+    "dark": { "canvas": "#121212", "accent": "#1D4ED8" }
+  },
   "logo": "data:image/svg+xml;base64,…",
   "favicon": "data:image/png;base64,…",
   "supportUrl": "https://help.example.com"
@@ -147,12 +153,28 @@ volume in Docker) or point `OMB_BRAND_FILE` at one:
 ```
 
 Only `name` is required. `logo` is an inline `data:image/…` URI or an
-`https://` URL; `accent` is a 6-digit hex colour, and the text colour on it
-is derived for contrast. The server reads the file on every `GET /api/brand`,
-so edits show on the next reload; the app fetches it before the first paint,
-so the window never flashes the default name. An unlicensed server, or a
-file with a mistake, keeps the default brand and says why in `/api/brand`
-and the startup log.
+`https://` URL; `accent` is a 6-digit hex colour. Accent ink, accent text,
+focus rings and borders are derived for contrast in light and dark modes and
+across resting and hover grounds. `theme` is optional and uses exactly the
+same `ThemeFile` structure as **Settings → Appearance** exports, including
+its `light` and `dark` colour roles and CSS safety rules; it is not a second
+palette format. When both are present, `theme` supplies the deployment look
+and the top-level `accent` is not painted over it.
+
+The server reads the file on every `GET /api/brand`, so edits show on the
+next reload; the app fetches it before the first paint, so the window never
+flashes the default name. An unlicensed server, or a file with a mistake,
+keeps the default brand and says why in `/api/brand` and the startup log.
+
+Look precedence is: an explicitly selected personal theme; then the
+deployment's `theme` (or its derived `accent` when no theme is supplied);
+then the selected built-in skin. Choosing **Take off** or **Reset look**
+removes the personal theme, so the deployment default applies again. Reset
+also restores the system built-in skin choice underneath it. `?safe-look`
+and the reset shortcut remain recovery paths: safe look paints only the
+built-in skin for that tab, while the reset shortcut removes the personal
+theme and returns to the deployment default (or stays on the safe built-in
+skin in a safe-look tab).
 
 What `brand.json` cannot change, because it is baked at packaging time: the
 desktop app's bundle and menu-bar name, installer names, the macOS

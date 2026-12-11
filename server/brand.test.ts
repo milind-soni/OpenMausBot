@@ -34,6 +34,12 @@ describe("brand.json", () => {
       name: "Reliable Platform",
       tagline: "Back office, on autopilot",
       accent: "#1D4ED8",
+      theme: {
+        name: "Deployment default",
+        skin: "system",
+        light: { colors: { app: "#ffffff", accent: "#1D4ED8" } },
+        dark: { colors: { app: "#121212", accent: "#60a5fa" } },
+      },
       logo: "data:image/svg+xml;base64,PHN2Zy8+",
       supportUrl: "https://help.reliable.example",
     }));
@@ -41,6 +47,7 @@ describe("brand.json", () => {
     expect(status.source).toBe("file");
     expect(status.brand.name).toBe("Reliable Platform");
     expect(status.brand.accent).toBe("#1D4ED8");
+    expect(status.brand.theme?.dark?.colors?.accent).toBe("#60a5fa");
     expect(status.notice).toBeUndefined();
     expect(describeBrand(status)).toBe(`brand: Reliable Platform (from ${file})`);
     expect(productName(status)).toBe("Reliable Platform");
@@ -63,6 +70,8 @@ describe("brand.json", () => {
       [JSON.stringify({ name: "Acme", logo: "http://insecure.example/logo.png" }), /logo: logo must be a data:image/],
       [JSON.stringify({ name: "Acme", supportUrl: "http://help.example" }), /supportUrl: supportUrl must be an https/],
       [JSON.stringify({ name: "Acme", colour: "#000000" }), /colour/],
+      [JSON.stringify({ name: "Acme", theme: { name: "Bad", palette: { accent: "#000000" } } }), /palette/],
+      [JSON.stringify({ name: "Acme", theme: { name: "Remote", css: "@import url(https://example.com/theme.css)" } }), /@import is not allowed/],
     ];
     for (const [content, expected] of cases) {
       const status = loadBrand({ file: brandFile(content), isEntitled: licensed });

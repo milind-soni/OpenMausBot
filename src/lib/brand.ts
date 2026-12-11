@@ -1,8 +1,12 @@
+import type { ThemeFile } from "../../shared/theme-tokens";
+import { accentPalette, type Mode } from "./theme/palette";
 import { serverFetch } from "./relay-server";
+
 export interface Brand {
   name: string;
   tagline?: string;
   accent?: string;
+  theme?: ThemeFile;
   logo?: string;
   favicon?: string;
   supportUrl?: string;
@@ -20,6 +24,12 @@ export const DEFAULT_BRAND: Brand = { name: "OpenMausBot" };
 export const PRODUCT_NAME = "MausBot";
 
 let current: BrandStatus = { brand: DEFAULT_BRAND, source: "default", file: "" };
+const listeners = new Set<() => void>();
+
+export function subscribeBrand(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 export function brand(): Brand {
   return current.brand;
@@ -52,15 +62,10 @@ export function accentInk(accent: string): string {
   return 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 ? "#ffffff" : "#111111";
 }
 
-export function brandVars(b: Brand): Record<string, string> {
+export function brandVars(b: Brand, mode: Mode = "light", grounds: readonly string[] = []): Record<string, string> {
   if (!b.accent || !HEX.test(b.accent)) return {};
-  return {
-    "--color-accent": b.accent,
-    "--color-accent-border": b.accent,
-    "--color-focus": b.accent,
-    "--color-accent-text": b.accent,
-    "--color-accent-ink": accentInk(b.accent),
-  };
+  const palette = accentPalette(b.accent, mode, mode === "dark" ? "#121212" : "#ffffff", grounds);
+  return Object.fromEntries(Object.entries(palette).map(([role, value]) => [`--color-${role}`, value]));
 }
 
 export function iconType(href: string): string {
@@ -92,14 +97,11 @@ function applyIcon(favicon: string | undefined): void {
 
 export function applyBrand(status: BrandStatus): void {
   current = status;
-  if (typeof document === "undefined") return;
-  document.title = productName();
-  applyIcon(status.brand.favicon);
-  const root = document.documentElement;
-  for (const name of ["--color-accent", "--color-accent-border", "--color-focus", "--color-accent-text", "--color-accent-ink"]) {
-    root.style.removeProperty(name);
+  if (typeof document !== "undefined") {
+    document.title = productName();
+    applyIcon(status.brand.favicon);
   }
-  for (const [name, value] of Object.entries(brandVars(status.brand))) root.style.setProperty(name, value);
+  for (const listener of listeners) listener();
 }
 
 function isBrandStatus(value: unknown): value is BrandStatus {
