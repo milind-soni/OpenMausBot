@@ -14,7 +14,6 @@ import { ROUTE_TRIES, type MediaRouter } from "../media-router.ts";
 import { IMAGE_MAX_BYTES } from "../attachments.ts";
 import { placeFile, saveTarget } from "../bot-file-save.ts";
 import { botFileSource, canonicalRoots, containedBy, PageBundleError, readContained, type BotFolders } from "../pages/bundle.ts";
-import { createImageDailyCap, type ImageDailyCap } from "../image-daily-cap.ts";
 import type { MediaCards, MediaCardSpeaker, OpenMediaCard } from "../host/media-cards.ts";
 import type { json } from "../harness/http.ts";
 import { PASS } from "./table.ts";
@@ -24,7 +23,6 @@ export const IMAGE_MESSAGES = {
   noTurn: "This turn has not started yet or already ended, so the image could not be shown.",
   notSaved: "The image could not be saved on this computer. Try again shortly.",
   notPerson: "Images are made only for a person's own message in a chat. This turn was started another way (a routine, a webhook, an app, a guest or a room goal's coordinator), so no image was made. Tell the person they can ask for the image in a chat.",
-  dailyCap: (cap: number) => `Bots on this computer have made ${cap} images today, the most allowed in one day, so no image was made. Tell the person it starts again after midnight.`,
 } as const;
 
 /** What a card says to the person when its image was not made. */
@@ -106,7 +104,6 @@ export interface ImageToolDeps {
   /** A person's own line started this turn's work, from the harness's records (server/peer-provenance.ts, and a room
    * run's request line): never a routine, a webhook, an app, a guest or a goal's coordinator, whose images never land. */
   personTurn: boolean;
-  daily: ImageDailyCap;
   fetchImpl?: typeof fetch;
   /** Where `save_as` may write, and references may be read. */
   folders: BotFolders;
@@ -184,8 +181,6 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     if (typeof image === "string") return { status: 400, body: { error: image } };
     references.push(image);
   }
-  if (!deps.daily.reserve()) return { status: 429, body: { error: IMAGE_MESSAGES.dailyCap(deps.daily.cap) } };
-  let made = false;
   if (!target) deps.inFlight.set(turn.key, (deps.inFlight.get(turn.key) ?? 0) + 1);
   const card = turn.card({ tool: edit ? "edit_image" : "generate_image", prompt, ...(aspect && { aspect }), ...(saveAs && { savedAs: saveAs }) });
   try {
@@ -193,7 +188,6 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     const image = routed.length
       ? await generateRouted(deps.cfg, routed, request, deps.fetchImpl, deps.signal)
       : await generateImage(deps.cfg, request, { slot, fetchImpl: deps.fetchImpl, signal: deps.signal });
-    made = true;
     const file = turn.keep({ bytes: image.bytes, mime: image.mime });
     if (!target && !file) {
       card.failed(IMAGE_FAILURES.turnEnded);
@@ -218,7 +212,6 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     if (!known) return { status: 500, body: { error: IMAGE_MESSAGES.notSaved } };
     return { status, body: { error: error.message } };
   } finally {
-    deps.daily.settle(made);
     if (!target) {
       const left = (deps.inFlight.get(turn.key) ?? 1) - 1;
       if (left > 0) deps.inFlight.set(turn.key, left); else deps.inFlight.delete(turn.key);
@@ -266,15 +259,13 @@ export function imageTurn(store: ImageTurnStore, threadId: string, requireActive
 }
 
 export function createImageToolRoutes(deps: ImageTurnStore & {
-  config: () => ImageCredentials; dataDir: string; fetchImpl?: typeof fetch;
+  config: () => ImageCredentials; fetchImpl?: typeof fetch;
   /** The stored image at `file` when it was attached in this thread, else null. */
   conversationImage: (threadId: string, file: string) => string | null;
   router?: ImageToolDeps["router"];
 }) {
   const inFlight = new Map<string, number>();
-  const daily = createImageDailyCap(deps.dataDir);
   return {
-    daily,
     async internal(ctx: ImageRouteContext): Promise<typeof PASS | void> {
       const editing = ctx.path === "/api/internal/images/edit";
       if (ctx.method !== "POST" || (!editing && ctx.path !== "/api/internal/images/generate")) return PASS;
@@ -295,7 +286,7 @@ export function createImageToolRoutes(deps: ImageTurnStore & {
         if (problem) return ctx.json(ctx.res, 400, { error: problem });
         edit = { image: image as ImageInput, ...(markup && { markup: markup as ImageInput }) };
       }
-      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, daily, fetchImpl: deps.fetchImpl, folders: ctx.folders, attached, turn, inFlight, signal: call.signal, router: deps.router }, edit);
+      const outcome = await generateImageForTurn(request, { cfg: deps.config(), personTurn: ctx.personTurn, fetchImpl: deps.fetchImpl, folders: ctx.folders, attached, turn, inFlight, signal: call.signal, router: deps.router }, edit);
       ctx.json(ctx.res, outcome.status, outcome.body);
     },
   };
