@@ -400,7 +400,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (name === LIST_THREADS_TOOL) return callListThreadsTool(args, context);
   if (name === "close_thread") {
     const threadId = String(args.thread_id ?? "").trim() || THREAD_ID;
-    const r = await api(`/api/internal/threads/${encodeURIComponent(threadId)}/close`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID }) });
+    const r = await api(`/api/internal/threads/${encodeURIComponent(threadId)}/close`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(args.archive === undefined ? {} : { archive: args.archive }) }) });
     if (r.error) return { text: `Couldn't close that thread: ${String(r.error)}`, isError: true };
     return { text: closedThreadText(r) };
   }
