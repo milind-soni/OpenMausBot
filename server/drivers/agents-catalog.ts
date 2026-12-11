@@ -12,6 +12,7 @@ import { WHAT_CHANGED_TOOL_DEFINITION } from "./agents-what-changed-tool.ts";
 import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
 import { APP_SETTINGS_TOOL_DEFINITION } from "./agents-app-settings-tool.ts";
 import { THREAD_POST_TOOL_DEFINITION } from "./agents-thread-post-tool.ts";
+import { REACTION_TOOL_DEFINITION } from "./agents-reaction-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
 import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts";
 import { SET_MAIN_THREAD_TOOL_DEFINITION } from "./agents-main-thread-tool.ts";
@@ -192,7 +193,7 @@ const TOOL_DEFINITIONS = [
       message: { type: "string", minLength: 1, maxLength: MESSAGE_MAX, description: `Task or question, up to ${MESSAGE_MAX} characters. One per responsibility.` },
       reason: { type: "string", maxLength: HANDOFF_REASON_MAX, description: `One-line reason shown as a chip, up to ${HANDOFF_REASON_MAX} characters.` },
       rework: { type: "boolean", description: "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task." },
-      thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads. In a room, new or a threadId sends the work to a personal thread and returns the result here; do not combine it with group_id." },
+      thread: { type: "string", description: "standing (default), new, or a threadId from receipts/list_threads. In rooms, new or ID routes to a personal thread without group_id." },
       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
@@ -358,6 +359,7 @@ const TOOL_DEFINITIONS = [
       required: ["group_id", "message"],
     },
   },
+  REACTION_TOOL_DEFINITION,
   THREAD_POST_TOOL_DEFINITION,
   {
     name: "create_bot",

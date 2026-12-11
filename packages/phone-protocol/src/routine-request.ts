@@ -141,6 +141,6 @@ export interface RoutineRequestCardData {
  * routine card nobody answered is from before that and has expired. */
 export function awaitsScriptApproval(request: Pick<RoutineRequestCardData, "operation"> | undefined): boolean {
   const operation = request?.operation;
-  if (operation?.action === "create") return Boolean(operation.routine.script);
-  return operation?.action === "update" && Boolean(operation.changes.script);
+  if (operation?.action === "create") return Boolean(operation.routine?.script);
+  return operation?.action === "update" && Boolean(operation.changes?.script);
 }

@@ -752,7 +752,8 @@ export function EngineSetup({
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
   }
 
-  if (!install || instance.snapshot.authenticationUnavailableReason || instance.snapshot.paidPlanRequired || instance.serverKind === "ollama") {
+  // A Team Cloud member's own Claude sign-in has nothing to install: the server hides install details from members.
+  if ((!install && !(claudeSignIn && instance.ownSignIn)) || instance.snapshot.authenticationUnavailableReason || instance.snapshot.paidPlanRequired || instance.serverKind === "ollama") {
     return (
       <div className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>
         <div className="text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
@@ -767,7 +768,7 @@ export function EngineSetup({
   }
 
   // The app's own copy is out of reach of the person's terminal, so its sign-in is finished here.
-  if (signInOnly && install.appCopy && !deviceSignIn && !browserSignIn && !engineBrowserSignIn && !claudeSignIn) {
+  if (signInOnly && install?.appCopy && !deviceSignIn && !browserSignIn && !engineBrowserSignIn && !claudeSignIn) {
     return <AppCopySetup instance={instance} className={className} unframed={unframed} />;
   }
 
@@ -816,9 +817,9 @@ export function EngineSetup({
         </>
       ) : claudeSignIn ? (
         <ClaudeSignIn key={instance.instanceId} instance={instance} own={instance.ownSignIn === true} onStart={signInStarted} />
-      ) : install.server && !signInOnly ? (
+      ) : install?.server && !signInOnly ? (
         <ServerEngineInstall instance={instance} mode="install" command={installCommand} />
-      ) : install.managed ? (
+      ) : install?.managed ? (
         <ManagedEngineSetup instance={instance} signInOnly={signInOnly} />
       ) : cloudCantInstall ? (
         // A Cloud has no terminal: a command to copy, or a path to set, only invites pasting it where it can't run.
@@ -837,7 +838,7 @@ export function EngineSetup({
         </p>
       )}
 
-      {!signInOnly && install.needsNode && !install.server && (
+      {!signInOnly && install?.needsNode && !install.server && (
         <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">
           {t("engineSetup.needsNode").split("{npm}").flatMap((part, index) =>
             index === 0
@@ -847,7 +848,7 @@ export function EngineSetup({
         </p>
       )}
 
-      {(install.command || signInCommand) && !deviceSignIn && !browserSignIn && !claudeSignIn && !install.managed && (
+      {(install?.command || signInCommand) && !deviceSignIn && !browserSignIn && !claudeSignIn && !install?.managed && (
         <div className="mt-3 border-t border-hairline/40 pt-2">
           {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.sameMachine")}</p>}
           {!cloudHome && needsCli(instance) && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.pathHint")}</p>}
@@ -855,7 +856,7 @@ export function EngineSetup({
         </div>
       )}
 
-      {install.docsUrl && !cloudCantInstall && (
+      {install?.docsUrl && !cloudCantInstall && (
         <a
           href={install.docsUrl}
           target="_blank"

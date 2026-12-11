@@ -32,7 +32,7 @@ import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { after
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { CATCH_UP_MS, planOccurrence, settleRestored, staggered } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
-import { attachmentPathsOf, cloneAttachments } from "./routine-attachments.ts"; import { cloneRoutine, routinesWithHealth, routineWithHealth, runHeldById } from "./routine-list.ts";
+import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRoutine, cloneRun, routinesWithHealth, routineWithHealth, runHeldById } from "./routine-list.ts";
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
@@ -41,7 +41,7 @@ import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
-import { scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
+import { lastTick, scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
@@ -275,14 +275,6 @@ const WAKE_HORIZON_MS = 60 * 60_000;
 export const ROUTINE_RESTARTED = "OpenMausBot restarted while this routine was running";
 const MAX_RUNS = 2_000;
 const earliest = (...times: Array<number | null>): number | null => times.reduce<number | null>((first, at) => at === null ? first : first === null ? at : Math.min(first, at), null);
-function cloneRun(run: RoutineRun): RoutineRun {
-  return {
-    ...run,
-    attachments: cloneAttachments(run.attachments),
-    denials: run.denials ? [...run.denials] : undefined,
-  };
-}
-
 export class RoutineManager {
   private readonly file: string; private readonly disk: OwnedFile;
   private readonly now: () => number;
@@ -1184,7 +1176,7 @@ export class RoutineManager {
     if (this.closing || !hook || !routine || this.checking.has(key)) return;
     // A paused bot takes no new work, and a script acts as the bot.
     const paused = routine.script ? this.options.pausedText?.(routine.botId) : null;
-    if (paused) return this.settleUnrunScript(manual, { failed: paused });
+    if (paused) return this.settleUnrunScript(manual, { failed: paused }, routine);
     const revision = routine.updatedAt, ran = scriptRanFor(routine);
     this.checking.add(key);
     let result: RoutineCheckResult;
@@ -1242,7 +1234,14 @@ export class RoutineManager {
   }
 
   /** A script that did not run for a paused bot, or whose result was dropped: the Run now row it was for ends. */
-  private settleUnrunScript(manual: string | undefined, why: { failed: string } | { dropped: true }): void {
+  private settleUnrunScript(manual: string | undefined, why: { failed: string } | { dropped: true }, routine?: Routine): void {
+    // A script's last tick due while its bot is paused (one-time, or an interval's end) leaves the row a plain routine's does.
+    if (manual === undefined && routine && "failed" in why && lastTick(routine)) {
+      const allocations: ResultsThreadAllocation[] = [];
+      let lost: RoutineRun | undefined;
+      this.commitMutation(() => { lost = this.newRun(routine, this.now(), false, allocations); }, () => this.discardResultsThreads(allocations));
+      if (lost) return this.options.held?.(routine.botId) ? void this.cancelRun(lost.id, why.failed) : this.failRun(lost, why.failed);
+    }
     const queued = manual === undefined ? undefined : this.runs.find((run) => run.id === manual && run.status === "queued");
     if (!queued) return;
     if ("failed" in why) return this.failRun(queued, why.failed);

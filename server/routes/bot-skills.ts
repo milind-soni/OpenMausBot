@@ -36,12 +36,13 @@ export interface BotSkillsRouteDeps {
   cfg: AppConfig;
   listBotSkills(bot: BotRecord, threadId?: string): SkillListing[];
   readBotSkillFile(bot: BotRecord, name: string): string | null;
+  toggleWorkspaceSkill(bot: BotRecord, name: string, enabled: boolean): SkillListing | null;
   stagedSkillListing(staged: StagedSkillWrite): Omit<StagedSkillWrite, "files" | "baseSha256" | "baseAppliedStageId">;
   team: boolean;
 }
 
 export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
-  const { store, cfg, listBotSkills, readBotSkillFile, stagedSkillListing, team } = deps;
+  const { store, cfg, listBotSkills, readBotSkillFile, toggleWorkspaceSkill, stagedSkillListing, team } = deps;
   return async ({ req, res, url, path, method, json, readBody, auth }) => {
     let m: RegExpMatchArray | null = null;
     // Imports land DISABLED: a person enables one after reading SKILL.md and its scan warnings.
@@ -129,6 +130,10 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!parsed.success) return json(res, 400, { error: "enabled must be true or false" });
       const bot = store.bot(m[1]);
       const shown = bot ? listBotSkills(bot).find((skill) => skill.name === m![2]) : undefined;
+      if (bot && shown && "workspaceId" in shown) {
+        const toggled = toggleWorkspaceSkill(bot, m[2]!, parsed.data.enabled);
+        if (toggled) return json(res, 200, { skill: toggled });
+      }
       // A skill from this computer, listed or removed from this bot, that none of its own or library skills shadows.
       if (bot && (shown ? (shown as { origin?: string }).origin === "imported" : Boolean(readImportedSkills()[m![2]!]))) {
         const result = setImportedSkillEnabled(bot.id, m[2]!, parsed.data.enabled);
