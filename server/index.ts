@@ -129,7 +129,7 @@ import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
-import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts";
+import { botMemoryUpdate, ownersOwnAsk } from "./memory-forget.ts"; import { createOwnerSent } from "./host/owner-sent.ts";
 import { canManage, canManageSetup, setupChangeCovered, canReach, departmentRefusal, hasTeamAuthority, inChargeOfEvery, livePeerRoster, livePeerRosterBlock, peerName, peerRosterPrompt, peerRosterSystemPrompt, withElsewhere, peerStatus, peerStatusWords, reachablePeers, resolveTeammate, roomPeerRosterSystemPrompt, roomRosterLine } from "./peer-roster.ts"; import { createLinkedRoster } from "./host/linked-roster.ts"; import { roomPostRefusal, sharedNamesNote, unreachedMentionLines } from "./same-name-mentions.ts";
 import {
   containerComputerAction,
@@ -1048,6 +1048,7 @@ function cloudProvenOwnerPerson(person: string | undefined): boolean {
 function cloudOwnerDevice(person: string): boolean {
   return sessions.list().some((session) => session.scopes.includes("admin") && personKey(session) === person);
 }
+const ownerSent = createOwnerSent({ cloudOwner: CLOUD_PERSONAL ? cloudProvenOwnerPerson : null, ownServer: () => ownHome.ownServer(), sessions: () => sessions.list() });
 
 function cloudCardRefusal(auth: RequestAuth & { kind: "session" }): string | null {
   return auth.session.scopes.includes("admin") ? null : USER_ERROR["serverError.card.cloudOwnerOnly"];
@@ -5089,7 +5090,7 @@ const memoryUpkeep = createMemoryUpkeep({
     return captureTurnFor(threadId, turnId);
   },
   ...(lendingMemory ? { writing: <T>(botId: string, write: () => T): Promise<T> => lendingMemory.trustedWriteLater(botId, write) } : {}),
-  conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !threadScoped(teamHost.baseBotId(botId), threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), CLOUD_PERSONAL ? (sender) => cloudProvenOwnerPerson(sender?.id) : undefined),
+  conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !threadScoped(teamHost.baseBotId(botId), threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), ownerSent),
   quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg),
   log: (line) => console.log(line), skillTexts: (botId) => personRuleSkillTexts(teamHost.baseBotId(botId)),
   skillChangedIn: (botId, threadId, turnIds) => skillCardInTurns(store.activePath(threadId), turnIds, teamHost.baseBotId(botId)),
@@ -5123,7 +5124,7 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   return {
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
-    owner: !asked.sender,
+    owner: ownerSent(asked.sender),
     turnId,
   };
 }
@@ -8272,7 +8273,7 @@ async function beginTurn(
       }
       // After the claim check: a stopped turn must not spend a missed-rule show.
       // The owner's own line only: a teammate on a shared bot or a Cloud guest never sees the owner's asks or words.
-      const owner = !cloudGuestDriven(threadId) && (CLOUD_PERSONAL ? cloudProvenOwnerPerson(userMessage.sender?.id) : !userMessage.sender);
+      const owner = !cloudGuestDriven(threadId) && ownerSent(userMessage.sender);
       const recalled = [comingBackApplies({ conversations: conversationsFlag, personLine, recoveryRetry: Boolean(opts?.automaticRecoveryAttempted), memoryEnabled: bot.memoryEnabled !== false, owner }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring, text: resolvedImages.text, attached: resolvedImages.images.length + resolvedImages.videos.length > 0 || Boolean(userMessage.attachments?.length) }) : "", autoRecalled].filter(Boolean).join("\n\n");
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
@@ -12906,7 +12907,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const ownersWrite = async <T,>(write: () => T): Promise<T> => lendingMemory ? lendingMemory.trustedWriteLater(internalSender.id, write) : write();
       if (method === "POST" && path === "/api/internal/memory") {
         const body = await readInternalBody();
-        const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId)));
+        const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId), ownerSent));
         const result = await ownersWrite(() => scopedMemoryUpdate(teamHost.layer(internalSender.id, internalCapability.threadId), body, { source: memorySource(), aboutMe: ownersAsk ? aboutMeFacts : null,
           prefer: body?.action === "prefer" ? personPreference.target(internalCapability, internalSender) : null }, threadScoped(internalSender.id, internalCapability.threadId) ? { botId: internalSender.id, threadId: internalCapability.threadId } : null)); if (result.ok && "scope" in result) threadSaveLines.saved(internalCapability.threadId);
         return json(res, result.ok ? 200 : result.code === "conflict" ? 409 : 400, result);

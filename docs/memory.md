@@ -582,8 +582,10 @@ asks are kept when the dream rewrites it.
 
 On a 1:1 turn the owner started, two short notes can ride in front of their
 message (never in the system prompt), marked as a note from OpenMausBot and
-placed before any recalled passages. A teammate on a shared bot or a guest on
-a personal Cloud never gets them. A rule the owner stated that the bot did not
+placed before any recalled passages. The owner's own paired phone or browser
+(a full-access pairing, on a server only they sign in to) counts as the owner here,
+in capture, in the dream and for About me. A teammate on a shared bot, a guest,
+a chat-only pairing or a guest on a personal Cloud never gets them. A rule the owner stated that the bot did not
 save is repeated, at most twice, and only while bots may write skills. After six hours away, up to three of their
 usual asks from `memory/usual-asks.md` (seen three or more times, last seen in
 the past 30 days) are offered in one line, only when the message is a short greeting
