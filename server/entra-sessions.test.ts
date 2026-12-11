@@ -64,6 +64,21 @@ describe("fixed local Entra sessions", () => {
     expect(personKey({ id: "legacy", email: "owner@example.com" })).toBe(personKey({ id: "other", email: "OWNER@example.com" }));
   });
 
+  it.each([
+    ["without email", undefined],
+    ["with email", "owner@example.com"],
+  ])("drops Entra and recovery sessions %s after an unclean restart", (_profile, email) => {
+    const h = fixture();
+    const file = join(dirs.at(-1)!, "sessions.json");
+    const identity = { ...h.identity, ...(email ? { email } : { email: undefined }) };
+    const entra = h.sessions.issueEntra({ ...identity, label: "Entra", role: "admin" });
+    const recovery = h.sessions.issueEntra({ ...identity, label: "Recovery", role: "admin", authMethod: "owner-recovery" });
+    const restarted = new SessionRegistry({ file, now: () => 1_700_000_000_000 });
+    expect(restarted.authenticate(entra.token)).toBeNull();
+    expect(restarted.authenticate(recovery.token)).toBeNull();
+    restarted.close();
+  });
+
   it("does not persist a raw session token and preserves its absolute expiry after restart", () => {
     const h = fixture();
     const issued = h.sessions.issueEntra({ ...h.identity, label: "Desktop", role: "admin" });
