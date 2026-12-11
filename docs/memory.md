@@ -258,10 +258,11 @@ off. It keeps the notes in shape without the bot having to decide to:
   may reconcile one pair even with two entries; writes recheck for concurrent edits. The archive is written before
   the file it came from, so undoing the newest change never loses a line.
 - **Nightly dream.** Every bot with Memory upkeep on, after the tidy-up and
-  never while it is working, reads the person's chats with it since its last
-  dream in one model call, when there are at least two. A long chat is read
-  as one conversation per day, so a person who only uses the bot's main chat
-  still gives it several, and days an earlier dream read are not read again.
+  never while it is working, reads the person's lines in its main chat since
+  its last dream in one model call, when there are at least two conversations.
+  Other chats keep their own notes, so the dream leaves them out and usual asks
+  are learned from the main chat only. The main chat is read as one
+  conversation per day, and days an earlier dream read are not read again.
   Only the person's own words in their own chats count: routine runs,
   hand-offs, webhooks, API turns and other bots never do. The dream keeps
   patterns that show across conversations (the checks are below), and
@@ -573,15 +574,17 @@ A usual ask or a turned-down offer passes the same checks, except that its
 quote may be a question, since asking is how a request is made; a quote
 shorter than three characters or inside a "suppose…" or "what if…" sentence
 still fails. `memory/usual-asks.md` is left out of the topic list every turn
-sees and that capture, organizing and the dream file into, and no step files a
-note there; it still shows in the Memory panel, and lines in it that are not
+sees and that capture, organizing and the dream file into, the nightly tidy-up
+never checks or rewrites it, and no step files a note there; it still shows in the Memory panel, and lines in it that are not
 asks are kept when the dream rewrites it.
 
 ## When you come back
 
-On a 1:1 turn the person started, two short notes can ride in front of their
-message (never in the system prompt). A rule they stated that the bot did not
-save is repeated, at most twice. After six hours away, up to three of their
+On a 1:1 turn the owner started, two short notes can ride in front of their
+message (never in the system prompt), marked as a note from OpenMausBot and
+placed before any recalled passages. A teammate on a shared bot or a guest on
+a personal Cloud never gets them. A rule the owner stated that the bot did not
+save is repeated, at most twice, and only while bots may write skills. After six hours away, up to three of their
 usual asks from `memory/usual-asks.md` (seen three or more times, last seen in
 the past 30 days) are offered in one line; the bot never runs them unasked.
 Rooms, routines, webhooks, other bots, continuations and automatic-recovery resends get neither, and neither appears

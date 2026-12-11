@@ -122,7 +122,7 @@ default, and every active bot dreams nightly.
    bot's ideas still feed the brief as today. Team Cloud stays out: its dream source is empty on purpose
    (`server/index.ts:5077`) and opening it is a separate privacy decision (my call).
 2. **The dream returns usual asks.** Its JSON gains `usual`: at most 3 short asks the person made in at least three
-   separate chats with this bot, each with `from` (the chats) and `evidence` quotes, checked by
+   separate conversations with this bot (days of its main chat, see 4), each with `from` (the chats) and `evidence` quotes, checked by
    `memory-fact-checks.ts` like `learned`. An ask the person turned down when offered is dropped.
 3. **Stored where the person can see and edit it, merged across dreams.** The bot's topic file
    `memory/usual-asks.md`, journaled and undoable like every upkeep write, not loaded every turn. A dream window holds
@@ -134,7 +134,8 @@ default, and every active bot dreams nightly.
    6 hours without a message from them to this bot (my call on the number). Not rooms, routine runs, hand-offs,
    webhooks or another bot's turns. The usual asks go in front of the message in the recall slot, opened by a line
    telling the bot: if the message does not already ask for something, offer these in one line; never run them
-   unasked. The dream reads the main chat's recent lines too (today it reads task chats only).
+   unasked. Usual asks are learned from the bot's main chat only: the dream reads the main chat's recent lines, and
+   other 1:1 chats keep their own notes (`thread-notes.ts` `createThreadScope`), so the dream leaves them out.
 
 ### Part 3: proof
 
