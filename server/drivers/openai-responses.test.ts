@@ -231,6 +231,32 @@ describe("the Responses request", () => {
 });
 
 describe("a model that refuses tools over Chat Completions, at OpenAI's address", () => {
+  it("keeps accepting a complete final Responses line without a blank separator", async () => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      events(response, [textDelta("Done.")], false);
+      response.end(`data: ${JSON.stringify(completed())}\n`);
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    expect(textOf(seen, "assistant_text")).toBe("Done.");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("reads multiline Responses SSE events with %j line endings", async (newline) => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const frames = [created, textDelta("Hello 世界🐭."), done(messageItem("Hello 世界🐭.")), completed()];
+      response.end("\ufeff: keepalive" + newline + frames.map(frame => "event: " + frame.type + newline
+        + JSON.stringify(frame, null, 2).split("\n").map(line => `data:${line}`).join(newline)
+        + newline.repeat(2)).join(""));
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true });
+    expect(textOf(seen, "assistant_text")).toBe("Hello 世界🐭.");
+    expect(end).toMatchObject({ usage: { input: 40, output: 12, cachedInput: 8 } });
+  });
+
   it("moves to Responses in the same turn and stays there", async () => {
     const f = await fixture((call, response) => {
       if (call.path.endsWith("/chat/completions")) reject(response, 400, refusalOf(MODEL));
