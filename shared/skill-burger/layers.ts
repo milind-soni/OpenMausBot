@@ -281,7 +281,8 @@ export const isRunStep = (input: string | undefined): boolean => Boolean(input?.
 export function layersOf(recorded: RunMessage, live: ReadonlySet<string> = new Set()): BurgerLayer[] {
   const message = plainRow(recorded);
   const { server, bare } = splitName(message.tool?.name ?? "");
-  return layersIn(message, live).map((layer) => ({ ...layer, where: layer.where ?? whereOf(layer, server, bare) }));
+  const clipped = CLIPPED.test(recorded.tool?.input ?? "");
+  return layersIn(message, live, clipped).map((layer) => ({ ...layer, where: layer.where ?? whereOf(layer, server, bare) }));
 }
 
 /** Where a layer ran, when its kind says it: an app, the browser, a VM command, or else the bot's own computer. */
@@ -295,7 +296,7 @@ function whereOf(layer: Omit<BurgerLayer, "where"> & { where?: LayerWhere }, ser
 
 type RawLayer = Omit<BurgerLayer, "where"> & { where?: LayerWhere };
 
-function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
+function layersIn(message: RunMessage, live: ReadonlySet<string>, clipped: boolean): RawLayer[] {
   const tool = message.tool;
   if (message.kind !== "activity" || !tool?.name) return [];
   // The app's own rows ("recovery: …", "Sent to Kiwi", "Kiwi replied", "Resumed with …") ride in activity messages too;
@@ -306,7 +307,6 @@ function layersIn(message: RunMessage, live: ReadonlySet<string>): RawLayer[] {
   const status: LayerStatus = tool.ok === false ? "failed" : tool.ok === undefined && live.has(message.id) ? "running" : "done";
   const base = { messageId: message.id, status, ...(tool.output ? { output: tool.output } : {}) };
   const input = parse(tool.input);
-  const clipped = Boolean(tool.input && CLIPPED.test(tool.input));
   const { server, bare } = splitName(tool.name);
   const desk = server ? COMPUTER_SERVERS[server] : undefined;
   if (desk) {

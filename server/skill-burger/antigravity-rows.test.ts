@@ -55,6 +55,13 @@ describe("an Antigravity run", () => {
     }
   });
 
+  it("never replays a command whose record was cut before its folder", () => {
+    const command = (length: number) => `touch output.txt # ${"x".repeat(length)}`;
+    const lost = Array.from({ length: 60 }, (_, i) => layers(shell(command(5_920 + i), "/reports"))[0]!).filter((layer) => !layer.args?.cwd);
+    expect(new Set(lost.map((layer) => layer.replay))).toEqual(new Set(["ai"]));
+    expect(layers(shell(command(100), "/reports"))).toMatchObject([{ replay: "exact", args: { cwd: "/reports" } }]);
+  });
+
   it("reads file rows as a write, an edit or a look", () => {
     const found = layers(
       row("File notes/a.md", { Path: "notes/a.md", Content: "hello" }),
