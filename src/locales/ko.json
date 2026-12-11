@@ -8241,6 +8241,8 @@
   "serverError.auth.loopbackPair": "금지됨: 루프백 호스트가 필요해요 (다른 컴퓨터에서 서버를 쓰려면 이 기기를 페어링하세요)",
   "serverError.auth.lacksScope": "금지됨: 이 세션에는 {scope} 범위가 없어요",
   "shortcuts.focus-composer": "채팅 입력란으로 이동",
+  "shortcuts.toggle-inbox": "받은편지함 열기 또는 닫기",
+  "shortcuts.toggle-notifications": "알림 열기 또는 닫기(알림 피드가 켜져 있을 때)",
   "server.reports.off": "@devs 피드백이 꺼져 있어서 MausBot 팀에 아무것도 보내지 않았어요. 리포트를 보내려면 [설정 → 개인 정보]({link})에서 사용 데이터 공유 및 웹사이트 아이콘 가져오기를 켜세요.",
   "settings.privacy.usageData.title": "사용 데이터 공유 및 웹사이트 아이콘 가져오기",
   "settings.privacy.usageData.subtitle": "익명 사용 데이터는 MausBot을 개선하는 데 도움이 돼요. 메시지, 파일, 키는 절대 보내지 않아요. 이 설정을 끄면 @devs 피드백도 꺼지고 웹사이트 아이콘을 불러오지 않아요.",

@@ -9908,6 +9908,8 @@
   "shortcuts.new-line": "Sisipkan baris baru tanpa mengirim",
   "shortcuts.edit-last-message": "Edit pesan terakhir (saat kotak pesan kosong)",
   "shortcuts.focus-composer": "Fokus ke kotak pesan",
+  "shortcuts.toggle-inbox": "Buka atau tutup kotak masuk",
+  "shortcuts.toggle-notifications": "Buka atau tutup notifikasi (saat feed notifikasi aktif)",
   "shortcuts.dictation-toggle": "Mulai atau hentikan dikte",
   "shortcuts.close-panel": "Tutup panel, modal, atau bilah pencarian yang aktif",
   "shortcuts.shortcuts-cheat-sheet": "Tampilkan ringkasan pintasan keyboard",

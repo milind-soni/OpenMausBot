@@ -9442,6 +9442,8 @@
   "shortcuts.new-line": "换行而不发送",
   "shortcuts.edit-last-message": "编辑上一条消息（输入框为空时）",
   "shortcuts.focus-composer": "聚焦聊天输入框",
+  "shortcuts.toggle-inbox": "打开或关闭收件箱",
+  "shortcuts.toggle-notifications": "打开或关闭通知（通知列表开启时）",
   "shortcuts.dictation-toggle": "开始或停止听写",
   "shortcuts.close-panel": "关闭当前抽屉、弹窗或查找栏",
   "shortcuts.shortcuts-cheat-sheet": "显示键盘快捷键速查表",
