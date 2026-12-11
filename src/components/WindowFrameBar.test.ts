@@ -198,6 +198,24 @@ describe("the window frame's top bar", () => {
     expect(fixture.frameDrawn).toHaveBeenLastCalledWith(true, 28);
   });
 
+  it("keeps the window on screen where the tabs are supported and the frame turns off, then on again", async () => {
+    fixture.tabs = true;
+    Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {}, places: async () => ({ places: [], add: {}, beside: true, tabs: true }) } } });
+    await refreshPlaces();
+    await mount(createElement(WindowFrameBar));
+    expect(bar(), "the page starts framed, until main says the person turned the frame off").not.toBeNull();
+    fixture.windowFrame = false;
+    await act(async () => root!.render(createElement(WindowFrameBar)));
+    expect(bar()).toBeNull();
+    expect(fixture.tabsRoom).toHaveBeenLastCalledWith(false);
+    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(false, 40);
+    fixture.windowFrame = true;
+    await act(async () => root!.render(createElement(WindowFrameBar)));
+    expect(bar()!.querySelector("[data-frame-tabs-room]")!.className.split(" "), "the tabs' room is back").toContain("flex-1");
+    expect(middle()).toBeNull();
+    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(true, 40);
+  });
+
   it("opens the app's settings", async () => {
     await mount(createElement(WindowFrameBar));
     await act(async () => bar()!.querySelector<HTMLButtonElement>("[data-frame-settings]")!.click());

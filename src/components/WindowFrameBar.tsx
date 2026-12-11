@@ -36,7 +36,8 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
   const frameable = windowFrameable(capabilities), framed = windowFramed(capabilities);
   const tabsSupported = railTabsSupported(), tabsHere = framed && tabsSupported;
   const tabsRoom = useTabsRoom(tabsHere);
-  const tabsShown = tabsHere && usePlaces().tabs === true;
+  const places = usePlaces();
+  const tabsShown = tabsHere && places.tabs === true;
   useEffect(() => { if (frameable) sayFrameDrawn(framed, barHeight(tabsSupported)); }, [frameable, framed, tabsSupported]);
   if (!framed) return null;
   const mac = capabilities.windowChrome === "mac-inset";
