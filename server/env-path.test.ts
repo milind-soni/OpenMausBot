@@ -267,10 +267,12 @@ describe("augmentedPath", () => {
   posixIt("stops reading once the login shell's answer is complete, ignoring a background job's later output", async () => {
     const shell = join(homedir(), "fake-login-shell");
     const rcOnlyBin = join(homedir(), "rc-only", "bin");
-    const jobStatus = join(homedir(), "late-job.status");
+    const jobDir = mkdtempSync(join(homedir(), "late-job-"));
+    const jobStatus = join(jobDir, "status");
+    const jobGo = join(jobDir, "go");
     writeFileSync(
       shell,
-      `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n(head -c 800000 /dev/zero; echo $? > '${jobStatus}') &\n`,
+      `#!/bin/sh\nprintf '__OMB_PATH__%s__OMB_END__' '${rcOnlyBin}'\n(i=0; while [ ! -e '${jobGo}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done; head -c 800000 /dev/zero; echo $? > '${jobStatus}') &\n`,
     );
     chmodSync(shell, 0o755);
 
@@ -282,6 +284,7 @@ describe("augmentedPath", () => {
 
       augmentedPath();
       await vi.waitFor(() => expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin));
+      writeFileSync(jobGo, "");
       // A write nobody reads any more ends the job by SIGPIPE (141) on macOS and can fail with an error (1) on Linux;
       // 0 would mean it was all read.
       await vi.waitFor(() => expect(existsSync(jobStatus) && readFileSync(jobStatus, "utf8").trim()).toMatch(/^[1-9]\d*$/), {
@@ -289,6 +292,7 @@ describe("augmentedPath", () => {
       });
       expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin);
     } finally {
+      writeFileSync(jobGo, "");
       if (saved.SHELL === undefined) delete process.env.SHELL;
       else process.env.SHELL = saved.SHELL;
       if (saved.VITEST === undefined) delete process.env.VITEST;
