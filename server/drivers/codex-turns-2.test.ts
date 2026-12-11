@@ -113,6 +113,15 @@ describe("CodexDriver turns (fake app-server)", () => {
     },
   );
 
+  it("ends a scoped turn whose own integration cannot be mounted, instead of hanging on the launch", async () => {
+    await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex") } });
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t-unmountable", text: "Fixture",
+      toolScope: { allow: ["native:*", "mcp:composio:read"] }, integrations: { composio: { command: "", args: [], env: {} } } });
+    await expect(fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 5_000)).resolves.toMatchObject({ ok: false, stopReason: "spawn_error" });
+    expect(fx.recorder.events.filter((event) => event.type === "turn.completed" && event.turnId === turnId)).toHaveLength(1);
+    expect(fx.recorder.events.some((event) => event.type === "runtime.error" && event.turnId === turnId)).toBe(true);
+  }, 20_000);
+
   it.each([false, true])("binds only selected remote credentials with private configuration (scoped: %s)", async (scoped) => {
     const boxes: Array<readonly string[] | undefined> = [];
     const realSpawn = procs.spawnCli;

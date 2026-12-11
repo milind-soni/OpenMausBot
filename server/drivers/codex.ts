@@ -696,7 +696,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           return settle(false, failedStop);
         }
         await interruptibleDelay(Math.max(1, Math.round(delayMs * retryScale)), stopSignal.signal).promise;
-        if (!stopRequested) { try { turnConfigArgs = codexTurnConfigArgs(turn, childEnv()); } catch (error) { emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) }); return settle(false, "rpc_error"); } void launchAttempt(attempt).catch(() => authBridge?.close()); }
+        if (!stopRequested) { try { turnConfigArgs = codexTurnConfigArgs(turn, childEnv()); } catch (error) { emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) }); return settle(false, "rpc_error"); } void launchAttempt(attempt).catch(failLaunch); }
         else await settle(false, "interrupted");
       };
 
@@ -1378,7 +1378,18 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       }
     };
 
-    void launchAttempt(0).catch(() => authBridge?.close());
+    let launchFailed = false;
+    const failLaunch = (error: unknown) => {
+      if (launchFailed) return;
+      launchFailed = true;
+      authBridge?.close();
+      if (!announced) { announced = true; emit({ ...base(threadId, turnId), type: "turn.started" }); }
+      emit({ ...base(threadId, turnId), type: "runtime.error", message: error instanceof Error ? error.message : String(error) });
+      if (active.get(threadId)?.turnId === turnId) active.delete(threadId);
+      emit({ ...base(threadId, turnId), type: "turn.completed", ok: false, stopReason: "spawn_error", cost: null, unsent: true });
+    };
+
+    void launchAttempt(0).catch(failLaunch);
     return { turnId };
   };
 
