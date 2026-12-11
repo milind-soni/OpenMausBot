@@ -160,6 +160,7 @@ async function boot() {
   child = spawn(process.execPath, ["--import", offlinePrelude, "--import", memoryGate, join(SERVER_DIR, "index.ts")], {
     cwd: join(SERVER_DIR, ".."),
     env: {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       // The seam takes only a fixture whose home is its data folder.
       HOME: dataDir, USERPROFILE: dataDir, OMB_DATA_DIR: dataDir, OMB_TEST_MEMORY_GATE: "1", OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
@@ -197,7 +198,7 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
   const routineFor = async (botName: string, prompt = "Read plan.md from my Mac.") => {
     const botId = (await newBot(botName)).id as string;
     const created = await api("POST", "/api/routines", { token: owner, body: {
-      name: botName, prompt, botId, enabled: false,
+      name: botName, prompt, botId, enabled: false, sameConversation: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
     } });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -717,7 +718,7 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
 
   // A run of the owner's routine that changes the routine itself keeps it theirs (cloud-personal.e2e.test.ts pins the fingerprint).
   call = await ownerAsks("Read plan.md from my computer every hour.");
-  const hourly = made(await call("create_trigger", { when: "schedule", name: "Hourly plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
+  const hourly = made(await call("create_trigger", { when: "schedule", name: "Hourly plan", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: false }));
   await stop();
   const first = authors().routines[hourly];
   const tuning = await runOf(hourly);
@@ -733,7 +734,7 @@ it("a routine the bot changes in the owner's own chat keeps the lent computer on
   // (cloud-routine-level.e2e.test.ts pins this): the routine the bot makes there again is not confirmed for the computer.
   call = await ownerAsks("Replace Morning plan with a new one.");
   applied(await call("delete_trigger", { trigger_id: morning }));
-  const again = made(await call("create_trigger", { when: "schedule", name: "Morning plan again", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 } }));
+  const again = made(await call("create_trigger", { when: "schedule", name: "Morning plan again", instructions: "Read plan.md from my computer.", schedule: { type: "interval", every_minutes: 60 }, same_conversation: false }));
   expect(authors().routines[again]).toBeUndefined();
   await stop();
   const said = `"Morning plan again" can't use your ${device} because it isn't confirmed as yours: it was last changed or made outside your own chats. Open it and save it to make it yours again.`;

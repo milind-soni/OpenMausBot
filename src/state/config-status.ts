@@ -127,6 +127,9 @@ export interface ConfigStatus {
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;
     playbackRate?: VoicePlaybackRate;
+    /** Quiet after the person stops speaking, in milliseconds, before a Take turns call ends their turn. Absent from older
+     * servers, where the 1.7 s default applies. */
+    callPauseMs?: number;
     /** "elevenlabs": the person chose to be heard through their own ElevenLabs key (Scribe). Absent: the default. */
     hearWith?: "elevenlabs";
     /** The language the person speaks to Scribe (ISO 639 code); absent lets Scribe detect it. */

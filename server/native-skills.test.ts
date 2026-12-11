@@ -77,6 +77,19 @@ describe("skills the engine loads by itself", () => {
     expect(host.expandSkillCommand(bot, "main", "/mine go", undefined, [], true)).toContain(JSON.stringify(join("workspaces", bot.id, "skills", "mine")).slice(1, -1));
   });
 
+  it("keeps disable-model-invocation skills for /name but out of skills_list", () => {
+    const { host, bot } = hostFor("claudeAgent");
+    const gated = join(SHARED, "gated", "SKILL.md");
+    mkdirSync(join(SHARED, "gated"), { recursive: true });
+    writeFileSync(gated, "---\ndescription: Only when typed.\ndisable-model-invocation: true\n---\n\nSteps.\n");
+    plant(SHARED, "open");
+    const page = host.listBotSkills(bot);
+    expect(page.find((skill) => skill.name === "gated")).toMatchObject({ disableModelInvocation: true, origin: "native" });
+    expect(host.harnessListing(bot.id, page).map((skill) => skill.name)).toEqual(expect.not.arrayContaining(["gated"]));
+    expect(host.harnessListing(bot.id, page).map((skill) => skill.name)).toContain("open");
+    expect(host.expandSkillCommand(bot, "main", "/gated do it", undefined, [], true)).toContain(`Read ${JSON.stringify(gated)}`);
+  });
+
   it("run mid-message from what a person typed, alongside the bot's own, and stay off when switched off", () => {
     const { host, bot } = hostFor("claudeAgent");
     const shared = plant(SHARED, "growth-data-expert");
@@ -266,6 +279,20 @@ describe("skills a project ships for any agent", () => {
     const { host, bot } = hostFor("geminiAgent", { cwd: repo });
     expect(host.skillsIndex(bot, "main")).toContain("- background: House style.");
     expect(host.expandSkillCommand(bot, "main", "/background go", undefined, [], true)).toBe("/background go");
+  });
+
+  it("keeps disable-model-invocation project skills for /name but out of the project prompt", () => {
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    const folder = join(repo, "agents", "skills", "typed-only");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "SKILL.md"), "---\ndescription: Only when typed.\ndisable-model-invocation: true\n---\n\nUse it.\n");
+    plant(join(repo, ".agents", "skills"), "always");
+    const { host, bot } = hostFor("geminiAgent", { cwd: repo });
+    expect(host.listBotSkills(bot).find((skill) => skill.name === "typed-only")).toMatchObject({ disableModelInvocation: true, origin: "project" });
+    const index = host.skillsIndex(bot, "main");
+    expect(index).toContain("- always:");
+    expect(index).not.toContain("- typed-only:");
+    expect(host.expandSkillCommand(bot, "main", "/typed-only go", undefined, [], true)).toContain("typed-only");
   });
 
   it.skipIf(process.platform === "win32")("never come from the app's own folders through a link", () => {

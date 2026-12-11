@@ -334,8 +334,12 @@ test("a page opens in place only a bot main listed for that server, only from th
   assert.deepEqual(f.w.of(A, "POST /api/auth/pairing"), []);
   assert.deepEqual(await f.together.openInPlace("computer", "ada", { place: KEY_A }), { ok: true });
   assert.deepEqual(await f.together.openInPlace("computer", "bo", { place: KEY_B }), { ok: true });
-  assert.deepEqual(f.told.map((message) => [message.place, message.origin, message.name]), [[KEY_A, A, "Mac mini"], [KEY_B, B, "VPS"]]);
-  assert.notEqual(f.told[0].token, f.told[1].token);
+  // Each session, then the bot opened with it: this computer's server forwards only what is about that bot.
+  assert.deepEqual(f.told.map((message) => [message.type, message.place, message.origin ?? message.bot, message.name]), [
+    ["openmausbot:place-session", KEY_A, A, "Mac mini"], ["openmausbot:place-bot", KEY_A, "ada", undefined],
+    ["openmausbot:place-session", KEY_B, B, "VPS"], ["openmausbot:place-bot", KEY_B, "bo", undefined],
+  ]);
+  assert.notEqual(f.told[0].token, f.told[2].token);
   assert.equal(JSON.stringify(f.together.state("computer")).includes("omb_sess_"), false, "no token in what a page is given");
   assert.equal(JSON.stringify(f.together.state("computer")).includes(A), false, "and no address");
 });

@@ -79,6 +79,10 @@ function hearRailLook(cb) {
 const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
 let railUnread = null;
 if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
+// And where the rail's places sit as tabs in the top bar of the page beside, in the window's points: null at its left edge.
+const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(room.x), width: Number(room.width), height: Number(room.height) } : null);
+let railTabs = null;
+if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -258,7 +262,8 @@ const bridge = {
   // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
     state: () => ipcRenderer.invoke("rail:offer").then(railState),
-    drawsFrame: (drawn) => ipcRenderer.invoke("rail:draws-frame", drawn !== false),
+    drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
+    tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
     setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
     onState: (cb) => {
@@ -288,6 +293,12 @@ const bridge = {
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
+      onTabs: (cb) => {
+        const handler = (_event, room) => cb(tabsRoomOf(room));
+        ipcRenderer.on("rail:tabs", handler);
+        cb(railTabs);
+        return () => ipcRenderer.removeListener("rail:tabs", handler);
+      },
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
       onSkin: (cb) => hearRailLook((look) => cb(look.skin)),
@@ -342,6 +353,7 @@ const bridge = {
     stop: () => ipcRenderer.invoke("companion:stop"),
     keepAwake: (enabled) => ipcRenderer.invoke("companion:keep-awake", enabled),
     refreshTailscale: () => ipcRenderer.invoke("companion:refresh-tailscale"),
+    probeTailscale: () => ipcRenderer.invoke("companion:probe-tailscale"),
     setTailscale: (on) => ipcRenderer.invoke("companion:tailscale", on === true),
     setTailscaleComputers: (on) => ipcRenderer.invoke("companion:tailscale-computers", on === true),
     setRoute: (route, on) => ipcRenderer.invoke("companion:route", String(route), on === true),
@@ -559,6 +571,13 @@ const bridge = {
       ipcRenderer.on("update-all:state", handler);
       return () => ipcRenderer.removeListener("update-all:state", handler);
     },
+  },
+
+  /** MausBot, the Chrome extension, signing in through this app: this app's own page only (never REMOTE_SAFE; main checks
+   * the sender again). `connect(id, code)`: the person typed MausBot's code for waiting request `id`; main has the server
+   * check it, then gathers its grants and allows it. */
+  extensionLogin: {
+    connect: (id, code) => ipcRenderer.invoke("extension-login:connect", String(id), String(code ?? "")),
   },
 
   /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender
@@ -817,6 +836,7 @@ const bridge = {
     signIn: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     noticeSeen: () => ipcRenderer.invoke("cloud-plan:notice-seen"),
+    plans: () => ipcRenderer.invoke("cloud-plan:plans"),
     // The usage meter's Upgrade: both only from the person's click (Upgrade, then the confirm's Upgrade), never by themselves.
     upgradePreview: (plan, source) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-plan:upgrade-preview", String(plan), String(source)) : Promise.reject(new Error("Choose Upgrade to see the price.")),

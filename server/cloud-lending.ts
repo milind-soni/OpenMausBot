@@ -198,8 +198,9 @@ export function createCloudRoutineAuthors(file: string) {
   return {
     record(id: string, routine: RoutineShape) { routines = { ...routines, [id]: routineFingerprint(routine) }; save(); },
     forget(id: string) { if (Object.hasOwn(routines, id)) { const next = { ...routines }; delete next[id]; routines = next; save(); } },
-    /** Security invariant: what outside work wrote stays outside until a person saves it; a bot's change never makes it nobody's. */
-    wrote(id: string, person: string) { if (writers[id] !== person && !(writers[id] === CLOUD_OUTSIDE_KEY && person === CLOUD_NOBODY_KEY)) { writers = { ...writers, [id]: person }; save(); } },
+    /** Security invariant: what outside work wrote stays outside until a person saves it or their own turn changes it
+     * (`byPerson`); any other bot's change never makes it nobody's. */
+    wrote(id: string, person: string, byPerson = false) { if (writers[id] !== person && (byPerson || !(writers[id] === CLOUD_OUTSIDE_KEY && person === CLOUD_NOBODY_KEY))) { writers = { ...writers, [id]: person }; save(); } },
     writer(id: string): string | undefined { return Object.hasOwn(writers, id) ? writers[id] : undefined; },
     remove(id: string) {
       if (!Object.hasOwn(routines, id) && !Object.hasOwn(writers, id)) return;

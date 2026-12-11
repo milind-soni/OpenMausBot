@@ -238,7 +238,7 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  *   openPlace(home: "computer" | "cloud"): unknown,
  *   send(channel: string, value: unknown): void,
  *   changed(): void,
- *   inPlace?: { ensure(options?: { fresh?: boolean, place?: string }): Promise<{ ok: boolean }>, close(place?: string): unknown, reconcile?(): unknown } | null,
+ *   inPlace?: { ensure(options?: { fresh?: boolean, place?: string }): Promise<{ ok: boolean }>, close(place?: string): unknown, reconcile?(): unknown, openBot?(bot: string, place?: string): unknown } | null,
  *   now?(): number,
  *   setTimer?: typeof setInterval,
  *   clearTimer?: typeof clearInterval,
@@ -722,7 +722,11 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
         const listed = () => asking === "computer" && SERVER_KEY.test(String(place)) && Boolean(own?.row(place, botId)) && Boolean(own.place(place));
         if (inPlace && !listed() && asking === "computer" && own?.place(place)) await madeJustNow(place, botId).catch(() => false);
         if (!inPlace || !listed()) return { ok: false };
-        try { return { ok: (await inPlace.ensure({ fresh, place }))?.ok === true && listed() }; } catch { return { ok: false }; }
+        try {
+          const ok = (await inPlace.ensure({ fresh, place }))?.ok === true && listed();
+          if (ok) inPlace.openBot?.(botId, place);
+          return { ok };
+        } catch { return { ok: false }; }
       }
       if (asking !== "computer" || !active() || !inPlace) return { ok: false };
       const row = kept.get("cloud")?.bots.find((bot) => bot.id === botId);
@@ -732,7 +736,9 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       tell();
       try {
         const ready = await inPlace.ensure({ fresh });
-        return { ok: mine === epoch && active() && ready?.ok === true };
+        const ok = mine === epoch && active() && ready?.ok === true;
+        if (ok) inPlace.openBot?.(botId);
+        return { ok };
       } catch { return { ok: false }; }
       finally { if (mine === epoch) { readying = Math.max(0, readying - 1); tell(); } }
     },

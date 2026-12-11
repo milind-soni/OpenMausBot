@@ -1,6 +1,6 @@
 import { localizedTaskTitle } from "@/lib/task-title";
 import { ChevronRight, Lock, UserRound, Users } from "lucide-react";
-import { useEffect, useMemo, type ComponentProps } from "react";
+import { useEffect, useMemo, type ComponentProps, type ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -87,10 +87,11 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
       {privacyLabel && <span data-chathead-privacy={privacy?.kind} title={privacyLabel} className="flex shrink-0 text-ink-tertiary"><PrivacyIcon size={13} aria-hidden="true" /><span className="sr-only">{privacyLabel}</span></span>}
       {elsewhere > 0 && <span role="img" data-chathead-elsewhere aria-label={t("task.otherActivity", { count: elsewhere })} className="size-1.5 shrink-0 rounded-full bg-accent" />}
     </>;
-    return <><ThreadSwitcherPill bot={bot} tabs={tabs} head={<span className="flex min-w-0 items-center gap-2 pe-1">{head}</span>} label={withAlert} title={memoryAlert ?? undefined} panelOpen={open} onToggle={onToggle} onArchive={archive} />{toastView}</>;
+    return <><PanelCovers open={open}><ThreadSwitcherPill bot={bot} tabs={tabs} head={<span className="flex min-w-0 items-center gap-2 pe-1">{head}</span>} label={withAlert} title={memoryAlert ?? undefined} panelOpen={open} onToggle={onToggle} onArchive={archive} /></PanelCovers>{toastView}</>;
   }
   return (
     <>
+    <PanelCovers open={open}>
     <button
       type="button"
       data-chathead-pill
@@ -127,7 +128,23 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
         </span>
       )}
     </button>
+    </PanelCovers>
     {toastView}
     </>
+  );
+}
+
+function PanelCovers({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      data-chathead-pill-slot={open ? "covered" : "shown"}
+      inert={open}
+      className={cn(
+        "flex min-w-0 max-w-full transition-[opacity,scale] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+        open && "pointer-events-none scale-[0.96] opacity-0",
+      )}
+    >
+      {children}
+    </div>
   );
 }

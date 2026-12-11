@@ -10,6 +10,7 @@ import { EVERYDAY_BODY_IDS } from "../../shared/bot-body";
 import type { ManagedSkill } from "./bot-settings/SkillsSection";
 import type { McpServerSummary } from "@/lib/mcp-servers";
 import type { BotApps } from "./bot-settings/useBotApps";
+import type { SettingPopupId } from "./bot-panel/page-registry";
 
 // Hook-by-call-order harness: component state survives between renders, effects never run, and handlers are read off
 // the element tree.
@@ -24,6 +25,7 @@ const fixture = vi.hoisted(() => {
     index: 0,
     own: 0,
     dispatch: (() => {}) as (...args: unknown[]) => void,
+    holdPanel: vi.fn(),
     api: (() => Promise.resolve({})) as (...args: unknown[]) => Promise<unknown>,
     storeState: {} as Record<string, unknown>,
     skills: {
@@ -78,6 +80,11 @@ vi.mock("@/lib/memory", async (importOriginal) => ({
 }));
 // The server renderer cannot portal; the dialog's props are what these tests read.
 vi.mock("./ConfirmDialog", () => ({ ConfirmDialog: () => null }));
+vi.mock("./bot-panel/SettingPopup", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./bot-panel/SettingPopup")>(),
+  SettingPopup:({ title, children, ...rest }: { title: string; children: ReactNode; "data-setting-popup"?: string }) =>
+    createElement("div", { "data-stub-popup": rest["data-setting-popup"], "data-popup-title": title }, children),
+}));
 vi.mock("./bot-settings/useSlackManagement", () => ({ useSlackManagementUrl: () => fixture.slackUrl }));
 vi.mock("./bot-settings/useBotSettingsDerived", () => ({ useBotSettingsDerived: () => fixture.derived }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
@@ -107,6 +114,10 @@ vi.mock("./bot-settings/useBotApps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./bot-settings/useBotApps")>()),
   useBotApps: () => fixture.apps,
 }));
+vi.mock("./bot-panel/side-panel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./bot-panel/side-panel")>()),
+  holdSidePanelForHandoff: () => fixture.holdPanel(),
+}));
 vi.mock("@/state/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("@/state/store")>();
   return {
@@ -124,28 +135,33 @@ const { BotSettingsDialog } = await import("./BotSettingsDialog");
 const { BotPanel } = await import("./bot-panel/PanelShell");
 const { PanelHero } = await import("./bot-panel/PanelHero");
 const { AvatarEditorCard } = await import("./bot-panel/AvatarEditorCard");
-const { DetailsTab } = await import("./bot-panel/DetailsTab");
-const { BotConversations } = await import("./bot-panel/Conversations");
+const { DetailsTab, ModelRows } = await import("./bot-panel/DetailsTab");
+const { BotConversations, NewThreadButton, ThreadsPage } = await import("./bot-panel/Conversations");
 const { SettingsPage } = await import("./bot-panel/SettingsPage");
+const { requestAiSwitch, resetAiSwitch } = await import("@/lib/ai-switch");
 const { LibraryTab } = await import("./bot-panel/LibraryTab");
 const { BotKeeps } = await import("./bot-panel/Keeps");
 const { ApprovalChip } = await import("./ComposerPlusMenu");
 const { callMode, setCallMode } = await import("@/lib/call-mode");
 const { CloudBackendPicker } = await import("./CloudBackendPicker");
 const { CloudPreference } = await import("./bot-settings/AccessSection");
-const { ComputerTab, WherePage } = await import("./bot-panel/ComputerTab");
-const { PageBody, AppsPage, RoutinesPage, MemoryPage, SkillsPage, FolderPage, BrowserPage } = await import("./bot-panel/pages");
+const { ComputerCard, WherePage } = await import("./bot-panel/ComputerTab");
+const { PageBody, AppsPage, MemoryPage, SkillsPage, FolderPage } = await import("./bot-panel/pages");
+const { NewRoutineButton, RoutinesCard, RoutinesPage } = await import("./bot-panel/Routines");
 const { BrowserLogins } = await import("./bot-panel/browser-logins");
 const { PAGES, sectionTarget } = await import("./bot-panel/page-registry");
 const { openBotSettings } = await import("./bot-panel/panel-link");
-const { PageHeader } = await import("./bot-panel/rows");
-const { ChatShareMenu } = await import("./ChatMoreMenu");
+const { Card, CardLabel, ListHeading, NavRow, PageHeader, PageIntro, SettingsGroup } = await import("./bot-panel/rows");
+const { BackupAis } = await import("./bot-panel/BackupAis");
+const { DefaultBotHideNavRow } = await import("./DefaultBotControls");
+const { VisibilitySection } = await import("./bot-settings/VisibilitySection");
+const { PanelMoreMenu } = await import("./ChatMoreMenu");
 const { SoulField } = await import("./SoulField");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
+const { Layer } = await import("./Layer");
 const { EffortRow, ModelPicker } = await import("./ModelPicker");
 const { ThreadModelsLine } = await import("./ThreadModelsLine");
 const { ModelSection } = await import("./bot-settings/ModelSection");
-const { RoutineList } = await import("./routines/RoutineList");
 const { RoutineEditor } = await import("./RoutinesPage");
 const { SignedInSites } = await import("./SignedInSites");
 const { AvatarImageGenerator } = await import("./AvatarImageGenerator");
@@ -157,6 +173,10 @@ const { Switch } = await import("./SettingsPrimitives");
 const { OrgSkillsCard } = await import("./bot-settings/OrgSkillsCard");
 const { PackageProvenance } = await import("./bot-settings/PackageProvenance");
 const { AdvancedSettingsRow } = await import("./bot-panel/AdvancedSettingsRow");
+const { PopupSection, SettingPopup } = await import("./bot-panel/SettingPopup");
+const { ConfirmDialog } = await import("./ConfirmDialog");
+const { CheckWorkSetting } = await import("./bot-settings/CheckWorkSetting");
+const { BotApiCard } = await import("./bot-settings/BotApiCard");
 
 afterAll(() => vi.unstubAllGlobals());
 
@@ -199,17 +219,33 @@ const fresh = () => {
 const patch = vi.fn();
 const onOpen = vi.fn();
 const onClose = vi.fn();
-const onEditInstructions = vi.fn();
+let openPopup: SettingPopupId | null = null;
+const onPopup = vi.fn((next: SettingPopupId | null) => { openPopup = next; });
 const derived = () => fixture.derived as never;
 const panel = (bot: Bot, linkedSection: BotSettingsSection | null = null) =>
   capture(() => BotPanel({ bot, derived: derived(), linkedSection, onClose }));
 const dialog = (bot: Bot) => capture(() => BotSettingsDialog({ bot }));
 const botTab = (bot: Bot) => capture(() => DetailsTab({ bot, derived: derived(), onOpen }));
-const settingsPage = (bot: Bot, editingInstructions = false) =>
-  capture(() => SettingsPage({ bot, derived: derived(), onOpen, editingInstructions, onEditInstructions }));
+const modelRows = (bot: Bot) => {
+  const model = capture(() => ModelRows({ bot, show: "model" }));
+  const reasoning = capture(() => ModelRows({ bot, show: "reasoning" }));
+  return { html: model.html + reasoning.html, nodes: [...model.nodes, ...reasoning.nodes] };
+};
+const settingsPage = (bot: Bot) => capture(() => SettingsPage({ bot, derived: derived(), popup: openPopup, onPopup }));
+const opened = (bot: Bot, row: string, attr = "data-panel-row") => {
+  click(find(settingsPage(bot), attr, row));
+  return settingsPage(bot);
+};
+const popupOf = (rendered: Rendered) => rendered.nodes.find((node) => node.type === SettingPopup)?.props as { title: string; onClose: () => void; "data-setting-popup": string } | undefined;
+const sectionTitles = (rendered: Rendered) => rendered.nodes.filter((node) => node.type === PopupSection).map((node) => node.props.title);
 const library = (bot: Bot) => capture(() => LibraryTab({ bot }));
-const keeps = (bot: Bot) => capture(() => BotKeeps({ bot, routines: fixture.derived.botRoutines as Routine[], onOpen }));
-const computer = (bot: Bot) => capture(() => ComputerTab({ bot, derived: derived(), onOpen }));
+const keeps = (bot: Bot) => capture(() => BotKeeps({ bot, onOpen }));
+const routinesCard = (bot: Bot) => capture(() => RoutinesCard({ bot, routines: fixture.derived.botRoutines as Routine[], onOpen }));
+const draw = (node: Node) => capture(() => (node.type as (props: unknown) => ReactNode)(node.props));
+const editorOf = (rendered: Rendered) => {
+  const editor = rendered.nodes.find((node) => "editing" in node.props && typeof node.props.onClose === "function");
+  return editor && ofType(draw(editor), RoutineEditor);
+};
 const find = (rendered: { nodes: Node[] }, attr: string, value: unknown = true) => {
   const found = rendered.nodes.find((node) => node.props[attr] === value);
   if (!found) throw new Error(`no node with ${attr}=${String(value)}`);
@@ -230,6 +266,7 @@ const key = (node: Node, name: string) => {
   (node.props.onKeyDown as (event: unknown) => void)(event);
   return event;
 };
+const openSettings = (rendered: Rendered) => click(find(rendered, "data-panel-gear", true));
 const shown = (rendered: Rendered) => ({
   tab: rendered.nodes.find((node) => node.props["data-panel-tab"] !== undefined && node.props["aria-selected"] === true)?.props["data-panel-tab"],
   page: rendered.nodes.find((node) => node.type === PageBody)?.props.page,
@@ -247,7 +284,8 @@ const app = (slug: string, scope: "read" | "write" | null) => ({
 });
 const engine = (extra: Partial<InstanceInfo> & { capabilities?: Record<string, unknown> } = {}) => ({
   instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available", authenticated: true },
-  capabilities: { effortLevels: ["low", "medium", "high", "max"] }, ...extra,
+  capabilities: { effortLevels: ["low", "medium", "high", "max"] },
+  models: { default: "claude-opus-5-5", options: [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }] }, ...extra,
 });
 const memoryDoc = (text: string): MemoryDoc => ({ path: "MEMORY.md", text, hash: "h1", exists: true });
 const switches = (html: string) => html.match(/role="switch"/g)?.length ?? 0;
@@ -273,7 +311,8 @@ beforeEach(() => {
   patch.mockReset();
   onOpen.mockReset();
   onClose.mockReset();
-  onEditInstructions.mockReset();
+  openPopup = null;
+  onPopup.mockClear();
   fixture.derived = {
     patch, approvalMode: "ask", engine: engine(), trustedModesAvailable: false, activeState: "idle",
     botRoutines: [], canCoordinate: true, sectionName: "General", mascotMotion: null,
@@ -288,19 +327,20 @@ beforeEach(() => {
 });
 
 describe("the bot panel in Simple mode", () => {
-  it("has Share, a gear for Bot settings and a close button on top, the hero, and three tabs: Details, Library, Computer", () => {
+  it("has the Bot settings gear, the ⋯ menu and a × close at the end on top, the hero, and two tabs: Activity and Library", () => {
     const bot = makeBot();
     const rendered = panel(bot);
-    expect(ofType(rendered, ChatShareMenu)!.props.bot).toBe(bot);
-    const gear = find(rendered, "data-panel-gear");
-    expect([gear.props["aria-label"], gear.props.title]).toEqual(["Bot settings", "Bot settings"]);
+    expect(rendered.html.match(/<button[^>]*>/)![0]).toContain("data-panel-gear");
+    expect(rendered.html).toMatch(/aria-label="Close settings"[^>]*><svg[^>]*lucide-x/);
+    expect(ofType(rendered, PanelMoreMenu)!.props).toMatchObject({ bot, place: "home" });
+    expect(find(rendered, "data-panel-gear", true).props["aria-label"]).toBe("Bot settings");
     click(find(rendered, "aria-label", "Close settings"));
     expect(onClose).toHaveBeenCalled();
     const hero = ofType(rendered, PanelHero)!;
     expect(hero.props.bot).toBe(bot);
     expect(hero.props.patch).toBe(patch);
     const tabs = [...rendered.html.matchAll(/data-panel-tab="(\w+)"[^>]*>([^<]+)<\/button>/g)].map((match) => [match[1], match[2]]);
-    expect(tabs).toEqual([["details", "Details"], ["library", "Library"], ["computer", "Computer"]]);
+    expect(tabs).toEqual([["details", "Activity"], ["library", "Library"]]);
     expect(shown(rendered)).toEqual({ tab: "details", page: undefined });
     expect(ofType(rendered, DetailsTab)!.props.bot).toBe(bot);
     expect(rendered.html).toContain('id="bot-settings-title"');
@@ -308,7 +348,7 @@ describe("the bot panel in Simple mode", () => {
 
   it("switches tabs", () => {
     const bot = makeBot();
-    for (const [tab, type] of [["computer", ComputerTab], ["library", LibraryTab], ["details", DetailsTab]] as const) {
+    for (const [tab, type] of [["library", LibraryTab], ["details", DetailsTab]] as const) {
       click(find(panel(bot), "data-panel-tab", tab));
       const rendered = panel(bot);
       expect(shown(rendered).tab).toBe(tab);
@@ -316,19 +356,16 @@ describe("the bot panel in Simple mode", () => {
     }
   });
 
-  it("opens Bot settings from the gear on any tab, with Back to Details, and its apps with Back to Bot settings", () => {
+  it("opens Bot settings from the gear on any tab, with Back to Activity, and hides the gear there", () => {
     const bot = makeBot();
     click(find(panel(bot), "data-panel-tab", "library"));
-    click(find(panel(bot), "data-panel-gear"));
+    openSettings(panel(bot));
     const settings = panel(bot);
     expect(shown(settings)).toEqual({ tab: undefined, page: "settings" });
-    expect(ofType(settings, PageHeader)!.props).toMatchObject({ back: "Details", title: "Bot settings" });
-    (ofType(settings, PageBody)!.props.onOpen as (page: string) => void)("apps");
-    const apps = panel(bot);
-    expect(ofType(apps, PageHeader)!.props).toMatchObject({ back: "Bot settings", title: "Apps it can use", intro: "Switch on the apps Scout may use. Everything else stays off." });
-    (ofType(apps, PageHeader)!.props.onBack as () => void)();
-    expect(shown(panel(bot)).page).toBe("settings");
-    (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
+    expect(has(settings, "data-panel-gear")).toBe(false);
+    expect(ofType(settings, PageHeader)!.props).toMatchObject({ back: "Activity", title: "Bot settings" });
+    expect(ofType(settings, PageIntro)).toBeUndefined();
+    (ofType(settings, PageHeader)!.props.onBack as () => void)();
     expect(shown(panel(bot))).toEqual({ tab: "details", page: undefined });
   });
 
@@ -338,18 +375,45 @@ describe("the bot panel in Simple mode", () => {
     const page = panel(bot);
     expect(shown(page)).toEqual({ tab: undefined, page: "routines" });
     expect(has(page, "role", "tablist")).toBe(false);
-    expect(ofType(page, PageHeader)!.props).toMatchObject({ back: "Details", title: "Routines" });
+    expect(ofType(page, PageHeader)!.props).toMatchObject({ back: "Activity", title: "Routines" });
     expect(page.html).toContain('id="bot-settings-title"');
     (ofType(page, PageHeader)!.props.onBack as () => void)();
     expect(shown(panel(bot))).toEqual({ tab: "details", page: undefined });
 
     (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("memory");
-    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Details", title: "What it remembers" });
+    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Activity", title: "What it remembers" });
+    expect(ofType(panel(bot), PageIntro)).toBeUndefined();
     (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
 
-    click(find(panel(bot), "data-panel-tab", "computer"));
-    (ofType(panel(bot), ComputerTab)!.props.onOpen as (page: string) => void)("browser");
-    expect(ofType(panel(bot), PageHeader)!.props).toMatchObject({ back: "Computer", title: "Signed-in sites", intro: undefined });
+    (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("skills");
+    expect(ofType(panel(bot), PageIntro)).toBeUndefined();
+    (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
+
+    (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("folder");
+    expect(ofType(panel(bot), PageIntro)!.props.children).toBe("Where Scout keeps and edits files.");
+  });
+
+  it("puts New routine on the Routines page's header, opening the editor and closing it when the panel moves on", () => {
+    const bot = makeBot();
+    (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("routines");
+    const page = panel(bot);
+    const add = ofType(page, NewRoutineButton)!;
+    expect(ofType(page, PageBody)!.props.addingRoutine).toBe(false);
+    click(add);
+    expect(ofType(panel(bot), PageBody)!.props.addingRoutine).toBe(true);
+    (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
+    (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("routines");
+    expect(ofType(panel(bot), PageBody)!.props.addingRoutine).toBe(false);
+  });
+
+  it("opens the Threads page from Activity, with New thread and no New routine on its header", () => {
+    const bot = makeBot();
+    (ofType(panel(bot), DetailsTab)!.props.onOpen as (page: string) => void)("threads");
+    const page = panel(bot);
+    expect(shown(page)).toEqual({ tab: undefined, page: "threads" });
+    expect(ofType(page, PageHeader)!.props).toMatchObject({ back: "Activity", title: "Threads" });
+    expect(ofType(page, NewRoutineButton)).toBeUndefined();
+    expect(ofType(page, NewThreadButton)!.props.bot).toBe(bot);
   });
 
   it("goes back on Escape from a page, and leaves Escape to the dialog on a tab", () => {
@@ -362,15 +426,15 @@ describe("the bot panel in Simple mode", () => {
     expect(onTab.stopPropagation).not.toHaveBeenCalled();
   });
 
-  it("holds the Instructions editor open on Bot settings, and closes it when the panel moves on", () => {
+  it("holds a setting's pop-up open on Bot settings, and closes it when the panel moves on", () => {
     const bot = makeBot();
-    click(find(panel(bot), "data-panel-gear"));
-    expect(ofType(panel(bot), PageBody)!.props.editingInstructions).toBe(false);
-    (ofType(panel(bot), PageBody)!.props.onEditInstructions as (open: boolean) => void)(true);
-    expect(ofType(panel(bot), PageBody)!.props.editingInstructions).toBe(true);
+    openSettings(panel(bot));
+    expect(ofType(panel(bot), PageBody)!.props.popup).toBeNull();
+    (ofType(panel(bot), PageBody)!.props.onPopup as (popup: string) => void)("instructions");
+    expect(ofType(panel(bot), PageBody)!.props.popup).toBe("instructions");
     (ofType(panel(bot), PageHeader)!.props.onBack as () => void)();
-    click(find(panel(bot), "data-panel-gear"));
-    expect(ofType(panel(bot), PageBody)!.props.editingInstructions).toBe(false);
+    openSettings(panel(bot));
+    expect(ofType(panel(bot), PageBody)!.props.popup).toBeNull();
   });
 
   it("opens the avatar editor from the avatar and closes it with Escape", () => {
@@ -386,10 +450,10 @@ describe("the bot panel in Simple mode", () => {
   });
 
   it.each([
-    ["overview", "details", undefined], ["identity", "details", undefined], ["slack", "details", undefined],
+    ["overview", "details", undefined], ["identity", "details", undefined], ["slack", "details", "settings"],
     ["soul", "details", "settings"], ["skills", "details", "skills"], ["memory", "details", "memory"],
-    ["routines", "details", "routines"], ["access", "computer", undefined], ["model", "details", undefined],
-    ["permissions", "details", "settings"], ["voice", "details", undefined], ["visibility", "details", undefined],
+    ["routines", "details", "routines"], ["access", "details", "settings"], ["model", "details", "settings"],
+    ["permissions", "details", "settings"], ["voice", "details", "settings"], ["visibility", "details", "settings"],
     ["history", "details", undefined], ["usage", "details", undefined],
   ] as const)("lands a deep link to %s on %s › %s", (section, tab, page) => {
     expect([sectionTarget(section).tab, sectionTarget(section).page]).toEqual([tab, page]);
@@ -399,44 +463,58 @@ describe("the bot panel in Simple mode", () => {
     if (page) expect(PAGES[page].home).toBe(tab);
   });
 
-  it("opens Bot settings with the Instructions editor for a soul link, and scrolls Model and Before it acts into view", () => {
-    expect(ofType(panel(makeBot(), "soul"), PageBody)!.props).toMatchObject({ page: "settings", editingInstructions: true });
-    expect(sectionTarget("model").anchor).toBe("model");
-    expect(sectionTarget("permissions")).toMatchObject({ page: "settings", anchor: "approval" });
-    expect(sectionTarget("soul")).toMatchObject({ page: "settings", anchor: "instructions" });
+  it.each([
+    ["soul", "instructions"], ["model", "model"], ["voice", "voice"], ["permissions", "access"], ["visibility", "access"], ["slack", "connect"],
+  ] as const)("opens Bot settings with the pop-up that holds a %s link's settings: %s", (section, popup) => {
+    expect(ofType(panel(makeBot(), section), PageBody)!.props).toMatchObject({ page: "settings", popup });
+  });
+
+  it("opens an Access link, as the Team Map's computer click sends, in the Where it works pop-up", () => {
+    expect(sectionTarget("access")).toEqual({ tab: "details", page: "settings", anchor: "computer", popup: "where" });
+    expect(ofType(panel(makeBot(), "access"), PageBody)!.props.popup).toBe("where");
   });
 
   // App tool grants (PluginsPanel) and the working folder (the files pane) name a Simple page; MCP servers live on the
   // apps page, and tool selection names none, so it lands where Access does.
-  it.each([["apps", "apps"], ["folder", "folder"], ["mcp", "apps"], ["tools", undefined]] as const)("lands an Access link naming %s on %s", (page, landing) => {
+  it.each([["apps", "apps"], ["folder", "folder"], ["mcp", "apps"], ["tools", "settings"]] as const)("lands an Access link naming %s on %s", (page, landing) => {
     try {
       openBotSettings(fixture.dispatch, "access", { page });
-      const rendered = panel(makeBot(), "access");
-      if (landing) expect(shown(rendered)).toEqual({ tab: undefined, page: landing });
-      else expect(shown(rendered)).toEqual({ tab: "computer", page: undefined });
+      expect(shown(panel(makeBot(), "access"))).toEqual({ tab: undefined, page: landing });
     } finally {
       // A link without a page lands where the section does: later tests see no trace of this one.
       openBotSettings(vi.fn(), "access");
     }
     fresh();
-    expect(shown(panel(makeBot(), "access"))).toEqual({ tab: "computer", page: undefined });
+    expect(shown(panel(makeBot(), "access"))).toEqual({ tab: undefined, page: "settings" });
   });
 
-  it("shows no switch on any tab, and on Bot settings only Notifications and Bot API's: memory, upkeep, browser, record steps and Work until done live elsewhere", () => {
+  // Where it works and the signed-in sites have no page of their own in Simple mode: a link naming one opens the
+  // pop-up that holds it.
+  it.each([["where", "where"], ["browser", "apps"]] as const)("opens an Access link naming %s in the %s pop-up", (page, popup) => {
+    try {
+      openBotSettings(fixture.dispatch, "access", { page });
+      expect(ofType(panel(makeBot(), "access"), PageBody)!.props).toMatchObject({ page: "settings", popup });
+    } finally {
+      openBotSettings(vi.fn(), "access");
+    }
+  });
+
+  it("shows no switch on any tab or on Bot settings: Notifications sits in the Voice pop-up, and memory, upkeep, browser, record steps and Work until done live elsewhere", () => {
     const bot = makeBot();
     expect(switches(panel(bot).html)).toBe(0);
     expect(panel(bot).html).not.toContain('aria-label="Work until done"');
-    for (const tab of ["library", "computer"]) {
+    for (const tab of ["library"]) {
       click(find(panel(bot), "data-panel-tab", tab));
       const rendered = panel(bot);
       expect(switches(rendered.html), tab).toBe(0);
       for (const text of ["Memory", "Upkeep", "Record"]) expect(rendered.html).not.toContain(`>${text}<`);
     }
-    click(find(panel(bot), "data-panel-gear"));
-    const settings = panel(bot).html;
-    expect(switches(settings)).toBe(2);
-    expect(settings).toContain('aria-label="Notifications"');
-    expect(settings).toContain('aria-label="Let apps talk to this bot"');
+    openSettings(panel(bot));
+    expect(switches(panel(bot).html)).toBe(0);
+    fresh();
+    const voice = opened(bot, "voice");
+    expect(switches(voice.html)).toBe(1);
+    expect(voice.html).toContain('aria-label="Notifications"');
   });
 });
 
@@ -670,136 +748,190 @@ describe("the avatar editor", () => {
 
 
 describe("the Details tab", () => {
-  it("holds the model, what the bot keeps with its routines, the conversations and this conversation's rows, in that order, with no switch or Thinking row", () => {
-    const rendered = botTab(makeBot());
-    expect(ofType(rendered, ModelPicker)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }), threadId: "thread-scout", contained: true });
+  it("holds the threads, the routines, the computer and what to ask, in that order, with no setup, switch or thread rows", () => {
+    const rendered = botTab(makeBot({ defaultBot: { person: "me@example.test" } }));
     expect(ofType(rendered, BotConversations)!.props.bot).toMatchObject({ id: "scout" });
-    const order = ['data-panel-row="model"', 'data-panel-page="memory"', 'data-panel-page="skills"', 'data-panel-page="folder"', 'data-panel-page="routines"', 'data-panel-card="conversations"', 'data-panel-item="find"', 'data-panel-item="activity"']
+    expect(ofType(rendered, BotKeeps)).toBeUndefined();
+    expect(ofType(rendered, RoutinesCard)!.props.routines).toBe(fixture.derived.botRoutines);
+    const order = ['data-panel-card="conversations"', 'data-panel-card="routines"', 'data-panel-action="open-computer"', "data-panel-ask="]
       .map((marker) => rendered.html.indexOf(marker));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    for (const gone of ['data-panel-row="thinking"', 'data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="goal"', 'data-panel-row="call-mode"',
-      'data-panel-page="apps"']) {
+    expect(rendered.html).toContain(">Threads<");
+    for (const gone of ['data-panel-row="model"', 'data-panel-row="thinking"', 'data-panel-page="memory"', 'data-panel-page="skills"', 'data-panel-page="folder"',
+      'data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="goal"', 'data-panel-row="call-mode"', 'data-panel-page="apps"',
+      'data-panel-card="conversation"', "data-panel-item="]) {
       expect(rendered.html, gone).not.toContain(gone);
     }
     expect(rendered.html).not.toContain(">Settings<");
     expect(switches(rendered.html)).toBe(0);
   });
 
-  describe("the Model and Reasoning rows", () => {
+  it("shows the computer as one row, named with the bot's name, saying whether it works, that opens the computer panel", () => {
+    const card = (bot: Bot) => capture(() => ComputerCard({ bot }));
+    const asleep = card(makeBot({ name: "Harsette - Orchestrator" }));
+    const row = find(asleep, "data-panel-action", "open-computer");
+    expect(row.props["aria-label"]).toBe("Watch: Harsette - Orchestrator's screen");
+    expect(asleep.html).toContain(">Harsette - Orchestrator&#x27;s computer<");
+    expect(asleep.html).toContain(">Asleep<");
+    expect(card(makeBot({ busy: true })).html).toContain(">Working<");
+    expect(ofType(asleep, ListHeading)!.props.children).toBe("Computer");
+    expect(ofType(asleep, CardLabel)).toBeUndefined();
+    expect(row.props.className).toContain("text-start");
+    expect(asleep.html).toContain("bg-inset");
+    click(row);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleComputer", open: true });
+  });
+
+  it("holds the closing panel for the computer only when the computer is not already open", () => {
+    const row = () => find(capture(() => ComputerCard({ bot: makeBot() })), "data-panel-action", "open-computer");
+    fixture.holdPanel.mockClear();
+    click(row());
+    expect(fixture.holdPanel).toHaveBeenCalledOnce();
+    fixture.storeState = { ...fixture.storeState, computerOpen: true };
+    click(row());
+    expect(fixture.holdPanel).toHaveBeenCalledOnce();
+  });
+
+  describe("the Model and Reasoning rows, on Bot settings", () => {
     const opus = { instanceId: "claude", model: "claude-opus-5-5" };
     const thread = (modelSelection?: Bot["modelSelection"]) => makeBot({
       modelSelection: { ...opus, effort: "low" },
       tasks: [{ threadId: "thread-scout", title: "Main", createdAt: 1, ...(modelSelection ? { modelSelection, followsBotModel: false } : {}) }],
     });
     const pickHigh = (bot: Bot) => {
-      const row = ofType(botTab(bot), EffortRow)!;
-      const select = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes
-        .find((node) => node.props["aria-label"] === "Reasoning effort")!;
-      change(select, "high");
+      const row = ofType(modelRows(bot), EffortRow)!;
+      click(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes
+        .find((node) => node.type === "button" && node.props.children === "High")!);
       return (fixture.dispatch as ReturnType<typeof vi.fn>).mock.lastCall![0] as Record<string, unknown>;
     };
+    const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
     beforeEach(() => {
       fixture.storeState = { ...fixture.storeState, instances: [engine()] };
     });
 
-    it("shows the open conversation's model, not the bot's default", () => {
-      const own = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-      const rendered = botTab(thread(own));
+    it("shows the bot's own model, not the open conversation's", () => {
+      const rendered = modelRows(thread(haiku));
       const picker = ofType(rendered, ModelPicker)!;
-      expect((picker.props.bot as Bot).modelSelection).toEqual(own);
-      expect(picker.key).toMatch(/thread-scout$/);
+      expect(picker.props).toMatchObject({ contained: true });
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
       const row = ofType(rendered, EffortRow)!;
-      expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/<option value="max" selected="">/);
+      expect(row.props.threadId).toBeUndefined();
+      expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>Low</);
     });
 
-    it("keeps a reasoning pick in a conversation on another engine to that conversation, whatever the bot's approval level", () => {
-      fixture.ownerOrAdmin = true;
-      fixture.storeState = { ...fixture.storeState, instances: [engine(), engine({ instanceId: "codex", driverKind: "codex" })] };
-      const codex = { instanceId: "codex", model: "gpt-5.6" };
-      const onCodex = (approvalMode: Bot["approvalMode"]) => ({ ...thread({ ...codex, effort: "low" }), approvalMode });
-      for (const mode of ["edits", "full"] as const) {
-        expect(pickHigh(onCodex(mode))).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...codex, effort: "high" } });
+    it.each([true, false, null] as const)("sets the reasoning level on the bot, whatever the open conversation's model (owner: %s)", (ownerOrAdmin) => {
+      fixture.ownerOrAdmin = ownerOrAdmin;
+      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+      expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+    });
+
+    it("shows and sets the bot's model while a blank chat is open too", () => {
+      fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "scout",
+        held: [{ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: haiku }] } };
+      const picker = ofType(modelRows(thread()), ModelPicker)!;
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
+      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+    });
+
+    it("opens the picker for the conversation a Switch AI came from, and for the bot again after", () => {
+      requestAiSwitch({ botId: "scout", threadId: "thread-scout", turnId: "turn-1", place: "panel" });
+      try {
+        const picker = ofType(modelRows(thread(haiku)), ModelPicker)!;
+        expect(picker.props.threadId).toBe("thread-scout");
+        expect((picker.props.bot as Bot).modelSelection).toEqual(haiku);
+      } finally {
+        resetAiSwitch();
+      }
+      const picker = ofType(modelRows(thread(haiku)), ModelPicker)!;
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
+    });
+
+    it("leaves the bot's picker alone for a Switch AI on another bot or in the header", () => {
+      for (const intent of [{ botId: "pepper", place: "panel" }, { botId: "scout", place: "header" }] as const) {
+        requestAiSwitch({ ...intent, threadId: "thread-scout", turnId: "turn-1" });
+        try {
+          expect(ofType(modelRows(thread(haiku)), ModelPicker)!.props.threadId).toBeUndefined();
+        } finally {
+          resetAiSwitch();
+        }
       }
     });
 
-    it.each([true, false, null] as const)("sets the reasoning level on the open conversation only, whatever its model (owner: %s)", (ownerOrAdmin) => {
-      fixture.ownerOrAdmin = ownerOrAdmin;
-      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
-      const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
-      expect(pickHigh(thread({ ...haiku, effort: "low" }))).toEqual({
-        type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...haiku, effort: "high" },
-      });
-    });
-
-    describe("while a blank chat is open", () => {
-      const blank = (held: unknown[] = []) => {
-        fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "scout", held } };
-      };
-
-      it.each([true, false, null] as const)("sets the reasoning level on the blank chat, not the conversation it covers (owner: %s)", (ownerOrAdmin) => {
-        fixture.ownerOrAdmin = ownerOrAdmin;
-        blank();
-        const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-        expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } });
-      });
-
-      it("shows the blank chat's choices in both rows, and a held level as picked", () => {
-        blank([{ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } }]);
-        const rendered = botTab(thread({ instanceId: "claude", model: "claude-haiku-4-5", effort: "max" }));
-        const picker = ofType(rendered, ModelPicker)!;
-        expect(picker.props.threadId).toBe("new-chat-scout");
-        expect(picker.key).toMatch(/new-chat-scout$/);
-        expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "high" });
-        const row = ofType(rendered, EffortRow)!;
-        expect(row.props.threadId).toBe("new-chat-scout");
-        expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/<option value="high" selected="">/);
-      });
-
-      it("hands a model-variant engine's row the blank chat too", () => {
-        fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true },
-          models: { default: opus.model, options: [{ id: opus.model, label: "Opus", variants: [{ id: "deep", label: "Deep" }] }] } } as Partial<InstanceInfo>)] };
-        blank();
-        const row = ofType(botTab(thread({ ...opus, variant: "deep" })), EffortRow)!;
-        const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
-        expect(variants.props.threadId).toBe("new-chat-scout");
-        expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
-      });
-
-      it("leaves another bot's blank chat alone", () => {
-        fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "pepper", held: [] } };
-        expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
-      });
+    it("hands a model-variant engine's row the bot", () => {
+      fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true },
+        models: { default: opus.model, options: [{ id: opus.model, label: "Opus", variants: [{ id: "deep", label: "Deep" }] }] } } as Partial<InstanceInfo>)] };
+      const row = ofType(modelRows(thread({ ...opus, variant: "deep" })), EffortRow)!;
+      const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
+      expect(variants.props.threadId).toBeUndefined();
+      expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
     });
   });
 
-  it("keeps Routines a row under Working folder while the bot has none, which says what routines are and opens the page to add one", () => {
-    const empty = keeps(makeBot());
-    expect(empty.html.match(/data-panel-page="routines"/g)).toHaveLength(1);
-    for (const gone of ['data-panel-empty="routines"', "data-panel-automations", "Add a routine"]) expect(empty.html, gone).not.toContain(gone);
-    expect(empty.html).toMatch(/data-panel-page="routines" title="Jobs this bot runs on a schedule, like a news roundup every morning."/);
-    expect(rowValue(empty, "routines")).toBe("None");
-    click(find(empty, "data-panel-page", "routines"));
-    expect(onOpen).toHaveBeenLastCalledWith("routines");
-    fixture.derived.botRoutines = [routine()];
-    expect(keeps(makeBot()).html).not.toContain('title="Jobs this bot runs');
+  it("shows one quiet row with no routines, whose + adds one locked to this bot in place", () => {
+    const empty = routinesCard(makeBot());
+    expect(empty.html).toContain(">No routines yet<");
+    expect(empty.html).not.toContain(">Routines<");
+    expect(empty.html).not.toContain("data-panel-card-surface");
+    expect(find(empty, "data-panel-action", "new-routine").props["aria-label"]).toBe("New routine");
+    expect(switches(empty.html)).toBe(0);
+    expect(has(empty, "data-panel-page", "routines")).toBe(false);
+    click(find(empty, "data-panel-action", "new-routine"));
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(editorOf(routinesCard(makeBot()))!.props).toMatchObject({ lockedBotId: "scout", routine: undefined });
   });
 
-  it("values Routines by how many are on, and opens the routines page", () => {
-    fixture.derived.botRoutines = [routine(), routine({ id: "r2", enabled: false }), routine({ id: "r3" })];
-    const rendered = keeps(makeBot());
-    expect(rowValue(rendered, "routines")).toBe("2 on");
+  it("lists the first three routines, each its name and schedule on one line and a switch, and Show more opens the Routines page, even with one routine", () => {
+    fixture.derived.botRoutines = [routine(), routine({ id: "r2", name: "Inbox sweep", enabled: false }), routine({ id: "r3", name: "Weekly recap" }), routine({ id: "r4", name: "Fourth" })];
+    const rendered = routinesCard(makeBot());
+    expect([...rendered.html.matchAll(/data-panel-routine="(\w+)"/g)].map((match) => match[1])).toEqual(["r1", "r2", "r3"]);
+    expect(rendered.html).toContain(">Morning brief<");
+    expect(rendered.html).toMatch(/data-panel-routine="r1" class="[^"]*hover:bg-ink\/\[0\.03\]/);
+    expect(rendered.html).toContain(">Routines<");
+    expect(rendered.html).not.toContain(">Fourth<");
+    expect(switches(rendered.html)).toBe(3);
+    expect(rendered.html).toMatch(/aria-label="Run Inbox sweep on its schedule"[^>]*role="switch" aria-checked="false"/);
+    expect(rendered.html).toContain("Show more");
     click(find(rendered, "data-panel-page", "routines"));
     expect(onOpen).toHaveBeenLastCalledWith("routines");
-    fixture.derived.botRoutines = [routine({ enabled: false })];
-    expect(rowValue(keeps(makeBot()), "routines")).toBe("None");
+    fixture.derived.botRoutines = [routine()];
+    onOpen.mockClear();
+    click(find(routinesCard(makeBot()), "data-panel-page", "routines"));
+    expect(onOpen).toHaveBeenCalledWith("routines");
   });
 
-  it("lists Find, Activity and the Inspector for this conversation as rows that run them, leaving Copy and Download to Share", () => {
-    const rendered = botTab(makeBot());
-    expect([...rendered.html.matchAll(/data-panel-item="([\w-]+)"/g)].map((match) => match[1])).toEqual(["find", "start-fresh", "activity", "inspector"]);
-    expect(rendered.html).toContain(">Find in conversation<");
-    const run = (key: string) => (rendered.nodes.find((node) => (node.props.item as { key?: string } | undefined)?.key === key)!.props.item as { onSelect: () => void }).onSelect();
+  it("shows why routines are missing instead of No routines yet when they failed to load or could not be read", () => {
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "error" };
+    const failed = routinesCard(makeBot());
+    expect(failed.html).not.toContain(">No routines yet<");
+    expect(failed.html).toContain('data-panel-routines-failed="error"');
+    expect(failed.html).toContain("Couldn&#x27;t refresh routines.");
+    click(find(failed, "data-panel-page", "routines"));
+    expect(onOpen).toHaveBeenLastCalledWith("routines");
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "ready", config: { routinesUnreadable: true } };
+    expect(routinesCard(makeBot()).html).toContain('data-panel-routines-failed="unreadable"');
+  });
+
+  it("pauses and resumes a routine from its switch, and opens its editor from its row", () => {
+    const morning = routine();
+    fixture.derived.botRoutines = [morning];
+    const rowsOf = (rendered: Rendered) => rendered.nodes.find((node) => typeof node.props.onEdit === "function")!;
+    click(find(draw(rowsOf(routinesCard(makeBot()))), "aria-label", "Run Morning brief on its schedule"));
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateRoutine", routineId: "r1", patch: { enabled: false } });
+    (rowsOf(routinesCard(makeBot())).props.onEdit as (routine: Routine) => void)(morning);
+    expect(editorOf(routinesCard(makeBot()))!.props).toMatchObject({ lockedBotId: "scout", routine: morning });
+  });
+
+  it("leaves this thread's actions to the panel's ⋯ menu, Find first and before Publish, Copy and Download, with Bot settings left to the gear", () => {
+    const rendered = draw(capture(() => PanelMoreMenu({ bot: makeBot(), className: "" })).nodes[0]!);
+    const items = rendered.nodes[0]!.props.items as Array<{ key: string; label: string; separatorBefore?: boolean; onSelect: () => void }>;
+    expect(items.map((item) => item.key)).toEqual(["find", "start-fresh", "activity", "inspector", "publish", "copy", "download"]);
+    expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["publish"]);
+    const run = (key: string) => items.find((item) => item.key === key)!.onSelect();
     run("activity");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleActivity" });
     run("inspector");
@@ -817,24 +949,121 @@ describe("the Bot settings page", () => {
     expect(patch).toHaveBeenCalledExactlyOnceWith({ soul: description, description: first });
   });
 
-  it("holds Instructions, Before it acts, Backup AIs, Call mode, Reply style, Notifications, Apps, Job and Hide, with every title on one edge", () => {
+  it("groups its rows under How Scout works, What it works with, Permissions and Manage bot, each a row and no control", () => {
     const rendered = settingsPage(makeBot({ defaultBot: {} }));
-    const order = ['data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="backups"', 'data-panel-row="call-mode"', 'data-panel-row="reply-style"',
-      'data-panel-row="notifications"', 'data-panel-page="apps"', 'data-panel-row="job"', 'data-panel-row="default-bot-hide"']
+    expect(rendered.nodes.filter((node) => node.type === SettingsGroup).map((node) => node.props.label))
+      .toEqual(["How Scout works", "What it works with", "Permissions", "Manage bot"]);
+    expect(ofType(rendered, BotKeeps)).toBeDefined();
+    const order = ['data-panel-edit="soul"', 'data-panel-row="model"', 'data-panel-row="voice"', 'data-panel-page="memory"', 'data-panel-page="skills"',
+      'data-panel-page="folder"', 'data-panel-row="where"', 'data-panel-page="apps"', 'data-panel-row="access"', 'data-panel-row="check-work"', 'data-panel-row="advanced"',
+      'data-panel-row="connect"', 'data-panel-row="default-bot-hide"']
       .map((marker) => rendered.html.indexOf(marker));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(switches(rendered.html)).toBe(2);
-    expect(rendered.html).toContain('aria-label="Let apps talk to this bot"');
-    expect(rendered.html.match(/pl-\[38px\]/g)).toHaveLength(5);
-    for (const gone of ['data-panel-row="always-allow"', 'data-panel-row="slack"', 'data-panel-page="visibility"']) expect(rendered.html, gone).not.toContain(gone);
+    expect(rendered.nodes.filter((node) => node.type === NavRow || node.type === AdvancedSettingsRow || node.type === DefaultBotHideNavRow)).toHaveLength(10);
+    expect(keeps(makeBot()).nodes.filter((node) => node.type === NavRow)).toHaveLength(3);
+    expect(switches(rendered.html)).toBe(0);
+    expect(popupOf(rendered)).toBeUndefined();
+    for (const gone of ['data-panel-row="reasoning"', 'data-panel-row="backups"', 'data-panel-row="call-mode"', 'data-panel-row="reply-style"', 'data-panel-row="notifications"',
+      "data-panel-job", 'data-panel-page="where"', 'data-panel-page="browser"', 'data-panel-page="visibility"', 'data-panel-row="acts"', 'data-panel-row="thread-acts"',
+      'data-panel-row="bot-api"', 'data-panel-row="always-allow"', 'data-panel-row="slack"', 'data-panel-page="routines"', 'data-panel-action="open-computer"',
+      'data-approval-choice', 'data-call-mode', 'data-reply-style', 'data-panel-row="archive"', 'data-panel-row="delete"']) {
+      expect(rendered.html, gone).not.toContain(gone);
+    }
+  });
+
+  it("values each row with what its pop-up holds", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine()] };
+    setCallMode("live");
+    try {
+      const rendered = settingsPage(makeBot({ checkWork: {}, approvalMode: "ask" }));
+      const value = (row: string) => find(rendered, "data-panel-row", row).props.value;
+      expect(value("model")).toBe("Claude Opus 5.5");
+      expect(value("voice")).toBe("Live");
+      expect(value("access")).toBe("Ask for approval");
+      expect(value("check-work")).toBe("On");
+      expect(value("where")).toBe("Let it choose");
+      expect(find(settingsPage(makeBot({ computer: "cloud" })), "data-panel-row", "where").props.value).toBe("Cloud desktop");
+      expect(find(settingsPage(makeBot()), "data-panel-row", "check-work").props.value).toBe("Off");
+    } finally {
+      setCallMode("turns");
+    }
+  });
+
+  it("opens each row's controls in a pop-up named for it, that never repeats its title inside, and closes it", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine()] };
+    const bot = makeBot();
+    const model = opened(bot, "model");
+    expect(popupOf(model)!.title).toBe("Model");
+    popupOf(model)!.onClose();
+    expect(popupOf(settingsPage(bot))).toBeUndefined();
+    const rows: Array<[string, string, SettingPopupId]> = [
+      ["data-panel-edit", "soul", "instructions"], ["data-panel-row", "model", "model"], ["data-panel-row", "voice", "voice"], ["data-panel-page", "apps", "apps"],
+      ["data-panel-row", "where", "where"], ["data-panel-row", "access", "access"], ["data-panel-row", "check-work", "check-work"], ["data-panel-row", "connect", "connect"],
+    ];
+    for (const [attr, row, popup] of rows) {
+      click(find(settingsPage(bot), attr, row));
+      expect(onPopup, row).toHaveBeenLastCalledWith(popup);
+    }
+    const popups: Array<[SettingPopupId, string, string[]]> = [
+      ["instructions", "Instructions", ["Job"]],
+      ["model", "Model", ["Reasoning", "Backup AIs"]],
+      ["voice", "Voice", ["Call mode", "Reply style"]],
+      ["memory", "What it remembers", []],
+      ["skills", "Skills", []],
+      ["folder", "Working folder", []],
+      ["where", "Where Scout works", []],
+      ["apps", "Apps it can use", ["Signed-in sites"]],
+      ["access", "Access", ["Before Scout acts", "In this conversation"]],
+      ["check-work", "Check before done", []],
+      ["connect", "Connect", []],
+    ];
+    for (const [popup, title, sections] of popups) {
+      openPopup = popup;
+      const rendered = settingsPage(bot);
+      expect(popupOf(rendered)!.title, popup).toBe(title);
+      expect(sectionTitles(rendered), popup).toEqual(sections);
+      expect(sections, popup).not.toContain(title);
+    }
+  });
+
+  it("holds the engine, then Reasoning and Backup AIs, in the Model pop-up, leaving Reasoning out where the model has none", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine()] };
+    const model = opened(makeBot(), "model");
+    expect(model.nodes.filter((node) => node.type === ModelRows).map((node) => node.props.show)).toEqual(["model", "reasoning"]);
+    expect(ofType(model, BackupAis)).toBeDefined();
+    expect(sectionTitles(opened(makeBot({ modelSelection: { instanceId: "other", model: "x" } }), "model"))).toEqual(["Backup AIs"]);
+  });
+
+  it("holds where the bot works in its own pop-up, and its signed-in sites in the Apps pop-up", () => {
+    openPopup = "folder";
+    expect(ofType(settingsPage(makeBot()), WherePage)).toBeUndefined();
+    openPopup = "where";
+    expect(ofType(settingsPage(makeBot()), WherePage)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }) });
+    const apps = opened(makeBot(), "apps", "data-panel-page");
+    expect(ofType(apps, BrowserLogins)!.props).toMatchObject({ browserEnabled: true });
+    expect(ofType(opened(makeBot(), "check-work"), CheckWorkSetting)!.props).toMatchObject({ bare: true });
+    expect(ofType(opened(makeBot(), "connect"), BotApiCard)!.props).toMatchObject({ webhooksLink: true });
+  });
+
+  it("puts the Model row and memory, skills and folder straight in their cards, so a line divides each row", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine()] };
+    const model = opened(makeBot(), "model");
+    const inCard = (node: Node) => node.type === Card && isValidElement(node.props.children) && node.props.children.type === ModelRows;
+    const card = model.nodes.find(inCard)?.props.children as Node | undefined;
+    expect(card?.props.show).toBe("model");
+    const row = capture(() => ModelRows({ bot: makeBot(), show: "model" })).html;
+    expect(row).toMatch(/^<div data-panel-row="model" class="[^"]*">/);
+    expect(row).not.toContain("<section");
+    expect(row).not.toContain("rounded-[8px]");
+    expect(keeps(makeBot()).html).toMatch(/^<button[^>]*data-panel-page="memory"/);
+    expect(keeps(makeBot()).html).not.toContain("<section");
   });
 
   it("lists what the bot may do without asking under Before it acts, each with a button that takes it off", () => {
-    const rendered = settingsPage(makeBot({ alwaysAllow: ["Bash(git status)", "mcp__linear__list_issues"] }));
+    const rendered = opened(makeBot({ alwaysAllow: ["Bash(git status)", "mcp__linear__list_issues"] }), "access");
     const html = rendered.html;
-    expect(html.indexOf('data-panel-row="always-allow"')).toBeGreaterThan(html.indexOf('data-panel-row="approval"'));
-    expect(html.indexOf('data-panel-row="always-allow"')).toBeLessThan(html.indexOf('data-panel-row="backups"'));
+    expect(html.indexOf('data-panel-row="always-allow"')).toBeGreaterThan(html.indexOf("data-approval-choice"));
     expect(html).toContain(">Always allowed<");
     expect(html).toContain(">Bash(git status)<");
     click(find(rendered, "data-panel-action", "always-allow:Bash(git status)"));
@@ -842,7 +1071,7 @@ describe("the Bot settings page", () => {
   });
 
   it("chooses the reply style from two pills, the hint in each one's tooltip", () => {
-    const style = segment(settingsPage(makeBot()), "data-reply-style");
+    const style = segment(opened(makeBot(), "voice"), "data-reply-style");
     expect(style.options.map((option) => [option.value, option.label])).toEqual([["default", "Default"], ["conversational", "Conversational"]]);
     expect(style.value).toBe("default");
     style.onChange("conversational");
@@ -854,6 +1083,7 @@ describe("the Bot settings page", () => {
     const notify = await import("@/lib/notify");
     const permission = vi.spyOn(notify, "requestNotificationPermission").mockResolvedValue("granted");
     try {
+      openPopup = "voice";
       const row = (bot: Bot) => find(settingsPage(bot), "data-panel-row", "notifications");
       expect(row(makeBot()).props.checked).toBe(true);
       (row(makeBot()).props.onChange as () => void)();
@@ -867,66 +1097,77 @@ describe("the Bot settings page", () => {
     }
   });
 
-  it("opens Who can see it for an owner or admin of a self-hosted web workspace, once its config is in, and for nobody on a team", () => {
+  it("offers Who can see it in the Access pop-up for an owner or admin of a self-hosted web home, once its config is in, and for nobody on a team", () => {
+    openPopup = "access";
+    const visibility = () => sectionTitles(settingsPage(makeBot({ visibility: "admins" }))).includes("Who can see it");
     fixture.ownerOrAdmin = true;
-    const visibilityPage = () => renderToStaticMarkup(createElement(PageBody, { page: "visibility", bot: makeBot(), derived: derived() }));
-    expect(has(settingsPage(makeBot()), "data-panel-page", "visibility")).toBe(false);
-    expect(visibilityPage()).toBe("");
+    expect(visibility()).toBe(false);
     fixture.storeState = { ...fixture.storeState, config: {} };
-    const rendered = settingsPage(makeBot({ visibility: "admins" }));
-    expect(rowValue(rendered, "visibility")).toBe("Admins only");
-    click(find(rendered, "data-panel-page", "visibility"));
-    expect(onOpen).toHaveBeenLastCalledWith("visibility");
-    expect(rowValue(settingsPage(makeBot()), "visibility")).toBe("Everyone who can sign in");
-    expect(visibilityPage()).toContain("data-bot-visibility");
+    expect(visibility()).toBe(true);
+    expect(ofType(settingsPage(makeBot()), VisibilitySection)).toBeDefined();
     fixture.storeState = { ...fixture.storeState, config: { team: { name: "Acme" } } };
-    expect(has(settingsPage(makeBot()), "data-panel-page", "visibility")).toBe(false);
-    expect(visibilityPage()).toBe("");
+    expect(visibility()).toBe(false);
     fixture.storeState = { ...fixture.storeState, config: {} };
     fixture.ownerOrAdmin = false;
-    expect(has(settingsPage(makeBot()), "data-panel-page", "visibility")).toBe(false);
+    expect(visibility()).toBe(false);
   });
 
-  it("links to the bot's own Slack app once it has one", () => {
+  it("links to the bot's own Slack app once it has one, in the Connect pop-up under Manage bot", () => {
+    expect(settingsPage(makeBot()).html.indexOf('data-panel-row="connect"')).toBeGreaterThan(settingsPage(makeBot()).html.indexOf('data-panel-row="advanced"'));
+    expect(opened(makeBot(), "connect").html).not.toContain('data-panel-row="slack"');
     fixture.slackUrl = "https://admin.example.test/bots/scout/slack";
     const html = settingsPage(makeBot()).html;
     expect(html).toMatch(/data-panel-row="slack" href="https:\/\/admin\.example\.test\/bots\/scout\/slack" target="_blank" rel="noopener noreferrer"/);
     expect(html).toContain(">Slack<");
-    expect(html.indexOf('data-panel-row="slack"')).toBeGreaterThan(html.indexOf('data-panel-row="job"'));
+    expect(html.indexOf('data-panel-row="slack"')).toBeLessThan(html.indexOf('data-testid="bot-api"'));
   });
 
   it("says Sending on your behalf and app access live in Advanced mode, and opens them there", () => {
     const html = settingsPage(makeBot()).html;
     expect(html).toContain('data-panel-row="advanced"');
     expect(html).toContain("Sending on your behalf and app access are set there.");
-    expect(html.indexOf('data-panel-row="advanced"')).toBeGreaterThan(html.indexOf('data-panel-row="job"'));
+    expect(html.indexOf('data-panel-row="advanced"')).toBeGreaterThan(html.indexOf('data-panel-row="access"'));
     click(find(capture(() => AdvancedSettingsRow()), "data-panel-row", "advanced"));
     expect(fixture.setAdvanced).toHaveBeenCalledExactlyOnceWith(true);
     expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "toggleSettings", open: true, section: "permissions" });
   });
 
-  it("shows the first line of the instructions, or how to start, and edits them in place with Done", () => {
+  it("edits the instructions in a pop-up that Done or closing saves", () => {
     const bot = makeBot();
     const closed = settingsPage(bot);
-    expect(closed.html).toContain("Be brief.");
     expect(ofType(closed, SoulField)).toBeUndefined();
     click(find(closed, "data-panel-edit", "soul"));
-    expect(onEditInstructions).toHaveBeenLastCalledWith(true);
-    expect(settingsPage(makeBot({ soul: "" })).html).toContain("Tell Scout how to work for you");
+    expect(onPopup).toHaveBeenLastCalledWith("instructions");
 
-    const open = settingsPage(bot, true);
+    const open = settingsPage(bot);
+    expect(popupOf(open)!.title).toBe("Instructions");
     expect(ofType(open, SoulField)!.props.onPatch).toBe(patch);
-    expect(has(open, "data-panel-edit", "soul")).toBe(false);
+    expect(open.html).not.toMatch(/<label[^>]*class="(?![^"]*sr-only)[^"]*"[^>]*>Instructions</);
     click(find(open, "data-panel-done", "soul"));
-    expect(onEditInstructions).toHaveBeenLastCalledWith(false);
+    expect(onPopup).toHaveBeenLastCalledWith(null);
+    openPopup = "instructions";
+    onPopup.mockClear();
+    popupOf(settingsPage(bot))!.onClose();
+    expect(onPopup).toHaveBeenLastCalledWith(null);
+  });
 
-    const drifted = settingsPage(makeBot({ soulDrift: true }));
-    expect(ofType(drifted, SoulField)).toBeDefined();
-    expect(has(drifted, "data-panel-done", "soul")).toBe(false);
+  it("archives and deletes the bot for its owner, through the sidebar's confirmations, and not a default bot", () => {
+    expect(has(settingsPage(makeBot()), "data-panel-row", "delete")).toBe(false);
+    fixture.ownerOrAdmin = true;
+    const rendered = settingsPage(makeBot());
+    expect(find(rendered, "data-panel-row", "archive").props.title).toBe("Archive");
+    expect(find(rendered, "data-panel-row", "delete").props.danger).toBe(true);
+    click(find(rendered, "data-panel-row", "delete"));
+    const confirming = settingsPage(makeBot()).nodes.find((node) => node.props.kind === "delete")!;
+    const dialog = ofType(draw(confirming), ConfirmDialog)!.props as { open: boolean; title: string; onConfirm: () => void };
+    expect(dialog).toMatchObject({ open: true, title: "Delete Scout?" });
+    dialog.onConfirm();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "deleteBot", botId: "scout" });
+    expect(has(settingsPage(makeBot({ defaultBot: {} })), "data-panel-row", "archive")).toBe(false);
   });
 
   it("offers Ask for approval and Full access, as Advanced mode names them, with no hint text, and writes either for every conversation", () => {
-    const rendered = settingsPage(makeBot());
+    const rendered = opened(makeBot(), "access");
     const acts = segment(rendered, "data-approval-choice");
     expect(acts.options.map((option) => [option.value, option.label])).toEqual([["ask", "Ask for approval"], ["full", "Full access"]]);
     expect(acts.value).toBe("ask");
@@ -938,6 +1179,7 @@ describe("the Bot settings page", () => {
     fixture.derived.approvalMode = "full";
     const full = settingsPage(makeBot());
     expect(pressed(full.html, "data-approval-choice")).toEqual(["full"]);
+    expect(find(full, "data-panel-row", "access").props.value).toBe("Full access");
     segment(full, "data-approval-choice").onChange("ask");
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateBot", botId: "scout", patch: { approvalMode: "ask", applyToAllThreads: true } });
     expect(patch).not.toHaveBeenCalled();
@@ -946,7 +1188,7 @@ describe("the Bot settings page", () => {
   it.each([["auto", "Approve for me", undefined], ["edits", "Auto-accept edits", undefined], ["custom", "Custom", "Change this in Advanced mode"]] as const)(
     "shows a bot in %s mode as a third, selected pill it cannot pick again, beside the two choices", (mode, label, tooltip) => {
       fixture.derived.approvalMode = mode;
-      const rendered = settingsPage(makeBot());
+      const rendered = opened(makeBot(), "access");
       const acts = segment(rendered, "data-approval-choice");
       expect(acts.options.map((option) => [option.value, option.label, Boolean(option.disabled)])).toEqual([["ask", "Ask for approval", false], ["full", "Full access", false], [mode, label, true]]);
       expect((acts.options[2] as { tooltip?: string }).tooltip).toBe(tooltip);
@@ -961,25 +1203,29 @@ describe("the Bot settings page", () => {
   it("shows legacy Antigravity Auto as Ask without a third pill or a change to the saved mode", () => {
     fixture.derived.engine = engine({ driverKind: "antigravityAgent" });
     fixture.derived.approvalMode = "auto";
-    const rendered = settingsPage(makeBot({ approvalMode: "auto" }));
+    const rendered = opened(makeBot({ approvalMode: "auto" }), "access");
     expect(segment(rendered, "data-approval-choice").options).toHaveLength(2);
     expect(pressed(rendered.html, "data-approval-choice")).toEqual(["ask"]);
     expect(patch).not.toHaveBeenCalled();
   });
 
   it("lets the approval level change while the bot is busy and says from when", () => {
-    const rendered = settingsPage(makeBot({ busy: true }));
+    const rendered = opened(makeBot({ busy: true }), "access");
     expect(segment(rendered, "data-approval-choice").options.some((option) => option.disabled)).toBe(false);
     expect(rendered.html).toContain("The bot is working. A change applies from its next step");
     expect(settingsPage(makeBot()).html).not.toContain("The bot is working");
   });
 
-  it("holds the conversation's approval level, the composer's choice, beside the bot's own", () => {
-    expect(has(settingsPage(makeBot()), "data-panel-row", "thread-approval")).toBe(false);
+  it("holds the conversation's approval level, the composer's choice, beside the bot's own, and values Access with both", () => {
+    expect(sectionTitles(opened(makeBot(), "access"))).toEqual(["Before Scout acts"]);
     fixture.storeState = { ...fixture.storeState, instances: [engine({ displayName: "Claude" })] };
-    const rendered = settingsPage(makeBot({ tasks: [{ threadId: "thread-scout", title: "Plan", createdAt: 1, approvalMode: "full" }] }));
+    const bot = makeBot({ tasks: [{ threadId: "thread-scout", title: "Plan", createdAt: 1, approvalMode: "full" }] });
+    expect(find(settingsPage(bot), "data-panel-row", "access").props.value).toBe("Ask for approval · Full access");
+    fixture.derived.approvalMode = "full";
+    expect(find(settingsPage(bot), "data-panel-row", "access").props.value).toBe("Full access");
+    const rendered = opened(bot, "access");
+    expect(sectionTitles(rendered)).toEqual(["Before Scout acts", "In this conversation"]);
     expect(has(rendered, "data-panel-row", "thread-approval")).toBe(true);
-    expect(rendered.html).toContain(">In this conversation<");
     const choice = ofType(rendered, ApprovalChip)!.props.choice as Parameters<typeof ApprovalChip>[0]["choice"];
     expect(choice).toMatchObject({ approvalMode: "full", providerName: "Claude", driverKind: "claudeAgent" });
     choice.onSelect("ask");
@@ -989,7 +1235,9 @@ describe("the Bot settings page", () => {
   it("chooses the call mode, Take turns or Live", () => {
     setCallMode("turns");
     try {
-      const calls = segment(settingsPage(makeBot()), "data-call-mode");
+      const rendered = opened(makeBot(), "voice");
+      expect(find(rendered, "data-panel-row", "voice").props.value).toBe("Take turns");
+      const calls = segment(rendered, "data-call-mode");
       expect(calls.options.map((option) => [option.value, option.label])).toEqual([["turns", "Take turns"], ["live", "Live"]]);
       calls.onChange("live");
       expect(callMode()).toBe("live");
@@ -998,11 +1246,8 @@ describe("the Bot settings page", () => {
     }
   });
 
-  it("values the Apps row with the apps switched on, or None yet, and opens the apps page", () => {
-    const empty = settingsPage(makeBot());
-    expect(rowValue(empty, "apps")).toBe("None yet");
-    click(find(empty, "data-panel-page", "apps"));
-    expect(onOpen).toHaveBeenLastCalledWith("apps");
+  it("values the Apps row with the apps switched on, or None yet", () => {
+    expect(rowValue(settingsPage(makeBot()), "apps")).toBe("None yet");
     fixture.apps = { phase: "ready", connectedSlugs: ["gmail", "notion", "slack"], apps: [app("gmail", "write"), app("notion", null), app("slack", "read")] };
     expect(rowValue(settingsPage(makeBot()), "apps")).toBe("Gmail, Slack");
   });
@@ -1017,8 +1262,9 @@ describe("the Bot settings page", () => {
     expect(rowValue(settingsPage(makeBot({ mcpServers: [] })), "apps")).toBe("None yet");
   });
 
-  it("edits the bot's job: saved on blur, Enter leaves the field, Escape puts it back", () => {
+  it("edits the bot's job in the Instructions pop-up: saved on blur, Enter leaves the field, Escape puts it back", () => {
     const bot = makeBot();
+    openPopup = "instructions";
     const job = () => find(settingsPage(bot), "data-panel-job");
     expect(job().props).toMatchObject({ value: "Researcher", placeholder: "What it does", "aria-label": "Job" });
     change(job(), "  Writer ");
@@ -1035,6 +1281,41 @@ describe("the Bot settings page", () => {
     (job().props.onBlur as () => void)();
     expect(patch).not.toHaveBeenCalled();
   });
+
+  it("keeps a typed job when the Instructions pop-up closes before the field blurs, as a click outside does", () => {
+    const bot = makeBot();
+    openPopup = "instructions";
+    change(find(settingsPage(bot), "data-panel-job"), "Analyst");
+    popupOf(settingsPage(bot))!.onClose();
+    expect(patch).toHaveBeenLastCalledWith({ title: "Analyst" });
+    expect(onPopup).toHaveBeenLastCalledWith(null);
+  });
+
+  it("flags SOUL.md edited outside the app on the Instructions row, and nowhere when it was not", () => {
+    const drifted = settingsPage(makeBot({ soulDrift: true }));
+    expect(find(drifted, "data-panel-edit", "soul").props.hint).toBeDefined();
+    expect(drifted.html).toContain("data-panel-soul-drift");
+    expect(drifted.html).toContain("SOUL.md on disk was edited outside the app.");
+    expect(settingsPage(makeBot()).html).not.toContain("data-panel-soul-drift");
+  });
+
+  it("leaves Reasoning out of the Model pop-up when the engine has variants but this model offers none", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true } })] };
+    expect(sectionTitles(opened(makeBot(), "model"))).toEqual(["Backup AIs"]);
+  });
+
+  it("mounts the warning before Auto on this computer in its own layer on <body>, so it shows over the Access pop-up", () => {
+    openPopup = "access";
+    const layers = settingsPage(makeBot()).nodes.filter((node) => node.type === Layer);
+    expect(layers.some((layer) => nodes(layer.props.children).some((node) => node.type === LocalComputerAutoWarning))).toBe(true);
+  });
+
+  it("draws Archive and Delete as actions, with no drill-in chevron", () => {
+    fixture.ownerOrAdmin = true;
+    const rendered = settingsPage(makeBot());
+    expect(find(rendered, "data-panel-row", "archive").props.drill).toBe(false);
+    expect(find(rendered, "data-panel-row", "delete").props.drill).toBe(false);
+  });
 });
 
 describe("the Library tab", () => {
@@ -1045,8 +1326,8 @@ describe("the Library tab", () => {
   });
 });
 
-describe("what the bot keeps, on the Details tab", () => {
-  it("shows no count on What it remembers, only Nothing yet when it is empty or Off, and opens the memory page", () => {
+describe("what the bot keeps, on Bot settings", () => {
+  it("shows no count on What it remembers, only Nothing yet when it is empty or Off, and opens its controls", () => {
     expect(rowValue(keeps(makeBot()), "memory")).toBeUndefined();
     fixture.memory.docs = [memoryDoc("# Notes\n- Likes short replies\n- Uses Resolve\n- Works nights\n")];
     const rendered = keeps(makeBot());
@@ -1060,7 +1341,7 @@ describe("what the bot keeps, on the Details tab", () => {
     expect(rowValue(keeps(makeBot({ memoryEnabled: false })), "memory")).toBe("Off");
   });
 
-  it("values Skills by how many are on, and opens the skills page", () => {
+  it("values Skills by how many are on, and opens its controls", () => {
     expect(rowValue(keeps(makeBot()), "skills")).toBe("None");
     fixture.skills.skills = [skill("triage", true), skill("summarise", false), skill("deploy", true)];
     const rendered = keeps(makeBot());
@@ -1071,57 +1352,12 @@ describe("what the bot keeps, on the Details tab", () => {
     expect(rowValue(keeps(makeBot()), "skills")).toBeUndefined();
   });
 
-  it("values Working folder as Private or the folder's short name, and opens the folder page", () => {
+  it("values Working folder as Private or the folder's short name, and opens its controls", () => {
     const rendered = keeps(makeBot());
     expect(rowValue(rendered, "folder")).toBe("Private");
     click(find(rendered, "data-panel-page", "folder"));
     expect(onOpen).toHaveBeenLastCalledWith("folder");
     expect(rowValue(keeps(makeBot({ cwd: "/Users/omkar/Projects/site" })), "folder")).toBe("/Users/omkar/Projects/site");
-  });
-});
-
-describe("the Computer tab", () => {
-  it("shows the screen as one button that opens the full view, the caption, and where it works", () => {
-    const rendered = computer(makeBot());
-    expect(find(rendered, "data-panel-action", "open-computer").props["aria-label"]).toBe("Watch: Scout's screen");
-    expect(rendered.html).toContain(">Not using its computer right now<");
-    expect(rendered.html).toContain(">Watch<");
-    expect(rendered.html).toContain("Scout&#x27;s screen");
-    expect(rendered.html).toContain("Where Scout works");
-    expect(rowValue(rendered, "where")).toBe("Let it choose");
-    expect(has(rendered, "attr", "data-place-choice")).toBe(false);
-    expect(switches(rendered.html)).toBe(0);
-    click(find(rendered, "data-panel-page", "where"));
-    expect(onOpen).toHaveBeenLastCalledWith("where");
-    expect(computer(makeBot({ busy: true })).html).toContain("Working on a task.");
-  });
-
-  it("values Where it works with the place chosen, and says where it works right now when that differs", () => {
-    expect(rowValue(computer(makeBot({ computer: "cloud" })), "where")).toBe("Cloud desktop");
-    expect(rowValue(computer(makeBot({ computer: "vm" })), "where")).toBe("Private desktop");
-    const at = (surface: "local" | "browser" | undefined, extra: Partial<Bot> = {}) =>
-      computer(makeBot({ ...extra, tasks: [{ threadId: "thread-scout", title: "Main", ...(surface ? { surface } : {}) }] as Bot["tasks"] })).html;
-    expect(at("local")).toContain("Right now: This PC");
-    expect(at("browser")).toContain("Right now: Browser");
-    expect(at(undefined)).not.toContain("Right now");
-    expect(at("browser", { computer: "browser" })).not.toContain("Right now");
-  });
-
-  it("leads to the signed-in sites, and opens the full view from the screen", () => {
-    const rendered = computer(makeBot());
-    click(find(rendered, "data-panel-page", "browser"));
-    expect(onOpen).toHaveBeenLastCalledWith("browser");
-    for (const page of ["folder", "logins", "android"]) expect(has(rendered, "data-panel-page", page)).toBe(false);
-    expect(has(rendered, "data-panel-row", "data")).toBe(false);
-    const setItem = vi.fn();
-    vi.stubGlobal("localStorage", { getItem: () => null, setItem });
-    click(find(rendered, "data-panel-action", "open-computer"));
-    expect(setItem).toHaveBeenLastCalledWith("omb-computer-panel-view:scout", "computer");
-    expect((fixture.dispatch as ReturnType<typeof vi.fn>).mock.calls.slice(-2)).toEqual([
-      [{ type: "toggleSettings", open: false }],
-      [{ type: "toggleComputer", open: true }],
-    ]);
-    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   });
 });
 
@@ -1228,7 +1464,7 @@ describe("the Where it works page", () => {
 
 describe("the drill-in pages", () => {
   const PAGE = {
-    settings: SettingsPage, apps: AppsPage, routines: RoutinesPage, memory: MemoryPage, skills: SkillsPage, folder: FolderPage, browser: BrowserPage, where: WherePage,
+    settings: SettingsPage, apps: AppsPage, routines: RoutinesPage, threads: ThreadsPage, memory: MemoryPage, skills: SkillsPage, folder: FolderPage,
   } as const;
   // The walker reads only what a component returns, so each page is called as the function PageBody picks.
   const body = (page: keyof typeof PAGE, bot = makeBot()) => capture(() => PAGE[page]({ bot, derived: derived() }) as ReactNode);
@@ -1327,20 +1563,26 @@ describe("the drill-in pages", () => {
     expect(switches(failed.html)).toBe(0);
   });
 
-  it("lists routines with switches, adds one locked to this bot, and says to ask in chat; no logs page, no schedules link", () => {
-    const morning = routine();
-    fixture.derived.botRoutines = [morning];
+  it("lists every routine with a switch, its last run and its run logs, says to ask in chat, and opens the editor locked to this bot when adding", () => {
+    fixture.storeState = { ...fixture.storeState, routineRuns: [] };
+    fixture.derived.botRoutines = [routine(), routine({ id: "r2", name: "Inbox sweep" }), routine({ id: "r3", name: "Weekly recap" }), routine({ id: "r4", name: "Fourth" })];
     const rendered = body("routines");
-    const list = ofType(rendered, RoutineList)!;
-    expect(list.props.routines).toBe(fixture.derived.botRoutines);
-    (list.props.onToggle as (routine: Routine) => void)(morning);
-    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateRoutine", routineId: "r1", patch: { enabled: false } });
-    expect(rendered.html).toContain('aria-label="Run Morning brief on its schedule" type="button" role="switch" aria-checked="true"');
+    expect(switches(rendered.html)).toBe(4);
+    expect(rendered.html).toMatch(/aria-label="Run Morning brief on its schedule"[^>]*role="switch" aria-checked="true"/);
     expect(rendered.html).toContain("Or just ask Scout in chat: “every weekday at 8, send me a summary”.");
     expect(rendered.html).not.toContain("Open schedules");
-    expect(has(rendered, "data-panel-action", "routine-logs")).toBe(false);
-    click(find(rendered, "data-panel-action", "new-routine"));
-    expect(ofType(body("routines"), RoutineEditor)!.props).toMatchObject({ lockedBotId: "scout", routine: undefined });
+    expect(rendered.html).toContain('aria-label="Run logs for Morning brief"');
+    expect(rendered.html).toContain("Not run yet");
+    expect(editorOf(rendered)).toBeUndefined();
+    const adding = capture(() => RoutinesPage({ bot: makeBot(), derived: derived(), adding: true, onAdding: () => {} }));
+    expect(editorOf(adding)!.props).toMatchObject({ lockedBotId: "scout", routine: undefined });
+  });
+
+  it("says what routines are while the bot has none, without opening the editor on its own", () => {
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "ready" };
+    const rendered = body("routines");
+    expect(rendered.html).toContain("Jobs this bot runs on a schedule, like a news roundup every morning.");
+    expect(editorOf(rendered)).toBeUndefined();
   });
 
   it("is MEMORY.md as plain text, with this conversation's notes above it when it keeps them, and nothing else", () => {
@@ -1368,7 +1610,7 @@ describe("the drill-in pages", () => {
     expect(body("memory").html).toContain("Couldn&#x27;t read the memory file just now.");
   });
 
-  it("switches skills, removes one, adds one from a link and browses the library or skills.sh", async () => {
+  it("switches skills, removes one, adds one from a link and opens the Skills page", async () => {
     const off = skill("summarise", false);
     const shared = skill("triage", true, "library");
     fixture.skills.skills = [shared, off];
@@ -1397,12 +1639,10 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout/skills", { method: "POST", body: JSON.stringify({ source: "owner/repo" }) });
 
     click(find(rendered, "data-panel-link", "browse-skills"));
-    expect(fixture.openExternal).toHaveBeenCalledWith("https://skills.sh");
-    fixture.storeState = { ...fixture.storeState, config: { features: { skillsLibrary: true } } };
-    click(find(body("skills"), "data-panel-link", "browse-skills"));
+    expect(fixture.openExternal).not.toHaveBeenCalled();
     expect((fixture.dispatch as ReturnType<typeof vi.fn>).mock.calls.slice(-2)).toEqual([
       [{ type: "toggleSettings", open: false }],
-      [{ type: "toggleAppSettings", open: true, section: "skills" }],
+      [{ type: "showSkills", botId: "scout" }],
     ]);
     fixture.skills.working = "triage";
     expect(row(body("skills"), "skill:summarise").props.disabled).toBe(true);
@@ -1479,10 +1719,19 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: "/tmp/work" }) });
   });
 
-  it("shows only the signed-in sites on the browser page, with no browser or record-steps switch", () => {
+  it("closes the Apps pop-up before Open browser shows the browser", () => {
     fixture.ownerOrAdmin = true;
-    const page = body("browser");
-    expect(ofType(page, BrowserLogins)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }), browserEnabled: true });
+    (ofType(opened(makeBot(), "apps", "data-panel-page"), BrowserLogins)!.props.onOpenBrowser as () => void)();
+    expect(onPopup).toHaveBeenLastCalledWith(null);
+    const dispatch = vi.mocked(fixture.dispatch);
+    expect(dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
+    expect(dispatch).toHaveBeenCalledWith({ type: "toggleComputer", open: true });
+    const shows = dispatch.mock.calls.findIndex(([action]) => (action as { type: string }).type === "toggleComputer");
+    expect(onPopup.mock.invocationCallOrder.at(-1)!).toBeLessThan(dispatch.mock.invocationCallOrder[shows]!);
+  });
+  it("shows only the signed-in sites in the Apps pop-up's sites, with no browser or record-steps switch", () => {
+    fixture.ownerOrAdmin = true;
+    expect(ofType(opened(makeBot(), "apps", "data-panel-page"), BrowserLogins)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }), browserEnabled: true });
     const rendered = capture(() => BrowserLogins({ bot: makeBot(), browserEnabled: true, onOpenBrowser: vi.fn() }));
     expect(ofType(rendered, SignedInSites)!.props).toMatchObject({ bare: true, target: { bot: "scout" }, sharedBy: ["Scout"], disabled: false });
     expect(switches(rendered.html)).toBe(0);
@@ -1492,7 +1741,7 @@ describe("the drill-in pages", () => {
     click(find(capture(() => BrowserLogins({ bot: makeBot(), browserEnabled: true, onOpenBrowser })), "data-panel-action", "add-login"));
     expect(onOpenBrowser).toHaveBeenCalled();
     fixture.derived.browserEnabled = false;
-    expect(ofType(body("browser"), BrowserLogins)!.props.browserEnabled).toBe(false);
+    expect(ofType(settingsPage(makeBot()), BrowserLogins)!.props.browserEnabled).toBe(false);
     expect(capture(() => BrowserLogins({ bot: makeBot(), browserEnabled: false, onOpenBrowser: vi.fn() })).html).toContain("Scout&#x27;s browser is off.");
   });
 });
