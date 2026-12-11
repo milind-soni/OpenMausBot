@@ -46,7 +46,6 @@ export function FinderInspector({
   locationLabel: string;
   selectedFile: string;
   botContextId?: string;
-  /** Every skill that came in with this one's plugin. */
   pluginSkills: readonly WorkspaceSkillItem[];
   busy: boolean;
   startEditing?: boolean;
@@ -99,7 +98,8 @@ export function FinderInspector({
   const enabledHere = botContextId ? skill.enabled && !skill.botOff.includes(botContextId) : skill.enabled;
 
   const plugin = skill.plugin;
-  const pluginOnHere = botContextId !== undefined && pluginSkills.some((item) => !item.botOff.includes(botContextId));
+  const pluginSkillsOn = pluginSkills.filter((item) => item.enabled);
+  const pluginOnHere = botContextId !== undefined && pluginSkillsOn.some((item) => !item.botOff.includes(botContextId));
 
   const save = async () => {
     setSaving(true);
@@ -214,11 +214,12 @@ export function FinderInspector({
                   {t("skillsFinder.plugin.partOf", { name: plugin.version ? `${plugin.name} ${plugin.version}` : plugin.name })}
                 </div>
                 <div className="text-ink-tertiary">{t("skillsFinder.plugin.skillCount", { count: pluginSkills.length })}</div>
+                {botContextId && !pluginSkillsOn.length && <div className="text-ink-tertiary">{t("skillsFinder.plugin.allOff")}</div>}
               </div>
               {botContextId && (
                 <Switch
                   checked={pluginOnHere}
-                  disabled={busy}
+                  disabled={busy || !pluginSkillsOn.length}
                   aria-label={t("skillsFinder.plugin.useWithBot")}
                   onClick={() => onTogglePlugin(plugin.name, !pluginOnHere)}
                 />

@@ -47,6 +47,8 @@ const uploadedFileSchema = z.object({
   executable: z.boolean().optional(),
 });
 
+const PLUGIN_CHANGED = "The plugin changed after you reviewed it. Review it again.";
+
 export interface WorkspaceSkillsRouteDeps {
   store: Pick<Store, "bots" | "bot">;
   team: boolean;
@@ -116,7 +118,11 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
       // Nothing of a plugin is stored until a person accepted its review, and then only the files they reviewed.
       const answerPlugin = (entries: readonly SkillFolderFile[]): boolean => {
         const plugin = readPluginUpload(entries);
-        if (!plugin) return false;
+        if (!plugin) {
+          if (pluginDigest === undefined) return false;
+          json(res, 409, { error: PLUGIN_CHANGED });
+          return true;
+        }
         if ("error" in plugin) {
           json(res, 422, { error: plugin.error });
           return true;
@@ -129,7 +135,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
           return true;
         }
         if (pluginDigest !== plugin.digest) {
-          json(res, 409, { error: "The plugin changed after you reviewed it. Review it again." });
+          json(res, 409, { error: PLUGIN_CHANGED });
           return true;
         }
         if (alreadyAdded) {

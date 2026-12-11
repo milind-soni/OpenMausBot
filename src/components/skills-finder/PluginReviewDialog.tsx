@@ -13,7 +13,6 @@ const PART_LABEL: Record<PluginNotAdded["kind"], LocaleKey> = {
   mcpServers: "skillsFinder.plugin.mcpServers",
 };
 
-/** What a plugin holds, before any of it is added. */
 export function PluginReviewDialog({ plugin, busy, error, onClose, onAdd }: {
   plugin: PluginReview;
   busy: boolean;

@@ -160,6 +160,54 @@ describe("importing a plugin folder", () => {
     expect(names()).toEqual([]);
   });
 
+  it("refuses a plugin that holds a file twice, whose review could not say which one is added", async () => {
+    const { files } = asFiles(PLUGIN);
+    const twice = { ...asFiles({ "skills/tagger/SKILL.md": skill("tagger", "Other text.") }).files[0]!, path: "release-kit\\skills\\tagger\\skill.md" };
+
+    const answer = await send("/import", "POST", { files: [...files, twice] });
+    expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("more than once") });
+    expect(names()).toEqual([]);
+  });
+
+  it.each([
+    ["another plugin", asFiles(PLUGIN, "other-kit/").files],
+    ["an unrelated file", asFiles({ "notes.md": "# Notes" }, "").files],
+    ["a loose skill", asFiles({ "SKILL.md": skill("loose") }, "loose/").files],
+  ])("refuses a plugin dropped together with %s", async (_label, more) => {
+    expect(await send("/import", "POST", { files: [...asFiles(PLUGIN).files, ...more] })).toMatchObject({ status: 422 });
+    expect(names()).toEqual([]);
+  });
+
+  it("reviews a plugin that sits alone in an outer folder", async () => {
+    expect((await send("/import", "POST", asFiles(PLUGIN, "downloads/release-kit/"))).plugin).toMatchObject({ name: "release-kit" });
+    expect(names()).toEqual([]);
+  });
+
+  it("refuses an accepted review that comes back without its plugin", async () => {
+    const { plugin } = await send("/import", "POST", asFiles(PLUGIN));
+    const loose = { "changelog/SKILL.md": skill("changelog") };
+
+    for (const body of [asFiles(loose), asZip(loose)]) {
+      expect(await send("/import", "POST", { ...body, pluginDigest: plugin!.digest })).toMatchObject({ status: 409 });
+    }
+    expect(names()).toEqual([]);
+  });
+
+  it.each([undefined, "./"])("leaves the other parts out of a plugin that is itself the skill (skills: %s)", async (declared) => {
+    const { skills } = await add({
+      ".claude-plugin/plugin.json": manifest({ skills: declared, commands: ["./extra/go.md"] }),
+      "SKILL.md": skill("release-kit"),
+      "reference.md": "Read me",
+      "extra/go.md": "Go",
+      "commands/ship.md": "Ship it",
+      "agents/reviewer.md": "Review it",
+      "hooks/hooks.json": "{}",
+      "hooks/run.sh": "echo hi",
+    });
+
+    expect(skills!.map((item) => [item.name, item.files])).toEqual([["release-kit", ["SKILL.md", "reference.md"]]]);
+  });
+
   it("imports other uploads as before, without turning plugin files into skills", async () => {
     expect(await send("/import", "POST", asFiles({ "changelog/SKILL.md": skill("changelog"), ".mcp.json": "{}" }))).toMatchObject({ status: 201 });
     expect(await send("/import", "POST", asZip({ "tagger/SKILL.md": skill("tagger") }))).toMatchObject({ status: 201 });

@@ -13917,6 +13917,7 @@
   "skillsFinder.plugin.partOf": "Part of the plugin {name}",
   "skillsFinder.plugin.skillCount": "Skills: {count}",
   "skillsFinder.plugin.useWithBot": "Use this plugin with this bot",
+  "skillsFinder.plugin.allOff": "All its skills are off. Turn one on first.",
   "skillsFinder.plugin.remove": "Remove plugin",
   "skillsFinder.notice.created": "Created {name}.",
   "skillsFinder.notice.importedOne": "Added {name}.",

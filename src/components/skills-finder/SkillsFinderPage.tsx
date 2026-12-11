@@ -111,7 +111,6 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   const [contextMenu, setContextMenu] = useState<FinderMenuState | null>(null);
   const [prompt, setPrompt] = useState<QuickPromptKind | null>(null);
   const [promptError, setPromptError] = useState("");
-  /** Plugins waiting for their review to be accepted, with the files they came as; the first is on screen. */
   const [pluginReviews, setPluginReviews] = useState<Array<{ review: PluginReview; input: ImportSkillsInput }>>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -707,7 +706,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   }, [undoEntry]);
 
   useFinderKeyboard({
-    disabled: Boolean(prompt || renamingId),
+    disabled: Boolean(prompt || renamingId || pluginReview),
     location,
     searchRef,
     selectedIds,

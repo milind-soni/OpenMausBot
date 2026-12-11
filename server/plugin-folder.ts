@@ -44,16 +44,24 @@ function digestOf(files: readonly SkillFolderFile[]): string {
   return hash.digest("hex");
 }
 
-/** The plugin an upload is: one manifest, at the top or in the single folder that holds everything. Null for any other
- * upload, which is imported as loose skills. */
+/** The plugin an upload is: one manifest, at the top or in a folder that holds everything. Null for an upload without a
+ * manifest, which is imported as loose skills. */
 export function readPluginUpload(entries: readonly SkillFolderFile[]): PluginUpload | { error: string } | null {
   const clean = entries
     .map((entry) => ({ ...entry, path: entry.path.replace(/\\/g, "/").replace(/^\/+/, "") }))
     .filter((entry) => !entry.path.startsWith("__MACOSX/") && !entry.path.endsWith(".DS_Store"));
   const manifests = clean.filter((entry) => entry.path === MANIFEST || entry.path.endsWith(`/${MANIFEST}`));
-  if (manifests.length !== 1) return null;
+  if (!manifests.length) return null;
+  const seen = new Set<string>();
+  for (const { path } of clean) {
+    const key = path.toLowerCase();
+    if (seen.has(key)) return { error: `This plugin has the file ${path} more than once.` };
+    seen.add(key);
+  }
   const root = manifests[0]!.path.slice(0, -MANIFEST.length);
-  if (root.split("/").length > 2 || clean.some((entry) => !entry.path.startsWith(root))) return null;
+  if (manifests.length > 1 || clean.some((entry) => !entry.path.startsWith(root))) {
+    return { error: "This holds a plugin and something else. Add one plugin at a time, without other files." };
+  }
   const files = clean.map((entry) => ({ ...entry, path: entry.path.slice(root.length) }));
   const parsed = manifestSchema.safeParse(readJson(files, MANIFEST));
   if (!parsed.success) return { error: "This plugin's .claude-plugin/plugin.json cannot be read, or has no name." };
@@ -103,6 +111,12 @@ function jsonNames(files: readonly SkillFolderFile[], file: string, declared: un
   ];
 }
 
+/** The files a plugin that is itself one skill keeps: all but its commands, agents, hooks and MCP servers. */
+function withoutOtherParts(files: readonly SkillFolderFile[], { commands, agents, hooks, mcpServers }: PluginUpload["manifest"]): SkillFolderFile[] {
+  const places = ["commands", "agents", "hooks", ...[commands, agents, hooks, mcpServers].flatMap(stringsIn)].filter((place) => place !== "");
+  return files.filter((file) => !places.some((place) => under(file.path, place)));
+}
+
 export interface PluginSkill {
   files: SkillFolderFile[];
   label: string;
@@ -112,9 +126,10 @@ export interface PluginSkill {
 export function pluginSkills(upload: PluginUpload): PluginSkill[] {
   const isSkillMd = (file: SkillFolderFile) => /(?:^|\/)SKILL\.md$/i.test(file.path);
   const usable = withoutPluginFiles(upload.files);
+  const whole = withoutOtherParts(usable, upload.manifest);
   const places = ["skills", ...stringsIn(upload.manifest.skills)];
-  const inPlace = usable.filter((file) => places.some((place) => under(file.path, place)));
-  const chosen = inPlace.some(isSkillMd) ? inPlace : usable.some((file) => /^SKILL\.md$/i.test(file.path)) ? usable : [];
+  const inPlace = places.includes("") ? whole : usable.filter((file) => places.some((place) => under(file.path, place)));
+  const chosen = inPlace.some(isSkillMd) ? inPlace : whole.some((file) => /^SKILL\.md$/i.test(file.path)) ? whole : [];
   if (!chosen.length) return [];
   const split = splitSkillArchive(chosen, upload.manifest.name);
   if ("error" in split) return [];
