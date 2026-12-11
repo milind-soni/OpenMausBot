@@ -1,6 +1,7 @@
 // The words a person reads when a step on one of their MCP servers fails: which server, why, and what to do. Only failures
 // worded by an MCP client or by this server's own proxies are recognised. A tool's own error ("thread not found") is that
 // tool's answer rather than the server failing, so it gets no line and its output speaks for itself.
+import { googleServiceNamed } from "../shared/google-mcp.ts";
 import { serverLine, type ServerLineKey } from "./server-lines.ts";
 
 export type McpFailureKind = "sign-in" | "refused" | "not-found" | "timeout" | "cant-connect";
@@ -74,5 +75,8 @@ export function mcpToolProblem(tool: string, ok: boolean | undefined, output: st
   if (ok !== false || !output) return {};
   const server = mcpServerOfTool(tool, servers);
   const kind = server ? mcpFailureKind(output) : null;
-  return server && kind ? { problem: serverLine(language, KIND_LINE[kind], { name: server }) } : {};
+  if (!server || !kind) return {};
+  // A Google service refusing its sign-in is most often a Google app not made for an AI agent: say what to change.
+  const google = (kind === "sign-in" || kind === "refused") ? googleServiceNamed(server) : undefined;
+  return { problem: google ? serverLine(language, "server.mcp.problem.google", { name: google.label }) : serverLine(language, KIND_LINE[kind], { name: server }) };
 }

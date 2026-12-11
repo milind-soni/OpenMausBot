@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
+import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -78,6 +79,7 @@ interface Flow {
   listener: Listener | null;
   consumed: boolean;
   expiry: ReturnType<typeof setTimeout>;
+  scopes: string[] | undefined;
 }
 
 interface StartingFlow {
@@ -86,6 +88,8 @@ interface StartingFlow {
   browser: McpSignInBrowser;
   cancelled: boolean;
   promise: Promise<McpSignInStatus>;
+  /** Added to the authorization request, for an authorization server that wants its own words (Google). */
+  authorize?: Array<[string, string]>;
 }
 
 export class McpSignInError extends Error {
@@ -186,9 +190,9 @@ function sameSecret(actual: string, expected: string): boolean {
   return Buffer.byteLength(actual) === Buffer.byteLength(expected) && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
 }
 
-/** RFC 8707 audience binding, left out where the authorization server refuses it. */
-function resourceField(issuer: string | undefined, resource: string): { resource?: string } {
-  return isMicrosoftIdentityIssuer(issuer) ? {} : { resource };
+/** RFC 8707 audience binding, left out where the authorization server refuses it and for the one Google sign-in. */
+function resourceField(issuer: string | undefined, resource: string, key: string): { resource?: string } {
+  return isMicrosoftIdentityIssuer(issuer) || !googleSendsResource(key) ? {} : { resource };
 }
 
 async function postForm(
@@ -234,7 +238,8 @@ function tokensFrom(body: Record<string, unknown>, previous?: McpOAuthTokens): M
     access: body.access_token,
     ...(refresh ? { refresh } : {}),
     ...(typeof body.expires_in === "number" && body.expires_in > 0 ? { expiresAt: Date.now() + body.expires_in * 1000 } : {}),
-    ...(typeof body.scope === "string" ? { scope: body.scope } : {}),
+    // RFC 6749 section 5.1: a refresh that names no scope granted the same ones.
+    ...(typeof body.scope === "string" ? { scope: body.scope } : previous?.scope ? { scope: previous.scope } : {}),
   };
 }
 
@@ -262,13 +267,16 @@ export class McpOAuthManager {
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
   private firstSignInNeed: ((name: string, url: string) => void) | undefined;
+  private readonly google: GoogleSignIn;
 
   /** `clients` is read when needed: an app's secret is never copied into this store. `onSettled` hears each sign-in end
-   * once, except when the server shuts down. `onRefresh` hears how each refresh ended. */
+   * once, except when the server shuts down. `onRefresh` hears how each refresh ended. `google`: the Google services
+   * and app (a test's own fake Google). */
   constructor(options: {
     file: string; lifetimeMs?: number; clients?: (name: string, url: string) => McpOAuthClientConfig | undefined; isOwnerLive?: (owner: string) => boolean;
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
+    google?: GoogleSignIn;
   }) {
     this.store = new McpOAuthStore(options.file);
     this.isOwnerLive = options.isOwnerLive ?? (() => true);
@@ -276,36 +284,62 @@ export class McpOAuthManager {
     this.onRefresh = options.onRefresh ?? (() => {});
     this.lifetimeMs = options.lifetimeMs ?? DEFAULT_LIFETIME_MS;
     this.clients = options.clients ?? (() => undefined);
+    this.google = options.google ?? GOOGLE_SIGN_IN;
+  }
+
+  /** Where an entry's sign-in is kept: a Google service's is the one Google sign-in (mcp-oauth-google.ts). */
+  private keyOf(name: string, url: string): [string, string] {
+    return googleServiceOf(this.google, name, url) ? [GOOGLE_ACCOUNT_KEY, this.google.accountUrl] : [name, url];
+  }
+
+  /** The sign-in in progress a Google service's card or route asks about by name: the Google one, unless one of its own runs. */
+  private flowKey(name: string): string {
+    return isGoogleName(this.google, name) && !this.flows.has(name) && !this.starting.has(name) ? GOOGLE_ACCOUNT_KEY : name;
+  }
+
+  /** Whom a sign-in's end and a refresh are told about: for the Google one, each service that is on. */
+  private told(key: string): string[] {
+    const names = key === GOOGLE_ACCOUNT_KEY ? chosenGoogleServices(this.google, this.clients).map((service) => service.name) : [];
+    return names.length ? names : [key];
   }
 
   private recordClient(name: string, record: McpOAuthRecord): ClientAuth | null {
     if (!record.clientId) return null;
     if (!record.tokenAuth) return { id: record.clientId, method: "none" };
     if (record.clientSecret) return { id: record.clientId, secret: record.clientSecret, method: record.tokenAuth };
-    const configured = this.clients(name, record.url);
+    const configured = name === GOOGLE_ACCOUNT_KEY ? googleClient(this.google, this.clients) : this.clients(name, record.url);
     return configured?.clientId === record.clientId && configured.clientSecret
       ? { id: record.clientId, secret: configured.clientSecret, method: record.tokenAuth }
       : null;
   }
 
   authState(name: string, url: string): McpAuthState {
-    const record = this.store.get(name, url);
+    const service = googleServiceOf(this.google, name, url);
+    const record = this.store.get(...this.keyOf(name, url));
+    // A Google server answers without a sign-in but works for nobody: it needs one until Google granted its scopes.
+    if (service) return record?.state === "signed-in" && record.tokens && googleServiceGranted(service, record.tokens.scope) ? "signed-in" : "needs-sign-in";
     if (!record) return "none";
     return record.state === "signed-in" && record.tokens ? "signed-in" : "needs-sign-in";
   }
 
+  /** Whether this entry is a Google service, which signs in with the one Google sign-in. */
+  isGoogleService(name: string, url: string): boolean {
+    return googleServiceOf(this.google, name, url) !== undefined;
+  }
+
   /** The sign-in kept for an entry, with its tokens: only for moving it to the person's own Cloud, never for a route. */
   signInRecord(name: string, url: string): McpOAuthRecord | undefined {
-    return this.store.get(name, url);
+    return this.store.get(...this.keyOf(name, url));
   }
 
   /** A sign-in moved here from the person's own computer, for the entry at this address. A sign-in this server already
    * has is kept, unless `replaces` says it is the one that computer moved here before (it refreshed there since). The
    * app's secret, when it has one, came with the entry itself. */
   adopt(name: string, url: string, record: McpOAuthRecord, replaces?: (current: McpOAuthRecord) => boolean): "adopted" | "kept" {
+    [name, url] = this.keyOf(name, url);
     const current = this.store.get(name, url);
     if (current && this.authState(name, url) === "signed-in" && !replaces?.(current)) return "kept";
-    this.cancel(name);
+    this.cancelKey(name);
     this.store.put(name, { ...record, url, state: record.tokens ? "signed-in" : "needs-sign-in" });
     // The sign-in that was replaced brought its own token: the mark of the old one no longer means anything.
     this.store.forgetSpentRefresh(name);
@@ -318,6 +352,7 @@ export class McpOAuthManager {
   }
 
   markNeedsSignIn(name: string, url: string): void {
+    [name, url] = this.keyOf(name, url);
     const { tokens: _dropped, ...rest } = this.store.get(name, url) ?? { url };
     this.store.put(name, { ...rest, url, state: "needs-sign-in" });
   }
@@ -326,13 +361,15 @@ export class McpOAuthManager {
    * sign-in (one may have landed while the probe ran), so unlike markNeedsSignIn it has no tokens to drop. Idempotent. */
   requireSignIn(name: string, url: string): void {
     if (this.authState(name, url) === "signed-in") return;
-    const current = this.store.get(name, url);
-    if (current?.state === "needs-sign-in") return;
+    const [key, keyUrl] = this.keyOf(name, url);
+    const current = this.store.get(key, keyUrl);
+    if (current?.state === "needs-sign-in" || (current && key !== name)) return;
     if (!current) this.firstSignInNeed?.(name, url);
-    this.store.put(name, { ...current, url, state: "needs-sign-in" });
+    this.store.put(key, { ...current, url: keyUrl, state: "needs-sign-in" });
   }
 
   start(name: string, url: string, wwwAuthenticate?: string | null, owner = "loopback", browser: McpSignInBrowser = { remote: false }): Promise<McpSignInStatus> {
+    [name, url] = this.keyOf(name, url);
     const current = this.flows.get(name);
     if (current?.status.phase === "waiting" && !this.isOwnerLive(current.owner)) {
       this.finish(current, "cancelled", "Your session ended. Start again.");
@@ -356,17 +393,17 @@ export class McpOAuthManager {
 
   /** The sign-in this owner is waiting on for a server, and whether it comes back to this computer's loopback listener. */
   waiting(name: string, owner: string): { loopback: boolean } | null {
-    const flow = this.flows.get(name);
+    const flow = this.flows.get(this.flowKey(name));
     return flow?.owner === owner && flow.status.phase === "waiting" ? { loopback: flow.listener !== null } : null;
   }
 
   status(name: string, flowId: string, owner = "loopback"): McpSignInStatus | undefined {
-    const flow = this.flows.get(name);
+    const flow = this.flows.get(this.flowKey(name));
     return flow && flow.owner === owner && flow.status.flowId === flowId ? { ...flow.status } : undefined;
   }
 
   cancelFlow(name: string, owner: string, flowId?: string): void {
-    const flow = this.flows.get(name);
+    const flow = this.flows.get(this.flowKey(name));
     if (!flow || flow.owner !== owner || (flowId && flow.status.flowId !== flowId)) {
       throw new McpSignInError("This sign-in is no longer available in this browser. Start again.", 404);
     }
@@ -374,6 +411,10 @@ export class McpOAuthManager {
   }
 
   cancel(name: string): void {
+    this.cancelKey(this.flowKey(name));
+  }
+
+  private cancelKey(name: string): void {
     const pending = this.starting.get(name);
     if (pending) pending.cancelled = true;
     const flow = this.flows.get(name);
@@ -389,7 +430,7 @@ export class McpOAuthManager {
 
   /** Parse the pasted URL locally; never request a user-supplied address. */
   async completeCallback(name: string, flowId: string, callbackUrl: string, owner = "loopback"): Promise<McpSignInStatus> {
-    const flow = this.flows.get(name);
+    const flow = this.flows.get(this.flowKey(name));
     if (!flow || flow.owner !== owner || flow.status.flowId !== flowId) {
       throw new McpSignInError("This sign-in is no longer available in this browser. Start again.", 404);
     }
@@ -417,7 +458,8 @@ export class McpOAuthManager {
   }
 
   async signOut(name: string, url: string): Promise<void> {
-    this.cancel(name);
+    [name, url] = this.keyOf(name, url);
+    this.cancelKey(name);
     const record = this.store.get(name, url);
     this.store.delete(name);
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
@@ -426,13 +468,19 @@ export class McpOAuthManager {
     }
   }
 
+  /** Never revokes: a sign-in moved to the person's Cloud is forgotten here while it lives on there. */
   forget(name: string): void {
-    this.cancel(name);
-    this.flows.delete(name);
-    this.store.delete(name);
+    // The one Google sign-in goes with the last Google service that is on, not with each.
+    const keys = isGoogleName(this.google, name) && !chosenGoogleServices(this.google, this.clients).length ? [name, GOOGLE_ACCOUNT_KEY] : [name];
+    for (const key of keys) {
+      this.cancelKey(key);
+      this.flows.delete(key);
+      this.store.delete(key);
+    }
   }
 
   accessToken(name: string, url: string): Promise<string | null> {
+    [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return Promise.resolve(null);
     const { tokens } = record;
@@ -442,6 +490,7 @@ export class McpOAuthManager {
 
   /** When this sign-in ends for good: its token's expiry, when nothing can refresh it; null otherwise. */
   endsAt(name: string, url: string): number | null {
+    [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens?.expiresAt) return null;
     return this.renewable(name, record) ? null : record.tokens.expiresAt;
@@ -450,6 +499,7 @@ export class McpOAuthManager {
   /** The server refused this sign-in's token on a real call (HTTP 401): it is refreshed now, or, when nothing can refresh
    * it, the sign-in has ended. A token refused again right after a refresh is left as it is. */
   async tokenRefused(name: string, url: string): Promise<McpTokenRefusal> {
+    [name, url] = this.keyOf(name, url);
     const record = this.store.get(name, url);
     if (!record || record.state !== "signed-in" || !record.tokens) return record?.state === "needs-sign-in" ? "ended" : "unknown";
     const renewed = this.renewedAfterRefusal.get(name);
@@ -485,7 +535,7 @@ export class McpOAuthManager {
     if (pending) return pending;
     const renewed = this.refresh(name, record, forced).then((result) => {
       if (result.outcome) {
-        try { this.onRefresh(name, result.outcome); } catch (error) { console.error("mcp sign-in: onRefresh failed", error); }
+        try { for (const each of this.told(name)) this.onRefresh(each, result.outcome); } catch (error) { console.error("mcp sign-in: onRefresh failed", error); }
       }
       return result;
     }).finally(() => this.refreshing.delete(key));
@@ -519,7 +569,7 @@ export class McpOAuthManager {
       answer = await postForm(record.tokenEndpoint, {
         grant_type: "refresh_token",
         refresh_token: tokens.refresh,
-        ...resourceField(record.issuer, record.url),
+        ...resourceField(record.issuer, record.url, name),
       }, client);
     } catch (error) {
       // A connection that never opened sent nothing, so the token is still good. Any other lost answer keeps it spent,
@@ -605,9 +655,18 @@ export class McpOAuthManager {
   private async begin(name: string, url: string, starting: StartingFlow, wwwAuthenticate?: string | null): Promise<McpSignInStatus> {
     const previous = this.flows.get(name);
     if (previous) this.finish(previous, "cancelled", "Sign-in cancelled.");
-    const meta = await discoverMcpAuth(url, wwwAuthenticate ?? await this.challenge(url));
+    const held = name === GOOGLE_ACCOUNT_KEY ? this.store.get(name, url) : undefined;
+    const google = name === GOOGLE_ACCOUNT_KEY ? googleRequest(this.google, this.clients, held && { clientId: held.clientId, ...held.tokens }) : null;
+    if (google && "error" in google) {
+      throw google.error === "nothing-on"
+        ? new McpSignInError("Turn on a Google service first.", 409)
+        : new McpOAuthError("no-registration", "Set up your own Google app on the Google card in Plugins first.");
+    }
+    // Google answers without a sign-in, so it sends no challenge to discover from: its service's own documents name it.
+    const meta = google ? await discoverMcpAuth(google.discoveryUrl, null) : await discoverMcpAuth(url, wwwAuthenticate ?? await this.challenge(url));
     if (!meta) throw new McpOAuthError("not-oauth", "This server does not offer an OAuth sign-in. Add its token as a header instead.");
-    const configured = this.clients(name, url);
+    starting.authorize = google?.authorize ?? (this.google.issuer(meta.issuer) ? googleIssuerAuthorize : undefined);
+    const configured = google ? google.client : this.clients(name, url);
     const registered = configured?.clientId ? { ...configured, clientId: configured.clientId } : undefined;
     const scopes = configured?.scopes?.length ? configured.scopes : meta.scopes;
 
@@ -748,8 +807,9 @@ export class McpOAuthManager {
     authorize.searchParams.set("state", state);
     authorize.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url"));
     authorize.searchParams.set("code_challenge_method", "S256");
-    if (!isMicrosoftIdentityIssuer(meta.issuer)) authorize.searchParams.set("resource", meta.resource);
+    if (resourceField(meta.issuer, meta.resource, name).resource) authorize.searchParams.set("resource", meta.resource);
     if (scopes?.length) authorize.searchParams.set("scope", scopes.join(" "));
+    for (const [key, value] of starting.authorize ?? []) authorize.searchParams.set(key, value);
 
     const status: McpSignInStatus = {
       phase: "waiting",
@@ -759,7 +819,7 @@ export class McpOAuthManager {
       ...(listener && starting.browser.remote ? { pasteBack: true } : {}),
     };
     const flow: Flow = {
-      owner: starting.owner, name, url, status, state, verifier, redirectUri, client, meta, listener, consumed: false,
+      owner: starting.owner, name, url, status, state, verifier, redirectUri, client, meta, listener, consumed: false, scopes,
       expiry: setTimeout(() => this.finish(flow, "expired", "Sign-in expired. Start again."), this.lifetimeMs),
     };
     flow.expiry.unref();
@@ -836,14 +896,20 @@ export class McpOAuthManager {
         code,
         redirect_uri: flow.redirectUri,
         code_verifier: flow.verifier,
-        ...resourceField(flow.meta.issuer, flow.meta.resource),
+        ...resourceField(flow.meta.issuer, flow.meta.resource, flow.name),
       }, flow.client);
-      const tokens = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body) : null;
+      // A Google sign-in that adds services keeps what this app already held: Google may send no new refresh token, and
+      // the scopes granted before still count (include_granted_scopes).
+      const held = flow.name === GOOGLE_ACCOUNT_KEY ? this.store.get(flow.name, flow.url) : undefined;
+      const kept = held?.clientId === flow.client.id ? held.tokens : undefined;
+      const issued = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, kept) : null;
+      const tokens = issued && flow.name === GOOGLE_ACCOUNT_KEY ? { ...issued, scope: googleGranted(answer.body.scope, kept?.scope, flow.scopes ?? []) } : issued;
       if (!tokens) return "The server did not accept this sign-in. Start again.";
-      // Ended while the code was being spent: hand the tokens back rather than resurrect a sign-in.
+      // Ended while the code was being spent: hand the tokens back rather than resurrect a sign-in. Never the sign-in this
+      // one was adding to: Google would end that grant as well.
       if (!this.isOwnerLive(flow.owner)) this.finish(flow, "cancelled", "Your session ended. Start again.");
       if (this.flows.get(flow.name) !== flow || flow.status.phase !== "waiting") {
-        if (flow.meta.revocationEndpoint) {
+        if (flow.meta.revocationEndpoint && !kept) {
           void postForm(flow.meta.revocationEndpoint, { token: tokens.refresh ?? tokens.access }, flow.client).catch(() => undefined);
         }
         return DISCARDED;
@@ -874,7 +940,7 @@ export class McpOAuthManager {
     if (this.disposed) return;
     // A listener's fault must neither escape the expiry timer nor turn a sign-in already stored into a failed callback.
     try {
-      this.onSettled(flow.name, phase, flow.owner);
+      for (const name of this.told(flow.name)) this.onSettled(name, phase, flow.owner);
     } catch (error) {
       console.error("mcp sign-in: onSettled failed", error);
     }
