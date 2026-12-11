@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { teamRoleScopes, type TeamRole } from "./cloud-team.ts";
-import { azureLiveCallRefusal, elevenLabsLiveCallRefusal, fishLiveCallRefusal, geminiLiveCallRefusal, LIVE_AZURE_REFUSAL, LIVE_ELEVENLABS_REFUSAL, LIVE_FISH_REFUSAL, LIVE_GEMINI_REFUSAL, liveScopeRefusal } from "./live-access.ts";
+import { azureLiveCallRefusal, codexLiveCallRefusal, elevenLabsLiveCallRefusal, fishLiveCallRefusal, geminiLiveCallRefusal, LIVE_AZURE_REFUSAL, LIVE_CODEX_REFUSAL, LIVE_CODEX_UNAVAILABLE, LIVE_ELEVENLABS_REFUSAL, LIVE_FISH_REFUSAL, LIVE_GEMINI_REFUSAL, liveScopeRefusal } from "./live-access.ts";
 import { requiredScope, resolveRequestAuth, type RequestAuth, type ResolveOptions } from "./request-auth.ts";
 import { SessionRegistry, type Scope, type SessionRecord } from "./sessions.ts";
 import { moveInRefusal } from "./team-move-in.ts";
@@ -240,5 +240,27 @@ describe("an ElevenLabs Live call", () => {
     expect(verdict(device(["client"]), ELEVENLABS)).toBe(`sign-in gate 403: ${LIVE_ELEVENLABS_REFUSAL}`);
     expect(verdict(teamMember("member"), TEAM)).toBe(`sign-in gate 403: ${LIVE_ELEVENLABS_REFUSAL}`);
     expect(verdict(LOCAL, { ...ELEVENLABS, othersOnLoopback: true })).toBe(`limit: ${LIVE_ELEVENLABS_REFUSAL}`);
+  });
+});
+
+describe("a Codex Live call", () => {
+  function authFor(headers: Record<string, string>, resolve: Partial<ResolveOptions> = {}): RequestAuth {
+    const { auth } = resolveRequestAuth({ headers, method: "POST" } as unknown as IncomingMessage, {
+      sessions, cookieName: COOKIE, streamPath: "/api/events", url: new URL(LIVE, "http://x"), ...resolve,
+    });
+    if (!auth) throw new Error("expected auth");
+    return auth;
+  }
+
+  it("goes to an admin or the single owner when the Codex CLI is available, from desktop, web or phone", () => {
+    expect(codexLiveCallRefusal(authFor(LOCAL), { othersOnLoopback: false }, true)).toBeNull();
+    expect(codexLiveCallRefusal(authFor(device(["admin", "client"])), { othersOnLoopback: false }, true)).toBeNull();
+    expect(codexLiveCallRefusal(authFor({ ...LOCAL, "x-openmausbot-desktop-owner": "desktop-secret" }, DESKTOP), { othersOnLoopback: false }, true)).toBeNull();
+  });
+
+  it("is refused when the Codex CLI is unavailable, and to a chat-only session or a shared local shell", () => {
+    expect(codexLiveCallRefusal(authFor(LOCAL), { othersOnLoopback: false }, false)).toBe(LIVE_CODEX_UNAVAILABLE);
+    expect(codexLiveCallRefusal(authFor(LOCAL), { othersOnLoopback: true }, true)).toBe(LIVE_CODEX_REFUSAL);
+    expect(liveScopeRefusal({ live: { useCodex: true } }, "POST", LIVE)).toBe(LIVE_CODEX_REFUSAL);
   });
 });

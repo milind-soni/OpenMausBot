@@ -22,3 +22,11 @@ it("leaves older servers' missing pause fields absent and keeps plan pauses sepa
   expect(config).not.toHaveProperty("heldBots");
   expect(config).toMatchObject({ awakeLimit: 3, pausedBots: ["plan-limited"] });
 });
+
+it("keeps Cloud Home and hosted-workspace flags from a config broadcast", () => {
+  expect(configStatusFromFrame({ ...baseFrame, cloudHome: true, hostedWorkspace: true }))
+    .toMatchObject({ cloudHome: true, hostedWorkspace: true });
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("hostedWorkspace");
+  expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
+});
+
