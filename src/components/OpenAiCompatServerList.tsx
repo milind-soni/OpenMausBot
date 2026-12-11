@@ -24,6 +24,13 @@ const ICON_BUTTON = "ui-icon-button shrink-0 hover:text-ink";
 /** Google's Gemini API speaks the OpenAI protocol here; the key comes from Google AI Studio. */
 export const GEMINI_PRESET = { name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai" } as const;
 const GEMINI_KEY_URL = "https://aistudio.google.com/api-keys";
+/** NVIDIA's hosted NIM endpoints speak the OpenAI protocol here; the nvapi- key comes from build.nvidia.com. */
+export const NVIDIA_NIM_PRESET = { name: "NVIDIA NIM", url: "https://integrate.api.nvidia.com/v1" } as const;
+
+const FILL_PRESETS = [
+  { preset: GEMINI_PRESET, label: "apiInstances.geminiPreset", hint: "apiInstances.geminiKeyHint" },
+  { preset: NVIDIA_NIM_PRESET, label: "apiInstances.nvidiaPreset", hint: "apiInstances.nvidiaKeyHint" },
+] as const;
 
 /** The server accepts at most this many model IDs per server, each up to this many characters. */
 const MODEL_ID_LIMITS = { count: 64, length: 200 } as const;
@@ -250,15 +257,14 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
         );
       })}
       <div className="mt-2 flex flex-col gap-1.5">
-        <button
-          type="button"
-          onClick={() => { setName(GEMINI_PRESET.name); setUrl(GEMINI_PRESET.url); }}
-          disabled={busy !== null}
-          className="ui-button self-end"
-        >
-          {t("apiInstances.geminiPreset")}
-        </button>
-        {url.trim() === GEMINI_PRESET.url && <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.geminiKeyHint")}</p>}
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {FILL_PRESETS.map(({ preset, label }) => (
+            <button key={preset.url} type="button" onClick={() => { setName(preset.name); setUrl(preset.url); }} disabled={busy !== null} className="ui-button">
+              {t(label)}
+            </button>
+          ))}
+        </div>
+        {FILL_PRESETS.map(({ preset, hint }) => url.trim() === preset.url && <p key={preset.url} className="text-[12px] leading-4 text-ink-secondary">{t(hint)}</p>)}
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("apiInstances.name")} aria-label={t("apiInstances.name")}
           spellCheck={false} disabled={busy !== null} className={INPUT} />
         <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://api.example.com/v1" aria-label={t("apiInstances.url")}

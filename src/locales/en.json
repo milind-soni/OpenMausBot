@@ -8171,6 +8171,8 @@
   "apiInstances.glmChina": "Zhipu BigModel (mainland China)",
   "apiInstances.glmNoModels": "No models found. Check your API key or enter a model ID in API keys.",
   "apiInstances.geminiKeyHint": "Paste a Gemini API key from Google AI Studio (aistudio.google.com/apikey). Models are detected after you add it.",
+  "apiInstances.nvidiaPreset": "Fill in NVIDIA NIM",
+  "apiInstances.nvidiaKeyHint": "Paste an NVIDIA API key (nvapi-…) from build.nvidia.com. Models are detected after you add it.",
   "apiInstances.add": "Add server",
   "apiInstances.adding": "Adding…",
   "apiInstances.remove": "Remove {name}",
