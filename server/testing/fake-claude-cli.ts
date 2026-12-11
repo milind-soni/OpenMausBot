@@ -352,6 +352,11 @@ const fullResult = (obj: any) => obj.type !== "result" ? obj : {
 };
 const out = (obj: any) => process.stdout.write(JSON.stringify(answerModel && obj.type === "assistant" && !obj.message?.model ? { ...obj, message: { ...obj.message, model: answerModel } } : fullResult(obj)) + "\n");
 
+const extraFrames = (phase: "before" | "after") => {
+  const path = process.env.FAKE_CLAUDE_EXTRA_FRAMES;
+  if (path) for (const frame of JSON.parse(readFileSync(path, "utf8"))[phase] ?? []) out(frame);
+};
+
 // The Claude Agent SDK's side of the stream-json control protocol, as Claude Code 2.1.321 answers it: `initialize` first
 // (system prompt, the SDK's in-process MCP servers), `mcp_set_servers`, `interrupt`; and the CLI's own requests to the
 // SDK: `can_use_tool` for a permission, `mcp_message` for a tool of an in-process server.
@@ -1308,6 +1313,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
     });
   }
 
+  extraFrames("before");
   if (process.env.FAKE_CLAUDE_CONNECT_APPS) connectApps(process.env.FAKE_CLAUDE_CONNECT_APPS.split(",").filter(Boolean));
 
   let replyParts = replyForPrompt(prompt) ?? nextScriptedReply();
@@ -1365,8 +1371,38 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
       ...(queued === "zero" ? { queued_turn_count: 0 } : queued === "count" ? { queued_turn_count: lateSteers.length } : {}),
     });
     turnRunning = false;
+    extraFrames("after");
     finishIfDone();
   };
+
+  if (mode === "subagents") {
+    const secret = "sk-ant-abcdefghijklmnop";
+    out({ type: "assistant", message: { content: [
+      { type: "tool_use", id: "task-explore", name: "Agent", input: { description: "Inspect the code", prompt: `Find the credential ${secret}`, subagent_type: "Explore" } },
+      { type: "tool_use", id: "task-plan", name: "Task", input: { description: "Plan the change", prompt: "Plan the work", subagent_type: "Plan" } },
+    ] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-explore", event: { type: "content_block_delta", delta: { type: "text_delta", text: "CHILD_ONE_STREAM" } } });
+    out({ type: "assistant", parent_tool_use_id: "task-plan", message: { model: "plan-model", content: [{ type: "text", text: "CHILD_TWO_TEXT" }], usage: { input_tokens: 20, cache_read_input_tokens: 4, output_tokens: 6 } } });
+    out({ type: "assistant", parent_tool_use_id: "task-explore", message: { model: "haiku", content: [
+      { type: "text", text: "CHILD_ONE_TEXT" },
+      { type: "tool_use", id: "child-bash", name: "Bash", input: { command: `printf ${secret}` } },
+    ], usage: { input_tokens: 10, cache_read_input_tokens: 2, output_tokens: 5 } } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "child-bash", content: `secret output ${secret}` }] } });
+    out({ type: "tool_progress", tool_use_id: "task-plan-heartbeat", tool_name: "Task", parent_tool_use_id: "task-plan", elapsed_time_seconds: 1, heartbeat: true });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-plan", is_error: true, content: "CHILD_TWO_FAILURE" }] } });
+    out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "task-explore", content: "CHILD_ONE_REPORT" }] } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent answer." }], usage } });
+    finish();
+    return;
+  }
+
+  if (mode === "subagent-unfinished") {
+    out({ type: "assistant", message: { content: [{ type: "tool_use", id: "task-unfinished", name: "Agent", input: { description: "Never returned", prompt: "Keep working", subagent_type: "Explore" } }] } });
+    out({ type: "stream_event", parent_tool_use_id: "task-unfinished", event: { type: "content_block_delta", delta: { type: "text_delta", text: "unfinished child" } } });
+    out({ type: "assistant", message: { content: [{ type: "text", text: "Parent ended." }], usage } });
+    finish();
+    return;
+  }
 
   if (mode === "interrupted-tool") {
     const interrupted = "fixture-interrupted-tool";

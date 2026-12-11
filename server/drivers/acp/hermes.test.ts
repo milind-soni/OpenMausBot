@@ -11,12 +11,12 @@ import { resetPathCache } from "../../env-path.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import {
+  HermesAgentDriver,
   HERMES_ACP_MODELS_TIMEOUT_ENV,
   HERMES_ACP_MODELS_DEFAULT_TIMEOUT_MS,
   HERMES_CONFIG_MODEL_ID,
   HERMES_OPENMAUS_SCREENSHOT_COMPAT,
   HERMES_OPENMAUS_SCREENSHOT_COMPAT_MODEL,
-  HermesAgentDriver,
   bindHermesScreenshotCompat,
   fetchHermesAcpModels,
   hermesAcpModelId,
@@ -781,5 +781,37 @@ describe("Hermes advertised ACP edit modes", () => {
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === recoveredTurn.turnId)).toMatchObject({ ok: true });
     expect(promptCount()).toBe(1);
     expect(modeCalls()).toEqual(["default"]);
+  });
+
+  it("sends the turn's effort as reasoning_effort and resets it on a turn without one", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_SESSION_MODES: HERMES_SESSION_MODES, FAKE_ACP_EXTRA_CONFIG_IDS: "reasoning_effort" });
+    const effortCalls = () => configCalls()
+      .filter((call) => call.method === "session/set_config_option" && call.params.configId === "reasoning_effort")
+      .map((call) => call.params.value);
+
+    const highTurn = await instance.adapter.sendTurn({ threadId: "t-hermes-effort", text: "think hard", cwd: scratch, effort: "high" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === highTurn.turnId)).toMatchObject({ ok: true });
+    const plainTurn = await instance.adapter.sendTurn({ threadId: "t-hermes-effort", text: "plain", cwd: scratch });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === plainTurn.turnId)).toMatchObject({ ok: true });
+    expect(effortCalls()).toEqual(["high", "default"]);
+  });
+
+  it("runs the turn when an older Hermes refuses reasoning_effort", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_SESSION_MODES: HERMES_SESSION_MODES });
+    const turn = await instance.adapter.sendTurn({ threadId: "t-hermes-old-effort", text: "think hard", cwd: scratch, effort: "high" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn.turnId)).toMatchObject({ ok: true });
+  });
+});
+
+describe("Hermes effort levels", () => {
+  it("declares the reasoning effort levels Hermes accepts", async () => {
+    const instance = await HermesAgentDriver.create({
+      instanceId: "hermes-effort",
+      displayName: "Hermes",
+      environment: {},
+      enabled: true,
+      config: { cli: "hermes", fullAuto: false },
+    });
+    expect(instance.adapter.capabilities.effortLevels).toEqual(["none", "low", "medium", "high", "xhigh"]);
   });
 });

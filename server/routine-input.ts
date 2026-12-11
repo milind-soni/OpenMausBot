@@ -3,9 +3,12 @@ import { approvalModeFor, type ApprovalMode } from "../shared/approval-mode.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
-import { cleanRoutineBots } from "./routine-lanes.ts";
+import { cleanRoutineBots, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
 import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
+import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
+import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
+import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { userErrorThrown } from "./user-errors.ts";
@@ -24,29 +27,33 @@ export const ROUTINE_MODEL_PERMISSIONS = "That model runs on another engine, whi
 /** A run's thread keeps its bot's permission level, so its model may change engines only where a bot's own model change could
  * without dropping to Ask: a Custom grant never leaves its engine, and Auto-accept edits stops at an engine without it. */
 function keepsPermissions(checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">, botId: string, selection: ModelSelection): boolean {
-  const bot = checks.bot(botId);
-  return !bot || !checks.engineSwitchNeedsAsk(approvalModeFor(bot), bot.modelSelection, selection);
+  const bot = checks.bot(botId), grant = bot?.approvalGrant; // a new thread inherits the bot's own level, never a grant only for its main thread
+  return !bot || !checks.engineSwitchNeedsAsk(approvalModeFor({ ...bot, approvalGrant: grant && typeof grant === "object" && (grant as { threadOnly?: unknown }).threadOnly === true ? undefined : grant }), bot.modelSelection, selection);
 }
 
-/** Checks a requested routine model the way a bot's is checked, and leaves the checked form in the body. A move to another bot
- * checks the model the routine already has against that bot. */
-export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, existing?: Pick<Routine, "botId" | "modelSelection">): Refusal | null {
-  const fields = body && typeof body === "object" ? body as { modelSelection?: unknown; botId?: unknown } : {};
-  if (fields.modelSelection == null && fields.botId === undefined) return null;
+/** Checks a requested routine model the way a bot's is checked, against every bot it runs for, and leaves the checked form in
+ * the body. A move to other bots checks the model the routine already has against them. */
+export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, existing?: Pick<Routine, "botId" | "botIds" | "modelSelection">): Refusal | null {
+  const fields = body && typeof body === "object" ? body as { modelSelection?: unknown; botId?: unknown; botIds?: unknown } : {};
+  if (fields.modelSelection == null && fields.botId === undefined && fields.botIds === undefined) return null;
   let selection = fields.modelSelection === null ? undefined : existing?.modelSelection;
   if (fields.modelSelection != null) {
     const checked = checks.check(fields.modelSelection);
     if (!checked.ok) return { status: checked.status, error: checked.error };
     selection = (body as { modelSelection: ModelSelection }).modelSelection = checked.selection;
   }
-  const botId = typeof fields.botId === "string" ? fields.botId : existing?.botId;
-  return selection && botId && !keepsPermissions(checks, botId, selection) ? { status: 400, error: ROUTINE_MODEL_PERMISSIONS } : null;
+  const botId = typeof fields.botId === "string" ? fields.botId.trim() : existing?.botId;
+  if (!selection || !botId) return null;
+  const asked = Object.hasOwn(fields, "botIds") ? fields.botIds : existing && updatedRoutineBots(existing, { botId });
+  const bots = routineBots({ botId, botIds: cleanRoutineBots(botId, asked) });
+  return bots.every((bot) => keepsPermissions(checks, bot, selection)) ? null : { status: 400, error: ROUTINE_MODEL_PERMISSIONS };
 }
 
-/** The model a run opens its thread on: the routine's own, unless its bot's permissions changed since so that it no longer may. */
+/** The model a run on `botId` (the routine's own bot unless named) opens its thread on: the routine's own, unless that bot's
+ * permissions changed since so that it no longer may. */
 export function routineThreadModel(routine: Pick<Routine, "botId" | "modelSelection"> | undefined,
-  checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">): ModelSelection | undefined {
-  return routine?.modelSelection && keepsPermissions(checks, routine.botId, routine.modelSelection) ? routine.modelSelection : undefined;
+  checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">, botId = routine?.botId): ModelSelection | undefined {
+  return routine?.modelSelection && botId && keepsPermissions(checks, botId, routine.modelSelection) ? routine.modelSelection : undefined;
 }
 
 /** What a routine's next run works on, for checks made before it starts: a run that continues its trigger's conversation
@@ -65,7 +72,25 @@ export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSe
   return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
 }
 
-export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
+/** A routine that keeps one conversation unless the person turns it off: a bot's own repeating routine on one bot that
+ * borrows no lent computer and reports to no daily brief. */
+export function keepsOneConversationByDefault(routine: { schedule: Parameters<typeof runsOnce>[0]; target?: Routine["target"]; useLentComputer?: boolean; botIds?: readonly string[]; deliver?: string | null }): boolean {
+  return (routine.target ?? "bot") === "bot" && !runsOnce(routine.schedule) && routine.schedule.type !== "limit_reset"
+    && routine.useLentComputer !== true && !routine.botIds?.length && routine.deliver == null;
+}
+
+/** Turns on keeping one conversation for routines saved before it was the default; returns how many. Off is saved as
+ * absent, so the caller runs this once per routines.json and saves a mark: a routine turned off afterwards stays off. */
+export function turnOnOneConversation(routines: Routine[]): number {
+  const kept = routines.filter((routine) => routine.sameConversation === undefined && keepsOneConversationByDefault(routine));
+  for (const routine of kept) routine.sameConversation = true;
+  return kept.length;
+}
+
+/** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
+ * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. `creating`: a left-out
+ * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off. */
+export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript, creating = false): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
   const botId = String(input.botId ?? "").trim();
@@ -97,7 +122,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   if (continuity && target === "room-goal") {
     throw new Error("Room goals do not carry continuity yet");
   }
-  const sameConversation = input.sameConversation === true;
+  let sameConversation = input.sameConversation === true;
   if (sameConversation && target === "room-goal") throw new Error("Room goals do not keep one conversation");
   if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
@@ -114,12 +139,16 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
   if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
   const accounts = loadCheckAccounts(input.accounts, checks);
+  const script = input.script == null ? kept : cleanScript(input.script);
+  if (script && (target !== "bot" || checks || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.script");
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
   const computer = routineComputer(input.computer, { target, runOn });
   const botIds = cleanRoutineBots(botId, input.botIds);
-  if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || input.modelSelection != null || runsOnce(schedule) || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
+  if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
+  if (script && botIds) throw userErrorThrown("serverError.routine.script");
+  if (creating && input.sameConversation === undefined) sameConversation = keepsOneConversationByDefault({ target, schedule, useLentComputer, botIds, deliver: input.deliver });
   return {
     name,
     prompt,
@@ -141,8 +170,22 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
     ...(checks ? { checks } : {}),
     ...(accounts ? { accounts } : {}),
+    ...(script ? { script } : {}),
     ...(input.access === "read-and-draft" ? { access: "read-and-draft" as const } : {}),
     ...(input.deliver === "brief" ? { deliver: "brief" as const } : {}),
     ...(computer ? { computer } : {}),
   };
+}
+
+/** A script as a routine keeps it: its code read for the tools it uses (routine-script.ts), its args as JSON, and the
+ * hash its approval is bound to. Throws a sentence the person or the bot can act on. */
+export function cleanScript(input: RoutineScriptInput): RoutineScript {
+  const refused = scriptsRefused();
+  if (refused) throw Object.assign(new Error(refused), { status: 400 });
+  const code = typeof input?.code === "string" ? input.code.replace(/\r\n?/g, "\n").trim() : "";
+  const scan = scanScript(code);
+  if (!scan.ok) throw Object.assign(new Error(scan.error), { status: 400 });
+  const args = input.args === undefined || input.args === null ? undefined : jsonWithin(input.args, SCRIPT_ARGS_BYTES, "The script's args");
+  if (args && !args.ok) throw Object.assign(new Error(args.error), { status: 400 });
+  return { code, ...(args ? { args: args.value } : {}), sha256: scriptSha256(code), uses: scan.uses };
 }

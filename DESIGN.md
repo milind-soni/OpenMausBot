@@ -231,8 +231,8 @@ element's job and never a pixel value:
   1280px with a wider one. Narrower, it folds to its avatars.
 - **Simple's bot panel never moves the sidebar.** Opening or closing it leaves
   the sidebar's width and its pinned bots exactly as they were. The chat makes
-  the room; under 920px, where the chat would get less than 320px, the panel
-  floats over the chat's edge instead.
+  the room; under 970px, where the chat would get less than 320px beside the
+  panel's 370px, the panel floats over the chat's edge instead.
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.

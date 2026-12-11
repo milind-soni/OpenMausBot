@@ -17,16 +17,26 @@ export interface RoomThreadOwner {
   email?: string;
 }
 
+/** One line of a room thread as its feed shows it: its text clamped to a limit (`clipped` when cut). */
+export interface RoomThreadLine {
+  text: string;
+  clipped?: true;
+  speaker: RoomThreadSpeaker;
+  at: number;
+}
+
 /** One of a room's threads as its feed shows it. `first` is the thread's first conversation line, its text clamped to
- * ROOM_THREAD_FIRST_CHARS (`clipped` when cut); null while the thread has no line yet. `replies` counts the conversation
- * lines after it, on every branch of the thread; `repliers` are the latest distinct speakers of those, newest first, at
- * most ROOM_THREAD_REPLIERS. */
+ * ROOM_THREAD_FIRST_CHARS; null while the thread has no line yet. `replies` counts the conversation lines after it, on
+ * the branch the thread shows; `repliers` are the latest distinct speakers of those, newest first, at most
+ * ROOM_THREAD_REPLIERS. `latest` holds the last ROOM_THREAD_LATEST of those lines, oldest first, each clamped to
+ * ROOM_THREAD_LATEST_CHARS; left out while the thread has no reply, and by servers older than it. */
 export interface RoomThreadSummary {
   threadId: string;
-  first: { text: string; clipped?: true; speaker: RoomThreadSpeaker; at: number } | null;
+  first: RoomThreadLine | null;
   replies: number;
   lastReplyAt: number | null;
   repliers: RoomThreadSpeaker[];
+  latest?: RoomThreadLine[];
 }
 
 /** GET /api/groups/:id/threads/summary: the room's threads that are not archived, and with ?archived=1 the archived ones too. */
@@ -36,3 +46,5 @@ export interface RoomThreadSummariesResponse {
 
 export const ROOM_THREAD_FIRST_CHARS = 400;
 export const ROOM_THREAD_REPLIERS = 5;
+export const ROOM_THREAD_LATEST = 2;
+export const ROOM_THREAD_LATEST_CHARS = 200;

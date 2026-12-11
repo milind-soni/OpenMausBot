@@ -1,13 +1,14 @@
-// Main's side of moving one bot between this computer and another place of the person's own (place-move.mjs), behind
-// `features.moveBetweenPlaces`: to a server of their own, and back to this computer from such a server or from My Cloud.
-// Here are the places as the move asks them, what a page is told, and the channels this computer's page starts, follows
-// and cancels a move through.
+// Main's side of moving one bot between places of the person's own (place-move.mjs): to a server of their own, back to
+// this computer from such a server or from My Cloud, and between two of those, carried by this computer. Here are the
+// places as the move asks them, what a page is told, and the channels this computer's page starts, follows and cancels a
+// move through.
 //
 // Security: the other place is only ever one own-places.mjs lists (a server whose own word is that this window's
 // sign-in is its one owner's, at the identity it first proved that), named by its key, or My Cloud by the Admin's last
 // verified word, signed in to with the Admin's own code. The page never gives an address or a saved entry, and gets
 // none. Each run proves the sign-in again (own-home-main.mjs openServerSession) before it reads or writes anything there.
-// A bot comes back only from the place this computer's own line for it names: the page names the bot, never where from.
+// A bot comes back, or is carried on, only from the place this computer's own line for it names: the page names the bot
+// and where it goes, never where from.
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 
@@ -27,6 +28,8 @@ const ENVIRONMENT = "/.well-known/openmausbot/environment";
 const KNOWN_MS = 60_000;
 const ASK_MS = 10_000;
 const SESSION_KEPT_MS = 2 * 60_000;
+/** After My Cloud did not say who it is, it is not asked again for this long: each ask may cost one of the Admin's codes. */
+const CLOUD_AGAIN_MS = 3 * 60_000;
 
 async function answer(response) {
   const text = await response.text();
@@ -76,7 +79,8 @@ export function cloudPlace({ environmentId, name, open }) {
     };
     const call = async (method, route, body, options) => answer(await request(route, { method, ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) }));
-    return { key: CLOUD, id: "my-cloud", name, environmentId, read: request, session: async () => { await open(); return { call, fetch: request, close: async () => {} }; }, via: (next) => build(next) };
+    const upload = async (route, bytes, type) => answer(await request(route, { method: "POST", headers: { "content-type": type }, body: bytes }));
+    return { key: CLOUD, id: "my-cloud", name, environmentId, read: request, session: async () => { await open(); return { call, upload, fetch: request, close: async () => {} }; }, via: (next) => build(next) };
   };
   return build(null);
 }
@@ -124,23 +128,14 @@ export function moveFacts({ bot, instances, there, folder }) {
  * this window's own requests, with its sign-ins. `ownPlaces()`: own-places.mjs. `installation()`: this computer as
  * other places name it. `cloud()`: My Cloud while the Admin's last verified word is that it is this person's and
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
- * `arrived(botId, fromKey)`: a bot came here from that place. `publish()`: the moves changed, for the page. `blocked()`: every bot of this
- * computer is moving, or has moved, to one home: no bot moves alone then, and one on its way that has not reached its
- * switch stops.
+ * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere).
+ * `publish()`: the moves changed, for the page. `blocked()`: every bot of this computer is moving, or has moved, to one
+ * home: no bot moves alone then, and one on its way that has not reached its switch stops.
  */
 export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, now = Date.now, log = () => {},
-  arrived = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
+  left = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
   const local = async (route) => { const response = await localRequest(route, { signal: AbortSignal.timeout(ASK_MS), headers: { accept: "application/json" } }); return response.ok ? response.json() : null; };
-  let flag = false, flagAt = -Infinity, self = null, selfAsking = null;
-
-  /** The switch, from this computer's server; one that does not answer just now leaves it as it was. */
-  async function switchedOn() {
-    if (now() - flagAt < KNOWN_MS) return flag;
-    flagAt = now();
-    const config = await local("/api/config").catch(() => null);
-    if (record(config)) flag = config.features?.moveBetweenPlaces === true;
-    return flag;
-  }
+  let self = null, selfAsking = null;
   /** This computer as a place, once its server has said who it is. */
   function readSelf() {
     if (self || selfAsking) return selfAsking;
@@ -165,24 +160,30 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   };
 
   /** My Cloud as a place, once it has said who it is over its owner's session; asked again when the Admin names another. */
-  let mine = null, mineAsking = null, sessionOut = false;
+  let mine = null, mineAsking = null, sessionOut = false, cloudSilentAt = -Infinity;
   function readCloud() {
     const home = cloud();
     if (!home) { mine = null; return Promise.resolve(null); }
     if (mine?.origin === home.origin) return Promise.resolve(mine.place);
+    if (!mineAsking && now() - cloudSilentAt < CLOUD_AGAIN_MS) return Promise.resolve(null);
     const origin = home.origin;
+    const unreachable = () => Object.assign(new Error(t("native.placeMove.unreachable", { place: t("cloudSetup.myCloud") })), { code: "unreachable" });
     const open = async () => {
       const current = cloud();
-      if (!current || current.origin !== origin) throw Object.assign(new Error(t("native.placeMove.unreachable", { place: t("cloudSetup.myCloud") })), { code: "unreachable" });
+      if (!current || current.origin !== origin) throw unreachable();
+      // A session that could not be opened just now is not asked for again yet: each try may cost one of the Admin's codes,
+      // and a move that waits tries again by itself.
+      if (now() - cloudSilentAt < CLOUD_AGAIN_MS) throw unreachable();
       sessionOut = true;
-      return current.open();
+      try { return await current.open(); } catch (error) { cloudSilentAt = now(); throw error; }
     };
     return (mineAsking ??= (async () => {
       try {
         const described = await (await open()).call("GET", ENVIRONMENT, undefined, { timeoutMs: ASK_MS });
         const environmentId = described.ok ? described.body?.environmentId : null;
         if (typeof environmentId === "string" && environmentId) mine = { origin, place: cloudPlace({ environmentId, name: t("cloudSetup.myCloud"), open }) };
-      } catch (error) { log(`place move: My Cloud did not say who it is (${error?.message ?? error})`); } finally { mineAsking = null; }
+        else cloudSilentAt = now();
+      } catch (error) { cloudSilentAt = now(); log(`place move: My Cloud did not say who it is (${error?.message ?? error})`); } finally { mineAsking = null; }
       return mine?.origin === origin ? mine.place : null;
     })());
   }
@@ -218,13 +219,13 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     ...engineDeps,
   });
 
-  /** Each bot that came here from another place, said once per run of this app (`arrived`), and again after a restart. */
+  /** Each bot that left another place by a move, said once per run of this app (`left`), and again after a restart. */
   const said = new Set();
   function told() {
     for (const view of moves.views()) {
       if (view.state !== "done" || !view.from || said.has(view.bot.id)) continue;
       said.add(view.bot.id);
-      try { arrived(view.bot.id, view.from.key); } catch (error) { log(`place move: ${error?.message ?? error}`); }
+      try { left(view.bot.id, view.from.key); } catch (error) { log(`place move: ${error?.message ?? error}`); }
     }
   }
 
@@ -265,7 +266,6 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
 
   /** The servers of the person's own a bot of this computer could move to, each with why not when it can't. */
   async function targets() {
-    if (!(await switchedOn())) return { on: false, places: [], moves: [] };
     await readSelf();
     const here = self ? { here: { name: self.name } } : {};
     if (sweep()) return { on: true, places: [], sources: [], moves: moves.views(), ...here };
@@ -282,18 +282,27 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const place = key === CLOUD ? await readCloud() : key ? destination(key) : null;
     return place ? { key, place } : null;
   }
-  /** What the confirm says of a bot coming back here, read at the place it is in over its owner's session. */
-  async function factsBack(line) {
-    const found = await livesOn(line);
-    if (!found || !self) return null;
+  /** The place with `key` a bot of a line here may go to: this computer, a server of the person's own, or My Cloud. */
+  const goesTo = async (key) => (key === COMPUTER ? self : key === CLOUD ? (cloud() ? readCloud() : null) : destination(key));
+  /** The AIs signed in at that place, by its own word; null when it did not say. */
+  async function readyThere(key, place) {
+    if (key === COMPUTER) return local("/api/instances").catch(() => null);
+    const got = key === CLOUD ? await (await place.session()).call("GET", "/api/instances", undefined, { timeoutMs: ASK_MS }) : await answer(await place.read("/api/instances", { timeoutMs: ASK_MS }));
+    return got.ok ? got.body : null;
+  }
+  /** What the confirm says of a bot that lives on another place moving to the place with `key` (here, or carried on),
+   * read at the place it is in over its owner's session. */
+  async function factsFrom(line, key) {
+    const found = await livesOn(line), going = await goesTo(key);
+    if (!found || !going || !self || found.key === key) return null;
     const session = await found.place.session();
     const [bots, instances, hooks, ready] = await Promise.all([session.call("GET", "/api/bots?messages=0", undefined, { timeoutMs: ASK_MS }), session.call("GET", "/api/instances", undefined, { timeoutMs: ASK_MS }),
-      session.call("GET", "/api/webhooks", undefined, { timeoutMs: ASK_MS }), local("/api/instances").catch(() => null)]);
+      session.call("GET", "/api/webhooks", undefined, { timeoutMs: ASK_MS }), readyThere(key, going).catch(() => null)]);
     const bot = list(bots.body?.bots).find((entry) => record(entry) && entry.id === line.id);
     if (!bots.ok || !bot) return null;
     const webhooks = list(hooks.body?.webhooks).filter((hook) => record(hook) && hook.botId === line.id && hook.enabled === true).length;
     return { ...moveFacts({ bot, instances: instances.ok ? instances.body : null, there: ready, folder: null }), bot: { id: line.id, name: String(bot.name ?? line.name) },
-      to: { key: COMPUTER, name: self.name }, from: { key: found.key, name: found.place.name }, webhooks };
+      to: { key, name: going.name }, from: { key: found.key, name: found.place.name }, webhooks };
   }
 
   async function botHere(botId) {
@@ -309,9 +318,11 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   ipcMain.handle("place-move:state", (event) => (cloudPage(event) === "local" ? targets().catch(() => ({ on: false, places: [], moves: [] })) : { on: false, places: [], moves: [] }));
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
   ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
-    if (!(await switchedOn()) || !ID.test(String(botId))) return null;
-    if (key === COMPUTER) { await readSelf(); const line = await botHere(String(botId)); return line ? factsBack(line).catch(() => null).finally(settleSoon) : null; }
-    const place = destination(key), bot = await botHere(String(botId));
+    if (!ID.test(String(botId))) return null;
+    await readSelf();
+    const bot = await botHere(String(botId));
+    if (bot && (key === COMPUTER || livesOnKey(bot))) return factsFrom(bot, String(key)).catch(() => null).finally(settleSoon);
+    const place = destination(key);
     if (!place || !bot) return null;
     const [instances, changes, there] = await Promise.all([
       local("/api/instances").catch(() => null),
@@ -321,11 +332,11 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     return { ...moveFacts({ bot, instances, there, folder: shownFolder(changes?.facts?.folder ?? null, homedir()) }), to: { key: place.key, name: place.name } };
   }));
   ipcMain.handle("place-move:start", localPage("place-move:start", async (botId, key) => {
-    if (!(await switchedOn())) throw new Error(t("native.placeMove.off"));
     if (sweep()) throw new Error(t("native.home.alreadyMoving"));
     await readSelf();
     const bot = ID.test(String(botId)) ? await botHere(String(botId)) : null;
     if (key === COMPUTER) return startBack(bot);
+    if (bot && livesOnKey(bot)) return startCarried(bot, String(key));
     const place = destination(key);
     if (!bot) throw new Error(t("native.placeMove.refused.gone"));
     if (!place) throw new Error(t("native.placeMove.notAPlace"));
@@ -350,6 +361,26 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       if (takesIt !== "ready") throw new Error(t(takesIt === "shared" ? "native.placeMove.back.shared" : takesIt === "update" ? "native.placeMove.refused.update" : "native.placeMove.unreachable", names));
     }
     void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key: COMPUTER, from })).catch((error) => log(`place move: ${error?.message ?? error}`));
+    return { started: true };
+  }
+  /** Carries a bot from the place this computer's own line says it lives on to another place of the person's own: this
+   * computer reads it there and writes it where it goes, and keeps none of it. */
+  async function startCarried(line, key) {
+    const from = livesOnKey(line);
+    if (!self || !from || key === from || (key !== CLOUD && !KEY.test(key))) throw new Error(t("native.placeMove.notAPlace"));
+    const names = { bot: line.name, place: key === CLOUD ? t("cloudSetup.myCloud") : ownPlaces()?.place(key)?.name ?? "", from: line.movedTo.team.name };
+    // This computer's own line is pointed at where the bot lives after it: it takes part only while nobody else can sign in.
+    const described = await local(ENVIRONMENT).catch(() => null);
+    if (!(Number(described?.capabilities?.botMove) >= 1)) throw new Error(t("native.placeMove.refused.sharedHere", names));
+    for (const [end, said] of [[key, { shared: "native.placeMove.refused.shared", place: names.place }], [from, { shared: "native.placeMove.back.shared", place: names.from }]]) {
+      if (end === CLOUD) continue;
+      const takesIt = await takesBots(end);
+      if (takesIt !== "ready") throw new Error(t(takesIt === "shared" ? said.shared : takesIt === "update" ? "native.placeMove.refused.update" : "native.placeMove.unreachable", { ...names, place: said.place }));
+    }
+    const [going, found] = await Promise.all([goesTo(key), livesOn(line)]);
+    if (!going) throw new Error(t("native.placeMove.unreachable", names));
+    if (!found) throw new Error(t("native.placeMove.unreachable", { ...names, place: names.from }));
+    void Promise.resolve().then(() => moves.start({ bot: { id: line.id, name: line.name }, key, from })).catch((error) => log(`place move: ${error?.message ?? error}`));
     return { started: true };
   }
   ipcMain.handle("place-move:cancel", localPage("place-move:cancel", (botId) => ({ cancelled: moves.cancel(String(botId)), moves: moves.views() })));

@@ -4,6 +4,7 @@ export const DOCS_URL = `${APP_REPOSITORY}/tree/main/docs`;
 export const HELP_CENTER_URL = DOCS_URL;
 export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
 export const PASSKEY_HELP_URL = "https://docs.openmausbot.com/docs/troubleshooting/google-sign-in-cloud-browser";
+export const NOTES_CHANGED_HELP_URL = "https://docs.openmausbot.com/docs/troubleshooting/notes-changed-card";
 /** What "Share usage data and fetch website icons" and "Daily check-in" send, and every host the app contacts. */
 export const PRIVACY_DOCS_URL = "https://docs.openmausbot.com/docs/security/analytics";
 export const FEEDBACK_URL = "https://discord.gg/9Wb8MEpXRs";
@@ -17,11 +18,17 @@ export const CLOUD_PLAN_URL = "https://cloud.openmausbot.com/cloud";
 export const TEAM_PEOPLE_PAGES = { invite: "people?do=invite", seats: "people?do=seats" } as const;
 /** `cloudPage`: the Admin's Cloud pages for this team's Cloud (`<admin origin>/cloud`), sent by the server. */
 export function teamPeoplePage(team: { id: string; cloudPage?: string } | null | undefined, open: keyof typeof TEAM_PEOPLE_PAGES = "invite"): string | null {
-  return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
+  const base = serverBase(team?.cloudPage);
+  return team && base ? `${base}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
 }
 /** The team's admin pages on MausBot Cloud: people, apps, usage, rules and settings. */
 export function teamAdminPage(team: { id: string; cloudPage?: string } | null | undefined): string | null {
-  return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}` : null;
+  const base = serverBase(team?.cloudPage);
+  return team && base ? `${base}/team/${encodeURIComponent(team.id)}` : null;
+}
+/** A server-supplied base address, kept as the server wrote it but only when it is a web address. */
+function serverBase(value: string | undefined): string | null {
+  return value && safeHttpUrl(value) ? value.replace(/\/+$/, "") : null;
 }
 export function withSource(url: string, source: string): string {
   const target = new URL(url);
@@ -64,7 +71,21 @@ export async function openExternalLink(url: string): Promise<void> {
     await window.ogb.openExternal(ownerPageId(url) ? await ownerPageOnce(url) : url);
     return;
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  // In a browser nothing checks this for us, so the desktop's rule (electron/app-permissions.mjs externalLinkUrl) applies
+  // here too: a web address, an email draft or an Obsidian note, never `javascript:` or `data:`.
+  const safe = browserLink(url);
+  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+}
+
+/** A link this page may open: a web address (a path resolves against the page, as `window.open` would), or `mailto:` and
+ * `obsidian:` as the desktop app allows. */
+function browserLink(url: string): string | null {
+  if (/^\s*(?:mailto|obsidian):/i.test(url)) return url.trim();
+  try {
+    return safeHttpUrl(new URL(url, window.location?.href).href);
+  } catch {
+    return null;
+  }
 }
 
 /** An owner-only page's link, `/api/published-pages/<id>/`, opens only where the owner is signed in, and the system browser

@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { collisionFreeDownloadPath, defaultSaveName, htmlCopyName, openFolder, openHtmlCopy, openLogsFolder, resolveSavablePath, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
+import { collisionFreeDownloadPath, defaultSaveName, DOWNLOAD_RESUME_TRIES, htmlCopyName, openFolder, openHtmlCopy, openLogsFolder, resolveSavablePath, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";
 
 // Creating a symlink on Windows needs elevation or developer mode.
 const canSymlink = (() => {
@@ -161,6 +161,35 @@ describe("attachment download destination", () => {
       item.emit("done", {}, state);
     }
     assert.deepEqual(revealed, ["/downloads/report-completed.txt"]);
+  });
+
+  it("asks a download that was cut to go on, while its server can send the rest and it gets further", () => {
+    const item = new EventEmitter(), timers = [];
+    let state = "interrupted", resumable = true, received = 100, resumed = 0;
+    Object.assign(item, { getSavePath: () => "/downloads/backup.ombbackup", getState: () => state, canResume: () => resumable, getReceivedBytes: () => received, getTotalBytes: () => 400, resume: () => { resumed++; } });
+    const revealed = [], shown = [];
+    revealDownloadWhenDone(item, (filePath) => revealed.push(filePath), { later: (run) => timers.push(run), progress: (part) => shown.push(part) });
+    const cut = () => { item.emit("updated", {}, "interrupted"); item.emit("updated", {}, "interrupted"); for (const run of timers.splice(0)) run(); };
+    item.emit("updated", {}, "progressing");
+    cut();
+    assert.equal(resumed, 1, "once for one cut, however often it is told");
+    // No byte more between cuts: asked a set number of times, then left.
+    for (let again = 0; again < DOWNLOAD_RESUME_TRIES + 5; again++) cut();
+    assert.equal(resumed, DOWNLOAD_RESUME_TRIES);
+    // It got further: asked again.
+    received = 200;
+    cut();
+    assert.equal(resumed, DOWNLOAD_RESUME_TRIES + 1);
+    // A server that can't send the rest, or a download no longer cut when its turn comes, is left alone.
+    received = 300; resumable = false;
+    cut();
+    resumable = true; state = "progressing"; received = 400;
+    cut();
+    assert.equal(resumed, DOWNLOAD_RESUME_TRIES + 1);
+    item.emit("updated", {}, "progressing");
+    item.emit("done", {}, "completed");
+    assert.deepEqual(revealed, ["/downloads/backup.ombbackup"]);
+    assert.deepEqual(shown, [0.25, 1, -1], "how far it is while it comes, then cleared");
   });
 });
 

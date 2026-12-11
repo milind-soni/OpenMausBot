@@ -1086,6 +1086,28 @@ People). A server other people sign in to keeps the explicit **Share this
 computer?** flow above, and its bots stay where they are. Both sides need this
 release: an older server says to update it first.
 
+**Linking the server with your other places.** The desktop app links a server
+that is yours alone beside My Cloud instead of moving bots
+([multi-device.md](multi-device.md)): their bots stay where they are
+and hand each other work, and the server links My Cloud itself so that works
+with your computer closed. The server needs this release (its
+`/.well-known/openmausbot/environment` says `capabilities.botLink` 3, and
+`botLinkDial` and `botLinkCommands`); an older one is listed but not linked,
+and Settings says **Update {server}**. The server needs no setting of its own.
+
+Work that arrives at the server from My Cloud runs confined there (no shell,
+computer use or own MCP servers; writes only in that work's own folder) until
+you turn on **Let My Cloud run commands on {server}** in the app's Settings →
+Plan & billing, in Advanced mode. The app asks first, in that row. The choice
+is kept on the server, in `bot-link-commands.json` in its data folder, and is
+read and changed only through `GET` and `PUT /api/bot-link/commands`, which
+answer the server's owner signed in from their own app or browser and refuse
+everything else: a guest's or a share link's sign-in, a Bot API key, a
+script's token, a link's own sign-in, a one-time pairing, a program on the
+server itself (an SSH tunnel's caller is one), and the owner too while someone
+else can sign in there. Work from your computer runs at the bot's own level,
+as it does today: your computer already holds the owner's sign-in there.
+
 To move by hand instead, export a backup from this computer in **Settings →
 Import & export → Export backup**, then import it on the server in **Settings → Import & export
 → Import backup**. API keys, engine sign-ins and paired devices stay where they
@@ -1417,7 +1439,9 @@ When someone opens the app, the server downloads the project's public announceme
 (`raw.githubusercontent.com`, at most once an hour, a plain GET with nothing of yours in it) and its pages may show one of
 its cards in the corner: product news, a tip, or a sponsor's offer, each once per person
 ([docs/announcements.md](announcements.md)). Set `OMB_DISABLE_ANNOUNCEMENTS=1` in the server's environment to never
-download it and never show those cards.
+download it and never show those cards. The same ask reads `announcements/prompts.json`, the project's switch for
+MausBot Cloud's upgrade prompts; those are only ever shown on MausBot Cloud and in the desktop app, never on a server of
+your own, and `OMB_UPGRADE_PROMPTS=off` turns them off outright.
 
 ## Attachment storage
 
@@ -2212,6 +2236,23 @@ macOS).
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
 | Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
+| Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
+
+**When a start stops and asks for a choice.** A server whose conversations live in `registry.db` stops, with one
+line at the end of its log, rather than start without them. The line either says nothing is wrong with your data and
+to start again (the database was in use, the folder could not be written, or the disk was full; exit code 74), or it
+names the choices that can work for this folder (exit code 78, which the service unit does not restart). With the
+server stopped, run the one you choose:
+
+```sh
+openmausbot doctor --data --recover registry-keep-rows
+```
+
+It applies that one choice and nothing else, and only against the stop it answers. Whatever it replaces is moved
+aside in the data folder as `<name>.aside-<time>`, never deleted, and never tidied away by the server: remove those
+files yourself once you are sure. Then start the server. A choice can be undone: when the database is missing and an
+earlier choice moved one aside, the line offers `registry-put-back`, which puts it back. An error nobody expected is
+tried again twice; if it comes back a third time in a row the server stops with code 78 and a line that says so.
 
 Before changing anything, a repair copies it into
 `<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed

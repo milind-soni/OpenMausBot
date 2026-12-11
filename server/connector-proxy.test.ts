@@ -846,6 +846,46 @@ describe("connected-app tools by name", () => {
     expect(refused.result.content[1].text).toContain("it says nothing about which apps or tools exist, so do not tell the person a tool is missing. Connected apps you can use: gemini, gmail.");
   });
 
+  it("sends complete search queries after decoding a JSON-encoded query list", async () => {
+    const calls: unknown[] = [];
+    const upstream = await listen((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const rpc = JSON.parse(body);
+        response.writeHead(200, { "content-type": "application/json" });
+        if (rpc.method === "tools/list") {
+          return response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [{
+            name: "COMPOSIO_SEARCH_TOOLS",
+            inputSchema: { type: "object", properties: { queries: { type: "array", items: {
+              type: "object", properties: { use_case: { type: "string" } }, required: ["use_case"],
+            } } }, required: ["queries"] },
+          }] } }));
+        }
+        calls.push(rpc.params.arguments);
+        const accepted = rpc.params.arguments.queries.every((query: unknown) =>
+          query !== null && typeof query === "object" && typeof (query as { use_case?: unknown }).use_case === "string");
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {
+          isError: !accepted, content: [{ type: "text", text: accepted ? "search completed" : "queries must contain objects" }],
+        } }));
+      });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    const listReply = nextJson(lines);
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n");
+    await listReply;
+
+    const queries = ["send an email", { use_case: "read my calendar" }];
+    const reply = nextJson(lines);
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+      name: "COMPOSIO_SEARCH_TOOLS", arguments: { queries: JSON.stringify(queries) },
+    } }) + "\n");
+    const result = (await reply).result;
+    expect(result.isError).toBe(false);
+    expect(result.content[0].text).toBe("search completed");
+    expect(calls).toEqual([{ queries: [{ use_case: "send an email" }, { use_case: "read my calendar" }] }]);
+  });
+
   it("preserves unsafe numeric text on the upstream wire and still fits safe numeric arguments", async () => {
     const calls: Array<{ params?: { arguments?: unknown } }> = [];
     const upstream = await listen((request, response) => {

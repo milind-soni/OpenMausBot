@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 // Room in a local model's context window: a prompt that leaves space for the reply, and what to do when a reply ran out.
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
-import { requestSize, smallerResend } from "./chat-size-limit.ts";
+import { rememberTextHistoryTrim, requestSize, reuseTextHistoryTrim, smallerResend, type TextHistoryTrim } from "./chat-size-limit.ts";
 
 /** What an image part costs at most a vision model's resolution: never its base64 bytes. */
 const IMAGE_TOKENS = 2_048;
@@ -100,9 +101,18 @@ export function createContextRoom(window: () => number | undefined, request: Ope
       measured = { sent: [...messages], tools: listed, tokens: promptTokens };
     },
     /** Shrinks the prompt in place when it leaves the reply less than its room. */
-    fit(messages: OpenAIChatMessage[], tools: readonly ChatToolDefinition[]) {
+    fit(messages: OpenAIChatMessage[], tools: readonly ChatToolDefinition[], previousCut?: OpenAIChatMessage[]) {
       const size = window();
-      if (!size || estimate(messages, tools) <= budget(size)) return null;
+      if (!size) return null;
+      const before = estimate(messages, tools);
+      if (before <= budget(size)) return null;
+      if (previousCut) {
+        const after = estimate(previousCut, tools);
+        if (after <= budget(size)) {
+          messages.splice(0, messages.length, ...previousCut);
+          return { before, after };
+        }
+      }
       return shrinkTo(messages, tools, budget(size) * KEPT_AFTER_TRIM);
     },
     fitsWindow: (messages: readonly OpenAIChatMessage[], tools: readonly ChatToolDefinition[]) => {
@@ -113,6 +123,31 @@ export function createContextRoom(window: () => number | undefined, request: Ope
     afterCutOff(messages: OpenAIChatMessage[], tools: readonly ChatToolDefinition[]) {
       const size = window();
       return shrinkTo(messages, tools, size ? budget(size) * KEPT_AFTER_CUT_OFF : estimate(messages, tools) * KEPT_AFTER_CUT_OFF);
+    },
+  };
+}
+
+/** Remembers only the cut made before a successful single-round text reply, never after a refusal or tool round. */
+export function createTextTrimTracker(ephemeral: boolean) {
+  let first = true;
+  let source: { before: OpenAIChatMessage[]; key: string } | undefined;
+  return {
+    previous: undefined as TextHistoryTrim | undefined,
+    fit(room: ReturnType<typeof createContextRoom> | undefined, messages: OpenAIChatMessage[], request: OpenAIChatMessage | undefined,
+      tools: ChatToolDefinition[], identity: readonly unknown[]) {
+      const eligible = first && room && !ephemeral && messages.at(-1) === request;
+      first = false;
+      const trimKey = () => createHash("sha256").update(JSON.stringify([identity, tools])).digest("base64url");
+      const key = eligible && this.previous ? trimKey() : undefined;
+      const before = eligible ? [...messages] : undefined;
+      const previous = key ? reuseTextHistoryTrim(messages, this.previous, key) : undefined;
+      const trimmed = room?.fit(messages, tools, previous);
+      source = trimmed && before ? { before, key: key ?? trimKey() } : undefined;
+      return trimmed;
+    },
+    remember(messages: readonly OpenAIChatMessage[], tail: OpenAIChatMessage[], replies: string[]) {
+      return source && tail.length === 1 && tail[0]?.role === "assistant" && replies.length === 1
+        ? rememberTextHistoryTrim([...source.before, ...tail], messages, source.key) : undefined;
     },
   };
 }

@@ -138,16 +138,17 @@ export function createProfileRegistry({ dataDir, fs = nodeFs, now = Date.now, ra
  * this computer's page is on screen. `busy()`: what the server that runs now
  * still does (GET /api/move/freeze), null when nothing. `trash(dir)`: moves a folder to the computer's Trash. `reserved()`:
  * what This Mac is called here (This Mac or This PC). `remember(place)`: the place the next launch opens:
- * the workspace that opened, or null once This computer's own copy is back.
+ * the workspace that opened, or null once This computer's own copy is back. `stayed()`: the profile that is this computer's
+ * own copy now, its bots taken as home there (one-home-stayed.mjs): This computer opens it, so it has no row of its own.
  */
 export function createLocalProfiles({ registry, clean, dataDir, home, window: shown, showLocal, showServer = () => {}, onLocal, busy, trash, reserved = () => null, allowed = () => true,
-  remember = () => {}, changed = () => {}, log = () => {}, fs = nodeFs, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now }) {
+  remember = () => {}, changed = () => {}, stayed = () => null, log = () => {}, fs = nodeFs, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now }) {
   /** Each switch asked for; a newer one (another tile, My Cloud) ends the wait of the one before. */
   let turn = 0;
   /** The workspace a switch waits to open (null: This computer's own copy), and for whom. */
   let settling = null;
   const listed = (id) => registry.list().find((entry) => entry.id === id && offered(entry.id)) ?? null;
-  const offered = (id) => { const mode = home(); return mode === "cloud" || mode === "server" ? true : mode === "local" ? id !== DEFAULT_PROFILE : false; };
+  const offered = (id) => { const mode = home(); return mode === "cloud" || mode === "server" ? true : mode === "local" ? id !== DEFAULT_PROFILE || id === stayed() : false; };
   const running = () => clean.profile();
   const tell = () => { try { changed(); } catch {} };
 
@@ -176,11 +177,19 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     return true;
   }
 
-  /** True once workspace `id` is on screen, false when it can't open, null when a newer switch took over. */
-  async function open(id) {
+  /** True once workspace `id` is on screen, false when it can't open, null when a newer switch took over. `stale()`: the
+   * person chose another place since (the rail's own word, place-switch.mjs), so this one neither opens nor fails. */
+  async function open(id, stale = () => false) {
     const again = settling?.id === id;
     const mine = ++turn;
-    if (!allowed() || !listed(id)) return false;
+    const name = JSON.stringify(String(id).slice(0, 80));
+    if (!allowed()) { log(`local profiles: ${name} not opened (this app can't sign in here)`); return false; }
+    // What holds this computer's own copy (its freeze being lifted) ends within seconds: the click waits for it, a while.
+    if ((await clean.unheld?.()) === false) log(`local profiles: ${name} asked for while this computer's own copy is still held`);
+    if (mine !== turn || stale()) return null;
+    // This computer's own copy, in a profile: a folder deleted outside this app is never set up again empty.
+    if (id === stayed() && !fs.existsSync(profileDir(dataDir(), id))) { log(`local profiles: ${name} not opened (this computer's profile has no folder any more; its frozen copy is shown)`); return false; }
+    if (!listed(id) && id !== stayed()) { log(`local profiles: ${name} not opened (${registry.list().some((entry) => entry.id === id) ? `not offered while home is ${home() ?? "a move under way, or a frozen copy with no home"}` : "no such workspace"})`); return false; }
     const stops = running() !== id && (home() === "local" || running() !== null);
     if (!(again ? hurry() : await settle(mine, id, stops))) return null;
     const mode = home();
@@ -192,7 +201,8 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       else opened = mine === turn ? started : null;
     } else opened = running() === id ? (await showLocal(), true) : await clean.open(id);
     if (opened) remember({ profile: id });
-    return opened || mine === turn ? opened : null;
+    else if (opened === false && mine === turn && !stale()) log(`local profiles: ${id} did not open (home: ${mode})`);
+    return opened || (mine === turn && !stale()) ? opened : null;
   }
 
   return {
@@ -201,9 +211,11 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       const mode = home();
       if (!allowed() || !mode) return [];
       const onScreen = activeLocal ? (mode === "cloud" ? shown.profile() : running()) : null;
-      return registry.list().filter((entry) => offered(entry.id)).map((entry) => ({ id: entry.id, name: entry.name, color: swatchColor(entry.color), swatch: entry.color,
+      return registry.list().filter((entry) => offered(entry.id) && entry.id !== stayed()).map((entry) => ({ id: entry.id, name: entry.name, color: swatchColor(entry.color), swatch: entry.color,
         ...(entry.id === onScreen ? { active: true } : {}), ...(settling?.id === entry.id ? { settling: settling.name } : {}) }));
     },
+    /** The profile that is this computer's own copy now, or null. */
+    stayed: () => stayed(),
     /** `home()` as it stands: `"cloud"`, `"server"`, `"local"`, or `null`. */
     mode: () => home(),
     /** The workspace a switch waits to open (`id` null: This computer), and the name of what it waits for. */
@@ -213,6 +225,8 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     open,
     /** Back to This computer's own copy from a workspace (no home but this computer). */
     async computer() {
+      // Its folder gone (open says so in the log), the frozen copy is shown, as it was at the move.
+      if (stayed()) { const opened = await open(stayed()); if (opened !== false || fs.existsSync(profileDir(dataDir(), stayed()))) return opened; }
       const again = settling?.id === null;
       const mine = ++turn;
       if (running() === null) { await showLocal(); remember(null); return true; }
@@ -246,7 +260,7 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     /** Removes workspace `id` from this computer: its server stopped first (the window on another place), then its folder
      * to the Trash, then its entry. Under a server of the person's own, the window must go back to it first. */
     async remove(id) {
-      if (!listed(id)) return { outcome: "gone" };
+      if (!listed(id) || id === stayed()) return { outcome: "gone" };
       turn++;
       if (running() === id) {
         if (home() === "server") {

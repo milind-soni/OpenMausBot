@@ -48,11 +48,14 @@ export function GrokLink({ url, where = "grokMove.connect.where", label = "grokM
   );
 }
 
-/** Settings → AI: the link any agent adds as an MCP server, on until it is turned off, and the last tasks handed off through it. */
+/** Settings → Import & export: the link any agent adds as an MCP server, on until it is turned off, and the last tasks
+ * handed off through it. The desktop app's own server and a personal My Cloud make it: everywhere else the row stays,
+ * inert, and says where to go. */
 export function GrokConnectorPart() {
   const store = useStoreRef(), dispatch = store.dispatch;
   const showThreads = useShowThreads();
-  const local = localSetupImport(useStoreSelector((state) => state.config?.cloudHome === true));
+  const myCloud = useStoreSelector((state) => state.config?.cloudHome === true && !state.config.team);
+  const local = localSetupImport(useStoreSelector((state) => state.config?.cloudHome === true)) || myCloud;
   const [connector, setConnector] = useState<GrokConnector | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -65,7 +68,15 @@ export function GrokConnectorPart() {
     return () => clearInterval(timer);
   }, [local]);
 
-  if (!local || !connector?.available) return null;
+  if (!local) return (
+    <SettingsGroup label={t("grokMove.connector.group")} block="mausbot-mcp"><SettingsRows><div data-import-section="grok-connector" className="contents">
+      <SettingRow title={t("grokMove.connector.title")} subtitle={t("grokMove.connector.off")} leading={<SettingsMark><Plug size={18} /></SettingsMark>}
+        inert={t("grokMove.connector.thisComputer")} inertText={t("grokMove.connector.thisComputer")}>
+        <button type="button" className="ui-button" tabIndex={-1}>{t("grokMove.connect.start")}</button>
+      </SettingRow>
+    </div></SettingsRows></SettingsGroup>
+  );
+  if (!connector?.available) return null;
   const url = connector.connectorUrl;
   const turnOn = async () => {
     setBusy(true);

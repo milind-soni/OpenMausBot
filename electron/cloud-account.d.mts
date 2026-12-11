@@ -250,6 +250,10 @@ export interface CloudPlanBridge {
   signIn?(): Promise<void>;
   /** The trial's popup due now was shown: main shows it no more today. Absent on an older app. */
   noticeSeen?(): Promise<void>;
+  /** The plans on sale with what each includes, from the Admin's public catalog (none when it can't be read); null where no
+   * prompt to upgrade is shown (an organization's desktop, another Cloud's page). Absent on an older app, whose main lets
+   * none of the prompts' upgrades through. */
+  plans?(): Promise<import("./cloud-home.mjs").CloudOfferPlan[] | null>;
   /** The usage meter's Upgrade: the preview, then the change (only from the person's click). Absent on an older app. */
   upgradePreview?(plan: string, source: string): Promise<CloudUpgradePreviewResult>;
   upgrade?(plan: string, source: string): Promise<CloudUpgradeResult>;
@@ -272,6 +276,7 @@ export declare const CHECKOUT_SOURCES: readonly string[];
 export declare const UPGRADE_SOURCES: readonly string[];
 export declare const CLOUD_CANCEL_ANSWERS: readonly CloudCancelAnswer[];
 /** The survey as main sends it (trimmed; words without a reason as `other`), or null when it says nothing or isn't one. */
+export declare const INSTALLATION_REMOVED: "installation_removed";
 export declare function cancelSurvey(input: unknown): { answer: CloudCancelAnswer; expected?: string; improve?: string } | null;
 export declare function checkoutDestination(value: unknown, options?: { fixture?: boolean; staging?: boolean }): string | null;
 export declare function cloudOrigin(value?: string, fixture?: boolean): string;
@@ -342,7 +347,7 @@ export interface CloudAccountClient {
   setWaking(on: boolean): void;
   /** My Cloud's one-time code, or (`cloudId`) another Cloud of the person's own that the verified session lists, its
    * grant for that Cloud's own address only. Rejects with `gone: true` once that Cloud is no longer theirs. */
-  pairHome(cloudId?: string | null): Promise<import("./cloud-home.mjs").CloudHomeGrant>;
+  pairHome(cloudId?: string | null, installation?: string | null, options?: { renewal?: boolean }): Promise<import("./cloud-home.mjs").CloudHomeGrant>;
   /** `origin` is a Cloud the person owns (My Cloud or another of theirs), by the verified session only. */
   isOwnCloud(origin: string | null | undefined): boolean;
   /** Buys another Cloud (POST /api/cloud/desktop/clouds): its checkout opens in the browser. */
@@ -362,7 +367,7 @@ export interface CloudAccountClient {
   addDone(): void;
   /** A one-time code for a team's Cloud, signed by the Admin with this person's membership (POST
    * /api/cloud/desktop/teams/<id>/pairing). Rejects with `gone: true` once they are no longer in the team. */
-  pairTeam(teamId: string): Promise<import("./cloud-home.mjs").CloudHomeGrant>;
+  pairTeam(teamId: string, installation?: string | null, options?: { renewal?: boolean }): Promise<import("./cloud-home.mjs").CloudHomeGrant>;
   /** A Cloud that ended and that the Admin still holds, started for its owner's export only. */
   exportHome(options?: { installation?: string }): Promise<{ starting: true } | { notHeld: true } | { deleted: true } | { grant: import("./cloud-home.mjs").CloudHomeGrant }>;
   /** Tells the Admin that this computer's move to My Cloud is done (POST /api/cloud/desktop/moved); false when it can't take it yet. */

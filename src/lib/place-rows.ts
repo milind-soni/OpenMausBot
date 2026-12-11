@@ -182,9 +182,6 @@ export function otherPlaceDispatch(bot: PlacedBot, store?: Dispatch<Action>): Di
   return opener;
 }
 
-/** A row of the other place opens no menu here. */
-export const NO_MENU = (): void => {};
-
 /** The second line of a row of the other place: the start of its newest line, in the same plain words this page's own
  * rows use, while the other place sent one; else the title of the conversation it has open there; else its role in the
  * Simple sidebar, where no role is shown, and nothing in Advanced, whose row shows the role already. */
