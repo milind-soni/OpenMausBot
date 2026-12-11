@@ -1,5 +1,9 @@
 // A voluntary exit needs its requester named when quit is called: `before-quit` runs after the stack is gone.
 import assert from "node:assert/strict";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { installQuitTrace } from "./quit-trace.mjs";
@@ -22,14 +26,26 @@ test("names the caller when quit is requested and still quits", () => {
   assert.equal(typeof trace.originals.quit, "function");
 });
 
-test("wraps exit and relaunch with their arguments", () => {
+test("wraps exit with its arguments, but a relaunch keeps its arguments out of the log", () => {
   const app = fakeApp();
   const lines = [];
   installQuitTrace({ app, log: (line) => lines.push(line) });
   assert.equal(app.exit(7), "exit 7");
   assert.match(lines[0], /app\.exit\(7\) requested from:/);
-  assert.equal(app.relaunch({ args: ["--x"] }), 'relaunch {"args":["--x"]}');
-  assert.match(lines[1], /app\.relaunch\({"args":\["--x"\]}\) requested from:/);
+  const deepLink = { args: ["openmausbot://install?url=https%3A%2F%2Fexample.test%2Fpkg%3Ftoken%3Dsecret"] };
+  // Electron still receives the arguments; only the log line leaves them out.
+  assert.equal(app.relaunch(deepLink), `relaunch ${JSON.stringify(deepLink)}`);
+  assert.match(lines[1], /app\.relaunch\(<arguments omitted>\) requested from:/);
+  assert.doesNotMatch(lines[1], /token|install/);
+});
+
+test("a synchronous sink lands the exit trace before exit runs", () => {
+  const file = join(tmpdir(), `quit-trace-sync-${randomUUID()}.log`);
+  const app = fakeApp();
+  installQuitTrace({ app, log: (line) => appendFileSync(file, `[${new Date().toISOString()}] ${line}\n`) });
+  assert.equal(app.exit(3), "exit 3");
+  assert.match(readFileSync(file, "utf8"), /\[quit-trace\] app\.exit\(3\) requested from:/);
+  rmSync(file, { force: true });
 });
 
 test("each signal names itself before the quit it triggers", () => {

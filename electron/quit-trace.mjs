@@ -20,7 +20,8 @@ export function installQuitTrace({ app, log = console.error, stack = () => new E
     const original = app[name];
     if (typeof original !== "function") return null;
     app[name] = function (...args) {
-      trace(name, args);
+      // A relaunch can carry a deep link whose package URL holds a credential; the stack alone names the caller.
+      trace(name, name === "relaunch" ? ["<arguments omitted>"] : args);
       return original.apply(this, args);
     };
     return original;

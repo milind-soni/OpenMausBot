@@ -40,7 +40,7 @@ import { createLendingIndicator } from "./lending-indicator.mjs";
 import { createLendingDialogs } from "./lending-dialogs.mjs";
 import { createActivityWindow } from "./lending-activity-window.mjs";
 import { missingPermissions } from "./lent-screen-failures.mjs";
-import { installQuitTrace } from "./quit-trace.mjs"; import { createScreenControl } from "./screen-control.mjs"; import { createAskPrompt } from "./ask-prompt.mjs"; installQuitTrace({ app, log: slog });
+import { installQuitTrace } from "./quit-trace.mjs"; import { createScreenControl } from "./screen-control.mjs"; import { createAskPrompt } from "./ask-prompt.mjs"; installQuitTrace({ app, log: (line) => { try { fs.appendFileSync(path.join(app.getPath("logs"), "server.log"), `[${new Date().toISOString()}] ${line}\n`); } catch {} } });
 let startupScreen = null;
 let desktopTray = null, linuxTray = null; // Linux: an Open/Quit icon the window never hides into, since not every desktop shows it.
 import { collisionFreeDownloadPath, defaultSaveName, openFolder, openHtmlCopy, openLogsFolder, revealDownloadWhenDone, revealInFolder, withSavableFile } from "./save-file.mjs";

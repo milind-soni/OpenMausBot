@@ -449,6 +449,8 @@ export async function stopCua({ restarting = false } = {}) {
   driverWatch?.stop();
   driverWatch = null;
   lifecycleGeneration++;
+  // A later Stop supersedes this one; only a stop that is still current may publish.
+  const generation = lifecycleGeneration;
   startupAbort?.abort();
   startupAbort = null;
   if (linuxRuntime) {
@@ -469,7 +471,7 @@ export async function stopCua({ restarting = false } = {}) {
     } catch {
     }
   }
-  if (!startupAbort && connectionStore.get()) {
+  if (generation === lifecycleGeneration && !startupAbort && connectionStore.get()) {
     persistAndNotify({ mode: "unavailable", reason: restarting ? "desktop-host-restarting" : "desktop-host-stopped" });
   }
 }
