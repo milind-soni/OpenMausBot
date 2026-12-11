@@ -8271,22 +8271,29 @@ async function beginTurn(
       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
       const held = runsOnOwnSubscription(instanceId) ? null : limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
-      const action = localAction?.allows(bot.id) && instance.driverKind === "codex" && !quickModel &&
-        !opts?.app && !guestConfined && !confined && !apiFenced && !linkLimits.held(threadId) &&
-        !botBox.enabled() && !botBox.refusing() && !managedDesktop.enrolled() && managedPolicy.current() === null &&
-        Boolean(integrations.agents) && !toolScope && !dispatchContext.sessionReset &&
-        typeof dispatchContext.resumeCursor === "string" && Boolean(dispatchContext.resumeCursor) &&
-        directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)
-        ? { token: mintInternalCapability({
-          kind: "local-turn-proof", botId: bot.id, threadId, generation: dispatchClaimId, depth: commsDepth,
-          skillAuthoring: false, createdBots: 0, openedThreads: 0,
-        }, { perTurn: true }) }
-        : undefined;
-      burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, !action && personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
+      // Saved steps choose whether a native dispatch is necessary. Mint only at that dispatch,
+      // including a replay's fallback, and recheck the generation because the replay may have awaited input.
+      const startNativeTurn = (input: SendTurnInput) => {
+        const action = localAction?.allows(bot.id) && instance.driverKind === "codex" && !quickModel &&
+          !opts?.app && !guestConfined && !confined && !apiFenced && !linkLimits.held(threadId) &&
+          !botBox.enabled() && !botBox.refusing() && !managedDesktop.enrolled() && managedPolicy.current() === null &&
+          instance.adapter.supportsLocalTurnAction?.(input) === true &&
+          !companyShutdown && directTurnGenerationByThread.get(threadId) === dispatchClaimId &&
+          activeInternalGenerationByThread.get(threadId) === dispatchClaimId &&
+          !directRequestOwners.get(threadId)?.stopped && store.taskByThread(bot.id, threadId)?.busy === true;
+        if (action) {
+          const token = mintInternalCapability({
+            kind: "local-turn-proof", botId: bot.id, threadId, generation: dispatchClaimId, depth: commsDepth,
+            skillAuthoring: false, createdBots: 0, openedThreads: 0,
+          }, { perTurn: true });
+          return instance.adapter.sendTurn({ ...input, startupRecovery: false, localTurnAction: { token } });
+        }
+        return quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined);
+      };
+      burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
         threadId,
         botId: bot.id,
-        startupRecovery: !action && startupRecovery,
-        ...(action ? { localTurnAction: action } : {}),
+        startupRecovery,
         text: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.turnText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)) + (CLOUD_HOME ? idleReclaimNote(DATA_DIR, threadId) : "") + settingNudges.note(threadId, { tools: Boolean(integrations.agents) && personLine && !opts?.unattended, owner: phones.turnOwner({ botId: bot.id, threadId, generation: dispatchClaimId }) !== null && !cloudGuestDriven(threadId), model: `${instanceId}/${model}` }))),
         ...(recalled ? { recalled } : {}),
         images: dispatchContext.images, videos: dispatchContext.videos,
@@ -8310,7 +8317,7 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => action ? instance.adapter.sendTurn(input) : quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }), startNativeTurn)), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
@@ -12790,7 +12797,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }, {
           activeGeneration: (id) => !signal.aborted && internalCapabilityIsActive(internalCapability) &&
             !managedDesktop.enrolled() && managedPolicy.current() === null ? activeInternalGenerationByThread.get(id) : undefined,
-          providerTurn: (id, owner) => internalGenerationByProviderTurn.uniqueTurn(id, owner),
+          providerTurn: (id, owner) => {
+            const registered = internalGenerationByProviderTurn.uniqueTurn(id, owner);
+            return registered === undefined ? undefined : savedSteps.dispatch.nativeTurnId(id, registered);
+          },
           nativeTurnIsRunning: (id) => runningTurnEngines.get(threadId)?.adapter.localActionTurnIsRunning?.(threadId, id) === true,
           child: (id) => coordinator.node(id),
         }), (invocation) => action.run(invocation, signal));

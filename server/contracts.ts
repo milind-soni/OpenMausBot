@@ -344,6 +344,8 @@ export interface ProviderAdapter {
    * A driver that cannot read an attached image refuses the whole steer. */
   steer?(threadId: ThreadId, text: string, images?: readonly TurnImageInput[]): Promise<SteerOutcome>;
   hasSession(threadId: ThreadId): boolean;
+  /** Whether this driver can expose the local action on the actual native turn. */
+  supportsLocalTurnAction?(turn: SendTurnInput): boolean;
   /** An opted-in local-action turn has been acknowledged by the native provider and has not begun settlement. */
   localActionTurnIsRunning?(threadId: ThreadId, turnId: TurnId): boolean;
   /** The local process running this thread's engine, while there is one: a long tool call's own processes are under it. */

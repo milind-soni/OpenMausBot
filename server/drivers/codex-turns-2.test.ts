@@ -444,7 +444,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.some((e) => e.type === "runtime.error" && e.message.includes("already has an active writer"))).toBe(false);
   });
 
-  it("refuses a local-action dispatch on a busy native writer without rebuilding or retrying", async () => {
+  it.skipIf(process.platform !== "linux")("refuses a local-action dispatch on a busy native writer without rebuilding or retrying", async () => {
     const instanceId = "codex-test-local-action-busy";
     const personHome = unlinkedHome(instanceId);
     process.env.FAKE_CODEX_RESUME_ERROR = JSON.stringify({ code: -32600, message: "thread busy-thread already has an active writer" });
@@ -468,7 +468,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.some((e) => e.type === "session.started" && e.turnId === turnId)).toBe(false);
   });
 
-  it.each([
+  it.skipIf(process.platform !== "linux").each([
     ["archived", { FAKE_CODEX_ARCHIVED: "1" }],
     ["substituted", { FAKE_CODEX_RESUMED_THREAD: "different-thread" }],
   ] as const)("refuses an unsafe local-action resume (%s) without recovering or prompting", async (caseName, knobs) => {
@@ -491,7 +491,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       .toEqual(["initialize", "initialized", "config/read", "thread/resume"]);
   });
 
-  it.each([true, false])("gates the local-action stdio mount on positive shell snapshot readback (%s)", async (confirmed) => {
+  it.skipIf(process.platform !== "linux").each([true, false])("gates the local-action stdio mount on positive shell snapshot readback (%s)", async (confirmed) => {
     const instanceId = "codex-test-local-action-mount";
     const personHome = unlinkedHome(instanceId);
     const dump = join(fx.scratch, "local-action-mount.json");
@@ -532,7 +532,44 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
   });
 
-  it("refuses a real stdio tool call before native acknowledgement but admits the same active turn afterward", async () => {
+  it.each([
+    ["ordinary", {}, true],
+    ["ChatGPT plan", { authMode: "chatgpt-plan" }, false],
+    ["managed", { managed: true }, false],
+  ] as const)("advertises local-action eligibility for %s", async (_, config, supported) => {
+    await fx.create({ mode: "resume", ...config });
+    const input = {
+      threadId: "local-action-eligibility", text: "Fixture", resumeCursor: "existing",
+      integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } },
+    };
+    const eligible = fx.instance.adapter.supportsLocalTurnAction!;
+    expect(eligible(input)).toBe(supported && process.platform === "linux");
+    expect(eligible({ ...input, sessionReset: true })).toBe(false);
+    expect(eligible({ ...input, resumeCursor: undefined })).toBe(false);
+    expect(eligible({ ...input, integrations: { ...input.integrations, custom: { agents: input.integrations.agents } } })).toBe(false);
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses a failed local-action agents MCP before sending a prompt", async () => {
+    const instanceId = "codex-test-local-action-mcp-failed";
+    const dump = join(fx.scratch, "local-action-mcp-failed.json");
+    vi.stubEnv("FAKE_CODEX_DUMP", dump);
+    await fx.create({ mode: "resume", instanceId, environment: {
+      HOME: fx.scratch, CODEX_HOME: unlinkedHome(instanceId), FAKE_CODEX_MCP_OVERRIDES: "1",
+      FAKE_CODEX_MCP_FAILED: "agents",
+    } });
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "local-action-mcp-failed", text: "Fixture", resumeCursor: "existing",
+      localTurnAction: { token: "fixture-action" },
+      integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } },
+    });
+    await expect(fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).resolves.toMatchObject({ ok: false });
+    expect(fx.recorder.events).toContainEqual(expect.objectContaining({
+      type: "runtime.error", turnId, setup: true, message: expect.stringContaining("agents MCP server is ready"),
+    }));
+    expect(JSON.parse(readFileSync(dump, "utf8")).calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+  });
+
+  it.skipIf(process.platform !== "linux")("refuses a real stdio tool call before native acknowledgement but admits the same active turn afterward", async () => {
     const gate = join(fx.scratch, "release-local-action-ack");
     const calls: { auth?: string; ready: boolean }[] = [];
     let turnId: string | undefined;

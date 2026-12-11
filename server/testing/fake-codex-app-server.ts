@@ -420,6 +420,10 @@ let mcpReadyAtTurnStart: boolean | undefined;
 const announceMcpStartup = () => {
   const report = (name: string, status: string, error: string | null = null) =>
     out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { threadId: null, name, status, error, failureReason: null } });
+  if (calls.at(-1)?.method === "thread/resume" && process.env.FAKE_CODEX_MCP_FAILED) {
+    const name = process.env.FAKE_CODEX_MCP_FAILED;
+    report(name, "failed", `MCP client for \`${name}\` timed out after 30 seconds.`);
+  }
   mcpPending = Object.entries(mcpMounts())
     // Every server it starts, by command or by URL (OpenMausBot's own, with OMB_OWN_MCP_HTTP=1).
     .filter(([name, fields]) => ("command" in fields || "url" in fields) && fields.enabled !== false && name !== process.env.FAKE_CODEX_MCP_FAILED)

@@ -289,7 +289,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(processIsAlive(pid)).toBe(false);
     });
 
-    it("does not launch a local-action replacement until the prior kept tree is confirmed stopped", async () => {
+    it.skipIf(process.platform !== "linux")("does not launch a local-action replacement until the prior kept tree is confirmed stopped", async () => {
       await fx.create({ mode: "resume", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
       const threadId = "local-action-delay-exit";
       const { done } = await runTurn({ threadId, text: "Fixture first turn." });
@@ -330,6 +330,75 @@ describe("CodexDriver turns (fake app-server)", () => {
         release();
         await started.catch(() => {});
         observeStop.mockRestore();
+      }
+    }, 20_000);
+
+    it.skipIf(process.platform !== "linux")("blocks a local action after an ordinary non-kept turn's stop retries expire", async () => {
+      vi.stubEnv("OMB_CODEX_SESSION_KEEP", "0");
+      vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "1");
+      await fx.create({ mode: "resume", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
+      const threadId = "local-action-prior-non-kept";
+      const stop = procs.killCliTree;
+      let allowStop = false;
+      const killing = vi.spyOn(procs, "killCliTree").mockImplementation((child, timeout) =>
+        !allowStop && existsSync(dump) && child.pid === seen().pid && methods("turn/start").length
+          ? Promise.resolve(false) : stop(child, timeout));
+      try {
+        expect((await runTurn({ threadId, text: "ordinary turn" })).done).toMatchObject({ ok: true });
+        const prior = seen().pid;
+        expect(processIsAlive(prior)).toBe(true);
+        const action = {
+          threadId, text: "action", resumeCursor: "codex-thread-1",
+          localTurnAction: { token: "fixture-action" },
+          integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } },
+        };
+        const log = join(fx.scratch, "non-kept-replacement-starts.jsonl");
+        vi.stubEnv("FAKE_CODEX_STARTUP_LOG", log);
+        await expect(fx.instance.adapter.sendTurn(action)).rejects.toThrow(/could not confirm the previous process exited/);
+        expect(existsSync(log)).toBe(false);
+        allowStop = true;
+        expect((await runTurn(action)).done).toMatchObject({ ok: true });
+        expect(processIsAlive(prior)).toBe(false);
+        expect(seen().pid).not.toBe(prior);
+      } finally {
+        killing.mockRestore();
+        await fx.instance.adapter.stopAll();
+      }
+    }, 20_000);
+
+    it.skipIf(process.platform !== "linux")("settles an action once a tree is confirmed gone after its bounded stop retries", async () => {
+      vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "1");
+      await fx.create({ mode: "resume", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
+      const stop = procs.killCliTree;
+      let confirmed = false;
+      const killing = vi.spyOn(procs, "killCliTree").mockImplementation(async (child, timeout) => {
+        if (confirmed || !existsSync(dump) || child.pid !== seen().pid || !methods("turn/start").length) return stop(child, timeout);
+        if (child.exitCode === null && child.signalCode === null) {
+          const closed = once(child, "close");
+          child.kill("SIGKILL");
+          await closed;
+        }
+        return false; // Model a root that has closed while a descendant is still unconfirmed.
+      });
+      const threadId = "local-action-late-exit";
+      try {
+        const { turnId } = await fx.instance.adapter.sendTurn({
+          threadId, text: "action", resumeCursor: "existing",
+          localTurnAction: { token: "fixture-action" },
+          integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } },
+        });
+        await fx.recorder.until((e) => e.type === "runtime.error" && e.turnId === turnId && e.message.includes("did not shut down"));
+        const pid = seen().pid;
+        await expect.poll(() => killing.mock.calls.filter(([child]) => child.pid === pid).length).toBeGreaterThanOrEqual(13);
+        expect(fx.instance.adapter.hasSession(threadId)).toBe(true);
+        const completions = () => fx.recorder.events.filter((e) => e.type === "turn.completed" && e.turnId === turnId);
+        expect(completions()).toHaveLength(0);
+        confirmed = true;
+        await expect.poll(() => completions().length, { timeout: 8_000 }).toBe(1);
+        expect(fx.instance.adapter.hasSession(threadId)).toBe(false);
+      } finally {
+        killing.mockRestore();
+        await fx.instance.adapter.stopAll();
       }
     }, 20_000);
 

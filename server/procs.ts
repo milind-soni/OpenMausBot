@@ -411,8 +411,9 @@ export function spawnCli(
   args: string[],
   opts: CliSpawnOptions,
   owner: CliOwner = "openmausbot",
+  launch: "configured" | "literal" = "configured",
 ): ChildProcessByStdio<Writable, Readable, Readable> {
-  const resolved = resolveCli(cli, args);
+  const resolved: ResolvedSpawn = launch === "literal" ? { command: cli, args } : resolveCli(cli, args);
   assertSafeCliArgv(resolved);
   const homed = owner === "bot" || opts.engineHome ? engineHomes.forSpawn(opts.env ?? process.env) : null;
   const env = homed?.env ?? opts.env;

@@ -272,7 +272,9 @@ export function codexWarmSessions<Carried>(instanceId: string) {
   interface Loan { session: KeptCodex<Carried>; invalidated: boolean; ending?: Promise<void> }
   const lent = new Map<string, Loan>();
   const stopping = new Set<Promise<unknown>>();
-  const unconfirmedByThread = new Map<string, Set<KeptCodex<Carried>>>();
+  interface Ending { threadId: string; pending?: Promise<boolean>; onStopped?: () => void }
+  const unconfirmed = new Map<ChildProcessWithoutNullStreams, Ending>();
+  let recheckTimer: ReturnType<typeof setTimeout> | undefined;
   const lentEndings = new Set<Promise<void>>();
   let closing = 0;
   const idleKey = (threadId: string) => `${instanceId}\0${threadId}`;
@@ -286,18 +288,48 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     return entry.session;
   };
 
+  // Only unresolved process trees need a retry, not their entire session. One timer per pool
+  // also reconciles a tree whose last descendant exits after the bounded stop attempts.
+  function scheduleRecheck() {
+    if (recheckTimer || !unconfirmed.size) return;
+    recheckTimer = setTimeout(() => {
+      void reconcile([...unconfirmed.keys()]).finally(() => {
+        recheckTimer = undefined;
+        scheduleRecheck();
+      });
+    }, 5_000);
+    recheckTimer.unref?.();
+  }
+
+  async function reconcile(children: ChildProcessWithoutNullStreams[]) {
+    await Promise.all(children.map((child) => {
+      const entry = unconfirmed.get(child);
+      return entry ? endTree(entry.threadId, child) : true;
+    }));
+  }
+
   /** Ends the whole tree: an app-server's MCP servers and shells can outlive it. */
+  function endTree(threadId: string, child: ChildProcessWithoutNullStreams, onStopped?: () => void): Promise<boolean> {
+    const entry: Ending = unconfirmed.get(child) ?? { threadId };
+    unconfirmed.set(child, entry);
+    if (onStopped) entry.onStopped = onStopped;
+    if (entry.pending) return entry.pending;
+    entry.pending = killCliTree(child).then((stopped) => {
+      entry.pending = undefined;
+      if (stopped) {
+        unconfirmed.delete(child);
+        entry.onStopped?.();
+      } else scheduleRecheck();
+      return stopped;
+    });
+    return entry.pending;
+  }
+
   const end = async (threadId: string, session: KeptCodex<Carried>): Promise<boolean> => {
-    const unconfirmed = unconfirmedByThread.get(threadId) ?? new Set();
-    unconfirmed.add(session);
-    unconfirmedByThread.set(threadId, unconfirmed);
-    const stopped = killCliTree(session.connection.child);
+    const stopped = endTree(threadId, session.connection.child);
     stopping.add(stopped);
     try {
-      if (!await stopped) return false;
-      unconfirmed.delete(session);
-      if (!unconfirmed.size && unconfirmedByThread.get(threadId) === unconfirmed) unconfirmedByThread.delete(threadId);
-      return true;
+      return await stopped;
     } finally {
       stopping.delete(stopped);
     }
@@ -307,7 +339,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
   const endLoan = (threadId: string, loan: Loan): Promise<void> => {
     if (loan.ending) return loan.ending;
     const ending = (async () => {
-      if (!await end(threadId, loan.session)) await keepStopping(() => end(threadId, loan.session), () => true);
+      if (!await end(threadId, loan.session)) await keepStopping(() => end(threadId, loan.session), () => unconfirmed.has(loan.session.connection.child));
     })();
     loan.ending = ending;
     lentEndings.add(ending);
@@ -411,14 +443,15 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     },
 
     close,
+    endTree,
 
     /** Do not displace a lent process or mistake an empty warm slot for proof of exit. */
     async retireForLocalAction(threadId: string): Promise<boolean> {
       if (lent.has(threadId)) return false;
-      const prior = new Set(unconfirmedByThread.get(threadId));
+      const prior = new Set([...unconfirmed].filter(([, entry]) => entry.threadId === threadId).map(([child]) => child));
       const current = forget(threadId, "local action requires a fresh process");
-      if (current) prior.add(current);
-      return (await Promise.all([...prior].map((session) => end(threadId, session)))).every(Boolean);
+      if (current) prior.add(current.connection.child);
+      return (await Promise.all([...prior].map((child) => endTree(threadId, child)))).every(Boolean);
     },
 
     /** The first termination attempt of every ending has settled, so a new process may load a native thread. A lent
@@ -429,8 +462,10 @@ export function codexWarmSessions<Carried>(instanceId: string) {
 
     async closeAll(why: string): Promise<void> {
       closing++;
+      const prior = [...unconfirmed.keys()];
       try {
         await Promise.all([...[...new Set([...kept.keys(), ...lent.keys()])].map((threadId) => close(threadId, why)), ...stopping, ...lentEndings]);
+        await reconcile(prior);
       } finally {
         closing--;
       }

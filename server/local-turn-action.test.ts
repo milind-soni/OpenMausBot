@@ -10,10 +10,12 @@ import { ProviderTurnGenerationRegistry } from "./turn-dispatch-guard.ts";
 function fixture() {
   const turns = new ProviderTurnGenerationRegistry();
   const current = new Map([["office-thread", "generation-1"]]);
-  const children = new Map([
+  const children = new Map<string, NonNullable<ReturnType<LocalActionTurnSource["child"]>>>([
     ["running-child", { id: "running-child", parentId: "parent", status: "running" }],
     ["ended-child", { id: "ended-child", parentId: "parent", status: "done" }],
-    ["root", { id: "root", status: "running" }],
+    ["root", { id: "root", status: "running", botId: "bot", threadId: "office-thread" }],
+    ["foreign-root", { id: "foreign-root", status: "running", botId: "other", threadId: "office-thread" }],
+    ["ended-root", { id: "ended-root", status: "done", botId: "bot", threadId: "office-thread" }],
   ]);
   const source: LocalActionTurnSource = {
     activeGeneration: (thread) => current.get(thread),
@@ -77,6 +79,12 @@ describe("local action native turn binding", () => {
       expect(bindLocalActionTurn({ ...route, roomHandoffId }, source)).toEqual({
         kind: "refused", reason: "handoff_unbound",
       });
+    }
+    expect(bindLocalActionTurn({ ...route, coordinatedHandoffId: "root" }, source))
+      .toMatchObject({ kind: "bound", turn: { native_handoff_id: null } });
+    for (const coordinatedHandoffId of ["foreign-root", "ended-root", "missing"]) {
+      expect(bindLocalActionTurn({ ...route, coordinatedHandoffId }, source))
+        .toEqual({ kind: "refused", reason: "handoff_unbound" });
     }
     expect(bindLocalActionTurn({ ...route, roomHandoffId: "running-child", coordinatedHandoffId: "root" }, source))
       .toEqual({ kind: "refused", reason: "handoff_conflict" });
@@ -172,7 +180,9 @@ describe("local action POST transport", () => {
       },
       async (url) => {
         expect((await post(url)).status).toBe(200);
-        for (const coordinatedHandoffId of ["ended-child", "missing-child"]) {
+        binding = { ...route, coordinatedHandoffId: "root" };
+        expect((await post(url)).status).toBe(200);
+        for (const coordinatedHandoffId of ["ended-child", "missing-child", "foreign-root", "ended-root"]) {
           binding = { ...route, coordinatedHandoffId, roomHandoffId: undefined };
           const response = await post(url);
           expect(response.status).toBe(409);
@@ -184,7 +194,7 @@ describe("local action POST transport", () => {
         expect(await response.json()).toEqual({ error: "handoff_conflict" });
       },
     );
-    expect(launched).toEqual([null]);
+    expect(launched).toEqual([null, null]);
   });
 
   it("returns precise malformed, oversize and pre-launch conflict responses without invoking the helper", async () => {

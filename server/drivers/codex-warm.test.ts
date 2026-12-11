@@ -321,19 +321,30 @@ describe("a kept app-server lent for work of its own", () => {
     });
   });
 
-  it("does not retry a kill that did not take when an idle close or closeAll ends a process, as before", async () => {
-    vi.stubEnv("FAKE_CODEX_STOP_RETRY_MS", "1");
-    let kills = 0;
-    vi.spyOn(procs, "killCliTree").mockImplementation(async () => { kills++; return false; });
+  it("reconciles unconfirmed idle trees on closeAll without losing unresolved launch barriers", async () => {
+    const stop = procs.killCliTree;
     const warm = codexWarmSessions<null>("lend-h");
     const idle = session(), other = session();
-    warm.keep("thread-1", idle);
-    warm.keep("thread-2", other);
-    await warm.close("thread-1", "idle");
-    await warm.closeAll("test");
-    await warm.retired();
-    expect(kills).toBe(2);
-    vi.unstubAllEnvs();
+    let allowStop = false;
+    const killing = vi.spyOn(procs, "killCliTree").mockImplementation((child, timeout) =>
+      child === idle.connection.child && !allowStop ? Promise.resolve(false) : stop(child, timeout));
+    try {
+      warm.keep("thread-1", idle);
+      warm.keep("thread-2", other);
+      await warm.close("thread-1", "idle");
+      await warm.closeAll("test");
+      expect(killing.mock.calls.filter(([child]) => child === idle.connection.child)).toHaveLength(2);
+      expect(await warm.retireForLocalAction("thread-1")).toBe(false);
+      allowStop = true;
+      await warm.closeAll("test");
+      expect(idle.connection.alive).toBe(false);
+      const calls = killing.mock.calls.length;
+      expect(await warm.retireForLocalAction("thread-1")).toBe(true);
+      expect(killing.mock.calls).toHaveLength(calls);
+    } finally {
+      killing.mockRestore();
+      await warm.closeAll("test");
+    }
   });
 
   it("goes back to nowhere when its process exited meanwhile, and discard ends the process", async () => {

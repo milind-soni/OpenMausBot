@@ -1,8 +1,8 @@
 // Real server, fake Claude CLI with a slow `auth status` (each probe may take up to its 8 s timeout).
 import { spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
@@ -17,6 +17,31 @@ const LOCAL_ACTION = "/api/internal/local-turn-action";
 
 const homes: string[] = [];
 const children: ChildProcess[] = [];
+
+// The isolated HOME is usually under /tmp, which the real executable policy rejects.
+// Prefer test-controlled directories; never require or modify the account's login home.
+function actionFixtureHome(): string {
+  const uid = process.getuid?.();
+  for (const root of [process.env.OMB_TEST_LOCAL_ACTION_FIXTURE_ROOT, homedir(), ROOT]) {
+    if (!root) continue;
+    try {
+      const directory = realpathSync(root);
+      for (let at = directory; ; at = dirname(at)) {
+        const stat = lstatSync(at);
+        if (!stat.isDirectory() || (stat.uid !== 0 && stat.uid !== uid) || (stat.mode & 0o022)) {
+          throw new Error("Untrusted fixture ancestor");
+        }
+        if (at === "/") break;
+      }
+      const home = mkdtempSync(join(directory, ".omb-action-fixture-"));
+      homes.push(home);
+      return home;
+    } catch {
+      // Try the next fixture root.
+    }
+  }
+  throw new Error("Local action fixture needs a trusted writable directory; set OMB_TEST_LOCAL_ACTION_FIXTURE_ROOT.");
+}
 
 afterEach(async () => {
   for (const child of children.splice(0)) await waitForExit(child, { signal: "SIGTERM" });
@@ -98,9 +123,10 @@ it.skipIf(process.platform !== "linux").each(["direct", "goal"] as const)(
   const bundle = process.env.OMB_TEST_LOCAL_ACTION_PACKAGE === "1" ? join(home, "server-bundle") : undefined;
   if (bundle) cpSync(join(ROOT, "dist-server"), bundle, { recursive: true });
   const gate = join(home, "ack"), cursorLog = join(home, "local-action-receipt.json");
-  const helperHome = mkdtempSync(join(userInfo().homedir, ".omb-action-fixture-"));
-  homes.push(helperHome);
-  const helper = join(helperHome, "fixture-action"), cli = join(home, "fixture-codex");
+  const helperHome = actionFixtureHome();
+  const helper = join(helperHome, "fixture-action'one'"), cli = join(home, "fixture-codex");
+  // A tokenizer would silently select this different, executable file.
+  writeFileSync(join(helperHome, "fixture-actionone"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
   const codex = {
     driver: "codex", displayName: "Fixture Codex", config: { cli },
   };

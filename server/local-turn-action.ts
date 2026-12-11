@@ -55,7 +55,7 @@ function strictJson(raw: string): unknown {
   const stack: (Set<string> | null)[] = [];
   let previous: string | undefined;
   // After syntax validation, a string immediately before a colon can only be an object key.
-  for (const [token] of raw.matchAll(/"(?:[^"\\]|\\[^])*"|[{}\[\]:,]/g)) {
+  for (const [token] of raw.matchAll(/"(?:[^"\\]|\\[^])*"|[{}[\]:,]/g)) {
     if (token === "{") stack.push(new Set());
     else if (token === "[") stack.push(null);
     else if (token === "}" || token === "]") stack.pop();
@@ -126,7 +126,7 @@ export async function runLocalAction(
   if (start.byteLength > 12288) return unknown;
   const helper = spawnCli(executable, [], {
     cwd: "/", env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" }, stdio: ["ignore", "pipe", "ignore", "pipe"],
-  }, "openmausbot");
+  }, "openmausbot", "literal");
   const control = helper.stdio[3];
   if (!(control instanceof Duplex)) {
     await killCliTree(helper);

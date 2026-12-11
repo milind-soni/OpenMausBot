@@ -32,6 +32,8 @@ describe("mcpStartupTracker", () => {
     const tracker = mcpStartupTracker(new EventEmitter());
     const wait = tracking(tracker.settled(["first", "second"], live(), 60_000));
     tracker.record({ name: "first", status: "ready" });
+    expect(tracker.ready("first")).toBe(true);
+    expect(tracker.ready("second")).toBe(false);
     await flush();
     expect(wait.result).toBeUndefined();
     tracker.record({ name: "second", status: "ready" });
@@ -62,6 +64,8 @@ describe("mcpStartupTracker", () => {
     await flush();
     expect(wait.result).toBeUndefined();
     tracker.record({ name: "data", status: "cancelled" });
+    expect(tracker.ready("agents")).toBe(false);
+    expect(tracker.ready("data")).toBe(false);
     await flush();
     expect(wait.result).toBe(true);
   });
@@ -98,6 +102,7 @@ describe("mcpStartupTracker", () => {
     expect(timed.result).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(timed.result).toBe(true);
+    expect(tracker.ready("openmausbot_connectors")).toBe(false);
   });
 
   it("ignores malformed updates", async () => {

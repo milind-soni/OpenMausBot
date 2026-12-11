@@ -49,6 +49,8 @@ interface Run extends RetriedTurn {
   engine: ProviderInstance;
   controller: AbortController;
   phase: "replay" | "fallback";
+  /** The native fallback's actual sendTurn receipt, not an inferred id from an event. */
+  providerTurnId?: string;
   finished: Promise<void>;
   handOn(turnId: string): void;
 }
@@ -150,6 +152,13 @@ export class SavedStepsDispatch {
     return run !== undefined && run.phase === "replay" && event.turnId === run.turnId;
   }
 
+  /** Resolve a published turn id to the acknowledged dispatch receipt, without changing event routing. */
+  nativeTurnId(threadId: string, turnId: string): string | undefined {
+    const run = this.runs.get(threadId);
+    if (run?.turnId !== turnId) return turnId;
+    return run.phase === "fallback" ? run.providerTurnId : undefined;
+  }
+
   /** The recipe that answered this turn with no AI. */
   replayed(threadId: string, turnId: string): string | undefined {
     const answer = this.answered.get(threadId);
@@ -237,6 +246,7 @@ export class SavedStepsDispatch {
       return;
     }
     run.retryTurnId ??= sent.turnId;
+    if (run.retryTurnId === sent.turnId) run.providerTurnId = sent.turnId;
     if (this.deps.stopped(run.threadId)) void run.engine.adapter.interruptTurn(run.threadId).catch(() => {});
   }
 

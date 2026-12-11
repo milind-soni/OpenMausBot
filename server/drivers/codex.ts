@@ -100,6 +100,7 @@ function decodeConfig(raw: unknown): CodexConfig {
 
 const PRIVATE_ENV_FAMILIES = ["OMB_GATE_CONFIG_", "OMB_REMOTE_MCP_CONFIG_"];
 class LocalActionResumeRefused extends Error {}
+class LocalActionSetupRefused extends Error {}
 const PROXY_LITERAL_ENV = ["NODE_USE_ENV_PROXY", "NO_PROXY", "no_proxy"];
 const SHELL_ESSENTIALS = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ"]);
 
@@ -326,14 +327,17 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       createdAt: new Date().toISOString(),
     });
 
+    const supportsLocalTurnAction = (turn: SendTurnInput): boolean =>
+      process.platform === "linux" && config.authMode !== "chatgpt-plan" && !config.managed &&
+      !botBox.enabled() && !botBox.refusing() && turn.toolScope === undefined && !turn.guestConfined && !turn.ephemeral &&
+      !turn.sessionReset && typeof turn.resumeCursor === "string" && !!turn.resumeCursor && !!turn.integrations?.agents &&
+      !Object.hasOwn(turn.integrations.custom ?? {}, "agents");
+
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const action = turn.localTurnAction;
-      if (action && (process.platform !== "linux" || config.authMode === "chatgpt-plan" || config.managed ||
-          botBox.enabled() || turn.toolScope !== undefined || turn.guestConfined || turn.ephemeral ||
-          typeof turn.resumeCursor !== "string" || !turn.resumeCursor || !turn.integrations?.agents ||
-          Object.hasOwn(turn.integrations.custom ?? {}, "agents"))) {
+      if (action && !supportsLocalTurnAction(turn)) {
         throw new Error("The local action requires an unscoped, local Codex turn with an existing native thread and its own agents proxy.");
       }
       const generation = planGeneration;
@@ -638,12 +642,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           send({ jsonrpc: "2.0", id, method, params });
         });
 
+      let completeStoppedTurn: (() => void) | undefined;
       let stopping: Promise<boolean> | undefined;
-      const terminate = () => stopping ??= killCliTree(child).then((stopped) => {
+      const terminate = () => stopping ??= warm.endTree(threadId, child, action ? () => completeStoppedTurn?.() : undefined).then((stopped) => {
         if (!stopped) stopping = undefined;
         return stopped;
       });
-      let completeStoppedTurn: (() => void) | undefined;
       // Interrupt over the protocol before any signal: killing first surfaced routine stops as
       // "codex exited null (signal SIGTERM) before turn/completed".
       let interruptRequested = false;
@@ -686,7 +690,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (await stop()) return;
         emit({ ...base(threadId, turnId), type: "runtime.error", message: "codex did not shut down after termination was requested" });
         const stopped = await keepStopping(terminate, () => active.get(threadId)?.stop === stop);
-        // A later opted-in turn must not acquire a new writer while this process tree may still hold its grant.
+        // Ordinary turns retain their bounded stop behavior; the unresolved tree still blocks a later action.
+        // An opted-in turn completes only after endTree confirms exit, even after the bounded retries.
         if (!action || stopped) complete();
       };
 
@@ -698,7 +703,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         abandoned = true;
         releaseSlot();
         const exited = child.exitCode !== null || child.signalCode !== null;
-        if (!exited && !(await terminate()) && !(await waitForExit(child, RELAUNCH_EXIT_WAIT_MS))) {
+        if (!(await terminate()) && !exited && !(await waitForExit(child, RELAUNCH_EXIT_WAIT_MS))) {
           emit({ ...base(threadId, turnId), type: "runtime.error", message: failure });
           return settle(false, failedStop);
         }
@@ -1330,6 +1335,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const waitNames = supportsMcpStartup(initialized?.userAgent) ? enabledMcpMounts([...selectedMcp.keys(), ...directMounts], effectiveConfig, turn.toolScope !== undefined) : [];
         const mcpReady = !mcpStartup || await mcpStartup.settled(waitNames, stopSignal.signal);
         if (!mcpReady || stopRequested || state.settled) return releaseSlot();
+        if (action && mcpStartup?.ready("agents") !== true) {
+          throw new LocalActionSetupRefused("Codex could not confirm the local action's agents MCP server is ready. No prompt was sent.");
+        }
         try {
           await startTurn();
         } catch (error) {
@@ -1357,7 +1365,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           emit({
             ...base(threadId, turnId), type: "runtime.error",
             ...codexActionFailure(reported.message, earlyNotifications.some((event) => ["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(event.params?.item?.type)), reported.text),
-            ...(needsAuth ? { setup: true } : codexLimitFacts(raw, route)),
+            ...(needsAuth || e instanceof LocalActionSetupRefused ? { setup: true } : codexLimitFacts(raw, route)),
           });
           const localResumeRefused = action && (
             e instanceof LocalActionResumeRefused || codexThreadBusy(e) ||
@@ -1521,6 +1529,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         strictResume: true, nativeCompaction: true,
       },
       sendTurn,
+      supportsLocalTurnAction,
       compactSession: codexCompactSession({ instanceId, warm, active, turnId: newId, providerOf: (model) => codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, model).modelProvider,
         refusal: () => disposed ? "this provider was removed" : planSigningOut ? "this account is being disconnected" : null }),
       interruptTurn: async (threadId) => {

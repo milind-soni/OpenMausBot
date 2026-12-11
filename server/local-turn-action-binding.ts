@@ -12,7 +12,7 @@ export type LocalActionTurnSource = {
   activeGeneration(threadId: string): string | undefined;
   providerTurn(threadId: string, generation: string): string | undefined;
   nativeTurnIsRunning(providerTurnId: string): boolean;
-  child: Parameters<typeof handedAssignment>[1];
+  child(id: string): { id: string; parentId?: string; status: string; botId?: string; threadId?: string; groupId?: string } | undefined;
 };
 
 export type LocalActionTurn = {
@@ -35,7 +35,13 @@ export function bindLocalActionTurn({
   if (providerTurnId === undefined || !source.nativeTurnIsRunning(providerTurnId)) {
     return { kind: "refused", reason: "provider_turn_unbound" };
   }
-  const coordinatedHandoffId = settledNodeId === generation ? undefined : settledNodeId;
+  const settler = settledNodeId === undefined || settledNodeId === generation ? undefined : source.child(settledNodeId);
+  // A resumed own root has its original node id, not this dispatch's generation.
+  // Never turn an unknown, foreign or ended assignment into a root.
+  const ownRoot = roomHandoffId === undefined && settler !== undefined && settler.id === settledNodeId &&
+    settler.parentId === undefined && settler.botId === botId && settler.threadId === threadId &&
+    settler.groupId === undefined && (settler.status === "source" || settler.status === "running");
+  const coordinatedHandoffId = settledNodeId === generation || ownRoot ? undefined : settledNodeId;
   if (roomHandoffId !== undefined && coordinatedHandoffId !== undefined && roomHandoffId !== coordinatedHandoffId) {
     return { kind: "refused", reason: "handoff_conflict" };
   }

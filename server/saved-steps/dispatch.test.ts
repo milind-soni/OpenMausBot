@@ -294,12 +294,18 @@ describe("SavedStepsDispatch.sendTurn", () => {
 
   it("hands the turn's context on to the AI that takes over, under the replay's turn id", async () => {
     failAt = "set_value";
+    let replayId: string;
     start.mockImplementationOnce(async () => {
       expect(handOn).toHaveBeenCalledTimes(1);
+      expect(dispatch.nativeTurnId("t1", replayId)).toBeUndefined();
       return { turnId: "e1" };
     });
     const { turnId } = await dispatch.sendTurn(engine, REQ, INPUT, start);
+    replayId = turnId;
+    expect(dispatch.nativeTurnId("t1", turnId)).toBeUndefined();
     await settled();
+    await vi.waitFor(() => expect(dispatch.nativeTurnId("t1", turnId)).toBe("e1"));
+    expect(dispatch.nativeTurnId("other-thread", "ordinary")).toBe("ordinary");
     expect(handOn).toHaveBeenCalledExactlyOnceWith(turnId);
     expect(contextChanged).not.toHaveBeenCalled();
   });
