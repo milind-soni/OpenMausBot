@@ -3649,6 +3649,7 @@
   "folder.newIn": "Nova conversa em",
   "folder.none": "Sem pasta",
   "folder.move": "Mover para pasta",
+  "folder.dropOut": "Remover da pasta",
   "folder.moveNamed": "Mover {title} para uma pasta",
   "task.noMatch": "Nenhum resultado para “{query}”",
   "model.backTo": "Voltar aos modelos de {name}",
