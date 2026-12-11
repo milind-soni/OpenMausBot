@@ -111,13 +111,19 @@ export function createOneHome(deps: {
   /** Whether this computer's own copy, the server on its own data folder, is the one answering now: while it isn't, no first
    * move starts and no top-up goes. */
   ownCopy?(): boolean;
-  again?: { bring(): Promise<{ restored: string; switches: Record<string, boolean> } | { deleted: true } | { later: number }> };
+  /** The profile that runs, when it holds the bots that moved: turning keep on takes it as this computer's home. */
+  stays?(): string | null;
+  /** A profile here holds the bots that moved: the frozen copy is never deleted by itself then. */
+  heldInProfile?(): boolean;
+  again?: { bring(): Promise<{ restored: string; switches: Record<string, boolean> } | { deleted: true } | { later: number }>; keep?(origin: string): Promise<{ kept: string } | { deleted: true } | { later: number } | { short: { need: number; free: number } }> };
   /** The person's choice to keep this computer's bots here. */
   keep?: { read(): unknown; write(value: unknown): void };
   /** My Cloud's backup while it goes on, staged here first, then restored. */
   keepHome?: {
     stage(): Promise<{ staged: true; switches: Record<string, boolean> } | { deleted: true } | { later: number }>;
     bring(): Promise<{ restored: string; switches: Record<string, boolean> } | { deleted: true } | { later: number }>;
+    /** My Cloud's backup, kept as a file to import whenever the person likes. */
+    keep?(origin: string): Promise<{ kept: string } | { deleted: true } | { later: number } | { short: { need: number; free: number } }>;
   };
   /** This computer's installation id; null while it can't be known. */
   installation?(): Promise<string | null>;
