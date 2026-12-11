@@ -17,33 +17,48 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(ready["accessibility"] as? Bool, true)
     }
 
-    func testAPointCarriesTheAppTheElementAndItsRect() throws {
-        let target = PointTarget(
-            app: PointedApp(name: "Notes", bundleId: "com.apple.Notes", pid: 42),
-            element: PointedElement(role: "AXButton", subrole: nil, title: "Save", description: nil, value: nil, rect: CGRect(x: 10.04, y: 20, width: 30, height: 40)),
-            windowTitle: "Untitled",
-            rect: CGRect(x: 10.04, y: 20, width: 30, height: 40),
-            source: .accessibility
+    func testACaptureCarriesTheTrailTheAppAndTheElements() throws {
+        let end = PointedElement(role: "AXButton", subrole: nil, title: "Save", description: nil, value: nil, rect: CGRect(x: 10.04, y: 20, width: 30, height: 40))
+        let begin = PointedElement(role: "AXStaticText", subrole: nil, title: nil, description: nil, value: "Total", rect: CGRect(x: 1, y: 2, width: 3, height: 4))
+        let capture = PointCapture(
+            id: 7, point: CGPoint(x: 12, y: 22), display: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            path: [.init(point: CGPoint(x: 1.4, y: 2), ms: 0), .init(point: CGPoint(x: 12, y: 22), ms: 180)],
+            app: PointedApp(name: "Notes", bundleId: "com.apple.Notes", pid: 42), windowTitle: "Untitled", element: end, startElement: begin
         )
-        let point = try decoded(.point(CGPoint(x: 12, y: 22), target))
-        XCTAssertEqual(point["type"] as? String, "point")
-        XCTAssertEqual(point["source"] as? String, "accessibility")
-        XCTAssertEqual((point["app"] as? [String: Any])?["name"] as? String, "Notes")
-        XCTAssertEqual((point["app"] as? [String: Any])?["pid"] as? Int, 42)
-        let element = try XCTUnwrap(point["element"] as? [String: Any])
-        XCTAssertEqual(element["title"] as? String, "Save")
-        XCTAssertNil(element["subrole"])
-        XCTAssertEqual((element["rect"] as? [String: Int])?["x"], 10)
-        XCTAssertEqual(point["windowTitle"] as? String, "Untitled")
+        let line = try decoded(.capture(capture))
+        XCTAssertEqual(line["type"] as? String, "capture")
+        XCTAssertEqual(line["id"] as? Int, 7)
+        XCTAssertEqual(line["what"] as? String, "trail")
+        XCTAssertEqual(line["path"] as? [[Int]], [[1, 2, 0], [12, 22, 180]])
+        XCTAssertEqual((line["app"] as? [String: Any])?["name"] as? String, "Notes")
+        XCTAssertEqual((line["element"] as? [String: Any])?["title"] as? String, "Save")
+        XCTAssertEqual(((line["element"] as? [String: Any])?["rect"] as? [String: Int])?["x"], 10)
+        XCTAssertEqual((line["startElement"] as? [String: Any])?["value"] as? String, "Total")
+        XCTAssertEqual((line["display"] as? [String: Int])?["width"], 1512)
+        XCTAssertEqual(line["windowTitle"] as? String, "Untitled")
+        var spot = capture
+        spot.path = []
+        let held = try decoded(.capture(spot))
+        XCTAssertEqual(held["what"] as? String, "spot")
+        XCTAssertNil(held["path"])
     }
 
-    func testAPasswordFieldsValueIsNeverSent() throws {
+    func testPictures() throws {
+        XCTAssertEqual(try decoded(.picture(id: 3, .file(path: "/tmp/a.jpg", width: 1600, height: 1000)))["file"] as? String, "/tmp/a.jpg")
+        XCTAssertEqual(try decoded(.picture(id: 3, .noAccess))["error"] as? String, "no-access")
+        XCTAssertEqual(try decoded(.screenAccess(true))["screenRecording"] as? Bool, true)
+    }
+
+    func testWhatWasTypedOrAPasswordIsNeverSent() throws {
         let rect = CGRect(x: 0, y: 0, width: 10, height: 10)
         XCTAssertNil(PointedElement(role: "AXTextField", subrole: "AXSecureTextField", title: nil, description: nil, value: "hunter2", rect: rect).value)
         XCTAssertNil(PointedElement(role: "AXSecureTextField", subrole: nil, title: nil, description: nil, value: "hunter2", rect: rect).value)
-        XCTAssertEqual(PointedElement(role: "AXTextField", subrole: nil, title: nil, description: nil, value: "hello", rect: rect).value, "hello")
-        let target = PointTarget(app: nil, element: PointedElement(role: "AXTextField", subrole: "AXSecureTextField", title: nil, description: nil, value: "hunter2", rect: rect), windowTitle: nil, rect: rect, source: .accessibility)
-        XCTAssertFalse(PointerEvent.point(.zero, target).line.contains("hunter2"))
+        XCTAssertNil(PointedElement(role: "AXTextField", subrole: nil, title: nil, description: nil, value: "my draft", rect: rect).value)
+        XCTAssertNil(PointedElement(role: "AXTextArea", subrole: nil, title: nil, description: nil, value: "my draft", rect: rect).value)
+        XCTAssertEqual(PointedElement(role: "AXStaticText", subrole: nil, title: nil, description: nil, value: "Total", rect: rect).value, "Total")
+        let typed = PointedElement(role: "AXTextField", subrole: "AXSecureTextField", title: "Password", description: nil, value: "hunter2", rect: rect)
+        let capture = PointCapture(id: 1, point: .zero, display: rect, path: [], app: nil, windowTitle: nil, element: typed, startElement: nil)
+        XCTAssertFalse(PointerEvent.capture(capture).line.contains("hunter2"))
     }
 
     func testCommands() {
@@ -54,6 +69,13 @@ final class WireTests: XCTestCase {
         XCTAssertNil(PointerCommand.parse("not json"))
         XCTAssertNil(PointerCommand.parse(#"{"type":"click","x":1}"#))
         XCTAssertNil(PointerCommand.parse(#"["clear"]"#))
+        XCTAssertEqual(PointerCommand.parse(##"{"type":"look","accent":"#1084fe","dark":true,"bot":"MausBot"}"##), .look(PointerLook(accent: 0x1084FE, dark: true, bot: "MausBot")))
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"look","accent":"blue"}"#), .look(PointerLook()))
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"pictures","directory":"/tmp/x"}"#), .pictures(directory: "/tmp/x"))
+        XCTAssertNil(PointerCommand.parse(#"{"type":"pictures","directory":"relative"}"#))
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"ask-screen-access"}"#), .askScreenAccess)
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"dev-hold","phase":"move","x":3,"y":4.5}"#), .devHold(.move, CGPoint(x: 3, y: 4.5)))
+        XCTAssertNil(PointerCommand.parse(#"{"type":"dev-hold","phase":"drag","x":3,"y":4}"#))
     }
 
     func testGeometry() {
@@ -64,8 +86,5 @@ final class WireTests: XCTestCase {
         XCTAssertFalse(PointGeometry.isGeneric(role: "AXGroup", rect: CGRect(x: 0, y: 0, width: 100, height: 100), window: window))
         XCTAssertFalse(PointGeometry.isGeneric(role: "AXTextArea", rect: CGRect(x: 0, y: 0, width: 490, height: 390), window: window))
         XCTAssertTrue(PointGeometry.isGeneric(role: "AXButton", rect: .zero, window: window))
-        let chip = CGSize(width: 120, height: 24)
-        XCTAssertEqual(PointGeometry.chipOrigin(outline: CGRect(x: 100, y: 100, width: 50, height: 20), chip: chip, display: display), CGPoint(x: 100, y: 70))
-        XCTAssertEqual(PointGeometry.chipOrigin(outline: CGRect(x: 950, y: 10, width: 50, height: 20), chip: chip, display: display), CGPoint(x: 874, y: 36))
     }
 }

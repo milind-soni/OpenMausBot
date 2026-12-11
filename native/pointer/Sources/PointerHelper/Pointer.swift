@@ -3,34 +3,47 @@ import ApplicationServices
 import PointerCore
 import QuartzCore
 
-/// Keys in, outline and events out. It observes only: it never clicks, types or moves anything.
+/// Keys in, the drawn pointer and trail out, and a capture at each let-go. It observes only: it never clicks, types or
+/// moves anything.
 final class Pointer {
-    private static let movesPerSecond = 30.0
+    /// While a hold shows, the pointer is read at the display's pace so the drawn one and the trail move smoothly.
+    private static let framesPerSecond = 60.0
     private static let trustCheckSeconds = 3.0
 
     private var machine = HoldMachine()
-    private let overlay = Overlay()
+    private let overlay: Overlay
     private let chip = AccessChip()
     private let hits: HitTester
+    private let capturer: Capturer
     private let poll = FlagsPoll()
+    private let simulated: Bool
     private var inbox: KeyInbox?
     private var tap: EventTapWatch?
     private var strings = PointerStrings()
+    private var look = PointerLook()
+    private var trail = TrailRecorder()
     private var dwell: DispatchWorkItem?
     private var accessWatch: Timer?
     private var trustWatch: Timer?
-    private var moves: Timer?
+    private var frames: Timer?
     private var lastMove: CGPoint?
+    private var holding = false
     private var askedForAccess = false
-    private var inputOpen = false
+    private var cardOpen = false
+    private var captures = 0
 
-    init(ownerPid: pid_t) {
+    /// `simulated`: development only; holds come over stdin and no key is watched.
+    init(ownerPid: pid_t, capturable: Bool, simulated: Bool) {
         hits = HitTester(skipped: [getpid(), ownerPid])
+        capturer = Capturer(skipped: [getpid(), ownerPid])
+        overlay = Overlay(capturable: capturable)
+        self.simulated = simulated
     }
 
     func start() {
         let trusted = AXIsProcessTrusted()
         Pipe.send(.ready(accessibility: trusted, screenRecording: CGPreflightScreenCaptureAccess()))
+        if simulated { return }
         let inbox = KeyInbox { [weak self] events in self?.handle(events) }
         self.inbox = inbox
         if trusted, startTap() { return }
@@ -49,11 +62,26 @@ final class Pointer {
         switch command {
         case .strings(let next):
             strings = next
+        case .look(let next):
+            look = next
+            overlay.setLook(next)
+        case .pictures(let directory):
+            capturer.directory = URL(fileURLWithPath: directory, isDirectory: true)
+        case .askScreenAccess:
+            // macOS asks once; after that the answer is only changed in System Settings.
+            _ = CGRequestScreenCaptureAccess()
+            Pipe.send(.screenAccess(CGPreflightScreenCaptureAccess()))
         case .clear:
-            inputOpen = false
-            if !machine.isHolding { overlay.hide() }
+            cardOpen = false
         case .cancel:
             apply(machine.cancel())
+        case .devHold(let phase, let point):
+            guard simulated else { return }
+            switch phase {
+            case .down: apply([.began(point)])
+            case .move: apply([.moved(point)])
+            case .up: apply([.released(point)])
+            }
         case .quit:
             exit(0)
         }
@@ -72,6 +100,8 @@ final class Pointer {
         return true
     }
 
+    private var watching: Bool { tap != nil || simulated }
+
     private func handle(_ events: [KeyEvent]) {
         for event in events {
             switch event.kind {
@@ -87,7 +117,7 @@ final class Pointer {
         for output in outputs {
             switch output {
             case .began(let point):
-                guard tap != nil else {
+                guard watching else {
                     guard !askedForAccess else { continue }
                     askedForAccess = true
                     chip.show(at: point, strings: strings) { Pipe.send(.allow) }
@@ -95,59 +125,82 @@ final class Pointer {
                     continue
                 }
                 chip.hide()
+                holding = true
+                trail.begin(at: point, time: CACurrentMediaTime())
                 Pipe.send(.hold(point))
-                hover(point)
+                moved(to: point)
             case .moved(let point):
-                hover(point)
+                guard holding else { continue }
+                moved(to: point)
             case .released(let point):
-                guard tap != nil else { continue }
-                hits.resolve(point) { [weak self] target in
-                    guard let self, !self.machine.isHolding else { return }
-                    guard let target else {
-                        self.overlay.hide()
-                        Pipe.send(.cancel(.modifier))
-                        return
-                    }
-                    self.overlay.show(target)
-                    self.inputOpen = true
-                    Pipe.send(.point(point, target))
-                }
+                guard holding else { continue }
+                holding = false
+                trail.add(point, time: CACurrentMediaTime())
+                overlay.fade()
+                release(at: point)
             case .cancelled(let reason):
-                overlay.hide()
+                guard holding else { continue }
+                holding = false
+                overlay.fade()
                 Pipe.send(.cancel(reason))
             case .escape:
-                if inputOpen { Pipe.send(.escape) }
+                if cardOpen { Pipe.send(.escape) }
             case .tripleTap:
                 Pipe.send(.tripleTap)
             }
         }
-        followPointer(tap != nil && machine.wantsMoves)
+        followPointer(watching && !simulated && machine.wantsMoves)
         scheduleDwell()
     }
 
-    /// The pointer is read only while a hold wants it, so no pointer event ever passes through this helper.
+    private func moved(to point: CGPoint) {
+        trail.add(point, time: CACurrentMediaTime())
+        overlay.draw(pointer: point, trail: trail.isTrail ? trail.drawn : [])
+    }
+
+    /// What was pointed at is asked of accessibility where the gesture ended and, for a trail, where it began; then the
+    /// capture goes to Electron and its picture follows.
+    private func release(at point: CGPoint) {
+        captures += 1
+        let id = captures
+        let path = trail.simplified()
+        let start = path.first?.point
+        let display = Screens.display(containing: point)
+        hits.resolve(point) { [weak self] end in
+            guard let self else { return }
+            let finish = { (begin: PointTarget?) in
+                let capture = PointCapture(
+                    id: id, point: point, display: display, path: path,
+                    app: end?.app ?? begin?.app, windowTitle: end?.windowTitle ?? begin?.windowTitle,
+                    element: end?.element, startElement: begin?.element == end?.element ? nil : begin?.element
+                )
+                self.cardOpen = true
+                Pipe.send(.capture(capture))
+                self.capturer.picture(of: capture, look: self.look) { Pipe.send(.picture(id: id, $0)) }
+            }
+            guard let start, hypot(start.x - point.x, start.y - point.y) > TrailRecorder.threshold else { return finish(nil) }
+            self.hits.resolve(start) { finish($0) }
+        }
+    }
+
+    /// The pointer is read only while a hold shows, so no pointer event ever passes through this helper.
     private func followPointer(_ wanted: Bool) {
         guard wanted else {
-            moves?.invalidate()
-            moves = nil
+            frames?.invalidate()
+            frames = nil
             lastMove = nil
             return
         }
-        guard moves == nil else { return }
-        moves = Timer.scheduledTimer(withTimeInterval: 1 / Self.movesPerSecond, repeats: true) { [weak self] _ in
+        guard frames == nil else { return }
+        let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { [weak self] _ in
             guard let self else { return }
             let point = Screens.pointer()
             guard point != self.lastMove else { return }
             self.lastMove = point
             self.apply(self.machine.handle(.moved(point, at: CACurrentMediaTime())))
         }
-    }
-
-    private func hover(_ point: CGPoint) {
-        hits.request(point) { [weak self] target in
-            guard let self, self.machine.isHolding else { return }
-            if let target { self.overlay.show(target) } else { self.overlay.hide() }
-        }
+        RunLoop.main.add(timer, forMode: .common)
+        frames = timer
     }
 
     private func scheduleDwell() {

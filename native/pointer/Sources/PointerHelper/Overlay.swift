@@ -2,66 +2,63 @@ import AppKit
 import PointerCore
 import QuartzCore
 
-/// The outline and the app chip: one click-through panel per display, above everything, on every Space, and kept out
-/// of screenshots and recordings.
+/// What a hold draws: the bot's pointer with its name beside the real one, and the trail when the pointer moves. One
+/// click-through panel per display, above everything, on every Space, kept out of screenshots and recordings.
 final class Overlay {
     private var panels: [OverlayPanel] = []
-    private var shown = false
-    private var icons: [pid_t: CGImage] = [:]
+    private var look = PointerLook()
+    private let capturable: Bool
 
-    init() {
+    init(capturable: Bool) {
+        self.capturable = capturable
         rebuild()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.rebuild()
         }
     }
 
-    func show(_ target: PointTarget) {
-        let animated = shown
-        shown = true
-        let image = target.app.flatMap { appIcon($0.pid) }
-        let name = target.app?.name ?? ""
-        let display = Screens.display(containing: CGPoint(x: target.rect.midX, y: target.rect.midY))
+    func setLook(_ next: PointerLook) {
+        look = next
+        for panel in panels { panel.setLook(next) }
+    }
+
+    /// The pointer at `point` (global top-left points) and, once it is one, the trail drawn so far.
+    func draw(pointer point: CGPoint, trail: [CGPoint]) {
         for panel in panels {
-            panel.draw(target, icon: image, name: name, display: display, animated: animated)
-            panel.orderFrontRegardless()
+            panel.draw(pointer: point, trail: trail)
+            if !panel.isVisible { panel.orderFrontRegardless() }
         }
     }
 
-    func hide() {
-        guard shown else { return }
-        shown = false
+    /// The hold ended: what was drawn fades away.
+    func fade() {
         for panel in panels { panel.fade() }
-    }
-
-    private func appIcon(_ pid: pid_t) -> CGImage? {
-        if let cached = icons[pid] { return cached }
-        guard let image = NSRunningApplication(processIdentifier: pid)?.icon else { return nil }
-        var rect = CGRect(x: 0, y: 0, width: 32, height: 32)
-        let made = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-        icons[pid] = made
-        return made
     }
 
     private func rebuild() {
         for panel in panels { panel.orderOut(nil) }
-        panels = NSScreen.screens.map(OverlayPanel.init(screen:))
-        shown = false
+        panels = NSScreen.screens.map { OverlayPanel(screen: $0, capturable: capturable) }
+        for panel in panels { panel.setLook(look) }
     }
 }
 
 final class OverlayPanel: NSPanel {
-    private static let outset: CGFloat = 3
-    private static let chipHeight: CGFloat = 24
-    private static let iconSize: CGFloat = 16
-    private static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let pointerSize: CGFloat = 26
+    /// The drawn pointer sits just past the real one, below and to the right, so neither hides the other.
+    private static let pointerOffset = CGPoint(x: 9, y: 11)
+    private static let pillHeight: CGFloat = 20
+    private static let pillFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
 
-    private let outline = CALayer()
-    private let chip = CALayer()
-    private let icon = CALayer()
-    private let label = CATextLayer()
+    private let trail: TrailView
+    private let pointer = CAShapeLayer()
+    private let pill = CALayer()
+    private let pillText = CATextLayer()
+    private let display: CGRect
+    private var look = PointerLook()
 
-    init(screen: NSScreen) {
+    init(screen: NSScreen, capturable: Bool) {
+        display = Screens.frame(of: screen)
+        trail = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size))
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.assistiveTechHighWindow)))
         isOpaque = false
@@ -70,76 +67,192 @@ final class OverlayPanel: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        sharingType = .none
+        // Kept out of screenshots, the helper's own included; a development switch leaves it in, to check its look.
+        sharingType = capturable ? .readOnly : .none
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         setFrame(screen.frame, display: false)
 
-        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.wantsLayer = true
-        contentView = view
+        trail.wantsLayer = true
+        contentView = trail
         let scale = screen.backingScaleFactor
-        outline.borderWidth = 2
-        outline.cornerRadius = 5
-        outline.opacity = 0
-        chip.cornerRadius = Self.chipHeight / 2
-        chip.backgroundColor = NSColor(white: 0.08, alpha: 0.9).cgColor
-        chip.opacity = 0
-        icon.contentsGravity = .resizeAspect
-        icon.contentsScale = scale
-        label.font = Self.font
-        label.fontSize = Self.font.pointSize
-        label.foregroundColor = NSColor.white.cgColor
-        label.contentsScale = scale
-        label.truncationMode = .end
-        chip.addSublayer(icon)
-        chip.addSublayer(label)
-        view.layer?.addSublayer(outline)
-        view.layer?.addSublayer(chip)
+        pointer.path = Self.pointerPath(size: Self.pointerSize)
+        pointer.lineWidth = 1.5
+        pointer.strokeColor = NSColor.white.cgColor
+        pointer.lineJoin = .round
+        pointer.shadowColor = NSColor.black.cgColor
+        pointer.shadowOpacity = 0.28
+        pointer.shadowRadius = 3
+        pointer.shadowOffset = CGSize(width: 0, height: -1)
+        pointer.opacity = 0
+        pill.cornerRadius = Self.pillHeight / 2
+        pill.opacity = 0
+        pill.shadowColor = NSColor.black.cgColor
+        pill.shadowOpacity = 0.18
+        pill.shadowRadius = 4
+        pill.shadowOffset = CGSize(width: 0, height: -1)
+        pillText.font = Self.pillFont
+        pillText.fontSize = Self.pillFont.pointSize
+        pillText.foregroundColor = NSColor.white.cgColor
+        pillText.contentsScale = scale
+        pillText.alignmentMode = .center
+        pillText.truncationMode = .end
+        pill.addSublayer(pillText)
+        trail.layer?.addSublayer(pointer)
+        trail.layer?.addSublayer(pill)
     }
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func draw(_ target: PointTarget, icon image: CGImage?, name: String, display: CGRect, animated: Bool) {
-        let accent = NSColor.controlAccentColor
-        let soft = target.source == .pointer
-        let ring = target.rect.insetBy(dx: -Self.outset, dy: -Self.outset)
-        let textWidth = min(220, ceil((name as NSString).size(withAttributes: [.font: Self.font]).width))
-        let chipSize = CGSize(width: 6 + Self.iconSize + 6 + textWidth + 10, height: Self.chipHeight)
-        let chipOrigin = PointGeometry.chipOrigin(outline: ring, chip: chipSize, display: display)
+    func setLook(_ next: PointerLook) {
+        look = next
+        let accent = Self.color(next.accent)
+        pointer.fillColor = accent.cgColor
+        pill.backgroundColor = accent.cgColor
+        pillText.string = next.bot
+    }
 
+    func draw(pointer at: CGPoint, trail points: [CGPoint]) {
+        let local = CGPoint(x: at.x - display.minX, y: at.y - display.minY)
+        let shown = display.insetBy(dx: -40, dy: -40).contains(at)
+        trail.show(points.map { CGPoint(x: $0.x - display.minX, y: $0.y - display.minY) })
         CATransaction.begin()
-        CATransaction.setAnimationDuration(animated ? 0.14 : 0)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
-        outline.frame = local(ring)
-        outline.borderColor = accent.withAlphaComponent(soft ? 0.5 : 1).cgColor
-        outline.backgroundColor = soft ? accent.withAlphaComponent(0.08).cgColor : nil
-        outline.cornerRadius = soft ? 12 : 5
-        outline.opacity = 1
-        chip.frame = local(CGRect(origin: chipOrigin, size: chipSize))
-        chip.opacity = name.isEmpty ? 0 : 1
-        icon.contents = image
-        icon.frame = CGRect(x: 6, y: (Self.chipHeight - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize)
-        label.string = name
-        label.frame = CGRect(x: 6 + Self.iconSize + 6, y: (Self.chipHeight - 15) / 2, width: textWidth, height: 15)
+        CATransaction.setDisableActions(true)
+        // Layer coordinates count from the bottom left.
+        let height = frame.height
+        let tip = CGPoint(x: local.x + Self.pointerOffset.x, y: height - (local.y + Self.pointerOffset.y))
+        pointer.frame = CGRect(x: tip.x - Self.pointerSize * 4 / 24, y: tip.y - Self.pointerSize * 20 / 24, width: Self.pointerSize, height: Self.pointerSize)
+        pointer.opacity = shown ? 1 : 0
+        let name = look.bot
+        let textWidth = min(160, ceil((name as NSString).size(withAttributes: [.font: Self.pillFont]).width))
+        let pillWidth = textWidth + 16
+        pill.frame = CGRect(x: tip.x + 14, y: tip.y - 30 - Self.pillHeight / 2 + 8, width: pillWidth, height: Self.pillHeight)
+        pillText.frame = CGRect(x: 8, y: (Self.pillHeight - 15) / 2, width: textWidth, height: 15)
+        pill.opacity = shown && !name.isEmpty ? 1 : 0
         CATransaction.commit()
     }
 
     func fade() {
+        let quick = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.12)
+        CATransaction.setAnimationDuration(quick ? 0 : 0.22)
         CATransaction.setCompletionBlock { [weak self] in
-            guard let self, self.outline.opacity == 0 else { return }
+            guard let self, self.pointer.opacity == 0 else { return }
+            self.trail.show([])
+            self.trail.alphaValue = 1
             self.orderOut(nil)
         }
-        outline.opacity = 0
-        chip.opacity = 0
+        pointer.opacity = 0
+        pill.opacity = 0
         CATransaction.commit()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = quick ? 0 : 0.35
+            trail.animator().alphaValue = 0
+        }
     }
 
-    /// A rect in global top-left points, in this panel's own bottom-left coordinates.
-    private func local(_ rect: CGRect) -> CGRect {
-        let flipped = Screens.flipped(rect)
-        return flipped.offsetBy(dx: -frame.minX, dy: -frame.minY)
+    static func color(_ rgb: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+
+    /// The pointer glyph in a `size` square, its tip near the top left, in bottom-left layer coordinates.
+    static func pointerPath(size: CGFloat) -> CGPath {
+        let scale = size / 24
+        let path = CGMutablePath()
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * scale, y: (24 - y) * scale) }
+        path.move(to: p(4.037, 4.688))
+        path.addQuadCurve(to: p(4.688, 4.037), control: p(3.90, 3.90))
+        path.addLine(to: p(20.688, 10.537))
+        path.addQuadCurve(to: p(20.625, 11.484), control: p(21.42, 10.84))
+        path.addLine(to: p(14.501, 13.064))
+        path.addQuadCurve(to: p(13.063, 14.499), control: p(13.43, 13.34))
+        path.addLine(to: p(11.484, 20.625))
+        path.addQuadCurve(to: p(10.537, 20.688), control: p(11.17, 21.42))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The live trail: a soft wide glow under a narrower line, both fading in from where the pointer started, and a dot
+/// there. Top-left coordinates.
+final class TrailView: NSView {
+    private var points: [CGPoint] = []
+    private var dirty: CGRect = .null
+
+    override var isFlipped: Bool { true }
+
+    func show(_ next: [CGPoint]) {
+        let before = bounds(of: points)
+        points = next
+        let after = bounds(of: next)
+        let changed = before.union(after)
+        if !changed.isNull { setNeedsDisplay(changed) }
+    }
+
+    private func bounds(of list: [CGPoint]) -> CGRect {
+        guard let first = list.first else { return .null }
+        let box = list.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+        return box.insetBy(dx: -40, dy: -40)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard points.count > 1, let context = NSGraphicsContext.current?.cgContext else { return }
+        TrailPainter.paint(points, in: context, style: .live)
+    }
+}
+
+/// Draws a trail into a context, live on the overlay or full on the picture.
+enum TrailPainter {
+    struct Style {
+        var glowWidth: CGFloat
+        var glowOpacity: Double
+        var glowBands: Int
+        var lineWidth: CGFloat
+        var lineOpacity: Double
+        var lineBands: Int
+        var dot: CGFloat
+
+        static let live = Style(glowWidth: 30, glowOpacity: 0.18, glowBands: 10, lineWidth: 15, lineOpacity: 0.68, lineBands: 12, dot: 13)
+
+        static func picture(scale: CGFloat) -> Style {
+            Style(glowWidth: 32 * scale, glowOpacity: 0.26, glowBands: 28, lineWidth: 18 * scale, lineOpacity: 0.72, lineBands: 28, dot: 15 * scale)
+        }
+    }
+
+    static func paint(_ points: [CGPoint], in context: CGContext, style: Style) {
+        let segments = TrailInk.segments(points)
+        guard !segments.isEmpty else { return }
+        // A soft glow: the wide line a few times, each a little narrower, stands in for a blur.
+        for (index, factor) in [1.0, 0.8, 0.62].enumerated() {
+            stroke(segments, in: context, width: style.glowWidth * CGFloat(factor), opacity: style.glowOpacity * (index == 0 ? 0.45 : 0.3), bands: style.glowBands)
+        }
+        stroke(segments, in: context, width: style.lineWidth, opacity: style.lineOpacity, bands: style.lineBands)
+        if let first = points.first {
+            let size = style.dot
+            let dot = CGRect(x: first.x - size / 2, y: first.y - size / 2, width: size, height: size)
+            context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9))
+            context.fillEllipse(in: dot.insetBy(dx: -1.5, dy: -1.5))
+            let start = TrailInk.start
+            context.setFillColor(CGColor(srgbRed: start.red, green: start.green, blue: start.blue, alpha: 0.96))
+            context.fillEllipse(in: dot)
+        }
+    }
+
+    private static func stroke(_ segments: [TrailInk.Segment], in context: CGContext, width: CGFloat, opacity: Double, bands count: Int) {
+        let starts = TrailInk.bandStarts(segments, count: count)
+        let bands = TrailInk.bands(count: count, maxOpacity: opacity)
+        context.saveGState()
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setLineWidth(width)
+        for (band, start) in zip(bands, starts) where start < segments.count && band.alpha > 0 {
+            let path = CGMutablePath()
+            path.move(to: segments[start].start)
+            for segment in segments[start...] { path.addQuadCurve(to: segment.end, control: segment.control) }
+            context.addPath(path)
+            context.setStrokeColor(CGColor(srgbRed: band.color.red, green: band.color.green, blue: band.color.blue, alpha: band.alpha))
+            context.strokePath()
+        }
+        context.restoreGState()
     }
 }
