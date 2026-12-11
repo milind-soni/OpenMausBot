@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,7 @@ import { contrast, parseHex } from "../../src/lib/theme/palette.ts";
 
 vi.mock("../../src/lib/relay-server", () => ({ serverFetch: vi.fn(async () => new Response(null, { status: 200 })) }));
 
-const file = fileURLToPath(new URL("brand.json", import.meta.url));
+const file = resolve(process.cwd(), "company/ritmo/brand.json");
 const raw = JSON.parse(readFileSync(file, "utf8")) as unknown;
 const brand = brandSchema.parse(raw);
 const theme = brand.theme!;

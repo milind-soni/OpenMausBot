@@ -33,8 +33,8 @@ From the repository root, with the repository's pinned dependencies already
 installed:
 
 ```sh
+pnpm exec vitest run --config company/ritmo/vitest.config.mjs
 pnpm exec vitest run \
-  company/ritmo/brand.test.ts \
   server/brand.test.ts \
   src/lib/brand.test.ts \
   src/lib/theme/palette.test.ts \
