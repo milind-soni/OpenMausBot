@@ -709,4 +709,16 @@ describe("older models behind Show all", () => {
     expect(olderShown()).toBe(false);
     expect(menuRow("Show all")).toBeDefined();
   });
+
+  it("keeps the keyboard focus in the menu when the list opens and folds", async () => {
+    fixture.advanced = true;
+    fixture.instances = [claude([...three, { id: "claude-opus-5", label: "Claude Opus 5", older: true }])];
+    render(scout());
+    await openWith("click");
+    menuRow("Show all")!.focus();
+    flushSync(() => menuRow("Show all")!.click());
+    expect(document.activeElement).toBe(menuRow("Show suggested"));
+    flushSync(() => menuRow("Show suggested")!.click());
+    expect(document.activeElement).toBe(menuRow("Show all"));
+  });
 });
