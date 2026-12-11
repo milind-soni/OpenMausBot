@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { directoryToolCall, DIRECTORY_SHARE_BYTES } from "./external-tool-discovery.ts";
 import { ToolDirectory } from "../mcp-directory.ts";
 import { lenientToolValidator } from "../mcp-schema-validator.ts";
-import { definitionListBytes } from "../tool-list-budget.ts";
+import { definitionListBytes, type ListedTool } from "../tool-list-budget.ts";
 import { schemaBytes } from "../tool-schema-profile.ts";
 import type { SendTurnInput } from "../contracts.ts";
 const turn = {threadId:"fixture",text:"fixture",integrations:{custom:{"gmail-imap":{command:"fixture-only"}}}} as unknown as SendTurnInput;
@@ -49,7 +49,9 @@ describe("recognized native empty directory wrapper",()=>{
   expect(dispatch).not.toHaveBeenCalled();
  });
  it("keeps concrete guidance within directory and per-schema caps",()=>{
-  const listed=directory().listed({server:"gmail-imap"});const call=listed.find(t=>t.name==="call_tool")!;
+  const listed=directory().listed({server:"gmail-imap"});
+  if(!listed.every((t):t is ListedTool=>typeof t.name==="string"))throw Error("Directory definition lacks name");
+  const call=listed.find(t=>t.name==="call_tool")!;
   expect(call.description).toContain('{"name":"exact_action","arguments":{}}');expect(call.description).toContain("zero-input");
   expect(call.inputSchema).toMatchObject({required:["name"]});
   expect(definitionListBytes(listed)).toBeLessThanOrEqual(DIRECTORY_SHARE_BYTES);
