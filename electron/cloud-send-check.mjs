@@ -3,7 +3,7 @@
 // (this computer's /api/cloud-send/chats/ids against My Cloud's /chats/verify), the attachments the rows name, and each
 // credential's fingerprint under a fresh nonce (this computer's private port against My Cloud's /verify-secrets).
 import { randomBytes } from "node:crypto";
-import { EMPTY, WHOLE } from "./cloud-send-parts.mjs";
+import { EMPTY, writtenWhole } from "./cloud-send-parts.mjs";
 import { fileArrived } from "./cloud-send-kinds.mjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -164,7 +164,7 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
       // Missing only when this computer changed it since it last went, and My Cloud did not: that change should have gone.
       // A copy leaves a part as My Cloud's own (`theirs`, cloud-send-parts.mjs settleDiffering), and never carries the Chief.
       // A skill goes whole, so while one part is My Cloud's own the copy holds the rest back too.
-      if (copy && (part === "chief" || own[item.key]?.includes(part) || (WHOLE.has(item.kind) && own[item.key]?.length))) return false;
+      if (copy && (part === "chief" || own[item.key]?.includes(part) || (writtenWhole(item.kind) && own[item.key]?.length))) return false;
       return hash !== cloud && !(Array.isArray(pair) && (pair[0] === hash || pair[1] !== cloud));
     }).map(([part]) => part);
     if (differs.length) gaps.parts.push({ key: item.key, label: item.label, parts: differs });

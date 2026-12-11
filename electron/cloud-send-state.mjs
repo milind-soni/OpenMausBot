@@ -13,6 +13,23 @@ export function countsOf(value) {
 export const addCounts = (total, sent) => countsOf({ ...Object.fromEntries(COUNTED.map((key) => [key, total[key] + sent[key]])), onePassword: total.onePassword || sent.onePassword,
   chats: { conversations: total.chats.conversations + (sent.chats?.conversations ?? 0), messages: total.chats.messages + (sent.chats?.messages ?? 0) } });
 
+/** A record from before a copy asked for proof (cloud-send-parts.mjs guardCopy), read once: a pair with both halves
+ * the same was an agreement. Where no move ever planned, the other pairs of the kinds whose two sides hash alike came
+ * from this computer's own sends, so My Cloud's half is proof too. After a move they may be parts the move settled as
+ * My Cloud's, and a login, a secret and 1Password may have been on both sides before the first send: those get none,
+ * so a copy leaves them and names them when they change here. */
+function seedProof(entry) {
+  const moved = entry.moved > 0 || entry.whole?.reason === "move" || Object.keys(record(entry.on) ? entry.on : {}).length > 0;
+  const proof = {};
+  for (const [key, parts] of Object.entries(record(entry.sent) ? entry.sent : {})) {
+    const compared = !/^(?:login:|secret:|1password)/u.test(key);
+    for (const [part, pair] of Object.entries(record(parts) ? parts : {})) {
+      if (Array.isArray(pair) && typeof pair[1] === "string" && (pair[0] === pair[1] || (compared && !moved))) (proof[key] ??= {})[part] = pair[1];
+    }
+  }
+  return proof;
+}
+
 /** The state main keeps in its own folder: per Cloud what was sent, the parts a copy left as My Cloud's own (`theirs`,
  * by item), what the person kept here, the bots a send made
  * there whose fields still wait to be recorded (`created`), the bots a send asked My Cloud to make and has not heard back
@@ -28,6 +45,7 @@ export function parseSendState(value) {
       if (!/^https?:\/\/[^/\s]+$/u.test(origin) || !record(entry)) continue;
       clouds[origin] = {
         sent: record(entry.sent) ? entry.sent : {},
+        proof: record(entry.proof) ? entry.proof : seedProof(entry),
         theirs: record(entry.theirs) ? Object.fromEntries(Object.entries(entry.theirs).filter(([, parts]) => Array.isArray(parts) && parts.every((part) => typeof part === "string"))) : {},
         off: record(entry.off) ? Object.fromEntries(Object.entries(entry.off).filter(([, why]) => why === "you" || why === "removed")) : {},
         dismissed: typeof entry.dismissed === "string" ? entry.dismissed : "",
