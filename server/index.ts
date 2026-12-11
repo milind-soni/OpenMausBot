@@ -356,7 +356,9 @@ import {
   workspaceDir,
   botSettingsFile,
 } from "./workspace.ts";
-import { memoryDate, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { memoryDate, readMemoryTopic, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { createComingBack, previousPersonMessageAt } from "./host/coming-back.ts";
+import { USUAL_ASKS_FILE } from "./usual-asks.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -5056,6 +5058,16 @@ const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared:
   withinBudget: () => { try { assertWithinBudget(cfg, DATA_DIR); return true; } catch { return false; } }, writer: (botId) => sideJobs.text("setup-suggestions", botId), apps: { configured: () => composio.configured(cfg), mode: () => composio.connectionMode(cfg), connected: () => composio.connectedServices(cfg) }, log: (line) => console.log(line) });
 
 const missedRules = createMissedRules({ path: join(DATA_DIR, "missed-rules.json"), held: (botId, evidence) => heldBySkill([evidence], personRuleSkillTexts(teamHost.baseBotId(botId))) });
+const comingBack = createComingBack({
+  readUsual: (botId) => readMemoryTopic(teamHost.baseBotId(botId), USUAL_ASKS_FILE), missed: { note: (botId) => missedRules.note(teamHost.baseBotId(botId)) },
+  previousAt: (botId, threadId) => {
+    const personAt = (id: string) => store.activePath(id).filter((message) => message.role === "user").map((message) => message.at);
+    const main = store.bot(botId)?.threadId;
+    return previousPersonMessageAt(
+      [...store.tasks(botId).filter((task) => task.threadId !== threadId && !task.routineRunId).flatMap((task) => task.askedAt === undefined ? [] : [task.askedAt]), ...(main && main !== threadId ? personAt(main) : [])],
+      personAt(threadId));
+  },
+});
 const memoryUpkeep = createMemoryUpkeep({
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id)); },
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
@@ -8252,11 +8264,12 @@ async function beginTurn(
       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages") }); setup.lap("prompt");
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
-      const recalled = autoRecallPrompt(bot, threadId, resolvedImages.text, {
-        // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
-        conversations: commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced,
-        userName: userNameFor(threadId),
-      });
+      // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
+      const conversationsFlag = commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced;
+      const recalled = [
+        autoRecallPrompt(bot, threadId, resolvedImages.text, { conversations: conversationsFlag, userName: userNameFor(threadId) }),
+        conversationsFlag && bot.memoryEnabled !== false ? comingBack.note(bot.id, threadId) : "",
+      ].filter(Boolean).join("\n\n");
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }

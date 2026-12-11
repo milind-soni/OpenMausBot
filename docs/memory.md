@@ -576,3 +576,13 @@ still fails. `memory/usual-asks.md` is left out of the topic list every turn
 sees and that capture, organizing and the dream file into, and no step files a
 note there; it still shows in the Memory panel, and lines in it that are not
 asks are kept when the dream rewrites it.
+
+## When you come back
+
+On a 1:1 turn the person started, two short notes can ride in front of their
+message (never in the system prompt). A rule they stated that the bot did not
+save is repeated, at most twice. After six hours away, up to three of their
+usual asks from `memory/usual-asks.md` (seen three or more times, last seen in
+the past 30 days) are offered in one line; the bot never runs them unasked.
+Rooms, routines, webhooks and other bots get neither, and neither appears
+when memory is off for the bot.

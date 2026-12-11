@@ -21,6 +21,11 @@ export function parseUsualAsks(file: string): UsualAsk[] {
   });
 }
 
+/** Plain dates compare as UTC days, so the cut-off never moves with the time zone. */
+export function oldestUsualDay(today: string): string {
+  return new Date(Date.parse(today) - USUAL_TTL_DAYS * 86_400_000).toISOString().slice(0, 10);
+}
+
 export function mergeUsualAsks(current: readonly UsualAsk[], found: readonly { text: string; count: number }[], declined: readonly string[], today: string): UsualAsk[] {
   const asks = new Map(current.map((ask) => [key(ask.text), ask]));
   for (const { text, count } of found) {
@@ -28,8 +33,7 @@ export function mergeUsualAsks(current: readonly UsualAsk[], found: readonly { t
     asks.set(key(text), { text: was?.text ?? text, seen: (was?.seen ?? 0) + count, last: today });
   }
   const no = new Set(declined.map(key));
-  // Plain dates compare as UTC days, so the cut-off never moves with the time zone.
-  const oldest = new Date(Date.parse(today) - USUAL_TTL_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const oldest = oldestUsualDay(today);
   return [...asks].filter(([k, ask]) => !no.has(k) && ask.last >= oldest).map(([, ask]) => ask);
 }
 
