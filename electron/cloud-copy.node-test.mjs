@@ -252,11 +252,12 @@ test("in the app: the copy is there with moves off, only on this computer's page
 test("in the app: a paused move that sent anything holds this computer; one paused before its first pass does not", async () => {
   const dir = mkdtempSync(join(tmpdir(), "copy-paused-"));
   const file = join(dir, "cloud-send.json");
+  let home = { origin: CLOUD };
   const available = (sendState, journal) => {
     if (sendState) writeFileSync(file, JSON.stringify(sendState)); else rmSync(file, { force: true });
     const handlers = new Map();
     const main = installOneHome({
-      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => ({ origin: CLOUD }),
+      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => home,
       cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => file, window: () => null,
       localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
       localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
@@ -272,6 +273,13 @@ test("in the app: a paused move that sent anything holds this computer; one paus
     assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused), false, "this move planned a pass: what differed is settled as My Cloud's");
     assert.equal(available({ v: 1, clouds: { "https://omb-u-2.fly.dev": { moved: 4_500 } } }, paused), true, "another Cloud's record says nothing of this one");
     assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, null), true, "with no journal there is no move to hold it");
+    // A record kept before the send wrote `moved`: a move's last whole pass, or the switches only a move records, say one ran.
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_200, reason: "move", result: {} } } } }, paused), false, "an older record whose last whole pass was the move's");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_800, reason: "button", result: {} }, on: { "routine:r1": true } } } }, paused), false, "an older record with a move's switches");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_800, reason: "button", result: {} }, sent: { "bot:ember": { soul: ["a", "a"] } } } } }, paused), true, "a send by the button is not a move");
+    // The journal names its Cloud: the record is read for that one, whatever the window's home is just now.
+    home = null;
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused), false, "read by the journal's Cloud");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

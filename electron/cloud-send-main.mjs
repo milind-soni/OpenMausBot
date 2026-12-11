@@ -175,8 +175,8 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     switches: () => send.switches(),
     /** What is switched off under "Also on My Cloud" or was removed there, by key: a copy leaves these. */
     off: () => send.forCopy().off,
-    /** When a move last planned a pass to this Cloud (0: never): from then its record of both sides is a move's. */
-    movedAt: () => send.forCopy().moved,
+    /** When a move last planned a pass to that Cloud (0: never): from then its record of both sides is a move's. */
+    movedAt: (origin) => send.forCopy(origin).moved,
     snapshot: () => send.snapshot(),
     /** The move's line changed: both pages get it again. */
     publish: () => deliver(send.snapshot()),

@@ -982,8 +982,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (origin && typeof signature === "string") { entry(origin).dismissed = signature.slice(0, 20_000); persist(); }
       return publish();
     },
-    /** `off`: what the person switched off under "Also on My Cloud" or what was removed there, by key; `moved`: when a move last planned (0: never). */
-    forCopy() { const kept = cloud.origin() ? entry(cloud.origin()) : null; return { off: { ...kept?.off }, moved: kept?.moved ?? 0 }; },
+    /** `off`: what is off under "Also on My Cloud" or was removed there, by key; `moved`: when a move last planned for `origin` (0: never; Infinity: a record from before that was kept shows a move's pass). */
+    forCopy(origin = cloud.origin()) { const kept = saved.clouds[origin]; return { off: { ...kept?.off }, moved: kept?.moved || (kept?.whole?.reason === "move" || Object.keys(kept?.on ?? {}).length ? Infinity : 0) }; },
     /** Each automation a move carried, by key, and whether it was on here when it went: what the switch turns on there. */
     switches() {
       const origin = cloud.origin();

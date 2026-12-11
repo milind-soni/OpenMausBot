@@ -40,7 +40,7 @@ export function installCloudSend(deps: {
   copyCheck(options?: { stopped?(): boolean }): Promise<CloudMoveCheck>;
   switches(): Record<string, boolean>;
   off(): Record<string, "you" | "removed">;
-  movedAt(): number;
+  movedAt(origin?: string | null): number;
   snapshot(): CloudSendSnapshot;
   publish(): void;
 };

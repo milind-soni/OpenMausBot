@@ -230,8 +230,11 @@ Not offered, and the button is not shown:
   goes back to `phase: "copy"` but keeps `frozenAt`, and `moveHolds` reads that. And every pass of a move, the first
   too, settles what differs on both sides as My Cloud's in the send's record; a copy reading that record would take
   the part as unchanged on My Cloud and write over it at the computer's next change. The journal does not say whether
-  a pass ran, so the send keeps when a move last planned (`moved` in `cloud-send.json`) and the copy is held when that
-  is not before the journal's start (`electron/one-home-main.mjs`);
+  a pass ran, so the send keeps when a move last planned (`moved` in `cloud-send.json`, read for the journal's own
+  Cloud) and the copy is held when that is not before the journal's start (`electron/one-home-main.mjs`). A record
+  written before the send kept this counts as a move's when its last whole pass was a move's or it holds the
+  switches only a move records. Not covered: such an older record of a move with no automations, whose last whole
+  pass was since replaced by a send from the button or the menu;
 - while one bot has moved or is moving to My Cloud or to another place;
 - while a server of the person's own is chosen as home;
 - while another folder's server runs (a profile or the clean workspace).

@@ -140,8 +140,8 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     if (!parts.some((part) => MOVE_BOT_PARTS[part] && !(ctx.copy && part === "chief"))) return {};
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(`bot:${botId}`)}`);
     const crown = ctx.copy && first && ctx.copyChief === true && record(held?.record) && Boolean(held.record.defaultBot);
-    // Offered the role, the bot goes with all its move-only fields, as on its first arrival: My Cloud needs its MausBot mark to decide.
-    const names = (crown ? Object.keys(MOVE_BOT_PARTS) : parts.filter((part) => !(ctx.copy && part === "chief"))).flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
+    // Offered the role, the bot's MausBot mark goes beside the Chief's fields: My Cloud decides by it. Nothing else is added to what was planned.
+    const names = [...new Set([...parts.filter((part) => !(ctx.copy && part === "chief")), ...(crown ? ["chief", "helper"] : [])])].flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
     const fields = Object.fromEntries(names.map((name) => [name, record(held?.record) && held.record[name] !== undefined ? held.record[name] : null]));
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: `bot:${botId}`, dataDir: held?.dataDir ?? "-", record: fields,
       ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}), ...(record(held?.record) && held.record.defaultBot ? { sourceDefault: true } : {}),
