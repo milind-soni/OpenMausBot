@@ -38,6 +38,7 @@ import { setAdvancedMode } from "@/lib/interface-mode";
 import { tilesClearCorner } from "./SidebarTiles";
 import { NotificationRail } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
+import { PageBoundary } from "./PageBoundary";
 import { WindowFrameBar } from "./WindowFrameBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -298,6 +299,20 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
     fixture.notificationsOpen = true;
     await act(async () => root!.render(createElement(NotificationRail)));
     expect(host.querySelector("aside")).toBeNull();
+  });
+
+  it("keeps the page up when main says, after the first draw, that the person turned the window frame off", async () => {
+    // A Mac draws the frame until main's capabilities arrive; a saved "Window frame: off" then takes the bar away.
+    fixture.tabs = true;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const page = () => createElement(PageBoundary, null, createElement(WindowFrameBar));
+    await mount(page());
+    expect(bar()).not.toBeNull();
+    fixture.windowFrame = false;
+    await act(async () => root!.render(page()));
+    quiet.mockRestore();
+    expect(host.querySelector('[role="alert"]')?.textContent ?? null).toBeNull();
+    expect(bar()).toBeNull();
   });
 });
 
