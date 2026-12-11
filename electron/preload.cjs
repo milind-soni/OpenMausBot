@@ -79,6 +79,10 @@ function hearRailLook(cb) {
 const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
 let railUnread = null;
 if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
+// And where the rail's places sit as tabs in the top bar of the page beside, in the window's points: null at its left edge.
+const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(room.x), width: Number(room.width), height: Number(room.height) } : null);
+let railTabs = null;
+if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -258,7 +262,8 @@ const bridge = {
   // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
     state: () => ipcRenderer.invoke("rail:offer").then(railState),
-    drawsFrame: (drawn) => ipcRenderer.invoke("rail:draws-frame", drawn !== false),
+    drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
+    tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
     setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
     onState: (cb) => {
@@ -288,6 +293,12 @@ const bridge = {
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
+      onTabs: (cb) => {
+        const handler = (_event, room) => cb(tabsRoomOf(room));
+        ipcRenderer.on("rail:tabs", handler);
+        cb(railTabs);
+        return () => ipcRenderer.removeListener("rail:tabs", handler);
+      },
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
       onSkin: (cb) => hearRailLook((look) => cb(look.skin)),

@@ -472,6 +472,15 @@ export class SessionRegistry {
     return this.sessions.some((session) => session.audience === "guest");
   }
 
+  /** Someone other than the server's own person or a team member may sign in: a guest, or a chat-only device not
+   * shared to the person's own devices, has signed in or holds a code or link that has not expired yet. */
+  guestMaySignIn(): boolean {
+    this.prune();
+    const other = (one: { scopes: Scope[]; audience?: ShareAudience }, member: boolean) =>
+      one.audience === "guest" || (!member && !one.scopes.includes("admin") && one.audience !== "own");
+    return this.sessions.some((session) => other(session, session.teamRole !== undefined)) || this.pairings.some((pairing) => other(pairing, pairing.member !== undefined));
+  }
+
   /** The home network addresses an open link or a session that can still sign in was made for. */
   homeAddresses(): string[] {
     this.prune();
