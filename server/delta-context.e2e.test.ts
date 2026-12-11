@@ -1288,7 +1288,7 @@ it("replays a result that reaches an engine switched in before it arrived with t
 }, { codex: {} }), hostTimeout(90_000));
 
 // A `git` on PATH that holds its first command while `hold` exists, so a turn's checkpoint waits inside turn setup.
-const holdingGit = (dataDir: string, hold: string, held: string) => {
+const holdingGit = (dataDir: string, hold: string, held: string, settled?: string) => {
   const real = (process.env.PATH ?? "").split(delimiter).map((dir) => join(dir, "git")).find((path) => existsSync(path));
   if (!real) throw new Error("this test needs git on PATH");
   const bin = join(dataDir, "fake-bin");
@@ -1298,11 +1298,15 @@ const holdingGit = (dataDir: string, hold: string, held: string) => {
     'import { existsSync, writeFileSync } from "node:fs";',
     'import { spawnSync } from "node:child_process";',
     "const args = process.argv.slice(2);",
+    "let blocked = false;",
     `if (args[0] !== "--version" && existsSync(${JSON.stringify(hold)})) {`,
+    "  blocked = true;",
     `  writeFileSync(${JSON.stringify(held)}, "held");`,
     `  while (existsSync(${JSON.stringify(hold)})) await new Promise((r) => setTimeout(r, 20));`,
     "}",
-    `process.exit(spawnSync(${JSON.stringify(real)}, args, { stdio: "inherit" }).status ?? 1);`,
+    `const status = spawnSync(${JSON.stringify(real)}, args, { stdio: "inherit" }).status ?? 1;`,
+    ...(settled ? [`if (blocked) writeFileSync(${JSON.stringify(settled)}, "settled");`] : []),
+    "process.exit(status);",
   ].join("\n"), { mode: 0o700 });
   return bin;
 };
@@ -1352,7 +1356,8 @@ it.skipIf(process.platform === "win32")("releases the checkpoint pin when Stop c
   await f.api(`/api/bots/${f.chief.id}`, { cwd: project }, "PATCH");
   const hold = join(f.dataDir, "cancel-git.hold");
   const held = join(f.dataDir, "cancel-git.held");
-  await f.restart(() => {}, "SIGTERM", { PATH: [holdingGit(f.dataDir, hold, held), dirname(process.execPath)].join(delimiter) });
+  const settled = join(f.dataDir, "cancel-git.settled");
+  await f.restart(() => {}, "SIGTERM", { PATH: [holdingGit(f.dataDir, hold, held, settled), dirname(process.execPath)].join(delimiter) });
   await warmUp(f);
   const shadows = join(f.dataDir, "checkpoints", f.chief.id);
   const shadow = join(shadows, readdirSync(shadows).find((name) => existsSync(join(shadows, name, ".git")))!, ".git");
@@ -1364,6 +1369,7 @@ it.skipIf(process.platform === "win32")("releases the checkpoint pin when Stop c
   await expect.poll(() => existsSync(held), { timeout: 20_000 }).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   rmSync(hold);
+  await expect.poll(() => existsSync(settled), { timeout: 20_000 }).toBe(true);
   await f.idle();
   await expect.poll(liveRefs, { timeout: 20_000 }).toBe("");
   expect(f.turns().filter((turn: any) => f.prompt(turn).includes("Stop this turn while its checkpoint is held"))).toHaveLength(0);

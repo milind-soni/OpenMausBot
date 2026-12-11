@@ -229,7 +229,8 @@ describe("harness HTTP API", () => {
       }, { timeout: 15_000 }).toHaveLength(1);
       const messages = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=100`)).body.messages;
       const warning = messages.find((message: { tool?: { name?: string } }) => message.tool?.name?.includes("app allowlist is too large"));
-      expect(warning.tool).toMatchObject({ ok: false });
+      expect(warning.tool).toMatchObject({ ok: true, nameCode: "chat.notice.appAllowlistOversized" });
+      expect(warning.tool.name).toContain(bot.name);
       expect(warning.tool.name).toContain("permissions are still enforced on every call");
     } finally {
       if (botId) {

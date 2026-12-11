@@ -319,11 +319,11 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
 
     /** The connected-apps bridges of a turn: the team's, and in a turn that acts for a member their own beside it.
      * `names`: how the engine spells the app tools' names. */
-    async appsIntegrations(bot: Bot, threadId: string, generation: string, names: "dotted" | "plain" = "plain"): Promise<{ composio?: Integration; composioOwn?: Integration }> {
+    async appsIntegrations(bot: Bot, threadId: string, generation: string, names: "dotted" | "plain" = "plain", onOversized?: () => void): Promise<{ composio?: Integration; composioOwn?: Integration }> {
       const cfg = deps.cfg();
       const out: { composio?: Integration; composioOwn?: Integration } = {};
       let warned = false;
-      const onAllowlistOversized = () => { if (warned) return; warned = true; deps.onAllowlistOversized?.(bot.id, threadId); };
+      const onAllowlistOversized = () => { if (warned) return; warned = true; if (onOversized) onOversized(); else deps.onAllowlistOversized?.(bot.id, threadId); };
       const base = { harnessUrl: deps.harnessUrl, botId: bot.id, threadId, connectorTools: advertisedGrants(bot.connectorTools, appSandboxAllowed(bot) && deps.fullAccess?.(bot.id, threadId) === true), onAllowlistOversized };
       const shared = await deps.composio.mcpIntegration(cfg, { ...base, commsToken: deps.mint({ botId: bot.id, threadId, generation }) });
       if (shared) out.composio = await withAppTools(shared, bot, names);

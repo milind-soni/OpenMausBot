@@ -31,8 +31,7 @@ describe("pre-dispatch mounts", () => {
     const preparing = prepareTurnMounts(() => apps.promise, () => customMcp.promise);
     const observed = preparing.then(() => { settled = true; }, (error) => { settled = true; throw error; });
     apps.reject(new Error("apps failed"));
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
     customMcp.resolve("signed in");
     await expect(observed).rejects.toThrow("apps failed");
