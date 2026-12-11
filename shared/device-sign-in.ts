@@ -1,13 +1,13 @@
 // Where a person enters the one-time code that signs an engine's CLI in on
 // the machine running OpenMausBot (`codex login --device-auth`, `grok login
-// --device-auth`, `kimi login`),
+// --device-auth`, `kimi login`, `mcode login`),
 // or, for a sign-in that shows no code (Grok Build's SDK login), the one link
 // that finishes it. The server reads the page and
 // the code from the CLI's output with these rules, and the app checks them again
 // before it shows a link. Neither ever turns arbitrary output into a link, or lets
 // a token ride along in one.
 
-export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "grokBuild";
+export type DeviceSignInProvider = "codex" | "grok" | "kimi" | "minimax" | "grokBuild";
 
 const CODEX_PAGE = "https://auth.openai.com/codex/device";
 
@@ -66,6 +66,21 @@ const RULES: Record<DeviceSignInProvider, {
     },
     code: /^[A-Z0-9]{4,12}(?:-[A-Z0-9]{2,12}){0,3}$/,
     label: /^[^:]*\b(?:login|code):\s+/i,
+  },
+  minimax: {
+    // MiniMax's account hosts for both regions (minimax.io, minimax.cn, minimaxi.com). @minimax-ai/code 0.8.8 prints
+    // "Open: <page>" and "Code: <code>"; the page is MiniMax's complete link plus the CLI's own tracking values, so
+    // only a user_code is kept of its query, as for Kimi.
+    page: (value) => {
+      const url = providerPage(value, /(^|\.)(minimax\.(io|cn)|minimaxi\.com)$/);
+      if (!url) return null;
+      const code = url.searchParams.get("user_code");
+      url.search = "";
+      if (code !== null) url.searchParams.set("user_code", code);
+      return url.href;
+    },
+    code: /^[A-Za-z0-9]{4,12}(?:-[A-Za-z0-9]{2,12}){0,3}$/,
+    label: /^(?:open|code):\s+/i,
   },
   // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
   grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },

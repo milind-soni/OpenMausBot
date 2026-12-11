@@ -16,6 +16,7 @@ import { join } from "node:path";
 
 import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
 import { userHome } from "../../env-path.ts";
+import type { DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
 
@@ -24,7 +25,7 @@ const AGENT_DEFAULT = { id: "agent-default", label: "MiniMax Code default" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [AGENT_DEFAULT] };
 const SPAWN_ARGS = ["acp"];
 const SIGN_IN = "mcode login";
-const LOGIN_NOTE = `MiniMax Code is not signed in. Run ${SIGN_IN} (add --region global outside mainland China), or save a MiniMax API key with mcode provider set-minimax-key, then check again.`;
+const LOGIN_NOTE = "MiniMax Code is not signed in to your MiniMax account. Choose Sign in to MiniMax under Settings → AI → MiniMax Code.";
 // Set every turn: the CLI opens on `auto`, which must never skip the app's approvals.
 const MODE_OPTION = "permissionMode";
 const MODE_ASK = "default";
@@ -64,6 +65,28 @@ export function minimaxCodeSignedIn(env: Record<string, string | undefined>): bo
   return savedApiKey(dataDir) || hasLogin(join(dataDir, "auth"), 4);
 }
 
+/** Never the CLI's own words, which may carry tokens. */
+function minimaxCodeLoginFailure(output: string): string {
+  if (/expired|timed out/i.test(output)) return "The MiniMax sign-in code expired. Start sign-in again for a new code.";
+  if (/denied|cancel/i.test(output)) return "MiniMax sign-in was declined in the browser. Start sign-in again to try once more.";
+  return "MiniMax Code sign-in did not finish. Check the connection, then try again.";
+}
+
+/** `mcode login --no-browser`, MiniMax's device-code login (@minimax-ai/code 0.8.8): it prints "Open: <page>" and
+ * "Code: <code>", then waits for the person to approve in their browser. The app shows that page and code, so the
+ * CLI never opens a browser on the machine running it; the region is the CLI's default (global). */
+export const MINIMAX_CODE_DEVICE_SIGN_IN: DeviceSignIn = {
+  provider: "minimax",
+  product: "MiniMax Code",
+  account: "MiniMax",
+  homeEnv: "MINIMAX_DATA_DIR",
+  homeDir: ".minimax",
+  loginArgs: ["login", "--no-browser"],
+  install: "Install it from Settings when this server has npm, or with npm install -g @minimax-ai/code, then try again.",
+  failure: minimaxCodeLoginFailure,
+  signedIn: minimaxCodeSignedIn,
+};
+
 const DISCOVERY: AcpDiscoveryOptions = { passthrough: AGENT_DEFAULT, exitGraceMs: 1_000 };
 
 export function resolveMinimaxCodeModels(env: Record<string, string | undefined>, config: Pick<AcpConfig, "cli">): Promise<ModelCatalog> {
@@ -100,13 +123,14 @@ const SUPPORT: AcpSupport = {
     docsUrl: "https://github.com/MiniMax-AI/minimax-code",
     signInCommand: SIGN_IN,
   },
+  deviceSignIn: MINIMAX_CODE_DEVICE_SIGN_IN,
   spawnArgs: () => SPAWN_ARGS,
   resolveModels: (env, config) => resolveMinimaxCodeModels(env, config),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },
   modelVariants: true,
-  // initialize offers no auth methods; both sign-ins happen in a terminal (see header).
+  // initialize offers no auth methods: Settings signs in with `mcode login` (MINIMAX_CODE_DEVICE_SIGN_IN) instead.
   pickAuthMethod: () => null,
   authFailure: "continue",
   isAuthenticated: (env) => minimaxCodeSignedIn(env),
