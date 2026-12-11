@@ -608,4 +608,135 @@ describe("remote MCP probe", () => {
       }
     });
   }
+
+  it.each(["2025-11-25", "2025-06-18"] as const)("connects to a server that requires mcp-protocol-version %s", async (required) => {
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            result: { protocolVersion: required, capabilities: { tools: {} }, serverInfo: { name: "strict-rev", version: "1" } },
+          }));
+          return;
+        }
+        const sent = req.headers["mcp-protocol-version"];
+        if (sent !== required) {
+          res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id ?? null,
+            error: { code: -32022, message: "Unsupported protocol version", data: { supported: [required], requested: sent } },
+          }));
+          return;
+        }
+        if (frame.method === undefined) return void res.writeHead(202).end();
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { tools } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      await expect(probeMcpServer({ type: "http", url, headers: { Authorization: "Bearer tok-strict" }, enabled: false }, 2_000))
+        .resolves.toEqual({ ok: true, tools });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("surfaces redacted JSON error details on HTTP 400 responses", async () => {
+    const secret = "secret-header-token-99";
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "strict", version: "1" } },
+          }));
+          return;
+        }
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: frame.id ?? null,
+          error: { code: -32022, message: `Bad request for ${secret}`, data: { supported: ["2025-11-25"] } },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      const result = await probeMcpServer({ type: "http", url, headers: { Authorization: `Bearer ${secret}` }, enabled: false }, 2_000);
+      expect(result).toEqual({
+        ok: false,
+        error: "The server answered HTTP 400: Bad request for [redacted] (supported: 2025-11-25)",
+      });
+      expect(JSON.stringify(result)).not.toContain(secret);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("redacts short auth payloads and secrets crossing the display truncation boundary", async () => {
+    const shortToken = "abc123";
+    const crossingSecret = "tok-crossing-300-boundary-secret";
+    const padded = `${"x".repeat(260)} ${crossingSecret}`;
+    let count = 0;
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "strict", version: "1" } },
+          }));
+          return;
+        }
+        count += 1;
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: frame.id ?? null,
+          error: { code: -32022, message: count === 1 ? `Rejected credential ${shortToken}` : padded },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      const shortResult = await probeMcpServer({ type: "http", url, headers: { Authorization: `Bearer ${shortToken}` }, enabled: false }, 2_000);
+      expect(shortResult).toEqual({ ok: false, error: "The server answered HTTP 400: Rejected credential [redacted]" });
+      expect(JSON.stringify(shortResult)).not.toContain(shortToken);
+
+      const boundaryResult = await probeMcpServer({ type: "http", url, headers: { Authorization: `Bearer ${crossingSecret}` }, enabled: false }, 2_000);
+      expect(boundaryResult.ok).toBe(false);
+      if (!boundaryResult.ok) {
+        expect(boundaryResult.error).not.toContain("tok-crossing");
+        expect(boundaryResult.error).toContain("x".repeat(200));
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("keeps an HTTP 403 keys verdict when the probe deadline expires while reading a stalled error body", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.write("{\"error\":\"forbidden");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+      const result = await probeMcpServer({ type: "http", url, headers: { "X-Api-Key": "k" }, enabled: false }, 150);
+      expect(result).toEqual({
+        ok: false,
+        error: "The server didn't accept the keys (HTTP 403). Check the header values.",
+        reason: "keys",
+        status: 403,
+      });
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });
