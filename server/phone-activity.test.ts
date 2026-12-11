@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { activityRegistrationSchema, FALLBACK_VISUAL, PhoneActivity } from "./phone-activity.ts";
+import { activityRegistrationSchema, cardChoices, FALLBACK_VISUAL, PhoneActivity } from "./phone-activity.ts";
 import { PhonePush, PUSH_DEVICE_LOW_MAX } from "./phone-push.ts";
 
 const CREDENTIAL = `omb_install_${"a".repeat(22)}.${"b".repeat(43)}`;
 const START = "5a".repeat(40);
 const ACT = "ac".repeat(40);
+const ACT_2 = "ad".repeat(40);
 const FCM = `fcmInstance_1:APA91b${"x".repeat(140)}`;
 const IPHONE = "session:iphone";
 const ANDROID = "companion:android";
@@ -23,7 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
-function harness(options: { enabled?: boolean; available?: boolean; live?: Set<string>; openAsks?: Set<string>; answers?: Array<{ status: number; error?: string }> } = {}) {
+function harness(options: { enabled?: boolean; available?: boolean; live?: Set<string>; openAsks?: Set<string>; card?: (botId: string) => string | undefined; answers?: Array<{ status: number; error?: string }> } = {}) {
   const calls: Call[] = [];
   const answers = [...(options.answers ?? [])];
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -44,20 +45,21 @@ function harness(options: { enabled?: boolean; available?: boolean; live?: Set<s
     log: () => {},
   });
   const openAsks = options.openAsks ?? new Set<string>();
-  const bots = new Map<string, { name: string; busy: boolean; threadId: string }>([["bot_1", { name: "Scout", busy: false, threadId: "th_1" }]]);
+  const bots = new Map<string, { name: string; busy: boolean; threadId: string }>([["bot_1", { name: "Scout", busy: false, threadId: "th_1" }], ["bot_2", { name: "PostHog", busy: false, threadId: "th_2" }]]);
   let clock = 1_000_000;
   const activity = new PhoneActivity({
-    dataDir, push, hasOpenAsk: (botId) => openAsks.has(botId), bot: (botId) => bots.get(botId), botOfThread: (threadId) => (threadId.startsWith("th_") ? "bot_1" : undefined),
+    dataDir, push, hasOpenAsk: (botId) => openAsks.has(botId), askChoices: (botId) => { const card = options.card?.(botId); return card ? cardChoices(botId === "bot_2" ? "th_2" : "th_ask", card) : undefined; }, bot: (botId) => bots.get(botId), botOfThread: (threadId) => (threadId === "th_2" ? "bot_2" : threadId.startsWith("th_") ? "bot_1" : undefined),
     now: () => clock, log: () => {}, timers: { set: () => ({}), clear: () => {} },
     ...(options.available === undefined ? {} : { available: () => options.available! }),
   });
   const activityCalls = () => calls.filter((call) => call.path.endsWith("/push/activity")).map((call) => call.body);
   /** The bot works (or stops), a frame says so, and its frames settle. */
-  const step = async (change: { busy?: boolean; ask?: boolean; name?: string }, payload: Record<string, unknown> = { kind: "bot", bot: { id: "bot_1" } }, reaches: (key: string) => boolean = () => true) => {
-    const bot = bots.get("bot_1")!;
-    bots.set("bot_1", { ...bot, ...(change.busy === undefined ? {} : { busy: change.busy }), ...(change.name ? { name: change.name } : {}) });
-    if (change.ask === true) openAsks.add("bot_1");
-    if (change.ask === false) openAsks.delete("bot_1");
+  const step = async (change: { bot?: string; busy?: boolean; ask?: boolean; name?: string }, payload: Record<string, unknown> = { kind: "bot", bot: { id: change.bot ?? "bot_1" } }, reaches: (key: string) => boolean = () => true) => {
+    const botId = change.bot ?? "bot_1";
+    const bot = bots.get(botId)!;
+    bots.set(botId, { ...bot, ...(change.busy === undefined ? {} : { busy: change.busy }), ...(change.name ? { name: change.name } : {}) });
+    if (change.ask === true) openAsks.add(botId);
+    if (change.ask === false) openAsks.delete(botId);
     activity.offer(payload, reaches);
     await activity.flushNow();
   };
@@ -95,7 +97,7 @@ describe("registering a phone's activities", () => {
       { v: 1, platform: "apns", purpose: "activity-start", token: START, environment: "production" },
       { v: 1, platform: "apns", purpose: "activity", token: ACT, environment: "production" },
     ]);
-    expect(activity.registration(IPHONE)).toEqual({ scheme: "openmausbot", headlines: HEADLINES, ongoing: false, kinds: ["needsYou", "working"], activities: ["bot_1"], canStart: true });
+    expect(activity.registration(IPHONE)).toEqual({ scheme: "openmausbot", headlines: HEADLINES, ongoing: false, kinds: ["needsYou", "working"], activities: ["bot_1"], canStart: true, answers: false });
     expect(JSON.stringify(activity.registration(IPHONE))).not.toContain(ACT);
     await activity.register(IPHONE, registration({ startToken: START }));
     expect(calls.at(-1)).toEqual({ path: "/v1/installations/self/push/unregister", body: { v: 1, platform: "apns", token: ACT } });
@@ -250,5 +252,162 @@ describe("pushing a bot's activity while the app is closed", () => {
     expect(earlier).toHaveLength(2);
     for (const body of earlier) expect(["version", "ask", "status", "waiting"].some((field) => field in body)).toBe(false);
     expect(activityRegistrationSchema.safeParse({ scheme: "openmausbot", headlines: HEADLINES, statuses: { ...statuses, working: "Work\ning" } }).success).toBe(false);
+  });
+
+  const STATUSES = { working: "Working", needsYou: { approval: "Needs your approval", question: "Has a question", signIn: "Needs you to sign in", other: "Needs you" } };
+  const card = (requestId: string, options: string[], extra: Record<string, unknown> = {}) => JSON.stringify({ title: "PRIVATE which file should I delete?", requestId, options, ...extra });
+
+  it.each([
+    ["approval", "approval"], ["question", "question"], ["sign-in", "signIn"],
+  ] as const)("starts an activity on a closed phone when a bot's %s waits on the person", async (kind, ask) => {
+    const { activity, activityCalls, step } = harness();
+    await activity.register(IPHONE, registration({ startToken: START, statuses: STATUSES }));
+    await step({ ask: true }, notify(kind));
+    expect(activityCalls().map((body) => [body.token, body.event, body.alert, (body.activity as { kind: string; ask: string }).kind, (body.activity as { ask: string }).ask])).toEqual([[START, "start", true, "needsYou", ask]]);
+  });
+
+  it("starts one for a bot that waits on the person with no notification of its own", async () => {
+    const { activity, activityCalls, step } = harness();
+    await activity.register(IPHONE, registration({ startToken: START, statuses: STATUSES }));
+    await step({ ask: true });
+    expect(activityCalls().map((body) => [body.event, (body.activity as { ask: string; status: string }).ask, (body.activity as { status: string }).status])).toEqual([["start", "other", "Needs you"]]);
+  });
+
+  it("carries the waiting card's choices to a phone that answers from the activity, and to no other", async () => {
+    const { activity, activityCalls, step } = harness({ card: () => card("req_1", ["Option A", "Option B"]) });
+    await activity.register(IPHONE, registration({ startToken: START, statuses: STATUSES, answers: true }));
+    await activity.register(ANDROID, registration({ startToken: ACT, statuses: STATUSES }));
+    await step({ ask: true }, notify("question"));
+    const [answering, earlier] = [START, ACT].map((token) => activityCalls().find((body) => body.token === token)!.activity as Record<string, unknown>);
+    expect(answering).toMatchObject({
+      ask: "question", link: "openmausbot://chat/th_ask",
+      request: { threadId: "th_ask", requestId: "req_1", permission: false },
+      answers: [{ label: "Option A", refusal: false }, { label: "Option B", refusal: false }],
+    });
+    expect("answers" in earlier! || "request" in earlier!).toBe(false);
+    expect(JSON.stringify(activityCalls())).not.toContain("PRIVATE");
+  });
+
+  it("reads an approval's choices as allow and deny, and leaves a card a button cannot answer to the chat", () => {
+    expect(cardChoices("th_1", card("req_2", ["Deny", "Allow"], { tool: "Bash" }))).toEqual({
+      request: { threadId: "th_1", requestId: "req_2", permission: true },
+      answers: [{ label: "Deny", refusal: true }, { label: "Allow", refusal: false }],
+    });
+    expect(cardChoices("th_1", card("req_2", ["a", "b", "c", "d"]))?.answers).toHaveLength(3);
+    for (const unfit of [card("req_2", ["x".repeat(61)]), card("req_2", ["two\nlines"]), card("req_2", []), card("req_2", ["Use"], { detail: { skillRequest: {} } }), JSON.stringify({ options: ["Allow"] }), "not json"]) {
+      expect(cardChoices("th_1", unfit), unfit).toBeUndefined();
+    }
+  });
+
+  it("updates the activity when the bot asks something new while it still waits", async () => {
+    let requestId = "req_1";
+    const { activity, activityCalls, step } = harness({ card: () => card(requestId, ["Yes", "No"]) });
+    await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }], statuses: STATUSES, answers: true }));
+    await step({ ask: true }, notify("question"));
+    await step({ ask: true }, notify("question"));
+    requestId = "req_2";
+    await step({ ask: true }, notify("question"));
+    expect(activityCalls().map((body) => [body.event, (body.activity as { request: { requestId: string } }).request.requestId])).toEqual([["update", "req_1"], ["update", "req_2"]]);
+  });
+
+  it("starts a new activity when the one the phone registered for the bot is gone", async () => {
+    const { activity, activityCalls, step } = harness({ answers: [{ status: 410, error: "push_device_unregistered" }] });
+    await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }], startToken: START }));
+    await step({ ask: true }, notify("approval"));
+    expect(activityCalls().map((body) => [body.token, body.event])).toEqual([[ACT, "update"], [START, "start"]]);
+  });
+
+  it("still tells the person a bot needs them after an hour of working updates used the lower cap", async () => {
+    const { push, activity, activityCalls, step } = harness();
+    await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }] }));
+    for (let index = 0; index < PUSH_DEVICE_LOW_MAX; index += 1) await push.callFor(IPHONE, "/v1/installations/self/push/activity", {});
+    await step({ busy: true });
+    expect(activityCalls()).toHaveLength(PUSH_DEVICE_LOW_MAX);
+    await step({ ask: true }, notify("approval"));
+    expect(activityCalls()).toHaveLength(PUSH_DEVICE_LOW_MAX + 1);
+    expect(activityCalls().at(-1)).toMatchObject({ token: ACT, event: "update", activity: { kind: "needsYou" } });
+  });
+
+  it("sends the ask without its choices to a relay that refuses them", async () => {
+    const { activity, activityCalls, step } = harness({ card: () => card("req_1", ["Yes", "No"]), answers: [{ status: 400, error: "invalid_request" }] });
+    await activity.register(IPHONE, registration({ startToken: START, statuses: STATUSES, answers: true }));
+    await step({ ask: true }, notify("question"));
+    expect(activityCalls().map((body) => [body.event, "answers" in (body.activity as object), "request" in (body.activity as object)])).toEqual([["start", true, true], ["start", false, false]]);
+  });
+});
+
+describe("an iPhone's one island", () => {
+  const STATUSES = { working: "Working", needsYou: { approval: "Needs your approval", question: "Has a question", signIn: "Needs you to sign in", other: "Needs you" } };
+  const card = (requestId: string, options: string[]) => JSON.stringify({ title: "PRIVATE tea or coffee?", requestId, options });
+  const shown = (body: Record<string, unknown>) => {
+    const activity = body.activity as { botId: string; kind: string; request?: { requestId: string }; answers?: Array<{ label: string }> };
+    return [body.token, body.event, activity.botId, activity.kind, activity.request?.requestId, activity.answers?.map((answer) => answer.label)];
+  };
+
+  it("shows another bot's new ask on the activity the phone holds, starts none, and goes back when it is answered", async () => {
+    const { activity, activityCalls, step, tick } = harness({ card: (botId) => (botId === "bot_1" ? card("req_1", ["Tea", "Coffee"]) : undefined) });
+    await activity.register(IPHONE, registration({ startToken: START, activities: [{ botId: "bot_2", token: ACT }], statuses: STATUSES, answers: true }));
+    await step({ bot: "bot_2", ask: true });
+    tick(60_000);
+    await step({ ask: true }, notify("question"));
+    tick(60_000);
+    await step({ ask: false });
+    expect(activityCalls().map(shown)).toEqual([
+      [ACT, "update", "bot_2", "needsYou", undefined, undefined],
+      [ACT, "update", "bot_1", "needsYou", "req_1", ["Tea", "Coffee"]],
+      [ACT, "update", "bot_2", "needsYou", undefined, undefined],
+    ]);
+    expect(JSON.stringify(activityCalls())).not.toContain("PRIVATE");
+  });
+
+  it("moves to a bot still working when the one it shows stops, and ends only when none is left", async () => {
+    const { activity, activityCalls, step, tick } = harness();
+    await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }] }));
+    await step({ busy: true });
+    tick(1_000);
+    await step({ bot: "bot_2", busy: true });
+    await step({ busy: false });
+    await step({ bot: "bot_2", busy: false });
+    expect(activityCalls().map(shown).map((row) => row.slice(0, 4))).toEqual([
+      [ACT, "update", "bot_1", "working"],
+      [ACT, "update", "bot_2", "working"],
+      [ACT, "end", "bot_2", "working"],
+    ]);
+    expect(activity.registration(IPHONE)?.activities).toEqual([]);
+  });
+
+  it("puts a card to answer over a newer wait without one, and the newest card first", async () => {
+    let posthogCard: string | undefined;
+    const { activity, activityCalls, step, tick } = harness({ card: (botId) => (botId === "bot_1" ? card("req_1", ["Yes", "No"]) : posthogCard) });
+    await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }], statuses: STATUSES, answers: true }));
+    await step({ ask: true }, notify("question"));
+    tick(1_000);
+    await step({ bot: "bot_2", ask: true });
+    expect(activityCalls()).toHaveLength(1);
+    tick(1_000);
+    posthogCard = card("req_2", ["Connect", "Skip"]);
+    await step({ bot: "bot_2", ask: true });
+    await step({ bot: "bot_1", busy: true });
+    expect(activityCalls().map(shown).map((row) => row.slice(2, 5))).toEqual([["bot_1", "needsYou", "req_1"], ["bot_2", "needsYou", "req_2"]]);
+  });
+
+  it("starts an activity for an ask only while the phone has registered none, once per bot", async () => {
+    let requestId = "req_1";
+    const { activity, activityCalls, step } = harness({ card: (botId) => (botId === "bot_2" ? card(requestId, ["Yes", "No"]) : undefined) });
+    await activity.register(IPHONE, registration({ startToken: START, statuses: STATUSES, answers: true }));
+    await step({ bot: "bot_2", ask: true });
+    requestId = "req_2";
+    await step({ bot: "bot_2", ask: true });
+    await activity.register(IPHONE, registration({ startToken: START, activities: [{ botId: "bot_2", token: ACT }], statuses: STATUSES, answers: true }));
+    await step({ ask: true }, notify("approval"));
+    expect(activityCalls().map(shown).map((row) => row.slice(0, 3))).toEqual([[START, "start", "bot_2"], [ACT, "update", "bot_2"]]);
+  });
+
+  it("brings a phone that kept an activity per bot down to the one", async () => {
+    const { activity, activityCalls, step } = harness();
+    await activity.register(IPHONE, registration({ activities: [{ botId: "bot_1", token: ACT }, { botId: "bot_2", token: ACT_2 }] }));
+    await step({ bot: "bot_2", ask: true });
+    expect(activityCalls().map(shown).map((row) => row.slice(0, 4))).toEqual([[ACT, "end", "bot_1", "working"], [ACT_2, "update", "bot_2", "needsYou"]]);
+    expect(activity.registration(IPHONE)?.activities).toEqual(["bot_2"]);
   });
 });
