@@ -167,7 +167,7 @@ export function createRoomPlanStore(deps: {
     },
     prompt(groupId: string, options: { tool: boolean; handoff: boolean }): string {
       const current = snapshot(groupId);
-      if (!options.tool && !current.summary && !current.pages.length) return "";
+      if (!current.summary && !current.pages.length && !(options.tool && options.handoff)) return "";
       const pages = current.pages.map((page) => `${page.title} [${page.slug}]${page.kind === "handoff" ? " (handoff)" : ""}`).join("; ");
       const lines = ["\n\nRoom plan (shared by every bot in this group):"];
       if (current.summary) lines.push(`Summary: ${current.summary}`);
