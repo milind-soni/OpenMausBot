@@ -160,12 +160,29 @@ describe("importing a plugin folder", () => {
     expect(names()).toEqual([]);
   });
 
-  it("refuses a plugin that holds a file twice, whose review could not say which one is added", async () => {
+  it.each(["release-kit\\skills\\tagger\\skill.md", "release-kit/skills/tagger/SKILL.md/"])("refuses a plugin that holds a file twice, the second time as %s", async (path) => {
+    const { plugin } = await send("/import", "POST", asFiles(PLUGIN));
     const { files } = asFiles(PLUGIN);
-    const twice = { ...asFiles({ "skills/tagger/SKILL.md": skill("tagger", "Other text.") }).files[0]!, path: "release-kit\\skills\\tagger\\skill.md" };
+    const twice = { ...asFiles({ "skills/tagger/SKILL.md": skill("tagger", "Other text.") }).files[0]!, path };
 
-    const answer = await send("/import", "POST", { files: [...files, twice] });
-    expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("more than once") });
+    for (const pluginDigest of [undefined, plugin!.digest]) {
+      const answer = await send("/import", "POST", { files: [twice, ...files], pluginDigest });
+      expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("more than once") });
+    }
+    expect(names()).toEqual([]);
+  });
+
+  it("accepts the reviewed files in another order", async () => {
+    const { plugin } = await send("/import", "POST", asFiles(PLUGIN));
+
+    expect(await send("/import", "POST", { files: asFiles(PLUGIN).files.reverse(), pluginDigest: plugin!.digest })).toMatchObject({ status: 201 });
+    expect(names()).toEqual(["changelog", "tagger"]);
+  });
+
+  it("refuses a zip whose manifest is too large to read, instead of adding its skills without a review", async () => {
+    const answer = await send("/import", "POST", asZip({ ...PLUGIN, ".claude-plugin/plugin.json": manifest({ padding: "x".repeat(2 * 1024 * 1024) }) }));
+
+    expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("too large") });
     expect(names()).toEqual([]);
   });
 

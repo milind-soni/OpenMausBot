@@ -5,9 +5,8 @@ import { z } from "zod";
 
 import type { PluginNotAdded, PluginReview } from "../shared/workspace-skills.ts";
 import { isSkillScript, prepareSkillFolder, skillFileText, type SkillFolderFile } from "./skill-folder.ts";
-import { splitSkillArchive } from "./workspace-skills-archive.ts";
+import { isPluginManifest, PLUGIN_MANIFEST as MANIFEST, splitSkillArchive } from "./workspace-skills-archive.ts";
 
-const MANIFEST = ".claude-plugin/plugin.json";
 /** Read for the review only: a skill never takes them in. */
 const PLUGIN_ONLY = /(?:^|\/)(?:\.claude-plugin\/|\.mcp\.json$)/;
 const NAMES_SHOWN = 50;
@@ -44,13 +43,11 @@ function digestOf(files: readonly SkillFolderFile[]): string {
   return hash.digest("hex");
 }
 
-/** The plugin an upload is: one manifest, at the top or in a folder that holds everything. Null for an upload without a
- * manifest, which is imported as loose skills. */
 export function readPluginUpload(entries: readonly SkillFolderFile[]): PluginUpload | { error: string } | null {
   const clean = entries
-    .map((entry) => ({ ...entry, path: entry.path.replace(/\\/g, "/").replace(/^\/+/, "") }))
+    .map((entry) => ({ ...entry, path: entry.path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") }))
     .filter((entry) => !entry.path.startsWith("__MACOSX/") && !entry.path.endsWith(".DS_Store"));
-  const manifests = clean.filter((entry) => entry.path === MANIFEST || entry.path.endsWith(`/${MANIFEST}`));
+  const manifests = clean.filter((entry) => isPluginManifest(entry.path));
   if (!manifests.length) return null;
   const seen = new Set<string>();
   for (const { path } of clean) {
@@ -111,7 +108,6 @@ function jsonNames(files: readonly SkillFolderFile[], file: string, declared: un
   ];
 }
 
-/** The files a plugin that is itself one skill keeps: all but its commands, agents, hooks and MCP servers. */
 function withoutOtherParts(files: readonly SkillFolderFile[], { commands, agents, hooks, mcpServers }: PluginUpload["manifest"]): SkillFolderFile[] {
   const places = ["commands", "agents", "hooks", ...[commands, agents, hooks, mcpServers].flatMap(stringsIn)].filter((place) => place !== "");
   return files.filter((file) => !places.some((place) => under(file.path, place)));

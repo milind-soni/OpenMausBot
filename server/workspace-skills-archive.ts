@@ -15,6 +15,8 @@ export interface ExtractedSkillBundle {
 const ARCHIVE_MAX_BYTES = SKILL_FOLDER_LIMITS.bytes * 2;
 const ARCHIVE_MAX_ENTRIES = SKILL_FOLDER_LIMITS.files * 4;
 
+export const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
+export const isPluginManifest = (path: string) => path === PLUGIN_MANIFEST || path.endsWith(`/${PLUGIN_MANIFEST}`);
 export const SCRIPT_FILE_RE = /\.(?:mjs|js|cjs|ts|mts|cts|py|sh|bash|zsh|fish|ps1|rb|pl|php|lua)$/i;
 export const DOC_FILE_RE = /\.(?:md|markdown|txt|yaml|yml|json)$/i;
 
@@ -226,7 +228,10 @@ export function readSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): 
       if (!safeArchivePath(record.name)) continue;
       const clean = record.name;
       if (clean.startsWith("__MACOSX/") || clean.split("/").some((part) => part === ".DS_Store")) continue;
-      if (record.uncompressedBytes > SKILL_FOLDER_LIMITS.fileBytes) continue;
+      if (record.uncompressedBytes > SKILL_FOLDER_LIMITS.fileBytes) {
+        if (isPluginManifest(clean)) return { error: "This plugin's .claude-plugin/plugin.json is too large to read." };
+        continue;
+      }
       const content = readZipMemberSync(tempPath, record.member);
       if (!content) continue;
       totalBytes += content.length;
