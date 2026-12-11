@@ -32,4 +32,17 @@ describe("the one line a sidebar or a notification shows", () => {
   it("keeps a list item whose text starts with a dash", () => {
     expect(plainPreviewText("- -5 degrees outside")).toBe("-5 degrees outside");
   });
+
+  it.each([
+    ["use ``a ` b`` here", "use a ` b here"],
+    ["``**keep** and `tick` ``", "**keep** and `tick`"],
+    ["Run ``[name](target) ` --flag`` now", "Run [name](target) ` --flag now"],
+    ["two `a` and ``b ` c``", "two a and b ` c"],
+    ["use `a `` b` here", "use a `` b here"],
+    ["use ``a ``` b`` here", "use a ``` b here"],
+    ["use ``first `\nsecond`` here", "use first ` second here"],
+    ["use ``a`` and `b` here", "use a and b here"],
+  ])("keeps literal code between matching backtick runs in %j", (input, expected) => {
+    expect(plainPreviewText(input)).toBe(expected);
+  });
 });
