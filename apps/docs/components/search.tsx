@@ -1,5 +1,6 @@
 'use client';
 
+import { staticRoute } from '@/lib/shared';
 import {
   SearchDialog,
   SearchDialogClose,
@@ -18,7 +19,7 @@ import { useI18n } from 'fumadocs-ui/contexts/i18n';
 export default function DefaultSearchDialog(props: SharedProps) {
   const { locale } = useI18n();
   const { search, setSearch, query } = useDocsSearch({
-    client: staticClient({ locale }),
+    client: staticClient({ locale, from: `${staticRoute}/api/search` }),
   });
 
   return (

@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import { Provider } from '@/components/provider';
-import { appName, siteUrl } from '@/lib/shared';
+import { appName, siteUrl, staticRoute } from '@/lib/shared';
 import './global.css';
 
 const inter = Inter({ subsets: ['latin'] });
@@ -20,8 +20,8 @@ export const metadata: Metadata = {
     type: 'website',
   },
   icons: {
-    icon: '/app-icon.svg',
-    apple: '/app-icon.svg',
+    icon: `${staticRoute}/app-icon.svg`,
+    apple: `${staticRoute}/app-icon.svg`,
   },
 };
 
