@@ -1,0 +1,589 @@
+[
+  {
+    "name": "notion-create-pages",
+    "description": "Synthetic fixture only. No real account is attached.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "pages": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "properties": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "file_upload"
+                                ]
+                              },
+                              "file_upload": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id"
+                                ],
+                                "additionalProperties": {}
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "file_upload"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "content": {
+                "type": "string"
+              },
+              "template_id": {
+                "type": "string"
+              },
+              "as_template": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "cover": {
+                "type": "string"
+              },
+              "full_width": {
+                "type": "boolean"
+              },
+              "is_skill": {
+                "type": "boolean"
+              },
+              "preserve_internal_links": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "creation_mode": {
+          "type": "string",
+          "enum": [
+            "draft"
+          ]
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "memory"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "page_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "page_id"
+                  ]
+                }
+              },
+              "required": [
+                "page_id"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "database_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "database_id"
+                  ]
+                }
+              },
+              "required": [
+                "database_id"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data_source_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "data_source_id"
+                  ]
+                }
+              },
+              "required": [
+                "data_source_id"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "teamspace_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "teamspace_id"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "start"
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "end"
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "after_content"
+                  ]
+                },
+                "anchor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "anchor"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "before_content"
+                  ]
+                },
+                "anchor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "anchor"
+              ],
+              "additionalProperties": {}
+            }
+          ]
+        },
+        "allow_async": {
+          "type": "boolean"
+        },
+        "instructions_version": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pages"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "name": "notion-update-page",
+    "description": "Synthetic fixture only. No real account is attached.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "page_id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "enum": [
+            "update_properties",
+            "update_content",
+            "replace_content",
+            "insert_content",
+            "apply_template",
+            "update_verification"
+          ]
+        },
+        "properties": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "file_upload"
+                          ]
+                        },
+                        "file_upload": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "file_upload"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "full_width": {
+          "type": "boolean"
+        },
+        "small_text": {
+          "type": "boolean"
+        },
+        "new_str": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "content_updates": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "old_str": {
+                "type": "string",
+                "minLength": 1
+              },
+              "new_str": {
+                "type": "string"
+              },
+              "replace_all_matches": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "old_str",
+              "new_str"
+            ],
+            "additionalProperties": {}
+          }
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "start"
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "end"
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "after_content"
+                  ]
+                },
+                "anchor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "anchor"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "before_content"
+                  ]
+                },
+                "anchor": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "anchor"
+              ],
+              "additionalProperties": {}
+            }
+          ]
+        },
+        "allow_deleting_content": {
+          "type": "boolean"
+        },
+        "template_id": {
+          "type": "string"
+        },
+        "verification_status": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "unverified"
+          ]
+        },
+        "verification_expiry_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "icon": {
+          "type": "string"
+        },
+        "cover": {
+          "type": "string"
+        },
+        "is_skill": {
+          "type": "boolean"
+        },
+        "allow_async": {
+          "type": "boolean"
+        },
+        "instructions_version": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_id",
+        "command"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "name": "notion-fetch",
+    "description": "Synthetic fixture only. No real account is attached.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "include_transcript": {
+          "type": "boolean"
+        },
+        "include_discussions": {
+          "type": "boolean"
+        },
+        "include_file_urls": {
+          "type": "boolean"
+        },
+        "instructions_version": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "name": "notion-create-database",
+    "description": "Synthetic fixture only. No real account is attached.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "parent": {
+          "type": "object",
+          "properties": {
+            "page_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "page_id"
+              ]
+            }
+          },
+          "required": [
+            "page_id"
+          ],
+          "additionalProperties": {}
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "is_inline": {
+          "type": "boolean"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "database_type": {
+          "type": "string",
+          "enum": [
+            "tasks",
+            "projects",
+            "skills"
+          ]
+        },
+        "instructions_version": {
+          "type": "string"
+        },
+        "skill": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": {}
+    }
+  }
+]

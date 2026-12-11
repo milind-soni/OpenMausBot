@@ -1,3 +1,4 @@
+import { discoveryMaintenanceStatus, discoveryPilotStatus, pilotChildEnvironment, withDiscoveryPilot } from "../discovery-pilot.ts";
 // Provider instance registry — port of upstream's ProviderInstanceRegistryLive behavior, minus Effect.
 import { findCliCandidates } from "../env-path.ts";
 import { installNpmEngine, npmAvailable, serverInstallFor, standaloneLookupPath } from "../engine-install.ts";
@@ -261,10 +262,11 @@ export class ProviderRegistry {
       const live = withLocalContext(withUnaskedStops(withOwnSignIns(withEngineHomes(withBotMemoryCap(withEngineMemory(withEngineGate(withTurnScope(await driver.create({
         instanceId,
         displayName: entry.displayName ?? driver.metadata.displayName,
-        environment: entry.environment ?? {},
+        environment: pilotChildEnvironment(entry.environment ?? {}),
         enabled: entry.enabled ?? true,
         config,
       })))))), { entry, config })));
+      withDiscoveryPilot(live, entry.environment ?? {});
       this.shareSnapshot(live);
       this.watchTurns(instanceId, live);
       return { instanceId, live: decorate ? decorate(live) : live };
@@ -719,6 +721,8 @@ export class ProviderRegistry {
           driverKind: inst.driverKind,
           displayName: inst.displayName ?? inst.driverKind,
           snapshot,
+          discoveryPilot: discoveryPilotStatus(inst),
+          discoveryMaintenance: discoveryMaintenanceStatus(inst),
           models: inst.models,
           ...(inst.modelsUnconfirmed ? { modelsUnconfirmed: true, ...(inst.modelsUnreadable ? { modelsUnreadable: inst.modelsUnreadable } : {}) } : {}),
           capabilities: {

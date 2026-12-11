@@ -2,6 +2,7 @@
 // connected apps and the person's own servers. The session gives each relay its share in bytes and a file to record
 // the list it relays; the relay fits what it lists into the share, and the record sizes the share the next session
 // gives it.
+import { DIRECTORY_ENTRYPOINTS, TOOL_DIRECTORY_ENV } from "./drivers/external-tool-discovery.ts";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -49,12 +50,19 @@ export function recordToolList(path: string, tools: readonly ListedTool[]): void
 /** A relay's tools as the engine is shown them: recorded when the session asked, then fitted into its share. */
 export function toolsForSessionShare(tools: readonly unknown[], env: Record<string, string | undefined>, log?: (line: string) => void): unknown[] {
   const share = toolListShareFromEnv(env);
+  const directory = env[TOOL_DIRECTORY_ENV] === "1";
+  if (directory && (!tools.every(isTool) || DIRECTORY_ENTRYPOINTS.some((name) => !tools.some((tool) => isTool(tool) && tool.name === name)))) {
+    throw new Error("Discovery entrypoints were removed before fitting the tool list.");
+  }
   const path = env[TOOL_LIST_RECORD_ENV];
   if (share === undefined && !path) return [...tools];
   if (!tools.every(isTool)) return [...tools];
   if (path) recordToolList(path, tools);
   if (share === undefined) return [...tools];
   const fitted = fitToolListToShare(tools, share);
+  if (directory && (fitted.bytes > share || DIRECTORY_ENTRYPOINTS.some((name) => !fitted.tools.some((tool) => tool.name === name)))) {
+    throw new Error("The tool list share cannot hold its discovery entrypoints.");
+  }
   if (!fitted.fits) log?.(unfitNote(fitted, share));
   return fitted.tools;
 }
@@ -62,7 +70,7 @@ export function toolsForSessionShare(tools: readonly unknown[], env: Record<stri
 /** A tools/list result fitted the same way; anything else, or a page of a longer list, as it came. */
 export function toolsListResultForSessionShare(result: unknown, env: Record<string, string | undefined>, log?: (line: string) => void): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
-  if (toolListShareFromEnv(env) === undefined && !env[TOOL_LIST_RECORD_ENV]) return result;
+  if (toolListShareFromEnv(env) === undefined && !env[TOOL_LIST_RECORD_ENV] && env[TOOL_DIRECTORY_ENV] !== "1") return result;
   const listing = result as { tools?: unknown; nextCursor?: unknown };
   if (!Array.isArray(listing.tools) || listing.nextCursor !== undefined) return result;
   return { ...listing, tools: toolsForSessionShare(listing.tools, env, log) };

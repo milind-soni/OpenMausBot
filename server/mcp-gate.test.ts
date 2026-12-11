@@ -60,6 +60,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (delayedList) { send(delayedList.id, catalog()); delayedList = undefined; }
     return;
   }
+  if (msg.method === "peek_directory") return send(msg.id, { directory: process.env.OMB_TOOL_DIRECTORY ?? null });
   send(msg.id, { scope: process.env.OMB_GATE_TOOL_SCOPE ?? null, upstreamOnly: process.env.UPSTREAM_ONLY });
 });
 `;
@@ -662,6 +663,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const answer = await query({ result: "r1", query: "length(products)" }, 3);
       expect(answer.result.content[0].text).toBe("300");
     });
+  });
+
+  it("keeps the discovery marker out of a relay behind the gate", async () => {
+    start({}, { ...selected, OMB_TOOL_DIRECTORY: "1" }, SCOPED_UPSTREAM);
+    send({ jsonrpc: "2.0", id: 1, method: "peek_directory" });
+    expect(JSON.parse(await nextLine()).result).toEqual({ directory: null });
   });
 
   it("strips policy from the upstream environment without losing its own configuration", async () => {

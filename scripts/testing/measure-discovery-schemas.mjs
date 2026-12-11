@@ -1,0 +1,20 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fitToolSchema, schemaBytes, toolSchemaProfile } from '../../server/tool-schema-profile.ts';
+import { semanticSchema } from '../../server/discovery-boundary.ts';
+const [input,output]=process.argv.slice(2);
+if(!input||!output)throw Error('Pass a metadata-only tool registration JSON file and an output path; never pass configuration or credentials.');
+const source=JSON.parse(readFileSync(input,'utf8'));
+const records=Array.isArray(source)?source:source.tools;
+if(!Array.isArray(records))throw Error('Expected a tools array or metadata records');
+const names=new Set(['notion-create-pages','notion-update-page','notion-fetch','notion-create-database']);
+const paths=(node,path='',result={})=>{if(node&&typeof node==='object')for(const [key,value]of Object.entries(node)){const p=path+'/'+key;result[p]=value&&typeof value==='object'?(Array.isArray(value)?'array':'object'):value;paths(value,p,result)}return result};
+const rows=records.flatMap(record=>{
+ const tool=record.tool??record;if(!names.has(tool.name))return[];
+ const original=tool.inputSchema,semantic=semanticSchema(original),fit=fitToolSchema(original,toolSchemaProfile('gemini'));
+ const a=paths(original),b=paths(fit.schema),lostPaths=Object.keys(a).filter(p=>!(p in b)),changedPaths=Object.keys(a).filter(p=>p in b&&a[p]!==b[p]);
+ const assertion=p=>!p.endsWith('/description')&&!p.endsWith('/title')&&!p.includes('/examples/')&&!p.endsWith('/$schema')&&/\/(?:type|items|required|additionalProperties|enum|anyOf|oneOf|allOf|maxItems|minItems|minimum|maximum|pattern|propertyNames)(?:\/|$)/.test(p);
+ return[{name:tool.name,source:record.source??input,...(record.mtime?{recordedAt:new Date(record.mtime).toISOString()}:{}),schemaHash:createHash('sha256').update(JSON.stringify(original)).digest('hex'),originalUtf8Bytes:Buffer.byteLength(JSON.stringify(original)),originalProviderBytes:schemaBytes(original),semanticProviderBytes:schemaBytes(semantic),fittedProviderBytes:fit.bytes,outcome:fit.outcome,lostAssertionPaths:lostPaths.filter(assertion),changedAssertionPaths:changedPaths.filter(assertion),lostPaths,changedPaths}];
+});
+writeFileSync(output,JSON.stringify({metadataOnly:true,rows},null,2)+'\n');
+console.log(JSON.stringify(rows.map(({name,originalUtf8Bytes,originalProviderBytes,semanticProviderBytes,fittedProviderBytes,outcome,lostAssertionPaths})=>({name,originalUtf8Bytes,originalProviderBytes,semanticProviderBytes,fittedProviderBytes,outcome,lostAssertions:lostAssertionPaths.length}))));

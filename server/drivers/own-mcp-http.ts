@@ -1,3 +1,4 @@
+import { MANIFEST_ENV } from "../discovery-boundary.ts";
 // OpenMausBot's own MCP servers (agents, browser, computer, data, email, device) reached by URL instead of a stdio proxy
 // process each: every engine process otherwise starts one Node helper per server, about 7 threads each, all counted
 // against a container's pids limit. The URL form is the endpoint those proxies forward to (routes/own-mcp-http.ts), with
@@ -83,6 +84,7 @@ export function acpAgentTakesHttpMcp(init: unknown): boolean {
 export function acpSessionMcpServers(servers: AcpMcpServer[], transport: AcpOwnMcpTransport, init: unknown,
   takesUnadvertised?: (init: unknown) => boolean, toolBudget?: (init: unknown) => number | undefined): AcpMcpServer[] {
   const budget = toolBudget?.(init);
+  if (servers.some((server) => "command" in server && server.env.some(({ name }) => name === MANIFEST_ENV))) return servers;
   const shared = budget === undefined ? servers : withSessionToolBudget(servers, budget);
   return transport === "advertised" && (acpAgentTakesHttpMcp(init) || takesUnadvertised?.(init) === true) ? acpOwnServersOverHttp(shared) : shared;
 }

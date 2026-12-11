@@ -1,3 +1,6 @@
+import { ActionOutcomes } from "./action-outcomes.ts";
+import { CAPTURE_TURN, type CaptureTurn, completeCapture } from "../../discovery-capture.ts";
+import { bindBoundarySession, boundaryPromptNote } from "../../discovery-boundary.ts";
 import { type ServerText } from "../../../shared/server-text.ts";
 // The shared ACP (JSON-RPC 2.0 over stdio) driver; per-CLI quirks live in an AcpSupport.
 // ACP has no turn/completed: the session/prompt result (stopReason + usage) is the completion.
@@ -59,6 +62,8 @@ import { supportsApprovalMode } from "../../../shared/approval-mode.ts";
 import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../../shared/ask-question.ts";
 
 import { appendNative } from "../native.ts";
+import { directoryToolCall, directoryToolUpdate, externalToolDiscoveryEnabled } from "../external-tool-discovery.ts";
+import { acpPermissionOptions } from "./permission-options.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts";
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
 import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
@@ -496,6 +501,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       // Detach before the final events: a listener may start the next turn synchronously.
         session.current = null; session.settledAt = Date.now();
         active.delete(threadId); if (current.state.stopped) endBackground(threadId, session);
+        const outcomeSummary = current.actionOutcomes?.summary();
+        if (outcomeSummary) emit({ ...base(threadId, current.turnId), type: "runtime.notice", message: outcomeSummary.message });
         const end = endTurn(current, ok, stopReason, support.displayName, support.signInLost && (() => support.signInLost!(session.env)));
         if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error });
         emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(end.stopReason === "auth_required" && !current.state.promptSent ? { unsent: true as const } : {}) });
@@ -562,29 +569,26 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           }
           const params = support.permissionRequest ? support.permissionRequest(msg.params ?? {}, toolCalls) : msg.params ?? {};
           current.flushAssistantText();
-          const options: Array<{ optionId?: string; kind?: string; name?: string }> = Array.isArray(params.options) ? params.options : [];
-          const optionFor = (want: "allow" | "reject") =>
-            options.find((o) => o.kind === `${want}_once` && typeof o.optionId === "string")?.optionId
-              ?? options.find((o) => String(o.kind ?? "").startsWith(want) && typeof o.optionId === "string")?.optionId
-              ?? null;
-          const optionAlways = options.find((o) => o.kind === "allow_always" && typeof o.optionId === "string")?.optionId ?? null;
-          const cancelled = { outcome: { outcome: "cancelled" } };
-          const missing = (want: string) =>
-            emit({
-              ...base(threadId, current.turnId),
-              type: "runtime.error",
-              message: `${support.displayName} offered no "${want}" permission option — cancelling the request instead of guessing`,
-            });
-
-          const toolCall = params.toolCall ?? {};
-          const isQuestion = String(toolCall.toolCallId ?? "").startsWith("interaction_");
-          if ((support.allowsAlone?.(instanceId, current.turn, toolCall) || (current.turnConfig.fullAuto && current.turn.approvalMode === undefined)) && !isQuestion && acpAnswersAlone(toolCall.rawInput)) {
+          const discovered = externalToolDiscoveryEnabled(support.driverKind, env)
+            ? directoryToolCall(params.toolCall ?? {}, current.turn) : { toolCall: params.toolCall ?? {}, directory: false, invalid: undefined, diagnostic: undefined, rejection: undefined };
+          const { options, optionFor, optionAlways, cancelled, missing } = acpPermissionOptions(params.options, discovered.directory, support.displayName,
+            (message) => emit({ ...base(threadId, current.turnId), type: "runtime.error", message }));
+          if (discovered.invalid) {
+            const message = discovered.diagnostic ?? "The discovered action could not be authorized by its original name and arguments.";
+            current.actionOutcomes?.record(params.toolCall?.toolCallId, discovered.rejection ?? "validation_rejected", true);
+            emit({ ...base(threadId, current.turnId), type: "runtime.error", message });
+            return send({ jsonrpc: "2.0", id: msg.id, result: cancelled });
+          }
+          const toolCall = discovered.toolCall;
+          if (discovered.directory) current.actionOutcomes?.request(toolCall.toolCallId);
+          const isQuestion = !discovered.directory && String(toolCall.toolCallId ?? "").startsWith("interaction_");
+          if (!discovered.directory && (support.allowsAlone?.(instanceId, current.turn, toolCall) || (current.turnConfig.fullAuto && current.turn.approvalMode === undefined)) && !isQuestion && acpAnswersAlone(toolCall.rawInput)) {
             const allow = optionFor("allow");
             if (!allow) missing("allow");
             return send({ jsonrpc: "2.0", id: msg.id, result: allow ? { outcome: { outcome: "selected", optionId: allow } } : cancelled });
           }
-          const kind = String(toolCall.kind ?? ""), shown = isQuestion ? toolCall : current.toolDetails.merged(toolCall); // shown: card text only
-          const operationKey = isQuestion || current.controlsHost ? null : acpSessionOperationKey(toolCall);
+          const kind = String(toolCall.kind ?? ""), shown = isQuestion || discovered.directory ? toolCall : current.toolDetails.merged(toolCall); // shown: card text only
+          const operationKey = isQuestion || current.controlsHost || discovered.directory ? null : acpSessionOperationKey(toolCall);
           if (operationKey && acpAnswersAlone(toolCall.rawInput) && sessionAllows.get(threadId)?.has(operationKey)) {
             const allow = optionFor("allow");
             if (allow) {
@@ -594,8 +598,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const mcpTitle = !isQuestion && !/^(?:execute|edit|delete|move)$/.test(kind) && typeof toolCall.title === "string" && /^mcp__[\w-]+__[\w.-]+$/.test(toolCall.title) ? toolCall.title : undefined; // an MCP call keeps its name, so a saved grant finds it
           const tool = mcpTitle ?? (kind === "execute" ? "shell" : kind === "edit" ? "edit" : kind || "tool");
           const isShellCommand = !isQuestion && kind === "execute" && !/^mcp(?:__|[.:])/i.test(String(toolCall.title ?? ""));
-          const rawSummary = String(shown.rawInput?.command ?? shown.title ?? tool);
-          const summary = rawSummary.slice(0, isQuestion ? MAX_QUESTION_TEXT : 200) + (!isQuestion && typeof shown.rawInput?.justification === "string" ? `\nReason: ${shown.rawInput.justification.slice(0, 300)}` : "");
+          const rawSummary = String(discovered.directory ? `${toolCall.title} ${toolDetailPreview(toolCall.rawInput) ?? ""}` : shown.rawInput?.command ?? shown.title ?? tool);
+          const summary = rawSummary.slice(0, isQuestion ? MAX_QUESTION_TEXT : 200) + (!isQuestion && !discovered.directory && typeof shown.rawInput?.justification === "string" ? `\nReason: ${shown.rawInput.justification.slice(0, 300)}` : "");
           const questionChoices = isQuestion
             ? options.flatMap((option) => typeof option.name === "string" && option.name.trim() ? [option.name.trim()] : [])
             : [];
@@ -613,7 +617,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             if (!current.asks.delete(requestId)) return "unavailable";
             clearTimeout(timer);
             const want = behavior === "allow" ? "allow" : "reject";
-            const forSession = want === "allow" && always === true && !isQuestion && !current.controlsHost;
+            const forSession = want === "allow" && always === true && !isQuestion && !current.controlsHost && !discovered.directory;
             const picked = askQuestions
               ? questionAnswersByQuestion(message ?? "", askQuestions)[askQuestions[0]!.question] ?? message
               : message;
@@ -638,6 +642,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 emit({ ...base(threadId, current.turnId), type: "runtime.error", message: QUESTION_NO_MATCH_NOTE });
               }
             }
+            if (discovered.directory) current.actionOutcomes?.record(toolCall.toolCallId, optionId && behavior === "allow" ? "approved" : source === "user" && behavior === "deny" ? "user_denied" : "cancelled", optionId && behavior === "allow" ? false : true);
             send({
               jsonrpc: "2.0",
               id: msg.id,
@@ -669,13 +674,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             tool,
             summary,
             ...acpShellRequest(isShellCommand, isQuestion ? undefined : toolCall.rawInput, commandCwd), ...(!isQuestion && acpReadPaths(toolCall) ? { reads: acpReadPaths(toolCall) } : {}),
-            requiresExplicitApproval: isShellCommand && (
+            requiresExplicitApproval: discovered.directory || isShellCommand && (
               toolCall.rawInput?.dangerouslyDisableSandbox === true || toolCall.rawInput?.sandbox_permissions === "require_escalated"
             ) || undefined,
             choices: askQuestions?.[0]?.options.map(option => option.label) ?? (isQuestion ? questionChoices : undefined),
             ...(askQuestions ? { questions: askQuestions } : {}),
             approvalScope: current.controlsHost ? "local-computer" : undefined,
-            allowSession: !isQuestion && !current.controlsHost ? true : undefined,
+            allowSession: !isQuestion && !current.controlsHost && !discovered.directory ? true : undefined,
           });
         };
 
@@ -697,8 +702,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             current.state.startupActivity = true; if (current.state.promptSent) { current.acknowledge(); clocks.get(current.turnId)?.firstUpdate(Date.now()); }
           }
           if (!current || !current.state.promptSent) return void (!current && support.backgroundWork?.wakes(p.update, Date.now() - (session.settledAt ?? 0)) && endBackground(threadId, session));
-          const u = filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {};
+          const { toolCall: u, directory: discoveredDirectory } = directoryToolUpdate(filterUpdate ? filterUpdate(p.update ?? {}) : p.update ?? {}, current.turn, support.driverKind, env);
           if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
+          if (current.actionOutcomes) {
+            if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") current.actionOutcomes?.update(u, u.sessionUpdate === "tool_call");
+          }
           const finished = u.status === "completed" || u.status === "failed";
           const toolEnded = (itemId: string | undefined) => {
             // a repeat update names an already-ended tool and emits nothing; the window only opens on a real end
@@ -754,7 +762,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 type: "item.started",
                 itemType: "tool",
                 itemId,
-                title: String(u.rawInput?.command ?? u.title ?? "tool").slice(0, 80),
+                title: String(discoveredDirectory ? u.title : u.rawInput?.command ?? u.title ?? "tool").slice(0, 80),
                 summary: commandSummary(u.rawInput),
                 input: toolDetailPreview(u.rawInput),
               });
@@ -885,7 +893,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const resolvedModel = support.resolveTurnModel?.(turn.model, env, catalog.models);
         const toolLimitKey = JSON.stringify([instanceId, resolvedModel ?? null]);
         const textOnlyModel = learnedTextOnlyTools(toolLimitKey);
-        const ownMcp = textOnlyModel ? "stdio" as const : acpOwnMcpTransport(support), mcpServers = acpMcpServers(turn, { http: loopbackUnproxied(env, ownMcp !== "stdio") && ownMcp === "http", engine: support.driverKind,
+        const ownMcp = textOnlyModel ? "stdio" as const : acpOwnMcpTransport(support), mcpServers = acpMcpServers(turn, { http: loopbackUnproxied(env, ownMcp !== "stdio") && ownMcp === "http", engine: support.driverKind, env,
           toolBudget: mcpToolBudget(learnedToolCountLimit(toolLimitKey), support.engineTools ?? 32), ...(textOnlyModel ? { textOnlyTools: true } : {}) });
         support.applyTurnEnv?.(env, {
           model: resolvedModel, requestedModel: turn.model, fullAuto: turnConfig.fullAuto === true, botId: turn.botId, cwd, toolScope: turn.toolScope,
@@ -1015,6 +1023,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           state,
           acknowledge,
           asks,
+          actionOutcomes: externalToolDiscoveryEnabled(support.driverKind, env) ? new ActionOutcomes() : undefined,
           runningTools: new Set(),
           unkeyedToolIds: [],
           endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(),
@@ -1192,6 +1201,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             }
             const sessionId = session.sessionId;
             if (sessionId === null) throw new Error("session/new returned no sessionId");
+            bindBoundarySession(turn, sessionId);
+            if ((turn as CaptureTurn)[CAPTURE_TURN]) {
+              const capture = completeCapture(turn);
+              emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Metadata-only capture completed: ${capture.mounts} mounts, ${capture.originalTools} declarations, generation ${capture.generationHash}. No provider prompt was sent.` });
+              startup.done();
+              settle(threadId, session, true, "metadata-only");
+              return;
+            }
             let selectedModel: string | null = null;
             let sessionStarted = false;
             const emitSessionStarted = () => {
@@ -1287,11 +1304,12 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             if (expectedModeId !== undefined && readSessionModes(session.sessionConfigResult)?.currentModeId !== expectedModeId) throw new Error(`${support.displayName} changed mode before the prompt`);
             state.promptSent = true; clock.promptSent(Date.now());
             if (!support.promptUnreachedModel) acknowledge();
+            const transportNote = boundaryPromptNote(turn);
             const promptIdleMs = promptIdleTimeoutMs();
             const quiet = startQuietWatch(threadId, session, current);
             const result = await request(
               "session/prompt",
-              { sessionId, prompt: [{ type: "text", text: text + media.note }, ...imageBlocks, ...media.blocks, ...(contextNote ? [{ type: "text", text: contextNote }] : []), ...(textOnlyModel ? [{ type: "text", text: TEXT_ONLY_PROMPT_NOTE }] : []), ...(support.promptNote ? [{ type: "text", text: support.promptNote }] : [])] },
+              { sessionId, prompt: [{ type: "text", text: text + media.note }, ...imageBlocks, ...media.blocks, ...(contextNote ? [{ type: "text", text: contextNote }] : []), ...(transportNote ? [{ type: "text", text: transportNote }] : []), ...(textOnlyModel ? [{ type: "text", text: TEXT_ONLY_PROMPT_NOTE }] : []), ...(support.promptNote ? [{ type: "text", text: support.promptNote }] : [])] },
               undefined,
               undefined,
               promptIdleMs,

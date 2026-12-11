@@ -1,5 +1,6 @@
 // The upstream handshake is OMB's own, never the engine's: an engine's client adds capability fields a strict server
 // refuses. stdout carries only protocol frames.
+import { discoveryDiagnostic } from "./discovery-diagnostics.ts";
 import { redactSecretsInText } from "../shared/redact.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../shared/tool-scope.ts";
 
@@ -348,14 +349,25 @@ async function handle(message: Json): Promise<void> {
   // Engines keep their own tool-call deadline (Gemini CLI and Qwen Code wait ten minutes) and cancel through this proxy.
   const deadline = message.method !== "tools/call" ? 30_000 : directory ? 120_000 : undefined;
   const signal = deadline === undefined ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(deadline)]);
+  const started = performance.now();
+  const diagnosticParams = isRecord(message.params) ? message.params : {};
+  const diagnosticArgs = diagnosticParams.name === CALL_TOOL && isRecord(diagnosticParams.arguments) ? diagnosticParams.arguments : diagnosticParams;
+  const diagnose = (status: "success" | "tool-error" | "failure", result?: unknown) => {
+    if (!directory || message.method !== "tools/call") return;
+    discoveryDiagnostic({ callId: { server: directory.server, id: message.id }, action: { server: directory.server, name: diagnosticArgs.name }, arguments: diagnosticArgs.arguments,
+      catalog: catalog?.tools.tools ?? [], status, result, elapsedMs: performance.now() - started }, process.env,
+      (line) => process.stderr.write(`${line}\n`));
+  };
   try {
     const result = directory ? await directed(message, signal) : await upstream(message.method, message.params, signal);
+    diagnose(isRecord(result) && result.isError === true ? "tool-error" : "success", result);
     if (message.method === "initialize") initialized = true;
     if (message.method === "tools/call" && TEXT_ONLY_TOOLS && withoutResultImages(result)) {
       logFit("replaced an image in the tool's result with a note: this model reads text only");
     }
     send({ jsonrpc: "2.0", id: message.id, result: message.method === "tools/list" ? toolsListResultForSessionShare(capToolListResult(fitToolListResult(result, SCHEMA_PROFILE, logFit), TOOL_LIMIT, logFit), process.env, logFit) : result });
   } catch (failure) {
+    diagnose("failure");
     // Transport failures may carry URLs or header values: never relayed.
     let code = -32603;
     let reason = "Remote MCP request failed";

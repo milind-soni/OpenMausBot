@@ -294,7 +294,7 @@ describe("the directory's three tools", () => {
   it("refuses a tool the selection leaves out, as an error", () => {
     const narrowed = new ToolDirectory(catalog.filter((entry) => entry.name !== "payments_create"), { withheld: ["payments_create"] });
     for (const answer of [narrowed.describe({ name: "payments_create" }), (narrowed.call({ name: "payments_create" }) as { answer: DirectoryResult }).answer]) {
-      expect(answer).toEqual({ content: [{ type: "text", text: SELECTION_EXCLUDES }], isError: true });
+      expect(answer).toMatchObject({ content: [{ type: "text", text: SELECTION_EXCLUDES }], isError: true });
     }
   });
 

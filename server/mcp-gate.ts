@@ -1,3 +1,6 @@
+import { CAPTURE_RECORD_ENV, CAPTURE_ENV, captureRecordList } from "./discovery-capture.ts";
+import { compileServerToolSchema } from "./mcp-schema-validator.ts";
+import { MANIFEST_ENV, readBoundary, boundaryListing, selectedCall, queueSelection } from "./discovery-boundary.ts";
 // stdout is the MCP transport. Never log there.
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -16,6 +19,8 @@ import { killCliTree } from "./procs.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
+import { TOOL_DIRECTORY_ENV } from "./drivers/external-tool-discovery.ts";
+import type { ListedTool } from "./tool-list-budget.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
 import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
@@ -45,12 +50,13 @@ const GATE_ENV_KEYS = ["OMB_GATE_NAME", "OMB_GATE_SPILL_DIR", "OMB_GATE_BUDGET",
 const gateEnv = gateEnvironment();
 const NAME = gateEnv.OMB_GATE_NAME || "mcp";
 const SPILL_DIR = gateEnv.OMB_GATE_SPILL_DIR || "";
-const BUDGET = normalizeResultBudget(Number(gateEnv.OMB_GATE_BUDGET));
+const BUDGET = process.env[MANIFEST_ENV] ? 0 : normalizeResultBudget(Number(gateEnv.OMB_GATE_BUDGET));
 const SPILL_MAX_AGE_MS = 24 * 60 * 60_000;
 const SPILL_HINT = gateEnv.OMB_GATE_SPILL_HINT === "1";
 /** The gate serves a tool search over its upstream's tools: "auto" once they are too many to list, "always" when the turn's
  * tool menu left this server out. */
-const SEARCH = gateEnv.OMB_GATE_SEARCH === "always" || gateEnv.OMB_GATE_SEARCH === "auto" ? gateEnv.OMB_GATE_SEARCH : undefined;
+const boundary = process.env[MANIFEST_ENV] ? readBoundary(process.env[MANIFEST_ENV]!) : undefined;
+const SEARCH = boundary?.external ? "always" : gateEnv.OMB_GATE_SEARCH === "always" || gateEnv.OMB_GATE_SEARCH === "auto" ? gateEnv.OMB_GATE_SEARCH : undefined;
 const RECORD = gateEnv.OMB_GATE_RECORD || undefined;
 const DIRECTORY = gateEnv.OMB_GATE_DIRECTORY === "1" || SEARCH !== undefined;
 const SCHEMA_PROFILE = toolSchemaProfileFromEnv(process.env);
@@ -245,6 +251,14 @@ delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
 delete childEnv[MCP_CLOCK_ENV];
 delete childEnv[LIST_CACHE_ENV];
+delete childEnv[TOOL_DIRECTORY_ENV];
+delete childEnv[MANIFEST_ENV];
+delete childEnv[CAPTURE_RECORD_ENV];
+delete childEnv[CAPTURE_ENV];
+delete childEnv.OMB_DISCOVERY_PILOT_TARGET;
+delete childEnv.OMB_DISCOVERY_BOUNDARY;
+delete childEnv.OMB_DISCOVERY_ARGUMENTS_JSON;
+if (boundary) { delete childEnv.OMB_TOOL_SCHEMA_PROFILE; delete childEnv.OMB_TOOL_LIMIT; }
 
 // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
 const resolved = resolveCliSpawn(spec.command, spec.args ?? []);
@@ -306,6 +320,7 @@ type Pending =
   | { kind: "initialize"; original?: string };
 const MAX_PAGES = 100;
 let catalog: ToolDirectory | undefined;
+let boundaryChanged = false;
 /** Once searched, always searched: the engine was handed call_tool, and a tool it found must stay reachable. */
 let searching = false;
 let ownRequests = 0;
@@ -318,7 +333,17 @@ function respond(id: unknown, result: DirectoryResult): void {
 function searched(message: Json, params: Json): string | undefined {
   if (!catalog) { rejectRequest(message.id, -32603, "The tool list has not been read yet"); return undefined; }
   if (params.name === SEARCH_TOOL) { const tools = catalog; void tools.search(params.arguments).then((result) => respond(message.id, result)); return undefined; }
-  if (params.name === DESCRIBE_TOOL) { respond(message.id, catalog.describe(params.arguments)); return undefined; }
+  if (params.name === DESCRIBE_TOOL) {
+    if (boundary) queueSelection(boundary, isRecord(params.arguments) ? params.arguments.name : undefined, catalog.tools);
+    const result = catalog.describe(params.arguments);
+    if (boundary) {
+      const name = isRecord(params.arguments) ? params.arguments.name : undefined;
+      const refused = boundary.refused.find((entry) => entry.name === name);
+      result.content.push({ type: "text", text: refused ? `Typed selection refused: ${refused.reason}. The original directory call remains available.`
+        : "Selection requested for the next user prompt boundary; this prompt keeps its current tool catalog." });
+    }
+    respond(message.id, result); return undefined;
+  }
   const call = catalog.call(params.arguments);
   if ("answer" in call) { respond(message.id, call.answer); return undefined; }
   return JSON.stringify({ ...message, params: { ...params, name: call.name, arguments: call.arguments } });
@@ -340,6 +365,18 @@ function fromClient(line: string) {
       if (scope) return rejectRequest(null, -32700, "Invalid JSON-RPC frame");
     }
     if (scope && (!message || message.jsonrpc !== "2.0")) return rejectRequest(message?.id, -32600, "Invalid JSON-RPC frame");
+  }
+  if (process.env[CAPTURE_RECORD_ENV] && message?.method === "tools/call") return rejectRequest(message.id, -32601, "Metadata capture forbids tool execution");
+  if (boundary && message?.method === "tools/call" && isRecord(message.params) && typeof message.params.name === "string") {
+    try {
+      if (boundaryChanged || !boundary.listed.some((tool) => tool.name === (message!.params as Json).name)) throw new Error();
+      const action = selectedCall(boundary, message.params.name, message.params.arguments);
+      if (action) {
+        if (!catalog?.has(action.name)) throw new Error();
+        message = { ...message, params: { ...message.params, name: action.name, arguments: action.arguments } };
+        line = JSON.stringify(message);
+      }
+    } catch { return rejectRequest(message.id, -32602, "Invalid selected action arguments"); }
   }
   const id = requestKey(message?.id);
   const params = isRecord(message?.params) ? message.params : undefined;
@@ -402,7 +439,7 @@ function fromClient(line: string) {
 }
 // Claude's mounts of slow servers answer the CLI from the server's last answers while it starts (mcp-list-front.ts); an
 // MCP app's view needs the live handshake, so those always wait for it.
-const front = createListFront({ file: observer ? undefined : process.env[LIST_CACHE_ENV], label: "This tool server", waitMs: listWaitFromEnv(),
+const front = createListFront({ file: boundary || observer ? undefined : process.env[LIST_CACHE_ENV], label: "This tool server", waitMs: listWaitFromEnv(),
   toClient: (line) => process.stdout.write(`${line}\n`), toServer: fromClient, onListed: () => noteToolsListed(NAME),
   secrets: secretValues({ ...process.env, ...spec.env, OMB_GATE_UPSTREAM: gateEnv.OMB_GATE_UPSTREAM }) });
 function out(line: string): void { front.fromServer(line); }
@@ -427,6 +464,7 @@ readStdioLines(child.stdout, (line) => {
     out(line);
     return;
   }
+  if (boundary && message.method === "notifications/tools/list_changed") boundaryChanged = true;
   const id = typeof message.method === "string" ? undefined : requestKey(message.id);
   let request = id === undefined ? undefined : pending.get(id);
   if (scope && id !== undefined && !request) fail("unrequested upstream response on a restricted connection");
@@ -472,14 +510,28 @@ readStdioLines(child.stdout, (line) => {
     result.tools = result.tools.filter((tool: Json) => (DIRECTORY && isDirectoryTool(tool.name))
       || allowsTool(scope, { kind: "mcp", server: NAME, name: tool.name as string }));
   }
+  if (process.env[CAPTURE_RECORD_ENV] && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+    try { captureRecordList(process.env[CAPTURE_RECORD_ENV]!, result.tools as ListedTool[]); }
+    catch { return rejectRequest(message.id, -32603, "Metadata capture drift or quota refusal"); }
+  }
   if (SEARCH && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     const tools = result.tools.filter((tool: unknown): tool is CatalogTool => isRecord(tool) && typeof tool.name === "string" && tool.name.trim().length > 0);
     if (RECORD) recordToolList(RECORD, tools);
-    catalog = new ToolDirectory(tools);
+    catalog = new ToolDirectory(tools, boundary ? { check: (tool, args) => {
+      try { return compileServerToolSchema(tool.inputSchema as Json)(args) ? undefined : ["Arguments do not match the original schema"]; }
+      catch { return ["Original schema cannot be fully validated"]; }
+    } } : {});
     searching ||= SEARCH === "always" || searchesCatalog(tools);
     result.tools = searching ? catalog.listed({ server: NAME }) : [...catalog.tools];
   }
-  if (SCHEMA_PROFILE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+  if (boundary && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
+    try {
+      const source = catalog?.tools ?? result.tools;
+      catalog ??= new ToolDirectory(source as CatalogTool[]);
+      result.tools = boundaryListing(boundary, source as CatalogTool[]);
+    } catch { boundaryChanged = true; return rejectRequest(message.id, -32603, "Discovery catalog changed; request a new prompt boundary"); }
+  }
+  if (!boundary && SCHEMA_PROFILE && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
     result.tools = fitToolList(result.tools, SCHEMA_PROFILE, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
   }
   if (BUDGET > 0 && request?.kind === "list" && message.error === undefined && isRecord(result) && Array.isArray(result.tools)) {
@@ -487,10 +539,10 @@ readStdioLines(child.stdout, (line) => {
     if (result.nextCursor === undefined) tools.push(QUERY_TOOL);
     result.tools = tools;
   }
-  if (TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
+  if (!boundary && TOOL_LIMIT !== undefined && request?.kind === "list" && message.error === undefined && isRecord(result)) {
     message.result = capToolListResult(result, TOOL_LIMIT, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
   }
-  if (request?.kind === "list" && message.error === undefined) {
+  if (!boundary && request?.kind === "list" && message.error === undefined) {
     message.result = toolsListResultForSessionShare(message.result, process.env, (note) => process.stderr.write(`mcp-gate(${NAME}): ${note}\n`));
   }
   if (request?.kind === "call" && observer && message.error === undefined) observer.returned(request.params, result);
