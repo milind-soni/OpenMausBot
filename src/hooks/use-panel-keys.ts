@@ -9,7 +9,6 @@ const BLOCKED_BY = {
   notifications: 'dialog[open], [aria-modal="true"]',
 };
 
-/** `notifications`: the window shows the notification feed's bell. `uncover` closes what would hide the panel. */
 export function usePanelKeys({ notifications, uncover }: { notifications: boolean; uncover: () => void }): void {
   const dispatch = useStoreDispatch();
   const inbox = useInboxSupport() !== "no";

@@ -352,7 +352,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, dispatch]);
 
   useThreadCycleKeys();
-  usePanelKeys({ notifications: notificationTray, uncover: hideDrawer });
+  usePanelKeys({ notifications: notificationTray, uncover: drawerOpen ? closeDrawer : hideDrawer });
   useReadShownChatOnFocus();
   useEffect(() => {
     if (window.ogb?.setUnreadCount) window.ogb.setUnreadCount(unreadCount);

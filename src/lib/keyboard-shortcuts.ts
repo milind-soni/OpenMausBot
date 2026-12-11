@@ -272,7 +272,7 @@ export function panelShortcut(
 ): "inbox" | "notifications" | null {
   if (event.defaultPrevented || event.isComposing || !event.shiftKey || event.altKey) return null;
   if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
-  const otherScript = /^\p{L}$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key);
+  const otherScript = /^[\p{L}\p{M}]$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key);
   const key = otherScript ? event.code : `Key${event.key.toUpperCase()}`;
   return key === "KeyE" ? "inbox" : key === "KeyY" ? "notifications" : null;
 }

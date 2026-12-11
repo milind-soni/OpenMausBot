@@ -276,6 +276,7 @@ describe("panelShortcut", () => {
   it("goes by the typed letter, and by the physical key only on a layout of another script", () => {
     expect(panelShortcut(chord({ key: "У", code: "KeyE" }), true)).toBe("inbox");
     expect(panelShortcut(chord({ key: "Н", code: "KeyY" }), true)).toBe("notifications");
+    expect(panelShortcut(chord({ key: "\u064F", code: "KeyE" }), true)).toBe("inbox");
     expect(panelShortcut(chord({ key: "E", code: "KeyD" }), true)).toBe("inbox");
     expect(panelShortcut(chord({ key: ">", code: "KeyE" }), true)).toBeNull();
     expect(panelShortcut(chord({ key: "F", code: "KeyY" }), true)).toBeNull();
