@@ -21,7 +21,7 @@ type Turn = { botId: string; threadId: string; generation: string };
 /** Each pair of settings that cannot both hold, said by name; the values are never read beyond on or off. */
 export function contradictions(cfg: Pick<AppConfig, "features">): string[] {
   const found: string[] = [];
-  if (cfg.features?.skillReview !== false && !skillAuthoringEnabled(cfg as AppConfig)) {
+  if (cfg.features?.skillReview === true && !skillAuthoringEnabled(cfg as AppConfig)) {
     found.push("Skill review is on, but bots may not draft skills (skillAuthoring is off), so no review runs.");
   }
   const sharing = cfg.features?.shareLearnedSkills;

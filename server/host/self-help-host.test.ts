@@ -178,6 +178,7 @@ describe("settings that disagree", () => {
     expect(contradictions({ features: { skillReview: true, skillAuthoring: false } } as AppConfig)).toEqual([
       "Skill review is on, but bots may not draft skills (skillAuthoring is off), so no review runs.",
     ]);
+    expect(contradictions({ features: { skillAuthoring: false } } as AppConfig)).toEqual([]);
     expect(contradictions({ features: { shareLearnedSkills: "auto" } } as AppConfig)[0]).toMatch(/skills library is off/);
     expect(contradictions({ features: { shareLearnedSkills: "auto", skillsLibrary: true } } as AppConfig)).toEqual([]);
     expect(contradictions({ openaiCompat: { url: "https://a" } } as AppConfig)).toEqual([]);
