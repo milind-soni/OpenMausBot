@@ -13792,7 +13792,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             botId: bot.id,
             botName: bot.name,
             text: message,
-            now: Date.now(),
+            now: Date.now(), scheduled: fromRun !== null && routineTriggerOf(fromThreadId) === "schedule",
           };
           const askedAt = owner.group ? undefined : personAskAt.get(fromThreadId);
           const spokeAt = Math.max(lastHumanRoomMessageAt(group) ?? -Infinity, askedAt ?? -Infinity);
