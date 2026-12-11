@@ -11,8 +11,8 @@ export function streamCursorSeq(streamId: string, raw: string | string[] | undef
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
-/** The stream's heartbeat interval: the configured milliseconds when that is a positive number, else 15 seconds. */
+/** The stream's heartbeat interval: whole milliseconds within Node's 1–2^31-1 timer range, else 15 seconds. */
 export function streamHeartbeatMs(configured: string | undefined): number {
   const ms = Number(configured);
-  return Number.isFinite(ms) && ms > 0 ? ms : 15_000;
+  return Number.isFinite(ms) && ms >= 1 && ms <= 2_147_483_647 ? Math.floor(ms) : 15_000;
 }

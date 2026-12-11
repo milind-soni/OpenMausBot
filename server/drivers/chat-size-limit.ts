@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prefixBytes } from "../context-rebuild.ts";
 import type { ChatContentPart } from "./chat-images.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
@@ -9,6 +10,11 @@ import { RETRY_MAX_ATTEMPTS } from "./retry.ts";
 const TOO_LARGE = /\b(?:request entity|payload|request) too large\b/i;
 /** OpenAI's context_length_exceeded, and llama.cpp server's exceed_context_size_error (seen on b12532, streamed or not). */
 const CONTEXT_REFUSALS: ReadonlySet<unknown> = new Set(["context_length_exceeded", "exceed_context_size_error"]);
+/** Strata's chat-completions refusal is a plain 400 whose counts live in the message text
+ * ("request exceeds the context window: prompt (N tokens) leaves no room to answer in the context (M); …"). */
+const STRATA_CONTEXT_WINDOW = /request exceeds the context window/i;
+const STRATA_PROMPT_TOKENS = /prompt \((\d+) tokens\)/;
+const STRATA_CONTEXT_TOKENS = /in the context \((\d+)\)/;
 
 const WINDOW_FILLED_BY_RESEND = 0.8;
 
@@ -20,22 +26,35 @@ function bodyError(body: string): Record<string, unknown> | undefined {
   }
 }
 
+const bodyMessage = (body: string): string => {
+  const message = bodyError(body)?.message;
+  return typeof message === "string" ? message : "";
+};
+
 export function refusesRequestSize(status: number, body: string): boolean {
   if (status === 413 || TOO_LARGE.test(body)) return true;
   if (status !== 400) return false;
   const error = bodyError(body);
-  return error?.code === "context_length_exceeded" || CONTEXT_REFUSALS.has(error?.type);
+  if (error?.code === "context_length_exceeded" || CONTEXT_REFUSALS.has(error?.type)) return true;
+  // Strata: same 400, but the type is the generic one and only the message names the window.
+  return error?.type === "invalid_request_error" && STRATA_CONTEXT_WINDOW.test(bodyMessage(body));
 }
 
-/** The window a refused request was counted against: llama.cpp's n_ctx, its context per slot. */
+/** The window a refused request was counted against: llama.cpp's n_ctx, its context per slot; Strata's message text. */
 export function refusedWindow(body: string): number | undefined {
-  const window = bodyError(body)?.n_ctx;
+  const field = bodyError(body)?.n_ctx;
+  if (typeof field === "number" && Number.isSafeInteger(field) && field > 0) return field;
+  const text = STRATA_CONTEXT_TOKENS.exec(bodyMessage(body))?.[1];
+  const window = text === undefined ? undefined : Number(text);
   return typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : undefined;
 }
 
-/** The share of a refused request that fits the window its provider counted (llama.cpp's n_ctx of n_prompt_tokens). */
+/** The share of a refused request that fits the window its provider counted (llama.cpp's n_ctx of n_prompt_tokens;
+ * Strata's message counts). */
 export function shareThatFits(body: string): number | undefined {
-  const window = refusedWindow(body), prompt = bodyError(body)?.n_prompt_tokens;
+  const window = refusedWindow(body), field = bodyError(body)?.n_prompt_tokens;
+  const match = typeof field === "number" ? undefined : STRATA_PROMPT_TOKENS.exec(bodyMessage(body));
+  const prompt = typeof field === "number" ? field : match?.[1] === undefined ? undefined : Number(match[1]);
   if (window === undefined || typeof prompt !== "number" || prompt < window) return undefined;
   return window / prompt * WINDOW_FILLED_BY_RESEND;
 }
@@ -66,6 +85,31 @@ const omittedBefore = (message: OpenAIChatMessage): number | undefined => {
   const count = message.role === "assistant" && typeof message.content === "string" ? OMITTED_HISTORY.exec(message.content)?.[1] : undefined;
   return count === undefined ? undefined : Number(count);
 };
+/** A cut of an append-only text prompt; no omitted text or second copy of the wire history is retained. */
+export interface TextHistoryTrim { key: string; messages: number; digest: string; dropped: number }
+
+const textHistoryDigest = (messages: readonly OpenAIChatMessage[]) => createHash("sha256").update(JSON.stringify(messages)).digest("base64url");
+const textHistory = (messages: readonly OpenAIChatMessage[]) => messages.every((message, index) =>
+  (message.role === "user" || message.role === "assistant" || (index === 0 && message.role === "system")) && typeof message.content === "string" &&
+  Object.keys(message).every((key) => key === "role" || key === "content") && omittedBefore(message) === undefined);
+const textHistoryStart = (messages: readonly OpenAIChatMessage[]) => messages[0]?.role === "system" ? 1 : 0;
+
+export function rememberTextHistoryTrim(before: readonly OpenAIChatMessage[], after: readonly OpenAIChatMessage[], key: string): TextHistoryTrim | undefined {
+  if (!textHistory(before)) return undefined;
+  const start = textHistoryStart(before), dropped = before.length - after.length + 1;
+  const marker = after[start];
+  if (dropped <= 0 || dropped >= before.length - start || (start && after[0] !== before[0]) || !marker || omittedBefore(marker) !== dropped ||
+    !after.slice(start + 1).every((message, index) => message === before[start + dropped + index])) return undefined;
+  return { key, messages: before.length, digest: textHistoryDigest(before), dropped };
+}
+
+export function reuseTextHistoryTrim(messages: readonly OpenAIChatMessage[], previous: TextHistoryTrim | undefined, key: string): OpenAIChatMessage[] | undefined {
+  if (!previous || previous.key !== key || previous.messages >= messages.length || !textHistory(messages) ||
+    textHistoryDigest(messages.slice(0, previous.messages)) !== previous.digest) return undefined;
+  const start = textHistoryStart(messages);
+  return [...messages.slice(0, start), { role: "assistant", content: omittedHistory(previous.dropped) }, ...messages.slice(start + previous.dropped)];
+}
+
 const LONG_TOOL_OUTPUT_BYTES = 4_000;
 const SHORT_TOOL_OUTPUT_BYTES = 1_000;
 

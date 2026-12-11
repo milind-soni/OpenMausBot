@@ -232,10 +232,11 @@ export function createBotMoves(deps: BotMovesDeps) {
     /** Why no move between the person's places begins here now, or null: someone else can sign in. */
     refusal: (): string | null => (deps.takesMove?.() ? null : NOT_ONE_OWNER),
     /** Why a bot from that place is not made here by a move (POST /api/bots `arriving`), or null. My Cloud takes one
-     * from a computer whoever else has a link to it, as it always did, and none from a server yet. */
+     * from a computer whoever else has a link to it, as it always did, and one from a server only while nobody else can
+     * sign in to it. */
     arrivalRefusal(teamId: string): string | null {
       if (teamId === selfTeam) return "A bot does not move to the place it is in.";
-      if (selfKind === "cloud") return serverTeam(teamId) ? "My Cloud does not take a bot from a server yet." : null;
+      if (selfKind === "cloud") return serverTeam(teamId) ? moves.refusal() : null;
       return moves.refusal();
     },
     /** The bot stops here for the move: no turns, its automations off and its waits cancelled. Busy while it answers; a

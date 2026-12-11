@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -17,8 +19,11 @@ const fixture = vi.hoisted(() => ({
   frameDrawn: vi.fn(),
   notifications: [] as Array<{ read: boolean }>,
   notificationsOpen: false,
+  tabs: false,
+  tabsRoom: vi.fn(),
 }));
-vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, sayFrameDrawn: fixture.frameDrawn }));
+vi.mock("@/lib/chrome-rail", () => ({ useChromeRail: () => fixture.rail, setChromeRailHidden: () => {}, sayFrameDrawn: fixture.frameDrawn,
+  railTabsSupported: () => fixture.tabs, useTabsRoom: (on: boolean) => { fixture.tabsRoom(on); return { current: null }; } }));
 vi.mock("@/lib/updater", () => ({ useUpdaterState: () => fixture.update }));
 vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => fixture.look }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: fixture.config, notifications: fixture.notifications, notificationsOpen: fixture.notificationsOpen }, dispatch: fixture.dispatch }) }));
@@ -28,10 +33,12 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
 }));
 
 import { setLocale } from "@/lib/i18n";
+import { refreshPlaces } from "@/lib/places";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { tilesClearCorner } from "./SidebarTiles";
 import { NotificationRail } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
+import { PageBoundary } from "./PageBoundary";
 import { WindowFrameBar } from "./WindowFrameBar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +59,8 @@ beforeEach(() => {
   fixture.frameDrawn.mockClear();
   fixture.notifications = [];
   fixture.notificationsOpen = false;
+  fixture.tabs = false;
+  fixture.tabsRoom.mockClear();
   place = { local: false, name: "My Cloud", origin: "https://cloud.example", color: "blue" };
   Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {} } } });
 });
@@ -69,7 +78,7 @@ describe("the window frame's top bar", () => {
   it("is drawn on macOS, as thin as the traffic lights allow, and drags the window; its first button starts after the lights", async () => {
     await mount(createElement(WindowFrameBar));
     const classes = bar()!.className.split(" ");
-    expect(classes).toEqual(expect.arrayContaining(["h-7", "bg-frame", "grid"]));
+    expect(classes, "an older app's 28px bar: it has no tabs").toEqual(expect.arrayContaining(["h-7", "bg-frame", "grid"]));
     expect(bar()!.hasAttribute("data-window-drag"), "the drag region every header marks (window-drag-regions.test.ts)").toBe(true);
     expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-20");
     const buttons = [...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
@@ -117,6 +126,40 @@ describe("the window frame's top bar", () => {
     expect(Boolean(middle()!.querySelector("svg.lucide-laptop")), "This computer's laptop").toBe(shown.local);
   });
 
+  it("leaves the room after the traffic lights to the places' tabs: no rail button, and the place named in the middle until main lays tabs there", async () => {
+    fixture.tabs = true;
+    let beside = false;
+    Object.assign(window, { ogb: { workspaces: { state: async () => place, onChanged: () => () => {}, menu: async () => {}, places: async () => ({ places: [], add: {}, ...(beside ? { beside: true, tabs: true } : {}) }) } } });
+    await mount(createElement(WindowFrameBar));
+    expect(fixture.tabsRoom).toHaveBeenLastCalledWith(true);
+    expect(bar()!.className.split(" "), "40px tall").toContain("h-10");
+    expect(fixture.frameDrawn, "and main centres the lights in it").toHaveBeenLastCalledWith(true, 40);
+    const room = () => bar()!.querySelector("[data-frame-bar-start] [data-frame-tabs-room]")!;
+    expect(room().className.split(" "), "one place: a sliver, so pinned pages keep their spot").toEqual(expect.arrayContaining(["h-10", "w-px"]));
+    expect(room().className.split(" ")).not.toContain("flex-1");
+    expect(room().nextElementSibling?.hasAttribute("data-frame-pinned-pages") ?? true, "pinned pages follow the room").toBe(true);
+    expect(bar()!.querySelector("[data-rail-toggle]"), "tabs have no button that hides them").toBeNull();
+    expect(middle()!.textContent, "one place: a plain bar that names it").toBe("MCMy Cloud");
+    await act(async () => root!.unmount());
+    beside = true;
+    await refreshPlaces();
+    await mount(createElement(WindowFrameBar));
+    expect(middle(), "two places: the tabs name them").toBeNull();
+    expect(room().className.split(" "), "the bar's start, up to its middle, and the bar's height").toEqual(expect.arrayContaining(["flex-1", "h-10", "min-w-28"]));
+    expect(bar()!.children, "the middle stays, empty, so the sides keep their share").toHaveLength(3);
+    // The rail's own view lies over the room and draws the tabs; a drag region of this page under it takes its clicks.
+    // jsdom drops -webkit-app-region, so read the stylesheet rule that cuts the room out of the bar's drag region.
+    const noDragRule = /([^{}]*)\{\s*-webkit-app-region:\s*no-drag;/u.exec(readFileSync(join(process.cwd(), "src/styles.css"), "utf8").split("Window drag regions.")[1] ?? "");
+    expect(noDragRule?.[1], "the tabs' room is no drag region, so clicks reach the tabs").toContain("[data-window-drag] [data-frame-tabs-room]");
+  });
+
+  it("leaves no room for tabs where the frame is off or the window has its own title bar", async () => {
+    fixture.tabs = true;
+    fixture.windowChrome = "native";
+    await mount(createElement(WindowFrameBar));
+    expect(fixture.tabsRoom).toHaveBeenLastCalledWith(false);
+  });
+
   it("names nothing where main says nothing (a browser, a remote client, an older app)", async () => {
     delete (window as { ogb?: unknown }).ogb;
     await mount(createElement(WindowFrameBar));
@@ -138,6 +181,7 @@ describe("the window frame's top bar", () => {
   it("tells main it draws the frame, so the traffic lights move into its bar; a window with its own title bar says nothing", async () => {
     await mount(createElement(WindowFrameBar));
     expect(fixture.frameDrawn).toHaveBeenCalledTimes(1);
+    expect(fixture.frameDrawn, "with its height, which the lights are centred in").toHaveBeenCalledWith(true, 28);
     await act(async () => root!.unmount());
     fixture.windowChrome = "native";
     await mount(createElement(WindowFrameBar));
@@ -148,11 +192,11 @@ describe("the window frame's top bar", () => {
     fixture.windowFrame = false;
     await mount(createElement(WindowFrameBar));
     expect(bar()).toBeNull();
-    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(false);
+    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(false, 28);
     fixture.windowFrame = true;
     await act(async () => root!.render(createElement(WindowFrameBar)));
     expect(bar()).not.toBeNull();
-    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(true);
+    expect(fixture.frameDrawn).toHaveBeenLastCalledWith(true, 28);
   });
 
   it("opens the app's settings", async () => {
@@ -255,6 +299,20 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
     fixture.notificationsOpen = true;
     await act(async () => root!.render(createElement(NotificationRail)));
     expect(host.querySelector("aside")).toBeNull();
+  });
+
+  it("keeps the page up when main says, after the first draw, that the person turned the window frame off", async () => {
+    // A Mac draws the frame until main's capabilities arrive; a saved "Window frame: off" then takes the bar away.
+    fixture.tabs = true;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const page = () => createElement(PageBoundary, null, createElement(WindowFrameBar));
+    await mount(page());
+    expect(bar()).not.toBeNull();
+    fixture.windowFrame = false;
+    await act(async () => root!.render(page()));
+    quiet.mockRestore();
+    expect(host.querySelector('[role="alert"]')?.textContent ?? null).toBeNull();
+    expect(bar()).toBeNull();
   });
 });
 

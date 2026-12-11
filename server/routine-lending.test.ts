@@ -93,6 +93,35 @@ describe("routine lending proof", () => {
   });
 });
 
+describe("a wait's follow-up set in the owner's own chat", () => {
+  const waitRun = (patch: Partial<RoutineRun> = {}) => run({
+    routineId: "wait:w1", routineName: "the build", prompt: "[Wait finished: the build] Deploy it.", triggerSource: "webhook",
+    webhookId: "wait:w1", deliveryId: "w1", eventSource: "wait", waitLends: true, resultsThreadId: "thread-1", useLentComputer: undefined, ...patch,
+  });
+
+  it("lends the one person's computers to the follow-up of a wait their own turn could lend to", () => {
+    expect(routineLentPerson(facts({ runs: [waitRun()], routines: [] }))).toBe(OWN_SERVER_LENDER);
+  });
+
+  it("lends nothing to a wait that did not carry it, another event, another chat, or a server someone else signs in to", () => {
+    expect(routineLentPerson(facts({ runs: [waitRun({ waitLends: undefined })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [waitRun({ eventSource: "app" })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [waitRun({ eventSource: undefined })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [waitRun({ webhookId: "hook-1" })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [waitRun({ resultsThreadId: "other-thread" })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [waitRun({ sameConversation: true })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ runs: [waitRun({ status: "completed" })], routines: [] }))).toBeNull();
+    expect(routineLentPerson(facts({ own: null, runs: [waitRun()], routines: [] }))).toBeNull();
+  });
+
+  it("lends nothing to a wait's follow-up while a guest can sign in, read when it wakes", () => {
+    expect(routineLentPerson(facts({ runs: [waitRun()], routines: [], guests: true }))).toBeNull();
+    const manager = { listRuns: () => [waitRun()], listRoutines: () => [], packageStamps: () => [] };
+    expect(routineLentPersonFrom(own, request(), "thread-1", "generation-1", manager, () => true, () => true)).toBeNull();
+    expect(routineLentPersonFrom(own, request(), "thread-1", "generation-1", manager, () => true, () => false)).toBe(OWN_SERVER_LENDER);
+  });
+});
+
 describe("who may turn the opt-in on", () => {
   it("is the owner on their own server, and only where a routine can lend", () => {
     expect(routineLendRefusal({ useLentComputer: true }, undefined, true, true)).toBeNull();

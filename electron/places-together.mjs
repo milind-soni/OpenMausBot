@@ -14,10 +14,10 @@
 // step, a card, a file or another bot's note): no whole message, address or token. A page names a bot by an id main listed itself; main opens only such an id, in a place of its own choosing.
 // A sleeping Cloud is never asked, since any request would wake it; it keeps the list it gave last.
 //
-// Every place of the person's own (own-places.mjs), behind `features.allPlaces`: this computer's page is also given
-// `places`, one entry per place, with the bots of each server that proved it is this person's alone. Only this computer's
-// own page gets it: My Cloud's page is served by the Cloud, and is told nothing of another server. `other` and every call
-// here stay as they are, for a page older than this app. With that flag off nothing of it is read, kept or sent.
+// Every place of the person's own (own-places.mjs): this computer's page is also given `places`, one entry per place,
+// with the bots of each server that proved it is this person's alone. Only this computer's own page gets it: My Cloud's
+// page is served by the Cloud, and is told nothing of another server. `other` and every call here stay as they are, for
+// a page older than this app.
 //
 // A bot of such a server opens in place too (place-chat-main.mjs), and where it can't, that server's own page opens at
 // it. Security: only from this computer's page, only a bot main listed for that place, and only at the server
@@ -238,7 +238,7 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  *   openPlace(home: "computer" | "cloud"): unknown,
  *   send(channel: string, value: unknown): void,
  *   changed(): void,
- *   inPlace?: { ensure(options?: { fresh?: boolean, place?: string }): Promise<{ ok: boolean }>, close(place?: string): unknown, reconcile?(): unknown } | null,
+ *   inPlace?: { ensure(options?: { fresh?: boolean, place?: string }): Promise<{ ok: boolean }>, close(place?: string): unknown, reconcile?(): unknown, openBot?(bot: string, place?: string): unknown } | null,
  *   now?(): number,
  *   setTimer?: typeof setInterval,
  *   clearTimer?: typeof clearInterval,
@@ -263,7 +263,7 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  * own switch to that saved server, whose page opens the bot `target` names once it has loaded; `newBotThere(id)`, a new bot asked of it (new-bot-there.mjs); `circles()`, the rail's
  * circles now; and `cloudCircle()`, the id of My Cloud's. `links`: how each listed server works with the person's other
  * places (bot-link-main.mjs `placeLink`), and Settings' switches for running commands between them (`commands()`), each
- * null while `features.placesWorkTogether` is off; `cloudsHere(on)`, lending's switch for the Clouds' commands on this
+ * null while nothing is wired; `cloudsHere(on)`, lending's switch for the Clouds' commands on this
  * computer, turned from that same Settings after its own row asked.
  *
  * Security: My Cloud is never asked while it sleeps, since any request would wake it and run up its hours. It is asked
@@ -509,7 +509,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     return { home, state, bots: (known?.bots ?? []).map((row) => addressed(row)), ...(known?.sections?.length ? { sections: known.sections } : {}), ...(typeof known?.newBot === "boolean" ? { newBot: known.newBot } : {}) };
   }
 
-  /** `base` with every place of the person's own, for this computer's page while the flag and the switch are on: this
+  /** `base` with every place of the person's own, for this computer's page while the switch is on: this
    * computer first (the page has its bots itself), My Cloud as `other` has it, then each own server. */
   function withPlaces(base, here) {
     if (!own || here !== "computer") return base;
@@ -722,7 +722,11 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
         const listed = () => asking === "computer" && SERVER_KEY.test(String(place)) && Boolean(own?.row(place, botId)) && Boolean(own.place(place));
         if (inPlace && !listed() && asking === "computer" && own?.place(place)) await madeJustNow(place, botId).catch(() => false);
         if (!inPlace || !listed()) return { ok: false };
-        try { return { ok: (await inPlace.ensure({ fresh, place }))?.ok === true && listed() }; } catch { return { ok: false }; }
+        try {
+          const ok = (await inPlace.ensure({ fresh, place }))?.ok === true && listed();
+          if (ok) inPlace.openBot?.(botId, place);
+          return { ok };
+        } catch { return { ok: false }; }
       }
       if (asking !== "computer" || !active() || !inPlace) return { ok: false };
       const row = kept.get("cloud")?.bots.find((bot) => bot.id === botId);
@@ -732,7 +736,9 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       tell();
       try {
         const ready = await inPlace.ensure({ fresh });
-        return { ok: mine === epoch && active() && ready?.ok === true };
+        const ok = mine === epoch && active() && ready?.ok === true;
+        if (ok) inPlace.openBot?.(botId);
+        return { ok };
       } catch { return { ok: false }; }
       finally { if (mine === epoch) { readying = Math.max(0, readying - 1); tell(); } }
     },

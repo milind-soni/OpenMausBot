@@ -64,9 +64,12 @@ describe("configuration boundaries", () => {
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
-    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
-    expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
+  });
+  it("loads and takes the places keys without keeping them: a person's places always work together", () => {
+    const stale = { allPlaces: true, placesWorkTogether: false, moveBetweenPlaces: true };
+    expect(parseStoredConfig({ features: { ...stale, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseConfigPatch({ features: stale }).features).toEqual({});
   });
 
   it("requires an explicit backup to opt into automatic recovery without reloading engines", () => {
@@ -170,6 +173,14 @@ describe("configuration boundaries", () => {
       expect(parseConfigPatch({ tts: { playbackRate } }).tts).toEqual({ playbackRate });
     }
     expect(() => parseConfigPatch({ tts: { playbackRate: 1.1 } })).toThrow("playbackRate");
+  });
+
+  it("accepts only a call pause between half a second and five seconds", () => {
+    for (const callPauseMs of [500, 1_700, 5_000]) {
+      expect(parseConfigPatch({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+      expect(parseStoredConfig({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+    }
+    for (const callPauseMs of [499, 5_001, 1_700.5]) expect(() => parseConfigPatch({ tts: { callPauseMs } })).toThrow("callPauseMs");
   });
 
   it("validates optional Fish Audio synthesis settings", () => {
