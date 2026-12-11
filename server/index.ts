@@ -122,6 +122,8 @@ import { BOT_HELD_CODE, BOT_PAUSED_CODE } from "../shared/bot-limit.ts"; import 
 import { buildRecall, recallRooms, recallThreadIds, withRecalled } from "./recall.ts";
 import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
 import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts";
+import { heldBySkill } from "./memory-capture.ts";
+import { createMissedRules } from "./missed-rules.ts";
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
@@ -5053,6 +5055,7 @@ const personPreference = createPersonPreference<InternalCapability>({ team: Bool
 const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared: sharedMembership, languageCode: personLanguages.forPlace, engine: (bot) => registry.get(bot.modelSelection.instanceId)?.adapter.capabilities, browserOn: () => builtInBrowserEnabled(cfg),
   withinBudget: () => { try { assertWithinBudget(cfg, DATA_DIR); return true; } catch { return false; } }, writer: (botId) => sideJobs.text("setup-suggestions", botId), apps: { configured: () => composio.configured(cfg), mode: () => composio.connectionMode(cfg), connected: () => composio.connectedServices(cfg) }, log: (line) => console.log(line) });
 
+export const missedRules = createMissedRules({ path: join(DATA_DIR, "missed-rules.json"), held: (botId, evidence) => heldBySkill([evidence], personRuleSkillTexts(teamHost.baseBotId(botId))) });
 const memoryUpkeep = createMemoryUpkeep({
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id)); },
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
@@ -5077,6 +5080,8 @@ const memoryUpkeep = createMemoryUpkeep({
   conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !threadScoped(teamHost.baseBotId(botId), threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), CLOUD_PERSONAL ? (sender) => cloudProvenOwnerPerson(sender?.id) : undefined),
   quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg), dreamer: () => proactive.dreamer(),
   log: (line) => console.log(line), skillTexts: (botId) => personRuleSkillTexts(teamHost.baseBotId(botId)),
+  skillChangedIn: (botId, threadId, turnIds) => store.messagesFor(threadId).some((m) => m.turnId && turnIds.includes(m.turnId) && m.kind === "options" && m.card?.skillRequest?.botId === botId),
+  missedRule: (botId, rule) => missedRules.add(teamHost.baseBotId(botId), rule),
 });
 
 bus.subscribe((event: RuntimeEvent) => {
@@ -8990,7 +8995,7 @@ async function deleteBotWithLifecycle(botId: string, revalidate: () => void = ()
           revalidate();
           store.deleteBot(bot.id, setupRequest); sharedVm.botDeleted(bot.id); computerControlRevision.delete(bot.id);
           vps.stopVpsDesktopTunnel(bot.id); cancelVpsIdle(bot.id);
-          skillReview.dropBot(bot.id);
+          skillReview.dropBot(bot.id); missedRules.dropBot(bot.id);
           memoryUpkeep.forgetBot(bot.id);
           calendarCalls!.removeBot(bot.id);
           browserLive.closeForBot(bot.id);

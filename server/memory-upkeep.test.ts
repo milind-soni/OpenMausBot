@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, capturePrompt, newCandidates, parseCandidates, topicFileName, type CaptureTurn } from "./memory-capture.ts";
+import { CaptureBuffer, capturePrompt, newCandidates, parseCandidates, parseRuleSignals, ruleStated, topicFileName, type CaptureTurn } from "./memory-capture.ts";
 import { passageMatcher } from "./memory-entries.ts";
 import { mergeTopicText, parseTopicHeader } from "./memory-topics.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, ORGANIZE_MARKER, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { flushMemoryJournal, readMemoryJournal, revertMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionBudget, contradictionCandidates, contradictionPrompt, parseContradictions, planTidy } from "./memory-tidy.ts";
-import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
+import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepDeps, type UpkeepEngine } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, clearForgotten, commitLearned, listLearnedFacts, planLearned, rememberForgotten, removeLearned } from "./profile-learned.ts";
 import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
@@ -35,6 +35,27 @@ describe("capture parsing", () => {
     ]);
     expect(parseCandidates("no json here", TODAY)).toEqual([]);
     expect(parseCandidates('{"facts": [{"text": "x", "kind": "fact"}]}', TODAY)).toHaveLength(1);
+  });
+
+  it("parses routine and correction items apart from facts", () => {
+    const answer = JSON.stringify([
+      { text: "The person lives in Pune", kind: "fact", evidence: "I live in Pune" },
+      { kind: "routine", task: "weekly report", evidence: "first list blockers, then wins", from: "2" },
+      { kind: "correction", task: "meeting recaps", evidence: "decisions go first" },
+      { kind: "correction", task: "", evidence: "no task" },
+    ]);
+    expect(parseCandidates(answer, TODAY).map((c) => c.text)).toEqual(["The person lives in Pune"]);
+    expect(parseRuleSignals(answer)).toEqual([
+      { kind: "routine", task: "weekly report", evidence: "first list blockers, then wins", from: 2 },
+      { kind: "correction", task: "meeting recaps", evidence: "decisions go first" },
+    ]);
+  });
+
+  it("counts a rule as stated only when the person said it in a 1:1 turn", () => {
+    const signal = { kind: "correction" as const, task: "recaps", evidence: "decisions go first" };
+    expect(ruleStated(signal, [{ person: "Please, decisions go first.", bot: "ok" }])).toBe(true);
+    expect(ruleStated(signal, [{ person: "hi", bot: "I will make decisions go first" }])).toBe(false);
+    expect(ruleStated(signal, [{ person: "decisions go first", bot: "ok", room: [{ by: "person", name: "A", text: "decisions go first" }] }])).toBe(false);
   });
 
   it("drops what the notebook already holds, but never a fact that differs by a sign", () => {
@@ -363,6 +384,7 @@ describe("the upkeep loop", () => {
   let organizeAnswer: string;
   let organizePrompts: string[];
   let transcript: Map<string, CaptureTurn>;
+  let extraDeps: Partial<UpkeepDeps>;
 
   const upkeep = () => createMemoryUpkeep({
     bots: () => [BOT],
@@ -378,6 +400,7 @@ describe("the upkeep loop", () => {
     quietMs: () => 60_000,
     tidyHour: () => 3,
     now: () => clock,
+    ...extraDeps,
   });
 
   beforeEach(() => {
@@ -394,6 +417,7 @@ describe("the upkeep loop", () => {
     organizeAnswer = '{"moves": []}';
     organizePrompts = [];
     transcript = new Map();
+    extraDeps = {};
     engine = {
       generateText: async (prompt) => {
         // the organize step has its own answer, so scripted answers stay in order
@@ -422,6 +446,45 @@ describe("the upkeep loop", () => {
     await flushMemoryJournal(BOT.id);
     expect(readMemoryJournal(BOT.id, 5)[0]).toMatchObject({ actor: "upkeep", via: "capture", threadId: "t1", path: "MEMORY.md" });
     expect(aboutMeAdded).toEqual(["The person is vegetarian"]);
+  });
+
+  describe("rules the bot missed", () => {
+    const correction = JSON.stringify([{ kind: "correction", task: "meeting recaps", evidence: "put the decisions first in recaps", confidence: 0.9 }]);
+    const turn: CaptureTurn = { person: "No, put the decisions first in recaps.", bot: "Sorry." };
+    let missed: { botId: string; task: string; evidence: string }[];
+    beforeEach(() => {
+      missed = [];
+      ensureWorkspace(BOT.id);
+      extraDeps = { missedRule: (botId, rule) => { missed.push({ botId, task: rule.task, evidence: rule.evidence }); } };
+    });
+
+    it("queues a missed correction from a 1:1 batch", async () => {
+      answers.push(correction);
+      const report = await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [turn] });
+      expect(missed).toEqual([{ botId: BOT.id, task: "meeting recaps", evidence: "put the decisions first in recaps" }]);
+      expect(report.added).toBe(0);
+      expect(memory()).not.toContain("decisions first");
+    });
+
+    it("room batches give no rule signals", async () => {
+      answers.push(correction);
+      await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ ...turn, room: [{ by: "person", name: "Asha", text: turn.person }] }] });
+      expect(missed).toEqual([]);
+    });
+
+    it("skips a batch whose turns changed a skill", async () => {
+      answers.push(correction);
+      extraDeps.skillChangedIn = (_botId, threadId, turnIds) => threadId === "t1" && turnIds.includes("turn-1");
+      await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ ...turn, turnId: "turn-1" }] });
+      expect(missed).toEqual([]);
+    });
+
+    it("skips evidence a skill already holds", async () => {
+      answers.push(correction);
+      extraDeps.skillTexts = () => ["Meeting recaps: put the decisions first in recaps, then the actions."];
+      await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [turn] });
+      expect(missed).toEqual([]);
+    });
   });
 
   it("keeps a bot's notes but adds nothing to About me while its switch for that is off", async () => {

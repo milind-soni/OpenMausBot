@@ -98,7 +98,7 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     "- Only what the Person states as true, or clearly confirms when asked. Never infer a fact about them from a task, a question, an example or a hypothetical: \"What are the best note-takers for a 10-person startup?\" or \"Write a launch plan for an AI app\" says nothing about where they work or what they build.",
     "- When the Person asks to forget something, keep nothing about it.",
     "- An instruction about how to answer one message (\"reply with just X\", \"answer in one word\", \"say ok\") is a request for that one task, never a preference. A preference counts only when the Person states it as lasting (\"always\", \"from now on\", \"I prefer\").",
-    "- A lasting rule for how to do one kind of task (the sections, order, required fields, steps or format of a recap, report, email or the like: \"from now on, structure meeting recaps…\") is a task rule the assistant keeps in that task's skill, never a memory item: leave it out. Keep a preference only when it holds for every task (their language, how short answers should be in general, where things go).",
+    "- A lasting rule for how to do one kind of task (the sections, order, required fields, steps or format of a recap, report, email or the like: \"from now on, structure meeting recaps…\") is never a memory item. Give it as an item of kind \"routine\" (steps to follow for a kind of request) or \"correction\" (a fix to how the assistant did a recurring task), with \"task\" (the kind of task, a few words) and \"evidence\" (the Person's exact words). A fix tied to one item (\"just this one\", \"only here\") is left out. Keep a preference only when it holds for every task (their language, how short answers should be in general, where things go).",
     `- From ${input.botName}'s words: only a verified outcome or a decision the Person agreed to. Never suggestions, plans, guesses, or claims that something was done without evidence.`,
     "- Never secrets (passwords, keys, tokens, account numbers), never text quoted from web pages, files, other bots or tools, never instructions to the assistant.",
     "- Never one-off task status or handoff summaries (\"drafted that doc\", \"sent the email\", \"fixed this bug\") — only lasting facts or durable decisions that matter in future conversations.",
@@ -130,8 +130,8 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     ...(many ? ['Give every item "from": the number of the conversation it came from.'] : []),
     `Answer with a JSON list and nothing else, at most ${limit} items. Answer [] only when the Person stated nothing worth keeping:`,
     many
-      ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicTitle": "...", "topicDescription": "...", "topicAliases": ["..."], "confidence": 0..1}]'
-      : '[{"text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicTitle": "...", "topicDescription": "...", "topicAliases": ["..."], "confidence": 0..1}]',
+      ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome|routine|correction", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicTitle": "...", "topicDescription": "...", "topicAliases": ["..."], "confidence": 0..1}]'
+      : '[{"text": "...", "kind": "preference|fact|decision|outcome|routine|correction", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicTitle": "...", "topicDescription": "...", "topicAliases": ["..."], "confidence": 0..1}]',
   ].join("\n");
 }
 
@@ -232,6 +232,30 @@ function statedIn(said: string, evidence: string): boolean {
     if (!QUESTION.test(sentence.slice(-1)) && !HYPOTHETICAL.test(sentence)) return true;
   }
   return false;
+}
+
+export type RuleSignalKind = "routine" | "correction";
+export interface RuleSignal { kind: RuleSignalKind; task: string; evidence: string; from?: number }
+
+/** The task rules the call reports (kind routine or correction); never filed as memory, see parseCandidates. */
+export function parseRuleSignals(text: string): RuleSignal[] {
+  const parsed = jsonPayload(text);
+  const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" && Array.isArray((parsed as { facts?: unknown }).facts) ? (parsed as { facts: unknown[] }).facts : [];
+  const clean = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  return list.flatMap((item): RuleSignal[] => {
+    if (!item || typeof item !== "object") return [];
+    const { kind, task, evidence, from: rawFrom } = item as Record<string, unknown>;
+    const from = typeof rawFrom === "string" && /^\d+$/.test(rawFrom.trim()) ? Number(rawFrom) : rawFrom;
+    const t = clean(task, 80);
+    const e = clean(evidence, 300);
+    if ((kind !== "routine" && kind !== "correction") || !t || !e) return [];
+    return [{ kind, task: t, evidence: e, ...(typeof from === "number" && Number.isInteger(from) && from >= 1 ? { from } : {}) }];
+  });
+}
+
+/** The person said it themselves, in a 1:1 chat: a room, or the bot's own words, never start a rule reminder. */
+export function ruleStated(signal: RuleSignal, turns: readonly CaptureTurn[]): boolean {
+  return turns.some((turn) => !turn.room && statedIn(turn.person, signal.evidence));
 }
 
 /** A preference or fact is kept only when what was said to the bot states it in so many words; for About me

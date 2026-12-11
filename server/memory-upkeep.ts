@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, newCandidates, parseCandidates, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
+import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, newCandidates, parseCandidates, parseRuleSignals, ruleStated, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn, type RuleSignal } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
@@ -76,6 +76,10 @@ export interface UpkeepDeps {
   /** The bot's learned skills that hold the person's own rules, whole: a preference one of them already holds is a task
    * rule, not a memory. */
   skillTexts?: (botId: string) => readonly string[];
+  /** Whether a skill change was proposed or made in these turns: the bot already acted on what the person said. */
+  skillChangedIn?: (botId: string, threadId: string, turnIds: readonly string[]) => boolean;
+  /** A rule the person stated in a 1:1 chat that no skill holds and the turn did not record. */
+  missedRule?: (botId: string, rule: RuleSignal) => void;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -487,6 +491,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       if (isForgotten(item.candidate.text) || !statedInConversation(item.candidate, turns, false)) return [];
       if (item.candidate.kind === "preference" && heldBySkill([item.candidate.evidence ?? "", item.candidate.text], skillTexts)) return [];
       return [{ ...item, aboutMe: item.aboutMe && statedInConversation(item.candidate, turns, true) }];
+    });
+    const signals = parseRuleSignals(answer);
+    conversations.forEach((conversation, i) => {
+      if (!still[i] || conversation.turns.some((turn) => turn.room)) return;
+      const turnIds = conversation.turns.flatMap((turn) => turn.turnId ?? []);
+      if (deps.skillChangedIn?.(id, conversation.threadId, turnIds)) return;
+      for (const signal of signals) {
+        if ((signal.from ?? (conversations.length === 1 ? i + 1 : 0)) !== i + 1) continue;
+        if (ruleStated(signal, conversation.turns) && !heldBySkill([signal.evidence], skillTexts)) deps.missedRule?.(id, signal);
+      }
     });
     const { added, topics } = await writing(id, () => {
       let added = 0;
