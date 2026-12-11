@@ -34,7 +34,7 @@ import {
   readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
-import { isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
 export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
@@ -456,6 +456,7 @@ export interface SkillListing {
   github?: GitHubSkillOrigin;
   /** On all of the person's bots: this is the bot's copy, its switch the bot's own. */
   allBots?: true;
+  disableModelInvocation?: true;
 }
 
 function skillContentMatches(botId: string, name: string, entry: SkillManifestEntry): boolean {
@@ -483,9 +484,8 @@ function skillListing(botId: string, name: string, entry: SkillManifestEntry): S
     ...(mark && sharedSkills?.current(botId, mark) ? { allBots: true as const } : {}),
     enabled: entry.enabled && intact,
     editable: entry.source.startsWith(LEARN_SOURCE_PREFIX) && Boolean(appliedStageId),
-    warnings: intact
-      ? visible.warnings
-      : [...visible.warnings, "stored skill files changed after review — enablement is blocked"],
+    warnings: intact ? visible.warnings : [...visible.warnings, "stored skill files changed after review — enablement is blocked"],
+    ...(disableModelInvocationFromSkillMd(intact ? readSkillFile(botId, name) : null) ? { disableModelInvocation: true as const } : {}),
   };
 }
 
