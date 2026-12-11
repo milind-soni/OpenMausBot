@@ -1585,7 +1585,7 @@
   "cloudSend.move.queuedAny": "In attesa che l'altro computer completi lo spostamento su My Cloud. I tuoi bot verranno spostati subito dopo.",
   "cloudSend.choose.title": "Sposta i tuoi bot in My Cloud",
   "cloudSend.choose.line": "Scegli quali bot spostare. Gli altri rimangono su questo computer e continuano a lavorare qui.",
-  "cloudSend.dataStays": "Le tabelle caricate dai tuoi bot in Dati non si spostano: restano su questo computer, dove i bot trasferiti non possono aprirle; «Sposta tutto» le elimina insieme alla copia di questo computer 30 giorni dopo il trasferimento, una volta pagato My Cloud.",
+  "cloudSend.dataStays": "Le tabelle caricate dai tuoi bot in Dati non si spostano: restano su questo computer, dove i bot trasferiti non possono aprirle.",
   "cloudSend.choose.everything": "Sposta tutto",
   "cloudSend.choose.moveSome": "Sposta {count} bot",
   "cloudSend.choose.moveOne": "Sposta 1 bot",

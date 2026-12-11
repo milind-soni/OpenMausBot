@@ -1588,7 +1588,7 @@
   "cloudSend.move.queuedAny": "別のコンピューターの My Cloud への移行が終わるのを待っています。その後すぐにボットが移ります。",
   "cloudSend.choose.title": "ボットを My Cloud に移す",
   "cloudSend.choose.line": "移すボットを選んでください。それ以外のボットはこのコンピューターに残り、ここで働き続けます。",
-  "cloudSend.dataStays": "ボットが「データ」に読み込んだテーブルは移りません。このコンピューターに残るため、移したボットからは開けません。また「すべて移動」を選ぶと、My Cloud の支払いが済んだ後、移行から 30 日でこのコンピューターのコピーとともに削除されます。",
+  "cloudSend.dataStays": "ボットが「データ」に読み込んだテーブルは移りません。このコンピューターに残るため、移したボットからは開けません。",
   "cloudSend.choose.everything": "すべて移動",
   "cloudSend.choose.moveSome": "ボット {count} 体を移動",
   "cloudSend.choose.moveOne": "ボット 1 体を移動",

@@ -1677,7 +1677,7 @@
   "cloudSend.move.queuedAny": "Menunggu komputer Anda yang lain selesai pindah ke My Cloud. Bot Anda akan dipindahkan setelahnya.",
   "cloudSend.choose.title": "Pindahkan bot Anda ke My Cloud",
   "cloudSend.choose.line": "Pilih bot yang akan dipindahkan. Bot lainnya tetap di komputer ini dan terus bekerja di sini.",
-  "cloudSend.dataStays": "Tabel yang dimuat bot Anda di Data tidak ikut dipindahkan: tabel tetap di komputer ini, tempat bot yang dipindahkan tidak dapat membukanya, dan “Pindahkan semua” menghapusnya bersama salinan di komputer ini 30 hari setelah pemindahan, setelah My Cloud dibayar.",
+  "cloudSend.dataStays": "Tabel yang dimuat bot Anda di Data tidak ikut dipindahkan: tabel tetap di komputer ini, tempat bot yang dipindahkan tidak dapat membukanya.",
   "cloudSend.choose.everything": "Pindahkan semua",
   "cloudSend.choose.moveSome": "Pindahkan {count} bot",
   "cloudSend.choose.moveOne": "Pindahkan 1 bot",
