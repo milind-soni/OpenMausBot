@@ -17,6 +17,7 @@ import {
   type PairingErrorCode,
 } from "../shared/pairing-code.ts";
 import { userError, type UserError } from "./user-errors.ts";
+import { personKey } from "./person-key.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -114,6 +115,8 @@ export interface PublicSession {
   token?: true;
   /** Who this device belongs to, when the server can tell and it is not just the device's own label. */
   person?: string;
+  /** Stable issuer/tenant/object identity for an Entra or recovery session; safe to use wherever a person key is used. */
+  personId?: string;
 }
 
 export interface PairingCode {
@@ -197,6 +200,7 @@ function publicSession(record: SessionRecord, personName?: (record: SessionRecor
   if (record.owner) view.owner = record.owner;
   if (record.teamRole) view.teamRole = record.teamRole;
   if (record.token) view.token = true;
+  if (record.authMethod) view.personId = personKey(record);
   const person = personName?.(record).trim();
   if (person && person !== record.label) view.person = person;
   return view;
@@ -235,8 +239,6 @@ export interface SessionStoreOptions {
   emailScopes?: EmailScopesResolver;
   emailScopesSnapshot?: () => EmailScopesResolver;
   portalMembership?: boolean;
-  entraRoster?: (identity: { issuer: string; tenantId: string; objectId: string }) => { email: string; role: "admin" | "member" } | null;
-  onRosterRevoked?: (session: SessionRecord) => void;
   /** Between membershipChanged() calls, the hot paths (each request, stream frame and liveness check) recheck email
    * membership at most this often. Default 0: every call. */
   recheckMs?: number;
@@ -562,9 +564,7 @@ export class SessionRegistry {
     return this.issueAccount(input);
   }
 
-  issueEntra(input: { label: string; issuer: string; tenantId: string; objectId: string; email: string; role: "admin" | "member"; authMethod?: "entra-oidc" | "owner-recovery" }): { token: string; session: PublicSession } {
-    const mapped = this.options.entraRoster?.({ issuer: input.issuer, tenantId: input.tenantId, objectId: input.objectId });
-    if (!mapped || mapped.email !== input.email || mapped.role !== input.role) throw new Error("The Entra identity is not in the current local roster.");
+  issueEntra(input: { label: string; issuer: string; tenantId: string; objectId: string; email?: string; role: "admin" | "member"; authMethod?: "entra-oidc" | "owner-recovery" }): { token: string; session: PublicSession } {
     this.refusePersonal(input.role === "admin" ? ["admin", "client"] : ["client"]);
     this.prune();
     const now = this.now();
@@ -574,7 +574,7 @@ export class SessionRegistry {
       scopes: input.role === "admin" ? ["admin", "client"] : ["client"],
       createdAt: now, lastSeenAt: now, expiresAt: now + ENTRA_SESSION_TTL_MS,
       cookieOnly: true, authMethod: input.authMethod ?? "entra-oidc",
-      issuer: input.issuer, tenantId: input.tenantId, objectId: input.objectId, email: input.email,
+      issuer: input.issuer, tenantId: input.tenantId, objectId: input.objectId, ...(input.email ? { email: input.email } : {}),
     };
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
@@ -682,7 +682,7 @@ export class SessionRegistry {
 
   /** revalidateEmailSessions(), unless one ran within `recheckMs` and membershipChanged() has not been called since. */
   recheckMembership(): void {
-    if (!this.sessions.some(session => session.authMethod) && this.now() - this.membershipCheckedAt < (this.options.recheckMs ?? 0)) return;
+    if (this.now() - this.membershipCheckedAt < (this.options.recheckMs ?? 0)) return;
     this.revalidateEmailSessions();
   }
 
@@ -692,7 +692,7 @@ export class SessionRegistry {
     this.membershipCheckedAt = this.now();
     // A team session's membership is the Admin's signed claim, checked at each pairing (cloud-team.ts), never the sign-in list.
     const eligible = this.sessions.filter(session => session.email !== undefined && !session.authMethod && session.membershipAuthority !== "team" && !(this.options.portalMembership && session.membershipAuthority === "portal"));
-    if (!eligible.length && !this.sessions.some(session => session.authMethod)) return;
+    if (!eligible.length) return;
     let resolveScopes = this.options.emailScopes;
     try {
       if (this.options.emailScopesSnapshot) resolveScopes = this.options.emailScopesSnapshot();
@@ -707,24 +707,10 @@ export class SessionRegistry {
         return true; // missing or unreadable membership must fail closed
       }
     });
-    const entra = this.sessions.filter(session => session.authMethod);
-    for (const session of entra) {
-      let mapped: { email: string; role: "admin" | "member" } | null = null;
-      try {
-        mapped = this.options.entraRoster?.({ issuer: session.issuer!, tenantId: session.tenantId!, objectId: session.objectId! }) ?? null;
-      } catch {
-        mapped = null;
-      }
-      const scopes = mapped?.role === "admin" ? ["admin", "client"] : mapped?.role === "member" ? ["client"] : [];
-      if (!mapped || mapped.email !== session.email || scopes.length !== session.scopes.length || scopes.some(scope => !session.scopes.includes(scope as Scope))) revoked.push(session);
-    }
     if (!revoked.length) return;
     const ids = new Set(revoked.map((session) => session.id));
     this.sessions = this.sessions.filter((session) => !ids.has(session.id));
-    for (const session of revoked) {
-      if (session.authMethod) this.options.onRosterRevoked?.(session);
-      this.forget(session.id);
-    }
+    for (const session of revoked) this.forget(session.id);
     try {
       this.persist();
     } catch {

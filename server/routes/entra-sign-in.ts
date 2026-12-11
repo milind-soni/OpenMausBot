@@ -10,7 +10,6 @@ const MESSAGES = {
   flow: "This Microsoft sign-in expired, was already used, or was denied. Start again.",
   provider: "Microsoft sign-in is temporarily unavailable. Your existing local sessions are unchanged.",
   validation: "Microsoft sign-in could not be validated. Start again or contact your administrator.",
-  unmapped: "This Microsoft account is not provisioned in OpenMausBot. Contact your administrator.",
 } as const;
 
 export interface EntraSignInRouteDeps {
@@ -26,7 +25,7 @@ function headers(res: ServerResponse): void {
 }
 
 function failure(res: ServerResponse, error: EntraOidcError, requestId: string, dataDir: string): void {
-  const status = error.kind === "provider" ? 502 : error.kind === "unmapped" ? 403 : 401;
+  const status = error.kind === "provider" ? 502 : 401;
   appendAdminAction(dataDir, { category: "session", action: `session.entra_${error.kind}`, after: { requestId, outcome: error.kind }, actor: { kind: "worker" } });
   res.writeHead(status, { "content-type": "text/html; charset=utf-8", "set-cookie": FLOW_COOKIE });
   res.end(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Microsoft sign-in</title><main><h1>Microsoft sign-in</h1><p role="alert">${MESSAGES[error.kind]}</p><p><a href="/">Return to OpenMausBot</a></p></main></html>`);

@@ -86,7 +86,7 @@ import { refusalBody, refusalText, USER_ERROR, userError, userErrorFields, userE
 import { chatNotice, failedNoticeTool, noticeTool, runtimeNoticeTool } from "./chat-notices.ts";
 import type { ServerErrorBody } from "../shared/server-text.ts";
 import { emailSignInRoute } from "./routes/email-sign-in.ts";
-import { loadEntraOidcConfig, readEntraRoster } from "./entra-oidc-config.ts";
+import { loadEntraOidcConfig } from "./entra-oidc-config.ts";
 import { EntraOidc } from "./entra-oidc.ts";
 import { entraSignInRoute } from "./routes/entra-sign-in.ts";
 import { redeemOwnerRecovery } from "./owner-recovery.ts";
@@ -692,8 +692,6 @@ const sessions = new SessionRegistry({
     return (email) => allowedScopes(email, membership);
   },
   portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true, recheckMs: 1_000,
-  entraRoster: entraConfig ? (identity) => readEntraRoster(entraConfig.usersFile, { issuer: entraConfig.issuer, tenantId: entraConfig.tenantId }).byIdentity(identity.issuer, identity.tenantId, identity.objectId) : undefined,
-  onRosterRevoked: (session) => appendAdminAction(DATA_DIR, { category: "session", action: "session.roster_revoke", target: { kind: "entra-identity", id: `${session.issuer}|${session.tenantId}|${session.objectId}`, name: session.email }, after: { requestId: randomUUID(), outcome: "revoked", authMethod: session.authMethod }, actor: { kind: "worker" } }),
 }); onConfigSaved(() => sessions.membershipChanged());
 const deviceLinks = new DeviceLinks(); const sharedComputers = new SharedComputers(id => sessions.isLive(id), new LentComputers(join(DATA_DIR, "lent-computers.json")), deviceLinks, lentCopies); sharedComputers.wokeAt = () => cloudPowerNow()?.sleptUntil() ?? null; let startedFromSleep = false;
 // A Cloud home's secrets come over the launcher's pipe, never this process's environment.
@@ -12477,7 +12475,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (browser && !wantsCookie) return json(res, 400, { error: "a browser sign-in sets this browser's cookie; send cookie: true", code: "pairing_bad_request" satisfies PairingErrorCode });
       const recovered = redeemOwnerRecovery({
         dataDir: DATA_DIR, code, browser, cookie: wantsCookie, label, source: requestSource(req), requestId: randomUUID(), sessions,
-        roster: (identity) => entraConfig ? readEntraRoster(entraConfig.usersFile, { issuer: entraConfig.issuer, tenantId: entraConfig.tenantId }).byIdentity(identity.issuer, identity.tenantId, identity.objectId) : null,
       });
       const result = recovered ?? sessions.exchange({ code, label, attemptId, browser, source: requestSource(req), fallbackLabel: labelFromUserAgent(req.headers["user-agent"]) });
       if (!result.ok) {

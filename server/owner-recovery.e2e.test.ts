@@ -4,14 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { flushAdminActivity } from "./admin-activity.ts";
 import { main } from "./cli.ts";
 import { launchEntraServerFixture, type EntraServerFixture } from "./testing/entra-server-fixture.ts";
-import { TEST_ADMIN_OID } from "./testing/entra-test-fixtures.ts";
+import { TEST_ADMIN_OID, TEST_ISSUER, TEST_TENANT } from "./testing/entra-test-fixtures.ts";
 
 let fixture: EntraServerFixture | null = null;
 afterEach(async () => {
   vi.restoreAllMocks();
   if (fixture) await fixture.close();
   fixture = null;
-  delete process.env.OMB_ENTRA_OIDC_USERS_FILE;
+  delete process.env.OMB_ENTRA_OIDC_ISSUER;
+  delete process.env.OMB_ENTRA_OIDC_TENANT_ID;
   delete process.env.OMB_PUBLIC_URL;
 });
 
@@ -19,11 +20,12 @@ describe("owner recovery through the real server/index pair route", () => {
   it("counts each wrong code once, audits bearer and durable replays, and redeems once", async () => {
     fixture = await launchEntraServerFixture();
     const current = fixture;
-    process.env.OMB_ENTRA_OIDC_USERS_FILE = current.usersFile;
+    process.env.OMB_ENTRA_OIDC_ISSUER = TEST_ISSUER;
+    process.env.OMB_ENTRA_OIDC_TENANT_ID = TEST_TENANT;
     process.env.OMB_PUBLIC_URL = "https://app.example.com";
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation(line => { lines.push(String(line)); });
-    expect(await main(["recovery", "owner", "--data-dir", current.dataDir, "--object-id", TEST_ADMIN_OID])).toBe(0);
+    expect(await main(["recovery", "owner", "--data-dir", current.dataDir, "--object-id", TEST_ADMIN_OID, "--email", "owner@example.com"])).toBe(0);
     const url = lines.join("\n").match(/https:\/\/app\.example\.com\/pair#code=[A-Z0-9-]+/)?.[0];
     expect(url).toBeDefined();
     const code = new URL(url!).hash.slice("#code=".length);

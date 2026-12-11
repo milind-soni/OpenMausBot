@@ -56,6 +56,7 @@ describe("openmausbot command line", () => {
     expect(parseArgs(["setup", "--data-dir", "/tmp/cli-setup"], {})).toMatchObject({ command: "setup", dataDir: resolve("/tmp/cli-setup") });
     expect(parseArgs(["start", "--port", "8125", "--no-pair"], {})).toMatchObject({ command: "start", port: 8125, pair: false });
     expect(parseArgs(["login", "--email", "a@b.test"], {})).toMatchObject({ command: "login", email: "a@b.test" });
+    expect(parseArgs(["recovery", "owner", "--object-id", "33333333-3333-4333-8333-333333333333", "--email", "owner@example.test"], {})).toMatchObject({ command: "recovery", objectId: "33333333-3333-4333-8333-333333333333", email: "owner@example.test" });
     expect(parseArgs(["logout"], {})).toMatchObject({ command: "logout" });
     expect(parseArgs(["browser", "install", "--with-deps"], {})).toMatchObject({ command: "browser", browserAction: "install", withDeps: true });
     expect(parseArgs(["browser", "status"], {})).toMatchObject({ command: "browser", browserAction: "status" });

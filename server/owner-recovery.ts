@@ -5,7 +5,7 @@ import { z } from "zod";
 import { appendAdminAction, appendAdminActionDurable } from "./admin-activity.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { acquireDataDirLease, type DataDirLease } from "./data-dir-lease.ts";
-import { readEntraRoster, type EntraUser } from "./entra-oidc-config.ts";
+import type { EntraIdentity } from "./entra-oidc-config.ts";
 import { formatPairingCode, generatePairingCode, normalizePairingCode, PAIRING_CODE_TTL_MS, type SessionRegistry } from "./sessions.ts";
 
 const grantSchema = z.object({
@@ -19,8 +19,11 @@ const HISTORY_LIMIT = 32;
 export interface OwnerRecoveryCreation {
   url: string;
   expiresAt: number;
-  user: EntraUser;
+  user: EntraIdentity & { email: string };
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function recoveryFile(dataDir: string): string {
   return join(dataDir, "owner-recovery.json");
@@ -40,7 +43,7 @@ function target(user: { issuer: string; tid: string; oid: string; email: string 
 }
 function publicOrigin(value: string): string {
   const url = new URL(value);
-  if (url.protocol !== "https:" || url.origin !== value.replace(/\/$/, "") || url.username || url.password || url.search || url.hash) throw new Error("OMB_PUBLIC_URL must be an exact HTTPS origin");
+  if (url.protocol !== "https:" || url.origin !== value.replace(/\/$/, "") || url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw new Error("OMB_PUBLIC_URL must be an exact HTTPS origin");
   return url.origin;
 }
 function readGrant(dataDir: string): Grant | null {
@@ -71,17 +74,22 @@ function replay(dataDir: string, code: string): Grant | null {
 export async function createOwnerRecovery(options: {
   dataDir: string;
   objectId: string;
-  usersFile?: string;
+  email: string;
+  issuer?: string;
+  tenantId?: string;
   publicUrl?: string;
   now?: () => number;
   acquireLease?: (dataDir: string) => DataDirLease;
 }): Promise<OwnerRecoveryCreation> {
-  const usersFile = options.usersFile ?? process.env.OMB_ENTRA_OIDC_USERS_FILE;
-  if (!usersFile) throw new Error("OMB_ENTRA_OIDC_USERS_FILE is required");
+  const issuer = options.issuer ?? process.env.OMB_ENTRA_OIDC_ISSUER ?? "";
+  const tid = (options.tenantId ?? process.env.OMB_ENTRA_OIDC_TENANT_ID ?? "").toLowerCase();
+  const oid = options.objectId.toLowerCase();
+  const email = options.email.trim().toLowerCase();
+  if (!UUID.test(tid) || !UUID.test(oid)) throw new Error("Recovery requires valid Entra tenant and object IDs");
+  if (issuer !== `https://login.microsoftonline.com/${tid}/v2.0`) throw new Error("OMB_ENTRA_OIDC_ISSUER must exactly match OMB_ENTRA_OIDC_TENANT_ID");
+  if (!EMAIL.test(email) || email.length > 320) throw new Error("Recovery requires a valid operator-supplied profile email");
   const origin = publicOrigin(options.publicUrl ?? process.env.OMB_PUBLIC_URL ?? "");
-  const matches = readEntraRoster(usersFile).users.filter(user => user.oid === options.objectId.toLowerCase());
-  if (matches.length !== 1 || matches[0]!.role !== "admin") throw new Error("Recovery requires exactly one existing mapped admin with this object id");
-  const user = matches[0]!;
+  const user: EntraIdentity & { email: string } = { issuer, tid, oid, email, role: "admin" };
   const lease = (options.acquireLease ?? acquireDataDirLease)(options.dataDir);
   try {
     const now = (options.now ?? Date.now)();
@@ -114,7 +122,6 @@ export function redeemOwnerRecovery(options: {
   requestId: string;
   now?: () => number;
   sessions: Pick<SessionRegistry, "pairingAttemptAllowed" | "clearPairingFailures" | "issueEntra">;
-  roster: (identity: { issuer: string; tenantId: string; objectId: string }) => EntraUser | null;
 }): RecoveryRedemption | null {
   const file = recoveryFile(options.dataDir);
   const grant = readGrant(options.dataDir);
@@ -142,14 +149,10 @@ export function redeemOwnerRecovery(options: {
     appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(previous ?? grant), after: { requestId: options.requestId, outcome: previous ? "replay" : "wrong_code" }, actor: { kind: "worker" } });
     return null;
   }
-  const user = options.roster({ issuer: grant.issuer, tenantId: grant.tid, objectId: grant.oid });
-  if (!user || user.role !== "admin" || user.email !== grant.email) {
-    appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(grant), after: { requestId: options.requestId, outcome: "roster_refused" }, actor: { kind: "worker" } });
-    return null;
-  }
   unlinkSync(file);
   rememberGrant(options.dataDir, grant);
-  const issued = options.sessions.issueEntra({ label: options.label, issuer: user.issuer, tenantId: user.tid, objectId: user.oid, email: user.email, role: user.role, authMethod: "owner-recovery" });
+  const user: EntraIdentity & { email: string } = { issuer: grant.issuer, tid: grant.tid, oid: grant.oid, email: grant.email, role: "admin" };
+  const issued = options.sessions.issueEntra({ label: options.label, issuer: user.issuer, tenantId: user.tid, objectId: user.oid, email: user.email, role: "admin", authMethod: "owner-recovery" });
   options.sessions.clearPairingFailures(options.source);
   appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(user), after: { requestId: options.requestId, outcome: "success" }, actor: { kind: "session", sessionId: issued.session.id, label: issued.session.label, email: user.email } });
   return { ok: true, ...issued };

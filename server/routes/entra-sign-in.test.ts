@@ -25,7 +25,7 @@ function request(url: string, cookie?: string): IncomingMessage {
 }
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "omb-entra-route-")); dirs.push(dir);
-  const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), entraRoster: () => ({ email: "owner@example.com", role: "admin" }) });
+  const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
   return { dir, sessions };
 }
 const user = { issuer: TEST_ISSUER, tid: TEST_TENANT, oid: TEST_ADMIN_OID, email: "owner@example.com", role: "admin" as const };
@@ -57,11 +57,11 @@ describe("public Entra routes", () => {
     expect(r.body()).not.toContain("secret");
   });
 
-  it.each(["flow", "provider", "validation", "unmapped"] as const)("returns an accessible generic %s failure", async kind => {
+  it.each(["flow", "provider", "validation"] as const)("returns an accessible generic %s failure", async kind => {
     const h = fixture(), r = response();
     const entra = { callback: async () => { throw new EntraOidcError(kind); } } as unknown as EntraOidc;
     await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir }, request("/api/auth/entra/callback?code=do-not-leak"), r.res, new URL("https://app.example.com/api/auth/entra/callback?code=do-not-leak"));
-    expect(r.status()).toBe(kind === "provider" ? 502 : kind === "unmapped" ? 403 : 401);
+    expect(r.status()).toBe(kind === "provider" ? 502 : 401);
     expect(r.body()).toContain('role="alert"');
     expect(r.body()).not.toContain("do-not-leak");
     expect(r.headers.get("referrer-policy")).toBe("no-referrer");

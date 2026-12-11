@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportJWK } from "jose";
-import { readEntraCredentials, readEntraRoster, type EntraOidcConfig } from "../entra-oidc-config.ts";
+import { readEntraCredentials, type EntraOidcConfig } from "../entra-oidc-config.ts";
 
 export const TEST_TENANT = "11111111-1111-4111-8111-111111111111";
 export const TEST_CLIENT = "22222222-2222-4222-8222-222222222222";
@@ -20,22 +20,11 @@ export function certificateFixture(parent = mkdtempSync(join(tmpdir(), "omb-entr
   return { dir, keyFile, certFile };
 }
 
-export function rosterFixture(dir: string, users?: unknown[]): string {
-  const file = join(dir, "users.json");
-  writeFileSync(file, JSON.stringify({ version: 1, users: users ?? [
-    { issuer: TEST_ISSUER, tid: TEST_TENANT, oid: TEST_ADMIN_OID, email: "owner@example.com", role: "admin" },
-    { issuer: TEST_ISSUER, tid: TEST_TENANT, oid: TEST_MEMBER_OID, email: "member@example.com", role: "member" },
-  ] }));
-  return file;
-}
-
 export function entraConfigFixture(dir: string): EntraOidcConfig {
   const certificate = certificateFixture(dir);
-  const usersFile = rosterFixture(dir);
   return {
     enabled: true, issuer: TEST_ISSUER, tenantId: TEST_TENANT, clientId: TEST_CLIENT,
     publicOrigin: "https://app.example.com", callbackUrl: "https://app.example.com/api/auth/entra/callback",
-    usersFile, roster: readEntraRoster(usersFile, { issuer: TEST_ISSUER, tenantId: TEST_TENANT }),
     ...readEntraCredentials(certificate.keyFile, certificate.certFile),
   };
 }

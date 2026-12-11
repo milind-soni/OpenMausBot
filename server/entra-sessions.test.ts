@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { personKey } from "./person-key.ts";
 import { ENTRA_SESSION_TTL_MS, SessionRegistry } from "./sessions.ts";
 import { TEST_ADMIN_OID, TEST_ISSUER, TEST_TENANT } from "./testing/entra-test-fixtures.ts";
 
@@ -11,19 +12,12 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "omb-entra-sessions-")); dirs.push(dir);
   let now = 1_700_000_000_000;
-  let mapped: { email: string; role: "admin" | "member" } | null = { email: "owner@example.com", role: "admin" };
-  let failRoster = false;
-  const revoked: string[] = [];
-  const sessions = new SessionRegistry({
-    file: join(dir, "sessions.json"), now: () => now,
-    entraRoster: () => { if (failRoster) throw new Error("roster unavailable"); return mapped; },
-    onRosterRevoked: session => revoked.push(session.id),
-  });
+  const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), now: () => now });
   const identity = { issuer: TEST_ISSUER, tenantId: TEST_TENANT, objectId: TEST_ADMIN_OID, email: "owner@example.com" };
-  return { sessions, identity, advance: (ms: number) => { now += ms; }, setMapped: (value: typeof mapped) => { mapped = value; }, setFailRoster: (value: boolean) => { failRoster = value; }, revoked };
+  return { sessions, identity, advance: (ms: number) => { now += ms; } };
 }
 
-describe("fixed roster-bound Entra sessions", () => {
+describe("fixed local Entra sessions", () => {
   it("issues an absolute eight-hour cookie-only session independent of generic TTL settings", () => {
     const h = fixture();
     const issued = h.sessions.issueEntra({ ...h.identity, label: "Desktop", role: "admin" });
@@ -49,35 +43,34 @@ describe("fixed roster-bound Entra sessions", () => {
     expect(h.sessions.redeemStreamTicket(ticket)).toBeNull();
   });
 
-  it("revokes on removal, demotion, email conflict and roster outage", () => {
-    for (const change of ["removal", "demotion", "email", "outage"] as const) {
-      const h = fixture();
-      const issued = h.sessions.issueEntra({ ...h.identity, label: change, role: "admin" });
-      if (change === "removal") h.setMapped(null);
-      if (change === "demotion") h.setMapped({ email: "owner@example.com", role: "member" });
-      if (change === "email") h.setMapped({ email: "different@example.com", role: "admin" });
-      else if (change === "outage") h.setFailRoster(true);
-      expect(h.sessions.authenticate(issued.token)).toBeNull();
-      expect(h.revoked).toContain(issued.session.id);
-    }
+  it("does not widen, narrow or revoke an existing session when a later sign-in has another role or profile", () => {
+    const h = fixture();
+    const member = h.sessions.issueEntra({ ...h.identity, label: "Member", role: "member" });
+    const admin = h.sessions.issueEntra({ ...h.identity, email: "renamed@example.com", label: "Admin", role: "admin" });
+    expect(h.sessions.authenticate(member.token)).toMatchObject({ scopes: ["client"], email: "owner@example.com" });
+    expect(h.sessions.authenticate(admin.token)).toMatchObject({ scopes: ["admin", "client"], email: "renamed@example.com" });
   });
 
-  it("requires fresh SSO after a member-to-admin promotion", () => {
-    const dir = mkdtempSync(join(tmpdir(), "omb-entra-member-")); dirs.push(dir);
-    let role: "member" | "admin" = "member";
-    const sessions = new SessionRegistry({ file: join(dir, "sessions.json"), entraRoster: () => ({ email: "owner@example.com", role }) });
-    const issued = sessions.issueEntra({ issuer: TEST_ISSUER, tenantId: TEST_TENANT, objectId: TEST_ADMIN_OID, email: "owner@example.com", label: "member", role });
-    role = "admin";
-    expect(sessions.authenticate(issued.token)).toBeNull();
+  it("keys Entra and recovery person data by issuer, tenant and object id across email and UPN changes", () => {
+    const h = fixture();
+    const first = h.sessions.issueEntra({ ...h.identity, label: "First", role: "member" });
+    const second = h.sessions.issueEntra({ ...h.identity, email: "new-upn@example.com", label: "Second", role: "admin" });
+    const recovery = h.sessions.issueEntra({ ...h.identity, email: "recovery@example.com", label: "Recovery", role: "admin", authMethod: "owner-recovery" });
+    const firstRecord = h.sessions.authenticate(first.token)!;
+    expect(personKey(h.sessions.authenticate(second.token)!)).toBe(personKey(firstRecord));
+    expect(personKey(h.sessions.authenticate(recovery.token)!)).toBe(personKey(firstRecord));
+    expect(personKey(h.sessions.list().find(session => session.id === second.session.id)!)).toBe(personKey(firstRecord));
+    expect(personKey(firstRecord)).not.toBe(personKey({ id: first.session.id, email: first.session.email }));
+    expect(personKey({ id: "legacy", email: "owner@example.com" })).toBe(personKey({ id: "other", email: "OWNER@example.com" }));
   });
 
-  it("does not persist a raw session token and does not revive it after restart", () => {
+  it("does not persist a raw session token and preserves its absolute expiry after restart", () => {
     const h = fixture();
     const issued = h.sessions.issueEntra({ ...h.identity, label: "Desktop", role: "admin" });
     h.sessions.close();
     const file = join(dirs.at(-1)!, "sessions.json");
     expect(readFileSync(file, "utf8")).not.toContain(issued.token);
-    const reopened = new SessionRegistry({ file, now: () => 1_700_000_000_000, entraRoster: () => ({ email: "owner@example.com", role: "admin" }) });
+    const reopened = new SessionRegistry({ file, now: () => 1_700_000_000_000 });
     expect(reopened.authenticate(issued.token)).toMatchObject({ id: issued.session.id, expiresAt: issued.session.expiresAt });
     reopened.close();
   });

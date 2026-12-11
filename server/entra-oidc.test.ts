@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { jwtVerify, SignJWT } from "jose";
 import { EntraOidc, EntraOidcError, ENTRA_FLOW_TTL_MS } from "./entra-oidc.ts";
-import { entraConfigFixture, rsaJwk, TEST_ADMIN_OID, TEST_CLIENT, TEST_ISSUER, TEST_MEMBER_OID, TEST_TENANT } from "./testing/entra-test-fixtures.ts";
+import { entraConfigFixture, rsaJwk, TEST_ADMIN_OID, TEST_CLIENT, TEST_ISSUER, TEST_TENANT } from "./testing/entra-test-fixtures.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -49,7 +49,7 @@ async function harness(overrides: { metadata?: Record<string, unknown>; tokenSta
     const authorization = new URL(started.authorizationUrl);
     challenge = authorization.searchParams.get("code_challenge")!;
     const nonce = authorization.searchParams.get("nonce")!;
-    idToken = await new SignJWT({ tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce, azp: TEST_CLIENT, email: "changed@attacker.example", groups: ["admins"], roles: ["admin"] })
+    idToken = await new SignJWT({ tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce, azp: TEST_CLIENT, email: "owner@example.com", groups: ["ordinary-group"], roles: ["OpenMausBot.Admin", "Directory.Readers"] })
       .setProtectedHeader({ alg: "RS256", kid: signing.jwk.kid }).setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT)
       .setIssuedAt().setNotBefore(Math.floor(Date.now() / 1000) - 1).setExpirationTime("5m").sign(signing.privateKey);
     return { started, authorization };
@@ -110,7 +110,7 @@ describe("Entra discovery, Code+S256 and certificate assertions", () => {
       return originalFetch(input, init);
     }) as typeof fetch;
     const { started, authorization } = await h.begin();
-    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce")! })
+    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce")!, roles: ["OpenMausBot.Admin"] })
       .setProtectedHeader({ alg: "RS256", kid: "rotated" }).setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT).setIssuedAt()
       .setNotBefore(Math.floor(Date.now() / 1000) - 1).setExpirationTime("5m").sign(rotated.privateKey));
     await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).resolves.toMatchObject({ user: { role: "admin" } });
@@ -187,19 +187,19 @@ describe("flow replay and ID-token validation", () => {
     const h = await harness();
     const { started, authorization } = await h.begin();
     const now = Math.floor(Date.now() / 1000);
-    const claims: Record<string, unknown> = { iss: TEST_ISSUER, aud: TEST_CLIENT, azp: TEST_CLIENT, tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce"), iat: now, nbf: now, exp: now + 300 };
+    const claims: Record<string, unknown> = { iss: TEST_ISSUER, aud: TEST_CLIENT, azp: TEST_CLIENT, tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce"), roles: ["OpenMausBot.Admin"], iat: now, nbf: now, exp: now + 300 };
     if (claim === "iss") claims.iss = `${TEST_ISSUER}/`;
     else if (claim === "aud") claims.aud = "00000000-0000-4000-8000-000000000000";
     else if (claim === "azp") claims.azp = "00000000-0000-4000-8000-000000000000";
     else if (claim === "tid") claims.tid = "55555555-5555-4555-8555-555555555555";
-    else if (claim === "oid") claims.oid = "55555555-5555-4555-8555-555555555555";
+    else if (claim === "oid") claims.oid = "not-a-uuid";
     else if (claim === "nonce") claims.nonce = "wrong";
     else if (claim === "exp") claims.exp = now - 300;
     else if (claim === "iat") claims.iat = now + 300;
     else if (claim === "nbf") claims.nbf = now + 300;
     const token = await new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: h.signing.jwk.kid }).sign(h.signing.privateKey);
     h.setIdToken(token);
-    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).rejects.toMatchObject({ kind: claim === "oid" ? "unmapped" : "validation" });
+    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).rejects.toMatchObject({ kind: "validation" });
   });
 
   it("rejects a bad signature and HS256 even with a known kid", async () => {
@@ -207,7 +207,7 @@ describe("flow replay and ID-token validation", () => {
       const h = await harness();
       const { started, authorization } = await h.begin();
       const other = generateKeyPairSync("rsa", { modulusLength: 2048 });
-      const builder = new SignJWT({ tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce") })
+      const builder = new SignJWT({ tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce"), roles: ["OpenMausBot.Admin"] })
         .setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT).setIssuedAt().setNotBefore(Math.floor(Date.now() / 1000)).setExpirationTime("5m");
       const token = alg === "RS256"
         ? await builder.setProtectedHeader({ alg, kid: h.signing.jwk.kid }).sign(other.privateKey)
@@ -222,7 +222,7 @@ describe("flow replay and ID-token validation", () => {
       const h = await harness();
       const { started, authorization } = await h.begin();
       const now = Math.floor(Date.now() / 1000);
-      const claims: Record<string, unknown> = { tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce"), iat: now, nbf: now, exp: now + 300 };
+      const claims: Record<string, unknown> = { tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce"), roles: ["OpenMausBot.Admin"], iat: now, nbf: now, exp: now + 300 };
       if (missing !== "none") delete claims[missing];
       const token = missing === "none"
         ? `${Buffer.from(JSON.stringify({ alg: "none", kid: h.signing.jwk.kid })).toString("base64url")}.${Buffer.from(JSON.stringify({ ...claims, iss: TEST_ISSUER, aud: TEST_CLIENT })).toString("base64url")}.`
@@ -232,19 +232,30 @@ describe("flow replay and ID-token validation", () => {
     }
   });
 
-  it("denies an unmapped oid despite a matching token email or admin group", async () => {
+  it("authenticates any exact oid and treats email, UPN, name and groups as profile-only", async () => {
     const h = await harness();
     const { started, authorization } = await h.begin();
-    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: "55555555-5555-4555-8555-555555555555", nonce: authorization.searchParams.get("nonce"), email: "owner@example.com", groups: ["admins"] })
+    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: "55555555-5555-4555-8555-555555555555", nonce: authorization.searchParams.get("nonce"), email: "new@example.com", preferred_username: "upn@example.com", name: "New Person", groups: ["OpenMausBot.Admin"], roles: ["OpenMausBot.Member"] })
       .setProtectedHeader({ alg: "RS256", kid: h.signing.jwk.kid }).setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT).setIssuedAt().setNotBefore(Math.floor(Date.now() / 1000)).setExpirationTime("5m").sign(h.signing.privateKey));
-    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).rejects.toMatchObject({ kind: "unmapped" });
+    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).resolves.toMatchObject({ user: { oid: "55555555-5555-4555-8555-555555555555", email: "new@example.com", role: "member" } });
   });
 
-  it("maps a member without elevating from app roles", async () => {
+  it.each([
+    ["missing", undefined],
+    ["empty", []],
+    ["unknown only", ["Directory.Readers"]],
+    ["both", ["OpenMausBot.Admin", "OpenMausBot.Member"]],
+    ["duplicate admin", ["OpenMausBot.Admin", "OpenMausBot.Admin"]],
+    ["legacy names", ["admin"]],
+    ["string", "OpenMausBot.Admin"],
+    ["object", { role: "OpenMausBot.Admin" }],
+    ["non-string entry", ["OpenMausBot.Admin", 7]],
+  ])("denies %s roles", async (_name, roles) => {
     const h = await harness();
     const { started, authorization } = await h.begin();
-    h.setIdToken(await new SignJWT({ tid: TEST_TENANT, oid: TEST_MEMBER_OID, nonce: authorization.searchParams.get("nonce"), roles: ["admin"] })
-      .setProtectedHeader({ alg: "RS256", kid: h.signing.jwk.kid }).setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT).setIssuedAt().setNotBefore(Math.floor(Date.now() / 1000)).setExpirationTime("5m").sign(h.signing.privateKey));
-    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).resolves.toMatchObject({ user: { email: "member@example.com", role: "member" } });
+    const claims: Record<string, unknown> = { tid: TEST_TENANT, oid: TEST_ADMIN_OID, nonce: authorization.searchParams.get("nonce") };
+    if (roles !== undefined) claims.roles = roles;
+    h.setIdToken(await new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: h.signing.jwk.kid }).setIssuer(TEST_ISSUER).setAudience(TEST_CLIENT).setIssuedAt().setNotBefore(Math.floor(Date.now() / 1000)).setExpirationTime("5m").sign(h.signing.privateKey));
+    await expect(h.oidc.callback(new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`), started.flowCookie, "test-source")).rejects.toMatchObject({ kind: "validation" });
   });
 });

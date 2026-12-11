@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadEntraOidcConfig, readEntraCredentials, readEntraRoster } from "./entra-oidc-config.ts";
-import { certificateFixture, rosterFixture, TEST_ADMIN_OID, TEST_CLIENT, TEST_ISSUER, TEST_MEMBER_OID, TEST_TENANT } from "./testing/entra-test-fixtures.ts";
+import { loadEntraOidcConfig, readEntraCredentials } from "./entra-oidc-config.ts";
+import { certificateFixture, TEST_CLIENT, TEST_ISSUER, TEST_TENANT } from "./testing/entra-test-fixtures.ts";
 
 const dirs: string[] = [];
 function dir(): string { const value = mkdtempSync(join(tmpdir(), "omb-entra-config-")); dirs.push(value); return value; }
@@ -16,7 +16,7 @@ function environment(dir: string): NodeJS.ProcessEnv {
     OMB_ENTRA_OIDC_ENABLED: "true", OMB_ENTRA_OIDC_ISSUER: TEST_ISSUER, OMB_ENTRA_OIDC_TENANT_ID: TEST_TENANT,
     OMB_ENTRA_OIDC_CLIENT_ID: TEST_CLIENT, OMB_PUBLIC_URL: "https://app.example.com",
     OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE: cert.keyFile, OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE: cert.certFile,
-    OMB_ENTRA_OIDC_USERS_FILE: rosterFixture(dir), OMB_EMAIL_OTP_ENABLED: "false",
+    OMB_EMAIL_OTP_ENABLED: "false",
   };
 }
 
@@ -65,49 +65,5 @@ describe("Entra environment and credential loading", () => {
     const root = dir(), first = certificateFixture(root), second = certificateFixture(root);
     const a = readEntraCredentials(first.keyFile, first.certFile), b = readEntraCredentials(second.keyFile, second.certFile);
     expect(a.x5t).not.toBe(b.x5t);
-  });
-});
-
-describe("strict local Entra roster", () => {
-  it("maps only the exact identity and never email or profile claims", () => {
-    const file = rosterFixture(dir());
-    const roster = readEntraRoster(file, { issuer: TEST_ISSUER, tenantId: TEST_TENANT });
-    expect(roster.byIdentity(TEST_ISSUER, TEST_TENANT, TEST_ADMIN_OID)).toMatchObject({ email: "owner@example.com", role: "admin" });
-    expect(roster.byIdentity(TEST_ISSUER, TEST_TENANT, TEST_MEMBER_OID)).toMatchObject({ role: "member" });
-    expect(roster.byIdentity(TEST_ISSUER, TEST_TENANT, "55555555-5555-4555-8555-555555555555")).toBeNull();
-  });
-
-  it.each([
-    [{ extra: true }],
-    [{ version: 2 }],
-    [{ version: 1, users: [] }],
-  ])("rejects malformed root %j", (value) => {
-    const root = dir(), file = join(root, "users.json"); writeFileSync(file, JSON.stringify(value));
-    expect(() => readEntraRoster(file)).toThrow(/strict version 1|at least one admin/);
-  });
-
-  it("rejects unknown fields, duplicate identities and duplicate normalized emails", () => {
-    const root = dir();
-    const admin = { issuer: TEST_ISSUER, tid: TEST_TENANT, oid: TEST_ADMIN_OID, email: "owner@example.com", role: "admin" };
-    for (const users of [
-      [{ ...admin, name: "Owner" }],
-      [admin, { ...admin }],
-      [admin, { ...admin, oid: TEST_MEMBER_OID, email: "OWNER@example.com" }],
-    ]) {
-      const file = join(root, `users-${Math.random()}.json`); writeFileSync(file, JSON.stringify({ version: 1, users }));
-      expect(() => readEntraRoster(file)).toThrow(/Entra OIDC configuration/);
-    }
-  });
-
-  it("rejects cross-tenant mappings, malformed UUIDs and a roster without an admin", () => {
-    const root = dir();
-    for (const users of [
-      [{ issuer: TEST_ISSUER, tid: TEST_TENANT, oid: TEST_ADMIN_OID, email: "owner@example.com", role: "member" }],
-      [{ issuer: TEST_ISSUER, tid: TEST_TENANT, oid: "bad", email: "owner@example.com", role: "admin" }],
-      [{ issuer: TEST_ISSUER, tid: "55555555-5555-4555-8555-555555555555", oid: TEST_ADMIN_OID, email: "owner@example.com", role: "admin" }],
-    ]) {
-      const file = join(root, `users-${Math.random()}.json`); writeFileSync(file, JSON.stringify({ version: 1, users }));
-      expect(() => readEntraRoster(file, { issuer: TEST_ISSUER, tenantId: TEST_TENANT })).toThrow(/Entra OIDC configuration/);
-    }
   });
 });

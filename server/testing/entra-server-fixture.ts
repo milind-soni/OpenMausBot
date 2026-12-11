@@ -4,12 +4,11 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { launchVerificationServer, verificationServerEnvironment } from "../../scripts/control-omb.ts";
 import { waitForExit } from "./cleanup.ts";
-import { certificateFixture, rosterFixture, TEST_CLIENT, TEST_ISSUER, TEST_TENANT } from "./entra-test-fixtures.ts";
+import { certificateFixture, TEST_CLIENT, TEST_ISSUER, TEST_TENANT } from "./entra-test-fixtures.ts";
 
 export interface EntraServerFixture {
   dataDir: string;
   url: string;
-  usersFile: string;
   privateKeyFile: string;
   certificateFile: string;
   start(): Promise<void>;
@@ -23,7 +22,6 @@ export async function launchEntraServerFixture(entraFetchPort?: number): Promise
   const { dataDir, url, logPath } = session.info;
   await waitForExit(session.child, { signal: "SIGTERM" });
   const certificate = certificateFixture(dataDir);
-  const usersFile = rosterFixture(dataDir);
   const port = Number(new URL(url).port);
   let child: ChildProcess | null = null;
   async function start(): Promise<void> {
@@ -43,7 +41,6 @@ export async function launchEntraServerFixture(entraFetchPort?: number): Promise
         OMB_PUBLIC_URL: "https://app.example.com",
         OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE: certificate.keyFile,
         OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE: certificate.certFile,
-        OMB_ENTRA_OIDC_USERS_FILE: usersFile,
         OMB_EMAIL_OTP_ENABLED: "false",
         ...(entraFetchPort ? { OMB_TEST_ENTRA_FETCH_PORT: String(entraFetchPort) } : {}),
       },
@@ -59,7 +56,7 @@ export async function launchEntraServerFixture(entraFetchPort?: number): Promise
     child = null;
   }
   return {
-    dataDir, url, usersFile, privateKeyFile: certificate.keyFile, certificateFile: certificate.certFile, start, stop,
+    dataDir, url, privateKeyFile: certificate.keyFile, certificateFile: certificate.certFile, start, stop,
     restart: async () => { await stop(); await start(); },
     close: async () => { await stop(); await session.close(); },
   };

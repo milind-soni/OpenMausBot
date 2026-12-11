@@ -216,8 +216,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
   const publicUrlRefusal = options.publicUrl ? publicUrlProblem(options.publicUrl) : null;
   if (publicUrlRefusal) return { error: publicUrlRefusal };
   if (options.tunnel && (options.tailscale || options.relay)) return { error: options.relay ? "choose one of --relay (phones through MausBot Relay) and --tunnel (a public address)" : "choose one of --tailscale (your tailnet) and --tunnel (a public address)" };
-  if (options.command === "recovery" && rest[0] !== "owner") return { error: "recovery needs: owner --object-id ENTRA_USER_OBJECT_ID" };
-  if (options.command === "recovery" && rest.slice(1).some(arg => arg === "owner")) return { error: "recovery owner accepts only --data-dir and --object-id" };
+  if (options.command === "recovery" && rest[0] !== "owner") return { error: "recovery needs: owner --object-id ENTRA_USER_OBJECT_ID --email PROFILE_EMAIL" };
+  if (options.command === "recovery" && rest.slice(1).some(arg => arg === "owner")) return { error: "recovery owner accepts only --data-dir, --object-id and --email" };
   if (options.command === "access" && !options.accessAction) return { error: "access needs one of: list, add EMAIL [--chat-only], remove EMAIL" };
   if (options.command === "service" && !options.serviceAction) return { error: "service needs one of: install [the same options as serve], uninstall" };
   if (options.domain && (options.tailscale || options.tunnel || options.publicUrl)) return { error: "--domain already gives the server its address; drop --tailscale, --tunnel and --public-url" };

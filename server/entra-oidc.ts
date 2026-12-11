@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { importJWK, jwtVerify, SignJWT, type JWTPayload } from "jose";
-import { readEntraRoster, type EntraOidcConfig, type EntraUser } from "./entra-oidc-config.ts";
+import { type EntraIdentity, type EntraOidcConfig } from "./entra-oidc-config.ts";
 
 export const ENTRA_FLOW_COOKIE = "__Host-omb_entra_flow";
 export const ENTRA_FLOW_TTL_MS = 10 * 60_000;
@@ -11,6 +11,10 @@ const CLOCK_SKEW_SECONDS = 60;
 const MAX_FLOWS = 1_000;
 const MAX_FLOWS_PER_SOURCE = 10;
 const ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const ENTRA_ADMIN_ROLE = "OpenMausBot.Admin";
+export const ENTRA_MEMBER_ROLE = "OpenMausBot.Member";
 
 type Metadata = { issuer: string; authorizationEndpoint: string; tokenEndpoint: string; jwksUri: string };
 type Flow = { idHash: string; stateHash: string; nonce: string; verifier: string; source: string; createdAt: number; expiresAt: number; callbackUrl: string };
@@ -18,8 +22,8 @@ type VerificationKey = Awaited<ReturnType<typeof importJWK>>;
 type CachedKeys = { at: number; keys: Map<string, VerificationKey> };
 
 export class EntraOidcError extends Error {
-  readonly kind: "flow" | "provider" | "validation" | "unmapped";
-  constructor(kind: "flow" | "provider" | "validation" | "unmapped") {
+  readonly kind: "flow" | "provider" | "validation";
+  constructor(kind: "flow" | "provider" | "validation") {
     super(kind);
     this.name = "EntraOidcError";
     this.kind = kind;
@@ -32,7 +36,7 @@ export interface EntraStart {
   expiresAt: number;
 }
 export interface EntraCallbackResult {
-  user: EntraUser;
+  user: EntraIdentity;
 }
 
 export interface EntraOidcOptions {
@@ -105,10 +109,15 @@ export class EntraOidc {
     if (!flow || flow.expiresAt <= this.now() || flow.source !== source || flow.stateHash !== digest(state)) throw new EntraOidcError("flow");
     const idToken = await this.exchange(code, flow);
     const claims = await this.validateIdToken(idToken, flow.nonce);
-    const user = readEntraRoster(this.config.usersFile, { issuer: this.config.issuer, tenantId: this.config.tenantId })
-      .byIdentity(this.config.issuer, this.config.tenantId, claims.oid);
-    if (!user) throw new EntraOidcError("unmapped");
-    return { user };
+    if (!Array.isArray(claims.roles) || claims.roles.some(role => typeof role !== "string")) throw new EntraOidcError("validation");
+    const recognized = claims.roles.filter(role => role === ENTRA_ADMIN_ROLE || role === ENTRA_MEMBER_ROLE);
+    if (recognized.length !== 1) throw new EntraOidcError("validation");
+    const profile = [claims.email, claims.preferred_username].find(value => typeof value === "string" && EMAIL.test(value) && value.length <= 320);
+    return { user: {
+      issuer: this.config.issuer, tid: this.config.tenantId, oid: claims.oid.toLowerCase(),
+      ...(typeof profile === "string" ? { email: profile.trim().toLowerCase() } : {}),
+      role: recognized[0] === ENTRA_ADMIN_ROLE ? "admin" : "member",
+    } };
   }
 
   private async fetchJson(url: string, init?: RequestInit): Promise<unknown> {
@@ -187,7 +196,7 @@ export class EntraOidc {
       throw new EntraOidcError("validation");
     }
     const now = Math.floor(this.now() / 1000);
-    if (typeof payload.aud !== "string" || payload.aud !== this.config.clientId || payload.tid !== this.config.tenantId || typeof payload.oid !== "string" || !/^[0-9a-f-]{36}$/i.test(payload.oid) || payload.nonce !== nonce || (payload.azp !== undefined && payload.azp !== this.config.clientId)) throw new EntraOidcError("validation");
+    if (typeof payload.aud !== "string" || payload.aud !== this.config.clientId || payload.tid !== this.config.tenantId || typeof payload.oid !== "string" || !UUID.test(payload.oid) || payload.nonce !== nonce || (payload.azp !== undefined && payload.azp !== this.config.clientId)) throw new EntraOidcError("validation");
     if (typeof payload.iat !== "number" || typeof payload.nbf !== "number" || typeof payload.exp !== "number" || payload.iat > now + CLOCK_SKEW_SECONDS || payload.nbf > now + CLOCK_SKEW_SECONDS || payload.exp <= now - CLOCK_SKEW_SECONDS || payload.exp <= payload.iat || payload.iat < now - 24 * 3_600 - CLOCK_SKEW_SECONDS) throw new EntraOidcError("validation");
     return payload as JWTPayload & { oid: string };
   }
