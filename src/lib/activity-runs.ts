@@ -16,6 +16,11 @@ export type TranscriptItem =
   | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] }
   | { kind: "files"; id: string; messages: Message[] };
 
+/** The index of the row holding a message, or -1. */
+export function itemIndexOf(items: readonly TranscriptItem[], id: string): number {
+  return items.findIndex((item) => item.kind === "message" ? item.message.id === id : item.messages.some((row) => row.id === id));
+}
+
 export function statusActivity(message: Message): { kind: "recovery" | "notice" | "stopped"; text: string } | null {
   const tool = message.kind === "activity" ? message.tool : undefined;
   const name = tool?.name;
