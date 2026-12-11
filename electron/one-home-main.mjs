@@ -351,8 +351,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // Copy my bots to My Cloud (cloud-copy.mjs): whatever the Admin says about moves, and never for a computer a move's
   // journal holds (one-home.mjs moveHolds: any but a move the Admin paused before anything froze or switched), with a
   // bot that moved or is moving, or with another folder's server running.
-  /** A move of this journal planned a pass to its Cloud: what the send recorded since is a move's, settled parts included. */
-  const movedSince = (held) => { const at = held ? send.movedAt(held.cloud?.origin) : 0; return at > 0 && at >= (Number(held.startedAt) || 0); };
+  /** A move of this journal planned a pass, to its Cloud or to the one the send goes to now: what the send recorded since is a move's, settled parts included. */
+  const movedSince = (held) => { const at = held ? Math.max(send.movedAt(held.cloud?.origin), send.movedAt()) : 0; return at > 0 && at >= (Number(held.startedAt) || 0); };
   copy = createCloudCopy({
     store: jsonFile(() => join(dirname(journalFile()), "cloud-copy.json")),
     send: { copy: () => send.copyPass(), checkCopy: (options) => send.copyCheck(options), snapshot: () => send.snapshot() },

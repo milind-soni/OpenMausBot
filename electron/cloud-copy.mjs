@@ -50,12 +50,14 @@ export function onHereOffThere(automations) {
 
 /** What a copy would carry now, counted from this computer's own lists: its bots, their conversations and their
  * automations, without what the person switched off under "Also on My Cloud" or what was removed there (`off`, by key;
- * a bot's goes with it), which a copy leaves. */
+ * a bot's goes with it), which a copy leaves. A conversation counts when its bot goes (a bot nobody used is not in
+ * `items`, and its greeting stays with it); a room's counts. */
 export function countCopy(items, conversations, off = {}) {
   const left = (item) => Boolean(off[item.key]) || (typeof item.bot === "string" && Boolean(off[`bot:${item.bot}`]));
   const going = list(items).filter((item) => record(item) && typeof item.key === "string" && !left(item));
-  return { bots: going.filter((item) => item.kind === "bot").length,
-    chats: list(conversations).filter((head) => record(head) && !(typeof head.bot === "string" && off[`bot:${head.bot}`])).length,
+  const bots = new Set(going.filter((item) => item.kind === "bot").map((item) => (typeof item.id === "string" ? item.id : item.key.slice("bot:".length))));
+  return { bots: bots.size,
+    chats: list(conversations).filter((head) => record(head) && (typeof head.bot !== "string" || bots.has(head.bot))).length,
     automations: going.filter((item) => ["routine", "webhook", "call", "app-event"].includes(item.kind)).length };
 }
 

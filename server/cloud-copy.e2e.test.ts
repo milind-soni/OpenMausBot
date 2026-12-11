@@ -155,9 +155,8 @@ it("a copy carries the bots, chats and automations, switched off there, and this
   writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "notes.md"), "Notes from this computer.\n");
   writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "plan.md"), "Plan, first draft.\n");
   const preview = await fx.call<{ bots: number; chats: number; automations: number }>("cloud-copy:preview", "local");
-  expect(preview).toMatchObject({ automations: 5 });
-  expect(preview.bots).toBeGreaterThanOrEqual(1);
-  expect(preview.chats).toBeGreaterThanOrEqual(1);
+  // Nobody used this computer's own MausBot yet: it is not copied, so neither it nor its greeting is counted.
+  expect(preview).toEqual({ bots: 1, chats: 1, automations: 5 });
   // This computer's Chief is a bot the person made Chief; My Cloud has its own.
   expect((await local("PATCH", `/api/bots/${nova.id}`, { chiefOfStaff: true })).status).toBe(200);
   expect(await chiefs(local)).toEqual([nova.id]);

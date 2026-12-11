@@ -274,7 +274,8 @@ None of these loses data, so none is changed here.
 The offer says in one line what would go now: how many bots, chats and
 automations. It counts what a copy carries: not a bot switched off under "Also on My Cloud" or removed on My Cloud,
 nor that bot's chats and automations, nor an automation switched off by itself (`electron/cloud-copy.mjs`
-`countCopy`). A bot nobody used is in neither the count nor the copy.
+`countCopy`). A bot nobody used is in neither the count nor the copy, and neither is its greeting: a conversation
+is counted only when its bot goes.
 
 ## Left for later
 

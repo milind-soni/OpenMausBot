@@ -187,10 +187,10 @@ test("the count leaves out what a copy leaves: a bot switched off under \"Also o
   const items = [{ key: "bot:ember", kind: "bot" }, { key: "bot:juno", kind: "bot" }, { key: "bot:gone", kind: "bot" }, { key: "skill:ember:notes", kind: "skill", bot: "ember" },
     { key: "routine:r1", kind: "routine", bot: "ember" }, { key: "routine:r2", kind: "routine", bot: "juno" }, { key: "webhook:w1", kind: "webhook", bot: "ember" },
     { key: "call:c1", kind: "call", bot: "gone" }, { key: "app-event:a1", kind: "app-event", bot: "ember" }, { key: "setting:profile", kind: "setting" }, null, { kind: "bot" }];
-  const chats = [{ threadId: "t1", bot: "ember" }, { threadId: "t2", bot: "juno" }, { threadId: "t3", bot: "gone" }, { threadId: "t4" }, "x"];
+  const chats = [{ threadId: "t1", bot: "ember" }, { threadId: "t2", bot: "juno" }, { threadId: "t3", bot: "gone" }, { threadId: "t4" }, "x", { threadId: "t5", bot: "never-used" }];
   assert.deepEqual(countCopy(items, chats), { bots: 3, chats: 4, automations: 5 });
   assert.deepEqual(countCopy(items, chats, { "bot:juno": "you", "bot:gone": "removed", "webhook:w1": "you" }), { bots: 1, chats: 2, automations: 2 },
-    "an off bot's chats and automations stay with it, and an automation switched off by itself stays too");
+    "an off bot's chats and automations stay with it, an automation switched off by itself stays too, and so does the chat of a bot that is not going");
   assert.deepEqual(countCopy(null, undefined), { bots: 0, chats: 0, automations: 0 });
 });
 

@@ -812,7 +812,7 @@ test("the offer's count is what a copy then carries: nothing of a bot that is of
   const auto = (kind, id, owner) => ({ key: `${kind}:${id}`, kind, label: id, id, bot: owner, parts: kind === "routine" ? { def: "d", runs: EMPTY } : { def: "d" } });
   const here = [bot("ember", { soul: "s" }), bot("juno", { soul: "s" }), bot("kit", { soul: "s" }), auto("routine", "r1", "ember"), auto("routine", "r2", "juno"),
     auto("webhook", "w1", "ember"), auto("call", "c1", "kit"), auto("app-event", "a1", "juno")];
-  const conversations = ["ember", "juno", "kit", "ember"].map((owner, at) => ({ bot: owner, threadId: `t-${owner}-${at}`, last: 1, lastId: `t-${owner}-${at}-1`, busy: false }));
+  const conversations = ["ember", "juno", "kit", "ember", "never-used"].map((owner, at) => ({ bot: owner, threadId: `t-${owner}-${at}`, last: 1, lastId: `t-${owner}-${at}-1`, busy: false }));
   const made = [], kinds = [], chats = [];
   const s = sides({ here, bots: { ember: { soul: "s" }, juno: { soul: "s" }, kit: { soul: "s" } }, conversations,
     onCall: (method, route, body, cloud) => {
