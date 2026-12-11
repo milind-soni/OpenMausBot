@@ -6,7 +6,7 @@ icon: Palette
 
 Ask a bot to change how the app looks, for example "make my app look like a 90s terminal" or "give the chat a slow moving starry background". The bot makes a **theme** and your open windows switch to it at once, on the desktop app and the web app. Phones keep their own look.
 
-A theme only changes the look for you. On a team, your teammates keep theirs.
+A theme only changes the look for you. On a team, your teammates keep theirs. An explicitly selected theme also takes precedence over a deployment's default brand theme. When you take your theme off, the deployment default applies; without one, the built-in skin you selected applies.
 
 ## What a theme can change
 
@@ -43,12 +43,12 @@ A theme's CSS could otherwise send what is on your screen to another site. So a 
 
 ## Settings → Appearance
 
-Under **Your themes** you can use, edit, rename, duplicate and delete themes, and change a theme's colours and CSS. **Export** saves a theme with its pictures as one file to share; **Import** adds one. **Reset look** goes back to the default look.
+Under **Your themes** you can use, edit, rename, duplicate and delete themes, and change a theme's colours and CSS. **Export** saves a theme with its pictures as one file to share; **Import** adds one. **Reset look** takes off your theme and restores the system built-in skin choice, leaving the deployment default, when one is configured, as the look you see.
 
 ## Getting back
 
 If a theme hides something you need:
 
-- Press **Cmd+Option+Shift+R** on a Mac or **Ctrl+Alt+Shift+R** on Windows and Linux. It works anywhere in the app and goes back to the default look.
-- On the web app, open the address with `?safe-look` at the end, such as `https://you.mausbot.cloud/?safe-look`. That window starts without your theme.
+- Press **Cmd+Option+Shift+R** on a Mac or **Ctrl+Alt+Shift+R** on Windows and Linux. It works anywhere in the app, takes off your theme and returns to the deployment default or built-in skin.
+- On the web app, open the address with `?safe-look` at the end, such as `https://you.mausbot.cloud/?safe-look`. That tab uses only the built-in skin, without your theme or the deployment theme, until the tab closes.
 - Ask the bot to undo, or to reset to the default look.

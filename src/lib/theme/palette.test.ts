@@ -14,10 +14,16 @@ describe("canvasPalette", () => {
     });
 });
 
-it("gives an accent a readable text tone and ink", () => {
-  const palette = accentPalette("#ffd400", "light", "#ffffff");
-  expect(contrast(parseHex(palette["accent-text"]!), parseHex("#ffffff"))).toBeGreaterThanOrEqual(4.5);
-  expect(palette["accent-ink"]).toBe("#111111");
+it("gives an accent readable text, focus and border roles on resting and hover grounds", () => {
+  for (const [mode, grounds] of [["light", ["#ffffff", "#f4f4f4", "#e5e5e5"]], ["dark", ["#121212", "#1f1f1f", "#343434", "#404040"]]] as const) {
+    const palette = accentPalette("#ffd400", mode, grounds[0], grounds.slice(1));
+    expect(palette["accent-ink"]).toBe("#111111");
+    for (const ground of grounds) {
+      expect(contrast(parseHex(palette["accent-text"]!), parseHex(ground))).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(parseHex(palette.focus!), parseHex(ground))).toBeGreaterThanOrEqual(3);
+      expect(contrast(parseHex(palette["accent-border"]!), parseHex(ground))).toBeGreaterThanOrEqual(3);
+    }
+  }
   expect(accentPalette("#5b21b6", "dark", "#0b1020")["accent-ink"]).toBe("#ffffff");
 });
 

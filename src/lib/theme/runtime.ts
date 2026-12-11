@@ -1,6 +1,7 @@
 // The window's custom theme: colours painted over the skin's tokens, the theme's CSS after the app's own, kept in step
 // with the server through `theme` frames. Every way back lives here, outside anything a theme's CSS can hide.
 import { parseThemeFile, SAFE_LOOK_PARAM, THEME_COLOR_ROLES, type ActiveTheme, type ThemeFile } from "../../../shared/theme-tokens";
+import { brand, subscribeBrand } from "../brand";
 import { readColorScheme } from "../color-scheme";
 import { DEFAULT_SKIN_CHOICE, SKIN_IDS, applySkinChoice, readSkin, resolveSkin, subscribeSkin, THEME_SKINS, wearSkin, type SkinChoice } from "../skins";
 import { accentPalette, canvasPalette, modeOf } from "./palette";
@@ -57,7 +58,9 @@ function paint(): void {
   try {
     const root = document.documentElement;
     clearPaint(root);
-    const theme = safeLook() ? null : worn?.theme;
+    const deployment = brand();
+    const deploymentTheme = deployment.theme ?? (deployment.accent ? { name: "Deployment accent", accent: deployment.accent, skin: "system" as const } : null);
+    const theme = safeLook() ? null : worn?.theme ?? deploymentTheme;
     if (!theme) {
       delete root.dataset.theme;
       applyThemeCss("");
@@ -72,11 +75,15 @@ function paint(): void {
     const variant = theme[mode];
     const canvas = variant?.canvas ?? (theme.canvas && modeOf(theme.canvas) === mode ? theme.canvas : undefined);
     const accent = variant?.accent ?? theme.accent;
+    const surfaces = canvas ? canvasPalette(canvas, mode) : {};
+    const overrides = { ...theme.colors, ...variant?.colors };
+    const grounds = [surfaces, overrides].flatMap((colors) =>
+      [colors.app, colors.panel, colors.raised, colors["raised-hover"], colors.card, colors.control, colors.menu]
+        .filter((color): color is string => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)));
     const colors = {
-      ...(canvas ? canvasPalette(canvas, mode) : {}),
-      ...(accent ? accentPalette(accent, mode, canvas ?? (mode === "dark" ? "#121212" : "#ffffff")) : {}),
-      ...theme.colors,
-      ...variant?.colors,
+      ...surfaces,
+      ...(accent ? accentPalette(accent, mode, canvas ?? (mode === "dark" ? "#121212" : "#ffffff"), grounds) : {}),
+      ...overrides,
     };
     for (const role of THEME_COLOR_ROLES) {
       const value = colors[role];
@@ -93,7 +100,7 @@ function paint(): void {
       root.style.setProperty("--tracking-ui", "0");
       painted.push("--font-sans", "--tracking-ui");
     }
-    root.dataset.theme = worn!.id;
+    root.dataset.theme = worn?.id ?? "deployment";
     applyThemeCss(theme.css ?? "");
   } finally {
     painting = false;
@@ -181,6 +188,7 @@ export function startTheme(): void {
     resetLook();
   }, { capture: true });
   subscribeSkin(paint);
+  subscribeBrand(paint);
   if (typeof matchMedia === "function") {
     try {
       matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);

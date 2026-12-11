@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { themeCssProblem, themeFileSchema } from "../shared/theme.ts";
 import { DATA_DIR } from "./config.ts";
 import { entitled } from "./enterprise.ts";
 
@@ -17,8 +18,13 @@ export const brandSchema = z
     name: z.string().trim().min(1, "name must not be empty").max(40, "name must be 40 characters or fewer"),
     /** One line under the name on the welcome screen. */
     tagline: z.string().trim().max(120, "tagline must be 120 characters or fewer").optional(),
-    /** Accent colour for buttons, links and focus rings; text on it is derived for contrast. */
+    /** Accent colour for buttons, links and focus rings; readable roles are derived for each mode and ground. */
     accent: z.string().regex(HEX_COLOUR, "accent must be a 6-digit hex colour such as #C2510A").optional(),
+    /** The deployment's default theme, in the same format as a person's saved theme. */
+    theme: themeFileSchema.optional().superRefine((theme, context) => {
+      const problem = theme?.css ? themeCssProblem(theme.css) : null;
+      if (problem) context.addIssue({ code: "custom", path: ["css"], message: problem });
+    }),
     /** Welcome-screen mark: an inline data:image/... URI or an https:// URL. */
     logo: z
       .string()
