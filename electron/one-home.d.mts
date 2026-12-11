@@ -111,6 +111,10 @@ export function createOneHome(deps: {
   /** Whether this computer's own copy, the server on its own data folder, is the one answering now: while it isn't, no first
    * move starts and no top-up goes. */
   ownCopy?(): boolean;
+  /** The profile that runs, when it holds the bots that moved: turning keep on takes it as this computer's home. */
+  stays?(): string | null;
+  /** A profile here holds the bots that moved: the frozen copy is never deleted by itself then. */
+  heldInProfile?(): boolean;
   again?: { bring(): Promise<{ restored: string; switches: Record<string, boolean> } | { deleted: true } | { later: number }> };
   /** The person's choice to keep this computer's bots here. */
   keep?: { read(): unknown; write(value: unknown): void };

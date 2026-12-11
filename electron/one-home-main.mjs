@@ -19,7 +19,7 @@ import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
 import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
-import { repairStayed, stayedProfile } from "./one-home-stayed.mjs";
+import { heldInProfile, holdsMovedBots, stayedProfile } from "./one-home-stayed.mjs";
 import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
 import { installTeamMove } from "./team-move-main.mjs";
@@ -152,7 +152,7 @@ async function answer(response) {
  * is the one this computer's page shows. The rest are installCloudSend's.
  */
 export function installOneHome({ localRequest: anyServer, clean = null, account, journalFile, tempRoot, lend, phone, openHome, openLocal, restart, version, log = () => {}, journal: kept, keep: keptChoice, openTeam, teamJournal,
-  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkKeyFile = () => null, dataDir = null, place: lastPlace = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
+  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkKeyFile = () => null, dataDir = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
   const fetchImpl = sendDeps.fetch ?? globalThis.fetch;
   const localRequest = clean ? clean.realCopy(anyServer) : anyServer;
   const onOwnCopy = (work) => (clean ? clean.holding(work) : work());
@@ -270,7 +270,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) win.webContents?.send?.("place-move:changed"); } });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({
-    journal: () => parseJournal(journal.read()), ended: () => oneHomeCloud(account()?.state())?.ended === true, keyFile: linkKeyFile,
+    journal: () => parseJournal(journal.read()), ended: () => oneHomeCloud(account()?.state())?.ended === true,
+    // Home in a profile, the frozen copy's secret is never deleted: the link handover is given none.
+    keyFile: () => (stayed() ? null : linkKeyFile()),
     handed: jsonFile(() => join(dirname(journalFile()), "mcp-link-handed.json")), open: (origin) => openOwnerSession({ origin, grant: () => target().grant() }, fetchImpl, { label: LINK_LABEL }),
     local: (method, route, body) => local.call(method, route, body, 30_000), asleep: () => sendDeps.power?.asleep?.() === true, log, ...(linkTimers ? { timers: linkTimers } : {}),
   });
@@ -322,6 +324,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     lastInput: typed,
     ownCopy: () => clean?.ownCopy() ?? true,
+    // The profile that runs, when it holds the bots that moved: turning keep on takes it as home (one-home-stayed.mjs).
+    stays: () => { const id = clean?.profile() ?? null; return id && dataDir && holdsMovedBots({ dataDir: dataDir(), id }) ? id : null; },
+    heldInProfile: () => Boolean(dataDir) && heldInProfile({ dataDir: dataDir() }),
     onChange: () => { send.publish(); report.changed(); void moveLink(); },
   });
 
@@ -350,7 +355,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
   const botMoveState = () => {
     const moving = parseJournal(journal.read());
-    return { available: cloudTakesBots() && (!moving || moving.phase === "back"), moving: botMove.moving() };
+    return { available: cloudTakesBots() && (!moving || moving.phase === "back") && stayed() === null, moving: botMove.moving() };
   };
   sendDeps.ipcMain.handle("cloud-send:bot-move-state", localPage("cloud-send:bot-move-state", botMoveState));
   // Asked on whichever page is open: a person just back from buying My Cloud is looking at My Cloud. The bots come from this
@@ -408,8 +413,6 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     /** The switch "Keep this computer's bots on this computer", as Settings shows it, and the person turning it. */
     keep: { state: keepState, set: (on) => home.keep(on === true) },
     stayed,
-    /** At launch, before this computer's server or its window starts: bots that live in a profile are taken as home there. */
-    repairStayed: () => Boolean(dataDir) && repairStayed({ journal, keep, place: lastPlace ?? jsonFile(() => join(dirname(journalFile()), "home-place.json")), dataDir, log }),
     /** Why the account signed in can't be left now: its move, or a bot of its own moving into a team, is under way. */
     holding: () => { const bot = teamMove.view()?.phase; return home.moving() || (bot && !["done", "failed"].includes(bot)) || botMove.moving().length || placeMove.moving().length ? "moving" : null; },
     /** A move to My Cloud, its way home, or a bot's move is under way (any journal phase but done and back, unless paused): the

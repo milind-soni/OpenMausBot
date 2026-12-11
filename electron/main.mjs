@@ -2802,7 +2802,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
   });
   // Registry before lease: the lease and the child's OMB_DATA_DIR both follow a named environment.
   environmentsState = environmentsStore.read(); sshServers.sync(environmentsState.environments);
-  try { oneHome.repairStayed(); } catch (error) { slog(`one home: ${error?.message ?? error}`); } let bootDataDir = desktopDataDir(); // Before any server or window: bots that live in a profile are home there (one-home-stayed.mjs).
+  let bootDataDir = desktopDataDir();
   if (app.isPackaged) {
     const boot = bootEnvironmentDir(environmentsState, desktopDataDir());
     if (boot.fellBack) {
@@ -3008,7 +3008,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
   // A cold-start action owns its first navigation; a default load started first would be aborted by it.
   const deliveredOrganizationEntry = await deliverOrganizationEntry();
   const deliveredCloudEntry = await cloudEntry.ready();
-  if (!hiddenStart && !restoredOrganizationEntry && !deliveredOrganizationEntry && !deliveredCloudEntry) await showStartPlace(); void cloudAccountRestored().then(() => teamLinks.ready()); togetherBackground.start();
+  if (!hiddenStart && !restoredOrganizationEntry && !deliveredOrganizationEntry && !deliveredCloudEntry) await showStartPlace(); void cloudAccountRestored().then(() => teamLinks.ready()); togetherBackground.start(); if (hiddenStart && oneHome.stayed()) void cleanWorkspace.open(oneHome.stayed(), { background: true }); // Out of sight, this computer's own copy in a profile still runs (one-home-stayed.mjs).
   // Reconcile incomplete setup and resume interrupted sign-out only once the local app is usable.
   if (hostedAccount) void hostedAccount.restore().catch(() => {});
   // Registering from an unreadable store would mint a second installation identity.

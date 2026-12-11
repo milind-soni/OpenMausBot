@@ -187,7 +187,9 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     // What holds this computer's own copy (its freeze being lifted) ends within seconds: the click waits for it, a while.
     if ((await clean.unheld?.()) === false) log(`local profiles: ${name} asked for while this computer's own copy is still held`);
     if (mine !== turn || stale()) return null;
-    if (!listed(id)) { log(`local profiles: ${name} not opened (${registry.list().some((entry) => entry.id === id) ? `not offered while home is ${home() ?? "a move under way, or a frozen copy with no home"}` : "no such workspace"})`); return false; }
+    // This computer's own copy, in a profile: a folder deleted outside this app is never set up again empty.
+    if (id === stayed() && !fs.existsSync(profileDir(dataDir(), id))) { log(`local profiles: ${name} not opened (this computer's profile has no folder any more; its frozen copy is shown)`); return false; }
+    if (!listed(id) && id !== stayed()) { log(`local profiles: ${name} not opened (${registry.list().some((entry) => entry.id === id) ? `not offered while home is ${home() ?? "a move under way, or a frozen copy with no home"}` : "no such workspace"})`); return false; }
     const stops = running() !== id && (home() === "local" || running() !== null);
     if (!(again ? hurry() : await settle(mine, id, stops))) return null;
     const mode = home();
@@ -223,7 +225,8 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     open,
     /** Back to This computer's own copy from a workspace (no home but this computer). */
     async computer() {
-      if (stayed()) return open(stayed());
+      // Its folder gone (open says so in the log), the frozen copy is shown, as it was at the move.
+      if (stayed()) { const opened = await open(stayed()); if (opened !== false || fs.existsSync(profileDir(dataDir(), stayed()))) return opened; }
       const again = settling?.id === null;
       const mine = ++turn;
       if (running() === null) { await showLocal(); remember(null); return true; }

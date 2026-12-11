@@ -281,3 +281,25 @@ test("a computer whose bots live on My Cloud hands its MCP link over from its ow
     broken.main.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("bots taken as home in a profile are never offered to move to My Cloud one by one: that would read the frozen copy", async () => {
+  const CLOUD = "https://omb-t-1.fly.dev";
+  const folder = mkdtempSync(join(tmpdir(), "omb-move-stayed-"));
+  const handlers = new Map();
+  let kept = { v: 1, phase: "back", kept: true, cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD } };
+  const main = installOneHome({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => ({ origin: CLOUD, grant: async () => ({ origin: CLOUD, code: "x" }) }),
+    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => join(folder, "cloud-send.json"),
+    window: () => null, localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404), localRequest: async () => json({ frozen: true }),
+    account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, machine: { status: "ready", origin: CLOUD, moves: true } }), pairHome: async () => { throw new Error("not in this test"); } }),
+    journalFile: () => join(folder, "one-home.json"), tempRoot: () => folder, journal: { read: () => kept, write: (value) => { kept = value; } }, keep: { read: () => ({ v: 1, on: true }), write: () => {} },
+  });
+  try {
+    const state = () => handlers.get("cloud-send:bot-move-state")({ page: "local" });
+    assert.equal(state().available, true, "home here as any bring-home leaves it: offered as before");
+    kept = { ...kept, profile: "default" };
+    assert.equal(state().available, false);
+    assert.equal(main.stayed(), "default");
+    assert.equal(handlers.get("one-home:keep")({ page: "local" }).stayed, true);
+  } finally { main.close(); rmSync(folder, { recursive: true, force: true }); }
+});

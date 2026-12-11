@@ -438,3 +438,12 @@ test("bots taken as home in This Mac's profile (one-home-stayed.mjs): This compu
   assert.deepEqual(await w.profiles.remove(DEFAULT_PROFILE), { outcome: "gone" });
   assert.equal(w.profiles.stayed(), DEFAULT_PROFILE);
 });
+
+test("that profile's folder deleted outside this app is never set up again empty: the frozen copy is shown, and the log says why", async (t) => {
+  const w = computer(t, { home: "local", frozen: true, stayed: DEFAULT_PROFILE });
+  assert.equal(await w.profiles.open(DEFAULT_PROFILE), false);
+  assert.equal(existsSync(profileDir(w.dataDir, DEFAULT_PROFILE)), false, "no empty folder in its place");
+  assert.match(w.logs.join("\n"), /no folder any more/);
+  assert.equal(await w.profiles.computer(), true, "This computer falls back to the frozen copy's page");
+  assert.equal(w.running, w.dataDir);
+});
