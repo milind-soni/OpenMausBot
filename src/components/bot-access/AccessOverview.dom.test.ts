@@ -88,6 +88,7 @@ it("lists each team bot once with its owner and a plain summary, leaving out eac
   expect(document.querySelector('[data-access-row="payroll"]')!.textContent).toContain("Owner: Cara");
   expect(summaryOf("payroll")).toBe("Only people added");
   expect(summaryOf("helpdesk")).toBe("Everyone can use it");
+  expect(document.querySelector("[data-access-overview]")!.textContent).toContain("Each person's own MausBot is theirs alone, hidden from admins too, so it is not listed here.");
   expect(document.querySelector("[data-access-overview] table, [data-access-overview] select")).toBeNull();
 });
 

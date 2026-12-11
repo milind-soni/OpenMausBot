@@ -4,6 +4,7 @@ import { Lock, Users } from "lucide-react";
 
 import type { BotAccess, BotAccessLevel, GrantedLevel } from "../../../shared/bot-access";
 import { botOwner } from "../../../shared/bot-owner";
+import { defaultBotPerson } from "../../../shared/default-bot";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { type Bot } from "@/state/store";
@@ -34,6 +35,8 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
   const access = accessOfBot(bot);
   const owner = team ? ownerOf(bot, team) : null;
   const editable = canShare(bot);
+  // A person's own MausBot on a team is theirs alone: the server hides it from everyone else, admins included.
+  const own = Boolean(defaultBotPerson(bot));
   const handsOver = mayChangeOwner(bot, team);
   // Security: a department's people see every bot filed there that is not open to everyone, so for such a bot the
   // narrowest choice is that department, never "only people added".
@@ -120,10 +123,10 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
                 );
               })}
             </ul>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">{t("botAccess.admins")}</p>
+            {!(own && editable) && <p className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">{own ? t("botAccess.ownBot") : t("botAccess.admins")}</p>}
             {editable && <>
               <h3 className="mb-1.5 mt-4 text-[13px] font-semibold">{t("botAccess.general")}</h3>
-              <GeneralAccess access={access} teamName={teamName} department={department} disabled={busy}
+              <GeneralAccess access={access} teamName={teamName} department={department} own={own} disabled={busy}
                 onChange={(everyone) => void apply({ everyone, people: access.people }, everyone !== "none"
                   ? t("botAccess.toast.everyoneUse", { team: teamName })
                   : department ? t("botAccess.toast.department", { department }) : t("botAccess.toast.onlyAdded"))} />
@@ -178,11 +181,11 @@ function PersonRow({ person, entry, you, trailing, ...data }: { person: TeamPers
   );
 }
 
-function GeneralAccess({ access, teamName, department, disabled, onChange }: {
-  access: BotAccess; teamName: string; department?: string; disabled: boolean; onChange: (everyone: BotAccessLevel) => void;
+function GeneralAccess({ access, teamName, department, own, disabled, onChange }: {
+  access: BotAccess; teamName: string; department?: string; own: boolean; disabled: boolean; onChange: (everyone: BotAccessLevel) => void;
 }) {
   const everyone = access.everyone !== "none";
-  const hint = access.everyone === "view" ? t("botAccess.everyoneHint.view", { team: teamName })
+  const hint = own ? t("botAccess.ownBot") : access.everyone === "view" ? t("botAccess.everyoneHint.view", { team: teamName })
     : access.everyone === "chat" ? t("botAccess.everyoneHint.chat", { team: teamName })
       : access.everyone === "edit" ? t("botAccess.everyoneHint.edit", { team: teamName })
         : department ? t("botAccess.departmentHint", { department }) : t("botAccess.onlyAddedHint");
