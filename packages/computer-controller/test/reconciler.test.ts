@@ -59,7 +59,7 @@ describe('Running state', () => {
 
     const s = lastStatus(result.actions as any);
     expect(s?.phase).toBe('Pending');
-    expect(s?.conditions[0].status).toBe('False');
+    expect(s?.conditions[0].status).toBe('false');
     expect(s?.conditions[0].reason).toBe('Pending');
   });
 
@@ -86,7 +86,7 @@ describe('Running state', () => {
 
     const s = lastStatus(result.actions as any);
     expect(s?.phase).toBe('Ready');
-    expect(s?.conditions[0].status).toBe('True');
+    expect(s?.conditions[0].status).toBe('true');
     expect(s?.conditions[0].reason).toBe('Ready');
     expect(s?.podName).toBe('computer-comp-uid-1');
     expect(s?.endpoint).toBe('http://computer-comp-uid-1.test-ns.svc.cluster.local:8787');
@@ -102,7 +102,7 @@ describe('Running state', () => {
 
     const s = lastStatus(result.actions as any);
     expect(s?.phase).toBe('Pending');
-    expect(s?.conditions[0].status).toBe('False');
+    expect(s?.conditions[0].status).toBe('false');
     expect(s?.conditions[0].reason).toBe('Pending');
   });
 

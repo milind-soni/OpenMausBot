@@ -183,7 +183,7 @@ export class LiveK8sClient implements K8sClient {
     await this.core.patchNamespacedPersistentVolumeClaim({
       name,
       namespace,
-      body: { metadata: { ownerReferences: merged } },
+      body: [{ op: 'add', path: '/metadata/ownerReferences', value: merged }],
     });
   }
 
@@ -197,7 +197,7 @@ export class LiveK8sClient implements K8sClient {
     await this.core.patchNamespacedPersistentVolumeClaim({
       name,
       namespace,
-      body: { metadata: { ownerReferences: filtered } },
+      body: [{ op: 'add', path: '/metadata/ownerReferences', value: filtered }],
     });
   }
 
@@ -208,7 +208,7 @@ export class LiveK8sClient implements K8sClient {
       namespace,
       plural: 'computers',
       name,
-      body: { status },
+      body: [{ op: 'add', path: '/status', value: status }],
     });
   }
 
@@ -230,7 +230,7 @@ export class LiveK8sClient implements K8sClient {
       namespace,
       plural: 'computers',
       name,
-      body: { metadata: { finalizers: merged } },
+      body: [{ op: 'add', path: '/metadata/finalizers', value: merged }],
     });
   }
 
@@ -252,7 +252,7 @@ export class LiveK8sClient implements K8sClient {
       namespace,
       plural: 'computers',
       name,
-      body: { metadata: { finalizers: filtered } },
+      body: [{ op: 'add', path: '/metadata/finalizers', value: filtered }],
     });
   }
 }

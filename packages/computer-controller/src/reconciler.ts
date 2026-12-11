@@ -163,7 +163,7 @@ function condition(
 ): ComputerCondition {
   return {
     type: 'Ready',
-    status,
+    status: status === 'True' ? 'true' : status === 'False' ? 'false' : 'Unknown',
     lastTransitionTime: nowISO(),
     reason,
     message,
@@ -513,8 +513,8 @@ function reconcileRunning(
         state.pod.claimName !== desired.claimName ||
         JSON.stringify(state.pod.resources) !== JSON.stringify(desired.resources) ||
         observedMode !== desired.persistenceMode ||
-        state.pod.serviceAccountName !== desired.serviceAccountName ||
-        state.pod.automountServiceAccountToken !== desired.automountServiceAccountToken ||
+        (state.pod.serviceAccountName ?? 'default') !== (desired.serviceAccountName ?? 'default') ||
+        (state.pod.automountServiceAccountToken ?? false) !== (desired.automountServiceAccountToken ?? false) ||
         state.pod.s3EnvBucket !== desired.s3Env?.bucket ||
         state.pod.s3EnvPrefix !== desired.s3Env?.prefix ||
         state.pod.s3EnvRegion !== desired.s3Env?.region ||

@@ -73,7 +73,7 @@ export interface ComputerSpec {
 
 export interface ComputerCondition {
   type: 'Ready';
-  status: 'True' | 'False' | 'Unknown';
+  status: 'true' | 'false' | 'Unknown';
   observedGeneration?: number;
   lastTransitionTime: string;
   reason: string;

@@ -9,11 +9,20 @@ rules:
       - mausbot.io
     resources:
       - computerclasses
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - mausbot.io
+    resources:
       - computers
     verbs:
       - get
       - list
       - watch
+      - patch
+      - update
   - apiGroups:
       - mausbot.io
     resources:

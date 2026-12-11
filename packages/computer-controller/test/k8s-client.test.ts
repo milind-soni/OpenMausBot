@@ -29,10 +29,9 @@ function mockCoreV1Api() {
     patchNamespacedPersistentVolumeClaim: vi.fn(
       async (param: { name: string; namespace: string; body: unknown }) => {
         calls.push({ method: 'patchNamespacedPersistentVolumeClaim', args: param });
-        // Simulate server applying merge-patch: replace ownerReferences
-        const body = param.body as { metadata?: { ownerReferences?: Array<Record<string, unknown>> } };
-        if (body?.metadata?.ownerReferences !== undefined) {
-          pvcOwnerReferences = body.metadata.ownerReferences;
+        const body = param.body as Array<{ path: string; value: Array<Record<string, unknown>> }>;
+        if (body[0]?.path === '/metadata/ownerReferences') {
+          pvcOwnerReferences = body[0].value;
         }
         return {};
       },
@@ -99,10 +98,9 @@ function mockCustomObjectsApi() {
     patchNamespacedCustomObject: vi.fn(
       async (param: { group: string; version: string; namespace: string; plural: string; name: string; body: unknown }) => {
         calls.push({ method: 'patchNamespacedCustomObject', args: param });
-        // Simulate server applying merge-patch: replace finalizers
-        const body = param.body as { metadata?: { finalizers?: string[] } };
-        if (body?.metadata?.finalizers !== undefined) {
-          finalizers = body.metadata.finalizers;
+        const body = param.body as Array<{ path: string; value: string[] }>;
+        if (body[0]?.path === '/metadata/finalizers') {
+          finalizers = body[0].value;
         }
         return {};
       },
@@ -168,7 +166,7 @@ const POD_SPEC: PodSpec = {
 
 describe('LiveK8sClient', () => {
   describe('addFinalizer', () => {
-    it('adds finalizer from absent state using merge body', async () => {
+    it('adds finalizer from absent state using JSON patch', async () => {
       const core = mockCoreV1Api();
       const custom = mockCustomObjectsApi();
       custom._setFinalizers(undefined); // absent
@@ -180,10 +178,9 @@ describe('LiveK8sClient', () => {
       const patchCall = custom._calls[1];
       expect(patchCall.method).toBe('patchNamespacedCustomObject');
       const body = (patchCall.args as any).body;
-      expect(Array.isArray(body)).toBe(false);
-      expect(body).toEqual({
-        metadata: { finalizers: ['mausbot.io/computer-cleanup'] },
-      });
+      expect(body).toEqual([
+        { op: 'add', path: '/metadata/finalizers', value: ['mausbot.io/computer-cleanup'] },
+      ]);
       expect(custom._getFinalizers()).toEqual(['mausbot.io/computer-cleanup']);
     });
 
@@ -197,9 +194,9 @@ describe('LiveK8sClient', () => {
 
       const patchCall = custom._calls[1];
       const body = (patchCall.args as any).body;
-      expect(body).toEqual({
-        metadata: { finalizers: ['some-other/finalizer', 'mausbot.io/computer-cleanup'] },
-      });
+      expect(body).toEqual([
+        { op: 'add', path: '/metadata/finalizers', value: ['some-other/finalizer', 'mausbot.io/computer-cleanup'] },
+      ]);
       expect(custom._getFinalizers()).toEqual([
         'some-other/finalizer',
         'mausbot.io/computer-cleanup',
@@ -216,9 +213,9 @@ describe('LiveK8sClient', () => {
 
       const patchCall = custom._calls[1];
       const body = (patchCall.args as any).body;
-      expect(body).toEqual({
-        metadata: { finalizers: ['some-other/finalizer'] },
-      });
+      expect(body).toEqual([
+        { op: 'add', path: '/metadata/finalizers', value: ['some-other/finalizer'] },
+      ]);
       expect(custom._getFinalizers()).toEqual(['some-other/finalizer']);
     });
 
@@ -246,7 +243,7 @@ describe('LiveK8sClient', () => {
   });
 
   describe('patchPvcOwnerRef', () => {
-    it('adds owner ref from absent state using merge body', async () => {
+    it('adds owner ref from absent state using JSON patch', async () => {
       const core = mockCoreV1Api();
       const custom = mockCustomObjectsApi();
       core._setPvcOwnerReferences(undefined); // absent
@@ -258,10 +255,11 @@ describe('LiveK8sClient', () => {
       const patchCall = core._calls[1];
       expect(patchCall.method).toBe('patchNamespacedPersistentVolumeClaim');
       const body = (patchCall.args as any).body;
-      expect(Array.isArray(body)).toBe(false);
-      expect(body).toEqual({
-        metadata: {
-          ownerReferences: [
+      expect(body).toEqual([
+        {
+          op: 'add',
+          path: '/metadata/ownerReferences',
+          value: [
             {
               apiVersion: 'mausbot.io/v1alpha1',
               kind: 'Computer',
@@ -272,7 +270,7 @@ describe('LiveK8sClient', () => {
             },
           ],
         },
-      });
+      ]);
     });
 
     it('preserves unrelated owner refs on add', async () => {
@@ -287,9 +285,9 @@ describe('LiveK8sClient', () => {
 
       const patchCall = core._calls[1];
       const body = (patchCall.args as any).body;
-      expect(body.metadata.ownerReferences).toHaveLength(2);
-      expect(body.metadata.ownerReferences[0].uid).toBe('existing-uid');
-      expect(body.metadata.ownerReferences[1].uid).toBe('comp-uid-1');
+      expect(body[0].value).toHaveLength(2);
+      expect(body[0].value[0].uid).toBe('existing-uid');
+      expect(body[0].value[1].uid).toBe('comp-uid-1');
     });
 
     it('preserves unrelated owner refs on remove', async () => {
@@ -305,8 +303,8 @@ describe('LiveK8sClient', () => {
 
       const patchCall = core._calls[1];
       const body = (patchCall.args as any).body;
-      expect(body.metadata.ownerReferences).toHaveLength(1);
-      expect(body.metadata.ownerReferences[0].uid).toBe('existing-uid');
+      expect(body[0].value).toHaveLength(1);
+      expect(body[0].value[0].uid).toBe('existing-uid');
     });
 
     it('skips patch when owner ref already present', async () => {
@@ -337,7 +335,7 @@ describe('LiveK8sClient', () => {
   });
 
   describe('patchComputerStatus', () => {
-    it('calls patchNamespacedCustomObjectStatus with body {status}', async () => {
+    it('calls patchNamespacedCustomObjectStatus with a JSON patch', async () => {
       const core = mockCoreV1Api();
       const custom = mockCustomObjectsApi();
       const client = new LiveK8sClient(createKubeConfig(core, custom), 'test-ns');
@@ -369,7 +367,7 @@ describe('LiveK8sClient', () => {
       expect(args.namespace).toBe('test-ns');
       expect(args.plural).toBe('computers');
       expect(args.name).toBe('test-cr');
-      expect(args.body).toEqual({ status: statusPayload });
+      expect(args.body).toEqual([{ op: 'add', path: '/status', value: statusPayload }]);
     });
   });
 

@@ -86,6 +86,11 @@ export class Controller {
       this.classInformer.start(),
     ]);
 
+    // makeInformer starts listing before event handlers are attached. Replay the
+    // initial list so pre-existing Computers are reconciled on controller start.
+    const [computers] = await Promise.all([computerListFn(), classListFn()]);
+    for (const computer of computers.items) this.enqueue(computer);
+
     this.resyncTimer = setInterval(() => {
       if (!this.stopped) this.resyncAll();
     }, this.resyncIntervalMs);
@@ -493,7 +498,8 @@ async function readPvcOrAbsent(
 
 function is404Error(err: unknown): boolean {
   if (err && typeof err === 'object') {
-    const e = err as { statusCode?: number; response?: { statusCode?: number }; body?: { code?: number } };
+    const e = err as { code?: number; statusCode?: number; response?: { statusCode?: number }; body?: { code?: number } };
+    if (e.code === 404) return true;
     if (e.statusCode === 404) return true;
     if (e.response?.statusCode === 404) return true;
     if (e.body?.code === 404) return true;

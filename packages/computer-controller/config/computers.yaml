@@ -114,8 +114,8 @@ spec:
                       status:
                         type: string
                         enum:
-                          - True
-                          - False
+                          - 'true'
+                          - 'false'
                           - Unknown
                       observedGeneration:
                         type: integer
