@@ -1,6 +1,6 @@
 // The one Inbox row at the top of the sidebar, on every plan and with no account: shaped like a bot's row, with what is
-// for the person as its count, its name bold while there is activity they haven't read, and a dot while any bot is at
-// work. It stays when nothing waits, with no count.
+// for the person as its count, its name bold (its icon full ink, as a button) while there is activity they haven't read,
+// and a dot while any bot is at work. It stays when nothing waits, with no count.
 import { Inbox } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -42,10 +42,9 @@ export function SidebarInboxRow({ icons, large, running, round = false, onOpened
   if (icons || round) {
     return (
       <button type="button" data-sidebar-inbox={count} data-inbox-activity={activity ? "" : undefined} aria-label={label} title={label} aria-pressed={open} onClick={toggle}
-        className={round ? cn("relative", SIMPLE_DESK_BUTTON, open && ELEVATED_OPEN) : cn("relative mx-auto mb-1 flex size-[46px] shrink-0 items-center justify-center rounded-xl text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", open && "bg-raised text-ink")}>
+        className={cn(round ? cn("relative", SIMPLE_DESK_BUTTON, open && ELEVATED_OPEN) : cn("relative mx-auto mb-1 flex size-[46px] shrink-0 items-center justify-center rounded-xl hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus", open && "bg-raised"), activity || open ? "text-ink" : "text-ink-secondary")}>
         <Inbox size={round ? 16 : 20} aria-hidden="true" />
         {count > 0 && <span aria-hidden="true" data-inbox-count className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-warning px-0.5 text-[10px] font-semibold leading-4 text-panel">{shown}</span>}
-        {activity && <span aria-hidden="true" className={cn("absolute size-2 rounded-full bg-accent", round ? "end-0 top-0" : "right-1 top-1")} />}
         {dot}
       </button>
     );

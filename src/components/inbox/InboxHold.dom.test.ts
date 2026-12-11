@@ -192,4 +192,17 @@ describe("the sidebar's Inbox row", () => {
     expect(row().getAttribute("aria-label")).toBe("Inbox, new activity");
     expect(row().querySelector(".font-semibold")?.textContent).toBe("Inbox");
   });
+
+  it("as Simple's round button, lights its icon for new activity instead of a dot", async () => {
+    await mount(createElement(SidebarInboxRow, { icons: false, large: true, running: false, round: true }));
+    const button = () => document.querySelector<HTMLElement>("[data-sidebar-inbox]")!;
+    await act(async () => { shown(inboxView([])); });
+    expect(button().classList.contains("text-ink-secondary")).toBe(true);
+
+    await act(async () => { shown(inboxView([reportRow, { ...messageRow, unread: false }])); });
+    expect(button().hasAttribute("data-inbox-activity")).toBe(true);
+    expect(button().classList.contains("text-ink")).toBe(true);
+    expect(button().classList.contains("text-ink-secondary")).toBe(false);
+    expect(button().querySelector(".bg-accent")).toBeNull();
+  });
 });

@@ -63,7 +63,7 @@ describe("SidebarSectionHeader", () => {
       createElement(SidebarSectionHeader, { name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, department: true, tucked: true, color: "blue" }),
     );
     expect(html).not.toContain("data-section-color");
-    expect(departmentCardTint("blue")?.background).toMatch(/^color-mix\(in srgb, .+ 4%, transparent\)$/);
+    expect(departmentCardTint("blue")?.background).toMatch(/^color-mix\(in srgb, .+ 2\.5%, transparent\)$/);
     expect(departmentCardTint(undefined)).toBeUndefined();
   });
 

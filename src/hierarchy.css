@@ -30,3 +30,13 @@
 [data-earlier]:is(:hover, :focus-within) > * {
   opacity: 1;
 }
+
+/* Bot faces in the sidebar and its tiles rest dimmed; the open bot and one that needs the person stay at full strength,
+   and a hovered or focused row lights its face. Only the face dims: the status dots and the name keep their contrast. */
+[data-face-rest] > :first-child {
+  opacity: 0.55;
+  transition: opacity 150ms ease-out;
+}
+:is(:hover, :focus-visible) > [data-face-rest] > :first-child {
+  opacity: 1;
+}

@@ -155,7 +155,8 @@ describe("sidebar top row", () => {
     expect(row).toMatch(/data-sidebar-inbox="0"[^>]*aria-label="Inbox"[^>]*class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
     expect(html.match(/data-sidebar-inbox/g), "the round button stands in for the Inbox row").toHaveLength(1);
     expect(row).not.toContain("data-sidebar-search-toggle");
-    expect(html).toMatch(/aria-label="New or share" class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-accent\b[^"]*\btext-accent-ink\b/);
+    expect(html, "New is neutral like Inbox, not a filled button").toMatch(/aria-label="New or share" class="[^"]*\bsize-8\b[^"]*\brounded-full\b[^"]*\bbg-composer\b/);
+    expect(html).not.toMatch(/aria-label="New or share" class="[^"]*\bbg-accent\b/);
     expect(html).not.toContain("data-sidebar-edge-toggle");
     expect(html).not.toContain('title="Active Threads"');
     expect(html.match(/data-sidebar-search-pill/g)).toHaveLength(1);
