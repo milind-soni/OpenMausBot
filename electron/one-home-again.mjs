@@ -5,7 +5,7 @@
 // (`exportGrant` then gives an owner's code for it), brings this computer's bots home when the person keeps them here.
 import { randomBytes, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -21,6 +21,10 @@ export const UNANSWERED_MS = 10 * 60_000;
 export const CLOUD_BUSY_MS = 5 * 60_000;
 /** A backup staged here is taken again after this long: this computer's server keeps a staged backup for an hour. */
 export const STAGED_MS = 45 * 60_000;
+/** A copy of My Cloud kept this recently is kept again rather than taken anew (keep off and on again). */
+export const KEPT_COPY_MS = 24 * 60 * 60_000;
+/** Room left on the disk after a copy of My Cloud is saved, besides the copy itself. */
+export const ROOM_LEFT_BYTES = 2 * 1024 ** 3;
 /** The longest My Cloud's backup may take to make, past My Cloud's own cap on it (server/workspace-backup-http.ts). */
 export const EXPORT_MAX_MS = 7 * 60 * 60_000;
 /** A download that brings nothing for this long has stopped; one that goes on is never cut short. */
@@ -49,9 +53,11 @@ export function newer(a, b) {
  *   wait?: (ms: number) => Promise<void>,
  *   now?: () => number,
  *   stalledMs?: number,
- * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given.
+ *   keepDir?: string,
+ * }} deps `wait` and `now`: the clock the export's polls go by. `stalledMs`: STALLED_MS unless given. `keepDir`: where
+ * `keep` puts the copies of My Cloud it keeps.
  */
-export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
+export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = tempRoot, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, stalledMs = STALLED_MS }) {
   /** My Cloud's backup, taken and staged here, kept while this computer is too busy to restore it. */
   let staged = null;
 
@@ -91,7 +97,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
   }
 
   /** The backup, saved to `file`: however long it takes, as long as it keeps coming. */
-  async function save(session, id, file) {
+  async function save(session, id, file, room = async () => {}) {
     const stalled = new AbortController();
     let timer;
     const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), stalledMs); };
@@ -99,6 +105,7 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
     try {
       const download = await session.fetch(`/api/workspace-backup/download/${id}`, { timeoutMs: EXPORT_MAX_MS, signal: stalled.signal });
       if (!download.ok || !download.body) throw new Error("My Cloud's backup could not be downloaded.");
+      await room(Number(download.headers?.get?.("content-length")) || 0);
       await mkdir(tempRoot, { recursive: true, mode: 0o700 });
       const kept = new Transform({ transform(chunk, _encoding, done) { watch(); done(null, chunk); } });
       await pipeline(Readable.fromWeb(download.body), kept, createWriteStream(file, { flags: "wx", mode: 0o600 }));
@@ -147,8 +154,55 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, wait = (ms
     return { staged: true, switches: { ...staged.switches } };
   }
 
+  /** My Cloud's backup, kept as a file in `keepDir` with its password beside it, for the person to import in Settings
+   * whenever they like; nothing here opens or restores it. `kept`: the backup's file. */
+  async function keep(origin) {
+    let host = "";
+    try { host = new URL(origin).hostname.replace(/[^\w.-]/gu, ""); } catch {}
+    const named = `My Cloud ${host ? `${host} ` : ""}`;
+    await mkdir(keepDir, { recursive: true, mode: 0o700 });
+    const names = await readdir(keepDir).catch(() => []);
+    // A download cut short (a quit, a crash) left its part: never kept, never read.
+    for (const name of names.filter((entry) => entry.endsWith(".part"))) await rm(join(keepDir, name), { force: true }).catch(() => {});
+    // A copy of this Cloud kept lately, with its password, is the copy.
+    for (const name of names.filter((entry) => entry.startsWith(named) && entry.endsWith(".ombbackup")).sort().reverse()) {
+      const file = join(keepDir, name), at = await stat(file).then((info) => info.mtimeMs, () => -Infinity);
+      const password = await stat(join(keepDir, `${name.slice(0, -".ombbackup".length)} password.txt`)).then(() => true, () => false);
+      if (password && now() - at < KEPT_COPY_MS) return { kept: file };
+    }
+    const asked = await exportGrant();
+    if ("starting" in asked) return { later: STARTING_MS };
+    if ("notHeld" in asked) return { later: NOT_HELD_MS };
+    if ("deleted" in asked) return { deleted: true };
+    const session = await open(asked.grant);
+    const password = randomBytes(24).toString("base64url");
+    const name = `${named}${new Date(now()).toISOString().slice(0, 19).replace(/[:T]/gu, "-")} ${randomBytes(3).toString("hex")}`;
+    const file = join(keepDir, `${name}.ombbackup`), part = `${file}.part`;
+    try {
+      let id;
+      try { id = await exported(session, password); } catch (error) { if (error?.busy) return { later: CLOUD_BUSY_MS }; throw error; }
+      // Never a disk filled: the copy and room besides, or nothing.
+      let short = null;
+      try {
+        await save(session, id, part, async (bytes) => {
+          const disk = await statfs(keepDir);
+          const free = Number(disk.bavail) * Number(disk.bsize), need = bytes + ROOM_LEFT_BYTES;
+          if (free < need) throw Object.assign(new Error("short"), { short: { need, free } });
+        });
+      } catch (error) { if (!error?.short) throw error; short = error.short; }
+      if (short) return { short };
+      await writeFile(join(keepDir, `${name} password.txt`), `${password}\n`, { mode: 0o600, flag: "wx" });
+      await rename(part, file);
+      return { kept: file };
+    } finally {
+      await session.close().catch(() => {});
+      await rm(part, { force: true }).catch(() => {});
+    }
+  }
+
   return {
     stage,
+    keep,
     /** `restored`: this computer's restore of My Cloud's backup, ready once the app opens again; `switches`: what was on
      * there. `later`: My Cloud is still starting, not held yet or too busy to back itself up, or this computer's bots are
      * busy. `deleted`: there is nothing left to bring. */
