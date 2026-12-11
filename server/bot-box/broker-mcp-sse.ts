@@ -39,7 +39,7 @@ export function rewriteMcpSseEndpoint(upstream: URL, register: (endpoint: URL) =
             if (field === "event") event = value;
             if (field === "data") data.push(value); else fields.push(line);
           }
-          if (event !== "endpoint") { this.push(`${block}\n\n`); continue; }
+          if (event !== "endpoint" || data.length === 0) { this.push(`${block}\n\n`); continue; }
           const address = data.join("\n").trim();
           const endpoint = new URL(address, upstream);
           if (!address || endpoint.origin !== upstream.origin || endpoint.username || endpoint.password) {
