@@ -41,6 +41,14 @@ export function bootTimeoutFor(dataDir, fsImpl = fs) {
   return SERVER_BOOT_TIMEOUT_MS;
 }
 
+/** The long wait for a restore ran out with the child still alive: it is stuck, or the restore is slower than any wait
+ * here allows. Another port or another pass would only start the install over and wait as long again, so the start
+ * fails now, as a start that fails does.
+ * @param {{ outcome: string }} identity @param {number} bootTimeoutMs */
+export function restoreWaitRanOut(identity, bootTimeoutMs) {
+  return identity.outcome === "timeout" && bootTimeoutMs >= SERVER_RESTORE_BOOT_TIMEOUT_MS;
+}
+
 /** @param {number} port @param {{ outcome: string, waitedMs?: number }} identity */
 export function bootFailureMessage(port, identity) {
   if (identity.outcome === "exited") return `child on port ${port} exited before answering /api/health`;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ import {
   bootTimeoutFor,
   listeningSignal,
   pollServerIdentity,
+  restoreWaitRanOut,
   SERVER_BOOT_TIMEOUT_MS,
   SERVER_RESTORE_BOOT_TIMEOUT_MS,
 } from "./server-boot-probe.mjs";
@@ -376,4 +377,26 @@ test("a child still installing a restore is not stopped at the usual wait", asyn
     },
   });
   assert.equal(result.outcome, "ready");
+});
+
+test("only the long wait running out on a live child ends the start; the usual wait still tries the next port", () => {
+  assert.equal(restoreWaitRanOut({ outcome: "timeout" }, SERVER_RESTORE_BOOT_TIMEOUT_MS), true);
+  assert.equal(restoreWaitRanOut({ outcome: "timeout" }, SERVER_BOOT_TIMEOUT_MS), false);
+  // A restore that threw or a child that crashed is noticed at once and is retried as before.
+  assert.equal(restoreWaitRanOut({ outcome: "exited" }, SERVER_RESTORE_BOOT_TIMEOUT_MS), false);
+  assert.equal(restoreWaitRanOut({ outcome: "foreign-owner" }, SERVER_RESTORE_BOOT_TIMEOUT_MS), false);
+});
+
+test("main.mjs waits by the folder it starts, says a restore is under way, and stops after one long wait", () => {
+  const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const start = source.indexOf("async function startServerOn(port, dataDir");
+  assert.ok(start > -1);
+  const body = source.slice(start, source.indexOf("async function startServerPackaged(", start));
+  // The folder this child runs on, never the active one: a switch starts another folder's server.
+  assert.match(body, /const bootTimeoutMs = bootTimeoutFor\(dataDir\);/);
+  assert.match(body, /if \(bootTimeoutMs > SERVER_BOOT_TIMEOUT_MS\) startupScreen\?\.status\(nativeT\("native\.splash\.restoringBackup"\)\)/);
+  assert.match(body, /pollServerIdentity\(\{[^}]*\n\s+bootTimeoutMs,\n/);
+  assert.match(body, /abort: !stopped \|\| restoreWaitRanOut\(identity, bootTimeoutMs\)/);
+  const packaged = source.slice(source.indexOf("async function startServerPackaged("), source.indexOf("function checkInManagedComposio("));
+  assert.match(packaged, /if \(started\.abort\) return false;/, "an aborted start tries no other port and no second pass");
 });
