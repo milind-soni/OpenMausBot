@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -6,8 +9,12 @@ import {
   BOOT_PROBE_FAST_WINDOW_MS,
   BOOT_PROBE_INTERVAL_MS,
   bootFailureMessage,
+  bootTimeoutFor,
   listeningSignal,
   pollServerIdentity,
+  restoreWaitRanOut,
+  SERVER_BOOT_TIMEOUT_MS,
+  SERVER_RESTORE_BOOT_TIMEOUT_MS,
 } from "./server-boot-probe.mjs";
 
 const OUR_BODY = () => ({ app: "openmausbot", pid: 4242, static: true });
@@ -339,4 +346,57 @@ test("the listening line ends the wait between probes once; later waits run thei
   assert.equal(outcome.outcome, "ready");
   assert.equal(attempts, 3);
   assert.deepEqual(waits.map((wait) => wait.done), [false, true]);
+});
+
+test("a folder with a restore waiting to be installed at start gets the long wait, any other the usual one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "boot-timeout-"));
+  try {
+    assert.equal(bootTimeoutFor(dir), SERVER_BOOT_TIMEOUT_MS);
+    mkdirSync(join(dir, ".backups"));
+    assert.equal(bootTimeoutFor(dir), SERVER_BOOT_TIMEOUT_MS, "backups kept there do not lengthen a start");
+    writeFileSync(join(dir, ".backups", "pending-restore.json"), JSON.stringify({ id: "00000000-0000-4000-8000-000000000000" }));
+    assert.equal(bootTimeoutFor(dir), SERVER_RESTORE_BOOT_TIMEOUT_MS);
+    assert.ok(SERVER_RESTORE_BOOT_TIMEOUT_MS > SERVER_BOOT_TIMEOUT_MS);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a folder that cannot be read keeps the usual wait", () => {
+  assert.equal(bootTimeoutFor("/nowhere", { existsSync() { throw new Error("unreadable"); } }), SERVER_BOOT_TIMEOUT_MS);
+});
+
+test("a child still installing a restore is not stopped at the usual wait", async () => {
+  let clock = 0;
+  const result = await pollServerIdentity({
+    port: 8799, pid: () => 7, bootTimeoutMs: SERVER_RESTORE_BOOT_TIMEOUT_MS, now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+    fetchImpl: async () => {
+      if (clock < 5 * 60_000) throw new Error("ECONNREFUSED");
+      return new Response(JSON.stringify({ app: "openmausbot", pid: 7, static: true }));
+    },
+  });
+  assert.equal(result.outcome, "ready");
+});
+
+test("only the long wait running out on a live child ends the start; the usual wait still tries the next port", () => {
+  assert.equal(restoreWaitRanOut({ outcome: "timeout" }, SERVER_RESTORE_BOOT_TIMEOUT_MS), true);
+  assert.equal(restoreWaitRanOut({ outcome: "timeout" }, SERVER_BOOT_TIMEOUT_MS), false);
+  // A restore that threw or a child that crashed is noticed at once and is retried as before.
+  assert.equal(restoreWaitRanOut({ outcome: "exited" }, SERVER_RESTORE_BOOT_TIMEOUT_MS), false);
+  assert.equal(restoreWaitRanOut({ outcome: "foreign-owner" }, SERVER_RESTORE_BOOT_TIMEOUT_MS), false);
+});
+
+test("main.mjs waits by the folder it starts, says a restore is under way, and stops after one long wait", () => {
+  const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const start = source.indexOf("async function startServerOn(port, dataDir");
+  assert.ok(start > -1);
+  const body = source.slice(start, source.indexOf("async function startServerPackaged(", start));
+  // The folder this child runs on, never the active one: a switch starts another folder's server.
+  assert.match(body, /const bootTimeoutMs = bootTimeoutFor\(dataDir\);/);
+  assert.match(body, /if \(bootTimeoutMs > SERVER_BOOT_TIMEOUT_MS\) startupScreen\?\.status\(nativeT\("native\.splash\.restoringBackup"\)\)/);
+  assert.match(body, /pollServerIdentity\(\{[^}]*\n\s+bootTimeoutMs,\n/);
+  assert.match(body, /abort: !stopped \|\| restoreWaitRanOut\(identity, bootTimeoutMs\)/);
+  const packaged = source.slice(source.indexOf("async function startServerPackaged("), source.indexOf("function checkInManagedComposio("));
+  assert.match(packaged, /if \(started\.abort\) return false;/, "an aborted start tries no other port and no second pass");
 });

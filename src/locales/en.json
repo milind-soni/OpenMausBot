@@ -10634,6 +10634,7 @@
   "native.splash.wakingCloud": "Waking My Cloud…",
   "native.splash.openingNamed": "Opening {name}…",
   "native.splash.openingWorkspace": "Opening your installation…",
+  "native.splash.restoringBackup": "Restoring your backup. This can take a few minutes.",
   "native.splash.wakingNamed": "Waking {name}…",
   "native.common.close": "Close",
   "native.tray.open": "Open OpenMausBot",
