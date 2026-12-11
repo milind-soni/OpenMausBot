@@ -84,10 +84,11 @@ registration is on, and an event that is switched off on the computer is on at t
 
 ## The connected-apps account
 
-After a copy both places act as one connected-apps user. Connecting or disconnecting an app in one place does it for
-the other too: an app disconnected on My Cloud is disconnected for the computer, and its app events stop there. This
-is the one copied kind where something done on My Cloud changes what the computer can do. The offer does not say so
-yet.
+A My Cloud with no connected apps of its own acts as the computer's connected-apps user after a copy (or gets the
+person's own project key and user). The two places are then one user to the service: an app disconnected on My Cloud
+is disconnected for the computer too, and its app events stop there. This is the one copied kind where something done
+on My Cloud changes what the computer can do, and the offer does not say so yet. A My Cloud that already has connected
+apps of its own keeps them and stays a user of its own; it is told which of the computer's apps it lacks.
 
 ## What else a copy leaves on the computer
 
@@ -155,7 +156,8 @@ How: the send keeps, per part, what both sides held when they last agreed (`sent
 writes a part that differs on both sides into that record as settled, because it happens once. A copy never does: a
 settled part would look unchanged on My Cloud to the next copy. It keeps the parts it left by name instead (`theirs`,
 `electron/cloud-send-parts.mjs` `settleDiffering`), and both the plan and the copy's check read that. A skill and
-1Password are sent whole, so while one part of either is My Cloud's own, none of it goes.
+1Password are sent whole, so while one part of either is My Cloud's own, none of it goes; what was changed only on
+the computer goes once that part is the same on both sides.
 
 | | Changed only on the computer | Changed on My Cloud (or on both) |
 |---|---|---|
@@ -223,8 +225,9 @@ still lets an account move, a computer with one bot or none still starts the
 old move by itself at launch, as before, and is not offered the copy: the offer is held back as soon as the move is
 going to start, not only once its journal is written, so the two never show together.
 
-A copy keeps no record of which automations were on here (the move's `on`), so a move that runs later switches on
-only what its own passes carried.
+A copy keeps no record of which automations were on here (the move's `on`). A move that runs later switches on in My
+Cloud what its own passes recorded and what is on here at its switch (`electron/one-home.mjs` `switchOver`), never
+something only a copy once saw switched on.
 
 ## The same bot in two places
 

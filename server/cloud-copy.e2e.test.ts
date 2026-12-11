@@ -1,5 +1,5 @@
 // Copy my bots to My Cloud, end to end: this computer's server and a Cloud home (scripts/testing/cloud-send-fixture.ts)
-// with main's own wiring between them and the connected-apps service with a fake Composio behind it. The copy arrives
+// with main's own wiring between them and the connected-apps service with a fake app provider behind it. The copy arrives
 // with every automation switched off, this computer's own files stay byte for byte what they were, and a second copy
 // adds nothing. Disposable homes; no network.
 import { createHash, randomBytes } from "node:crypto";

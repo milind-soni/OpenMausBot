@@ -153,7 +153,8 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs
  * A copy runs again and again, so it settles nothing: a settled part would read as "unchanged on My Cloud" to the next
  * copy, which would then send this computer's next change over My Cloud's own. It keeps the parts by name instead
  * (`kept.theirs`, rewritten by every copy's plan), which planSend and the copy's check both read. A skill or 1Password
- * goes whole, so with one part My Cloud's own none of it goes. */
+ * goes whole (`WHOLE`), so while one part is My Cloud's own none of it goes. */
+export const WHOLE = new Set(["skill", "1password"]);
 export function settleDiffering(planned, kept, mine, theirs, copy) {
   const here = new Map((mine?.items ?? []).map((item) => [item.key, item])), there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
   const own = {};
@@ -166,12 +167,13 @@ export function settleDiffering(planned, kept, mine, theirs, copy) {
       row.state = "to-update";
       if (!row.differs.length) delete row.differs;
     }
-    if (copy && row.differs && row.parts && (row.kind === "skill" || row.kind === "1password")) {
+    if (copy && row.differs?.length) own[row.key] = [...row.differs];
+    // Held back for this copy only: the parts changed only here go once the others are the same on both sides.
+    if (copy && row.differs && row.parts && WHOLE.has(row.kind)) {
       row.differs = [...row.differs, ...row.parts];
       delete row.parts;
       row.state = "differs";
     }
-    if (copy && row.differs?.length) own[row.key] = [...row.differs];
     for (const part of copy ? [] : row.differs ?? []) {
       kept.sent[row.key] = { ...kept.sent[row.key], [part]: [here.get(row.key).parts[part], there.get(row.key)?.parts[part] ?? EMPTY] };
       changed = true;

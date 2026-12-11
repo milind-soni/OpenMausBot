@@ -596,11 +596,11 @@ test("a routine changed on both sides keeps My Cloud's definition in a copy, eve
 });
 
 /** Both sides' manifests for a copy's check, from what each side's summary holds now. */
-function checkable(s, here) {
+function checkable(s, here, secrets = {}) {
   const manifest = (items) => ({ v: 1, appVersion: "0.1.140", items, memory: [], journal: [], learned: [], forgotten: [], teams: [], rooms: [], connections: [], conversations: [], attachments: [], files: [], runs: [], automations: [] });
   const local = s.deps.local;
   s.deps.local = async (route, init) => (route === "/api/cloud-send/manifest" ? json(manifest(here)) : local(route, init));
-  s.deps.handoff = async (what) => (what.kind === "verify-secrets" ? { secrets: {} } : {});
+  s.deps.handoff = async (what) => (what.kind === "verify-secrets" ? { secrets } : {});
   return (method, route) => {
     if (route.startsWith("/api/cloud-send/manifest")) return reply(200, manifest([...s.cloud.values()]));
     if (route === "/api/cloud-send/verify-secrets") return reply(200, { v: 1, secrets: {} });
@@ -626,14 +626,17 @@ test("three copies: the same on both sides, then changed on both, then changed h
 });
 
 test("a copy never writes over what was changed on My Cloud, however often this computer's is changed after, and names it every time", async () => {
-  const here = [bot("ember", { soul: "h:a" }), bot("juno", { soul: "h:mine" })], bots = { ember: { soul: "a" }, juno: { soul: "mine" } };
+  const login = (saved) => ({ key: itemKey.login("crm.example", "ops"), kind: "login", label: "crm.example", detail: "ops", id: "l1", parts: { saved } });
+  const profile = (name) => ({ key: itemKey.setting("profile"), kind: "setting", label: "profile", parts: { name, email: "e", about: "a" } });
+  const here = [bot("ember", { soul: "h:a" }), bot("juno", { soul: "h:mine" }), login("l1"), profile("n1")], bots = { ember: { soul: "a" }, juno: { soul: "mine" } };
   let answer = () => null;
-  const s = sides({ here, bots, there: [bot("ember", { soul: "h:a" }), bot("juno", { soul: "h:theirs" })], onCall: (...args) => answer(...args) });
+  const s = sides({ here, bots, there: [bot("ember", { soul: "h:a" }), bot("juno", { soul: "h:theirs" }), login("c1"), profile("n1")], onCall: (...args) => answer(...args) });
   answer = checkable(s, here);
   const send = createCloudSend(s.deps);
   const edit = (id, text) => { here.find((item) => item.id === id).parts.soul = `h:${text}`; bots[id].soul = text; };
-  const patches = () => s.calls.filter((call) => call.startsWith("PATCH /api/bots/"));
-  const theirs = (outcome) => outcome.result.notes.filter((note) => note.kind === "theirs").map((note) => note.item);
+  const patches = () => s.calls.filter((call) => call.startsWith("PATCH /api/bots/") || call === "POST /api/logins" || call === "PATCH /api/config");
+  const theirs = (outcome) => outcome.result.notes.filter((note) => note.kind === "theirs").map((note) => note.item).sort();
+  const part = (key, name, hash) => { [here, [...s.cloud.values()]][hash.startsWith("c") || hash === "n2" ? 1 : 0].find((item) => item.key === key).parts[name] = hash; };
   const passes = async (why) => {
     const report = await send.check({ copy: true });
     assert.equal(report.ok, true, `${why}: what My Cloud keeps as its own is not something missing: ${JSON.stringify(report.gaps.parts)}`);
@@ -644,56 +647,84 @@ test("a copy never writes over what was changed on My Cloud, however often this 
   assert.deepEqual(theirs(first), ["juno"], "a bot both sides had before the first copy is My Cloud's");
   await passes("the first copy");
 
+  // A bot, a login and a setting, each changed on My Cloud and on this computer.
   s.cloud.get("bot:ember").parts.soul = "h:b";
   edit("ember", "c");
+  part(itemKey.login("crm.example", "ops"), "saved", "c2"); part(itemKey.login("crm.example", "ops"), "saved", "l2");
+  part(itemKey.setting("profile"), "name", "n2"); part(itemKey.setting("profile"), "name", "n3");
   const second = await send.send({ reason: "copy" });
   assert.deepEqual(patches(), [], "changed on both sides: My Cloud's stays");
-  assert.deepEqual(theirs(second), ["ember", "juno"]);
+  assert.deepEqual(theirs(second), ["crm.example", "ember", "juno", "profile"]);
   await passes("the second copy");
 
   edit("ember", "d");
   edit("juno", "mine2");
+  part(itemKey.login("crm.example", "ops"), "saved", "l3");
+  part(itemKey.setting("profile"), "name", "n4");
   const third = await send.send({ reason: "copy" });
   assert.deepEqual(patches(), [], "this computer's later change never goes over My Cloud's own");
   assert.equal(s.cloud.get("bot:ember").parts.soul, "h:b");
   assert.equal(s.cloud.get("bot:juno").parts.soul, "h:theirs");
-  assert.deepEqual(theirs(third), ["ember", "juno"], "and it is named again");
+  assert.deepEqual(theirs(third), ["crm.example", "ember", "juno", "profile"], "and each is named again");
   await passes("the third copy");
 
   // Changed back on My Cloud to what the last copy left there, it is still My Cloud's own: nobody chose this computer's.
   s.cloud.get("bot:ember").parts.soul = "h:a";
   const fourth = await send.send({ reason: "copy" });
   assert.deepEqual(patches(), []);
-  assert.deepEqual(theirs(fourth), ["ember", "juno"]);
+  assert.deepEqual(theirs(fourth), ["crm.example", "ember", "juno", "profile"]);
 
   // Both sides the same again: nothing is left to name, and from then on a change only here goes.
   s.cloud.get("bot:ember").parts.soul = "h:d";
   const fifth = await send.send({ reason: "copy" });
-  assert.deepEqual(theirs(fifth), ["juno"]);
+  assert.deepEqual(theirs(fifth), ["crm.example", "juno", "profile"]);
   edit("ember", "e");
   const sixth = await send.send({ reason: "copy" });
   assert.deepEqual(patches(), ["PATCH /api/bots/ember"]);
   assert.equal(s.cloud.get("bot:ember").parts.soul, "h:e");
-  assert.deepEqual(theirs(sixth), ["juno"]);
+  assert.deepEqual(theirs(sixth), ["crm.example", "juno", "profile"]);
   await passes("the last copy");
 });
 
-test("a copy sends nothing of a skill or of 1Password while one part of it is My Cloud's own", async () => {
+test("a copy sends nothing of a skill or of 1Password while one part of it is My Cloud's own, and all of it once that part is the same on both sides", async () => {
   const skill = (parts) => ({ key: itemKey.skill("ember", "notes"), kind: "skill", label: "notes", id: "notes", bot: "ember", parts });
   const onePassword = (parts) => ({ key: "1password", kind: "1password", label: "1Password", parts });
-  const s = sides({ here: [bot("ember", { soul: "s" }), skill({ text: "t2", on: "on" }), onePassword({ token: "k2", vaults: "v2" })],
-    there: [bot("ember", { soul: "s" }), skill({ text: "t1", on: "off" }), onePassword({ token: "k1", vaults: "v3" })], bots: { ember: { soul: "s" } } });
+  const here = [bot("ember", { soul: "s" }), skill({ text: "t2", on: "on" }), onePassword({ token: "k2", vaults: "v2" })];
+  let answer = () => null;
+  const s = sides({ here, there: [bot("ember", { soul: "s" }), skill({ text: "t1", on: "off" }), onePassword({ token: "k1", vaults: "v3" })], bots: { ember: { soul: "s" } },
+    onCall: (method, route, body, cloud) => {
+      if (method === "GET" && route === "/api/bots/ember/skills") return reply(200, { skills: [{ name: "notes", description: "", enabled: false }] });
+      if (method === "GET" && route === "/api/bots/ember/skills/notes") return reply(200, { text: "My Cloud's text" });
+      return answer(method, route, body, cloud);
+    } });
+  answer = checkable(s, here);
+  const local = s.deps.local, handoff = s.deps.handoff;
+  s.deps.local = async (route, init) => (route === "/api/bots/ember/skills" ? json({ skills: [{ name: "notes", description: "", enabled: true }] }) : route === "/api/bots/ember/skills/notes" ? json({ text: "This computer's text" }) : local(route, init));
+  s.deps.handoff = async (what) => (what.kind === "1password" ? { onePassword: { token: "ops_fake", grants: {}, itemGrants: {} } } : handoff(what));
   // The skill's text and the token changed only here; its switch and the vault choices changed on both sides.
   s.deps.store = stored({ v: 1, clouds: { [CLOUD]: { sent: { [itemKey.skill("ember", "notes")]: { text: ["t1", "t1"], on: ["off", "on"] }, "1password": { token: ["k1", "k1"], vaults: ["v1", "v1"] } } } } });
-  const outcome = await createCloudSend(s.deps).send({ reason: "copy" });
+  const send = createCloudSend(s.deps);
+  const writes = () => s.calls.filter((call) => !call.startsWith("GET ") && /skill|1password/u.test(call));
+  const outcome = await send.send({ reason: "copy" });
   assert.deepEqual(outcome.result.failed, []);
-  assert.deepEqual(s.calls.filter((call) => /skill|1password/u.test(call)), [], "going whole, they would take My Cloud's own part with them");
+  assert.deepEqual(writes(), [], "going whole, they would take My Cloud's own part with them");
   assert.deepEqual(outcome.result.notes.filter((note) => note.kind === "theirs").map((note) => note.item).sort(), ["1Password", "notes"]);
-  assert.deepEqual(s.deps.store.value.clouds[CLOUD].theirs, { [itemKey.skill("ember", "notes")]: ["on", "text"], "1password": ["vaults", "token"] });
+  assert.deepEqual(s.deps.store.value.clouds[CLOUD].theirs, { [itemKey.skill("ember", "notes")]: ["on"], "1password": ["vaults"] }, "only the parts My Cloud changed are its own");
+  assert.equal((await send.check({ copy: true })).ok, true, "what is held back with them is not called missing");
+
+  // The switch and the vault choices are made the same on both sides: what changed only here goes now.
+  s.cloud.get(itemKey.skill("ember", "notes")).parts.on = "on";
+  s.cloud.get("1password").parts.vaults = "v2";
+  const later = await send.send({ reason: "copy" });
+  assert.deepEqual(later.result.failed, []);
+  assert.deepEqual(later.result.notes.filter((note) => note.kind === "theirs"), []);
+  assert.ok(writes().includes("POST /api/bots/ember/skill-template") && writes().includes("POST /api/logins/1password"), `the skill's text and the token went: ${writes().join(", ")}`);
+  assert.deepEqual(s.deps.store.value.clouds[CLOUD].theirs, {});
 });
 
 test("a copy leaves what the person switched off under \"Also on My Cloud\": the bot, its memory, its files and its chats, and its check misses none of it", async () => {
-  const here = [bot("ember", { soul: "s" }), bot("juno", { soul: "s" }), bot("kit", { soul: "k2" })];
+  const crm = itemKey.login("crm.example", "ops");
+  const here = [bot("ember", { soul: "s" }), bot("juno", { soul: "s" }), bot("kit", { soul: "k2" }), { key: crm, kind: "login", label: "crm.example", detail: "ops", id: "l1", parts: { saved: "1" } }];
   const told = [], chats = [];
   let answer = () => null;
   const s = sides({ here, bots: { ember: { soul: "s" }, juno: { soul: "s" }, kit: { soul: "k2" } }, there: [bot("ember", { soul: "s" }), bot("kit", { soul: "k1" })],
@@ -704,19 +735,20 @@ test("a copy leaves what the person switched off under \"Also on My Cloud\": the
       if (method === "POST" && route === "/api/cloud-send/memory" && body.bot) told.push(`memory:${body.bot}`);
       return answer(method, route, body, cloud);
     } });
-  answer = checkable(s, here);
-  s.deps.store = stored({ v: 1, clouds: { [CLOUD]: { off: { "bot:juno": "you", "bot:kit": "you" }, sent: { "bot:kit": { soul: ["k1", "k1"] } } } } });
+  answer = checkable(s, here, { [crm]: "f".repeat(64) });
+  s.deps.store = stored({ v: 1, clouds: { [CLOUD]: { off: { "bot:juno": "you", "bot:kit": "you", [crm]: "you" }, sent: { "bot:kit": { soul: ["k1", "k1"] } } } } });
   const send = createCloudSend(s.deps);
   const outcome = await send.send({ reason: "copy" });
   assert.deepEqual(outcome.result.failed, []);
-  assert.deepEqual(s.calls.filter((call) => call === "POST /api/bots" || call.startsWith("PATCH /api/bots/")), [], "neither made nor updated there");
+  assert.deepEqual(s.calls.filter((call) => call === "POST /api/bots" || call.startsWith("PATCH /api/bots/") || call === "POST /api/logins"), [], "neither made nor updated there, and the login stays here");
   assert.deepEqual(told, ["memory:ember", { v: 1, from: { environmentId: "env-desk", label: "Amit's Mac" }, bots: [], seen: ["ember"] }], "nor its memory, nor a word about where it came from");
   assert.deepEqual(chats, ["t-ember"], "nor its chats");
   assert.equal((await send.check({ copy: true })).ok, true, "what was kept here on purpose is not missing there");
-  assert.deepEqual(s.deps.store.value.clouds[CLOUD].off, { "bot:juno": "you", "bot:kit": "you" });
+  assert.deepEqual(s.deps.store.value.clouds[CLOUD].off, { "bot:juno": "you", "bot:kit": "you", [crm]: "you" });
+  assert.equal((await send.check()).ok, false, "a move's check would still call them missing");
 
   const move = sides({ here, bots: { ember: { soul: "s" }, juno: { soul: "s" }, kit: { soul: "k2" } }, there: [bot("ember", { soul: "s" }), bot("kit", { soul: "k1" })] });
-  move.deps.store = stored({ v: 1, clouds: { [CLOUD]: { off: { "bot:juno": "you", "bot:kit": "you" }, sent: { "bot:kit": { soul: ["k1", "k1"] } } } } });
+  move.deps.store = stored({ v: 1, clouds: { [CLOUD]: { off: { "bot:juno": "you", "bot:kit": "you", [crm]: "you" }, sent: { "bot:kit": { soul: ["k1", "k1"] } } } } });
   await createCloudSend(move.deps).send({ reason: "move" });
   assert.ok(move.calls.includes("POST /api/bots") && move.calls.includes("PATCH /api/bots/kit"), "a move still carries everything");
 });
