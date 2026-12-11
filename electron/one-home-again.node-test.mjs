@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, rangeOf, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
+import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, rangeOf, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS, UPLOAD_BUSY_MAX_MS, UPLOAD_BUSY_MS } from "./one-home-again.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -15,9 +15,9 @@ const BUSY = "Wait for bot turns, approvals, sign-ins, and computer actions to f
  * `starts`: what asks to start one answer before one starts, an Error for an answer lost on the way) unless `jobs` is
  * null, as a Cloud from before export jobs; `manifest` is what its manifest answers; `version` is this computer's server's. */
 function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVersion: "0.1.201", automations: [{ key: "routine:r1", on: true }, { key: "webhook:w1", on: false }] }),
-  download = () => new Response("the backup"), stalledMs, version = "0.1.201" } = {}) {
+  download = () => new Response("the backup"), stalledMs, version = "0.1.201", uploads = [], previews = [] } = {}) {
   const tempRoot = mkdtempSync(join(tmpdir(), "omb-home-again-"));
-  const w = { asked: 0, exports: 0, polls: 0, posts: [], waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], tempRoot, clock: 0 };
+  const w = { asked: 0, exports: 0, polls: 0, posts: [], waited: [], calls: [], fetches: [], downloads: 0, uploads: 0, previews: 0, restored: [], cancelled: [], tempRoot, clock: 0 };
   let polls = [], job = null;
   const pending = [...starts];
   w.again = createHomeAgain({
@@ -53,10 +53,11 @@ function world(restores, { jobs = [], starts = [], manifest = reply(200, { appVe
     now: () => w.clock,
     ...(stalledMs ? { stalledMs } : {}),
     local: {
-      async upload() { w.uploads++; return reply(200, { id: `upload-${w.uploads}` }); },
+      async upload() { w.uploads++; return uploads.shift() ?? reply(200, { id: `upload-${w.uploads}` }); },
       async json(method, route, body) {
         if (route === "/.well-known/openmausbot/environment") return reply(200, { environmentId: "env-1", version });
-        if (route === "/api/workspace-backup/preview") { w.previews++; return reply(200, { id: `staged-${w.previews}` }); }
+        if (route === "/api/workspace-backup/preview") { w.previews++; return previews.shift() ?? reply(200, { id: `staged-${w.previews}` }); }
+        if (method === "DELETE" && route.startsWith("/api/workspace-backup/uploads/")) { w.cancelled.push(route); return reply(200, {}); }
         if (route === "/api/workspace-backup/restore") { w.restored.push(body.id); return restores.shift() ?? reply(200, { restoreId: body.id }); }
         return reply(404);
       },
@@ -266,6 +267,34 @@ test("a download that can't go on is given up: the whole file sent again, a refu
     assert.equal(asked.length, tries, name);
     assert.deepEqual(readdirSync(w.tempRoot), [], `${name}: no part left behind`);
   }
+});
+
+test("while another backup is being uploaded to this computer, the one already downloaded waits and is not taken again", async (t) => {
+  const uploading = reply(409, { error: "Another backup is being uploaded here. Wait for it to finish, then try again." });
+  const w = world([], { uploads: [uploading, uploading] });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  const brought = await w.again.bring();
+  assert.ok("restored" in brought, JSON.stringify(brought));
+  assert.deepEqual([w.exports, w.downloads, w.uploads, w.waited.slice(-2)], [1, 1, 3, [UPLOAD_BUSY_MS, UPLOAD_BUSY_MS]]);
+  // Not for ever, and not for any other refusal.
+  const never = world([], { uploads: Array.from({ length: 1000 }, () => uploading) });
+  t.after(() => rmSync(never.tempRoot, { recursive: true, force: true }));
+  await assert.rejects(never.again.bring(), /Another backup is being uploaded here/u);
+  assert.equal(never.uploads, UPLOAD_BUSY_MAX_MS / UPLOAD_BUSY_MS + 1);
+  const full = world([], { uploads: [reply(409, { error: "There are already four backup files in progress." })] });
+  t.after(() => rmSync(full.tempRoot, { recursive: true, force: true }));
+  await assert.rejects(full.again.bring(), /four backup files/u);
+  assert.equal(full.uploads, 1);
+});
+
+test("an upload this computer could not open is cancelled at its server, which keeps nothing of it", async (t) => {
+  const w = world([], { previews: [reply(400, { error: "The backup password is incorrect, or the backup file is damaged. Nothing was restored." })] });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  await assert.rejects(w.again.bring(), /damaged/u);
+  assert.deepEqual(w.cancelled, ["/api/workspace-backup/uploads/upload-1"]);
+  const opened = await w.again.bring();
+  assert.ok("restored" in opened, JSON.stringify(opened));
+  assert.equal(w.cancelled.length, 1);
 });
 
 test("a rest that ends early without saying so is asked for again, and the copy kept is as long as My Cloud said", async (t) => {

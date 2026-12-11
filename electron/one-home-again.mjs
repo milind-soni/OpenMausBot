@@ -31,6 +31,12 @@ export const EXPORT_MAX_MS = 7 * 60 * 60_000;
 export const STALLED_MS = 2 * 60_000;
 /** How long after a download was cut the rest of it is asked for. */
 export const RESUME_WAIT_MS = 5_000;
+/** How often this computer's server is asked again to take the backup while another is being uploaded to it (an import
+ * in Settings), and for how long: the backup already downloaded is not thrown away and taken again for that. */
+export const UPLOAD_BUSY_MS = 30_000;
+export const UPLOAD_BUSY_MAX_MS = 60 * 60_000;
+/** What this computer's server says while it does (server/workspace-backup-http.ts). */
+const UPLOADING = /^Another backup is being uploaded here/u;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null);
 /** What My Cloud says when it can't back itself up now but can soon (server/workspace-backup-maintenance.ts,
@@ -175,7 +181,13 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
       const switches = Object.fromEntries((Array.isArray(manifest.body.automations) ? manifest.body.automations : [])
         .filter((entry) => record(entry) && typeof entry.key === "string").map((entry) => [entry.key, entry.on === true]));
       await save(session, await exported(session, password), file);
-      const uploaded = await local.upload(file, (await stat(file)).size);
+      const bytes = (await stat(file)).size;
+      let uploaded;
+      for (const until = now() + UPLOAD_BUSY_MAX_MS; ;) {
+        uploaded = await local.upload(file, bytes);
+        if (uploaded.status !== 409 || !UPLOADING.test(uploaded.body?.error ?? "") || now() >= until) break;
+        await wait(UPLOAD_BUSY_MS);
+      }
       if (!uploaded.ok || typeof uploaded.body?.id !== "string") throw new Error(sentence(uploaded.body?.error) ?? "This computer could not take My Cloud's backup.");
       const preview = await local.json("POST", "/api/workspace-backup/preview", { id: uploaded.body.id, password });
       if (!preview.ok || typeof preview.body?.id !== "string") {
