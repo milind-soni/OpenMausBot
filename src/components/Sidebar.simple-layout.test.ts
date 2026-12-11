@@ -46,7 +46,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 
 import { initialState, reducer } from "@/state/store";
 import { BOTS_SECTION_ID, CHANNELS_SECTION_ID, PINNED_SECTION_ID, UNREAD_SECTION_ID, userSectionId } from "@/lib/sidebar-layout";
-import { SIDEBAR_COLLAPSED_SECTIONS_KEY, SIDEBAR_DENSITY_KEY, SIDEBAR_SECTION_ORDER_KEY, SIDEBAR_WIDTH_KEY, SIMPLE_SIDEBAR_SECTION_ORDER_KEY, SIMPLE_SIDEBAR_WIDTH_KEY, setSidebarDensity } from "@/lib/sidebar-preferences";
+import { SIDEBAR_COLLAPSED_SECTIONS_KEY, SIDEBAR_SECTION_ORDER_KEY, SIDEBAR_WIDTH_KEY, SIMPLE_SIDEBAR_SECTION_ORDER_KEY, SIMPLE_SIDEBAR_WIDTH_KEY, setSidebarDensity } from "@/lib/sidebar-preferences";
 import { NewBotItems } from "./LivesOn";
 import { GroupListItem, Sidebar, TeamMenuItems } from "./Sidebar";
 import type { BotRowDrag } from "./SidebarBotDrag";
@@ -60,6 +60,8 @@ import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSearchPill } from "./SidebarSimpleTop";
 import { SidebarInboxRow } from "./SidebarInboxRow";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
+import { closeEdges, readEdgePull, setEdgePin } from "@/lib/edge-pull";
+import { KeepOpen } from "./EdgePull";
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
   id, threadId: `${id}-thread`, name: id, title: "", description: "", notifications: true,
@@ -107,9 +109,12 @@ beforeEach(() => {
     setItem: (key: string, value: string) => { fixture.storage.set(key, value); },
     removeItem: (key: string) => { fixture.storage.delete(key); },
   });
+  // Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open unless a test says.
+  setEdgePin("left", true);
 });
 afterEach(() => {
   setSidebarDensity("comfortable");
+  closeEdges();
   vi.unstubAllGlobals();
 });
 
@@ -287,7 +292,7 @@ describe("Simple-mode sidebar layout", () => {
     const top = (tree: ReactElement<Props>[]) => nodes(tree.find((node) => node.props["data-sidebar-top-buttons"] !== undefined)!.props.children);
     const rows = (tree: ReactElement<Props>[]) => tree.filter((node) => node.type === GroupListItem).map((node) => (node.props.group as Group).id);
     const simple = render().tree;
-    expect(top(simple)[0].type).toBe(SidebarInboxRow);
+    expect(top(simple).map((node) => node.type).slice(0, 2), "Keep open, then Inbox").toEqual([KeepOpen, SidebarInboxRow]);
     expect(rows(simple)).toEqual(["hub", "room"]);
     fixture.values = [];
     fixture.advanced = true;
@@ -337,7 +342,7 @@ describe("Simple-mode sidebar layout", () => {
     const open = beside(true);
     expect(open).toMatchObject({ max: "280px", value: 280 });
     expect(open.className).toContain("md:max-w-[var(--sidebar-max)]");
-    expect(open.className).not.toContain("w-[92px]");
+    expect(open.className).not.toContain("w-[68px]");
   });
 
   it("keeps Simple's tiles to bots, even with pages pinned: a bot's pages are in its bot panel's Library tab", () => {
@@ -361,21 +366,21 @@ describe("Simple-mode sidebar layout", () => {
     const handle = edge(render().tree)!;
     expect(handle.avatars).toBe(false);
     handle.onAvatars(true);
-    expect(fixture.storage.get(SIDEBAR_DENSITY_KEY)).toBe("avatars");
+    expect(readEdgePull().pinned.left, "Simple's rail is the sidebar no longer kept open").toBe(false);
     const { root, tree } = render();
-    expect(root.props.className).toContain("w-[92px]");
+    expect(root.props.className).toContain("w-[68px]");
     expect(sectionOrder(tree)).toEqual([BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId("Work")]);
     expect(listedBots(tree)).toEqual(["atlas", "bea", "dodo"]);
     expect(headers(tree)).toEqual([]);
     expect(tree.filter((node) => node.type === SidebarRailSeparator)).toHaveLength(2);
     expect(tree.some((node) => node.type === SidebarSearchPill)).toBe(false);
     expect(edge(tree)?.avatars, "the rail keeps its edge, to drag it open again").toBe(true);
-    expect(edge(tree)?.avatarsWidth).toBe(92);
+    expect(edge(tree)?.avatarsWidth).toBe(68);
     expect(tree.some((node) => node.props["data-sidebar-top-buttons"] !== undefined)).toBe(false);
   });
 
   it("puts round search and the same + menu at the top of the rail, and dragging its edge out opens it again", () => {
-    setSidebarDensity("icons");
+    setEdgePin("left", false);
     const top = () => render().tree.find((node) => node.props["data-sidebar-rail-top"] !== undefined)!;
     const plus = () => nodes(top().props.children).find((node) => node.type === "button" && node.props["aria-label"] === "New or share")!;
     expect(plus().props.className).toEqual(expect.stringContaining("size-9"));
@@ -391,7 +396,7 @@ describe("Simple-mode sidebar layout", () => {
     expect(item("New group chat")).toBeDefined();
     expect(item("Templates")).toBeDefined();
     edge(render().tree)!.onAvatars(false);
-    expect(fixture.storage.get(SIDEBAR_DENSITY_KEY)).toBe("comfortable");
+    expect(readEdgePull().pinned.left).toBe(true);
     expect(render().tree.some((node) => node.type === SimpleRailFooter)).toBe(false);
   });
 
@@ -420,7 +425,7 @@ describe("Simple-mode sidebar layout", () => {
   const railSearch = (tree: ReactElement<Props>[]) => tree.find((node) => node.type === "button" && node.props["aria-label"] === "Search bots and messages")!.props.onClick as () => void;
 
   it("opens the search pill from the rail's search button by expanding the sidebar", () => {
-    setSidebarDensity("icons");
+    setEdgePin("left", false);
     expect(render().tree.some((node) => node.type === SidebarSearchPill)).toBe(false);
     railSearch(render().tree)();
     const { tree } = render();
@@ -491,7 +496,7 @@ describe("unread bots keep their place", () => {
 
   it("keeps the rail's groups as they are", () => {
     withUnread();
-    setSidebarDensity("icons");
+    setEdgePin("left", false);
     const { tree } = render();
     expect(sectionOrder(tree)).toEqual([BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId("Work")]);
     expect(listedBots(tree)).toEqual(["atlas", "bea", "cora", "dodo", "eve"]);

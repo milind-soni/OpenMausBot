@@ -1493,6 +1493,19 @@ body,
   height: 100%;
 }
 
+/* The window's rail as tabs in a Simple top bar fades with that bar's other contents (electron/chrome-rail.mjs). */
+[data-rail-tucked] #root {
+  opacity: 0;
+}
+[data-rail-tucked-ready] #root {
+  transition: opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-rail-tucked-ready] #root {
+    transition: none;
+  }
+}
+
 /* iOS Safari keeps its bottom bar in light mode unless the root names a
    scheme. The bar's color is theme-color, copied from --color-app when the
    skin changes. The root itself has to paint the same ground, or the home

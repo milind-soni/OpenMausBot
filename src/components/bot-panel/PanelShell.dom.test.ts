@@ -192,7 +192,8 @@ describe("the panel's top", () => {
   it("has a round Share button that shares the bot as a template or copies or downloads the conversation, a gear for Bot settings, and Close", async () => {
     render(null);
     await settle();
-    const top = [...host.querySelectorAll("button")].slice(0, 3);
+    const [keep, ...top] = [...host.querySelectorAll("button")].slice(0, 4);
+    expect(keep!.getAttribute("data-keep-open"), "Keep open leads the row, for the panel pulled in from the window's edge").toBe("right");
     expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Share", "Bot settings", "Close settings"]);
     for (const button of [moreButton()!, top[1]!, top[2]!]) expect(button.querySelector("span, svg")).not.toBeNull();
     click(moreButton());

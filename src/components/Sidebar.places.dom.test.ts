@@ -5,6 +5,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Bot } from "@/state/store";
 import type { OwnPlace, OwnPlaceRow, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 
@@ -116,6 +117,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
   delete (window as { ogb?: unknown }).ogb;
 });
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("with main listing no places, or one", () => {
   it.each([false, true])("the sidebar is drawn exactly as it was (advanced: %s)", async (advanced) => {

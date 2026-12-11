@@ -13676,5 +13676,10 @@
   "media.keepEditing": "Keep editing",
   "media.moreAria": "More for {name}",
   "media.zoomReset": "Zoom {zoom}%: back to fit",
-  "media.loadFailed": "The viewer didn't load. Close it and try again."
+  "media.loadFailed": "The viewer didn't load. Close it and try again.",
+  "edgePull.keepOpen": "Keep open",
+  "edgePull.keptOpen": "Kept open",
+  "edgePull.keepOpen.top": "Keep the top bar open",
+  "edgePull.keepOpen.left": "Keep the sidebar open",
+  "edgePull.keepOpen.right": "Keep bot settings open"
 }
