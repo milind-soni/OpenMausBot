@@ -31,8 +31,6 @@ entraOidc:
   clientId: ""
   # -- External Opaque Secret containing client-key.pem and client-cert.pem.
   clientSecretName: ""
-  # -- External ConfigMap containing the strict users.json roster.
-  usersConfigMapName: ""
 
 emailOtp:
   # -- Email OTP must be disabled when Entra OIDC is enabled.

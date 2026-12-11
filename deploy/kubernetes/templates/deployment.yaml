@@ -55,14 +55,6 @@ spec:
               - key: client-cert.pem
                 path: client-cert.pem
                 mode: 0440
-        - name: entra-oidc-users
-          configMap:
-            name: {{ .Values.entraOidc.usersConfigMapName }}
-            defaultMode: 0444
-            items:
-              - key: users.json
-                path: users.json
-                mode: 0444
         {{- end }}
       containers:
         - name: {{ include "openmausbot.harnessContainerName" . }}
@@ -98,8 +90,6 @@ spec:
               value: /var/run/secrets/openmausbot/entra/client-key.pem
             - name: OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE
               value: /var/run/secrets/openmausbot/entra/client-cert.pem
-            - name: OMB_ENTRA_OIDC_USERS_FILE
-              value: /etc/openmausbot/entra/users.json
             - name: OMB_EMAIL_OTP_ENABLED
               value: "false"
             {{- end }}
@@ -126,9 +116,6 @@ spec:
             {{- if .Values.entraOidc.enabled }}
             - name: entra-oidc-client
               mountPath: /var/run/secrets/openmausbot/entra
-              readOnly: true
-            - name: entra-oidc-users
-              mountPath: /etc/openmausbot/entra
               readOnly: true
             {{- end }}
           livenessProbe:

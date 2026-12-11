@@ -58,7 +58,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "openmausbot.validateEntraOidc" -}}
 {{- if .Values.entraOidc.enabled -}}
-{{- range $field := list "issuer" "tenantId" "clientId" "clientSecretName" "usersConfigMapName" -}}
+{{- range $field := list "issuer" "tenantId" "clientId" "clientSecretName" -}}
 {{- if not (index $.Values.entraOidc $field) -}}
 {{- fail (printf "entraOidc.%s is required when entraOidc.enabled is true" $field) -}}
 {{- end -}}

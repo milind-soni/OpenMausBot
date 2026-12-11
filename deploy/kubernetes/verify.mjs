@@ -532,7 +532,6 @@ const entraArgs = [
   "--set-string", "entraOidc.tenantId=test-tenant",
   "--set-string", "entraOidc.clientId=test-client",
   "--set-string", "entraOidc.clientSecretName=test-entra-client-v1",
-  "--set-string", "entraOidc.usersConfigMapName=test-entra-users-v1",
   "--set", "emailOtp.enabled=false",
 ];
 const entraOut = helm(["template", "test-omb", chartDir, ...entraArgs]);
@@ -552,7 +551,6 @@ const expectedEntraEnv = {
   OMB_ENTRA_OIDC_CLIENT_ID: "test-client",
   OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE: "/var/run/secrets/openmausbot/entra/client-key.pem",
   OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE: "/var/run/secrets/openmausbot/entra/client-cert.pem",
-  OMB_ENTRA_OIDC_USERS_FILE: "/etc/openmausbot/entra/users.json",
   OMB_EMAIL_OTP_ENABLED: "false",
 };
 for (const [name, value] of Object.entries(expectedEntraEnv)) {
@@ -580,21 +578,17 @@ assert(JSON.stringify(entraClientVolume.secret.items) === JSON.stringify([
   { key: "client-key.pem", path: "client-key.pem", mode: 440 },
   { key: "client-cert.pem", path: "client-cert.pem", mode: 440 },
 ]), "client Secret projects only the key and certificate with mode 0440");
-const entraUsersVolume = entraPodSpec.volumes.find((v) => v.name === "entra-oidc-users");
-assert(entraUsersVolume?.configMap?.name === "test-entra-users-v1", "external users ConfigMap name");
-assert(entraUsersVolume.configMap.defaultMode === 0o444 || entraUsersVolume.configMap.defaultMode === 444,
-  "users ConfigMap defaultMode = 0444");
-assert(JSON.stringify(entraUsersVolume.configMap.items) === JSON.stringify([
-  { key: "users.json", path: "users.json", mode: 444 },
-]), "users ConfigMap projects only users.json with mode 0444");
+assert(!entraPodSpec.volumes.some((v) => v.name === "entra-oidc-users"),
+  "no Entra users ConfigMap volume when enabled");
+assert(!Object.keys(entraEnv).includes("OMB_ENTRA_OIDC_USERS_FILE"),
+  "no users file environment setting when enabled");
 
 const entraHarnessMounts = entraHarness.volumeMounts || [];
 const entraClientMount = entraHarnessMounts.find((v) => v.name === "entra-oidc-client");
 assert(entraClientMount?.mountPath === "/var/run/secrets/openmausbot/entra" && entraClientMount.readOnly === true,
   "harness client mount path and readOnly");
-const entraUsersMount = entraHarnessMounts.find((v) => v.name === "entra-oidc-users");
-assert(entraUsersMount?.mountPath === "/etc/openmausbot/entra" && entraUsersMount.readOnly === true,
-  "harness users mount path and readOnly");
+assert(!entraHarnessMounts.some((v) => v.name === "entra-oidc-users"),
+  "no Entra users mount in harness when enabled");
 const entraCaddyMounts = entraCaddy.volumeMounts || [];
 assert(!entraCaddyMounts.some((v) => v.name.startsWith("entra-oidc-")), "no Entra mounts in Caddy when enabled");
 assert(entraDeploy.spec.replicas === 1 && entraDeploy.spec.strategy?.type === "Recreate",
@@ -603,7 +597,7 @@ const entraPvc = entraDocs.find((d) => d.kind === "PersistentVolumeClaim");
 assert(entraPvc.spec.accessModes.includes("ReadWriteOnce"), "Entra render preserves RWO storage");
 
 console.log("--- negative: every required Entra OIDC value ---");
-for (const field of ["issuer", "tenantId", "clientId", "clientSecretName", "usersConfigMapName"]) {
+for (const field of ["issuer", "tenantId", "clientId", "clientSecretName"]) {
   const missing = helm([
     "template", "test-omb", chartDir,
     ...entraArgs,
