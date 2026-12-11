@@ -149,15 +149,15 @@ function request(body: unknown) {
 
 
 /** Composio's GMAIL_GET_DRAFT answer for a draft Gmail holds: its headers, as Gmail writes them, and its text. */
-function heldAnswer(draft: EmailDraftEdit, over: Record<string, unknown> = {}): Record<string, unknown> {
+function heldAnswer(draft: EmailDraftEdit, over: Record<string, unknown> = {}, mimeType?: string): Record<string, unknown> {
   const fields: Array<[string, readonly string[]]> = [["To", draft.to], ["Cc", draft.cc], ["Bcc", draft.bcc], ["Subject", [draft.subject]]];
   const headers = fields.filter(([, values]) => values.some(Boolean)).map(([name, values]) => ({ name, value: values.join(", ") }));
-  return { successful: true, data: { id: "r-123", message: { to: draft.to.join(", "), subject: draft.subject, messageText: draft.body, payload: { headers }, ...over } } };
+  return { successful: true, data: { id: "r-123", message: { to: draft.to.join(", "), subject: draft.subject, messageText: draft.body, payload: { headers, ...(mimeType ? { mimeType } : {}) }, ...over } } };
 }
 
 /** A connection to a Gmail holding `gmail`: reading the draft answers what it holds, other tool calls answer `reply` (an
  *  update that succeeds changes what it holds). It records every call it ran. */
-function relayed(reply: (slug: string) => Record<string, unknown>, gate?: Promise<void>, gmail: EmailDraftEdit = { ...shownDraft }) {
+function relayed(reply: (slug: string) => Record<string, unknown>, gate?: Promise<void>, gmail: EmailDraftEdit = { ...shownDraft }, mimeType?: string) {
   const ran: Array<{ slug: string; arguments: unknown; account?: string }> = [];
   let started!: () => void;
   const calling = new Promise<void>((resolve) => { started = resolve; });
@@ -173,7 +173,7 @@ function relayed(reply: (slug: string) => Record<string, unknown>, gate?: Promis
       started();
       await gate;
       const args = tool.arguments as Record<string, unknown>;
-      const result = tool.tool_slug === "GMAIL_GET_DRAFT" ? heldAnswer(gmail) : reply(tool.tool_slug);
+      const result = tool.tool_slug === "GMAIL_GET_DRAFT" ? heldAnswer(gmail, {}, mimeType) : reply(tool.tool_slug);
       if (tool.tool_slug === "GMAIL_UPDATE_DRAFT" && result.successful) {
         Object.assign(gmail, { to: [args.recipient_email, ...(args.extra_recipients as string[])].filter(Boolean), cc: args.cc, bcc: args.bcc, subject: args.subject, body: args.body });
       }
@@ -335,6 +335,41 @@ describe("POST /api/email-draft", () => {
     expect((sent.body as { error: string }).error).toContain("Requested entity was not found.");
     expect(calls).toEqual(["GMAIL_GET_DRAFT"]);
     expect(store.rows[0]!.emailDraft?.sentAt).toBeUndefined();
+  });
+
+  it("sends nothing when Gmail holds a plain card's draft as HTML (a reply with the quoted thread), and shows it as HTML", async () => {
+    const quoted = { ...shownDraft, body: "Hi both,<br>ready.<div class=\"gmail_quote\"><blockquote>Earlier message</blockquote></div>" };
+    const { connection, ran } = relayed(() => ({ successful: true, data: { id: "m-1" } }), undefined, { ...quoted }, "text/html");
+    const { store, row, route } = setup({}, connection);
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
+    await route(context);
+    expect(sent.status).toBe(409);
+    expect(errorKey(sent)).toBe("serverError.emailDraft.htmlUnsendable");
+    expect(ran).toEqual([READ]);
+    expect(store.rows[0]!.emailDraft).toMatchObject({ body: quoted.body, html: true, draftId: "r-123" });
+  });
+
+  it("refuses a Save from an editor opened while the card was plain once the card shows the draft as HTML", async () => {
+    const { connection, ran } = relayed(() => ({ successful: true, data: { id: "r-123" } }), undefined, { ...shownDraft }, "text/html");
+    const { store, row, route } = setup({}, connection);
+    const quoted = "Hi both,<br>ready.<div class=\"gmail_quote\"><blockquote>Earlier message</blockquote></div>";
+    store.patchMessage("t1", row.id, { emailDraft: { ...store.rows[0]!.emailDraft!, body: quoted, html: true } });
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...save });
+    await route(context);
+    expect(sent.status).toBe(409);
+    expect(errorKey(sent)).toBe("serverError.emailDraft.changed");
+    expect(ran).toEqual([]);
+    expect(store.rows[0]!.emailDraft).toMatchObject({ body: quoted, html: true });
+  });
+
+  it("still sends a plain draft Gmail holds as plain text", async () => {
+    const { connection, ran } = relayed(() => ({ successful: true, data: { id: "m-1" } }), undefined, { ...shownDraft }, "text/plain");
+    const { store, row, route } = setup({}, connection);
+    const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
+    await route(context);
+    expect(sent.status).toBe(200);
+    expect(ran.map((one) => one.slug)).toEqual(["GMAIL_GET_DRAFT", "GMAIL_SEND_DRAFT"]);
+    expect(store.rows[0]!.emailDraft?.html).toBeUndefined();
   });
 
   it("sends nothing when Gmail changed since the card showed the draft, and shows what Gmail holds", async () => {

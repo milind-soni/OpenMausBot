@@ -36,12 +36,12 @@ import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRout
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, runLane, updatedRoutineBots } from "./routine-lanes.ts";
+import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, runLane, updatedRoutineBots } from "./routine-lanes.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
-import { scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
+import { lastTick, scriptLostRun, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
@@ -191,7 +191,7 @@ interface RoutineFile {
   routineRequestReceipts?: RoutineRequestReceipt[];
   webhookRunReceipts?: EventRunReceipt[];
   startupLaunchId?: string;
-  noStartOffsChecked?: true;
+  noStartOffsChecked?: true; oneConversationDefaulted?: true;
   ownerNotices?: RoutineOwnerNotice[];
   holds?: RoutineHoldCause[];
 }
@@ -295,7 +295,7 @@ export class RoutineManager {
   private holds: RoutineHoldCause[] = [];
   private readonly failureFacts = new Map<string, RoutineFailureFacts>();
   /** Saves are refused while unreadable, so an empty state never overwrites the file; malformedAttachments: a saved list failed to load, so no clear may trust attachmentPaths(). */
-  private unreadable = false; private malformedAttachments = false; private noStartOffsChecked = false; private turnedBackOn: Routine[] = [];
+  private unreadable = false; private malformedAttachments = false; private noStartOffsChecked = false; private oneConversationDefaulted = false; private turnedBackOn: Routine[] = [];
   private readonly clock = new RunClock(); private readonly slowStops = new SlowStops(() => this.now(), (threadId, state) => this.stopChanged(threadId, state));
   private frozenPending = false;
   private readonly bootedAt: number;
@@ -316,10 +316,10 @@ export class RoutineManager {
     this.unreadable = read.state === "unreadable";
     // The file's path and a fixed reason only: its content never reaches the log.
     if (read.state === "unreadable" && !before) console.error(`routines: ${this.file} cannot be read (${read.reason}), so no routine runs until it can; it is left as it is, with a copy at ${keepUnreadableAside(this.file) ?? "no path (the copy failed)"}`);
-    if (read.state !== "ok") return read.state === "missing";
+    if (read.state === "missing") this.oneConversationDefaulted = true; if (read.state !== "ok") return read.state === "missing";
     ({ routines: this.routines, unloadedRoutines: this.unloadedRoutines, runs: this.runs, malformedAttachments: this.malformedAttachments, routineRequestReceipts: this.routineRequestReceipts,
       webhookRunReceipts: this.webhookRunReceipts, frozenPending: this.frozenPending, ownerNotices: this.ownerNotices, holds: this.holds,
-      startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked } = read);
+      startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked, oneConversationDefaulted: this.oneConversationDefaulted } = read);
     this.disk.loaded(read.text);
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null;
     let restarts = 0;
@@ -339,7 +339,7 @@ export class RoutineManager {
     const back = look ? turnBackOn(this.routines, this.runs, this.holds[0], this.now(), (schedule, now) => this.initialOccurrence(schedule, now)) : [];
     // The look is noted with the next save: reading a file in which nothing changes writes nothing.
     if (look) { this.noStartOffsChecked = true; this.turnedBackOn = back.filter((routine) => routine.enabled); } this.ledger.observe(this.routines, this.runs.map(occurrenceRow), false)();
-    if (cut.length > 0 || back.length > 0) this.saveLater();
+    const flip = !this.oneConversationDefaulted && this.options.moveFrozen?.() !== true, kept = flip ? turnOnOneConversation(this.routines) : 0; if (flip) this.oneConversationDefaulted = true; if (cut.length > 0 || back.length > 0 || kept > 0) this.saveLater();
     for (const run of cut) {
       if (run.threadId) this.options.onRunCut?.(run);
       this.notifyRunChanged(run);
@@ -521,7 +521,7 @@ export class RoutineManager {
       }
     }
     const at = this.now();
-    const clean = sanitizeInput(input, at);
+    const clean = sanitizeInput(input, at, undefined, true);
     clean.schedule = this.timedSchedule(clean.schedule);
     if (routineBots(clean).some((botId) => this.targetState({ ...clean, botId }) === "missing")) throw new Error(this.missingTargetMessage(clean.target)); for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     const nextRunAt = clean.enabled ? this.initialOccurrence(clean.schedule, at) : null;
@@ -1235,8 +1235,8 @@ export class RoutineManager {
 
   /** A script that did not run for a paused bot, or whose result was dropped: the Run now row it was for ends. */
   private settleUnrunScript(manual: string | undefined, why: { failed: string } | { dropped: true }, routine?: Routine): void {
-    // A one-time script due while its bot is paused has no next tick: it leaves the row a plain one-time routine does.
-    if (manual === undefined && routine && "failed" in why && runsOnce(routine.schedule)) {
+    // A script's last tick due while its bot is paused (one-time, or an interval's end) leaves the row a plain routine's does.
+    if (manual === undefined && routine && "failed" in why && lastTick(routine)) {
       const allocations: ResultsThreadAllocation[] = [];
       let lost: RoutineRun | undefined;
       this.commitMutation(() => { lost = this.newRun(routine, this.now(), false, allocations); }, () => this.discardResultsThreads(allocations));
@@ -1519,7 +1519,7 @@ export class RoutineManager {
       runs: this.runs,
       routineRequestReceipts: this.routineRequestReceipts,
       webhookRunReceipts: this.webhookRunReceipts,
-      ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }), ...(this.noStartOffsChecked ? { noStartOffsChecked: true } : {}),
+      ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }), ...(this.noStartOffsChecked ? { noStartOffsChecked: true } : {}), ...(this.oneConversationDefaulted ? { oneConversationDefaulted: true } : {}),
       ...(this.ownerNotices.length ? { ownerNotices: this.ownerNotices } : {}),
       ...(this.holds.length ? { holds: this.holds } : {}),
     } satisfies RoutineFile));
