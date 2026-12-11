@@ -81,7 +81,7 @@ import { ConnectorCard } from "./ConnectorCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { SignInRequestCard } from "./SignInRequestCard";
 import { isPinnedSignIn, NO_PINNED_SIGN_INS, PinnedSignInSlot } from "./PinnedSignInSlot";
-import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat"; import { isPlanStep, planStoppedIds } from "@/lib/task-plan"; import { PlanRetryContext } from "./TaskPlanCard";
+import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat"; import { isPlanStep, planCardRowIds } from "@/lib/task-plan"; import { PlanRetryContext } from "./TaskPlanCard";
 import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine"; import { InboxCardSlot } from "./inbox/InboxCard";
 import { CallRecordRow } from "./CallRecordRow";
 import { AttachedFilesCard, AttachmentGallery, useReplyAttachments } from "./AttachmentGallery";
@@ -588,7 +588,7 @@ const MessagesList = memo(function MessagesList({
   const focusedId = focus && !focus.consumed ? focus.messageId : null;
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
   let dividerPlaced = false;
-  const planStopped = useMemo(() => planStoppedIds(transcript), [transcript]), planRetry = useMemo(() => ({ retryableId: canRetryLast ? lookups.retryableId : undefined, retry: onRegenerate }), [canRetryLast, lookups.retryableId, onRegenerate]);
+  const planRows = useMemo(() => planCardRowIds(transcript), [transcript]), planRetry = useMemo(() => ({ retryableId: canRetryLast ? lookups.retryableId : undefined, retry: onRegenerate }), [canRetryLast, lookups.retryableId, onRegenerate]);
   const layout = useMemo(() => simple ? simpleRowLayout(items, { botId, showToolCalls, unreadIds }) : null, [simple, items, unreadIds, showToolCalls, botId]);
   const durations = useMemo(() => simple ? turnDurations(messages) : null, [messages, simple]);
   const stepChip = useCallback((step: Message) => <div key={step.id} className="contents" data-mid={step.id}><ActivityChip message={step} place={place} /></div>, [place]);
@@ -622,7 +622,7 @@ const MessagesList = memo(function MessagesList({
         const m = item.kind === "files" ? item.messages[0]! : item.message;
         const row = (() => {
           if (isCancelledTranscriptRow(m)) {
-            if (planStopped.has(m.id)) return null;
+            if (planRows.has(m.id)) return null;
             return (
               <CancelledTurnRow
                 onRetry={m.id === lookups.retryableId && canRetryLast ? onRegenerate : undefined} name={m.tool?.name} stoppedBy={m.stoppedBy}
@@ -647,7 +647,7 @@ const MessagesList = memo(function MessagesList({
               return m.call ? <CallRecordRow message={m} transcript={transcript} botName={botName} threadId={threadId} busy={busy} hasMore={hasMore} /> : null;
             case "activity": {
               if (m.dataResult) return <DataResultChip message={m} />;
-              if (isStatusActivity(m)) return <StatusActivityRow message={m} />;
+              if (isStatusActivity(m)) return planRows.has(m.id) ? null : <StatusActivityRow message={m} />;
               if (m.tool && failedTurnCause(m.tool.name) !== null) {
                 return (
                   <FailedTurnRow
