@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "./atomic.ts";
 import type { RuleSignalKind } from "./memory-capture.ts";
 import { redactSecretsInText } from "./redact.ts";
+import type { Message } from "./store.ts";
 
 export interface MissedRule { kind: RuleSignalKind; task: string; evidence: string; at: number; shown: number }
 
@@ -14,7 +15,12 @@ export const MAX_SHOWS = 2;
 export function createMissedRules(opts: { path: string; held: (botId: string, evidence: string) => boolean; now?: () => number }) {
   const now = opts.now ?? Date.now;
   const read = (): Record<string, MissedRule[]> => {
-    try { return existsSync(opts.path) ? JSON.parse(readFileSync(opts.path, "utf8")) : {}; } catch { return {}; }
+    try {
+      const all: unknown = existsSync(opts.path) ? JSON.parse(readFileSync(opts.path, "utf8")) : {};
+      if (!all || typeof all !== "object" || Array.isArray(all)) return {};
+      return Object.fromEntries(Object.entries(all).map(([botId, rules]) => [botId, Array.isArray(rules)
+        ? rules.filter((rule): rule is MissedRule => typeof rule?.task === "string" && typeof rule.evidence === "string") : []]));
+    } catch { return {}; }
   };
   const write = (all: Record<string, MissedRule[]>) => writeFileAtomic(opts.path, JSON.stringify(all), { mode: 0o600 });
   const save = (all: Record<string, MissedRule[]>, botId: string, rules: MissedRule[]) => {
@@ -47,4 +53,15 @@ export function createMissedRules(opts: { path: string; held: (botId: string, ev
       if (all[botId]) { delete all[botId]; write(all); }
     },
   };
+}
+
+/** Skill cards carry no turnId, so a card counts by place: from the person's line before the first reply of these turns to their next line after the last. */
+export function skillCardInTurns(path: readonly Message[], turnIds: readonly string[], botId: string): boolean {
+  const reply = (message: Message) => message.role === "bot" && message.kind === "text" && message.turnId !== undefined && turnIds.includes(message.turnId);
+  const personLine = (message: Message) => message.role === "user" && message.kind === "text";
+  const first = path.findIndex(reply), last = path.findLastIndex(reply);
+  if (first < 0) return false;
+  const next = path.findIndex((message, i) => i > last && personLine(message));
+  return path.slice(Math.max(path.slice(0, first).findLastIndex(personLine), 0), next < 0 ? path.length : next)
+    .some((message) => message.card?.skillRequest?.botId === botId || message.card?.skillBatch?.botId === botId);
 }

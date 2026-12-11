@@ -492,15 +492,20 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       return [{ ...item, aboutMe: item.aboutMe && statedInConversation(item.candidate, turns, true) }];
     });
     const signals = parseRuleSignals(answer);
-    conversations.forEach((conversation, i) => {
-      if (!still[i] || conversation.turns.some((turn) => turn.room)) return;
-      const turnIds = conversation.turns.flatMap((turn) => turn.turnId ?? []);
-      if (deps.skillChangedIn?.(id, conversation.threadId, turnIds)) return;
-      for (const signal of signals) {
-        if ((signal.from ?? (conversations.length === 1 ? i + 1 : 0)) !== i + 1) continue;
-        if (ruleStated(signal, conversation.turns) && !heldBySkill([signal.evidence], skillTexts)) deps.missedRule?.(id, signal);
-      }
-    });
+    // A reminder that fails to queue must never cost the batch its facts.
+    try {
+      conversations.forEach((conversation, i) => {
+        if (!still[i] || conversation.turns.some((turn) => turn.room)) return;
+        const turnIds = conversation.turns.flatMap((turn) => turn.turnId ?? []);
+        if (deps.skillChangedIn?.(id, conversation.threadId, turnIds)) return;
+        for (const signal of signals) {
+          if ((signal.from ?? (conversations.length === 1 ? i + 1 : 0)) !== i + 1) continue;
+          if (ruleStated(signal, conversation.turns) && !heldBySkill([signal.evidence], skillTexts)) deps.missedRule?.(id, signal);
+        }
+      });
+    } catch (error) {
+      log(`memory upkeep: could not queue a missed rule for ${id}: ${(error as Error).message}`);
+    }
     const { added, topics } = await writing(id, () => {
       let added = 0;
       let topics = 0;
@@ -718,7 +723,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     let topicsDeferred = 0;
     let topicCursor = loaded().bots[botId]?.topicCursor;
     const deadline = Date.now() + MODEL_TIMEOUT_MS;
-    const topics = listMemoryTopics(botId).filter(topic => topic.name !== ARCHIVE_TOPIC).sort((a, b) => a.name.localeCompare(b.name));
+    const topics = listMemoryTopics(botId).filter(topic => topic.name !== ARCHIVE_TOPIC && topic.name !== USUAL_ASKS_FILE).sort((a, b) => a.name.localeCompare(b.name));
     const cursorAt = topics.findIndex(topic => topic.name === topicCursor) + 1;
     for (const topic of [...topics.slice(cursorAt), ...topics.slice(0, cursorAt)]) {
       const path = `memory/${topic.name}`;

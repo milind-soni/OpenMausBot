@@ -123,7 +123,7 @@ import { buildRecall, recallRooms, recallThreadIds, withRecalled } from "./recal
 import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
 import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts";
 import { heldBySkill } from "./memory-capture.ts";
-import { createMissedRules } from "./missed-rules.ts";
+import { createMissedRules, skillCardInTurns } from "./missed-rules.ts";
 import { createCacheKeepWarm, keepWarmBusy, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
 import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
@@ -5092,8 +5092,8 @@ const memoryUpkeep = createMemoryUpkeep({
   conversations: (botId, since) => CLOUD_TEAM ? [] : dreamConversations(store, teamHost.baseBotId(botId), since, (threadId) => !routines?.runForThread(threadId) && !threadScoped(teamHost.baseBotId(botId), threadId) && (!CLOUD_PERSONAL || cloudOwnerOnlyThread(threadId)), CLOUD_PERSONAL ? (sender) => cloudProvenOwnerPerson(sender?.id) : undefined),
   quietMs: () => captureQuietMs(cfg), tidyHour: () => tidyHour(cfg),
   log: (line) => console.log(line), skillTexts: (botId) => personRuleSkillTexts(teamHost.baseBotId(botId)),
-  skillChangedIn: (botId, threadId, turnIds) => store.messagesFor(threadId).some((m) => m.turnId && turnIds.includes(m.turnId) && m.kind === "options" && m.card?.skillRequest?.botId === botId),
-  missedRule: (botId, rule) => missedRules.add(teamHost.baseBotId(botId), rule),
+  skillChangedIn: (botId, threadId, turnIds) => skillCardInTurns(store.activePath(threadId), turnIds, teamHost.baseBotId(botId)),
+  missedRule: (botId, rule) => { if (skillAuthoringEnabled(cfg)) missedRules.add(teamHost.baseBotId(botId), rule); },
 });
 
 bus.subscribe((event: RuntimeEvent) => {
@@ -8271,7 +8271,9 @@ async function beginTurn(
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
       // After the claim check: a stopped turn must not spend a missed-rule show.
-      const recalled = [autoRecalled, comingBackApplies({ conversations: conversationsFlag, personLine, recoveryRetry: Boolean(opts?.automaticRecoveryAttempted), memoryEnabled: bot.memoryEnabled !== false }) ? comingBack.note(bot.id, threadId) : ""].filter(Boolean).join("\n\n");
+      // The owner's own line only: a teammate on a shared bot or a Cloud guest never sees the owner's asks or words.
+      const owner = !cloudGuestDriven(threadId) && (CLOUD_PERSONAL ? cloudProvenOwnerPerson(userMessage.sender?.id) : !userMessage.sender);
+      const recalled = [comingBackApplies({ conversations: conversationsFlag, personLine, recoveryRetry: Boolean(opts?.automaticRecoveryAttempted), memoryEnabled: bot.memoryEnabled !== false, owner }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring }) : "", autoRecalled].filter(Boolean).join("\n\n");
       runningTurnEngines.set(threadId, instance);
       // Re-decide from the soul actually sent, except on an unattended continuation wake, so a session started under an old soul never survives a soul change by laundering its record.
       const dispatchedConfig = sessionConfig(liveBot?.soul ?? bot.soul);

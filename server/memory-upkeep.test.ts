@@ -12,6 +12,7 @@ import { applyTidy, contradictionBudget, contradictionCandidates, contradictionP
 import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepDeps, type UpkeepEngine } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, clearForgotten, commitLearned, listLearnedFacts, planLearned, rememberForgotten, removeLearned } from "./profile-learned.ts";
+import { USUAL_ASKS_FILE } from "./usual-asks.ts";
 import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const TODAY = "2026-09-25";
@@ -487,6 +488,18 @@ describe("the upkeep loop", () => {
       expect(missed).toEqual([]);
     });
 
+    it("a throwing reminder queue never stops the batch's facts", async () => {
+      answers.push(JSON.stringify([{ text: "The person is vegetarian", kind: "preference", evidence: "I'm vegetarian", confidence: 0.9 }, { kind: "correction", task: "meeting recaps", evidence: "put the decisions first in recaps", confidence: 0.9 }]));
+      extraDeps.missedRule = () => { throw new Error("disk full"); };
+      const logged: string[] = [];
+      extraDeps.log = (line) => { logged.push(line); };
+      const report = await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ person: "I'm vegetarian. No, put the decisions first in recaps.", bot: "Sorry." }] });
+      expect(report.added).toBe(1);
+      expect(memory()).toContain("The person is vegetarian");
+      expect(logged.some((line) => line.includes("disk full"))).toBe(true);
+      await flushMemoryJournal(BOT.id);
+    });
+
     it("skips evidence a skill already holds", async () => {
       answers.push(correction);
       extraDeps.skillTexts = () => ["Meeting recaps: put the decisions first in recaps, then the actions."];
@@ -936,6 +949,16 @@ describe("the upkeep loop", () => {
     expect(travel).not.toContain("In Goa");
     expect(travel.match(/window seats/g)).toHaveLength(1);
     expect(readMemoryTopic(BOT.id, "archive.md")).toContain("In Goa · until 2026-09-07 · expired 2026-09-25");
+  });
+
+  it("leaves usual-asks.md alone: no contradiction call, no line struck or merged", async () => {
+    ensureWorkspace(BOT.id);
+    const usual = "---\ntitle: Usual asks\n---\n\n- MRR and ARR · seen 4 · last 2026-09-20\n- 2026-09-01 · In Goa · until 2026-09-07\n- 2026-09-02 · Balance is -10\n- 2026-09-03 · Balance is 10\n- 2026-09-03 · Balance is 10\n";
+    writeMemoryTopic(BOT.id, USUAL_ASKS_FILE, usual);
+    answers.push('{"contradictions": []}');
+    await upkeep().tidy(BOT.id);
+    expect(readMemoryTopic(BOT.id, USUAL_ASKS_FILE)).toBe(usual);
+    expect(prompts.filter((prompt) => prompt.includes("Balance is"))).toEqual([]);
   });
 
   it("skips the model step on small notebooks and on engines without a text call", async () => {
