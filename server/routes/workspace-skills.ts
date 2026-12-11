@@ -36,6 +36,11 @@ const scopeSchema = z.object({
 
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
 const UPLOAD_BODY_MAX = base64Length(SKILL_FOLDER_LIMITS.bytes * 2) + 512 * 1024;
+const SKILL_NAME_UNREADABLE = "That skill name is not valid percent-encoding.";
+/** A path segment's own value, or null when it is not valid percent-encoding: url.pathname keeps the escapes. */
+function segmentName(segment: string): string | null {
+  try { return decodeURIComponent(segment); } catch { return null; }
+}
 
 const uploadedFileSchema = z.object({
   path: z.string().min(1).max(SKILL_FOLDER_LIMITS.depth * 256),
@@ -216,7 +221,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     let m = path.match(/^\/api\/workspace-skills\/linked-folders\/([^/]+)$/);
     if (m) {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "PATCH") {
         const parsed = z.object({
           scope: scopeSchema.optional(),
@@ -236,7 +242,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     m = path.match(/^\/api\/workspace-skills\/item\/([^/]+)\/file$/);
     if (m) {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "GET") {
         const filePath = url.searchParams.get("path") || "SKILL.md";
         const content = readSkillItemFile(id, filePath, { dataDir });
@@ -265,7 +272,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     m = path.match(/^\/api\/workspace-skills\/item\/([^/]+)\/duplicate$/);
     if (m && method === "POST") {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       const parsed = z.object({ scope: scopeSchema.optional() }).safeParse(await readBody(req).catch(() => ({})));
       const targetScope = parsed.success ? parsed.data.scope : undefined;
       if (id.startsWith("ws:")) {
@@ -280,7 +288,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     m = path.match(/^\/api\/workspace-skills\/item\/([^/]+)$/);
     if (m) {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "PATCH") {
         const parsed = z.object({
           scope: scopeSchema.optional(),
