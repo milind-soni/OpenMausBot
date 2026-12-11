@@ -4162,7 +4162,6 @@
   "serverError.place.signInAt": "Cet ordinateur n'est pas connecté à {place}. Ouvrez une fois la page de {place}, puis réessayez.",
   "together.openThereAt": "Ouvrir sur la page de {place}",
   "together.inPlace.filesAt": "Pour envoyer des fichiers à un bot de {place}, ouvrez-le sur la page de {place} : son menu ⋯ dans la liste.",
-  "together.inPlace.panelAt": "Les réglages, les fichiers, l'ordinateur de {name} et tout le reste, hormis cette conversation, se trouvent sur la page de {place}.",
   "together.mark.workingOn": "Travaille sur {place} en ce moment",
   "together.mark.offline": "{place} est injoignable pour le moment. {name} reprendra dès son retour.",
   "template.download": "Télécharger",

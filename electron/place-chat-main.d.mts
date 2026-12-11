@@ -10,6 +10,7 @@ export interface ListedServer { id: string; origin: string; name: string; enviro
 /** Main's sessions for bots open in place: My Cloud's, and one per server of the person's own, by its place's key. */
 export interface PlaceChatMain {
   ensure(options?: { fresh?: boolean; place?: string }): Promise<{ ok: boolean }>;
+  openBot(bot: string, place?: string): boolean;
   /** Lets one place's session go; with no place, every one. */
   close(place?: string): Promise<void>;
   /** Drops each server's session whose place is no longer what it was made at, then sends any sign-out still owed. */
