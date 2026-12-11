@@ -312,8 +312,10 @@ async function unreadPoll(name: string, response: Response): Promise<Polled | nu
   if (response.ok) return null;
   await response.body?.cancel().catch(() => undefined);
   if (response.status !== 429 && response.status < 500) return { state: "lost", error: `${name} could not say how the job is going (HTTP ${response.status})` };
-  const seconds = Number(response.headers.get("retry-after"));
-  return { state: "running", ...(response.status === 429 && seconds > 0 ? { retryAfterMs: Math.min(seconds * 1000, RETRY_AFTER_MAX_MS) } : {}) };
+  const retryAfter = response.headers.get("retry-after") ?? "";
+  const seconds = Number(retryAfter);
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter) - Date.now();
+  return { state: "running", ...(delay > 0 ? { retryAfterMs: Math.min(delay, RETRY_AFTER_MAX_MS) } : {}) };
 }
 
 /** Writes a clip's bytes to `file`, up to the size cap; a sentence when it could not. */
