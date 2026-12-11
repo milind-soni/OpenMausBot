@@ -219,6 +219,52 @@ it("refuses a lane posting into another restricted room's lane", () => withTeam(
   } finally { events.close(); ownerEvents.close(); }
 }), hostTimeout(180_000));
 
+it("keeps a retained lane's post from reaching another room's lane after its room is deleted", () => withTeam(async f => {
+  const lane = await f.team.as(f.owner, "POST", "/api/bots", { name: "DeletedLaneSender", visibility: "everyone" });
+  const far = await f.team.as(f.owner, "POST", "/api/bots", { name: "OtherRoomLaneHolder", visibility: "everyone" });
+  const spare = await f.team.as(f.owner, "POST", "/api/bots", { name: "DeletedRoomSpare", visibility: "everyone" });
+  const farSpare = await f.team.as(f.owner, "POST", "/api/bots", { name: "OtherRoomSpare", visibility: "everyone" });
+  const narrower = await f.team.as(f.owner, "POST", "/api/bots", { name: "DeletedRoomNarrower", visibility: "everyone" });
+  expect(lane.status).toBe(201);
+  expect(far.status).toBe(201);
+  expect(spare.status).toBe(201);
+  expect(farSpare.status).toBe(201);
+  expect(narrower.status).toBe(201);
+  expect((await f.team.as(f.owner, "PATCH", `/api/groups/${f.room.id}`, { memberIds: [f.sender.id, lane.body.bot.id, spare.body.bot.id] })).status).toBe(200);
+  const second = await f.team.as(f.owner, "POST", "/api/groups", { name: "Deleted test second room", memberIds: [f.sender.id, far.body.bot.id, farSpare.body.bot.id, narrower.body.bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  expect(second.status, JSON.stringify(second.body)).toBe(201);
+  const otherRoom = second.body.group as { id: string; threadId: string };
+  expect((await f.team.as(f.owner, "PATCH", `/api/bots/${narrower.body.bot.id}`, { visibility: { people: [CLEO.email] } })).status).toBe(200);
+  expect((await f.team.as(f.owner, "PATCH", `/api/groups/${otherRoom.id}`, { memberIds: [f.sender.id, far.body.bot.id, farSpare.body.bot.id] })).status).toBe(200);
+  const ownerEvents = await openSse(`${f.team.base}/api/events`, { ...f.fx.edge, authorization: `Bearer ${f.owner}` });
+  const laneTaskOf = async (botId: string) => {
+    const bots = await f.team.as(f.owner, "GET", "/api/bots");
+    return ((bots.body.bots as Array<{ id: string; tasks?: Array<{ threadId: string; openedBy?: { roomLane?: boolean } }> }>).find(bot => bot.id === botId)?.tasks ?? []).find(task => task.openedBy?.roomLane);
+  };
+  try {
+    writeFileSync(join(f.team.home, "calls.json"), JSON.stringify({
+      "start-source-lane": [{ name: "coordinate_bots", server: "agents", input: { bot_ids: [lane.body.bot.id, spare.body.bot.id], message: "Hold source work" } }],
+      "start-far-lane": [{ name: "coordinate_bots", server: "agents", input: { bot_ids: [far.body.bot.id, farSpare.body.bot.id], message: "Hold far work" } }],
+      "Hold source work": [{ name: "fixture_pause", input: {}, hold: true }],
+      "Hold far work": [{ name: "fixture_pause", input: {}, hold: true }],
+    }));
+    expect((await f.team.as(f.ada, "POST", `/api/groups/${f.room.id}/messages`, { text: "@Scout start-source-lane", threadId: f.room.threadId })).status).toBe(202);
+    await expect.poll(() => laneTaskOf(lane.body.bot.id), { timeout: 60_000 }).toBeDefined();
+    expect((await f.team.as(f.owner, "POST", `/api/groups/${otherRoom.id}/messages`, { text: "@Scout start-far-lane", threadId: otherRoom.threadId })).status).toBe(202);
+    await expect.poll(() => laneTaskOf(far.body.bot.id), { timeout: 60_000 }).toBeDefined();
+    const laneTask = await laneTaskOf(lane.body.bot.id);
+    const farTask = await laneTaskOf(far.body.bot.id);
+    expect(laneTask).toBeDefined();
+    expect(farTask).toBeDefined();
+    await expect.poll(async () => (await f.team.as(f.owner, "DELETE", `/api/groups/${f.room.id}`)).status, { timeout: 60_000 }).toBe(200);
+    f.script([{ name: "post_to_thread", server: "agents", input: { thread_id: farTask!.threadId, message: "deleted-room-cross-lane-secret" } }]);
+    const posted = ownerEvents.until(frame => frame.kind === "message.patch" && frame.threadId === laneTask!.threadId && frame.message?.tool?.name === "post_to_thread" && typeof frame.message.tool.ok === "boolean", 60_000);
+    expect((await f.team.as(f.owner, "POST", `/api/bots/${lane.body.bot.id}/messages`, { text: "post-across-lane", threadId: laneTask!.threadId })).status).toBe(202);
+    expect((await posted).message.tool.ok).toBe(false);
+    expect(JSON.stringify((await f.messages(f.owner, farTask!.threadId)).body)).not.toContain("deleted-room-cross-lane-secret");
+  } finally { ownerEvents.close(); }
+}), hostTimeout(180_000));
+
 it("keeps work in a retained lane private after its room is deleted", () => withTeam(async f => {
   const lane = await f.team.as(f.owner, "POST", "/api/bots", { name: "RetainedLane", visibility: "everyone" });
   const other = await f.team.as(f.owner, "POST", "/api/bots", { name: "ParallelLane", visibility: "everyone" });
