@@ -13,7 +13,7 @@ type Props = ComponentProps<typeof SidebarThreadRow> & { bot: Bot; instances: In
 export function SidebarConversationRow({ bot, instances, generation, ...props }: Props) {
   return useAdvancedMode()
     ? <PreviewedThreadRow bot={bot} instances={instances} generation={generation} {...props} />
-    : <SidebarThreadRow {...props} subagentMessages={props.task.threadId === bot.threadId ? visibleMessages(bot) : undefined} />;
+    : <SidebarThreadRow {...props} subagentMessages={props.task.threadId === bot.threadId ? visibleMessages(bot) : undefined} defaultModel={bot.modelSelection} instances={instances} />;
 }
 
 function PreviewedThreadRow({ bot, instances, generation, ...props }: Props) {
@@ -21,5 +21,5 @@ function PreviewedThreadRow({ bot, instances, generation, ...props }: Props) {
   const onScreen = useOnScreen(ref);
   const messages = useSidebarRecentMessages(bot, props.task, onScreen, generation);
   const preview = messages ? lastLine(currentTaskBot(bot, props.task.threadId), messages, instances, false) : undefined;
-  return <div ref={ref}><SidebarThreadRow {...props} preview={preview} subagentMessages={messages} /></div>;
+  return <div ref={ref}><SidebarThreadRow {...props} preview={preview} subagentMessages={messages} defaultModel={bot.modelSelection} instances={instances} /></div>;
 }

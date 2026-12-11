@@ -269,7 +269,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const link = createLinkHandover({
     journal: () => parseJournal(journal.read()), ended: () => oneHomeCloud(account()?.state())?.ended === true, keyFile: linkKeyFile,
     handed: jsonFile(() => join(dirname(journalFile()), "mcp-link-handed.json")), open: (origin) => openOwnerSession({ origin, grant: () => target().grant() }, fetchImpl, { label: LINK_LABEL }),
-    asleep: () => sendDeps.power?.asleep?.() === true, log, ...(linkTimers ? { timers: linkTimers } : {}),
+    local: (method, route, body) => local.call(method, route, body, 30_000), asleep: () => sendDeps.power?.asleep?.() === true, log, ...(linkTimers ? { timers: linkTimers } : {}),
   });
   const moveLink = () => { try { return link.run(); } catch (error) { log(`mcp link: ${error?.message ?? error}`); return Promise.resolve(); } };
 
@@ -295,7 +295,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
       marker: () => local.json("/api/move/freeze"),
       async forget() {
-        const got = await onOwnCopy(() => local.call("POST", "/api/move/forget"));
+        // The MCP link's secret stays only while My Cloud holds that link: the way to hand it over again, or bring it home.
+        const keepLink = link.handedTo() === cloudOrigin();
+        const got = await onOwnCopy(() => local.call("POST", "/api/move/forget", keepLink ? { keepLink: true } : undefined));
         if (!got.ok) throw Object.assign(new Error("This computer's copy could not be deleted."), { status: got.status });
       },
     },

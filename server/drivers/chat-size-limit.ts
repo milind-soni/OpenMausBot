@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prefixBytes } from "../context-rebuild.ts";
 import type { ChatContentPart } from "./chat-images.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
@@ -66,6 +67,31 @@ const omittedBefore = (message: OpenAIChatMessage): number | undefined => {
   const count = message.role === "assistant" && typeof message.content === "string" ? OMITTED_HISTORY.exec(message.content)?.[1] : undefined;
   return count === undefined ? undefined : Number(count);
 };
+/** A cut of an append-only text prompt; no omitted text or second copy of the wire history is retained. */
+export interface TextHistoryTrim { key: string; messages: number; digest: string; dropped: number }
+
+const textHistoryDigest = (messages: readonly OpenAIChatMessage[]) => createHash("sha256").update(JSON.stringify(messages)).digest("base64url");
+const textHistory = (messages: readonly OpenAIChatMessage[]) => messages.every((message, index) =>
+  (message.role === "user" || message.role === "assistant" || (index === 0 && message.role === "system")) && typeof message.content === "string" &&
+  Object.keys(message).every((key) => key === "role" || key === "content") && omittedBefore(message) === undefined);
+const textHistoryStart = (messages: readonly OpenAIChatMessage[]) => messages[0]?.role === "system" ? 1 : 0;
+
+export function rememberTextHistoryTrim(before: readonly OpenAIChatMessage[], after: readonly OpenAIChatMessage[], key: string): TextHistoryTrim | undefined {
+  if (!textHistory(before)) return undefined;
+  const start = textHistoryStart(before), dropped = before.length - after.length + 1;
+  const marker = after[start];
+  if (dropped <= 0 || dropped >= before.length - start || (start && after[0] !== before[0]) || !marker || omittedBefore(marker) !== dropped ||
+    !after.slice(start + 1).every((message, index) => message === before[start + dropped + index])) return undefined;
+  return { key, messages: before.length, digest: textHistoryDigest(before), dropped };
+}
+
+export function reuseTextHistoryTrim(messages: readonly OpenAIChatMessage[], previous: TextHistoryTrim | undefined, key: string): OpenAIChatMessage[] | undefined {
+  if (!previous || previous.key !== key || previous.messages >= messages.length || !textHistory(messages) ||
+    textHistoryDigest(messages.slice(0, previous.messages)) !== previous.digest) return undefined;
+  const start = textHistoryStart(messages);
+  return [...messages.slice(0, start), { role: "assistant", content: omittedHistory(previous.dropped) }, ...messages.slice(start + previous.dropped)];
+}
+
 const LONG_TOOL_OUTPUT_BYTES = 4_000;
 const SHORT_TOOL_OUTPUT_BYTES = 1_000;
 

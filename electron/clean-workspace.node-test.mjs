@@ -19,7 +19,7 @@ function computer(t, { frozen = { v: 1, at: 1, cloud: CLOUD } } = {}) {
   const parent = mkdtempSync(join(tmpdir(), "omb-clean-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const dataDir = join(parent, ".openmausbot");
-  const w = { dataDir, cleanDir: cleanWorkspaceDir(dataDir), running: dataDir, swaps: [], requests: [], swapFails: false, changes: 0 };
+  const w = { dataDir, cleanDir: cleanWorkspaceDir(dataDir), running: dataDir, swaps: [], requests: [], bodies: [], swapFails: false, changes: 0 };
   mkdirSync(dataDir, { recursive: true });
   w.write = (name, text) => { writeFileSync(join(dataDir, name), text); };
   w.clean = createCleanWorkspace({
@@ -27,7 +27,7 @@ function computer(t, { frozen = { v: 1, at: 1, cloud: CLOUD } } = {}) {
     swap: async (dir, how) => { w.swaps.push(dir); if (how) w.hows = [...(w.hows ?? []), how]; if (w.swapFails) return { ok: false, error: "switch-failed" }; await new Promise((resolve) => setImmediate(resolve)); w.running = dir; return { ok: true }; },
     changed: () => { w.changes++; },
   });
-  w.request = async (route, init) => { w.requests.push([w.running, (init?.method ?? "GET").toUpperCase(), route]); return json({ frozen: w.running === dataDir && Boolean(frozen) }); };
+  w.request = async (route, init) => { w.requests.push([w.running, (init?.method ?? "GET").toUpperCase(), route]); w.bodies.push([route, init?.body]); return json({ frozen: w.running === dataDir && Boolean(frozen) }); };
   if (frozen) w.write("moved.json", JSON.stringify(frozen));
   w.write("environment-id", "own-copy-id\n");
   return w;
@@ -267,6 +267,20 @@ test("forgetting the copy reaches the frozen copy only, and never empties the cl
   assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [[w.dataDir, "POST", "/api/move/forget"]]);
   assert.deepEqual(onClean(w), []);
   assert.equal(readFileSync(join(w.cleanDir, "made-here.txt"), "utf8"), "mine");
+});
+
+test("forgetting the copy keeps the MCP link's secret only while My Cloud holds that link", async (t) => {
+  for (const [what, handed, keepLink] of [
+    ["no link handed over", null, undefined],
+    ["handed to another Cloud", { v: 1, origin: "https://omb-u-9.fly.dev", url: "https://mcp.test/mcp/move/a", at: Date.now() }, undefined],
+    ["held by My Cloud", { v: 1, origin: CLOUD, url: "https://mcp.test/mcp/move/a", at: Date.now() }, true],
+  ]) {
+    const w = moved(t, { state: ready(), journal: done({ doneAt: 2, version: "0.1.141" }) });
+    if (handed) writeFileSync(join(w.dataDir, "..", "mcp-link-handed.json"), JSON.stringify(handed));
+    await w.main.kick();
+    const forgot = w.bodies.filter(([route]) => route === "/api/move/forget").map(([, body]) => (body ? JSON.parse(body).keepLink : undefined));
+    assert.deepEqual(forgot, [keepLink], what);
+  }
 });
 
 test("a clean workspace's first config carries the language and that the setup was seen, nothing else", () => {

@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { scrollParent, scrollWithin } from "@/lib/scroll-within";
 import { t } from "@/lib/i18n";
 import { LiveProviderSettings } from "../LiveProviderSettings";
+import { VoiceCallPauseSetting } from "../VoiceCallPauseSetting";
 import { VoiceEveryReplySetting } from "../VoiceEveryReplySetting";
 import { VoicePlaybackRateSetting } from "../VoicePlaybackRateSetting";
 import { VoiceHearingSetting } from "../VoiceHearingSetting";
@@ -114,6 +115,7 @@ function KeySection({ id, rows, open, onToggle }: { id: KeySectionId; rows: KeyE
       <div id={bodyId} hidden={!open} className="flex flex-col gap-0.5 border-t border-hairline/40 px-1 py-1.5 in-data-[settings-look=simple]:border-t-[0.5px] in-data-[settings-look=simple]:border-(--settings-edge)">
         {rows.map((entry) => <KeyCatalogRow key={entry.id} entry={entry} visible={open} />)}
         {id === "voice" && <VoicePlaybackRateSetting />}
+        {id === "voice" && <VoiceCallPauseSetting />}
         {id === "voice" && <VoiceEveryReplySetting />}
         {id === "voice" && <VoiceHearingSetting />}
       </div>
@@ -189,6 +191,7 @@ export function KeysPage({ bare = false, exclude = [] }: { bare?: boolean; exclu
                 <div data-keys-section={id} className="flex flex-col gap-0.5 py-1.5">
                   {sectionRows.map((entry) => <KeyCatalogRow key={entry.id} entry={entry} visible={open.has(id)} />)}
                   {id === "voice" && <VoicePlaybackRateSetting />}
+                  {id === "voice" && <VoiceCallPauseSetting />}
                   {id === "voice" && <VoiceEveryReplySetting />}
                   {id === "voice" && <VoiceHearingSetting />}
                 </div>
