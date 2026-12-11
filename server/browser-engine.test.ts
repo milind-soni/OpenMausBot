@@ -930,9 +930,10 @@ describe("what a bot gets", () => {
   const gateArgs = ["--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", ...credentialStoreFlags()];
   const cacheArg = `--disk-cache-size=${64 * 1024 * 1024}`;
   /** A saved session's browser: its own kept profile, behind no gate. */
-  const keptNoGate = (session: string) => ({
+  const keptNoGate = (session: string, smallShm: boolean) => ({
     AGENT_BROWSER_PROXY: "socks5://127.0.0.1:0", AGENT_BROWSER_PROXY_BYPASS: "<-loopback>",
-    AGENT_BROWSER_PROFILE: browserProfileDirectory(session), AGENT_BROWSER_ARGS: [NO_BACK_FORWARD_CACHE, cacheArg, ...gateArgs].join("\n"),
+    AGENT_BROWSER_PROFILE: browserProfileDirectory(session),
+    AGENT_BROWSER_ARGS: [NO_BACK_FORWARD_CACHE, cacheArg, ...(smallShm ? ["--disable-dev-shm-usage"] : []), ...gateArgs].join("\n"),
   });
 
   it("gives each saved session a profile of its own that outlives Chrome, and a temporary or My Chrome browser none", () => {
@@ -992,10 +993,10 @@ describe("what a bot gets", () => {
     expect(pushy.env.AGENT_BROWSER_ARGS!.split("\n")).toEqual(["--lang=en-IN", NO_BACK_FORWARD_CACHE, cacheArg, "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--use-mock-keychain"]);
   });
 
-  it("forwards the explicit Chrome path without copying arbitrary environment or overriding session isolation", () => {
+  it.each([false, true])("forwards the explicit Chrome path without copying arbitrary environment or overriding session isolation (small shared memory: %s)", (smallShm) => {
     vi.stubEnv("AGENT_BROWSER_EXECUTABLE_PATH", "/process/chrome");
     const spec = agentBrowserIntegration({
-      binaryPath: "/x/agent-browser", session: "bot-1", encryptionKey: "session-key",
+      binaryPath: "/x/agent-browser", session: "bot-1", encryptionKey: "session-key", smallShm,
       env: {
         PATH: "/usr/bin", AGENT_BROWSER_EXECUTABLE_PATH: "/opt/trusted chrome/chrome",
         PRIVATE_WORKSPACE_SECRET: "synthetic-secret",
@@ -1009,24 +1010,24 @@ describe("what a bot gets", () => {
       AGENT_BROWSER_RESTORE_SAVE: "auto", AGENT_BROWSER_ENCRYPTION_KEY: "session-key",
       AGENT_BROWSER_CONFIG: expect.stringContaining("omb-managed-config.json"),
       AGENT_BROWSER_HEADLESS: "1", AGENT_BROWSER_HEADED: "0", PATH: "/usr/bin",
-      AGENT_BROWSER_EXECUTABLE_PATH: "/opt/trusted chrome/chrome", ...keptNoGate("bot-1"),
+      AGENT_BROWSER_EXECUTABLE_PATH: "/opt/trusted chrome/chrome", ...keptNoGate("bot-1", smallShm),
     });
   });
 
-  it("reads the configured Chrome path from the process only when no explicit environment is supplied", () => {
+  it.each([false, true])("reads the configured Chrome path from the process only when no explicit environment is supplied (small shared memory: %s)", (smallShm) => {
     vi.stubEnv("PATH", "/usr/bin");
     vi.stubEnv("AGENT_BROWSER_EXECUTABLE_PATH", "/opt/process-chrome/chrome");
     vi.stubEnv("PRIVATE_WORKSPACE_SECRET", "synthetic-process-secret");
-    const spec = agentBrowserIntegration({ binaryPath: "/x/agent-browser", session: "bot-1", encryptionKey: "session-key" });
+    const spec = agentBrowserIntegration({ binaryPath: "/x/agent-browser", session: "bot-1", encryptionKey: "session-key", smallShm });
     expect(spec.env).toEqual({
       AGENT_BROWSER_SESSION: "bot-1", AGENT_BROWSER_NO_WEBMCP: "1", AGENT_BROWSER_NO_VERSION_CHECK: "1", AGENT_BROWSER_RESTORE: browserRestoreKey("bot-1"),
       AGENT_BROWSER_RESTORE_SAVE: "auto", AGENT_BROWSER_ENCRYPTION_KEY: "session-key",
       AGENT_BROWSER_CONFIG: expect.stringContaining("omb-managed-config.json"),
       AGENT_BROWSER_HEADLESS: "1", AGENT_BROWSER_HEADED: "0", PATH: "/usr/bin",
-      AGENT_BROWSER_EXECUTABLE_PATH: "/opt/process-chrome/chrome", ...keptNoGate("bot-1"),
+      AGENT_BROWSER_EXECUTABLE_PATH: "/opt/process-chrome/chrome", ...keptNoGate("bot-1", smallShm),
     });
     for (const env of [{}, { AGENT_BROWSER_EXECUTABLE_PATH: "" }]) {
-      const explicit = agentBrowserIntegration({ binaryPath: "/x", session: "s", encryptionKey: "k", env });
+      const explicit = agentBrowserIntegration({ binaryPath: "/x", session: "s", encryptionKey: "k", env, smallShm });
       expect(explicit.env.AGENT_BROWSER_EXECUTABLE_PATH).toBeUndefined();
       expect(explicit.env.PRIVATE_WORKSPACE_SECRET).toBeUndefined();
     }
