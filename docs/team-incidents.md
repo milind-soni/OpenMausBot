@@ -58,6 +58,22 @@ running, and never one that has finished a run since it was last reported
 not woken for its result — it stays in that thread, findable with
 `list_threads` or `session_search`.
 
+Call `retry_thread` with `dry_run: true` to inspect recovery before allowing
+it. The preview uses the same Chief, team, thread and lineage guards and the
+same current retry-refusal check, then reports the exact thread/bot model pin
+without choosing a fallback, task and assignment/requester linkage, whether
+the target can run independently of its original requester, and the planned
+request/turn/queue path. It distinguishes that orchestration operation from
+the assignment's durable `executions`/`restarts` ledger. It returns before
+`retryThread` or `beginTurn`: no turn resumes, no attempt is consumed, no
+counter resets, and no configuration, registry, assignment or task is
+written. A missing requester or original assignment is reported, never
+recreated as a side effect. Eligibility is only the current preflight; a real
+provider or runtime can still refuse the retry. If the thread's model would
+currently give way to the bot model, or a recorded limit failover may restore
+its original model, the preview warns without applying, restoring, clearing
+or saving that change.
+
 What the person sees: the Chief's *Problems to look at* thread in the sidebar (and
 on the phone), with one entry per incident and the Chief's one-line report of
 what it did — instead of a silent stall somewhere in the team.

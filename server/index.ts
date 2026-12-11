@@ -239,7 +239,7 @@ import { openCodeProviderKeysAllowed, setOpenCodeProviderKeyPolicy } from "./dri
 import { attachmentNamesReady, forgetNotificationReader, liveAppRows, openCardRows, readMessageText, recallMessages, recentMessages, closeMessageSearch, closeMessageDb, chatFollowups, cancelledChatFollowup, settleChatFollowups, threadsReferencing, logNotification, lastRowAt, threadsWithCardsSince } from "./message-db.ts"; import { closeThreadRows, startThreadRows } from "./registry-dual.ts";
 import { briefCrossingLabel, claimRecallCrossings, recallCrossingLabel } from "./recall-disclosure.ts";
 import { parseSince, parseUntil, recentWork, recentWorkPrompt, turnOutcomeLine } from "./recent-work.ts";
-import { createChiefNotices, failedRequester, retriedMessage } from "./host/chief-notices.ts"; import { sessionHolds } from "./routine-recovery.ts"; import { dismissLeftoverPeerCards } from "./host/leftover-peer-cards.ts";
+import { createChiefNotices, failedRequester, retriedMessage } from "./host/chief-notices.ts"; import { retryThreadPreview, retryThreadPreviewText } from "./host/retry-preview.ts"; import { sessionHolds } from "./routine-recovery.ts"; import { dismissLeftoverPeerCards } from "./host/leftover-peer-cards.ts";
 import { createHandoffTicks } from "./handoff-ticks.ts"; import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 
 const SESSION_READ_MAX_CHARS = 8_000;
@@ -6840,7 +6840,7 @@ function runtimeWorkPending(threadId: string): boolean {
         && coordinator.children(root.id).some(child => child.reply !== "none" && child.createdAt >= (root.startedAt ?? 0)))));
 }
 
-const { reportIncident, incidentRefused, retryThread } = createChiefNotices({
+const { reportIncident, incidentRefused, retryRefusal, retryThread } = createChiefNotices({
   store, notify, threadBusy, botAtThreadCapacity, startTurn, quietThread: (_botId, threadId) => proactive.fence.confines(threadId) || botApiThread(threadId), privateThread: (threadId) => teamHost.ownTurn(threadId), confined: outsideLineage.confinedWork, threadLanguage,
   assignerOf: (threadId) => coordinator.assignerOf(threadId), failedRequester: (threadId) => failedRequester(coordinator, threadId),
   threadSettling: (threadId) => settlingTurns.has(threadId), threadQueued: (botId, threadId) => queuedThreadPosition(botId, threadId) !== null,
@@ -13729,8 +13729,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         // `toBotId`/`toThreadId`: the guard above reads bare botId/threadId as the caller's own identity.
         const botId = typeof body.toBotId === "string" ? body.toBotId : "";
         const threadId = typeof body.toThreadId === "string" ? body.toThreadId : "";
-        const note = typeof body.note === "string" ? body.note.trim() : "";
-        const target = store.bot(botId);
+        const note = typeof body.note === "string" ? body.note.trim() : ""; if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") return json(res, 400, { error: "dryRun must be a boolean" }); const target = store.bot(botId);
         if (!target || target.id === from.id) return json(res, 404, { error: "no such teammate" });
         if (!canManage(from, target)) {
           return json(res, 403, { error: "that bot is not on this Chief's team — call list_bots for the ones you can reach" });
@@ -13739,7 +13738,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const task = store.taskByThread(target.id, threadId);
         if (!task || (CLOUD_TEAM && !teamHost.readableFrom(fromThreadId)(threadId))) return json(res, 404, { error: "no such thread on that bot" });
         if (!outsideLineage.mayReach(fromThreadId, threadId)) return json(res, 403, { error: OUTSIDE_STAYS_HERE });
-        requireActiveInternalCapability();
+        requireActiveInternalCapability(); if (body.dryRun === true) { const fallbackReason = task.modelSelection ? modelGivesWay(task.modelSelection, target.modelSelection) : null;
+          const preview = retryThreadPreview({ chief: from, bot: target, task, store, coordinator, retryRefusal: retryRefusal(target.id, threadId), canCoordinate: !store.groupByThread(fromThreadId), atCapacity: botAtThreadCapacity(target.id), groupTurnActive: Boolean(activeGroupTurnForBot(target.id)), modelFallback: fallbackReason ? { reason: fallbackReason, selection: target.modelSelection } : null, failover: limitFailovers.list().find((row) => row.botId === target.id && row.threadId === threadId) ?? null }); return json(res, 200, { dryRun: true, preview, message: retryThreadPreviewText(preview) }); }
         let retried: "request" | "turn" | "queued";
         try {
           retried = await retryThread({ chief: from, bot: target, threadId, note, unattended: isUnattended(from.id, fromThreadId), ...(store.groupByThread(fromThreadId) ? {} : { coordinateBots }), ...(eventTurn(fromThreadId) ? { origin: OUTSIDE_EVENT } : {}) });

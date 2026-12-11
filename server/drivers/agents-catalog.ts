@@ -565,6 +565,7 @@ const TOOL_DEFINITIONS = [
         bot_id: { type: "string", description: "The teammate's id, from the incident report or list_bots." },
         thread_id: { type: "string", description: "The failed thread's id, from the incident report." },
         note: { type: "string", description: "Optional: one sentence for the teammate about what to watch for this time." },
+        dry_run: { type: "boolean" },
       },
       required: ["bot_id", "thread_id"],
     },

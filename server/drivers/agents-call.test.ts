@@ -97,6 +97,28 @@ describe("create_bot", () => {
   });
 });
 
+describe("retry_thread", () => {
+  it("passes dry_run as a read-only internal preflight and returns its report", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const message = "Dry run only: nothing was resumed or changed.";
+    const result = await callTool("retry_thread", { bot_id: "backend", thread_id: "backend-work", dry_run: true }, context({
+      client: {
+        api: async (path, init) => { calls.push({ path, body: JSON.parse(String(init?.body)) }); return { dryRun: true, message }; },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    }));
+    expect(result).toEqual({ text: message });
+    expect(calls).toEqual([{ path: "/api/internal/retry-thread", body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", toBotId: "backend", toThreadId: "backend-work", dryRun: true } }]);
+  });
+
+  it("never falls back to claiming a dry run resumed the thread", async () => {
+    const result = await callTool("retry_thread", { bot_id: "backend", thread_id: "backend-work", dry_run: true }, context({
+      client: { api: async () => ({ dryRun: true }), apiResponse: async () => ({ ok: true, status: 200, body: {} }) },
+    }));
+    expect(result.text).toBe("Dry run complete. Nothing was resumed or changed.");
+  });
+});
+
 describe("create_bot copy_from_bot_id", () => {
   it("creates a copy from just a name and the bot to copy", async () => {
     const calls: Array<{ path: string; body: unknown }> = [];

@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+
+import type { HandoffView } from "../coordinator.ts";
+import { retryThreadPreview, retryThreadPreviewText } from "./retry-preview.ts";
+
+const chief = { id: "chief", name: "Clive", modelSelection: { instanceId: "claude", model: "chief-model" } };
+const bot = { id: "backend", name: "Backend", modelSelection: { instanceId: "claude", model: "bot-model" } };
+const task = { threadId: "backend-work", title: "Security remediation", modelSelection: { instanceId: "claude", model: "pinned-model", effort: "medium" },
+  openedBy: { botId: "chief", name: "Clive", threadId: "original-chief", kind: "work" as const, at: 1 } };
+const assignment = { id: "child", rootId: "root", parentId: "parent", threadId: task.threadId, botId: bot.id, status: "failed", mode: "work", reply: "resume",
+  executions: 3, restarts: 1 } as HandoffView;
+const parent = { id: "parent", botId: chief.id, threadId: "original-chief" } as HandoffView;
+
+function fixture(over: Partial<Parameters<typeof retryThreadPreview>[0]> = {}) {
+  const store = {
+    bot: (id: string) => [chief, bot].find((candidate) => candidate.id === id),
+    taskByThread: (id: string, threadId: string) => id === bot.id && threadId === task.threadId ? task : id === chief.id && threadId === "original-chief" ? { threadId } : undefined,
+  };
+  const coordinator = { inThread: () => [assignment], node: (id: string) => id === parent.id ? parent : undefined };
+  return retryThreadPreview({ chief: chief as never, bot: bot as never, task: task as never, store: store as never, coordinator: coordinator as never,
+    retryRefusal: null, canCoordinate: true, atCapacity: false, groupTurnActive: false, modelFallback: null, failover: null, ...over });
+}
+
+describe("retry_thread dry-run preview", () => {
+  it("reports the exact pin, durable linkage and separate execution ledger without mutating its inputs", () => {
+    const before = JSON.stringify({ task, assignment, parent });
+    const preview = fixture({ canCoordinate: false });
+    expect(preview).toMatchObject({
+      dryRun: true,
+      target: { botId: bot.id, threadId: task.threadId, taskTitle: task.title },
+      modelPin: { selection: task.modelSelection, source: "thread", fallback: null, retryWouldPreservePin: true, failover: null },
+      linkage: { openedBy: task.openedBy, assignmentCount: 1, allAssignmentsTarget: true, assignment: { id: "child", rootId: "root", parentId: "parent", executions: 3, restarts: 1 },
+        requester: { botId: chief.id, threadId: "original-chief", botPresent: true, threadPresent: true },
+        recovery: { replacesTask: false, recreatesRequester: false, restoresOriginalAssignment: false } },
+      eligibility: { eligible: true, action: "turn" },
+      requesterIndependence: { supported: true, selected: true, originalRequesterRequired: false },
+      orchestrationRetry: { dryRunConsumed: 0, resetsLimits: false },
+      implementationAttemptLedger: { executions: 3, restarts: 1, dryRunConsumed: 0, dryRunReset: false },
+      dryRunEffects: { resumesTurn: false, consumesAttempt: false, resetsCounters: false, changesConfiguration: false, writesTask: false },
+    });
+    expect(JSON.stringify({ task, assignment, parent })).toBe(before);
+    expect(retryThreadPreviewText(preview)).toContain("Implementation-attempt ledger: 3 executions and 1 restart reruns");
+  });
+
+  it("distinguishes a requester-resume from independent execution and never promises linkage recovery", () => {
+    const preview = fixture();
+    expect(preview.eligibility.action).toBe("request");
+    expect(preview.requesterIndependence).toMatchObject({ selected: false, originalRequesterRequired: true });
+    expect(preview.implementationAttemptLedger.realRetryEffect).toContain("creates a new assignment under the current Chief turn");
+    expect(preview.linkage.recovery).toEqual({ replacesTask: false, recreatesRequester: false, restoresOriginalAssignment: false });
+  });
+
+  it("reports an unavailable requester while selecting an independent target-thread turn", () => {
+    const otherParent = { ...parent, id: "other-parent", botId: "gone", threadId: "gone-thread" } as HandoffView;
+    const preview = fixture({ coordinator: { inThread: () => [{ ...assignment, parentId: otherParent.id }], node: () => otherParent } as never });
+    expect(preview.linkage.requester).toMatchObject({ botId: "gone", threadId: "gone-thread", botPresent: false, threadPresent: false });
+    expect(preview.eligibility.action).toBe("turn");
+    expect(preview.requesterIndependence.result).toContain("runs without the original requester");
+  });
+
+  it("reports queueing and current ineligibility without hiding the path that would otherwise run", () => {
+    expect(fixture({ canCoordinate: false, atCapacity: true }).eligibility).toMatchObject({ eligible: true, action: "queued" });
+    expect(fixture({ retryRefusal: "still running" }).eligibility).toMatchObject({ eligible: false, refusal: "still running", action: "request" });
+  });
+
+  it("surfaces a model fallback risk without applying it", () => {
+    const preview = fixture({ modelFallback: { reason: "unavailable", selection: bot.modelSelection } });
+    expect(preview.modelPin).toMatchObject({ selection: task.modelSelection, fallback: null, retryWouldPreservePin: false,
+      fallbackRisk: { reason: "unavailable", selection: bot.modelSelection } });
+    expect(retryThreadPreviewText(preview)).toContain("The preview did not apply or save that fallback.");
+  });
+
+  it("reports a recorded limit failover that a real turn may restore, without restoring or clearing it", () => {
+    const failover = { botId: bot.id, threadId: task.threadId, from: { instanceId: "claude", model: "original" }, to: { instanceId: "claude", model: "pinned-model", effort: "medium" as const },
+      resetsAt: null, at: 10, why: "signed-out" as const };
+    const preview = fixture({ failover });
+    expect(preview.modelPin).toMatchObject({ retryWouldPreservePin: false, fallbackRisk: { reason: "limit-failover", selection: failover.from },
+      failover: { from: failover.from, to: failover.to, resetsAt: null, at: 10, why: "signed-out" } });
+    expect(retryThreadPreviewText(preview)).toContain("The preview did not restore it or clear the record.");
+  });
+});

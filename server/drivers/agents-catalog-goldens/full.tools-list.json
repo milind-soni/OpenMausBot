@@ -1883,6 +1883,9 @@
           "note": {
             "type": "string",
             "description": "Optional: one sentence for the teammate about what to watch for this time."
+          },
+          "dry_run": {
+            "type": "boolean"
           }
         },
         "required": [
