@@ -14,9 +14,9 @@ import { panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
 
-/** Bot settings show and change the bot's own model and reasoning, which new conversations start on; the chat header
- * picks them for one conversation. A "Switch AI" from a conversation's rescue row opens the picker for that
- * conversation until the person picks. */
+/** Bot settings show and change the bot's own model and reasoning, which new conversations and rooms run on; the chat
+ * header picks them for one conversation. A "Switch AI" from a conversation's rescue row opens the picker for that
+ * conversation until the person picks, and the pick still sets the bot's model: a room never reads a conversation's. */
 export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
   const switching = useAiSwitchPanelThread(bot.id);
   if (show === "reasoning") return <EffortRow bot={bot} className="px-1 [&>*:first-child]:mt-0" />;
@@ -26,6 +26,7 @@ export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning"
         key={switching ?? "bot"}
         bot={switching ? currentTaskBot(bot, switching) : bot}
         contained
+        setsBotModel
         threadId={switching}
         label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
       />
