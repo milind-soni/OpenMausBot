@@ -471,7 +471,7 @@ export class ToolDirectory {
       },
       {
         name: CALL_TOOL,
-        description: `Run one tool of ${who} by its exact name, with its input as arguments, and get its result. Find the name with ${SEARCH_TOOL} first; every tool it finds stays available here.`,
+        description: `Run one tool of ${who}. Use {"name":"exact_action","arguments":{}}; replace exact_action with the exact name from ${SEARCH_TOOL} and put its input in arguments. Even a zero-input tool requires name.`,
         inputSchema: {
           type: "object",
           properties: {

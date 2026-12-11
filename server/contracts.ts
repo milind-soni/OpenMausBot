@@ -125,6 +125,9 @@ export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavail
 
 // Sessions start implicitly on the first turn; resumeCursor carries the provider-native continuation (e.g. a Claude session id).
 export interface SendTurnInput {
+  /** Metadata-only exact scoped mount catalogs, never credentials or action results. */
+  discoveryCatalogs?: Record<string, { mountIdentity: string; tools: import("./tool-list-budget.ts").ListedTool[] }>;
+
   threadId: ThreadId;
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
   botId?: string;

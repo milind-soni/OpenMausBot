@@ -50,6 +50,7 @@ Use only mapped, tested commands:
 - [Conversation context compaction](context-compaction.md)
 - [Work summaries and engine hooks](digests.md)
 - [OpenAI-compatible structured tools](openai-tools.md)
+- [Antigravity external discovery](antigravity-external-discovery.md)
 - [Per-bot tool selection and local-model checks](tool-selection.md)
 - [OpenCode model variants through ACP](opencode-variants.md)
 - [Bot setup, model scope, and file continuity](bot-continuity.md)
@@ -389,6 +390,12 @@ run on a disposable VPS: what passed, what was corrected, and what it does not p
 Keep the JSON from `wait` and `messages`, the exact command sequence, and the
 fixture's printed log path. Evidence must show both the action and the resulting
 state. A green unit test alone does not prove a user workflow.
+
+The private experimental [discovery pilot capture](discovery-pilot-capture.md)
+and [scoped admission](discovery-pilot-admission.md) records describe isolated
+native/packaged engineering qualification and a separately reviewed external
+lifecycle. They are not a generally mapped `control-omb` workflow or proof of
+real-account acceptance.
 
 ## Cleanup
 

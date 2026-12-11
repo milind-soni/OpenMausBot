@@ -1,3 +1,8 @@
+import { allowsTool } from "../../shared/tool-scope.ts";
+import { captureMounts, CAPTURE_TURN, type CaptureTurn } from "../discovery-capture.ts";
+import { ownServerToolList } from "./own-mcp-session-budget.ts";
+import { boundaryEnabled, planBoundary } from "../discovery-boundary.ts";
+import { externalToolDiscoveryEnabled, externalDiscoveryServers, TOOL_DIRECTORY_ENV } from "./external-tool-discovery.ts";
 // The stdio MCP servers a turn hands an agent (harness proxies and the person's own), shared by the ACP
 // family and Muse Code so the owner's tool selection applies alike.
 import type { SendTurnInput } from "../contracts.ts";
@@ -120,9 +125,24 @@ export function ownMcpOverHttp(server: TurnStdioMcpServer): { url: string; heade
  * `engine` is the driver kind, whose provider may limit each tool's schema; `toolBudget`, how many MCP tools the model's
  * provider takes in all; `textOnlyTools`, that the model reads text only, so every server's tool results replace images
  * with a note — and the URL form is not used, whose endpoints strip nothing. */
-export function acpMcpServers(turn: SendTurnInput, options: { http?: boolean; engine?: string; toolBudget?: number; textOnlyTools?: boolean } = {}): AcpMcpServer[] {
+export function acpMcpServers(turn: SendTurnInput, options: { http?: boolean; engine?: string; toolBudget?: number; textOnlyTools?: boolean; env?: Record<string, string | undefined> } = {}): AcpMcpServer[] {
+  if ((turn as CaptureTurn)[CAPTURE_TURN]) {
+    const raw = turnStdioMcpServers(turn).map(server => ({ ...server, env: pairs(server.env) }));
+    const constructors = Object.fromEntries(raw.map(server => {
+      const original = server.name === "agents" ? turn.integrations?.agents : undefined;
+      const list = server.name === "browser" ? null : original ? ownServerToolList({ name: server.name, ...original, env: pairs(original.env ?? {}) }) : ownServerToolList(server);
+      return [server.name, list?.filter(tool => allowsTool(turn.toolScope, { kind: "mcp", server: server.name, name: tool.name })) ?? null];
+    }));
+    return captureMounts(turn, raw, constructors);
+  }
+  if (boundaryEnabled(options.engine, options.env ?? process.env)) {
+    const servers = turnStdioMcpServers(turn).map((server) => ({ ...server, env: pairs(server.env) }));
+    return planBoundary(turn, servers, options.env ?? process.env);
+  }
   const schemaProfile = toolSchemaProfileFor({ engine: options.engine })?.id;
+  const discovery = externalToolDiscoveryEnabled(options.engine, options.env ?? process.env) ? externalDiscoveryServers(turn) : new Set<string>();
   const servers = turnStdioMcpServers(turn, { schemaProfile, toolBudget: options.toolBudget })
+    .map((server) => discovery.has(server.name) ? { ...server, env: { ...server.env, [TOOL_DIRECTORY_ENV]: "1" } } : server)
     .map((server) => options.textOnlyTools === true
       ? { ...server, env: { ...server.env, [TEXT_ONLY_TOOLS_ENV]: "1" } }
       : server)

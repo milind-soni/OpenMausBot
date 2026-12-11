@@ -1,0 +1,9 @@
+# Discovery pilot admission — draft, no live activation
+
+The installed Phase2.2 package has engine-wide flags and cannot enforce a single-bot pilot on its shared original engine. This proposed registry wrapper admits exactly one bot/thread pair for an hour at most, without moving profiles or changing defaults. Other sends and prestarts on that configured Antigravity instance refuse before provider dispatch. Inactive instances and other drivers retain existing behavior.
+
+Both Phase2 flags and the existing discovery opt-in must equal `1`. A parent-only `OMB_DISCOVERY_PILOT_TARGET` JSON environment value must contain exactly `botId`, `threadId`, `expiresAt` (integer epoch milliseconds, at most one hour ahead). Missing, malformed, partial or expired policy refuses. Expiry closes new admission; it does not interrupt an already accepted turn. The marker is removed before driver construction and never reaches child environments. A crash/restart reloads the same expiry, so it cannot renew a pilot automatically. A stopped/expired pilot remains unavailable until reviewed deactivation; automatic reopening is intentionally absent.
+
+Capture-only mode, loaded-policy readbacks and a maintenance hold are documented in discovery-pilot-capture.md. This runtime is paired with the separate pinned external backend in private infra PR20. Infra must independently review the exact new archive, qualification and external commands before any live use; prior installed packages do not acquire the new gate automatically.
+
+Qualification: focused pilot/engine gate tests include registry integration with a real child-process environment assertion, wrong-bot/thread/concurrent rejection, absent/partial/corrupt/expired policy refusal and zero backend dispatch for denied starts. No real-account write, inference reliability or HTTP400 fix claim.

@@ -87,10 +87,10 @@ const record = (names: string[], serverInfo = { name: "held", version: "1" }): L
 const savedNames = (file: string) => (JSON.parse(readFileSync(file, "utf8")) as any).answers["tools/list"].result.tools.map((one: { name: string }) => one.name);
 
 describe("the gate in front of a person's own server", () => {
-  const gate = (file: string, env: Record<string, string> = {}) => {
+  const gate = (file: string, env: Record<string, string> = {}, gateEnv: Record<string, string> = {}) => {
     const upstream = { command: process.execPath, args: ["-e", HELD_SERVER], env: { FRAMES: join(dir, "frames"), RELEASE: join(dir, "release"), ...env } };
     return client(process.execPath, ["--experimental-strip-types", SPAWNED_PROXIES.mcpGate], {
-      OMB_GATE_NAME: "mine", OMB_GATE_UPSTREAM: JSON.stringify(upstream), OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "auto", [LIST_CACHE_ENV]: file,
+      OMB_GATE_NAME: "mine", OMB_GATE_UPSTREAM: JSON.stringify(upstream), OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "auto", [LIST_CACHE_ENV]: file, ...gateEnv,
     });
   };
   const upstreamFrames = () => (existsSync(join(dir, "frames")) ? readFileSync(join(dir, "frames"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
@@ -107,6 +107,24 @@ describe("the gate in front of a person's own server", () => {
     writeFileSync(join(dir, "release"), "");
     expect((await cli.frame((one) => one.id === 2)).result.content[0].text).toBe("ran alpha cache-env:false");
     expect(upstreamFrames().map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/call"]);
+  });
+
+  it("holds cached discovery calls until the live catalog, then enforces original-action scope", async () => {
+    const file = join(dir, "lists", "bot", "discovery.b.json");
+    writeListRecord(file, record(["search_tools", "describe_tool", "call_tool"]), []);
+    const cli = gate(file, { TOOLS: "alpha,beta" }, {
+      OMB_GATE_SEARCH: "always", OMB_TOOL_DIRECTORY: "1",
+      OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:mine:alpha"] }),
+    });
+    expect(await cli.handshake()).toEqual(["search_tools", "describe_tool", "call_tool"]);
+    cli.send({ id: 2, method: "tools/call", params: { name: "call_tool", arguments: { name: "beta", arguments: {} } } });
+    expect(upstreamFrames()).toEqual([]);
+    writeFileSync(join(dir, "release"), "");
+    expect((await cli.frame((one) => one.id === 2)).error.message).toContain("Tool selection excludes");
+    cli.send({ id: 3, method: "tools/call", params: { name: "call_tool", arguments: { name: "alpha", arguments: {} } } });
+    expect((await cli.frame((one) => one.id === 3)).result.content[0].text).toBe("ran alpha cache-env:false");
+    expect(upstreamFrames().filter((one) => one.method === "tools/call").map((one) => one.params.name)).toEqual(["alpha"]);
+    expect(savedNames(file)).toEqual(["search_tools", "describe_tool", "call_tool"]);
   });
 
   it("with nothing saved, waits for the server as before and saves its answers for next time", async () => {

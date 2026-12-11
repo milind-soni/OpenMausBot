@@ -8,6 +8,7 @@
 // one tool; and it refuses any tool whose `mcp_<server>_<tool>` is not 1 to 64 of [a-zA-Z0-9_-], whatever its size.
 // A session that would have to leave tools out even at its shortest first serves the person's own servers through a tool
 // search, largest first, as Codex does: each then lists only its search, describe and call tools, and every tool stays reachable.
+import { DIRECTORY_SHARE_BYTES, TOOL_DIRECTORY_ENV } from "./external-tool-discovery.ts";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -78,11 +79,26 @@ type Planned =
 /** `servers` with every server the session can size given its share of `budget`: OpenMausBot's own by their
  * OMB_TOOL_SCHEMA_PROFILE, relayed ones by OMB_TOOL_LIST_SHARE (and OMB_TOOL_LIST_RECORD, where they record their list). */
 export function withSessionToolBudget(servers: AcpMcpServer[], budget: number, options: SessionBudgetOptions = {}): AcpMcpServer[] {
+  const botId = servers.map((server) => ("command" in server ? valueOf(server.env, "OMB_BOT_ID") : undefined)).find(Boolean) ?? "";
+  const directories = servers.filter((server) => "command" in server && valueOf(server.env, TOOL_DIRECTORY_ENV) === "1");
+  if (directories.length) {
+    const reserve = directories.length * DIRECTORY_SHARE_BYTES;
+    // The upstream allocator may spend its headroom; discovery reservations must still fit the session cap.
+    const remaining = budget - reserve - TOOL_KEEP_HEADROOM;
+    if (remaining <= 0) throw new Error("The session tool budget cannot reserve its discovery entrypoints.");
+    const others = withSessionToolBudget(servers.filter((server) => !directories.includes(server)), remaining, options);
+    return servers.map((server) => {
+      if (!("command" in server) || !directories.includes(server)) return others.find((other) => other.name === server.name)!;
+      if (!canSearch(server)) throw new Error("The requested discovery server cannot use the shared tool search.");
+      const recordsDir = options.recordsDir ?? join(DATA_DIR, "tool-list-records");
+      const record = toolListRecordPath(recordsDir, botId, server.name);
+      return searchedRelay(server, DIRECTORY_SHARE_BYTES, record);
+    });
+  }
   const env = options.env ?? process.env;
   const log = options.log ?? ((line: string) => console.warn(line));
   if (env[SESSION_TOOL_BUDGET_ENV] === "0") return withSessionToolShares(servers, budget, log);
   const recordsDir = options.recordsDir ?? join(DATA_DIR, "tool-list-records");
-  const botId = servers.map((server) => ("command" in server ? valueOf(server.env, "OMB_BOT_ID") : undefined)).find(Boolean) ?? "";
   const planned: Planned[] = servers.map((server) => {
     const own = ownServerToolList(server);
     if (own) return { server, kind: "own", tools: own };

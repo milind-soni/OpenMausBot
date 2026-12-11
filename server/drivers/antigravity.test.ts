@@ -1,3 +1,5 @@
+import { markCaptureTurn } from "../discovery-capture.ts";
+import type { SendTurnInput } from "../contracts.ts";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
@@ -1636,3 +1638,20 @@ describe("Antigravity driver over shared ACP", () => {
     expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
   });
 });
+
+it("metadata capture completes session setup without sending a provider prompt", async () => {
+  const fake=fakeRuntime(), rpc=join(fake.directory,"capture-rpc.jsonl"), instanceId="capture-setup-only";
+  const tokenDirectory=join(antigravityProfileDirectory(instanceId),"antigravity-acp");
+  mkdirSync(tokenDirectory,{recursive:true});writeFileSync(join(tokenDirectory,"acp_token.json"),"{}",{mode:0o600});
+  const instance=await AntigravityDriver.create({instanceId,displayName:"capture fixture",enabled:true,
+    environment:{FAKE_ACP_AUTH_METHOD:"oauth-personal",FAKE_ACP_RPC_APPEND_FILE:rpc,FAKE_ACP_MODELS:"gemini-3.8-flash",FAKE_ACP_MODES:"default,yolo"},config:{cli:fake.executable,fullAuto:false}});
+  const events=recordEvents(instance.adapter);
+  try{
+    const turn:SendTurnInput={botId:"capture-fixture",threadId:"capture-empty-setup",text:"NEVER SEND THIS",approvalMode:"ask",model:"gemini-3.8-flash",cwd:fake.directory};
+    markCaptureTurn(turn,Date.now()+60_000);
+    const {turnId}=await instance.adapter.sendTurn(turn);
+    expect(await events.until(e=>e.type==="turn.completed"&&e.turnId===turnId,10000)).toMatchObject({ok:true,stopReason:"metadata-only"});
+    const frames=readFileSync(rpc,"utf8");expect(frames).not.toContain('session/prompt');expect(frames).not.toContain('NEVER SEND THIS');
+    expect(frames).toContain('session/new');
+  }finally{events.stop();await instance.dispose();}
+},20000);

@@ -450,6 +450,25 @@ describe("remote MCP tool directory", () => {
     await fake?.close(); fake = undefined;
   });
 
+  it("emits redacted opt-in diagnostics from the real proxy without payloads or credentials", async () => {
+    const privateValue = "private-diagnostic-payload-marker";
+    fake = await startFakeHttpMcp({ tools: [{ name: "fixture_action", inputSchema: { type: "object" } }],
+      callResult: () => ({ content: [{ type: "text", text: privateValue }] }) });
+    start(mcpStdioServer(spec(fake.url), { directory: { name: "fixture", always: true } })!,
+      { ...process.env, OMB_DISCOVERY_DIAGNOSTICS: "1" });
+    let diagnosticOutput = "";
+    child!.stderr.on("data", chunk => { diagnosticOutput += chunk.toString(); });
+    await initialize();
+    const answer = await call(CALL_TOOL, { name: "fixture_action", arguments: { privateValue } });
+    expect(answer.result.content[0].text).toBe(privateValue);
+    const line = diagnosticOutput.split("\n").find(line => line.startsWith('{"event":"discovery-call"'));
+    expect(line).toBeDefined();
+    expect(JSON.parse(line!)).toMatchObject({ event: "discovery-call", argumentType: "object", status: "success" });
+    expect(diagnosticOutput).not.toContain(privateValue);
+    expect(diagnosticOutput).not.toContain("directory-fixture-token");
+    expect(diagnosticOutput).not.toContain("fixture_action");
+  });
+
   it("answers a big catalog with three tools that search, describe and run it", async () => {
     fake = await startFakeHttpMcp({
       tools: catalog, instructions: `Manage a Whop business.\n${"More detail. ".repeat(400)}`,

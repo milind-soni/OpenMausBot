@@ -72,7 +72,8 @@ function ownKind(server: AcpMcpServer): { kind: OwnKind; env: Record<string, str
   return kind === "agents" || (kind !== undefined && kind in CATALOGS) ? { kind: kind as OwnKind, env } : null;
 }
 
-/** The tools one of OpenMausBot's own servers lists before any share; null for any other server. */
+/** Budget estimates for own servers before any share; null for other servers.
+ * The browser estimate describes CDP, not the dynamic agent-browser runtime catalog. */
 export function ownServerToolList(server: AcpMcpServer): readonly ListedTool[] | null {
   const own = ownKind(server);
   if (!own) return null;
