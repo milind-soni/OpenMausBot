@@ -15,6 +15,8 @@ export interface ExtractedSkillBundle {
 const ARCHIVE_MAX_BYTES = SKILL_FOLDER_LIMITS.bytes * 2;
 const ARCHIVE_MAX_ENTRIES = SKILL_FOLDER_LIMITS.files * 4;
 
+export const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
+export const isPluginManifest = (path: string) => path === PLUGIN_MANIFEST || path.endsWith(`/${PLUGIN_MANIFEST}`);
 export const SCRIPT_FILE_RE = /\.(?:mjs|js|cjs|ts|mts|cts|py|sh|bash|zsh|fish|ps1|rb|pl|php|lua)$/i;
 export const DOC_FILE_RE = /\.(?:md|markdown|txt|yaml|yml|json)$/i;
 
@@ -210,7 +212,8 @@ export function splitUploadedSkillFiles(entries: readonly SkillFolderFile[]): Ex
   return bundles.length ? bundles : { error: "No valid SKILL.md folder was found." };
 }
 
-export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): ExtractedSkillBundle[] | { error: string } {
+/** Every file of an uploaded archive, within the limits and before any of them is taken as a skill. */
+export function readSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): SkillFolderFile[] | { error: string } {
   if (archiveBytes.length === 0 || archiveBytes.length > ARCHIVE_MAX_BYTES) {
     return { error: "The skill archive is empty or too large to import." };
   }
@@ -220,12 +223,16 @@ export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"
     const { records } = listZipSync(tempPath, { maxEntries: ARCHIVE_MAX_ENTRIES, maxDirectoryBytes: 2 * 1024 * 1024 });
     const entries: SkillFolderFile[] = [];
     let totalBytes = 0;
+    let isPlugin = false;
+    let unread = "";
     for (const record of records) {
-      if (!record.member || record.name.endsWith("/")) continue;
-      if (!safeArchivePath(record.name)) continue;
       const clean = record.name;
-      if (clean.startsWith("__MACOSX/") || clean.split("/").some((part) => part === ".DS_Store")) continue;
-      if (record.uncompressedBytes > SKILL_FOLDER_LIMITS.fileBytes) continue;
+      if (clean.endsWith("/") || clean.startsWith("__MACOSX/") || clean.split("/").some((part) => part === ".DS_Store")) continue;
+      isPlugin ||= isPluginManifest(clean);
+      if (!record.member || !safeArchivePath(clean) || record.uncompressedBytes > SKILL_FOLDER_LIMITS.fileBytes) {
+        unread ||= clean;
+        continue;
+      }
       const content = readZipMemberSync(tempPath, record.member);
       if (!content) continue;
       totalBytes += content.length;
@@ -233,21 +240,32 @@ export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"
       const executable = (((record.member.externalAttributes >>> 16) & 0o111) !== 0) || SCRIPT_FILE_RE.test(clean);
       entries.push({ path: clean, content, executable });
     }
-    const split = splitUploadedSkillFiles(entries);
-    if ("error" in split) return split;
-    return split.map((bundle) => ({
-      ...bundle,
-      files: bundle.files.map((file) => {
-        if (file.path !== "SKILL.md") return file;
-        const text = asUtf8(file.content);
-        if (!("error" in parseSkillMd(text))) return file;
-        const wrapped = ensureSkillFrontmatter(text, bundle.label || filename);
-        return { ...file, content: wrapped };
-      }),
-    }));
+    // A plugin is reviewed as a whole, so a file left out here would be missing from what the person accepts.
+    if (isPlugin && unread) return { error: `This plugin can't be reviewed: ${unread} is too large or can't be read.` };
+    return entries;
   } catch (error) {
     return { error: `Could not read ${basename(filename)}: ${error instanceof Error ? error.message : String(error)}` };
   } finally {
     rmSync(tempPath, { force: true });
   }
+}
+
+export function splitSkillArchive(entries: readonly SkillFolderFile[], filename = "skill.zip"): ExtractedSkillBundle[] | { error: string } {
+  const split = splitUploadedSkillFiles(entries);
+  if ("error" in split) return split;
+  return split.map((bundle) => ({
+    ...bundle,
+    files: bundle.files.map((file) => {
+      if (file.path !== "SKILL.md") return file;
+      const text = asUtf8(file.content);
+      if (!("error" in parseSkillMd(text))) return file;
+      const wrapped = ensureSkillFrontmatter(text, bundle.label || filename);
+      return { ...file, content: wrapped };
+    }),
+  }));
+}
+
+export function extractSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): ExtractedSkillBundle[] | { error: string } {
+  const entries = readSkillArchive(archiveBytes, filename);
+  return "error" in entries ? entries : splitSkillArchive(entries, filename);
 }
