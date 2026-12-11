@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HandoffView } from "../coordinator.ts";
 import type { BotRecord, Message } from "../store.ts";
 import { createCloudLendingTurns } from "./cloud-lending-turns.ts";
-import { createQuestionRouting } from "./question-routing.ts";
+import { createQuestionRouting, type QuestionRoutingDeps } from "./question-routing.ts";
 
 const OWNER = "p_owner";
 const bot = (id: string, name: string) => ({ id, name, color: "teal" }) as BotRecord;
@@ -36,10 +36,11 @@ function world({ parked = true, opener = "a", card = true } = {}) {
     routineRunIsOwners: () => false, memoryChangedBySomeoneElse: () => false, routines: () => null, routineAuthors: null, lentPlatform: () => "darwin",
   });
   const routing = createQuestionRouting({
-    store: store as never, active: () => [requester, node], node: (id: string) => [requester, node].find((one) => one.id === id), parkedFor: (botId: string) => parked && botId === "b" ? [node] : [],
+    store: store as unknown as QuestionRoutingDeps["store"], active: () => [requester, node], node: (id: string) => [requester, node].find((one) => one.id === id), parkedFor: (botId: string) => parked && botId === "b" ? [node] : [],
     answerNode, live: (_threadId: string, requestId: string) => requestId === "live-1", hasLive: () => true, unattended: () => false, answerLive, settleSignIns: () => {}, keptPrivate: () => false, steer: async () => true, mayReach: () => true,
+    answeredByBot: () => false, recordBotAnswer: () => {}, farSide: () => false,
     handedInUnproven: gate.handedInUnproven,
-  } as never);
+  });
   const allowed = () => gate.cloudLendingRefusal({ botId: "b", threadId: "t-b", generation: "g1" });
   return { routing, allowed, answerNode, answerLive, task, lines };
 }

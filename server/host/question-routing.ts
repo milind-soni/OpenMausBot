@@ -5,12 +5,13 @@
 // thread that work runs in goes into that work: it answers the question the work waits on, or reaches its running turn.
 // A Chief may also answer, for the person, a question a teammate it manages puts to them in a thread the Chief did not open.
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import type { AskQuestion } from "../../shared/ask-question.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { escapeNotes } from "../peer-provenance.ts";
 import { AUTHORITY } from "../provenance-label.ts";
 import { composeAddition } from "../runtime/envelope.ts";
-import { personOnly, withDefault } from "../runtime/questions.ts";
+import { outwardChoice, outwardOnly, personOnly, withDefault } from "../runtime/questions.ts";
 import type { Answerer } from "../runtime/types.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -42,6 +43,12 @@ export interface QuestionRoutingDeps {
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
   handedInUnproven(threadId: string): void;
+  /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
+  answeredByBot(id: string): boolean;
+  /** A bot answered the live question card this work's turn waited on: recorded once the turn took the answer. */
+  recordBotAnswer(id: string, botId: string): void;
+  /** The turn in `threadId` is driven from the far side (a guest, the bot API or a linked place): nothing is answered for the person there. */
+  farSide(threadId: string): boolean;
 }
 
 const ENDED: ReadonlySet<HandoffView["status"]> = new Set(["completed", "failed", "cancelled"]);
@@ -57,15 +64,36 @@ interface Waiting {
 export function createQuestionRouting(deps: QuestionRoutingDeps) {
   const { store } = deps;
 
-  /** At Full access a question asked with an ask tool in work handed on, which the person started, is answered at once
-   * with this instead of a card; undefined shows the card. What only the person can give still reaches them, and so
-   * does every question in work an outside event started or in work that runs in their private chat. */
-  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string }): string | undefined {
-    if (input.level !== "full" || personOnly(input.question)) return undefined;
-    const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
-    const requester = node?.parentId ? deps.node(node.parentId) : undefined;
-    if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
-    return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${store.bot(requester.botId)?.name ?? "your requester"} decides.`;
+  /** Security: fails closed to asking the person so a routing read error never drops a question or breaks a turn. */
+  function answersDelegates(node: HandoffView, requester: HandoffView): boolean {
+    try {
+      if (deps.farSide(node.threadId)) return false;
+      if (node.reply === "none" || node.botId === requester.botId || ENDED.has(requester.status)) return false;
+      if (deps.parkedFor(requester.botId).some(parked => parked.id === requester.id) || deps.hasLive(requester.threadId)) return false;
+      if (deps.answeredByBot(node.id)) return false;
+      return store.bot(requester.botId)?.delegateQuestions === "me";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Security: outside-origin, private-chat, person-only, and (below Full access) outward-authorization questions stay on the person's card; fail closed on read errors. */
+  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[] }): string | undefined {
+    const offered = input.asks?.flatMap((ask) => ask.options.flatMap((option) => [option.label, option.description ?? ""])) ?? [];
+    const words = [input.question, ...(input.asks?.map((ask) => ask.question) ?? []), ...offered];
+    if (input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1 || words.some(personOnly)) return undefined;
+    let who = "your requester";
+    try {
+      const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
+      const requester = node?.parentId ? deps.node(node.parentId) : undefined;
+      if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
+      if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || !answersDelegates(node, requester))) return undefined;
+      who = store.bot(requester.botId)?.name ?? "your requester";
+    } catch {
+      return undefined;
+    }
+    const why = input.level === "full" ? "at this level nobody is interrupted" : `@${who} answers this, not the person`;
+    return `Not asked: ${why}. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
   }
 
   const signInsOnly = (node: HandoffView): boolean => {
@@ -111,7 +139,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     const refused = () => input.answers === undefined ? undefined : peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", instructionOnly: true,
       detail: `nothing of ${target.name}'s waits on an answer as ${input.answers}: it was answered or its work ended. Send it without answers if it still needs doing` });
     // A question in words only the person can answer; a wait on a card (a sign-in) is still settled from elsewhere.
-    if (pick && personOnly(pick.question) && !pick.node?.cards?.length) {
+    if (pick && personOnly(pick.node?.question ?? pick.question) && !pick.node?.cards?.length) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
@@ -123,6 +151,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${message}`))) return refused();
       const card = store.messagesFor(pick.threadId).find((row) => row.id === pick.card!.id)?.card;
       if (card) store.patchMessage(pick.threadId, pick.card.id, { card: { ...card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
+      if (pick.node) deps.recordBotAnswer(pick.node.id, sender.id);
     } else {
       const node = pick.node!;
       if (!deps.answerNode(node.id, message, by)) return refused();
@@ -198,5 +227,5 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${question}" for the person; it carries on with your answer, and the person can still give their own in that thread` });
   }
 
-  return { notAsked, relay, answerForPerson, waitingForPerson };
+  return { notAsked, relay, answerForPerson, waitingForPerson, answersDelegates };
 }

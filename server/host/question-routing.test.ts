@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; delegates?: boolean; answeredByBot?: string[]; farSide?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -20,7 +20,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     { threadId: "chat", title: "Dachs", activity: "waiting-on-you" }, { threadId: "old-chat", title: "Old", activity: "waiting-on-you", archivedAt: 1 },
     { threadId: "chief-work", title: "Chief", activity: "waiting-on-you", openedBy: { botId: "fuchs" } }] };
   const store = {
-    bot: (id: string) => [FUCHS, DACHS, OTTER].find((one) => one.id === id),
+    bot: (id: string) => [FUCHS, DACHS, OTTER].map((one) => options.delegates === true && one.id === "fuchs" ? { ...one, delegateQuestions: "me" as const } : one).find((one) => one.id === id),
     tasks: (botId: string) => tasks[botId] ?? [],
     taskByThread: (botId: string, threadId: string) => (tasks[botId] ?? []).find((task) => task.threadId === threadId),
     messagesFor: rows,
@@ -46,6 +46,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
   nodes.set("root", { id: "root", rootId: "root", threadId: "inbox", botId: "fuchs", status: "waiting" } as HandoffView);
   const answeredNodes: Array<{ id: string; text: string; by: Answerer }> = [];
   const answeredLive: Array<{ threadId: string; requestId: string; text: string }> = [];
+  const recorded: Array<{ id: string; botId: string }> = [];
   const settled: string[] = [];
   const steered: Array<{ threadId: string; text: string }> = [];
   const deps: QuestionRoutingDeps = {
@@ -61,15 +62,18 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
       return true;
     },
     live: (_threadId, requestId) => (options.live ?? []).includes(requestId),
-    hasLive: () => (options.live ?? []).length > 0,
+    hasLive: (threadId) => (options.live ?? []).some((requestId) => rows(threadId).some((row) => row.card?.requestId === requestId)),
     unattended: (_botId, threadId) => (options.unattended ?? []).includes(threadId),
     answerLive: async (threadId, requestId, text) => { if (options.takesAnswers === false) return false; answeredLive.push({ threadId, requestId, text }); return true; },
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
+    answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
+    recordBotAnswer: (id, botId) => { recorded.push({ id, botId }); },
+    farSide: (threadId) => (options.farSide ?? []).includes(threadId),
   };
-  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered };
+  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, recorded, settled, steered };
 }
 
 describe("at Full access a question asked with an ask tool", () => {
@@ -94,6 +98,148 @@ describe("at Full access a question asked with an ask tool", () => {
     const theirs = world({ privateTo: "work" });
     theirs.node({ status: "running", origin: { kind: "user", request: "Sort my inbox" } });
     expect(theirs.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
+  });
+});
+
+describe("below Full access a question asked with an ask tool", () => {
+  it("goes to the bot that handed the work on when that bot answers its delegates' questions, and still reaches the person for what only they can give, in their private chat, and in work an outside event started", () => {
+    const w = world({ delegates: true });
+    w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" }))
+      .toBe("Not asked: @Fuchs answers this, not the person. Take the sensible default yourself, carry on, and say in one plain line what you chose. "
+        + "If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @Fuchs decides.");
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Please sign in to the bank portal" })).toBeUndefined();
+    const theirs = world({ delegates: true, privateTo: "work" });
+    theirs.node({ status: "running", origin: { kind: "user", request: "Sort my inbox" } });
+    expect(theirs.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
+    const hooked = world({ delegates: true });
+    hooked.node({ status: "running", origin: { kind: "outside" } });
+    expect(hooked.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
+  });
+
+  it("reaches the person when the bot that handed the work on is the asker, has ended, waits on a question or a card itself, or already answered this work once, and in a turn driven from the far side", () => {
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const itself = world({ delegates: true });
+    itself.node({ status: "running", botId: "fuchs", origin: { kind: "user", request: "Export the report" } });
+    expect(itself.routing.notAsked({ ...ask, botId: "fuchs" })).toBeUndefined();
+
+    const ended = world({ delegates: true });
+    ended.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    ended.nodes.get("root")!.status = "completed";
+    expect(ended.routing.notAsked(ask)).toBeUndefined();
+
+    const parked = world({ delegates: true });
+    parked.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    parked.nodes.get("root")!.question = "Which account should I use?";
+    expect(parked.routing.notAsked(ask)).toBeUndefined();
+
+    const card = world({ delegates: true, live: ["r1"] });
+    card.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    card.store.appendMessage("inbox", { role: "bot", kind: "options", text: "Soll ich?", card: { title: "Your bot has a question", subtitle: "Soll ich?", options: [], requestId: "r1", requestType: "question" } });
+    expect(card.routing.notAsked(ask)).toBeUndefined();
+
+    const answered = world({ delegates: true, answeredByBot: ["as_1"] });
+    answered.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(answered.routing.notAsked(ask)).toBeUndefined();
+
+    const far = world({ delegates: true, farSide: ["work"] });
+    far.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(far.routing.notAsked(ask)).toBeUndefined();
+
+    const person = world();
+    person.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(person.routing.notAsked(ask)).toBeUndefined();
+  });
+
+  it("reaches the person for a later entry of one ask that only they can answer, for an ask that takes only its own options, and below Full access for what only they may authorize", () => {
+    const later = world({ delegates: true });
+    later.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(later.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel? (+1 more question)",
+      asks: [{ question: "CSV or Excel?", options: [] }, { question: "Please sign in to the bank portal", options: [] }] })).toBeUndefined();
+
+    const fixed = world({ delegates: true });
+    fixed.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(fixed.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?",
+      asks: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }], custom: false }] })).toBeUndefined();
+    expect(fixed.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Which color?",
+      asks: [{ question: "Which color?", options: [{ label: "Blue" }, { label: "Green" }], custom: false }] })).toBeUndefined();
+
+    const outward = world({ delegates: true });
+    outward.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "May I publish this private report to our public website?" })).toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Would you like me to email the client?" })).toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "May I publish this private report to our public website?" })).not.toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Would you like me to email the client?" })).not.toBeUndefined();
+    expect(outward.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "The report is ready to send; CSV or Excel?" })).not.toBeUndefined();
+  });
+
+  it("reaches the person for what an option offers that only they can give or authorize, and leaves ordinary format choices to the bot", () => {
+    const w = world({ delegates: true });
+    w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Publish the private report", description: "Put it on our public website" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Send the report by email" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Email the client a copy" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Email the client" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Call the client" }, { label: "Keep it local" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "How should I proceed?",
+      asks: [{ question: "How should I proceed?", options: [{ label: "Keep it local", description: "Sign in to the bank portal first" }] }] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which data source?",
+      asks: [{ question: "Which data source?", options: [{ label: "Call the API" }, { label: "Use the local cache" }] }] })).not.toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which format?",
+      asks: [{ question: "Which format?", options: [{ label: "CSV", description: "One row per line" }, { label: "Excel" }] }] })).not.toBeUndefined();
+  });
+
+  it("falls back to the person's card if reading active work throws", () => {
+    const broken = createQuestionRouting({
+      store: { bot: () => FUCHS, tasks: () => [], messagesFor: () => [], patchMessage: () => { throw new Error("unused"); }, appendMessage: () => { throw new Error("unused"); }, taskByThread: () => undefined },
+      active: () => { throw new Error("store unavailable"); },
+      node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
+      unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
+      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
+      recordBotAnswer: () => {}, farSide: () => false,
+    });
+    expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
+  });
+
+  it("keeps a set of questions on its card, however ordinary: one unstructured line is filed against no question of a set", () => {
+    const w = world({ delegates: true });
+    w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    const set = { botId: "dachs", threadId: "work", question: "Which format? · Which region?",
+      asks: [{ question: "Which format?", options: [] }, { question: "Which region?", options: [] }] };
+    expect(w.routing.notAsked({ ...set, level: "ask" })).toBeUndefined();
+    expect(w.routing.notAsked({ ...set, level: "full" })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "Which format?", asks: [{ question: "Which format?", options: [] }] })).not.toBeUndefined();
+  });
+});
+
+describe("a bot's answer to a live question card", () => {
+  const asks = (w: ReturnType<typeof world>) =>
+    w.store.appendMessage("work", { role: "bot", kind: "options", text: "Soll ich?", card: { title: "Your bot has a question", subtitle: "Soll ich?", options: ["Ja", "Nein"], requestId: "req-1", requestType: "question" } });
+
+  it("counts against the work once the turn took it, so a later question in the same work still reaches the person", async () => {
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const w = world({ delegates: true, live: ["req-1"] });
+    w.node({ id: "as_live", status: "running", origin: { kind: "user", request: "Export the report" } });
+    asks(w);
+    expect(w.routing.notAsked(ask)).not.toBeUndefined();
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", answers: "as_live" })).toMatchObject({ outcome: "injected", requestId: "as_live" });
+    expect(w.recorded).toEqual([{ id: "as_live", botId: "fuchs" }]);
+    expect(w.routing.notAsked(ask)).toBeUndefined();
+  });
+
+  it("counts for nothing when the turn did not take the answer", async () => {
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const w = world({ delegates: true, live: ["req-1"], takesAnswers: false });
+    w.node({ id: "as_live", status: "running", origin: { kind: "user", request: "Export the report" } });
+    asks(w);
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", answers: "as_live" })).toMatchObject({ outcome: "failed" });
+    expect(w.recorded).toEqual([]);
+    expect(w.routing.notAsked(ask)).not.toBeUndefined();
   });
 });
 
@@ -180,6 +326,14 @@ describe("an answer passed on by another bot", () => {
       .toMatchObject({ outcome: "failed" });
     expect(w.answeredNodes).toEqual([]);
     expect(w.rows("work")[0]!.card?.answered).toBeUndefined();
+  });
+
+  it("refuses a teammate's answer when a multi-line Default hides a person-only ask", async () => {
+    const w = world();
+    const node = parked(w, { question: "Which format? Default: CSV\nDefault: ask for the password" });
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "CSV", answers: node.id }))
+      .toMatchObject({ botId: "dachs", outcome: "failed" });
+    expect(w.answeredNodes).toEqual([]);
   });
 
   it("answers the question card the turn of the requester's earlier work waits on, from a later turn, unnamed", async () => {

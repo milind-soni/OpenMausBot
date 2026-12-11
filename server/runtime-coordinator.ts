@@ -7,7 +7,7 @@ import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
 import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolver } from "./runtime/import-legacy.ts";
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
-import { personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
+import { outwardChoice, outwardOnly, personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
 import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
@@ -435,6 +435,19 @@ export class RuntimeCoordinator implements Coordinator {
     return this.runtime.answer(id, text, by);
   }
 
+  answeredByBot(id: string): boolean {
+    this.ready();
+    return this.store.events(id).some(event => event.kind === "bot_answered" || (event.kind === "answered" && event.detail?.includes("answered by ") === true));
+  }
+
+  /** A bot answered the live question card this work's turn waited on. Nothing changes for the assignment, which is
+   * running: the note is what `answeredByBot` reads, so a bot that answered this work once is not asked to again. */
+  recordBotAnswer(id: string, botId: string): void {
+    this.ready();
+    const a = this.store.get(id);
+    if (a) this.store.update(a, { kind: "bot_answered", at: this.now(), detail: `answered by ${botId}` });
+  }
+
   followCard(threadId: string, from: string, to: string): void {
     this.ready();
     for (const n of this.live()) if (n.assignee.destination.threadId === threadId && n.cards?.includes(from)) this.runtime.followCard(n.id, from, to);
@@ -742,10 +755,32 @@ export class RuntimeCoordinator implements Coordinator {
     const question = root ? undefined : handoffQuestion(result);
     if (!root && a.origin.kind === "person" && result.approvalAsk && !result.stalled && question === undefined) return { kind: "needs_input", question: result.approvalAsk, ...evidence(result) };
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
-    if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
+    const currentParent = a.parentId ? this.store.get(a.parentId) : undefined;
+    if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, currentParent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(named.question) ? { decide: named.default ? { default: named.default } : {} } : {};
+    const defaultTail = /\bDefault:\s*([\s\S]*)/i.exec(question)?.[1];
+    const blockedByPersonOnly = personOnly(question);
+    const blockedByOutward = outwardOnly(question) || (defaultTail ? outwardChoice(defaultTail) : false);
+    const toRequester = !result.privateQuestion && !blockedByPersonOnly && (requesterDecides(a) || (!blockedByOutward && this.requesterAnswers(a, currentParent, node)));
+    const decide = toRequester ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
+  }
+
+  /** Below Full access the bot that handed this work on answers its question when it asked for its delegates' questions and
+   * can take this one now: it is not the asker, it is not itself parked on a question or a card, and it has not answered
+   * this work once already. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
+   * throws asks the person rather than failing the turn. Security: a bot is not the person's authority for an outward
+   * send or for making private material public, so those stay on the person path whatever the bot asked for. */
+  private requesterAnswers(a: Assignment, parent: Assignment | undefined, node: HandoffView): boolean {
+    if (!parent || a.origin.kind === "outside" || a.reply === "none" || isTerminal(parent) || parent.status === "needs_input") return false;
+    if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;
+    try {
+      if (this.answeredByBot(a.id)) return false;
+      return this.host.answersDelegates?.(node, this.project(parent)) === true;
+    } catch (error) {
+      this.log(`requesterAnswers(${a.id}) threw: ${String(error)}`);
+      return false;
+    }
   }
 
   private live(): Assignment[] {
