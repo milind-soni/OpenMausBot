@@ -1,10 +1,10 @@
 import { Settings } from "lucide-react";
 import { useStoreDispatch } from "@/state/store-select";
-import { useEffect } from "react";
+import { useEffect, type CSSProperties } from "react";
 
 import { sayFrameDrawn, useTabsRoom } from "@/lib/chrome-rail";
 import { cn } from "@/lib/cn";
-import { edgeShown, useEdgePull } from "@/lib/edge-pull";
+import { armEdge, disarmEdge, edgeShown, useEdgePull } from "@/lib/edge-pull";
 import { t } from "@/lib/i18n";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 
@@ -45,10 +45,14 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false }:
   // Opacity alone: a moved tabs room would be measured off the window's top, and main would put the rail back at its edge.
   const fade = cn("transition-opacity duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none", !shown && "pointer-events-none opacity-0");
   const { dragProps } = captionChrome(capabilities.windowChrome);
+  // While its contents are away the whole strip is the push: a drag region tells the page nothing of the cursor, so it
+  // drags the window again only once they are back (their gaps drag; the traffic lights are the system's).
+  const handle = focus && !shown;
   return (
     <div
       data-window-frame-bar
       {...dragProps}
+      {...(handle ? { "data-window-drag": undefined, "data-edge-handle": "top", style: { ...dragProps.style, WebkitAppRegion: "no-drag" } as CSSProperties, onPointerEnter: () => armEdge("top"), onPointerLeave: () => disarmEdge("top") } : null)}
       className={cn("ml-[calc(-1*var(--rail-beside,0px))] grid h-10 shrink-0 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center bg-frame transition-[height] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
         mac && !shown && "[[data-window-fullscreen]_&]:h-0 [[data-window-fullscreen]_&]:overflow-hidden")}
     >
