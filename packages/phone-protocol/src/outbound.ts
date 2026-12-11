@@ -206,7 +206,7 @@ export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
  * is GMAIL_SEND_EMAIL. A name that is not a plain tool name is left as it is. */
 export function canonicalToolName(name: string): string {
   const trimmed = name.trim();
-  return /^[A-Za-z0-9_]+$/.test(trimmed) ? trimmed.toUpperCase() : name;
+  return /^[A-Za-z0-9_]+$/.test(trimmed) && !/^mcp_/i.test(trimmed) ? trimmed.toUpperCase() : name;
 }
 
 /** A tool that runs code on Composio's servers: its sandbox tools and its code-interpreter toolkit (the same test as

@@ -75,7 +75,8 @@ const sessionWireSchema = z.object({
       require_explicit_selection: z.boolean().optional(),
     }).optional(),
     auth_configs: z.record(z.string(), z.string()).optional(),
-    workbench: z.object({ enable: z.boolean().nullable().optional() }).nullable().optional(),
+    // Read only if it turns out to be `{ enable: boolean }`: its shape must never fail a Session lookup.
+    workbench: z.unknown().optional(),
   }).optional(),
 });
 type SessionWire = z.infer<typeof sessionWireSchema>;
@@ -150,6 +151,11 @@ function randomToken() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function sandboxEcho(workbench: unknown): { sandbox?: boolean } {
+  const enable = workbench && typeof workbench === "object" && !Array.isArray(workbench) ? (workbench as { enable?: unknown }).enable : undefined;
+  return typeof enable === "boolean" ? { sandbox: enable } : {};
+}
+
 function parseSession(value: SessionWire): ComposioSession {
   const url = new URL(value.mcp.url);
   if (url.protocol !== "https:" || (url.hostname !== "composio.dev" && !url.hostname.endsWith(".composio.dev"))) {
@@ -174,7 +180,7 @@ function parseSession(value: SessionWire): ComposioSession {
     // the same echo back — strict equality here can only churn, never fix.
     multiAccountConfigured: multi?.enable === true,
     maxAccounts: multi?.max_accounts_per_toolkit,
-    ...(typeof config?.workbench?.enable === "boolean" ? { sandbox: config.workbench.enable } : {}),
+    ...(sandboxEcho(config?.workbench)),
     authConfigs: Object.fromEntries(
       Object.entries(config?.auth_configs ?? {}).map(([slug, id]) => [canonicalToolkitSlug(slug), id]),
     ),

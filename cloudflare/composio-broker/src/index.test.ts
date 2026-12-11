@@ -118,6 +118,11 @@ describe("connected-apps broker boundaries", () => {
     });
     expect(() => parseSession({ session_id: "session-1", mcp: { url: "https://attacker.example/mcp" } })).toThrow(/untrusted/i);
     expect(() => parseSession({ session_id: "session-1", mcp: { url: "http://mcp.composio.dev/session" } })).toThrow(/untrusted/i);
+    // The sandbox echo is read when it is `{ enable: boolean }` and ignored in any other shape: it never fails a lookup.
+    const echoed = (workbench: unknown) => parseSession({ session_id: "session-1", mcp: { url: "https://mcp.composio.dev/session" }, config: { workbench } }).sandbox;
+    expect(echoed({ enable: false })).toBe(false);
+    expect(echoed({ enable: true, sandbox_size: "standard" })).toBe(true);
+    for (const odd of [undefined, null, true, "off", [], {}, { enable: "false" }, { enable: null }]) expect(echoed(odd), JSON.stringify(odd)).toBeUndefined();
   });
 
   it("hashes installation tokens before storage", async () => {

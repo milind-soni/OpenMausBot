@@ -36,6 +36,11 @@ describe("file links in a connected-app answer", () => {
     expect(() => JSON.parse((JSON.parse(text) as { result: { content: Array<{ text: string }> } }).result.content[0]!.text)).not.toThrow();
   });
 
+  it("withholds an app's own signed storage link too: deliberately, since it opens for anyone just the same", () => {
+    const notion = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/img.png?X-Amz-Credential=a&X-Amz-Signature=def";
+    expect(scrub({ image: notion }).data).toEqual({ image: FILE_LINK_WITHHELD });
+  });
+
   it("leaves every other link alone, and an answer without one byte for byte", () => {
     const kept = {
       signIn: "https://connect.composio.dev/link/lk_123",

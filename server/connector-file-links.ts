@@ -10,7 +10,7 @@ export const FILE_LINK_WITHHELD = "[file link withheld by OpenMausBot: a link to
 // A URL as it stands in JSON at any depth of quoting: slashes may be escaped (`https:\/\/…`), and it ends at a quote,
 // a backslash that escapes one, or white space.
 const URL_IN_JSON = /https?:(?:\\+\/|\/){2}(?:[^\s"'\\<>]|\\+\/)+/gi;
-// Composio's file answers name the link `s3url`.
+// The field Composio's file answers are understood to name the link by (not yet checked against a live answer).
 const S3URL_FIELD = /((?:\\)*"s3_?url(?:\\)*"\s*:\s*(?:\\)*")((?:[^"\\]|\\+\/)+)/gi;
 const SIGNED = /[?&](?:X-Amz-Signature|X-Amz-Credential|Signature|sig)=/i;
 
