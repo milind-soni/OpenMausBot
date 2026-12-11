@@ -4159,7 +4159,7 @@
   "settings.experimental.skillAuthoringDetail": "On by default. Save a bot's verification run as a skill from the Verify card, or ask a supported bot to run /create-verification-skill. Each new or changed skill shows in the chat with Undo.",
   "settings.experimental.skillAuthoringAria": "Allow bots to draft skills",
   "settings.experimental.skillReview": "Learn skills automatically",
-  "settings.experimental.skillReviewDetail": "Off by default. After a bot has run enough tool steps in a conversation, it reviews that conversation in the background and may create or improve its own skills. The review uses the bot's AI and counts toward spend limits. Each change shows in the chat with Undo.",
+  "settings.experimental.skillReviewDetail": "On by default. After a bot has run enough tool steps in a conversation, it reviews that conversation in the background and may create or improve its own skills. The review uses the bot's AI and counts toward spend limits. Each change shows in the chat with Undo.",
   "settings.experimental.skillReviewNeedsAuthoring": "Turn on “Bots may write their own skills” first.",
   "settings.experimental.skillReviewAria": "Let bots learn skills automatically",
   "settings.experimental.skillReviewSteps": "Review after this many tool steps",

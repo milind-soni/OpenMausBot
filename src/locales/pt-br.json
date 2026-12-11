@@ -3968,7 +3968,7 @@
   "settings.experimental.skillAuthoringDetail": "Ligado por padrão. Salve a execução de verificação de um bot como habilidade pelo cartão “Esta execução”, ou peça a um bot compatível para executar /create-verification-skill. Cada habilidade nova ou alterada aparece no chat com “Desfazer”.",
   "settings.experimental.skillAuthoringAria": "Permitir que bots rascunhem habilidades",
   "settings.experimental.skillReview": "Aprender habilidades automaticamente",
-  "settings.experimental.skillReviewDetail": "Desligado por padrão. Depois que um bot executa etapas suficientes com ferramentas em uma conversa, ele revisa a conversa em segundo plano e pode criar ou melhorar suas próprias habilidades. A revisão usa a IA do bot e conta para os limites de gastos. Cada alteração aparece no chat com Desfazer.",
+  "settings.experimental.skillReviewDetail": "Ligado por padrão. Depois que um bot executa etapas suficientes com ferramentas em uma conversa, ele revisa a conversa em segundo plano e pode criar ou melhorar suas próprias habilidades. A revisão usa a IA do bot e conta para os limites de gastos. Cada alteração aparece no chat com Desfazer.",
   "settings.experimental.skillReviewNeedsAuthoring": "Ligue “Bots podem escrever as próprias habilidades” primeiro.",
   "settings.experimental.skillReviewAria": "Deixar os bots aprenderem habilidades automaticamente",
   "settings.experimental.skillReviewSteps": "Etapas com ferramentas antes da revisão",

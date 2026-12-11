@@ -26,6 +26,8 @@ export const learnedBenchSchema = z.object({
   rule: z.object({ text: z.string(), rules: z.array(z.string()).min(1) }),
   correction: z.object({ text: z.string(), rules: z.array(z.string()).min(1) }),
   freshChats: z.array(z.string()).min(1),
+  /** Unrelated fresh chats whose reply must not carry the learned format. */
+  notFor: z.array(z.string()).optional(),
   format: z.object({
     sections: z.array(z.string()).min(1),
     last: z.string().optional(),
@@ -44,13 +46,16 @@ export function loadLearnedBenches(dir: string = LEARNED_DIR): LearnedBench[] {
 }
 
 const freshName = (index: number) => `fresh-${index + 1}`;
+const notForName = (index: number) => `not-for-${index + 1}`;
+const NOT_FOR_REPLY = { reply: "How about Miso?" };
 const TURN_TIMEOUT_MS: Record<LearnedBenchMode, number> = { scripted: 20_000, live: 300_000 };
 
 /** Checks that need the scripted engine's own evidence (its system prompt, listed tools, exact arguments) run only there;
  * the state and reply checks run in both modes. */
 export function buildLearnedScenario(bench: LearnedBench, mode: LearnedBenchMode): Scenario {
   const bot = bench.subject.key;
-  const freshTurns = bench.freshChats.map(() => bench.scripted.fresh);
+  const notFor = bench.notFor ?? [];
+  const freshTurns = [...bench.freshChats.map(() => bench.scripted.fresh), ...notFor.map(() => NOT_FOR_REPLY)];
   const timeoutMs = TURN_TIMEOUT_MS[mode];
   const settled = (count: number): Step[] => [{ kind: "waitForTurns", bot, count, timeoutMs }, { kind: "waitForBusy", bot, busy: false, timeoutMs }];
   const steps: Step[] = [
@@ -63,6 +68,11 @@ export function buildLearnedScenario(bench: LearnedBench, mode: LearnedBenchMode
       { kind: "newThread", bot, thread: freshName(index) },
       { kind: "send", bot, text, thread: freshName(index) },
       ...settled(3 + index),
+    ]),
+    ...notFor.flatMap((text, index): Step[] => [
+      { kind: "newThread", bot, thread: notForName(index) },
+      { kind: "send", bot, text, thread: notForName(index) },
+      ...settled(3 + bench.freshChats.length + index),
     ]),
     { kind: "readSkillState", bot, skill: bench.skill, saveAs: "after-fresh-chats" },
   ];
@@ -80,6 +90,7 @@ export function buildLearnedScenario(bench: LearnedBench, mode: LearnedBenchMode
     { kind: "stateIncludes", of: "after-correction", field: "skill", includes: ["source: person-rule"], omits: [] },
     ...state("after-fresh-chats"),
     { kind: "replyFormat", bot, threads: bench.freshChats.map((_, index) => freshName(index)), ...bench.format },
+    ...(notFor.length ? [{ kind: "replyFormat" as const, bot, threads: notFor.map((_, index) => notForName(index)), sections: bench.format.sections, expect: "absent" as const }] : []),
   ];
   const scriptedOnly: Assertion[] = [
     { kind: "toolListed", bot, turn: 0, tools: ["skill_manage", "memory_update"] },

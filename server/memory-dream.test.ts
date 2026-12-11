@@ -6,7 +6,7 @@ import { DATA_DIR } from "./config.ts";
 import { ownerOnlyConversation } from "./cloud-lending.ts";
 import { stampOwner } from "./cloud-owner-lines.ts";
 import {
-  DREAM_CONVERSATION_BYTES, DREAM_MARKER, DREAM_TOTAL_BYTES, MAX_IDEAS, MAX_LEARNED,
+  DREAM_CONVERSATION_BYTES, DREAM_MARKER, DREAM_MAX_CONVERSATIONS, DREAM_TOTAL_BYTES, MAX_IDEAS, MAX_LEARNED, MAX_USUAL,
   dreamConversations, dreamPrompt, parseDream, type DreamConversation, type DreamSource,
 } from "./memory-dream.ts";
 import { parseMemoryEntries } from "./memory-entries.ts";
@@ -14,11 +14,15 @@ import { flushMemoryJournal, readMemoryJournal } from "./memory-journal.ts";
 import { closeMessageDb } from "./message-db.ts";
 import type { Message } from "./store.ts";
 import { createMemoryUpkeep, NO_DREAM_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
-import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, WORKSPACES_DIR } from "./workspace.ts";
+import { parseUsualAsks } from "./usual-asks.ts";
+import { ensureWorkspace, listMemoryTopics, memoryDate, memoryTopicIndex, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 type Path = ReturnType<DreamSource["activePath"]>;
 const said = (text: string, extra: Partial<Path[number]> = {}): Path[number] => ({ role: "user", kind: "text", text, ...extra });
 const replied = (text: string): Path[number] => ({ role: "bot", kind: "text", text });
+
+// Messages stamped a few ms after the epoch were all said on one day.
+const sameDay = { title: memoryDate(new Date(0)), day: memoryDate(new Date(0)) };
 
 function source(threads: Record<string, { askedAt?: number; title?: string; routineRunId?: string; path: Path }>): DreamSource {
   return {
@@ -64,6 +68,35 @@ describe("the chats a dream reads", () => {
     expect(read[0]!.threadId).toBe("t14");
   });
 
+  it("splits one long chat into days", () => {
+    const day = (d: number, hour = 10) => new Date(2026, 11, d, hour).getTime();
+    const read = dreamConversations(source({
+      main: { askedAt: day(10, 12), title: "Scout", path: [
+        said("from before the last dream", { at: day(6) }),
+        said("mrr?", { at: day(8) }),
+        { ...replied("MRR is 12k."), at: day(8, 11) },
+        said("arr and mrr", { at: day(9) }),
+        said("mrr pls", { at: day(10) }),
+        said("and churn", { at: day(10, 11) }),
+        replied("Here you go."),
+      ] },
+    }), "bot", day(7));
+    expect(read).toEqual([
+      { threadId: "main", title: `Scout · ${memoryDate(new Date(day(10)))}`, day: memoryDate(new Date(day(10))), lines: [{ by: "person", text: "mrr pls" }, { by: "person", text: "and churn" }, { by: "bot", text: "Here you go." }] },
+      { threadId: "main", title: `Scout · ${memoryDate(new Date(day(9)))}`, day: memoryDate(new Date(day(9))), lines: [{ by: "person", text: "arr and mrr" }] },
+      { threadId: "main", title: `Scout · ${memoryDate(new Date(day(8)))}`, day: memoryDate(new Date(day(8))), lines: [{ by: "person", text: "mrr?" }, { by: "bot", text: "MRR is 12k." }] },
+    ]);
+    const daily = (text: (d: number) => string) => ({ askedAt: day(31), path: Array.from({ length: 30 }, (_, i) => said(text(i + 1), { at: day(i + 1) })) });
+    expect(dreamConversations(source({ main: daily((d) => `day ${d}`) }), "bot", 0)).toHaveLength(DREAM_MAX_CONVERSATIONS);
+    const long = (d: number) => Array.from({ length: 3 }, (_, n) => said(`day ${d} line ${n} ${"x".repeat(1_400)}`, { at: day(d, 10 + n) }));
+    const big = dreamConversations(source({ main: { askedAt: day(31), path: Array.from({ length: 30 }, (_, i) => long(i + 1)).flat() } }), "bot", 0);
+    const size = (c: DreamConversation) => c.lines.reduce((n, line) => n + Buffer.byteLength(line.text), 0);
+    for (const conversation of big) expect(size(conversation)).toBeLessThanOrEqual(DREAM_CONVERSATION_BYTES);
+    expect(big.reduce((sum, c) => sum + size(c), 0)).toBeLessThanOrEqual(DREAM_TOTAL_BYTES);
+    expect(big.length).toBeLessThan(DREAM_MAX_CONVERSATIONS);
+    expect(big[0]).toMatchObject({ day: memoryDate(new Date(day(30))), lines: [{ text: expect.stringMatching(/^day 30 line 1 /) }, { text: expect.stringMatching(/^day 30 line 2 /) }] });
+  });
+
   it("skips a chat with nothing the person said", () => {
     expect(dreamConversations(source({ a: { askedAt: 10, path: [replied("Hello!")] } }), "bot", 0)).toEqual([]);
   });
@@ -75,8 +108,8 @@ describe("the chats a dream reads", () => {
       b: { askedAt: 300, path: [{ id: "b1", at: 300, role: "user", kind: "text", text: "Too long again" }] },
     };
     const expected = [
-      { threadId: "b", lines: [{ by: "person", text: "Too long again" }] },
-      { threadId: "a", lines: [{ by: "person", text: "Shorter please" }] },
+      { threadId: "b", ...sameDay, lines: [{ by: "person", text: "Too long again" }] },
+      { threadId: "a", ...sameDay, lines: [{ by: "person", text: "Shorter please" }] },
     ];
     expect(dreamConversations(source(threads), "bot", 100)).toEqual(expected);
     for (const thread of Object.values(threads)) thread.path = stampOwner(thread.path, owner);
@@ -104,7 +137,7 @@ describe("the chats a dream reads", () => {
     expect(allowed()).toBe(true);
     expect(dreamConversations(source({ a: { askedAt: 140, path } }), "bot", 0, allowed,
       (sender) => ownerPerson(sender?.id))).toEqual([{
-      threadId: "a", lines: [
+      threadId: "a", ...sameDay, lines: [
         { by: "person", text: "Shorter please" },
         { by: "bot", text: "A shorter draft." },
         { by: "person", text: "Keep it plain too" },
@@ -126,7 +159,7 @@ describe("the chats a dream reads", () => {
       { id: "owner-reply", at: 130, role: "bot", kind: "text", text: "A shorter draft.", requestMessageId: "owner" },
     ];
     expect(dreamConversations(source({ a: { askedAt: 100, path } }), "bot", 0)).toEqual([{
-      threadId: "a", lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "A shorter draft." }],
+      threadId: "a", ...sameDay, lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "A shorter draft." }],
     }]);
   });
 
@@ -140,7 +173,7 @@ describe("the chats a dream reads", () => {
     ];
     expect(dreamConversations(source({ a: { askedAt: 100, path } }), "bot", 0, () => true,
       (sender) => sender?.id === owner.id)).toEqual([{
-      threadId: "a", lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "A shorter draft." }],
+      threadId: "a", ...sameDay, lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "A shorter draft." }],
     }]);
   });
 
@@ -163,6 +196,19 @@ describe("the chats a dream reads", () => {
       guest: { askedAt: 400, path: [said("Guest only", { sender: { name: "Guest", id: "p_guest" } }), replied("Hello")] },
     }), "bot", 100, () => true, (sender) => sender?.id === owner.id);
     expect(read).toEqual([{ threadId: "a", lines: [{ by: "person", text: "Shorter please" }, { by: "bot", text: "Done." }] }]);
+  });
+
+  it("reads the bot's other 1:1 chats too, each marked scoped, newest first, never a routine run or an automated line", () => {
+    const read = dreamConversations(source({
+      main: { askedAt: 200, path: [said("mrr?"), replied("$12k.")] },
+      side: { askedAt: 300, path: [said("arr and mrr"), said("Check-back: look at the deploy", { automated: true }), replied("Here.")] },
+      run: { askedAt: 400, routineRunId: "r", path: [said("A routine")] },
+      woke: { askedAt: 500, path: [said("Webhook: new order", { automated: true })] },
+    }), "bot", 100, (threadId) => threadId !== "run", undefined, (threadId) => threadId !== "main");
+    expect(read).toEqual([
+      { threadId: "side", scoped: true, lines: [{ by: "person", text: "arr and mrr" }, { by: "bot", text: "Here." }] },
+      { threadId: "main", lines: [{ by: "person", text: "mrr?" }, { by: "bot", text: "$12k." }] },
+    ]);
   });
 });
 
@@ -218,7 +264,41 @@ describe("the dream prompt and its answer", () => {
   });
 
   it("reads nothing out of an answer that is not JSON", () => {
-    expect(parseDream("I could not find anything.", 3, 0)).toEqual({ learned: [], outdated: [], ideas: [] });
+    expect(parseDream("I could not find anything.", 3, 0)).toEqual({ learned: [], outdated: [], ideas: [], usual: [], declined: [] });
+  });
+
+  it("parses usual and declined", () => {
+    const answer = parseDream(JSON.stringify({
+      usual: [
+        { text: "MRR and ARR", from: [1, 2], evidence: ["mrr?", "arr and mrr"] },
+        { text: "No quotes", from: [1] },
+        { text: "Cites nothing real", from: [9], evidence: ["x"] },
+        ...Array.from({ length: 5 }, (_, i) => ({ text: `Filler ${i}`, from: [1], evidence: ["mrr?"] })),
+      ],
+      declined: [{ text: "The weekly MRR email", from: [2], evidence: ["no thanks, not today"] }, { text: "", from: [1], evidence: ["x"] }],
+    }), 2, 0);
+    expect(answer.usual[0]).toEqual({ text: "MRR and ARR", from: [1, 2], evidence: ["mrr?", "arr and mrr"] });
+    expect(answer.usual).toHaveLength(MAX_USUAL);
+    expect(answer.usual.map((item) => item.text)).not.toContain("No quotes");
+    expect(answer.declined).toEqual([{ text: "The weekly MRR email", from: [2], evidence: ["no thanks, not today"] }]);
+  });
+
+  it("keeps a usual ask from one conversation (the file's count gates the offer)", () => {
+    const answer = parseDream(JSON.stringify({ usual: [{ text: "MRR and ARR", from: [1], evidence: ["mrr?"] }] }), 2, 0);
+    expect(answer.usual).toEqual([{ text: "MRR and ARR", from: [1], evidence: ["mrr?"] }]);
+  });
+
+  it("marks a chat that keeps its own notes as good only for usual or declined", () => {
+    const prompt = dreamPrompt({ botName: "Scout", today: "2026-10-22", conversations: [conversations[0]!, { ...conversations[1]!, scoped: true }], notebook: [] });
+    expect(prompt).toContain('Conversation 1 ("Drafts"):');
+    expect(prompt).toContain("Conversation 2 (this chat keeps its own notes: never cite it for learned or outdated):");
+  });
+
+  it("asks for usual asks and declines beside the current ones", () => {
+    const prompt = dreamPrompt({ botName: "Scout", today: "2026-10-22", conversations, notebook: [], usual: "MRR and ARR" });
+    expect(prompt).toContain("usual:");
+    expect(prompt).toContain("declined:");
+    expect(prompt).toContain("MRR and ARR");
   });
 });
 
@@ -233,7 +313,6 @@ describe("dreaming in the upkeep loop", () => {
   let sinces: number[];
   let aboutMeAdded: string[];
 
-  let dreamer: string | undefined;
   const upkeep = (conversations = true) => createMemoryUpkeep({
     bots: () => [BOT],
     bot: (id) => (id === BOT.id ? BOT : undefined),
@@ -244,12 +323,10 @@ describe("dreaming in the upkeep loop", () => {
     ...(conversations ? { conversations: (_botId: string, since: number) => { sinces.push(since); return chats; } } : {}),
     quietMs: () => 60_000,
     tidyHour: () => 3,
-    dreamer: () => dreamer,
     now: () => clock,
   });
 
   beforeEach(() => {
-    dreamer = undefined;
     closeMessageDb();
     rmSync(DATA_DIR, { recursive: true, force: true });
     rmSync(WORKSPACES_DIR, { recursive: true, force: true });
@@ -397,7 +474,6 @@ describe("dreaming in the upkeep loop", () => {
       conversations: () => { throw new Error("store unavailable"); },
       quietMs: () => 60_000,
       tidyHour: () => 3,
-      dreamer: () => BOT.id,
       now: () => clock,
       log: (line) => logged.push(line),
     });
@@ -405,14 +481,13 @@ describe("dreaming in the upkeep loop", () => {
     expect(logged.some((line) => line.includes("dream failed") && line.includes("store unavailable"))).toBe(true);
   });
 
-  it("dreams on its own once a night, only as the dreamer, after the tidy hour and while the bot is free", async () => {
+  it("a bot that is not the owner dreams", async () => {
+    await upkeep().tick();
+    expect(prompts).toHaveLength(1);
+  });
+
+  it("dreams on its own once a night, after the tidy hour and while the bot is free", async () => {
     const loop = upkeep();
-    await loop.tick();
-    expect(prompts).toHaveLength(0);
-    dreamer = "someone-else";
-    await loop.tick();
-    expect(prompts).toHaveLength(0);
-    dreamer = BOT.id;
     clock = new Date(2026, 9, 22, 2, 0);
     await loop.tick();
     expect(prompts).toHaveLength(0);
@@ -430,6 +505,91 @@ describe("dreaming in the upkeep loop", () => {
     chats = chats.slice(0, 1);
     await loop.tick();
     expect(prompts).toHaveLength(1);
+  });
+
+  const usualAsks = () => parseUsualAsks(readMemoryTopic(BOT.id, "usual-asks.md") ?? "");
+  const usualRows = async () => {
+    await flushMemoryJournal(BOT.id);
+    return readMemoryJournal(BOT.id, 20).filter((row) => row.via === "dream" && row.path === "memory/usual-asks.md");
+  };
+
+  it("a dream merges usual asks into memory/usual-asks.md and journals it", async () => {
+    chats = [
+      { threadId: "main", day: "2026-10-21", lines: [{ by: "person", text: "mrr?" }] },
+      { threadId: "main", day: "2026-10-20", lines: [{ by: "person", text: "arr and mrr" }, { by: "bot", text: "Want the inbox summary too?" }, { by: "person", text: "no thanks, not today" }] },
+    ];
+    answers.push(JSON.stringify({
+      usual: [
+        { text: "MRR and ARR", from: [1, 2], evidence: ["mrr?", "arr and mrr"] },
+        { text: "A letter to the landlord", from: [2], evidence: ["write to my landlord"] },
+      ],
+      declined: [{ text: "Inbox summary", from: [2], evidence: ["no thanks, not today"] }],
+    }));
+    writeMemoryTopic(BOT.id, "usual-asks.md", "---\ntitle: Usual asks\n---\n\nNote to self: ask about churn too\n");
+    await upkeep().dream(BOT.id);
+    expect(usualAsks()).toEqual([{ text: "MRR and ARR", seen: 2, last: "2026-10-22" }]);
+    expect(readMemoryTopic(BOT.id, "usual-asks.md")).toContain("Note to self: ask about churn too");
+    expect(listMemoryTopics(BOT.id).map((topic) => topic.name)).toContain("usual-asks.md");
+    expect(memoryTopicIndex(BOT.id)).not.toContain("usual-asks");
+    const rows = await usualRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.actor).toBe("upkeep");
+  });
+
+  it("drops a learned or outdated note citing a chat that keeps its own notes, and counts a usual ask from any 1:1 chat", async () => {
+    ensureWorkspace(BOT.id);
+    writeMemoryFile(BOT.id, "# Memory\n\n- 2026-09-01 · The person lives in Pune\n");
+    chats = [
+      { threadId: "main", day: "2026-10-21", lines: [{ by: "person", text: "Drafts under 100 words. mrr?" }] },
+      { threadId: "main", day: "2026-10-20", lines: [{ by: "person", text: "Again, drafts under 100 words" }] },
+      { threadId: "side", scoped: true, lines: [{ by: "person", text: "arr and mrr. I moved to Bangalore" }] },
+      { threadId: "other", scoped: true, lines: [{ by: "person", text: "mrr again" }] },
+    ];
+    const before = memory();
+    answers.push(JSON.stringify({
+      learned: [
+        { text: "The person wants drafts under 100 words", from: [1, 2], evidence: ["Drafts under 100 words", "drafts under 100 words"], confidence: 0.9 },
+        { text: "The person asks about MRR", from: [1, 4], evidence: ["mrr?", "mrr again"], confidence: 0.9, aboutUser: true },
+      ],
+      outdated: [{ line: 0, now: "The person lives in Bangalore", from: [3], evidence: ["I moved to Bangalore"] }],
+      usual: [{ text: "MRR and ARR", from: [1, 3, 4], evidence: ["mrr?", "arr and mrr", "mrr again"] }],
+    }));
+    const report = await upkeep().dream(BOT.id);
+    expect(report.learned.map((item) => item.text)).toEqual(["The person wants drafts under 100 words"]);
+    expect(report.outdated).toEqual([]);
+    expect(aboutMeAdded).toEqual([]);
+    expect(memory()).toContain(before.trim());
+    expect(memory()).not.toContain("Bangalore");
+    expect(usualAsks()).toEqual([{ text: "MRR and ARR", seen: 3, last: "2026-10-22" }]);
+    expect(await usualRows()).toHaveLength(1);
+  });
+
+  it("a second dream adds to the counts instead of rewriting", async () => {
+    chats = [
+      { threadId: "main", day: "2026-10-21", lines: [{ by: "person", text: "mrr?" }] },
+      { threadId: "main", day: "2026-10-20", lines: [{ by: "person", text: "arr and mrr. And the inbox summary" }] },
+    ];
+    answers.push(JSON.stringify({ usual: [
+      { text: "MRR and ARR", from: [1, 2], evidence: ["mrr?", "arr and mrr"] },
+      { text: "Inbox summary", from: [2], evidence: ["the inbox summary"] },
+    ] }));
+    await upkeep().dream(BOT.id);
+    clock = new Date(2026, 9, 23, 10, 0);
+    chats = [
+      { threadId: "main", day: "2026-10-23", lines: [{ by: "person", text: "mrr pls" }, { by: "bot", text: "Inbox summary as well?" }, { by: "person", text: "no thanks, not today" }] },
+      { threadId: "other", lines: [{ by: "person", text: "hi" }] },
+    ];
+    answers.push(JSON.stringify({
+      usual: [{ text: "mrr and ARR", from: [1], evidence: ["mrr pls"] }],
+      declined: [{ text: "Inbox summary", from: [1], evidence: ["no thanks, not today"] }],
+    }));
+    await upkeep().dream(BOT.id);
+    expect(prompts[1]).toContain("MRR and ARR");
+    expect(usualAsks()).toEqual([{ text: "MRR and ARR", seen: 3, last: "2026-10-23" }]);
+    expect(await usualRows()).toHaveLength(2);
+    answers.push("{}");
+    await upkeep().dream(BOT.id);
+    expect(await usualRows()).toHaveLength(2);
   });
 
   it("offers the last dream's ideas for a day, then drops them", async () => {

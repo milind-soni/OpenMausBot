@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { capturePrompt, heldBySkill } from "./memory-capture.ts";
+import { capturePrompt, heldBySkill, parseCandidates } from "./memory-capture.ts";
 import { dreamPrompt } from "./memory-dream.ts";
 import { createMemoryUpkeep, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
@@ -32,7 +32,10 @@ const SKILL = [
 describe("a rule for how to do one kind of task", () => {
   it("is left out of capture and dream, which keep preferences for every task", () => {
     const capture = capturePrompt({ botName: "Scout", turns: [{ person: RULE, bot: "Done." }], notebook: "", today: "2026-12-03" });
-    expect(capture).toContain("A lasting rule for how to do one kind of task (the sections, order, required fields, steps or format of a recap, report, email or the like: \"from now on, structure meeting recaps…\") is a task rule the assistant keeps in that task's skill, never a memory item: leave it out.");
+    expect(capture).toContain("is never a memory item. Give it as an item of kind \"routine\" (steps to follow for a kind of request) or \"correction\" (a fix to how the assistant did a recurring task), with \"task\"");
+    expect(capture).toContain("A fix tied to one item (\"just this one\", \"only here\") is left out.");
+    expect(capture).toContain("a routine or correction item is the exception");
+    expect(parseCandidates(JSON.stringify([{ text: "Decisions first", kind: "routine", evidence: "decisions first" }, { text: "Decisions first", kind: "correction", evidence: "decisions first" }]), "2026-12-03")).toEqual([]);
     expect(capture).toContain("Keep a preference only when it holds for every task");
     const dream = dreamPrompt({ botName: "Scout", today: "2026-12-03", conversations: [], notebook: [] });
     expect(dream).toContain("how they like answers in general, across their tasks (length, tone)");

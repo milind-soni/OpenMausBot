@@ -7,6 +7,7 @@ import { alwaysCore, isExpired, isMemoryDate, isRetired, parseMemoryEntries, und
 import { parseTopicHeader, readTopicHead, renderTopicIndex } from "./memory-topics.ts";
 import { indexMemoryFile, indexedMemoryFiles, recallMemory, removeMemoryFile, type MemoryHit, type SearchMode } from "./message-db.ts";
 import { redactSecretsInText } from "./redact.ts";
+import { USUAL_ASKS_FILE } from "./usual-asks.ts";
 
 import { DATA_DIR } from "./config.ts";
 
@@ -682,7 +683,9 @@ export const MEMORY_ROUTING_GUIDANCE =
 
 export function memoryTopicIndex(botId: string): string {
   const dir = join(workspaceDir(botId), "memory");
-  return renderTopicIndex(listMemoryTopics(botId).map((topic) => ({ name: topic.name, header: parseTopicHeader(readTopicHead(join(dir, topic.name))) })));
+  // Usual asks are read when the person comes back, never listed to every turn or offered as a filing target.
+  return renderTopicIndex(listMemoryTopics(botId).filter((topic) => topic.name !== USUAL_ASKS_FILE)
+    .map((topic) => ({ name: topic.name, header: parseTopicHeader(readTopicHead(join(dir, topic.name))) })));
 }
 
 export const REMEMBER_AND_FORGET =

@@ -257,6 +257,23 @@ off. It keeps the notes in shape without the bot having to decide to:
   pass in core memory, and none in a core file of fewer than five. Topic files
   may reconcile one pair even with two entries; writes recheck for concurrent edits. The archive is written before
   the file it came from, so undoing the newest change never loses a line.
+- **Nightly dream.** Every bot with Memory upkeep on, after the tidy-up and
+  never while it is working, reads the person's lines in all their 1:1 chats with
+  it since its last dream in one model call, when there are at least two
+  conversations (the newest 20). Usual asks are learned from every 1:1 chat. A
+  chat other than the main one keeps its own notes, so the dream marks it and
+  never learns a fact or updates a note from it: a learned or outdated line
+  citing one is dropped in code. Each chat is read as one conversation per day,
+  and days an earlier dream read are not read again.
+  Only the person's own words in their own chats count: rooms, routine runs,
+  hand-offs, webhooks, API turns, automated lines and other bots never do. The dream keeps
+  patterns that show across conversations (the checks are below), and
+  counts the person's **usual asks** — the kinds of request they keep making
+  (a report, a number, a check) — in `memory/usual-asks.md`, one line each:
+  `- MRR and ARR · seen 4 · last 2026-12-10`. Each dream adds the number of
+  days it saw an ask to its count; an offer the person turned down, or an ask
+  not seen for 30 days, is dropped. The owner bot's ideas from the dream go
+  into the brief.
 - **A heavy bot.** When the person's own text a bot loads every turn (memory,
   its instructions, About me, rules for every bot, a department's shared
   context) passes 24 KB, and at least 8 KB of it is memory, the bot's
@@ -321,6 +338,8 @@ calls. There is no Settings screen for this yet, and Settings still describes
 each engine by its own abilities: the line under **Learn skills
 automatically** that says bots on an engine won't learn skills this way does
 not know about the helper.
+
+Automatic skill review is on by default; `features.skillReview: false` turns it off.
 
 **What leaves the bot's provider.** With a helper set, the text those jobs
 read is sent to the helper's provider, which may not be the one the bot runs
@@ -553,3 +572,25 @@ language of the chat. Unsupported entries are skipped. An outdated note stays
 unchanged when its replacement fails the check. Entries that look like secrets
 are rejected with the existing secret detector. These checks also apply before
 a dream adds a fact to About me. They do not merge notes into summaries.
+A usual ask or a turned-down offer passes the same checks, except that its
+quote may be a question, since asking is how a request is made; a quote
+shorter than three characters or inside a "suppose…" or "what if…" sentence
+still fails. `memory/usual-asks.md` is left out of the topic list every turn
+sees and that capture, organizing and the dream file into, the nightly tidy-up
+never checks or rewrites it, and no step files a note there; it still shows in the Memory panel, and lines in it that are not
+asks are kept when the dream rewrites it.
+
+## When you come back
+
+On a 1:1 turn the owner started, two short notes can ride in front of their
+message (never in the system prompt), marked as a note from OpenMausBot and
+placed before any recalled passages. The owner's own paired phone or browser
+(a full-access pairing, on a server only they sign in to) counts as the owner here,
+in capture, in the dream and for About me. A teammate on a shared bot, a guest,
+a chat-only pairing or a guest on a personal Cloud never gets them. A rule the owner stated that the bot did not
+save is repeated, at most twice, and only while bots may write skills. After six hours away, up to three of their
+usual asks from `memory/usual-asks.md` (seen three or more times, last seen in
+the past 30 days) are offered in one line, only when the message is a short greeting
+(five words or fewer, nothing attached); the bot never runs them unasked.
+Rooms, routines, webhooks, other bots, continuations and automatic-recovery resends get neither, and neither appears
+when memory is off for the bot.

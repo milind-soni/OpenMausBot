@@ -8,6 +8,8 @@ import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
+import { COMING_BACK_CLOSE, COMING_BACK_OPEN } from "../host/coming-back.ts";
+import { RECALL_CLOSE, RECALL_OPEN, withRecalled } from "../recall.ts";
 
 describe("OpenAICompatDriver", () => {
   const savedUrl = process.env.OPENAI_COMPAT_URL;
@@ -1076,6 +1078,16 @@ describe("OpenAICompatDriver", () => {
         previous = messages;
         transcript.push({ role: "user", text: typed }, { role: "assistant", text: "hi" });
       }
+      await done();
+    });
+
+    it("matches a turn sent with the coming-back note and a recall block in front to its typed text", async () => {
+      const { send, done } = await fixture();
+      const recalled = [`${COMING_BACK_OPEN}\nThe person is back after a while.\n${COMING_BACK_CLOSE}`, `${RECALL_OPEN}\n\n[1] your main chat (2026-12-10): tea\n${RECALL_CLOSE}`].join("\n\n");
+      const first = await send({ text: clock("00") + withRecalled(recalled, "hello"), recalled, volatile: "Memory: likes tea.", transcript: [] });
+      const second = await send({ text: clock("01") + "next", volatile: "Memory: likes tea.", transcript: [{ role: "user", text: "hello" }, { role: "assistant", text: "hi" }] });
+      // the first request replays byte for byte, note and recall included: its record matched the typed "hello"
+      expect(second.slice(0, first.length)).toEqual(first);
       await done();
     });
 

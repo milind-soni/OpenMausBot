@@ -4,12 +4,13 @@ import { join } from "node:path";
 import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, newCandidates, parseCandidates, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
+import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, missedRules, newCandidates, parseCandidates, parseRuleSignals, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn, type RuleSignal } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
 import { mergeTopicText } from "./memory-topics.ts";
 import { isForgotten } from "./profile-learned.ts";
+import { nextUsualAsks, parseUsualAsks, USUAL_ASKS_FILE } from "./usual-asks.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
@@ -68,14 +69,16 @@ export interface UpkeepDeps {
   restoreTurn?: (botId: string, threadId: string, turnId: string) => CaptureTurn | null;
   /** The person's chats with a bot since a time, for a dream; without it a bot cannot dream. */
   conversations?: (botId: string, since: number) => DreamConversation[];
-  /** The one bot that dreams tonight, if any: its ideas go into the person's brief. */
-  dreamer?: () => string | undefined;
   quietMs: () => number;
   tidyHour: () => number;
   writing?: <T>(botId: string, write: () => T) => T | Promise<T>;
   /** The bot's learned skills that hold the person's own rules, whole: a preference one of them already holds is a task
    * rule, not a memory. */
   skillTexts?: (botId: string) => readonly string[];
+  /** Whether a skill change was proposed or made in these turns: the bot already acted on what the person said. */
+  skillChangedIn?: (botId: string, threadId: string, turnIds: readonly string[]) => boolean;
+  /** A rule the person stated in a 1:1 chat that no skill holds and the turn did not record. */
+  missedRule?: (botId: string, rule: RuleSignal) => void;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -488,6 +491,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       if (item.candidate.kind === "preference" && heldBySkill([item.candidate.evidence ?? "", item.candidate.text], skillTexts)) return [];
       return [{ ...item, aboutMe: item.aboutMe && statedInConversation(item.candidate, turns, true) }];
     });
+    const signals = parseRuleSignals(answer);
+    // A reminder that fails to queue must never cost the batch its facts.
+    try {
+      const changed = (threadId: string, turnIds: readonly string[]) => deps.skillChangedIn?.(id, threadId, turnIds) ?? false;
+      for (const rule of missedRules(conversations, still, signals, skillTexts, changed)) deps.missedRule?.(id, rule);
+    } catch (error) {
+      log(`memory upkeep: could not queue a missed rule for ${id}: ${(error as Error).message}`);
+    }
     const { added, topics } = await writing(id, () => {
       let added = 0;
       let topics = 0;
@@ -705,7 +716,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     let topicsDeferred = 0;
     let topicCursor = loaded().bots[botId]?.topicCursor;
     const deadline = Date.now() + MODEL_TIMEOUT_MS;
-    const topics = listMemoryTopics(botId).filter(topic => topic.name !== ARCHIVE_TOPIC).sort((a, b) => a.name.localeCompare(b.name));
+    const topics = listMemoryTopics(botId).filter(topic => topic.name !== ARCHIVE_TOPIC && topic.name !== USUAL_ASKS_FILE).sort((a, b) => a.name.localeCompare(b.name));
     const cursorAt = topics.findIndex(topic => topic.name === topicCursor) + 1;
     for (const topic of [...topics.slice(cursorAt), ...topics.slice(0, cursorAt)]) {
       const path = `memory/${topic.name}`;
@@ -799,7 +810,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const today = memoryDate(now());
     const first = readRaw(botId, "MEMORY.md") ?? "";
     const notebook = contradictionCandidates(first, today);
-    const answer = await ask(botId, engine, dreamPrompt({ botName: bot.name, today, conversations, notebook, topics: memoryTopicIndex(botId) }), DREAM_TIMEOUT_MS);
+    const usualPath = `memory/${USUAL_ASKS_FILE}`;
+    const usual = parseUsualAsks(readRaw(botId, usualPath) ?? "").map((item) => item.text).join("\n");
+    const answer = await ask(botId, engine, dreamPrompt({ botName: bot.name, today, conversations, notebook, topics: memoryTopicIndex(botId), usual }), DREAM_TIMEOUT_MS);
     if (cancelled(started) || !upkeepEnabled(deps.bot(botId))) return report("Memory upkeep was stopped, switched off or paused during the dream; no changes were made.", conversations.length);
     if (answer === null) {
       const late = report("The dream did not answer in time.", conversations.length);
@@ -810,6 +823,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const skillTexts = deps.skillTexts?.(botId) ?? [];
     dreamt.learned = dreamt.learned.filter((item) => checkDreamFacts(item.text, item.from, item.evidence, conversations) && !isForgotten(item.text) && !heldBySkill([...item.evidence ?? [], item.text], skillTexts));
     dreamt.outdated = dreamt.outdated.filter((item) => checkDreamFacts(item.now, item.from, item.evidence, conversations) && !isForgotten(item.now));
+    const askKept = (item: { text: string; from: number[]; evidence: string[] }) => checkDreamFacts(item.text, item.from, item.evidence, conversations, true) && !isForgotten(item.text);
+    dreamt.usual = dreamt.usual.filter(askKept);
+    dreamt.declined = dreamt.declined.filter(askKept);
     const source = `dream across ${conversations.length} chats`;
     // Re-read inside the write: if the notes changed after the prompt, its line numbers are stale.
     const written = await writing(botId, () => {
@@ -831,6 +847,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         ...(item.topicAliases ? { topicAliases: item.topicAliases } : {}),
       }));
       const { kept } = candidates.length ? fileCandidates(botId, candidates, { source, via: "dream" }) : { kept: [] };
+      const usualBefore = readRaw(botId, usualPath);
+      const usualAfter = nextUsualAsks(usualBefore, dreamt.usual.map((item) => ({ text: item.text, count: item.from.length })), dreamt.declined.map((item) => item.text), today);
+      if (usualAfter !== usualBefore) {
+        try {
+          writeMemoryTopic(botId, USUAL_ASKS_FILE, usualAfter!);
+          recordMemoryChange(botId, { path: usualPath, actor: "upkeep", via: "dream", before: usualBefore, after: readRaw(botId, usualPath) });
+        } catch (error) {
+          log(`memory upkeep: usual asks not saved for ${botId}: ${(error as Error).message}`);
+        }
+      }
       return { outdated, kept, stale };
     });
     const aboutUser = dreamt.learned.filter((item) => item.aboutUser).map((item) => item.text);
@@ -863,7 +889,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
   function dreamDue(botId: string): boolean {
     const current = now();
     const saved = loaded().bots[botId];
-    if (deps.dreamer?.() !== botId || !deps.conversations || current.getHours() < deps.tidyHour()) return false;
+    if (!deps.conversations || current.getHours() < deps.tidyHour()) return false;
     if (saved?.lastDream && memoryDate(new Date(saved.lastDream.at)) >= memoryDate(current)) return false;
     return deps.conversations(botId, dreamSince(botId, current.getTime())).length >= DREAM_MIN_CONVERSATIONS;
   }

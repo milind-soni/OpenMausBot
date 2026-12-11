@@ -311,8 +311,6 @@ export function createProactive(deps: ProactiveDeps) {
     },
     /** The brief is on: the proactive bot's briefing routine is. */
     briefOn: watching,
-    /** Only the owner dreams, and only while its brief is on: at most one model call a night, with no switch of its own. */
-    dreamer: (): string | undefined => (watching() ? owner()?.id : undefined),
     /** Not now on the add-a-key suggestion; the inbox connected now is remembered with it. */
     suggestionNotNow: (threadId: string, messageId: string, auth: RequestAuth) => {
       const address = checks.address();

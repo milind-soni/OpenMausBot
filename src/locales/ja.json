@@ -4038,7 +4038,7 @@
   "settings.experimental.skillAuthoringDetail": "既定ではオンです。検証カードからボットの検証実行をスキルとして保存するか、対応するボットに /create-verification-skill の実行を依頼してください。作成・変更されたスキルはチャットに「元に戻す」とともに表示されます。",
   "settings.experimental.skillAuthoringAria": "ボットによるスキルの作成を許可",
   "settings.experimental.skillReview": "スキルを自動で学習する",
-  "settings.experimental.skillReviewDetail": "既定ではオフです。会話の中でボットが十分な数のツール操作を実行すると、バックグラウンドでその会話を振り返り、自分のスキルを作成または改善することがあります。振り返りにはボットの AI を使い、支出上限に計上されます。変更はそれぞれ、チャットに「元に戻す」とともに表示されます。",
+  "settings.experimental.skillReviewDetail": "既定ではオンです。会話の中でボットが十分な数のツール操作を実行すると、バックグラウンドでその会話を振り返り、自分のスキルを作成または改善することがあります。振り返りにはボットの AI を使い、支出上限に計上されます。変更はそれぞれ、チャットに「元に戻す」とともに表示されます。",
   "settings.experimental.skillReviewNeedsAuthoring": "先に「ボットが自分のスキルを作成できるようにする」をオンにしてください。",
   "settings.experimental.skillReviewAria": "ボットによるスキルの自動学習を許可",
   "settings.experimental.skillReviewSteps": "振り返りまでのツール操作数",
