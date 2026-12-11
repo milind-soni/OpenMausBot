@@ -19,7 +19,7 @@ import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
 import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
-import { movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
+import { heldInProfile, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
 import { installTeamMove } from "./team-move-main.mjs";
@@ -170,6 +170,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     onChange: () => send.publish(), log });
   const journal = kept ?? jsonFile(journalFile);
   const keep = keptChoice ?? jsonFile(() => join(dirname(journalFile()), "one-home-keep.json"));
+  /** The place opened last (home-places.mjs): a profile there is the one used, as keep takes a profile as home. */
+  const lastPlace = jsonFile(() => join(dirname(journalFile()), "home-place.json"));
   /** The profile that is this computer's own copy now (one-home-stayed.mjs), or null. */
   const stayed = () => stayedProfile(journal.read());
   const status = () => moveStatus({ journal: parseJournal(journal.read()), state: account()?.state(), kept: home.keeps(), facts: home.facts(), now: Date.now(), version });
@@ -328,10 +330,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     lastInput: typed,
     ownCopy: () => clean?.ownCopy() ?? true,
-    // The profile that holds the bots that moved, the one that runs first: turning keep on takes it as home
-    // (one-home-stayed.mjs).
-    stays: () => (dataDir ? movedBotsProfile({ dataDir: dataDir(), running: clean?.profile() ?? null }) : null),
-    heldInProfile: () => Boolean(dataDir) && movedBotsProfile({ dataDir: dataDir() }) !== null,
+    // The profile that holds the bots that moved, the one open or else the one opened last (home-place.json): turning
+    // keep on takes it as home (one-home-stayed.mjs).
+    stays: () => (dataDir ? movedBotsProfile({ dataDir: dataDir(), running: clean?.profile() ?? null, remembered: lastPlace.read()?.profile ?? null }) : null),
+    heldInProfile: () => Boolean(dataDir) && heldInProfile({ dataDir: dataDir() }),
     onChange: () => { send.publish(); report.changed(); void moveLink(); },
   });
 

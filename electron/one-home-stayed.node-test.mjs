@@ -9,7 +9,7 @@ import { profileDir } from "./clean-workspace.mjs";
 import { createOneHome, KEPT_MS, QUIET_MS } from "./one-home.mjs";
 
 const HOUR = 60 * 60_000;
-import { holdsMovedBots, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
+import { heldInProfile, holdsMovedBots, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const DAY = 24 * 60 * 60_000;
@@ -59,7 +59,7 @@ function stuck(t, { phase = "done", journal = {}, profileBots = BOTS, changedAft
 
 test("a profile holds the moved bots only when restored from them and changed since the move", (t) => {
   assert.equal(holdsMovedBots({ dataDir: stuck(t).own, id: "default" }), true);
-  assert.equal(movedBotsProfile({ dataDir: stuck(t).own }), "default");
+  assert.equal(heldInProfile({ dataDir: stuck(t).own }), true);
   const cases = {
     "not frozen": { marker: false },
     "a fresh profile with bots of its own": { profileBots: ["n1", "n2"] },
@@ -69,14 +69,14 @@ test("a profile holds the moved bots only when restored from them and changed si
   for (const [name, options] of Object.entries(cases)) {
     const w = stuck(t, options);
     assert.equal(holdsMovedBots({ dataDir: w.own, id: "default" }), false, name);
-    assert.equal(movedBotsProfile({ dataDir: w.own }), null, name);
+    assert.equal(heldInProfile({ dataDir: w.own }), false, name);
   }
   assert.equal(holdsMovedBots({ dataDir: stuck(t).own, id: "../x" }), false, "never a path");
 });
 
 /** One app run's one-home on these files: My Cloud ready and paid for (unless `cloud` says otherwise), a newer app than
  * the move's, the clock a day past the 30 days, and `running` the profile whose server runs (null: the frozen copy). */
-async function start(w, { running = "default", cloud = {}, gone = null, failOff = false, keepOn = false, copy = () => ({ kept: "/support/My Cloud copies/My Cloud.ombbackup" }) } = {}) {
+async function start(w, { running = "default", remembered = null, cloud = {}, gone = null, failOff = false, keepOn = false, copy = () => ({ kept: "/support/My Cloud copies/My Cloud.ombbackup" }) } = {}) {
   const did = { lent: [], moves: [], forgot: 0, unfrozen: 0, staged: 0, brought: 0, off: [], restarts: 0, copies: [], timers: [], logs: [] };
   const clock = w.journal.doneAt + KEPT_MS + DAY + QUIET_MS;
   const home = createOneHome({
@@ -90,11 +90,11 @@ async function start(w, { running = "default", cloud = {}, gone = null, failOff 
     },
     session: async () => ({ call: async (method, route, body) => { did.off.push(body.keys); return failOff ? { ok: false, status: 500, body: {} } : { ok: true, status: 200, body: { v: 1, off: [] } }; }, close: async () => {} }),
     keepHome: { stage: async () => { did.staged++; return { staged: true, switches: {} }; }, bring: async () => { did.brought++; return { restored: "r" }; },
-      keep: async () => { did.copies.push("going on"); return copy(); } },
-    again: { bring: async () => { did.brought++; return { restored: "r", switches: {} }; }, keep: async () => { did.copies.push("ended"); return copy(); } },
+      keep: async (origin) => { did.copies.push(`going on ${origin}`); return copy(); } },
+    again: { bring: async () => { did.brought++; return { restored: "r", switches: {} }; }, keep: async (origin) => { did.copies.push(`ended ${origin}`); return copy(); } },
     gone: async () => gone,
-    stays: () => movedBotsProfile({ dataDir: w.own, running }),
-    heldInProfile: () => movedBotsProfile({ dataDir: w.own }) !== null,
+    stays: () => movedBotsProfile({ dataDir: w.own, running, remembered }),
+    heldInProfile: () => heldInProfile({ dataDir: w.own }),
     lend: async (projects) => { did.lent.push(projects); },
     reportKept: async () => true,
     restart: () => { did.restarts++; },
@@ -242,18 +242,62 @@ test("keep turned on while My Cloud sleeps chooses the profile then: a relaunch 
   assert.equal(w.fingerprint(), before, "the frozen copy and the profile are as they were");
 });
 
-test("keep turned on from the frozen copy's page still takes the profile that holds the moved bots", async (t) => {
+/** Another profile beside "default": with the moved bots restored (`moved`), changed `ago` before now. */
+function another(w, id, { moved = true, ago = 0 } = {}) {
+  const dir = profileDir(w.own, id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "bots.json"), JSON.stringify((moved ? BOTS : ["n1"]).map((bot) => ({ id: bot, name: bot }))));
+  const at = (Date.now() - ago) / 1000;
+  utimesSync(join(dir, "bots.json"), at, at);
+}
+
+test("keep turned on from the frozen copy's page takes the profile opened last, when it holds the moved bots", async (t) => {
   const w = stuck(t);
-  const did = await start(w, { running: null, keepOn: true });
+  const did = await start(w, { running: null, remembered: "default", keepOn: true });
   assert.deepEqual([did.staged, did.unfrozen, did.brought], [0, 0, 0]);
   assert.equal(stayedProfile(w.journal), "default");
+});
+
+test("of two profiles that hold the moved bots, the one opened last is home, not the one changed last", async (t) => {
+  const w = stuck(t);
+  another(w, "work", { moved: false });
+  another(w, "old-look", { ago: 0 });
+  await start(w, { running: "work", remembered: "default", keepOn: true });
+  assert.equal(stayedProfile(w.journal), "default");
+});
+
+test("keep turned on while neither the profile open nor the one opened last holds the moved bots: nothing runs, and the log says why", async (t) => {
+  const w = stuck(t);
+  another(w, "work", { moved: false });
+  const before = w.fingerprint();
+  for (const options of [{ running: null }, { running: "work", remembered: "work" }]) {
+    const did = await start(w, { ...options, keepOn: true });
+    assert.deepEqual([did.staged, did.unfrozen, did.brought, did.copies, did.off], [0, 0, 0, [], []], JSON.stringify(options));
+    assert.equal(w.journal.profile, undefined);
+    assert.match(did.logs.join("\n"), /not the one open or opened last/);
+  }
+  assert.equal(w.fingerprint(), before, "My Cloud never comes over the frozen copy");
+  // The person opens the profile they use, and the next run takes it.
+  await start(w, { running: "default" });
+  assert.equal(stayedProfile(w.journal), "default");
+});
+
+test("too little room on the disk for My Cloud's copy stops the bring-home, with the reason, before anything changes", async (t) => {
+  const w = stuck(t);
+  w.keep = { v: 1, on: true, at: 2 };
+  await start(w, { copy: () => ({ short: { need: 60 * 1024 ** 3, free: 10 * 1024 ** 3 } }) });
+  assert.equal(w.journal.phase, "keeping");
+  assert.equal(w.journal.failure?.code, "stopped");
+  assert.match(w.journal.error, /10\.0 GB free.*60\.0 GB/);
+  const again = await start(w);
+  assert.deepEqual([again.copies, again.off], [[], []], "nothing more until keep is turned off and on again");
 });
 
 test("My Cloud's data is kept first as a backup file to import, and its path logged; nothing changes until it is", async (t) => {
   const w = stuck(t);
   w.keep = { v: 1, on: true, at: 2 };
   const busy = await start(w, { copy: () => ({ later: 5 * 60_000 }) });
-  assert.deepEqual([busy.copies, busy.off], [["going on"], []], "My Cloud too busy to back itself up: nothing switched off yet");
+  assert.deepEqual([busy.copies, busy.off], [[`going on ${CLOUD}`], []], "My Cloud too busy to back itself up: nothing switched off yet");
   assert.equal(w.journal.phase, "keeping");
   delete w.journal.retryAt;
   const failed = await start(w, { copy: () => { throw new Error("My Cloud's backup could not be downloaded."); } });
@@ -261,7 +305,7 @@ test("My Cloud's data is kept first as a backup file to import, and its path log
   assert.equal(w.journal.phase, "keeping");
   delete w.journal.retryAt;
   const did = await start(w);
-  assert.deepEqual(did.copies, ["going on"]);
+  assert.deepEqual(did.copies, [`going on ${CLOUD}`]);
   assert.equal(w.journal.cloudCopy, "/support/My Cloud copies/My Cloud.ombbackup", "where it is stays in the journal");
   assert.match(did.logs.join("\n"), /My Cloud's data as it was is kept at \/support\/My Cloud copies\/My Cloud\.ombbackup/);
   assert.deepEqual(did.off, [["routine:r1", "app-event:e1"]]);
@@ -275,7 +319,7 @@ test("a Cloud that ended before the profile came home gives its copy by the Admi
   w.journal = { ...w.journal, phase: "keeping", keptFrom: "done", keptAt: w.journal.doneAt + KEPT_MS + DAY, profile: "default" };
   w.keep = { v: 1, on: true, at: 2 };
   const did = await start(w, { running: null, cloud: { ended: true, ready: false, origin: null, machine: null }, gone: "ended" });
-  assert.deepEqual([did.copies, did.off, did.unfrozen, did.brought], [["ended"], [], 0, 0]);
+  assert.deepEqual([did.copies, did.off, did.unfrozen, did.brought], [[`ended ${CLOUD}`], [], 0, 0]);
   assert.equal(stayedProfile(w.journal), "default");
 });
 

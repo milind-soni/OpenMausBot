@@ -191,11 +191,11 @@ export function arrivedCounts(here, there) {
  *   openLocal?(): void,
  *   lastInput?(): number,
  *   again?: { bring(): Promise<{ restored: string, switches: Record<string, boolean> } | { deleted: true } | { later: number }>,
- *     keep?(): Promise<{ kept: string } | { deleted: true } | { later: number }> },
+ *     keep?(origin: string): Promise<{ kept: string } | { deleted: true } | { later: number } | { short: { need: number, free: number } }> },
  *   keep?: { read(): unknown, write(value: unknown): void },
  *   keepHome?: { stage(): Promise<{ staged: true, switches: Record<string, boolean> } | { later: number } | { deleted: true }>,
  *     bring(): Promise<{ restored: string, switches: Record<string, boolean> } | { deleted: true } | { later: number }>,
- *     keep?(): Promise<{ kept: string } | { deleted: true } | { later: number }> },
+ *     keep?(origin: string): Promise<{ kept: string } | { deleted: true } | { later: number } | { short: { need: number, free: number } }> },
  *   installation?(): Promise<string | null>,
  *   stays?(): string | null,
  *   heldInProfile?(): boolean,
@@ -225,6 +225,8 @@ export function createOneHome(deps) {
   let noted = null, heldOff = false;
   /** The frozen copy was kept past its 30 days for a profile that holds its bots, said once in the log. */
   let heldSaid = false;
+  /** Keep is on while a profile that isn't open, nor opened last, holds the moved bots: said once in the log. */
+  let unchosenSaid = false;
   /** The other computer whose move into the same Cloud this one waits for (`deps.lease`), by its name ("" without one). */
   let queuedFor = null;
   /** No move has started, and the person is asked first which bots go (`deps.choosing`). */
@@ -711,11 +713,18 @@ export function createOneHome(deps) {
     if (!next.profile && !underWay(next)) {
       const profile = deps.stays?.() ?? null;
       if (profile) next = write({ ...next, profile });
+      // A profile holds the moved bots, but neither the one open nor the one opened last: which one is home is the
+      // person's to show, by opening it (and turning keep on again). My Cloud never comes over the frozen copy meanwhile.
+      else if (deps.heldInProfile?.()) {
+        if (!unchosenSaid) log("one home: a profile here holds the bots that moved, but not the one open or opened last; nothing comes home until that profile is open");
+        unchosenSaid = true;
+        return null;
+      }
     }
     if (next.profile) {
       if (!cloud?.ended && !cloud?.ready) return null;
       if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
-      return comeHomeIn(next, retry, cloud.ended === true);
+      return comeHomeIn(next, retry, cloud.ended === true, stop);
     }
     if (!deps.keepHome || !cloud?.ready) return null;
     if (next.retryAt > now()) { later(next.retryAt - now()); return null; }
@@ -765,7 +774,7 @@ export function createOneHome(deps) {
    * stop on My Cloud as for any bring-home, and the profile is this computer's home from then on. Nothing is staged,
    * restored or switched on here, and the frozen copy stays exactly as it is, frozen, as a safety copy. `ended`: My Cloud
    * ended meanwhile. */
-  async function comeHomeIn(journal, retry, ended = false) {
+  async function comeHomeIn(journal, retry, ended, stop) {
     let next = journal;
     if (!kept() && !underWay(next)) return null;
     // My Cloud's data as it is now, kept as a backup file to import whenever the person likes: whatever was done there
@@ -773,8 +782,12 @@ export function createOneHome(deps) {
     const source = ended ? deps.again : deps.keepHome;
     if (next.cloudCopy === undefined && source?.keep) {
       let copy;
-      try { copy = await source.keep(); } catch (error) { return retry(homeRetry(next), error); }
+      try { copy = await source.keep(next.cloud.origin); } catch (error) { return retry(homeRetry(next), error); }
       if ("later" in copy) return retry(copy.later);
+      if ("short" in copy) {
+        const gb = (bytes) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+        return stop(`this computer has ${gb(copy.short.free)} free, and keeping a copy of My Cloud first needs ${gb(copy.short.need)}`);
+      }
       if ("kept" in copy) log(`one home: My Cloud's data as it was is kept at ${copy.kept}, with its password beside it, to import in Settings whenever wanted`);
       next = write({ ...next, ...NO_FAILURE, cloudCopy: "kept" in copy ? copy.kept : null });
       if (!kept() && !underWay(next)) return null;
