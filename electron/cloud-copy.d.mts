@@ -1,0 +1,44 @@
+import type { CloudCopyPreview, CloudCopyState, CloudCopyView, CloudMoveCheck, CloudSendOutcome, CloudSendSnapshot } from "./cloud-send.mjs";
+
+export declare const NAMED_MAX: number;
+
+export interface CloudCopyKept {
+  v: 1;
+  /** Per account: the person's answer to the offer. */
+  asked: Record<string, "copy" | "no">;
+  started: { account: string; at: number } | null;
+  last: null | ({ account: string; seen?: true } & NonNullable<CloudCopyState["last"]>);
+}
+export function parseCopyState(value: unknown): CloudCopyKept;
+/** The automations that are on here and arrived switched off on My Cloud, by name. */
+export function onHereOffThere(automations: unknown): string[];
+
+export function createCloudCopy(deps: {
+  store: { read(): unknown; write(value: unknown): void };
+  send: { copy(): Promise<CloudSendOutcome>; checkCopy(options?: { stopped?(): boolean }): Promise<CloudMoveCheck>; snapshot?(): CloudSendSnapshot };
+  /** My Cloud by the Admin's verified word, whatever it says about moves. */
+  cloud(): null | { origin: string | null; account: string; ready: boolean; ended: boolean; verified?: boolean };
+  /** This computer has a move's journal, a bot or place move, or does not run its own copy. */
+  blocked(): boolean;
+  frozen(): Promise<boolean>;
+  bots(): Promise<number>;
+  /** What a copy would carry now, counted. */
+  counts?(): Promise<CloudCopyPreview | null>;
+  /** Whether the offer may come up by itself. */
+  asks?(): boolean;
+  release?(): Promise<void>;
+  onChange?(): void;
+  now?(): number;
+  log?(line: string): void;
+  t?(key: string, params?: Record<string, string | number>): string;
+}): {
+  look(): Promise<void>;
+  start(): Promise<void>;
+  view(): CloudCopyView | null;
+  running(): boolean;
+  preview(): Promise<CloudCopyPreview | null>;
+  state(): CloudCopyState;
+  decline(): void;
+  seen(): void;
+  close(): void;
+};

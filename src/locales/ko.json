@@ -8729,5 +8729,6 @@
   "app.liveHeld.tooManyFiles": "이 페이지는 더 이상 업데이트되지 않아요. 폴더에 파일이 너무 많아요.",
   "app.liveHeld.noIndex": "이 페이지는 더 이상 업데이트되지 않아요. 폴더에 index.html이 없어요.",
   "app.liveHeld.missing": "이 페이지는 더 이상 업데이트되지 않아요. 폴더가 옮겨지거나 삭제됐어요.",
-  "app.liveHeld.told": "{bot}에게 고쳐 달라고 요청했어요."
+  "app.liveHeld.told": "{bot}에게 고쳐 달라고 요청했어요.",
+  "cloudCopy.settings.group": "My Cloud로 복사"
 }

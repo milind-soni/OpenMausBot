@@ -4799,5 +4799,6 @@
   "app.liveHeld.tooManyFiles": "यह पेज अब अपडेट नहीं हो रहा: इसके फ़ोल्डर में बहुत ज़्यादा फ़ाइलें हैं।",
   "app.liveHeld.noIndex": "यह पेज अब अपडेट नहीं हो रहा: इसके फ़ोल्डर में index.html नहीं है।",
   "app.liveHeld.missing": "यह पेज अब अपडेट नहीं हो रहा: इसका फ़ोल्डर हटा दिया गया या कहीं और ले जाया गया।",
-  "app.liveHeld.told": "{bot} से इसे ठीक करने को कहा गया।"
+  "app.liveHeld.told": "{bot} से इसे ठीक करने को कहा गया।",
+  "cloudCopy.settings.group": "My Cloud पर कॉपी करें"
 }

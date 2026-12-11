@@ -30,6 +30,7 @@ import { withCheckFields } from "./routine-load.ts";
 import { routineOf, runsByRoutine } from "./routine-list.ts";
 import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import type { RouteContext } from "./routes/table.ts";
+import { copiedRoute } from "./cloud-send-lineage.ts";
 import { installLibrarySkill, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillReviewState, updateLibrarySkill, type SkillLibraryEntry } from "./skill-library.ts";
 import type { BotRecord, Store } from "./store.ts";
 import type { WebhookManager } from "./webhooks.ts";
@@ -411,7 +412,9 @@ function thisComputerName(): string {
 }
 
 /** False when the path is not this route. */
-export async function moveKindsRoute(deps: MoveKindsDeps, { req, res, path, method, url, auth, json, readBody }: RouteContext): Promise<boolean> {
+export async function moveKindsRoute(deps: MoveKindsDeps, context: RouteContext): Promise<boolean> {
+  const { req, res, path, method, url, auth, json, readBody } = context;
+  if (path === "/api/cloud-send/copied") return copiedRoute({ dataDir: deps.dataDir, hasBot: (id) => Boolean(deps.store.bot(id)), owner: deps.owner }, context);
   if (path !== "/api/cloud-send/kind") return false;
   res.setHeader("cache-control", "no-store");
   try {

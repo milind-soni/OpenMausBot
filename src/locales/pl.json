@@ -8209,5 +8209,6 @@
   "app.liveHeld.tooManyFiles": "Ta strona przestała się aktualizować: jej folder ma za dużo plików.",
   "app.liveHeld.noIndex": "Ta strona przestała się aktualizować: w jej folderze nie ma index.html.",
   "app.liveHeld.missing": "Ta strona przestała się aktualizować: jej folder został przeniesiony lub usunięty.",
-  "app.liveHeld.told": "Poproszono {bot} o naprawę."
+  "app.liveHeld.told": "Poproszono {bot} o naprawę.",
+  "cloudCopy.settings.group": "Kopiuj do My Cloud"
 }

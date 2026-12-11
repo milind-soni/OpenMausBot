@@ -7191,5 +7191,6 @@
   "app.liveHeld.tooManyFiles": "Trang này đã ngừng cập nhật: thư mục của trang có quá nhiều tệp.",
   "app.liveHeld.noIndex": "Trang này đã ngừng cập nhật: thư mục của trang không có index.html.",
   "app.liveHeld.missing": "Trang này đã ngừng cập nhật: thư mục của trang đã bị di chuyển hoặc xóa.",
-  "app.liveHeld.told": "Đã nhờ {bot} sửa lỗi này."
+  "app.liveHeld.told": "Đã nhờ {bot} sửa lỗi này.",
+  "cloudCopy.settings.group": "Sao chép sang My Cloud"
 }

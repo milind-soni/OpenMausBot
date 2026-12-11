@@ -29,18 +29,15 @@ const CHATS_BATCH_PAGES = 40;
 /** My Cloud checks at most this many attachment names a request. */
 const ATTACHMENT_NAMES = 2000;
 /** My Cloud takes at most this many row ids, of at most this many conversations, a request. */
-const ROW_IDS = 10_000;
-const ROW_ID_CONVERSATIONS = 200;
-const MEMORY_FILES = 100;
+const ROW_IDS = 10_000, ROW_ID_CONVERSATIONS = 200, MEMORY_FILES = 100;
 const SCOPED_READ = /^\/api\/cloud-send(?:\?move=1|\/manifest|\/chats(?:\?attachments=1)?|\/files)$/u;
 const PICTURE_TYPES = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 const VAULT_ID = /^[\w-]{1,128}$/u;
 const ITEM_KEY = /^[\w-]{1,128}:[\w-]{1,128}$/u;
 /** Whole sends, which carry the chats too; a send of some items (Use this computer's, one login) never does. */
-const CHAT_REASONS = new Set(["button", "my-cloud", "menu", "move"]);
-/** Bring newer chats' copy of the whole workspace, for a Cloud too old to take chats by row: never a move, which such a
- * Cloud refuses. */
+const CHAT_REASONS = new Set(["button", "my-cloud", "menu", "move", "copy"]);
 const OUTDATED_FOR_MOVE = "My Cloud is updating. Your bots move there by themselves when it's done.";
+const OUTDATED = "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().replace(/\s+/g, " ").slice(0, 300) : null);
@@ -337,12 +334,13 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
 
   /** One send at a time; one asked while another runs waits for it, then runs as it was asked. A move (`reason: "move"`)
    * carries everything; its final pass (`final`) carries the sign-ins that refresh themselves too, and this computer lets
-   * go of each once My Cloud has it. `files: false` leaves the bots' files. */
+   * go of each once My Cloud has it. `files: false` leaves the bots' files. A copy (`reason: "copy"`) carries what a move's
+   * first pass does and the app events, and changes nothing here: no sign-in is sent or let go of, no app event stops. */
   async function send({ keys = null, force = [], reason = "button", final = false, scope = null, files = true } = {}) {
     while (running) await running.promise.catch(() => {});
     const origin = cloud.origin();
     if (!origin) throw new CloudSendError("no_cloud", "This computer has no My Cloud yet.");
-    const job = { reason, final: reason === "move" && final === true, scope, files: files !== false, promise: null, chats: false };
+    const job = { reason, carries: reason === "move" || reason === "copy", copy: reason === "copy", final: reason === "move" && final === true, scope, files: files !== false, promise: null, chats: false };
     running = job;
     progress = null;
     localScope = scope;
@@ -364,8 +362,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   }
 
   async function sendTo(origin, job, { keys, force, reason }) {
-    const result = { ...emptyResult(), ...(reason === "move" ? movedResult() : {}) };
-    const mine = parseSendSummary(await localJson(reason === "move" ? scoped("/api/cloud-send?move=1") : "/api/cloud-send"));
+    const result = { ...emptyResult(), ...(job.carries ? movedResult() : {}) };
+    const mine = parseSendSummary(await localJson(job.carries ? scoped("/api/cloud-send?move=1") : "/api/cloud-send"));
     if (!mine) throw new CloudSendError("local", "OpenMausBot on this computer did not answer. Try again in a moment.");
     const withChats = !keys && CHAT_REASONS.has(reason);
     const latest = await sendItems(origin, mine, result, { keys, force, job, withChats });
@@ -380,10 +378,10 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   }
 
   /** A move goes only to a Cloud that says it takes one: an older one would lose the owner's lines and the checks. */
-  async function assertTakesMove(session) {
+  async function assertTakesMove(session, outdated = OUTDATED_FOR_MOVE) {
     const described = await session.call("GET", "/.well-known/openmausbot/environment");
     if (described.status >= 500) throw Object.assign(new CloudSendError("unreachable", "My Cloud did not answer. Try again."), { status: described.status });
-    if (!(Number(described.body?.capabilities?.move) >= 1)) throw new CloudSendError("outdated", OUTDATED_FOR_MOVE);
+    if (!(Number(described.body?.capabilities?.move) >= 1)) throw new CloudSendError("outdated", outdated);
   }
 
   /** Every item that waits, and then the chats, over one owner session, always signed out; what My Cloud holds after. A
@@ -391,27 +389,27 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
    * bots, their memory and files, the chats with each conversation's settings, and last the automations, switched off. An
    * app event goes only in the final pass, when this computer lets go of it. */
   async function sendItems(origin, mine, result, { keys, force, job, withChats }) {
-    const move = job.reason === "move";
+    const move = job.carries, outdated = move && !job.copy ? OUTDATED_FOR_MOVE : OUTDATED;
     const summaryRoute = move ? scoped("/api/cloud-send?move=1") : "/api/cloud-send";
-    const opened = await cloud.open(move ? { move: true } : undefined).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
+    const opened = await cloud.open(job.copy ? { copy: true } : move ? { move: true } : undefined).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
     const session = move && !team ? patientSession(opened, { ...(sleep ? { sleep } : {}), ...(patience.blips ? { blips: patience.blips } : {}) }) : opened;
     try {
       const before = await session.call("GET", summaryRoute);
-      if (before.status === 404) throw new CloudSendError("outdated", move ? OUTDATED_FOR_MOVE : "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.");
+      if (before.status === 404) throw new CloudSendError("outdated", outdated);
       const theirs = before.ok ? parseSendSummary(before.body) : null;
       if (!theirs) throw refusedError("unreachable", before, "My Cloud did not answer. Try again.");
       let computer = team ? { label: team.label } : null;
       if (move) {
-        await assertTakesMove(session);
+        await assertTakesMove(session, outdated);
         // A bot moving into a team carries nothing of the person's: their apps and keys stay.
         // A sign-in that refreshes itself stays with the bots that stay: only one place can hold it.
-        if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope);
+        if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
       }
       settleCreating(origin, theirs);
       const planned = plan(origin, mine, theirs, force, { everything: move });
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
-        .filter((row) => row.kind !== "app-event" || job.final);
+        .filter((row) => row.kind !== "app-event" || job.final || job.copy);
       const total = rows.length;
       progress = total ? { done: 0, total } : null;
       publish();
@@ -419,7 +417,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null };
+        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, copy: job.copy, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -434,6 +432,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (move) {
         // Its notes about the person stay with them when a bot moves into a team.
         if (!team) await kinds.moveMemory(ctx, moved);
+        if (job.copy) await kinds.copied(ctx, moved);
         if (job.files) {
           try { await kinds.moveFiles(ctx, moved, computer?.label); }
           catch (error) { result.failed.push({ key: "files", kind: "files", label: "Files", error: sentence(error?.message) ?? "The files could not be sent." }); }
@@ -475,7 +474,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** This computer's apps and keys, MCP servers, mailboxes and connected apps, over the move's session. A sign-in that
    * refreshes itself goes only in the final pass; this computer then lets go of its copy once My Cloud has it, and one it
    * could not let go of yet is kept and let go of on the next final pass. */
-  async function moveConnections(origin, session, result, final) {
+  async function moveConnections(origin, session, result, final, copy = false) {
     const kept = entry(origin);
     const failed = (id, label, error, last) => result.failed.push({ key: id, kind: "connection", label, error: sentence(error) ?? t("native.home.itemDidNotMove"), ...(last ? { final: true } : {}) });
     if (final && kept.release.length) {
@@ -485,11 +484,12 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     let collected;
     try { collected = await collectConnections(connectionLocal); }
     catch (error) { failed("connections", "Apps and keys", error?.message, false); return null; }
-    const moved = await sendConnections(collected, session, { local: connectionLocal, signIns: final, t, ...(engineWaitMs !== undefined ? { waitMs: engineWaitMs } : {}),
+    const moved = await sendConnections(collected, session, { local: connectionLocal, signIns: final, keepTheirs: copy, t, ...(engineWaitMs !== undefined ? { waitMs: engineWaitMs } : {}),
       onProgress: (step) => { progress = { done: step.done, total: step.total }; publish(); } });
     result.connections += moved.moved.length + moved.runsHere.length;
     for (const failure of moved.failed) failed(failure.id, failure.label, failure.message, failure.final);
     for (const held of moved.held ?? []) result.notes.push({ kind: "held", connection: held.label });
+    if (copy) for (const waits of moved.later ?? []) result.notes.push({ kind: "sign-in", connection: waits.label });
     for (const stayed of moved.runsHere) if (!stayed.off) result.notes.push({ kind: "stayed", connection: stayed.label, ...(stayed.needs ? { needs: stayed.needs } : {}) });
     if (moved.release.length) {
       kept.release = [...kept.release.filter((held) => !moved.release.some((next) => next.id === held.id)), ...moved.release];
@@ -942,13 +942,13 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
    * as someone using My Cloud; `snapshot().checking` says how far it is. A check that stood still too long fails as
    * unanswered, saying whether it got anywhere (`progressed`). `scope`: only the bots a move of some of them carries; its
    * credentials are copies this computer goes on using, and are not checked. */
-  async function check({ scope = null, stopped } = {}) {
+  async function check({ scope = null, stopped, copy = false } = {}) {
     const origin = cloud.origin();
     if (!origin) throw new CloudSendError("no_cloud", "This computer has no My Cloud yet.");
-    const session = await cloud.open({ move: true }).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
+    const session = await cloud.open(copy ? { copy: true } : { move: true }).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
     localScope = scope;
     try {
-      return await moveCheck({ session, kept: entry(origin), persist, localJson, handoff: team || scope ? null : handoff, scoped, now, sleep, patience, stopped, takesMove: () => assertTakesMove(session),
+      return await moveCheck({ session, copy, kept: entry(origin), persist, localJson, handoff: team || scope ? null : handoff, scoped, now, sleep, patience, stopped, takesMove: () => assertTakesMove(session, copy ? OUTDATED : OUTDATED_FOR_MOVE),
         refuse: (answer, message) => refusedError("unreachable", answer, message), onStep: (value) => { checking = value; publish(); } });
     } catch (error) {
       if (error?.code === "slow") throw Object.assign(new CloudSendError("unreachable", sentence(error.message) ?? "My Cloud did not answer.", { cause: error.cause }), { progressed: error.progressed === true });

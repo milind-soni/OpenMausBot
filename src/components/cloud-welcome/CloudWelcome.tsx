@@ -32,7 +32,7 @@ const STEP_TEXT: Record<WelcomeStep, { title: LocaleKey; hint: LocaleKey }> = {
 
 /** Sends that carry everything (bots, skills, logins, settings and chats); one login or one item is not one. "first"
  * and "auto": an older desktop's sends by itself. */
-const WHOLE_SENDS = new Set(["button", "my-cloud", "menu", "move", "first", "auto"]);
+const WHOLE_SENDS = new Set(["button", "my-cloud", "menu", "move", "copy", "first", "auto"]);
 
 /** What came over from this computer, for the Bring step: "sent" once a whole send went through (`last` says what
  * arrived); "sending" while one runs, or while an older desktop that sends by itself has not sent yet; null otherwise

@@ -8261,5 +8261,6 @@
   "app.liveHeld.tooManyFiles": "Эта страница перестала обновляться: в её папке слишком много файлов.",
   "app.liveHeld.noIndex": "Эта страница перестала обновляться: в её папке нет index.html.",
   "app.liveHeld.missing": "Эта страница перестала обновляться: её папку переместили или удалили.",
-  "app.liveHeld.told": "{bot} попросили это исправить."
+  "app.liveHeld.told": "{bot} попросили это исправить.",
+  "cloudCopy.settings.group": "Копировать в My Cloud"
 }

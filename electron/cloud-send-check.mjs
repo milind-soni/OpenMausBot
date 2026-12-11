@@ -364,7 +364,7 @@ const BOT_FILE = /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u;
  * answering (createPatience). `onStep({ step, done, total, bots, until? })`: which step it is at, how far, and until when
  * it waits for My Cloud. `refuse(answer, message)`: the error a refusal of My Cloud's is.
  */
-export async function moveCheck({ session, kept, persist, localJson, handoff, scoped = (route) => route, now = Date.now, sleep, patience: pace = {}, stopped, takesMove, refuse = null, onStep = () => {} }) {
+export async function moveCheck({ session, copy = false, kept, persist, localJson, handoff, scoped = (route) => route, now = Date.now, sleep, patience: pace = {}, stopped, takesMove, refuse = null, onStep = () => {} }) {
   let bots = 0, at = null;
   const step = (name, done = 0, total = 0) => { at = { step: name, done, total, bots }; onStep(at); };
   const patience = createPatience({ now, ...(sleep ? { sleep } : {}), ...(pace.stallMs !== undefined ? { stallMs: pace.stallMs } : {}), ...(pace.waits ? { waits: pace.waits } : {}), ...(stopped ? { stopped } : {}), onWait: (until) => {
@@ -414,6 +414,8 @@ export async function moveCheck({ session, kept, persist, localJson, handoff, sc
   const attachments = await missingAttachments(session, names, { patience, onProgress: (done, total) => step("attachments", done, total) });
   step("credentials");
   const secrets = handoff ? await patience.run(() => checkSecrets({ handoff, session, skip: new Set([...removed, ...refused]) }), { counts: false }) : { equal: [], differs: [], missing: [] };
+  // A copy leaves a key or app My Cloud already has as it is there, so one that differs is My Cloud's own, not a gap.
+  if (copy) Object.assign(secrets, { theirs: secrets.differs, differs: [] });
   const ok = checkPassed({ gaps, chats, attachments, secrets });
   // What the person knows things by, for what stayed behind (move-gaps.mjs): bots and rooms by name, and the bot or room
   // each conversation the check found short belongs to.
@@ -421,7 +423,16 @@ export async function moveCheck({ session, kept, persist, localJson, handoff, sc
   const named = ok ? {} : Object.fromEntries([...list(here.items).filter((item) => item.kind === "bot" && item.id).map((item) => [item.id, item.label]),
     ...list(here.rooms).map((room) => [`room:${room.id}`, room.name])]);
   const owners = ok ? {} : Object.fromEntries(list(here.conversations).filter((head) => short.has(head.threadId)).map((head) => [head.threadId, head.bot ?? `room:${head.room}`]));
-  return { ok, gaps, chats, attachments, secrets, names: named, owners };
+  return { ok, gaps, chats, attachments, secrets, names: named, owners, automations: automationsOf(here, there) };
+}
+
+/** Each automation of this computer's by key, with its name, whether it is on here, and whether it is on on My Cloud
+ * (`there`: null when My Cloud does not have it). */
+export function automationsOf(here, there) {
+  const names = new Map(list(here?.items).filter(record).map((item) => [item.key, typeof item.label === "string" ? item.label : ""]));
+  const theirs = new Map(list(there?.automations).filter(record).map((entry) => [entry.key, entry.on === true]));
+  return list(here?.automations).filter((entry) => record(entry) && typeof entry.key === "string" && typeof entry.on === "boolean")
+    .map((entry) => ({ key: entry.key, name: names.get(entry.key) ?? "", on: entry.on, there: theirs.has(entry.key) ? theirs.get(entry.key) : null }));
 }
 
 /** My Cloud's files of the bots that go, a bot at a time, each given as long as hashing that bot's files here could take

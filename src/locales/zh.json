@@ -13009,5 +13009,6 @@
   "app.liveHeld.tooManyFiles": "这个页面已停止更新：它的文件夹文件太多。",
   "app.liveHeld.noIndex": "这个页面已停止更新：它的文件夹没有 index.html。",
   "app.liveHeld.missing": "这个页面已停止更新：它的文件夹已被移动或删除。",
-  "app.liveHeld.told": "已请 {bot} 修复。"
+  "app.liveHeld.told": "已请 {bot} 修复。",
+  "cloudCopy.settings.group": "复制到 My Cloud"
 }

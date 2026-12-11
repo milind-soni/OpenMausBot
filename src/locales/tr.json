@@ -7011,5 +7011,6 @@
   "app.liveHeld.tooManyFiles": "Bu sayfa artık güncellenmiyor: klasöründe çok fazla dosya var.",
   "app.liveHeld.noIndex": "Bu sayfa artık güncellenmiyor: klasöründe index.html yok.",
   "app.liveHeld.missing": "Bu sayfa artık güncellenmiyor: klasörü taşındı veya silindi.",
-  "app.liveHeld.told": "{bot} botundan bunu düzeltmesi istendi."
+  "app.liveHeld.told": "{bot} botundan bunu düzeltmesi istendi.",
+  "cloudCopy.settings.group": "My Cloud'a kopyala"
 }

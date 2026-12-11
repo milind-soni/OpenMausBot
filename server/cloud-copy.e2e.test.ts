@@ -1,0 +1,259 @@
+// Copy my bots to My Cloud, end to end: this computer's server and a Cloud home (scripts/testing/cloud-send-fixture.ts)
+// with main's own wiring between them and the connected-apps service with a fake Composio behind it. The copy arrives
+// with every automation switched off, this computer's own files stay byte for byte what they were, and a second copy
+// adds nothing. Disposable homes; no network.
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
+import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+
+const hex = (bytes: number) => randomBytes(bytes).toString("hex");
+const PASSWORD = `fake-password-${hex(8)}`;
+const OPENROUTER_KEY = `sk-or-v1-fake-${hex(8)}`;
+const CLIENT_SECRET = `fake-client-secret-${hex(8)}`;
+const ACCESS = `fake-access-${hex(8)}`;
+const REFRESH = `fake-refresh-${hex(8)}`;
+const LINEAR_URL = "https://mcp.linear.example.test/mcp";
+
+let broker: BrokerFake;
+let fx: CloudSendFixture;
+
+beforeAll(async () => {
+  broker = await startBrokerFake();
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-copy-${hex(8)}`, broker });
+}, hostTimeout(90_000));
+afterAll(async () => {
+  await fx?.close();
+  await broker?.close();
+});
+
+type Side = CloudSendFixture["local"];
+const dataDir = (side: "desktop" | "cloud") => join(fx.root, side, ".openmausbot");
+const idle = async (side: Side) => (await side("GET", "/api/bots")).body.bots.every((entry: { activity?: string; busy?: boolean }) => entry.activity !== "working" && !entry.busy);
+const messages = async (side: Side, threadId: string) => ((await side("GET", `/api/threads/${threadId}/messages?limit=500`)).body.messages ?? []) as Array<{ id: string; text?: string }>;
+async function turn(side: Side, bot: { id: string; threadId: string }, text: string) {
+  const before = (await messages(side, bot.threadId)).length;
+  expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
+  await expect.poll(async () => await idle(side) && (await messages(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+}
+
+/** This computer's stores a move would change: its sign-ins and every automation. Each file's bytes, hashed. The app
+ * events' store without what its own server keeps writing there as it asks the connected-apps service (when it last
+ * asked, and the day's counts). */
+const HOME_STORES = /^(mcp-oauth|mcp-servers|routines|routine-runs|webhooks|app-triggers|calendar-calls|logins|vault)[\w.-]*\.json$/u;
+function homeStores() {
+  const out: Record<string, string> = {};
+  for (const name of readdirSync(dataDir("desktop")).sort()) {
+    const file = join(dataDir("desktop"), name);
+    if (!HOME_STORES.test(name) || !statSync(file).isFile()) continue;
+    const bytes = name === "app-triggers.json" ? JSON.stringify(JSON.parse(readFileSync(file, "utf8")), (key, value) => (["syncedAt", "drops", "skipped", "cursor"].includes(key) ? undefined : value)) : readFileSync(file);
+    out[name] = createHash("sha256").update(bytes).digest("hex");
+  }
+  return out;
+}
+/** What this computer says of its own automations and bots, as its pages read them. */
+async function homeSays() {
+  const { local } = fx;
+  const routines = (await local("GET", "/api/routines")).body.routines as Array<Record<string, unknown>>;
+  return {
+    routines: routines.map((entry) => ({ id: entry.id, enabled: entry.enabled, nextRunAt: entry.nextRunAt })),
+    webhooks: ((await local("GET", "/api/webhooks")).body.webhooks as Array<Record<string, unknown>>).map((entry) => ({ id: entry.id, enabled: entry.enabled, endpointId: entry.endpointId })),
+    calls: ((await local("GET", "/api/calendar-calls")).body.calls as Array<Record<string, unknown>>).map((entry) => ({ id: entry.id, nextRunAt: entry.nextRunAt })),
+    triggers: ((await local("GET", "/api/app-triggers")).body.triggers as Array<Record<string, unknown>>).map((entry) => ({ id: entry.id, enabled: entry.enabled })),
+    bots: ((await local("GET", "/api/bots")).body.bots as Array<Record<string, unknown>>).map((entry) => ({ id: entry.id, name: entry.name, movedTo: entry.movedTo ?? null, hidden: entry.hidden ?? false })),
+    frozen: (await local("GET", "/api/move/freeze")).body.frozen,
+    linear: ((await local("GET", "/api/mcp/servers")).body.servers as Array<{ name: string; auth?: string }>).find((server) => server.name === "linear")?.auth,
+  };
+}
+const instances = () => [...broker.harness.composio.instances.values()].map((entry) => ({ id: entry.id, off: entry.disabled_at !== null }));
+/** A copy asked the way the page asks it, waited for. */
+async function copyNow() {
+  await fx.call("cloud-copy:start", "local");
+  await expect.poll(() => fx.copy.state().running, { timeout: 240_000, interval: 250 }).toBe(false);
+  return fx.copy.view();
+}
+const moveFiles = () => ["one-home.json", "one-home-keep.json", "one-home-choice.json", "bot-moves.json"].filter((name) => existsSync(join(fx.root, name)));
+
+let nova: { id: string; threadId: string };
+let routineId = "", webhookId = "", callId = "", appEventId = "";
+let stores: Record<string, string> = {};
+let says: Awaited<ReturnType<typeof homeSays>>;
+let bound: ReturnType<typeof instances> = [];
+
+it("the offer comes up with moves off, and \"Not now\" is still a no after the app is opened again", async () => {
+  const { local } = fx;
+  expect(fx.account.state.machine.moves, "the Admin does not let this account move").toBeUndefined();
+  nova = (await local("POST", "/api/bots", { name: "Nova" })).body.bot;
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova." })).status).toBe(200);
+  await turn(local, nova, "Hello Nova.");
+
+  await fx.copy.look();
+  expect(fx.copy.view()).toEqual({ phase: "offer" });
+  await fx.call("cloud-copy:decline", "local");
+  expect(fx.copy.view()).toBeNull();
+
+  await fx.relaunch({ kill: false });
+  await fx.oneHome.kick();
+  await fx.copy.look();
+  expect(fx.copy.view(), "not asked again").toBeNull();
+  expect(fx.copy.state()).toEqual({ available: true, running: false, last: null });
+  expect(fx.oneHome.view(), "and no move started").toBeNull();
+  expect(moveFiles()).toEqual([]);
+  expect(((await fx.onCloud("GET", "/api/bots")).body.bots as Array<{ id: string }>).map((bot) => bot.id), "a no copies nothing").not.toContain(nova.id);
+}, hostTimeout(300_000));
+
+it("a copy carries the bots, chats and automations, switched off there, and this computer's sign-ins and automations stay byte for byte what they were", async () => {
+  const { local, onCloud } = fx;
+  expect((await local("PUT", `/api/bots/${nova.id}/memory/file`, { path: "memory/clients.md", text: "Acme pays on the 5th.\n" })).status).toBe(200);
+  expect((await local("POST", "/api/logins", { site: "accounts.example.test", username: "alice", password: PASSWORD, bots: [nova.id] })).status).toBe(201);
+  expect((await local("PATCH", "/api/config", { openrouter: { key: OPENROUTER_KEY } })).status).toBe(200);
+  expect((await local("POST", "/api/mcp/servers", { name: "linear", type: "http", url: LINEAR_URL, oauth: { clientId: "omb-fixture-client", clientSecret: CLIENT_SECRET } })).status).toBe(201);
+  expect((await local("PATCH", "/api/mcp/servers/linear", { enabled: true })).status).toBe(200);
+  const signIns = join(dataDir("desktop"), "mcp-oauth.json");
+  writeFileSync(signIns, JSON.stringify({ servers: { linear: { url: LINEAR_URL, state: "signed-in", clientId: "omb-fixture-client", tokenAuth: "client_secret_post",
+    tokenEndpoint: "http://127.0.0.1:9/token", tokens: { access: ACCESS, refresh: REFRESH, expiresAt: Date.now() + 3_600_000 } } } }));
+
+  const routine = (await local("POST", "/api/routines", { name: "Morning report", prompt: "Report.", botId: nova.id, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] }, durationMinutes: 15 })).body;
+  routineId = (routine.routine ?? routine).id;
+  const quiet = (await local("POST", "/api/routines", { name: "Paused digest", prompt: "Digest.", botId: nova.id, schedule: { type: "daily", time: "11:00", weekdays: [1] }, durationMinutes: 15 })).body;
+  expect((await local("PATCH", `/api/routines/${(quiet.routine ?? quiet).id}`, { enabled: false })).status).toBe(200);
+  callId = (await local("POST", "/api/calendar-calls", { name: "Weekly sync", botIds: [nova.id], schedule: { type: "daily", time: "10:00", weekdays: [1] } })).body.call.id;
+  webhookId = (await local("POST", "/api/webhooks", { name: "Orders", prompt: "File the order.", botId: nova.id })).body.webhook.id;
+  broker.account(fx.desktopInstallation!.userId, "gmail");
+  const trigger = await local("POST", "/api/app-triggers", { botId: nova.id, name: "Invoices", prompt: "File the invoice.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" });
+  expect(trigger.status, JSON.stringify(trigger.body)).toBeLessThan(300);
+  appEventId = trigger.body.trigger.id;
+  await expect.poll(() => idle(local), { timeout: 30_000, interval: 100 }).toBe(true);
+
+  mkdirSync(join(dataDir("desktop"), "workspaces", nova.id), { recursive: true });
+  writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "notes.md"), "Notes from this computer.\n");
+  writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "plan.md"), "Plan, first draft.\n");
+  const preview = await fx.call<{ bots: number; chats: number; automations: number }>("cloud-copy:preview", "local");
+  expect(preview).toMatchObject({ automations: 5 });
+  expect(preview.bots).toBeGreaterThanOrEqual(1);
+  expect(preview.chats).toBeGreaterThanOrEqual(1);
+  stores = homeStores();
+  expect(Object.keys(stores), "the stores this test watches exist").toEqual(expect.arrayContaining(["mcp-oauth.json"]));
+  says = await homeSays();
+  bound = instances();
+  expect(says.linear).toBe("signed-in");
+  expect(bound.filter((entry) => !entry.off)).toHaveLength(1);
+  const sessionsBefore = fx.sessions.length;
+
+  const done = await copyNow();
+  expect(done, fx.logs()).toMatchObject({ phase: "done", left: [], signIns: ["linear"], theirs: [], filesKept: 0 });
+  const wereOn = (done as { wereOn: string[] }).wereOn;
+  expect(wereOn).toEqual(expect.arrayContaining(["Morning report", "Orders", "Invoices"]));
+  expect(wereOn, "one that is off here is not named").not.toContain("Paused digest");
+  expect(new Set(fx.sessions.slice(sessionsBefore).map((session) => session.label)), "one kind of session, never the move's").toEqual(new Set(["Copy to My Cloud"]));
+
+  // This computer: its files, what its pages say, and what it collects from connected apps, all as before.
+  expect(homeStores()).toEqual(stores);
+  expect(readFileSync(signIns, "utf8")).toContain(REFRESH);
+  expect(await homeSays()).toEqual(says);
+  expect(instances(), "this computer still collects its app event, and My Cloud asks for none").toEqual(bound);
+  expect(moveFiles(), "nothing of a move is written").toEqual([]);
+  expect(fx.oneHome.view()).toBeNull();
+  expect(fx.oneHome.away()).toBe(false);
+  expect(fx.spies).toMatchObject({ lent: [], phoneStops: 0, relaunches: 0, opened: [] });
+
+  // My Cloud: the bot with its chat and memory, every automation under its own id and switched off, no sign-in.
+  const there = (await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; name: string }>;
+  expect(there.filter((bot) => bot.name === "Nova").map((bot) => bot.id)).toEqual([nova.id]);
+  expect((await messages(onCloud, nova.threadId)).map((row) => row.id)).toEqual((await messages(local, nova.threadId)).map((row) => row.id));
+  expect((await onCloud("GET", `/api/bots/${nova.id}/memory/file?path=${encodeURIComponent("memory/clients.md")}`)).body.text).toContain("Acme pays on the 5th.");
+  const routinesThere = (await onCloud("GET", "/api/routines")).body.routines as Array<{ id: string; enabled: boolean; nextRunAt: number | null }>;
+  expect(routinesThere.find((entry) => entry.id === routineId)).toMatchObject({ enabled: false, nextRunAt: null });
+  expect(routinesThere.every((entry) => entry.enabled === false)).toBe(true);
+  expect(((await onCloud("GET", "/api/webhooks")).body.webhooks as Array<{ id: string; enabled: boolean }>).find((hook) => hook.id === webhookId)).toMatchObject({ enabled: false });
+  expect(((await onCloud("GET", "/api/calendar-calls")).body.calls as Array<{ id: string; nextRunAt: number | null }>).find((call) => call.id === callId)).toMatchObject({ nextRunAt: null });
+  expect(((await onCloud("GET", "/api/app-triggers")).body.triggers as Array<{ id: string; enabled: boolean }>).find((entry) => entry.id === appEventId)).toMatchObject({ enabled: false });
+  expect(readFileSync(join(dataDir("cloud"), "workspaces", nova.id, "plan.md"), "utf8")).toBe("Plan, first draft.\n");
+
+  // My Cloud knows where the bot was copied from.
+  const here = (await local("GET", "/api/cloud-connections")).body.computer as { environmentId: string; label: string };
+  const copied = (await onCloud("GET", "/api/cloud-send/copied")).body.bots as Record<string, Array<{ environmentId: string; label: string; first: number; at: number }>>;
+  expect(copied[nova.id]).toEqual([{ environmentId: here.environmentId, label: here.label, first: expect.any(Number), at: expect.any(Number) }]);
+  expect(JSON.parse(readFileSync(join(dataDir("cloud"), "cloud-copied.json"), "utf8")).bots[nova.id]).toHaveLength(1);
+  const linearThere = ((await onCloud("GET", "/api/mcp/servers")).body.servers as Array<{ name: string; auth?: string }>).find((server) => server.name === "linear");
+  expect(linearThere, "the server itself is copied").toBeDefined();
+  expect(linearThere!.auth).not.toBe("signed-in");
+  expect(existsSync(join(dataDir("cloud"), "mcp-oauth.json")) ? readFileSync(join(dataDir("cloud"), "mcp-oauth.json"), "utf8") : "").not.toContain(REFRESH);
+  for (const where of [...fx.answers, fx.logs()]) for (const value of [PASSWORD, OPENROUTER_KEY, CLIENT_SECRET, ACCESS, REFRESH]) expect(where).not.toContain(value);
+}, hostTimeout(600_000));
+
+it("a copy run again adds nothing and switches nothing: what the person turned on on My Cloud stays on with no backlog, and no bot is there twice", async () => {
+  const { onCloud } = fx;
+  const before0 = Date.now();
+  expect((await onCloud("PATCH", `/api/routines/${routineId}`, { enabled: true })).status).toBe(200);
+  const routineThere = async () => ((await onCloud("GET", "/api/routines")).body as { routines: Array<{ id: string; enabled: boolean; nextRunAt: number | null }>; runs: Array<{ routineId: string; status: string }> });
+  const turnedOn = await routineThere();
+  expect(turnedOn.routines.find((entry) => entry.id === routineId)!.nextRunAt, "its next run is the next one from now, never one it missed").toBeGreaterThan(before0);
+  expect(turnedOn.runs.filter((run) => run.routineId === routineId), "and nothing ran or was marked missed for the time before").toEqual([]);
+  const manifest = async () => (await onCloud("GET", "/api/cloud-send/manifest")).body;
+  const before = await manifest();
+  const botsBefore = ((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string }>).map((bot) => bot.id).sort();
+
+  const done = await copyNow();
+  expect(done, fx.logs()).toMatchObject({ phase: "done", left: [], theirs: [], filesKept: 0 });
+  expect((done as { wereOn: string[] }).wereOn, "on on both sides now, so not left to do").not.toContain("Morning report");
+  expect((done as { wereOn: string[] }).wereOn).toEqual(expect.arrayContaining(["Orders", "Invoices"]));
+  expect(await manifest()).toEqual(before);
+  expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string }>).map((bot) => bot.id).sort()).toEqual(botsBefore);
+  expect((await routineThere()).routines.find((entry) => entry.id === routineId)).toMatchObject({ enabled: true, nextRunAt: turnedOn.routines.find((entry) => entry.id === routineId)!.nextRunAt });
+  expect(homeStores()).toEqual(stores);
+  expect(await homeSays()).toEqual(says);
+  expect(moveFiles()).toEqual([]);
+
+  await fx.call("cloud-copy:seen", "local");
+  expect(fx.copy.view(), "its line closed").toBeNull();
+  expect(fx.copy.state().last).toMatchObject({ ok: true });
+}, hostTimeout(600_000));
+
+it("a copy never writes over what changed on My Cloud: a bot, a key, an app and a file that differ there stay, and are named", async () => {
+  const { local, onCloud } = fx;
+  const cloudKey = `sk-or-v1-fake-cloud-${hex(8)}`;
+  // Changed on My Cloud since the copy.
+  expect((await onCloud("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova, on My Cloud." })).status).toBe(200);
+  expect((await onCloud("PATCH", "/api/config", { openrouter: { key: cloudKey } })).status).toBe(200);
+  expect((await onCloud("PATCH", "/api/mcp/servers/linear", { enabled: false })).status).toBe(200);
+  writeFileSync(join(dataDir("cloud"), "workspaces", nova.id, "notes.md"), "Notes My Cloud wrote.\n");
+  // Changed on this computer since the copy.
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova, on this computer." })).status).toBe(200);
+  writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "notes.md"), "Notes this computer wrote later.\n");
+  writeFileSync(join(dataDir("desktop"), "workspaces", nova.id, "plan.md"), "Plan, second draft.\n");
+  await turn(local, nova, "One more thing.");
+  await turn(onCloud, nova, "From My Cloud: a note.");
+  const rowsThere = (await messages(onCloud, nova.threadId)).map((row) => row.id);
+
+  const done = await copyNow() as { phase: string; theirs: string[]; filesKept: number; left: unknown[] };
+  expect(done, fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(done.theirs).toEqual(expect.arrayContaining(["Nova", "openrouter"]));
+  expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; soul?: string }>).find((bot) => bot.id === nova.id)!.soul).toBe("You are Nova, on My Cloud.");
+  expect(((await onCloud("GET", "/api/mcp/servers")).body.servers as Array<{ name: string; enabled: boolean }>).find((server) => server.name === "linear")!.enabled, "switched off there, it stays off").toBe(false);
+  const filesThere = join(dataDir("cloud"), "workspaces", nova.id);
+  expect(readFileSync(join(filesThere, "notes.md"), "utf8")).toBe("Notes My Cloud wrote.\n");
+  expect(readdirSync(filesThere).filter((name) => /^notes \(.+\)\.md$/u.test(name)).map((name) => readFileSync(join(filesThere, name), "utf8")), "this computer's version goes beside it").toEqual(["Notes this computer wrote later.\n"]);
+  expect(done.filesKept).toBe(1);
+  expect(readFileSync(join(filesThere, "plan.md"), "utf8"), "a file changed only here is updated").toBe("Plan, second draft.\n");
+  // Chats only grow: My Cloud keeps its own rows and gets this computer's new ones.
+  const after = (await messages(onCloud, nova.threadId)).map((row) => row.id);
+  for (const id of rowsThere) expect(after).toContain(id);
+  for (const row of await messages(local, nova.threadId)) expect(after).toContain(row.id);
+  // The key My Cloud holds is still its own: this computer's was not written over it.
+  for (const where of [...fx.answers, fx.logs()]) for (const value of [cloudKey, OPENROUTER_KEY]) expect(where).not.toContain(value);
+  expect(readFileSync(join(dataDir("cloud"), "config.json"), "utf8")).not.toContain(OPENROUTER_KEY);
+}, hostTimeout(600_000));
+
+it("a computer with a move's journal is not offered the copy and cannot start one", async () => {
+  writeFileSync(fx.journalFile, JSON.stringify({ v: 1, phase: "back", cloud: { origin: fx.cloudBase, account: "acct-fixture" }, endedAt: Date.now() }));
+  try {
+    expect(fx.copy.state().available).toBe(false);
+    expect(() => fx.call("cloud-copy:start", "local")).toThrow("This computer's bots can't be copied to My Cloud right now.");
+    expect(fx.copy.state().running).toBe(false);
+  } finally { rmSync(fx.journalFile, { force: true }); }
+  expect(fx.copy.state().available).toBe(true);
+});

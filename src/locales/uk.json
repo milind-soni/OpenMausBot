@@ -5213,5 +5213,6 @@
   "app.liveHeld.tooManyFiles": "Ця сторінка перестала оновлюватися: у її папці забагато файлів.",
   "app.liveHeld.noIndex": "Ця сторінка перестала оновлюватися: у її папці немає index.html.",
   "app.liveHeld.missing": "Ця сторінка перестала оновлюватися: її папку перемістили або видалили.",
-  "app.liveHeld.told": "{bot} попросили це виправити."
+  "app.liveHeld.told": "{bot} попросили це виправити.",
+  "cloudCopy.settings.group": "Копіювати до My Cloud"
 }

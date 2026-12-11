@@ -4941,5 +4941,6 @@
   "app.liveHeld.tooManyFiles": "Cette page ne se met plus à jour : son dossier contient trop de fichiers.",
   "app.liveHeld.noIndex": "Cette page ne se met plus à jour : son dossier n’a pas d’index.html.",
   "app.liveHeld.missing": "Cette page ne se met plus à jour : son dossier a été déplacé ou supprimé.",
-  "app.liveHeld.told": "On a demandé à {bot} de corriger le problème."
+  "app.liveHeld.told": "On a demandé à {bot} de corriger le problème.",
+  "cloudCopy.settings.group": "Copier vers My Cloud"
 }

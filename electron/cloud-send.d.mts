@@ -27,7 +27,7 @@ export interface CloudSendResult {
   conversationSettings?: number;
   /** model: kept My Cloud's engine; settings: a setting My Cloud refused; narrowed: a login kept to bots My Cloud lacks; memory: notes not copied;
    * held: a key a trial's Cloud keeps unused while its Claude credit lasts. */
-  notes: Array<{ kind: "model" | "settings" | "narrowed" | "memory" | "held"; bot?: string; login?: string; connection?: string }>;
+  notes: Array<{ kind: "model" | "settings" | "narrowed" | "memory" | "held" | "sign-in" | "theirs"; bot?: string; login?: string; connection?: string; item?: string }>;
 }
 /** `error`: the send failed as a whole (nothing after that point went), in words for the person. */
 export interface CloudSendOutcome { at: number; reason: string; result: CloudSendResult; error?: string }
@@ -92,7 +92,24 @@ export interface CloudSendNotice {
   teamMove?: import("./team-move.mjs").TeamMoveView;
   /** On this computer's page: some of its bots on their way to My Cloud. */
   botMove?: BotMoveView;
+  /** On this computer's page: the copy of its bots to My Cloud, while it has something to say. */
+  copy?: CloudCopyView;
 }
+/** Copy my bots to My Cloud (cloud-copy.mjs): the offer; a copy under way, at its pass (`copy`, `chats`) or its check;
+ * what it did, until closed; or why it stopped. `wereOn`: the automations that are on here and arrived switched off on My
+ * Cloud, by name (`wereOnMore`: how many more); `signIns`: the tools whose sign-in stayed here; `theirs`: what was
+ * different on My Cloud and was left as it is there; `filesKept`: files kept beside a different one of My Cloud's;
+ * `left`: what did not arrive. */
+export type CloudCopyView =
+  | { phase: "offer" }
+  | { phase: "copying"; step: "copy" | "chats" | "check"; progress?: { done: number; total: number } }
+  | ({ phase: "done" } & CloudCopyDone)
+  | { phase: "failed"; at: number; error: string };
+export interface CloudCopyDone { at: number; wereOn: string[]; wereOnMore: number; signIns: string[]; theirs: string[]; filesKept: number; left: Array<{ label: string; error: string }> }
+/** What a copy would carry now, counted. */
+export interface CloudCopyPreview { bots: number; chats: number; automations: number }
+/** What Settings shows of it: whether this computer's bots can be copied now, a copy under way, and the last one's outcome. */
+export interface CloudCopyState { available: boolean; running: boolean; last: null | ({ ok: true } & CloudCopyDone) | { ok: false; at: number; error: string } }
 export type CloudSendTold = { at: number; reason: string; failed: number; seen: boolean; sent: CloudSendCounts; final?: boolean } & CloudSendFailure;
 export interface CloudSendArrived extends CloudSendCounts { chats: { conversations: number; messages: number } }
 export interface CloudSendCounts {
@@ -135,6 +152,13 @@ export interface CloudSendPageBridge {
   botMoveRetry?(): Promise<BotMoveView | null>;
   /** Shows My Cloud in this window. */
   openMyCloud?(): Promise<void>;
+  /** On this computer's page: Copy my bots to My Cloud. `copyStart` copies now; `copyDecline` is the offer's "Not now",
+   * kept for good; `copySeen` closes the outcome's line. Absent from an older desktop. */
+  copyState?(): Promise<CloudCopyState>;
+  copyStart?(): Promise<CloudCopyState>;
+  copyPreview?(): Promise<CloudCopyPreview | null>;
+  copyDecline?(): Promise<CloudCopyState>;
+  copySeen?(): Promise<CloudCopyState>;
   /** The switch "Keep this computer's bots on this computer"; absent from an older desktop. */
   keepHere?(): Promise<KeepHereState>;
   /** Turns it (a real click on My Cloud's page). */
@@ -200,7 +224,10 @@ export interface CloudMoveCheck {
   chats: Array<{ threadId: string; missing: number; unstamped: number; path: "equal" | "inside" | "broken" }>;
   attachments: string[];
   /** Credentials by id, compared by fingerprint only. */
-  secrets: { equal: string[]; differs: string[]; missing: string[] };
+  /** `theirs`: in a copy's check, the keys and apps that differ on My Cloud and are left as they are there. */
+  secrets: { equal: string[]; differs: string[]; missing: string[]; theirs?: string[] };
+  /** Each automation of this computer's, by key and name: whether it is on here, and on My Cloud (null: not there). */
+  automations: Array<{ key: string; name: string; on: boolean; there: boolean | null }>;
 }
 
 export function createCloudSend(deps: {
@@ -210,8 +237,8 @@ export function createCloudSend(deps: {
     origin(): string | null;
     asleep(): boolean;
     read(route: string): Promise<Response>;
-    /** `move`: the move's session, which counts as someone using My Cloud. */
-    open(options?: { move?: boolean }): Promise<CloudSendSession>;
+    /** `move`: the move's session, which counts as someone using My Cloud; `copy`: the copy's, which does too. */
+    open(options?: { move?: boolean; copy?: boolean }): Promise<CloudSendSession>;
   };
   handoff(what: { kind: string; [key: string]: unknown }): Promise<any>;
   /** Bring newer chats' copy, for a Cloud too old to take chats by row. */
@@ -235,10 +262,11 @@ export function createCloudSend(deps: {
   compare(): Promise<CloudSendSnapshot>;
   /** `reason: "move"`: everything this computer has, apps and keys first; `final`: the pass after this computer stopped,
    * which carries the sign-ins that refresh themselves and lets go of this computer's copies. `files: false`: the bots'
-   * files stay where they are. */
+   * files stay where they are. `reason: "copy"`: what a move's first pass carries and the app events, with nothing
+   * changed on this computer: no sign-in that refreshes itself is sent or let go of, and no app event stops here. */
   send(options?: { keys?: string[] | null; force?: string[]; reason?: string; final?: boolean; files?: boolean }): Promise<CloudSendOutcome>;
   /** `scope`: only the bots a move of some of them carries. `stopped`: the person stopped the move, so a check waiting for My Cloud ends now. */
-  check(options?: { scope?: string; stopped?(): boolean }): Promise<CloudMoveCheck>;
+  check(options?: { scope?: string; stopped?(): boolean; copy?: boolean }): Promise<CloudMoveCheck>;
   /** Each automation a move carried ("routine:<id>", "call:<id>", "webhook:<id>", "app-event:<id>") and whether it was
    * on here when it went. */
   switches(): Record<string, boolean>;

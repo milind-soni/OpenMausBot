@@ -466,6 +466,89 @@ test("a check that finds things missing names, for what may stay behind, each sh
   assert.deepEqual(report.owners, { "t-b1": "b1" }, "only the chats found short");
 });
 
+test("a copy carries what a move does, app events too, all switched off there, and changes nothing here: no sign-in sent or let go, nothing removed; again, it sends nothing", async () => {
+  const kind = (key, kindName, parts) => ({ key, kind: kindName, label: key, id: key.split(":")[1], bot: "ember", parts });
+  const linear = { name: "linear", server: { type: "http", url: "https://mcp.linear.example.test/mcp", headers: {}, enabled: true }, signIn: { url: "https://mcp.linear.example.test/mcp", state: "signed-in", tokens: { access: "a", refresh: "r" } } };
+  const put = [];
+  const copy = sides({ here: [bot("ember", { soul: "s" }), kind("routine:r1", "routine", { def: "d1", runs: "x" }), kind("app-event:e1", "app-event", { def: "d2" })], there: [bot("ember", { soul: "s" })], bots: { ember: { soul: "s" } },
+    connections: [{ id: "mcp:linear", kind: "mcp", label: "linear", signIn: true }], secrets: { "mcp:linear": { connection: { mcp: linear }, digest: "d".repeat(64) } },
+    onCall: (method, route, body, cloud) => {
+      if (method === "PUT" && route === "/api/cloud-send/kind") { put.push(body.key); cloud.set(body.key, { key: body.key, kind: body.key.split(":")[0], label: body.key, id: body.key.split(":")[1], parts: body.key === "routine:r1" ? { def: "d1", runs: "x" } : { def: "d2" } }); return reply(200, { v: 1, ok: true }); }
+      return null;
+    } });
+  const send = createCloudSend(copy.deps);
+  const first = await send.send({ reason: "copy" });
+  assert.deepEqual(first.result.failed, []);
+  assert.deepEqual(copy.opened, [{ copy: true }], "its own session, never the move's");
+  assert.deepEqual(put, ["routine:r1", "app-event:e1"], "an app event goes in a copy's one pass");
+  assert.ok(copy.calls.includes("POST /api/mcp/servers"), "the server itself goes");
+  assert.ok(!copy.calls.some((call) => call.endsWith("/sign-in")), "its sign-in is never sent");
+  assert.deepEqual(copy.asked.filter((what) => what.kind === "connection-release"), [], "and never let go of here");
+  assert.deepEqual(copy.calls.filter((call) => call.startsWith("HERE ")), [], "this computer's server is only read");
+  assert.deepEqual(first.result.notes.filter((note) => note.kind === "sign-in"), [{ kind: "sign-in", connection: "linear" }]);
+  assert.ok(!copy.calls.some((call) => /switch|arrived|freeze|lend/u.test(call)), `nothing is switched on or handed over: ${copy.calls.join(", ")}`);
+
+  assert.equal(copy.calls.filter((call) => call === "POST /api/cloud-send/copied").length, 1, "My Cloud is told where its bots were copied from");
+
+  const again = await send.send({ reason: "copy" });
+  assert.deepEqual(again.result.failed, []);
+  assert.deepEqual(put, ["routine:r1", "app-event:e1"], "nothing goes twice");
+  assert.equal(copy.calls.filter((call) => call === "POST /api/bots").length, 0, "and no bot is made again");
+  assert.deepEqual(copy.calls.filter((call) => call.startsWith("HERE ")), []);
+});
+
+test("a copy goes to a Cloud that takes a move's kinds, and its check opens the copy's session and says which automations are on here and off there", async () => {
+  const old = sides({ here: [bot("ember", { soul: "s1" })], bots: { ember: { soul: "s1" } }, takesMove: false });
+  await assert.rejects(createCloudSend(old.deps).send({ reason: "copy" }), /^CloudSendError: My Cloud needs an update before it can receive bots from this computer\./u, "never the move's words: nothing moves there by itself");
+  assert.deepEqual(old.calls.filter((call) => !call.startsWith("GET ")), ["logout"]);
+
+  const routine = (id, label) => ({ key: `routine:${id}`, kind: "routine", label, id, bot: "b1", parts: { def: "d" } });
+  const manifest = (side) => ({ v: 1, appVersion: "0.1.140", items: [bot("b1", { soul: "s" }), routine("r1", "Morning brief"), routine("r2", "Weekly tidy")], memory: [], journal: [], learned: [], forgotten: [], teams: [], rooms: [], connections: [],
+    conversations: [], attachments: [], files: [], runs: [],
+    automations: side === "here" ? [{ key: "routine:r1", on: true }, { key: "routine:r2", on: false }] : [{ key: "routine:r1", on: false }, { key: "routine:r2", on: false }] });
+  const s = sides({ here: [bot("b1", { soul: "s" })], there: [bot("b1", { soul: "s" })], onCall: (method, route) => {
+    if (route.startsWith("/api/cloud-send/manifest")) return reply(200, manifest("there"));
+    if (route === "/api/cloud-send/verify-secrets") return reply(200, { v: 1, secrets: { "key:openrouter": "b".repeat(64) } });
+    return null;
+  } });
+  const local = s.deps.local;
+  s.deps.local = async (route, init) => (route === "/api/cloud-send/manifest" ? json(manifest("here")) : local(route, init));
+  s.deps.handoff = async (what) => (what.kind === "verify-secrets" ? { secrets: { "key:openrouter": "a".repeat(64) } } : {});
+  const report = await createCloudSend(s.deps).check({ copy: true });
+  assert.equal(report.ok, true, "a key that differs on My Cloud is My Cloud's own, not something missing");
+  assert.deepEqual(report.secrets, { equal: [], differs: [], missing: [], theirs: ["key:openrouter"] });
+  assert.equal((await createCloudSend(s.deps).check()).ok, false, "a move's check still calls it a difference");
+  assert.deepEqual(s.opened, [{ copy: true }, { move: true }]);
+  assert.deepEqual(report.automations, [{ key: "routine:r1", name: "Morning brief", on: true, there: false }, { key: "routine:r2", name: "Weekly tidy", on: false, there: false }]);
+  assert.deepEqual(s.calls.filter((call) => call.startsWith("HERE ")), []);
+});
+
+test("a copy leaves as it is what is different on My Cloud, a key and an app it already has too, names each, and tells My Cloud where its bots came from", async () => {
+  const linear = { name: "linear", server: { type: "http", url: "https://mcp.linear.example.test/mcp", headers: {}, enabled: true } };
+  const told = [];
+  const make = () => sides({ here: [bot("ember", { soul: "mine" }), bot("juno", { soul: "s" })], there: [bot("ember", { soul: "theirs" })], bots: { ember: { soul: "mine" }, juno: { soul: "s" } },
+    connections: [{ id: "key:openrouter", kind: "key", label: "OpenRouter", for: ["openrouter"] }, { id: "mcp:linear", kind: "mcp", label: "linear" }],
+    secrets: { "key:openrouter": { connection: { config: { openrouter: { key: "sk-or-v1-fake" } } } }, "mcp:linear": { connection: { mcp: linear } } },
+    onCall: (method, route, body) => {
+      if (route === "/api/cloud-connections") return reply(200, { computer: { environmentId: "env-cloud", label: "My Cloud" }, connections: [{ id: "key:openrouter", kind: "key", label: "OpenRouter" }, { id: "mcp:linear", kind: "mcp", label: "linear" }], engines: ["claude"], commands: ["node"] });
+      if (route === "/api/cloud-send/copied") { told.push(body); return reply(200, { v: 1, recorded: body.bots.length }); }
+      return null;
+    } });
+  const copy = make();
+  const outcome = await createCloudSend(copy.deps).send({ reason: "copy" });
+  assert.deepEqual(outcome.result.failed, []);
+  assert.deepEqual(outcome.result.bots, ["juno"], "the bot My Cloud lacked is added");
+  assert.ok(!copy.calls.includes("PATCH /api/bots/ember"), "the bot that differs there is not written over");
+  assert.deepEqual(outcome.result.notes.filter((note) => note.kind === "theirs"), [{ kind: "theirs", item: "ember" }]);
+  assert.ok(!copy.calls.includes("PATCH /api/config") && !copy.calls.some((call) => call.endsWith("/api/mcp/servers") || call.includes("/api/mcp/servers/")), `My Cloud's own key and app stay: ${copy.calls.join(", ")}`);
+  assert.deepEqual(told, [{ v: 1, from: { environmentId: "env-desk", label: "Amit's Mac" }, bots: ["ember", "juno"] }]);
+
+  const move = make();
+  await createCloudSend(move.deps).send({ reason: "move" });
+  assert.ok(move.calls.includes("PATCH /api/config") && move.calls.includes("PUT /api/mcp/servers/linear"), "a move still carries them over My Cloud's");
+  assert.ok(!move.calls.includes("POST /api/cloud-send/copied"), "and records no copy");
+});
+
 /** A move whose workspace differs from My Cloud's, including a git ref: My Cloud keeps its own and the arrival goes beside it. */
 function differingWorkspace() {
   const sha = (text) => createHash("sha256").update(text).digest("hex");

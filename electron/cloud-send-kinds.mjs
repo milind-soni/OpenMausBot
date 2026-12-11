@@ -111,7 +111,8 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
   }
 
   /** One item only a move carries, as this computer holds it; an automation's switch here is kept (`on`) for the switch
-   * that turns on there what was on here; an app event this computer then lets go of, so only My Cloud collects it. */
+   * that turns on there what was on here; an app event this computer then lets go of, so only My Cloud collects it. A
+   * copy (`ctx.copy`) lets go of nothing: this computer goes on collecting its app events. */
   async function sendKind(ctx, row) {
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`);
     if (!record(held) || !("record" in held)) throw Object.assign(new Error("It could not be read on this computer."), { code: "local" });
@@ -122,7 +123,7 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
       entry(ctx.origin).on[row.key] = row.kind === "call" ? held.record.nextRunAt !== null && held.record.nextRunAt !== undefined : held.record.enabled === true;
       persist();
     }
-    if (row.kind === "app-event") {
+    if (row.kind === "app-event" && !ctx.copy) {
       const released = await localSend("DELETE", `/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`).catch(() => null);
       if (!released?.ok) throw new Error("My Cloud has this app event, but this computer could not stop collecting it yet. It tries again next time.");
     }
@@ -271,5 +272,14 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     }
   }
 
-  return { sendKind, sendBotFields, moveMemory, moveSettings, moveFiles };
+  /** A copy's own, once its bots are on My Cloud: a note for each thing that is different there and was left as it is
+   * (the three-way rule kept My Cloud's), and My Cloud told which bots came from this computer (server/cloud-send-
+   * lineage.ts). A Cloud too old to keep that is not asked twice in a pass and loses nothing else. */
+  async function copied(ctx, bots) {
+    for (const row of ctx.planned.values()) if (row.differs?.length) ctx.result.notes.push({ kind: "theirs", item: row.label });
+    if (!ctx.from?.environmentId || !bots.length) return;
+    await ctx.session.call("POST", "/api/cloud-send/copied", { v: 1, from: { environmentId: ctx.from.environmentId, label: ctx.from.label ?? "" }, bots: bots.map((bot) => bot.id) }).catch(() => null);
+  }
+
+  return { sendKind, sendBotFields, moveMemory, moveSettings, moveFiles, copied };
 }
