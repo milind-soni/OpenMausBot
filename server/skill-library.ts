@@ -290,6 +290,10 @@ function libraryContentMatches(root: string, entry: SkillLibraryEntry): boolean 
   }
 }
 
+export function libraryEntryIntact(entry: SkillLibraryEntry, root: string = skillsLibraryRoot()): boolean {
+  return libraryContentMatches(root, entry);
+}
+
 function librarySkillListing(root: string, entry: SkillLibraryEntry): LibrarySkillListing {
   const intact = libraryContentMatches(root, entry);
   let skillMd: string | null = null;
@@ -355,15 +359,39 @@ export function librarySkillOptOuts(botId: string, dataDir: string = DATA_DIR): 
   return noLibraryOptOuts(path, "not a list of skill names");
 }
 
-export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean): void {
+/** Strict opt-out read for mutations: a missing file is empty, while an unreadable or corrupt file throws. */
+export function readLibrarySkillOptOutsStrict(botId: string, dataDir: string = DATA_DIR): Set<string> {
+  const path = libraryOptOutPath(botId, dataDir);
+  if (!path) throw new Error("invalid bot id");
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw error;
+  }
+  const parsed = libraryOptOutSchema.safeParse(JSON.parse(text));
+  if (!parsed.success) throw new Error("opt-out list is not a list of skill names");
+  return new Set(parsed.data.filter(isSkillName));
+}
+
+export function setLibrarySkillOptOut(
+  botId: string,
+  name: string,
+  optedOut: boolean,
+  dataDir: string = DATA_DIR,
+  options?: { strict?: boolean },
+): void {
   if (!isSkillName(name)) return;
-  const path = libraryOptOutPath(botId, DATA_DIR);
+  const path = libraryOptOutPath(botId, dataDir);
   if (!path) return;
-  const names = new Set(librarySkillOptOuts(botId));
+  const names = options?.strict
+    ? readLibrarySkillOptOutsStrict(botId, dataDir)
+    : new Set(librarySkillOptOuts(botId, dataDir));
   if (names.has(name) === optedOut) return;
   if (optedOut) names.add(name);
   else names.delete(name);
-  mkdirSync(join(DATA_DIR, "skill-state", botId), { recursive: true, mode: 0o700 });
+  mkdirSync(join(dataDir, "skill-state", botId), { recursive: true, mode: 0o700 });
   writeFileAtomic(path, `${JSON.stringify([...names].sort(), null, 2)}\n`, { mode: 0o600 });
 }
 
