@@ -466,7 +466,13 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
     } else {
       // No Session to fall back on (a new installation, or one whose Session is gone): say why in the log and to the caller.
       session = replacement ?? await createSession(env, user, authConfigs).catch((error: unknown) => {
-        console.error(JSON.stringify({ message: "No Session for this installation: Composio did not make one with the sandbox off", id: installation.id, status: (error as { status?: number }).status ?? null, error: error instanceof Error ? error.message : String(error) }));
+        // A status means Composio answered and refused; without one the request never got a usable answer (the network,
+        // an answer of another shape, a Session for another user). The reason is the error's own words, cut short.
+        const status = (error as { status?: number }).status ?? null;
+        console.error(JSON.stringify({
+          message: status === null ? "No Session for this installation: making one failed before Composio gave a usable answer" : "No Session for this installation: Composio refused to make one with the sandbox off",
+          id: installation.id, status, error: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 240),
+        }));
         throw json({ error: NO_SESSION }, 503);
       });
       multiAccountUpgradeAttempted.add(session.sessionId);

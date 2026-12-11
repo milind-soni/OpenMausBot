@@ -1,7 +1,7 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { startFailureText } from "./start-failure-text.ts";
-import { reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
+import { releaseGmailDrafts, reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
 import { createGmailDrafts } from "./host/gmail-drafts.ts"; import { endParkedRoot } from "./host/computer-park.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -9036,7 +9036,7 @@ const teamMemoryRequests = createTeamMemoryRequests({ teamMemory, store, section
 const outsideWrites = createOutsideWrites({ store, notify, language: (threadId) => threadLanguage(threadId), decide: (row) => appendDecision(DATA_DIR, row),
   writeMemory: (botId, threadId, change) => { const written = botMemoryUpdate(teamHost.layer(botId, threadId), change, { source: memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }), aboutMe: null, prefer: null }); return written.ok ? null : written.error; } });
 const outboundRequests = new OutboundRequestService();
-const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended });
+const outboundHold = createOutboundHold({ store, dataDir: DATA_DIR, outboundRequests, holdMs: OUTBOUND_HOLD_MS, connectorThread, activeGroupTurnForBot, notify, isUnattended, threadLanguage });
 
 const { resolveAndSendTrust } = createTrustAnswers({ store, dataDir: DATA_DIR, teamMemoryRequests, outsideWrites, outboundRequests });
 
@@ -14312,7 +14312,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             }
             const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
           }, undefined, teamConnections.via(actor.access)[1], outboundApproved,
-        ); if (answer.status === 200 && connectorCalls.length) showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId)); return answer; }); } catch (error) {
+        ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId)); return answer; }); } catch (error) {
           if (dispatchRefusal) return refuseOutbound(dispatchRefusal);
           throw error;
         }

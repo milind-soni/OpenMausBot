@@ -8,6 +8,7 @@ import type { OutboundRequestService } from "./outbound-requests.ts";
 import { CODE_SHOWN_MAX, outboundCard, type CardCall } from "./outbound-requests.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
+import { serverLine } from "./server-lines.ts";
 import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routine-script-thread.ts";
 
 /** How long a "Send on your behalf?" card waits on the person before it times out. */
@@ -25,6 +26,8 @@ export interface OutboundHoldDeps {
   connectorThread: (botId: string, threadId: string) => { group?: GroupRecord } | null;
   activeGroupTurnForBot: (botId: string, threadId?: string) => { threadId: string } | null;
   notify: (notification: Notification | null) => void;
+  /** The language of the person the thread's cards are for. */
+  threadLanguage?: (threadId: string) => string | undefined;
   /** Whether the bot's run in this thread has nobody watching (a routine's run). */
   isUnattended?: (botId: string, threadId: string) => boolean;
 }
@@ -88,7 +91,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           kind: "options",
           ...(owner?.group ? { from: { botId: currentSender.id, name: currentSender.name, color: currentSender.color } } : {}),
           card: {
-            title: fileOnly ? "Get a file?" : "Send on your behalf?",
+            title: fileOnly ? serverLine(deps.threadLanguage?.(threadId), "server.outbound.getFile") : "Send on your behalf?",
             subtitle: summary,
             options: ["Allow", "Deny"],
             requestId: held.requestId,

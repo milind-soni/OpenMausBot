@@ -516,6 +516,7 @@
   "server.rooms.noneActive": "Nenhum membro ativo do grupo pode responder — restaure um bot arquivado ou adicione um membro ativo.",
   "server.rooms.stillStopping": "{bot} ainda está parando — esta mensagem não foi enviada",
   "server.rooms.someoneStillStopping": "Um membro do grupo ainda está parando — esta mensagem não foi enviada",
+  "server.outbound.getFile": "Buscar um arquivo?",
   "server.outside.bulletinTitle": "Alterar as instruções deste chat em grupo?",
   "server.outside.memoryTitle": "Salvar isto na memória do bot?",
   "server.outside.memoryChangeTitle": "Alterar ou remover este conteúdo da memória do bot?",

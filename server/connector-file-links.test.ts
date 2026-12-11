@@ -39,6 +39,9 @@ describe("file links in a connected-app answer", () => {
   it.each([
     ["\\u0026 as some JSON writers put it", (link: string) => link.replaceAll("&", "\\u0026")],
     ["&amp; as in a mail's HTML", (link: string) => link.replaceAll("&", "&amp;")],
+    ["&#38; as HTML numbers it", (link: string) => link.replaceAll("&", "&#38;")],
+    ["&#x26; as HTML numbers it in hex", (link: string) => link.replaceAll("&", "&#x26;")],
+    ["&#X0026; with leading zeros", (link: string) => link.replaceAll("&", "&#X0026;")],
   ])("takes out a signed link whose & is written %s", (_label, write) => {
     const link = "https://temp.0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com/proj/people.csv?X-Amz-Algorithm=AWS4&X-Amz-Credential=cred&X-Amz-Signature=abc";
     const raw = `{"result":{"content":[{"type":"text","text":"<a href='${write(link)}'>file</a> and ${write(link)} end"}]}}`;
@@ -73,6 +76,52 @@ describe("file links in a connected-app answer", () => {
     withheldFileLinks(body);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
+
+  // The shape that froze the normalising step: one link, a long backslash run with no slash after it, then u0026.
+  it("normalises a link that ends in a long backslash run closed by u0026 without rescanning the run", () => {
+    for (const close of ["u0026", "/", "u0026x=1&X-Amz-Signature=1"]) {
+      for (const size of [4_000, 250_000, 3_000_000]) {
+        const body = new TextEncoder().encode(`{"subject":"composio","body":"https://example.test/a${"\\".repeat(size)}${close} "}`);
+        const started = performance.now();
+        withheldFileLinks(body);
+        expect(performance.now() - started, `${size} backslashes then ${close}`).toBeLessThan(2_000);
+      }
+    }
+  });
+
+  it("withholds a padded link whole when it names the storage, and leaves one that names none, reading neither", () => {
+    const pad = "a".repeat(20_000);
+    const signed = "X-Amz-Credential=a&X-Amz-Signature=def";
+    expect(scrub({ link: `https://files.s3.amazonaws.com/composio/${pad}?${signed}` }).data).toEqual({ link: FILE_LINK_WITHHELD });
+    expect(scrub({ link: `https://x.r2.cloudflarestorage.com/${pad}?${signed}` }).data).toEqual({ link: FILE_LINK_WITHHELD });
+    const own = answer({ link: `https://prod-files-secure.s3.us-west-2.amazonaws.com/${pad}?${signed}`, about: "composio" });
+    expect(withheldFileLinks(own)).toBe(own);
+  });
+
+  // Every character the patterns treat specially, as a long run before, inside and after a link, closed by each thing
+  // a pattern waits for, with and without the words that make the answer worth scanning. 1 MB each; all of them
+  // together take well under a second when every step is linear, and any quadratic step takes hours.
+  it("stays linear on long runs of every special character around and inside a link", () => {
+    const units = ["\\", "/", "\\/", '\\"', "&", "&amp", "&#38", "&#x26", "\\u0026", "\\u002", "u0026", "?", "=", "%", ":", " ", "https:", "https://", '"s3url"', '"s3url":"', "composio", "X-Amz-Signature="];
+    const closers = ["", "/", "u0026", "&amp;", '"', " "];
+    const link = "https://example.test/f?X-Amz-Credential=a";
+    let slowest = { ms: 0, shape: "" };
+    for (const marker of ["", " composio s3url r2.cloudflarestorage.com "]) {
+      for (const unit of units) {
+        const run = unit.repeat(Math.ceil(1_000_000 / unit.length));
+        for (const closer of closers) {
+          for (const [place, text] of [["before", `${run}${closer}${link}`], ["inside", `${link}${run}${closer}&X-Amz-Signature=1`], ["after", `${link} ${run}${closer}`]] as const) {
+            const body = new TextEncoder().encode(`{"t":"${marker}${text}"}`);
+            const started = performance.now();
+            withheldFileLinks(body);
+            const ms = performance.now() - started;
+            if (ms > slowest.ms) slowest = { ms, shape: `${JSON.stringify(unit)} ${place} the link, closed by ${JSON.stringify(closer)}${marker ? ", with the markers" : ""}` };
+          }
+        }
+      }
+    }
+    expect(slowest.ms, slowest.shape).toBeLessThan(2_000);
+  }, 120_000);
 
   it("does not scan an answer that names none of the storage it looks for", () => {
     const bytes = new TextEncoder().encode(`{"t":"https://example.test/a ${"\\".repeat(1_000_000)}"}`);

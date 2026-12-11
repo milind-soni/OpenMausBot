@@ -172,7 +172,28 @@ describe("the apps' sandbox is never available on the managed service", () => {
     expect(((await answer.json()) as { error: string }).error).toContain("Composio did not make a Session");
     const logged = error.mock.calls.map(([line]) => String(line)).find((line) => line.includes("No Session for this installation"));
     expect(JSON.parse(logged!)).toMatchObject({ id: owner.id, status: 400, error: expect.stringMatching(/\S/) });
+    expect(logged).toContain("Composio refused");
     expect(sessionRow(h, owner).session_id).toBeNull();
+    error.mockRestore();
+  });
+
+  it("logs what really went wrong when making the first Session fails without a refusal from Composio", async () => {
+    const { h, owner } = await fixture();
+    const real = h.composio.fetchImpl;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.method === "POST" && new URL(request.url).pathname.endsWith("/tool_router/session")) throw new TypeError("connection reset by peer");
+      return real(input as never, init as never);
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const answer = await mcp(h, owner, list);
+    expect(answer.status).toBe(503);
+    const logged = JSON.parse(error.mock.calls.map(([line]) => String(line)).find((line) => line.includes("No Session for this installation"))!);
+    expect(logged).toMatchObject({ id: owner.id, status: null, error: "TypeError: connection reset by peer" });
+    expect(logged.message).toContain("before Composio gave a usable answer");
+    expect(logged.message).not.toContain("refused");
+    expect(JSON.stringify(logged)).not.toMatch(/Bearer|x-api-key|[0-9a-f]{64}/i);
     error.mockRestore();
   });
 
