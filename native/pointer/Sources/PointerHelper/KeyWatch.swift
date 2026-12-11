@@ -6,7 +6,7 @@ import PointerCore
 import QuartzCore
 
 struct KeyEvent {
-    enum Kind { case flags, key, moved, disabled }
+    enum Kind { case flags, key, disabled }
     var kind: Kind
     var modifiers: Modifiers
     var location: CGPoint
@@ -14,7 +14,7 @@ struct KeyEvent {
     var time: Double
 }
 
-/// Key and pointer events, batched onto the main thread.
+/// Key events, batched onto the main thread.
 final class KeyInbox: @unchecked Sendable {
     private let pending = OSAllocatedUnfairLock<(events: [KeyEvent], scheduled: Bool)>(uncheckedState: ([], false))
     private let handle: ([KeyEvent]) -> Void
@@ -42,10 +42,10 @@ final class KeyInbox: @unchecked Sendable {
 
 /// A session event tap on a thread of its own. macOS: a filtering tap needs Accessibility only, where a listen-only
 /// tap of key events needs Input Monitoring, so this tap is a filter that hands every event back unchanged. It is
-/// created only once Accessibility is granted, so creating it never prompts.
+/// created only once Accessibility is granted, so creating it never prompts. It takes key events only: every event a
+/// filtering tap takes waits on it, so pointer moves never pass through.
 final class EventTapWatch: @unchecked Sendable {
     private let inbox: KeyInbox
-    private let movesWanted = OSAllocatedUnfairLock(initialState: false)
     private var port: CFMachPort?
 
     private init(inbox: KeyInbox) {
@@ -68,13 +68,8 @@ final class EventTapWatch: @unchecked Sendable {
         return started ? watch : nil
     }
 
-    /// Pointer moves cross to the main thread only while a hold wants them.
-    func wantMoves(_ wanted: Bool) {
-        movesWanted.withLock { $0 = wanted }
-    }
-
     private func install() -> Bool {
-        let types: [CGEventType] = [.flagsChanged, .keyDown, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        let types: [CGEventType] = [.flagsChanged, .keyDown]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let me = Unmanaged.passRetained(self)
         guard let port = CGEvent.tapCreate(
@@ -110,8 +105,7 @@ final class EventTapWatch: @unchecked Sendable {
             let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
             inbox.append(KeyEvent(kind: .key, modifiers: Modifiers(eventFlags: event.flags.rawValue), location: event.location, keyCode: code, time: now))
         default:
-            guard movesWanted.withLock({ $0 }) else { return }
-            inbox.append(KeyEvent(kind: .moved, modifiers: Modifiers(eventFlags: event.flags.rawValue), location: event.location, time: now))
+            return
         }
     }
 }

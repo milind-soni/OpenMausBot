@@ -29,8 +29,13 @@ public struct PointedElement: Equatable, Sendable {
         self.subrole = subrole
         self.title = title
         self.description = description
-        self.value = value
+        self.value = Self.isSecure(role: role, subrole: subrole) ? nil : value
         self.rect = rect
+    }
+
+    /// Security: a password field's value never leaves the helper, whatever it reads as.
+    public static func isSecure(role: String?, subrole: String?) -> Bool {
+        role == "AXSecureTextField" || subrole == "AXSecureTextField"
     }
 }
 
@@ -139,6 +144,8 @@ public enum PointerCommand: Equatable, Sendable {
     case strings(PointerStrings)
     /// The input closed: the outline goes.
     case clear
+    /// Another shortcut took the keys (the talk shortcut): a hold ends quietly.
+    case cancel
     case quit
 
     public static func parse(_ line: String) -> PointerCommand? {
@@ -151,6 +158,8 @@ public enum PointerCommand: Equatable, Sendable {
             return .strings(PointerStrings(needsAccess: text("needsAccess"), allow: text("allow")))
         case "clear":
             return .clear
+        case "cancel":
+            return .cancel
         case "quit":
             return .quit
         default:

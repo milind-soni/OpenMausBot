@@ -7,9 +7,11 @@ func argument(after flag: String) -> String? {
     return arguments[index + 1]
 }
 
+#if DEBUG
 if arguments.contains("--probe") {
     Probe.run(watchSeconds: argument(after: "--watch").flatMap(Double.init) ?? 0)
 }
+#endif
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

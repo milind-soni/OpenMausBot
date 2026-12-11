@@ -87,10 +87,22 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, log = () 
       loaded = true;
       present();
     });
-    target.webContents.on("render-process-gone", () => {
+    const drop = () => {
       if (win !== target) return;
       win = null;
       target.destroy();
+      close();
+    };
+    target.webContents.on("render-process-gone", drop);
+    // Electron: -3 is a load the page itself replaced, not a failure.
+    target.webContents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
+      if (mainFrame && code !== -3) {
+        log(`point input did not load (${code})`);
+        drop();
+      }
+    });
+    target.on("blur", () => {
+      if (win === target) close();
     });
     target.webContents.on("ipc-message", (_event, channel) => {
       if (channel === "point-card:close" && win === target) close();

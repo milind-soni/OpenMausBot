@@ -18,7 +18,7 @@ const toggle = () => host.querySelector<HTMLButtonElement>("[data-point-and-ask]
 beforeEach(() => {
   setLocale("en");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  current = { available: true, enabled: false, accessibility: true };
+  current = { available: true, enabled: true, accessibility: true };
   bridge = { state: vi.fn(async () => current), set: vi.fn(async (enabled: boolean) => (current = { ...current, enabled })) };
   (window as unknown as { ogb: unknown }).ogb = { pointAndAsk: bridge };
   host = document.createElement("div");
@@ -45,14 +45,24 @@ describe("PointAndAskRow", () => {
     expect(host.textContent).toBe("");
   });
 
-  it("turns Point and ask on and off through the bridge", async () => {
+  it("is not offered until features.pointAndAsk is on", async () => {
+    current = { ...current, enabled: false };
+    await show();
+    expect(host.textContent).toBe("");
+  });
+
+  it("turns Point and ask off and on again through the bridge, staying listed meanwhile", async () => {
     await show();
     expect(host.textContent).toContain("Point and ask");
     expect(host.textContent).toContain("Hold ⌃⌥ over anything on this Mac");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => { toggle().click(); });
+    await settle();
+    expect(bridge.set).toHaveBeenCalledWith(false);
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     await act(async () => { toggle().click(); });
     await settle();
-    expect(bridge.set).toHaveBeenCalledWith(true);
+    expect(bridge.set).toHaveBeenLastCalledWith(true);
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 

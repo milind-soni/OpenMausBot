@@ -1,6 +1,6 @@
 import nativeText from "./native-text.cjs";
 import { developmentPointerHelper } from "./build-pointer-helper.mjs";
-import { createPointAndAsk, pointerHelperPath, POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
+import { createPointAndAsk, pointerHelperPath, pointerSupported, POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
 import skins from "./skin-overlay.cjs";
 import { createTalkPanel } from "./talk-panel.mjs";
 import { createTalkServer } from "./talk-server.mjs";
@@ -17,7 +17,7 @@ export { isTalkPanel } from "./talk-panel.mjs";
  * Electron's.
  */
 export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
-  privacySettings = () => false, systemPreferences = null, platform = process.platform, resourcesPath = process.resourcesPath, pointerHelper = null }) {
+  privacySettings = () => false, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null }) {
   const callPresence = createCallPresence();
   let point = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
@@ -64,7 +64,7 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
      * this process runs. `origin()`: where the app's own page loads from. */
     start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
-      if (platform === "darwin") {
+      if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
           point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log,
             available: () => !remote() && !away(),
@@ -87,7 +87,7 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
           release: () => shortcut.releaseModifiers(),
           openChat: chat => (chat ? openLink(`openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`) : reveal()),
         });
-        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => session.press()) });
+        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => { point?.cancel(); session.press(); }) });
       } catch (error) {
         session = null;
         log(`talk shortcut unavailable: ${error?.message ?? error}`);

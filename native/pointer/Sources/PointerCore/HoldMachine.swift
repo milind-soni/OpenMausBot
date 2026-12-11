@@ -110,6 +110,21 @@ public struct HoldMachine: Sendable {
         }
     }
 
+    /// Another shortcut took these keys: a hold starting or showing ends quietly, and nothing more happens until every
+    /// modifier is let go.
+    public mutating func cancel() -> [HoldOutput] {
+        switch phase {
+        case .pending:
+            phase = held.isEmpty ? .idle : .latched
+            return []
+        case .holding:
+            phase = held.isEmpty ? .idle : .latched
+            return [.cancelled(.key)]
+        case .idle, .latched:
+            return []
+        }
+    }
+
     /// Everything stops, as when the key watch goes away.
     public mutating func reset() -> [HoldOutput] {
         let wasHolding = phase == .holding

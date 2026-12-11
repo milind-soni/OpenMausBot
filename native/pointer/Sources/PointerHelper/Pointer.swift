@@ -5,6 +5,9 @@ import QuartzCore
 
 /// Keys in, outline and events out. It observes only: it never clicks, types or moves anything.
 final class Pointer {
+    private static let movesPerSecond = 30.0
+    private static let trustCheckSeconds = 3.0
+
     private var machine = HoldMachine()
     private let overlay = Overlay()
     private let chip = AccessChip()
@@ -15,6 +18,11 @@ final class Pointer {
     private var strings = PointerStrings()
     private var dwell: DispatchWorkItem?
     private var accessWatch: Timer?
+    private var trustWatch: Timer?
+    private var moves: Timer?
+    private var lastMove: CGPoint?
+    private var askedForAccess = false
+    private var inputOpen = false
 
     init(ownerPid: pid_t) {
         hits = HitTester(skipped: [getpid(), ownerPid])
@@ -42,15 +50,25 @@ final class Pointer {
         case .strings(let next):
             strings = next
         case .clear:
+            inputOpen = false
             if !machine.isHolding { overlay.hide() }
+        case .cancel:
+            apply(machine.cancel())
         case .quit:
             exit(0)
         }
     }
 
+    /// macOS: a filtering tap left in place after Accessibility is taken away can hold up every key press, so the
+    /// helper leaves and Electron starts one that waits for the grant again.
     private func startTap() -> Bool {
         guard let inbox, let watch = EventTapWatch.start(inbox: inbox) else { return false }
         tap = watch
+        trustWatch = Timer.scheduledTimer(withTimeInterval: Self.trustCheckSeconds, repeats: true) { _ in
+            guard !AXIsProcessTrusted() else { return }
+            Pipe.send(.access(accessibility: false))
+            exit(0)
+        }
         return true
     }
 
@@ -61,8 +79,6 @@ final class Pointer {
                 apply(machine.handle(.modifiers(event.modifiers, at: event.time, point: event.location)))
             case .key:
                 apply(machine.handle(.key(code: event.keyCode, at: event.time)))
-            case .moved:
-                apply(machine.handle(.moved(event.location, at: event.time)))
             }
         }
     }
@@ -72,6 +88,8 @@ final class Pointer {
             switch output {
             case .began(let point):
                 guard tap != nil else {
+                    guard !askedForAccess else { continue }
+                    askedForAccess = true
                     chip.show(at: point, strings: strings) { Pipe.send(.allow) }
                     Pipe.send(.needsAccess(point))
                     continue
@@ -91,19 +109,38 @@ final class Pointer {
                         return
                     }
                     self.overlay.show(target)
+                    self.inputOpen = true
                     Pipe.send(.point(point, target))
                 }
             case .cancelled(let reason):
                 overlay.hide()
                 Pipe.send(.cancel(reason))
             case .escape:
-                Pipe.send(.escape)
+                if inputOpen { Pipe.send(.escape) }
             case .tripleTap:
                 Pipe.send(.tripleTap)
             }
         }
-        tap?.wantMoves(machine.wantsMoves)
+        followPointer(tap != nil && machine.wantsMoves)
         scheduleDwell()
+    }
+
+    /// The pointer is read only while a hold wants it, so no pointer event ever passes through this helper.
+    private func followPointer(_ wanted: Bool) {
+        guard wanted else {
+            moves?.invalidate()
+            moves = nil
+            lastMove = nil
+            return
+        }
+        guard moves == nil else { return }
+        moves = Timer.scheduledTimer(withTimeInterval: 1 / Self.movesPerSecond, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let point = Screens.pointer()
+            guard point != self.lastMove else { return }
+            self.lastMove = point
+            self.apply(self.machine.handle(.moved(point, at: CACurrentMediaTime())))
+        }
     }
 
     private func hover(_ point: CGPoint) {

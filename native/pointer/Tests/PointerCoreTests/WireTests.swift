@@ -37,9 +37,19 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(point["windowTitle"] as? String, "Untitled")
     }
 
+    func testAPasswordFieldsValueIsNeverSent() throws {
+        let rect = CGRect(x: 0, y: 0, width: 10, height: 10)
+        XCTAssertNil(PointedElement(role: "AXTextField", subrole: "AXSecureTextField", title: nil, description: nil, value: "hunter2", rect: rect).value)
+        XCTAssertNil(PointedElement(role: "AXSecureTextField", subrole: nil, title: nil, description: nil, value: "hunter2", rect: rect).value)
+        XCTAssertEqual(PointedElement(role: "AXTextField", subrole: nil, title: nil, description: nil, value: "hello", rect: rect).value, "hello")
+        let target = PointTarget(app: nil, element: PointedElement(role: "AXTextField", subrole: "AXSecureTextField", title: nil, description: nil, value: "hunter2", rect: rect), windowTitle: nil, rect: rect, source: .accessibility)
+        XCTAssertFalse(PointerEvent.point(.zero, target).line.contains("hunter2"))
+    }
+
     func testCommands() {
         XCTAssertEqual(PointerCommand.parse(#"{"type":"clear"}"#), .clear)
         XCTAssertEqual(PointerCommand.parse(#"{"type":"quit"}"#), .quit)
+        XCTAssertEqual(PointerCommand.parse(#"{"type":"cancel"}"#), .cancel)
         XCTAssertEqual(PointerCommand.parse(#"{"type":"strings","needsAccess":"Needs","allow":"Allow","extra":1}"#), .strings(PointerStrings(needsAccess: "Needs", allow: "Allow")))
         XCTAssertNil(PointerCommand.parse("not json"))
         XCTAssertNil(PointerCommand.parse(#"{"type":"click","x":1}"#))

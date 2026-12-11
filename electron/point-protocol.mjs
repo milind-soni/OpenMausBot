@@ -6,6 +6,9 @@ const TEXT_LIMIT = 200;
 const LINE_LIMIT = 64 * 1024;
 const REASONS = new Set(["key", "escape", "modifier"]);
 const SOURCES = new Set(["accessibility", "pointer"]);
+const SECURE = "AXSecureTextField";
+/** Fields whose value is what the person typed: a label never shows it. */
+const TYPED_ROLES = new Set(["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", SECURE]);
 
 const finite = value => typeof value === "number" && Number.isFinite(value);
 const text = value => (typeof value === "string" && value.trim() ? value.slice(0, TEXT_LIMIT) : undefined);
@@ -30,6 +33,8 @@ function element(value) {
   if (!box) return null;
   const described = { rect: box };
   for (const key of ["role", "subrole", "title", "description", "value"]) if (text(value[key])) described[key] = text(value[key]);
+  // Security: a password field's value is dropped even if a helper sent one.
+  if (described.role === SECURE || described.subrole === SECURE) delete described.value;
   return described;
 }
 
@@ -79,9 +84,12 @@ export function pointerCommand(type, fields = {}) {
   return `${JSON.stringify({ ...fields, type })}\n`;
 }
 
-/** What the input names the pointed thing by: its title, else its description, else its value, else nothing. */
+/** What the input names the pointed thing by: its title, else its description, else its value unless it is typed text,
+ * else nothing. */
 export function pointedLabel(event) {
-  const found = event?.element?.title ?? event?.element?.description ?? event?.element?.value ?? "";
+  const shown = event?.element ?? {};
+  const typed = TYPED_ROLES.has(shown.role) || TYPED_ROLES.has(shown.subrole);
+  const found = shown.title ?? shown.description ?? (typed ? undefined : shown.value) ?? "";
   const line = String(found).replace(/[\p{Cc}\s]+/gu, " ").trim();
   return line.length > 40 ? `${line.slice(0, 39)}…` : line;
 }

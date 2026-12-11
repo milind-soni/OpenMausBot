@@ -2,7 +2,8 @@
 // of this app, so it runs under this app's own Accessibility and Screen Recording grants. It exits when stdin closes.
 import { parsePointerLine, pointerCommand } from "./point-protocol.mjs";
 
-const RESTART_DELAYS_MS = [1_000, 5_000, 15_000, 60_000];
+/** After these, a helper that keeps failing fast is left stopped until the next start() or restart(). */
+const RESTART_DELAYS_MS = [1_000, 5_000, 15_000];
 const STOP_GRACE_MS = 1_500;
 /** A helper that ran this long before it stopped starts again from the first delay. */
 const STEADY_MS = 60_000;
@@ -17,7 +18,8 @@ export function createPointerHelper({ spawn, binary, ownerPid = process.pid, onE
 
   const schedule = () => {
     if (!wanted || timer) return;
-    const wait = delays[Math.min(failures, delays.length - 1)];
+    if (failures >= delays.length) { log("pointer helper keeps failing; left stopped"); return; }
+    const wait = delays[failures];
     failures += 1;
     timer = setTimer(() => { timer = null; void launch(); }, wait);
   };
@@ -60,7 +62,7 @@ export function createPointerHelper({ spawn, binary, ownerPid = process.pid, onE
       child = null;
       if (!wanted) return;
       if (now() - startedAt >= STEADY_MS) failures = 0;
-      log(`pointer helper stopped (${signal ?? code}); starting it again`);
+      log(`pointer helper stopped (${signal ?? code})`);
       schedule();
     });
     onStart();
@@ -77,6 +79,7 @@ export function createPointerHelper({ spawn, binary, ownerPid = process.pid, onE
 
   return {
     start() {
+      if (!wanted) failures = 0;
       wanted = true;
       void launch();
     },

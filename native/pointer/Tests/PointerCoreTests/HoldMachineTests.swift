@@ -175,4 +175,29 @@ final class HoldMachineTests: XCTestCase {
         XCTAssertEqual(Modifiers(eventFlags: 0x40000 | 0x80000 | 0x100 | 0x10000), [.control, .option])
         XCTAssertEqual(Modifiers(eventFlags: 0x20000 | 0x100000), [.shift, .command])
     }
+    func testAnotherShortcutTakingTheKeysEndsAHoldUntilEverythingIsLetGo() {
+        var machine = HoldMachine()
+        _ = press(&machine, gesture, at: 0)
+        XCTAssertEqual(machine.handle(.tick(at: 0.4)), [.began(here)])
+        XCTAssertEqual(machine.cancel(), [.cancelled(.key)])
+        XCTAssertFalse(machine.isHolding)
+        XCTAssertFalse(machine.wantsMoves)
+        XCTAssertEqual(press(&machine, [.control], at: 0.6), [], "letting Option go after a cancel opens nothing")
+        XCTAssertEqual(machine.handle(.tick(at: 1.2)), [])
+        XCTAssertEqual(press(&machine, gesture, at: 1.3), [], "still latched while Control is down")
+        XCTAssertEqual(machine.handle(.tick(at: 1.8)), [])
+        XCTAssertEqual(press(&machine, [], at: 1.9), [])
+        XCTAssertEqual(press(&machine, gesture, at: 2), [])
+        XCTAssertEqual(machine.handle(.tick(at: 2.4)), [.began(here)], "a fresh hold works again")
+    }
+
+    func testACancelDuringTheDwellShowsNothing() {
+        var machine = HoldMachine()
+        _ = press(&machine, gesture, at: 0)
+        XCTAssertEqual(machine.cancel(), [])
+        XCTAssertNil(machine.dwellEndsAt)
+        XCTAssertEqual(machine.handle(.tick(at: 0.5)), [])
+        XCTAssertEqual(press(&machine, [], at: 0.6), [])
+        XCTAssertEqual(machine.cancel(), [], "nothing to cancel when idle")
+    }
 }

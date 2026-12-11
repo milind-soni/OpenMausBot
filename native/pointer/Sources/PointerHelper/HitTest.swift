@@ -68,12 +68,13 @@ final class HitTester: @unchecked Sendable {
             return soft(point, display: display, pid: pid, windowTitle: windowTitle)
         }
         if let windowFrame, rect.intersects(windowFrame) { rect = rect.intersection(windowFrame) }
+        let subrole = text(kAXSubroleAttribute, of: element)
         let described = PointedElement(
             role: role,
-            subrole: text(kAXSubroleAttribute, of: element),
+            subrole: subrole,
             title: text(kAXTitleAttribute, of: element),
             description: text(kAXDescriptionAttribute, of: element),
-            value: text(kAXValueAttribute, of: element).map { String($0.prefix(Self.valueLimit)) },
+            value: PointedElement.isSecure(role: role, subrole: subrole) ? nil : text(kAXValueAttribute, of: element).map { String($0.prefix(Self.valueLimit)) },
             rect: rect
         )
         return PointTarget(app: app(pid), element: described, windowTitle: windowTitle, rect: rect, source: .accessibility)

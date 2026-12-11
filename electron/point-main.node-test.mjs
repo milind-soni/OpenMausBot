@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { createPointAndAsk } from "./point-main.mjs";
+import { createPointAndAsk, pointerSupported } from "./point-main.mjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { cardBounds, displayFor, POINT_CARD } from "./point-panels.mjs";
 import { parsePointerLine, pointedLabel, pointerCommand } from "./point-protocol.mjs";
@@ -37,6 +37,13 @@ test("the helper's lines become events; anything else is dropped", () => {
   assert.equal(pointedLabel({ element: { description: `  ${"word ".repeat(20)}` } }).length, 40);
   assert.equal(pointedLabel({}), "");
   assert.equal(pointedLabel({ element: { value: "\u001bhi\u000b\u000b there" } }), "hi there");
+  assert.equal(pointedLabel({ element: { role: "AXTextField", value: "what I typed" } }), "");
+  assert.equal(pointedLabel({ element: { role: "AXTextArea", title: "Notes", value: "what I typed" } }), "Notes");
+  assert.equal(pointedLabel({ element: { role: "AXTextField", subrole: "AXSearchField", value: "query" } }), "");
+  const secret = parsePointerLine(line({ type: "point", point: { x: 1, y: 1 }, rect: { x: 0, y: 0, width: 9, height: 9 }, source: "accessibility",
+    element: { role: "AXTextField", subrole: "AXSecureTextField", value: "hunter2", rect: { x: 0, y: 0, width: 9, height: 9 } } }));
+  assert.equal(secret.element.value, undefined);
+  assert.equal(pointerCommand("cancel"), '{"type":"cancel"}\n');
 });
 
 test("the input opens beside the pointed rect: right, else left, else below, else above, inside the work area", () => {
@@ -129,6 +136,30 @@ test("the helper process: started directly with the owner's pid, its lines read,
   assert.equal(spawned.length, 4);
 });
 
+test("a helper that keeps failing fast is left stopped until it is started again", async () => {
+  const { spawn, spawned } = fakeSpawn();
+  const clock = fakeTimers();
+  const log = [];
+  const helper = createPointerHelper({ spawn, binary: () => "/app/pointer-helper", onEvent: () => {}, log: text => log.push(text),
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: () => 0 });
+  helper.start();
+  await settle();
+  for (const wait of [1_000, 5_000, 15_000]) {
+    spawned.at(-1).proc.emit("close", 1, null);
+    assert.equal(clock.timers.at(-1).ms, wait);
+    clock.fire();
+    await settle();
+  }
+  assert.equal(spawned.length, 4);
+  spawned.at(-1).proc.emit("close", 1, null);
+  assert.equal(clock.timers.length, 0);
+  assert.ok(log.includes("pointer helper keeps failing; left stopped"));
+  helper.stop();
+  helper.start();
+  await settle();
+  assert.equal(spawned.length, 5);
+});
+
 test("a helper that cannot be found or built is asked for again later", async () => {
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
@@ -177,7 +208,8 @@ function harness({ flag = true, available = true, trusted = false } = {}) {
     screen: { getAllDisplays: () => [MAIN, LEFT] },
     request: async (route, init = {}) => {
       h.requests.push([route, init.method ?? "GET", init.body ?? null]);
-      if (init.method === "PATCH") return new Response("{}", { status: 200 });
+      if (init.method === "PATCH") { h.flag = JSON.parse(init.body).features.pointAndAsk; return new Response("{}", { status: 200 }); }
+      if (h.down) throw new Error("server still starting");
       return new Response(JSON.stringify({ features: { pointAndAsk: h.flag } }), { status: 200 });
     },
     origin: () => "http://127.0.0.1:8799",
@@ -203,15 +235,41 @@ test("nothing starts while the switch is off, or away from this computer's own s
   await settle();
   assert.deepEqual(off.requests, [["/api/config", "GET", null]]);
   assert.equal(off.spawned.length, 0);
+  assert.equal(off.clock.timers.length, 0, "the flag is not polled");
   assert.deepEqual(off.point.state(), { available: true, enabled: false, accessibility: false });
 
   const away = harness({ available: false });
   away.point.start();
   await settle();
   assert.equal(away.spawned.length, 0);
+  assert.equal(away.requests.length, 0);
+  assert.equal(away.clock.timers.length, 0);
   assert.deepEqual(away.point.state(), { available: false, enabled: false, accessibility: false });
   assert.deepEqual(await away.point.set(true), { available: false, enabled: false, accessibility: false });
   assert.equal(away.requests.filter(([, method]) => method === "PATCH").length, 0);
+});
+
+test("the flag is read again while this computer's server is starting, then only on a switch or home change", async () => {
+  const h = harness();
+  h.down = true;
+  h.point.start();
+  await settle();
+  const waits = [];
+  while (h.clock.timers.length) { waits.push(h.clock.fire().ms); await settle(); }
+  assert.deepEqual(waits, [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000]);
+  assert.equal(h.requests.length, 9);
+  assert.equal(h.spawned.length, 0);
+  h.down = false;
+  h.point.refresh();
+  await settle();
+  assert.equal(h.requests.length, 10);
+  assert.equal(h.spawned.length, 1);
+  assert.equal(h.clock.timers.length, 0);
+  h.point.close();
+});
+
+test("only macOS 14 and later run the helper", () => {
+  assert.deepEqual(["13.6.9", "14.0", "15.3.1", "26.1", "", undefined, "x"].map(pointerSupported), [false, true, true, true, false, false, false]);
 });
 
 test("the switch is saved in this computer's config and starts or stops the helper; going away stops it", async () => {
@@ -273,11 +331,37 @@ test("a point opens the input beside it in the app's own session; Escape and the
   assert.equal(card.visible, false);
   assert.equal(h.helper().written.filter(text => text.includes("clear")).length, 2);
 
+  h.helper().say(POINT);
+  assert.equal(card.visible, true);
+  card.events.emit("blur");
+  assert.equal(card.visible, false, "clicking elsewhere closes the input");
+  assert.equal(h.helper().written.filter(text => text.includes("clear")).length, 3);
+
+  h.point.cancel();
+  assert.equal(h.helper().written.at(-1), '{"type":"cancel"}\n');
+
   h.helper().say({ type: "triple-tap" });
   assert.equal(card.visible, false);
-  assert.ok(h.logs.includes("point: triple tap of Control"));
+  assert.equal(h.logs.some(text => /triple/i.test(text)), false);
   h.point.close();
   assert.equal(card.destroyed, true);
+});
+
+test("an input page that fails to load is dropped, and the next point makes a new one", async () => {
+  const h = harness();
+  h.point.start();
+  await settle();
+  h.helper().say(POINT);
+  const first = h.card();
+  first.webContents.emit("did-fail-load", {}, -3, "aborted", "http://127.0.0.1:8799/point", true);
+  assert.equal(first.destroyed, false);
+  first.webContents.emit("did-fail-load", {}, -102, "refused", "http://127.0.0.1:8799/point", true);
+  assert.equal(first.destroyed, true);
+  assert.equal(h.helper().written.filter(text => text.includes("clear")).length, 1);
+  h.helper().say(POINT);
+  assert.equal(h.windows.length, 2);
+  assert.notEqual(h.card(), first);
+  h.point.close();
 });
 
 test("Allow opens the Accessibility pane, and a new helper starts once macOS says yes", async () => {

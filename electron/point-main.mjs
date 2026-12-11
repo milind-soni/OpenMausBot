@@ -9,12 +9,17 @@ import { createPointCard } from "./point-panels.mjs";
 import { pointedLabel } from "./point-protocol.mjs";
 
 export const POINT_PAGE = "/point";
-const FLAG_READ_MS = 30_000;
-const FLAG_RETRY_MS = 3_000;
+/** While this computer's server is still coming up; after these the flag is read again only on a switch or home change. */
+const FLAG_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000];
 const ACCESS_WATCH_MS = 2_000;
 const ACCESS_WATCH_FOR_MS = 3 * 60_000;
 
 export const POINT_AND_ASK_UNAVAILABLE = Object.freeze({ available: false, enabled: false, accessibility: false });
+
+/** The helper is built for macOS 14 and later. `version`: Electron's process.getSystemVersion(), such as "14.6.1". */
+export function pointerSupported(version) {
+  return Number.parseInt(String(version ?? "").split(".")[0], 10) >= 14;
+}
 
 /** Where the helper is: inside the app when packaged; in development, built from native/pointer when missing or older
  * than its sources. */
@@ -36,7 +41,7 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, spawn = spawnProcess, ownerPid = process.pid,
   t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
-  let flag = false, known = false, accessibility = false, flagTimer = null, accessWatch = null, closed = false;
+  let flag = false, known = false, accessibility = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
 
   const card = createPointCard({ BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), log });
   const helper = createPointerHelper({
@@ -57,9 +62,6 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           break;
         case "escape":
           card.close();
-          break;
-        case "triple-tap":
-          log("point: triple tap of Control");
           break;
         case "allow":
           openAccessibility();
@@ -97,22 +99,30 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   async function readFlag() {
     flagTimer = null;
     if (closed) return;
+    if (!available()) { apply(); return; }
+    let answered = false;
     try {
       const response = await request("/api/config", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
       const config = response.ok ? await response.json() : null;
       if (config && typeof config === "object") {
         flag = config.features?.pointAndAsk === true;
-        known = true;
+        known = answered = true;
       }
     } catch {}
+    if (closed) return;
     apply();
-    if (!closed) flagTimer = setTimer(() => void readFlag(), known ? FLAG_READ_MS : FLAG_RETRY_MS);
+    if (!answered && available() && flagTries < FLAG_RETRY_MS.length) flagTimer = setTimer(() => void readFlag(), FLAG_RETRY_MS[flagTries++]);
+  }
+
+  function reread() {
+    if (flagTimer) clearTimer(flagTimer);
+    flagTimer = null;
+    flagTries = 0;
+    void readFlag();
   }
 
   return {
-    start() {
-      if (!closed && !flagTimer) void readFlag();
-    },
+    start: reread,
     /** For Settings: the switch, where this computer can show it. */
     state: () => (available() ? { available: true, enabled: known && flag, accessibility: accessibility || isTrusted() } : POINT_AND_ASK_UNAVAILABLE),
     async set(enabled) {
@@ -129,7 +139,10 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       apply();
       return this.state();
     },
-    refresh: apply,
+    /** Home changed: the flag is read again where this computer's own server is home. */
+    refresh: reread,
+    /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
+    cancel: () => void helper.send("cancel"),
     close() {
       closed = true;
       if (flagTimer) clearTimer(flagTimer);

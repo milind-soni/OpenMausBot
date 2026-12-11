@@ -1,10 +1,13 @@
+#if DEBUG
 import AppKit
 import ApplicationServices
 import PointerCore
 import ScreenCaptureKit
 
-/// `--probe`: what this process may do, as macOS answers for it, as one JSON line; nothing here asks for a permission.
-/// `--watch <seconds>` then reports each modifier change seen by each way of watching the keys.
+/// Development builds only. `--probe`: what this process may do, as macOS answers for it, as one JSON line. Nothing here
+/// asks for a permission: macOS asks for Input Monitoring when a listen-only key tap or a global key monitor is made, so
+/// neither is. `--watch <seconds>` then reports each modifier change the poll and, with Accessibility, the filtering
+/// tap see.
 enum Probe {
     static func run(watchSeconds: Double) -> Never {
         let accessibility = AXIsProcessTrusted()
@@ -17,10 +20,7 @@ enum Probe {
             "inputMonitoring": CGPreflightListenEventAccess(),
             "otherAppsWindowTitles": otherAppsWindowTitles(),
         ]
-        if accessibility {
-            report["filterTap"] = tapWorks(.defaultTap)
-            report["listenTap"] = tapWorks(.listenOnly)
-        }
+        if accessibility { report["filterTap"] = filterTapWorks() }
         if screen { report["capture"] = capture() }
         print(json(report))
         if watchSeconds > 0 { watch(for: watchSeconds) }
@@ -37,9 +37,9 @@ enum Probe {
         return windows.filter { ($0[kCGWindowOwnerPID as String] as? Int).map { $0 != Int(getpid()) } ?? false && (($0[kCGWindowName as String] as? String)?.isEmpty == false) }.count
     }
 
-    private static func tapWorks(_ options: CGEventTapOptions) -> Bool {
+    private static func filterTapWorks() -> Bool {
         let mask = CGEventMask(1) << CGEventType.keyDown.rawValue | CGEventMask(1) << CGEventType.flagsChanged.rawValue
-        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: options, eventsOfInterest: mask,
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap, eventsOfInterest: mask,
                                            callback: { _, _, event, _ in Unmanaged.passUnretained(event) }, userInfo: nil) else { return false }
         CFMachPortInvalidate(port)
         return true
@@ -80,9 +80,6 @@ enum Probe {
             let now = Modifiers(eventFlags: CGEventSource.flagsState(.combinedSessionState).rawValue)
             if now != polled { polled = now; report("poll", now) }
         }
-        NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged]) { event in
-            report("monitor", Modifiers(eventFlags: UInt64(event.modifierFlags.rawValue)))
-        }
         if AXIsProcessTrusted() {
             let inbox = KeyInbox { events in
                 for event in events where event.kind == .flags { report("tap", event.modifiers) }
@@ -93,3 +90,4 @@ enum Probe {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 }
+#endif

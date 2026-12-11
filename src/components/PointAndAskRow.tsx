@@ -3,18 +3,21 @@ import type { PointAndAskState } from "../../shared/point-and-ask";
 import { t } from "@/lib/i18n";
 import { SettingRow, Switch } from "./SettingsPrimitives";
 
-/** Point and ask's switch: this Mac app's own page only, where the bridge is. */
+/** Point and ask's switch: this Mac app's own page only, where the bridge is, and only once `features.pointAndAsk` is on
+ * in config.json: until the input can send, nobody is offered it. Turned off here, it stays listed so it can be turned
+ * back on. */
 export function PointAndAskRow() {
   const bridge = window.ogb?.pointAndAsk;
   const [state, setState] = useState<PointAndAskState | null>(null);
+  const [listed, setListed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void bridge?.state().then((next) => { if (live) setState(next); }).catch(() => {});
+    void bridge?.state().then((next) => { if (live) { setState(next); setListed(next.enabled); } }).catch(() => {});
     return () => { live = false; };
   }, [bridge]);
-  if (!bridge || !state?.available) return null;
+  if (!bridge || !state?.available || !listed) return null;
   const change = () => {
     setBusy(true); setFailed(false);
     void bridge.set(!state.enabled).then(setState, () => setFailed(true)).finally(() => setBusy(false));
