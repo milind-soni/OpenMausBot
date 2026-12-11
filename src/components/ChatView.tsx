@@ -950,7 +950,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
                   }
                 }}
                 onActivate={() => dispatch({ type: "toggleSettings", open: true, section: memoryAlert ? "memory" : undefined })}
-                showEditButton editable={!isPlaceId(bot.id)}
+                showEditButton editable
                 className="truncate text-[14px] font-semibold text-ink"
                 editButtonClassName="size-6 rounded-full"
                 inputClassName="max-w-[220px] rounded-full bg-inset px-2 py-0.5 text-[14px] font-semibold"
@@ -1014,7 +1014,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             onJump={(messageId) => dispatch({ type: "focusMessage", threadId: bot.threadId, messageId })}
             onUnpin={remoteClient ? undefined : () => dispatch({ type: "updateTask", botId: bot.id, threadId: bot.threadId, patch: { pinnedMessageId: "" } })}
           />
-          {!phoneMenu && !isPlaceId(bot.id) && <button
+          {!phoneMenu && <button
             data-tour="computer"
             onClick={(event) => { if (!state.computerOpen) rememberComputerPanelOpen({ botId: bot.id, opener: event.currentTarget, tabs: event.detail === 0 }); dispatch({ type: "toggleComputer" }); }}
             className={cn(

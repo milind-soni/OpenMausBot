@@ -29,6 +29,11 @@ function matchSpan(text: string, needle: string): { start: number; length: numbe
   return null;
 }
 
+function splitsCharacter(text: string, at: number): boolean {
+  const before = text.charCodeAt(at - 1), after = text.charCodeAt(at);
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+}
+
 export function searchMessagesInDatabase(database: DatabaseSync, query: string, limit = 40, threadId?: string): SearchHit[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
@@ -57,8 +62,10 @@ export function searchMessagesInDatabase(database: DatabaseSync, query: string, 
   return rows.map((row) => {
     const haystack = row.kind === "activity" ? (row.tool_name ?? "") : (row.text ?? "");
     const hit = matchSpan(haystack, needle) ?? { start: 0, length: 0 };
-    const start = Math.max(0, hit.start - 60);
-    const end = Math.min(haystack.length, hit.start + hit.length + 90);
+    let start = Math.max(0, hit.start - 60);
+    let end = Math.min(haystack.length, hit.start + hit.length + 90);
+    if (splitsCharacter(haystack, start)) start--;
+    if (splitsCharacter(haystack, end)) end++;
     const head = start > 0 ? "…" : "";
     const body = haystack.slice(start, end).replace(/\s+/g, " ").trim();
     const snippet = head + body + (end < haystack.length ? "…" : "");

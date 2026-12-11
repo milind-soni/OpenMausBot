@@ -4,6 +4,8 @@ import { useAiSwitchPanelThread } from "@/lib/ai-switch";
 import { t } from "@/lib/i18n";
 import { currentTaskBot, type Bot } from "@/state/store";
 import { EffortRow, ModelPicker } from "../ModelPicker";
+import { PlacedModelPill } from "../PlacedModelPill";
+import { isPlaceId } from "@/lib/place-chat";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import { ComputerCard } from "./ComputerTab";
 import { BotConversations } from "./Conversations";
@@ -20,6 +22,13 @@ type Derived = ReturnType<typeof useBotSettingsDerived>;
 export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
   const switching = useAiSwitchPanelThread(bot.id);
   if (show === "reasoning") return <EffortRow bot={bot} className="px-1 [&>*:first-child]:mt-0" />;
+  // A bot of another place picks among its place's models, with the menu its chat's model button opens.
+  if (isPlaceId(bot.id)) return (
+    <div data-panel-row="model" className={rowCls}>
+      <span className="flex min-w-0 flex-1 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>
+      <PlacedModelPill bot={switching ? currentTaskBot(bot, switching) : currentTaskBot(bot)} quiet />
+    </div>
+  );
   return (
     <div data-panel-row="model" className={rowCls}>
       <ModelPicker

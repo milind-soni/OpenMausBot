@@ -150,7 +150,7 @@ export interface BotMoveState { available: boolean; moving: string[] }
 /** The switch "Keep this computer's bots on this computer" (one-home-main.mjs). `shown`: this person has a Cloud of their
  * own the move applies to; `moved`: this computer's bots live on My Cloud, so turning it on brings them home; `coming`:
  * they are on their way, past turning back. */
-export interface KeepHereState { shown: boolean; on: boolean; moved: boolean; coming: boolean }
+export interface KeepHereState { shown: boolean; on: boolean; moved: boolean; coming: boolean; stayed?: boolean }
 
 export interface CloudSendSession {
   /** `timeoutMs`: how long this request may take, sized to the work it asks for. */

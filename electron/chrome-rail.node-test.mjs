@@ -5,14 +5,15 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_ROOM_MAX_HEIGHT, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_ROOM_CSS, TABS_ROOM_MAX_HEIGHT, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
 import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
 
 /** The app's window: its page (what it is told, and the rail's state once it asked) and the views laid over it. */
 function appWindow() {
-  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], focused: 0, destroyed: false,
+  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], css: [], focused: 0, destroyed: false,
+    insertCSS(css) { this.css.push(css); return Promise.resolve("key"); },
     send(channel, value) { if (channel === "rail:beside") this.told.push(value); if (channel === "rail:state") this.states.push(value); if (channel === "rail:act") this.acts.push(value); },
     focus() { this.focused++; }, isDestroyed() { return this.destroyed; } });
   const children = [];
@@ -88,6 +89,16 @@ test("a sheet of the rail's covers the whole window until it closes; only the ra
   }
   assert.equal(w.rail.owns(fromRail), true);
   assert.equal(w.rail.owns({ sender: w.page, senderFrame: w.page.mainFrame }), false, "a place's page is never the rail");
+});
+
+test("every document beside the rail has its tabs' room taken out of the window's drag, an older Cloud's page too", () => {
+  const w = world();
+  w.attach();
+  w.page.emit("dom-ready");
+  w.page.emit("did-navigate");
+  w.page.emit("dom-ready");
+  assert.deepEqual(w.page.css, [TABS_ROOM_CSS, TABS_ROOM_CSS], "once for each document");
+  assert.match(TABS_ROOM_CSS, /\[data-window-drag\] \[data-frame-tabs-room\]\s*\{\s*-webkit-app-region:\s*no-drag/);
 });
 
 test("each new document beside the rail is told again; with fewer than two places the rail goes and the page has the window", async () => {
