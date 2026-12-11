@@ -7,7 +7,7 @@ import { rosterOrEmpty } from "./registry-stop.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
-import { ensureSections, readSections, changeEmptySection, reorderSectionNames } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
+import { ensureSections, readSections, changeEmptySection, reorderSectionNames, sectionChildren, setSectionParent } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
@@ -641,6 +641,12 @@ export class Store {
 
   get sections(): string[] { return readSections(); } /** A stable partial reorder of the departments (reorderSectionNames); null, and nothing changes, for a refused list. */
   reorderSections(names: readonly string[], first = false): string[] | null { const changed = reorderSectionNames(names, first); if (changed === null) return null; if (changed) this.emit({ type: "sections" }); return this.sections; }
+  moveSection(name: string, parent?: string | null): string | undefined {
+    if (!this.sections.includes(name)) return "No such department";
+    const error = setSectionParent(name, parent);
+    if (!error) this.emit({ type: "sections" });
+    return error;
+  }
   private rememberSections(names: (string | undefined)[]) {
     try {
       const added = ensureSections(names); // a name an older save left unregistered at startup is not a new department
@@ -694,6 +700,7 @@ export class Store {
 
   changeEmptySection(name: string, nextName: string | null): string | undefined {
     if (!this.sections.includes(name)) return "No such department";
+    if (nextName === null && sectionChildren(name).length) return "Move or delete this department's sub-departments first";
     if ([...this.bots, ...this.groups].some((record) => sectionKey(record.section) === name)) {
       return "Move all bots (including archived bots) and group chats out of this department first";
     }
@@ -716,6 +723,7 @@ export class Store {
 
   deleteSection(name: string): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
+    if (sectionChildren(name).length) return "Move or delete this department's sub-departments first";
     const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
     if (members.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {

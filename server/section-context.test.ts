@@ -10,6 +10,8 @@ import {
   sectionContextKey,
   sectionContextLabel,
   sectionContextSystemPrompt,
+  sectionLineage,
+  setSectionParent,
   writeSectionContext,
   SECTION_CONTEXT_MAX_BYTES,
   SECTION_CONTEXTS_FILE,
@@ -102,5 +104,33 @@ describe("section context", () => {
     expect(readSections()).toEqual(["Ops", "Sales"]);
     expect(reorderSectionNames(["Sales", "Ops"])).toBe(true);
     expect(readSections()).toEqual(["Sales", "Ops"]);
+  });
+
+  it("creates and traverses at least fifteen levels while inheriting only the direct ancestor briefs", () => {
+    const names = Array.from({ length: 18 }, (_, index) => `Department ${index}`);
+    ensureSections([...names, "Sibling"]);
+    for (let index = 1; index < names.length; index++) expect(setSectionParent(names[index]!, names[index - 1])).toBeUndefined();
+    writeSectionContext(names[0]!, "Root guidance", 1);
+    writeSectionContext(names.at(-1)!, "Leaf guidance", 2);
+    writeSectionContext("Sibling", "Sibling private guidance", 3);
+    expect(sectionLineage(names.at(-1))).toEqual(names);
+    const prompt = sectionContextSystemPrompt(names.at(-1));
+    expect(prompt).toContain("Root guidance");
+    expect(prompt).toContain("Leaf guidance");
+    expect(prompt).not.toContain("Sibling private guidance");
+    expect(sectionLineage("Missing")).toEqual([]);
+  });
+
+  it("renames and moves a subtree without cycles or stale ancestor paths", () => {
+    ensureSections(["Root", "Child", "Leaf", "Other"]);
+    setSectionParent("Child", "Root");
+    setSectionParent("Leaf", "Child");
+    changeEmptySection("Child", "Renamed");
+    expect(sectionLineage("Leaf")).toEqual(["Root", "Renamed", "Leaf"]);
+    expect(setSectionParent("Renamed", "Leaf")).toMatch(/cannot be moved/);
+    expect(setSectionParent("Renamed", "Other")).toBeUndefined();
+    expect(sectionLineage("Leaf")).toEqual(["Other", "Renamed", "Leaf"]);
+    expect(setSectionParent("Renamed", null)).toBeUndefined();
+    expect(sectionLineage("Leaf")).toEqual(["Renamed", "Leaf"]);
   });
 });

@@ -175,6 +175,7 @@ describe("per-department people & coordination helpers", () => {
 
   it("filters departmentMeta for restricted members", () => {
     const meta: DepartmentMetaSnapshot = {
+      parents: { Engineering: "Finance", Design: "Engineering", Sales: "Design" },
       members: {
         Engineering: normalizeDepartmentPeople([{ name: "Maya" }]),
         Finance: normalizeDepartmentPeople([{ name: "Pat" }]),
@@ -189,6 +190,7 @@ describe("per-department people & coordination helpers", () => {
     };
     const filtered = filterDepartmentMeta(meta, new Set(["Engineering", "Design"]));
     expect(Object.keys(filtered.members)).toEqual(["Engineering"]);
+    expect(filtered.parents).toEqual({ Design: "Engineering" });
     expect(filtered.coordination.links).toEqual([["Design", "Engineering"]]);
     expect([filtered.coordination.reach, filtered.ruleFloor], "someone who sees some departments sees the team's rule").toEqual(["chiefs", "closed"]);
   });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { TeamMemory, TeamMemoryConflict, TEAM_MEMORY_PROMPT_MAX_BYTES } from "./team-memory.ts";
-import { ensureSections, changeEmptySection, sectionMemoryKey, SECTION_CONTEXTS_FILE } from "./section-context.ts";
+import { ensureSections, changeEmptySection, sectionMemoryKey, setSectionParent, SECTION_CONTEXTS_FILE } from "./section-context.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 let dir: string;
@@ -372,6 +372,39 @@ it("rejects duplicate accepted names under distinct keys without settling the pr
   expect(() => memory.resolve("", second.id, "accept")).toThrow(/another key/);
   expect(memory.list("").find(entry => entry.id === second.id)?.status).toBe("proposed");
   expect(memory.list("").filter(entry => entry.status === "accepted")).toHaveLength(1);
+});
+
+it("inherits accepted memory only from ancestors, with the nearer department taking precedence", () => {
+  ensureSections(["Root", "Child", "Leaf", "Sibling"]);
+  setSectionParent("Child", "Root");
+  setSectionParent("Leaf", "Child");
+  const accepted = (section: string, input: Parameters<TeamMemory["propose"]>[1]) => {
+    const proposed = memory.propose(section, input, source);
+    memory.resolve(section, proposed.entry.id, "accept");
+  };
+  accepted("Root", { kind: "term", name: "Root only", detail: "root current" });
+  accepted("Root", { kind: "decision", name: "Colour", detail: "root blue", key: "project/colour" });
+  accepted("Child", { kind: "term", name: "Child only", detail: "child current" });
+  accepted("Leaf", { kind: "decision", name: "Colour", detail: "leaf green", key: "project/colour" });
+  accepted("Sibling", { kind: "term", name: "Sibling secret", detail: "never inherited" });
+  const prompt = memory.systemPrompt("Leaf");
+  expect(prompt).toContain("Root only");
+  expect(prompt).toContain("Child only");
+  expect(prompt).toContain("leaf green");
+  expect(prompt).not.toContain("root blue");
+  expect(prompt).not.toContain("Sibling secret");
+  expect(prompt).toContain("[Root]");
+  expect(memory.list("Leaf").map(entry => entry.name)).toEqual(["Colour"]);
+  expect(memory.search("Leaf", "root current")[0]).toMatchObject({ name: "Root only", section: "Root" });
+  expect(memory.search("Leaf", "root blue")).toEqual([]);
+  expect(memory.search("Leaf", "never inherited")).toEqual([]);
+  accepted("Root", { kind: "term", name: "Root update", detail: "visible after reload" });
+  expect(memory.systemPrompt("Leaf")).toContain("visible after reload");
+  setSectionParent("Leaf", "Sibling");
+  const moved = memory.systemPrompt("Leaf");
+  expect(moved).toContain("Sibling secret");
+  expect(moved).not.toContain("Root only");
+  expect(moved).not.toContain("Child only");
 });
 
 it("accepts an edited pending replacement while preserving the accepted and proposed versions", () => {

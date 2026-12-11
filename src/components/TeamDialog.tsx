@@ -8,15 +8,18 @@ import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 
-export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
+export function TeamDialog({ section, parent: requestedParent, rename = false, onClose, onRenamed }: {
   section?: string;
+  parent?: string;
   rename?: boolean;
   onRenamed?: (oldName: string, newName: string) => void;
   onClose: () => void;
 }) {
-  const state = useStoreSelector((s) => ({ bots: s.bots, groups: s.groups, sections: s.sections, botCreationPending: s.botCreationPending }), sameFields);
+  const state = useStoreSelector((s) => ({ bots: s.bots, groups: s.groups, sections: s.sections, departmentMeta: s.departmentMeta, botCreationPending: s.botCreationPending }), sameFields);
   const dispatch = useStoreDispatch();
   const [name, setName] = useState(section ?? "");
+  const initialParent = section && rename ? state.departmentMeta.parents?.[section] ?? "" : requestedParent ?? "";
+  const [parent, setParent] = useState(initialParent);
   const managing = Boolean(section) && !rename;
   const initialMembers = useRef(new Set(managing ? state.bots.filter(bot => !bot.hidden && (bot.section?.trim() ?? "") === section).map(bot => bot.id) : []));
   const [picked, setPicked] = useState<Set<string>>(() => new Set(initialMembers.current));
@@ -49,15 +52,16 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
     setError("");
     try {
       const body = rename
-        ? { name: name.trim() }
+        ? { name: name.trim(), ...(parent !== initialParent ? { parent: parent || null } : {}) }
         : managing
           ? { addBotIds, removeBotIds }
-          : { name: name.trim(), botIds: [...picked] };
-      const result: { sections: string[]; bots?: Bot[] } = await api(
+          : { name: name.trim(), botIds: [...picked], ...(parent ? { parent } : {}) };
+      const result: { sections: string[]; bots?: Bot[]; departmentMeta?: typeof state.departmentMeta } = await api(
         rename ? `/api/sidebar-sections?section=${encodeURIComponent(section!)}` : managing ? `/api/sidebar-sections${lead ? "/bots" : ""}?section=${encodeURIComponent(section!)}` : "/api/sidebar-sections",
         { method: rename ? "PATCH" : managing ? "PUT" : "POST", body: JSON.stringify(body) },
       );
       dispatch({ type: "sections", sections: result.sections });
+      if (result.departmentMeta) dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
       for (const bot of result.bots ?? []) dispatch({ type: "botPatched", bot });
       if (rename && section !== undefined) onRenamed?.(section, name.trim());
       onCloseRef.current();
@@ -66,6 +70,25 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSaving(false);
     }
+  };
+  const parents = state.departmentMeta.parents ?? {};
+  const blockedParents = new Set<string>(rename && section ? [section] : []);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [child, ancestor] of Object.entries(parents)) {
+      if (blockedParents.has(ancestor) && !blockedParents.has(child)) { blockedParents.add(child); grew = true; }
+    }
+  }
+  const parentPath = (department: string) => {
+    const path = [department], seen = new Set(path);
+    let current = department;
+    while (parents[current] && !seen.has(parents[current]!)) {
+      current = parents[current]!;
+      path.unshift(current);
+      seen.add(current);
+    }
+    return path.join(" › ");
   };
   const createBot = () => {
     const newBot = () => dispatch({ type: "newBot", section });
@@ -98,6 +121,13 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
           <input value={name} maxLength={60} disabled={saving} onChange={(event) => setName(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && !imeComposing(event.nativeEvent)) void save(); }}
             className="mt-1 w-full rounded-lg border border-hairline/50 bg-inset px-3 py-2 text-[14px] text-ink" />
+        </label>}
+        {(!moving || rename) && <label className="mb-3 block text-[13px] text-ink-secondary">{t("sidebar.section.moveToContext")}
+          <select value={parent} disabled={saving} onChange={(event) => setParent(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-hairline/50 bg-inset px-3 py-2 text-[14px] text-ink">
+            <option value="">{t("team.noDepartment")}</option>
+            {(state.sections ?? []).filter(department => !blockedParents.has(department)).map(department => <option key={department} value={department}>{parentPath(department)}</option>)}
+          </select>
         </label>}
         {!rename && <>
           <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">

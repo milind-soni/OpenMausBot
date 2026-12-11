@@ -5,7 +5,7 @@ import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
-import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { readDepartmentCoordination, readDepartmentMeta, sectionLineage, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
@@ -91,6 +91,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
   const MAX_WORKSPACE_BOTS = deps.maxBots;
   const createSidebarSectionSchema = z.object({
     name: z.string(),
+    parent: z.string().trim().min(1).max(60).nullable().optional(),
     botIds: z.array(z.string().regex(/^[\w-]+$/)).max(MAX_WORKSPACE_BOTS).default([]),
     people: z.array(personSchema).max(200).optional(),
     // Sent by an app from before the group row was always there; accepted and ignored.
@@ -160,18 +161,30 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       const section = url.searchParams.get("section")?.trim();
       if (!section) return json(res, 400, { error: "Choose a named department" });
       if (method === "DELETE" && teamComputers.forSection(section)) return json(res, 409, userError("serverError.department.unassignComputer"));
-      let nextName: string | null = null;
+      let nextName: string | null = null, parent: string | null | undefined;
       if (method === "PATCH") {
-        const parsed = z.object({ name: z.string().trim().min(1).max(60) }).strict().safeParse(await readBody(req));
+        const parsed = z.object({ name: z.string().trim().min(1).max(60).optional(), parent: z.string().trim().min(1).max(60).nullable().optional() }).strict()
+          .refine(value => value.name !== undefined || value.parent !== undefined).safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, userError("serverError.department.nameLength"));
-        nextName = parsed.data.name;
+        nextName = parsed.data.name ?? section;
+        parent = parsed.data.parent;
+        if (parent && (!store.sections.includes(parent) || parent === section || sectionLineage(parent).includes(section))) {
+          return json(res, 409, { error: "A department cannot be moved into itself or one of its sub-departments" });
+        }
       }
       const error = nextName === null ? store.deleteSection(section) : store.renameSection(section, nextName, teamComputers);
       if (error) return json(res, error === "No such department" ? 404 : 409, storeRefusal(error));
+      if (parent !== undefined) {
+        const moveError = store.moveSection(nextName ?? section, parent);
+        if (moveError) {
+          if (nextName && nextName !== section) store.renameSection(nextName, section, teamComputers);
+          return json(res, moveError === "No such department" ? 404 : 409, storeRefusal(moveError));
+        }
+      }
       deps.renamed?.(section, nextName);
       deps.broadcastDepartmentMeta?.();
       if (nextName) deps.syncDefaultGroups?.(nextName);
-      return json(res, 200, { sections: store.sections });
+      return json(res, 200, { sections: store.sections, departmentMeta: departmentMetaFor(deps, auth) });
     }
     // A department's bots. `/api/sidebar-sections` is admin-scoped; `/bots` is the same change for a Lead, who is a
     // client session: their own department only, and only bots they can edit, in or out.
@@ -205,6 +218,10 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         return json(res, 400, { error: "Provide a department name and up to 100 valid botIds" });
       }
       const name = parsed.data.name.trim();
+      const parent = parsed.data.parent?.trim() || "";
+      if (parent && !name) return json(res, 400, { error: "Department name is required" });
+      if (parent && !store.sections.includes(parent)) return json(res, 404, userError("serverError.department.notFound"));
+      if (parent && store.sections.includes(name)) return json(res, 409, userError("serverError.department.duplicate"));
       if (name.length > 60) {
         return json(res, 400, { error: "name must be at most 60 characters" });
       }
@@ -223,13 +240,17 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         }
         return json(res, 404, { error: "one or more bots are unavailable" });
       }
+      if (name && parent) {
+        const moveError = store.moveSection(name, parent);
+        if (moveError) return json(res, 409, storeRefusal(moveError));
+      }
       if (name && parsed.data.people?.length) {
         writeDepartmentMembers(name, normalizeDepartmentPeople(parsed.data.people));
         deps.peopleChanged?.(name);
         deps.broadcastDepartmentMeta?.();
       }
       if (name) deps.syncDefaultGroups?.(name);
-      return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot) });
+      return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot), departmentMeta: departmentMetaFor(deps, auth) });
     }
     return PASS;
   };

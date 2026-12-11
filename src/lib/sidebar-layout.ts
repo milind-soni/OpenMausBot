@@ -359,6 +359,42 @@ export function withDepartmentOrder(ids: SidebarSectionId[], departments: readon
   return reorderNamesStable(ids, departments.map(userSectionId));
 }
 
+export function hierarchicalSidebarSections(
+  ids: readonly SidebarSectionId[],
+  parents: Readonly<Record<string, string>>,
+  collapsed: readonly SidebarSectionId[],
+): { ids: SidebarSectionId[]; depth(id: SidebarSectionId): number } {
+  const present = new Set(ids);
+  const children = new Map<string, SidebarSectionId[]>();
+  for (const id of ids) {
+    const name = userSectionName(id);
+    if (name === null) continue;
+    const parent = parents[name];
+    if (!parent || !present.has(userSectionId(parent))) continue;
+    const siblings = children.get(parent) ?? [];
+    siblings.push(id);
+    children.set(parent, siblings);
+  }
+  const depths = new Map<SidebarSectionId, number>();
+  const folded = new Set(collapsed);
+  const result: SidebarSectionId[] = [];
+  const visit = (id: SidebarSectionId, depth: number, seen: Set<string>) => {
+    const name = userSectionName(id);
+    if (name === null || seen.has(name)) return;
+    result.push(id);
+    depths.set(id, depth);
+    if (folded.has(id)) return;
+    const nextSeen = new Set(seen).add(name);
+    for (const child of children.get(name) ?? []) visit(child, depth + 1, nextSeen);
+  };
+  for (const id of ids) {
+    const name = userSectionName(id);
+    if (name === null) result.push(id);
+    else if (!parents[name] || !present.has(userSectionId(parents[name]!))) visit(id, 0, new Set());
+  }
+  return { ids: result, depth: (id) => depths.get(id) ?? 0 };
+}
+
 /** The departments in `ids`, by name, in that order. */
 export function departmentsIn(ids: readonly SidebarSectionId[]): string[] {
   return ids.flatMap((id) => userSectionName(id) ?? []);

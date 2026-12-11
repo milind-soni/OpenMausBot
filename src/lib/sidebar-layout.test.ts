@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   activeBotsFirst,
+  hierarchicalSidebarSections,
   departmentsIn,
   BOT_CHATS_SECTION_ID,
   BOTS_SECTION_ID,
@@ -36,6 +37,18 @@ import {
 } from "./sidebar-layout";
 
 describe("sidebar virtual sections", () => {
+  it("displays deep departments as a collapsible tree without an arbitrary depth cutoff", () => {
+    const names = Array.from({ length: 18 }, (_, index) => `D${index}`);
+    const ids = [BOTS_SECTION_ID, ...names.slice().reverse().map(userSectionId), CHANNELS_SECTION_ID];
+    const parents = Object.fromEntries(names.slice(1).map((name, index) => [name, names[index]!]));
+    const hierarchy = hierarchicalSidebarSections(ids, parents, []);
+    expect(hierarchy.ids).toEqual([BOTS_SECTION_ID, ...names.map(userSectionId), CHANNELS_SECTION_ID]);
+    expect(hierarchy.depth(userSectionId("D17"))).toBe(17);
+    expect(hierarchicalSidebarSections(ids, parents, [userSectionId("D2")]).ids).toEqual([
+      BOTS_SECTION_ID, userSectionId("D0"), userSectionId("D1"), userSectionId("D2"), CHANNELS_SECTION_ID,
+    ]);
+  });
+
   it("keeps reserved labels separate from identically named user sections", () => {
     for (const name of ["Pinned", "pinned", "channels", "bots", "bot-chats", "Bot Chats"]) {
       const id = userSectionId(name);
