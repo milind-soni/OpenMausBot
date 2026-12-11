@@ -3,6 +3,9 @@ image:
   # -- Pin to a release tag (e.g. "0.1.190"). `latest` is rebuilt on every
   # main push.
   tag: latest
+  # -- Image digest (e.g. "sha256:abc..."). When set, takes precedence over
+  # `tag` and produces `repository@digest` instead of `repository:tag`.
+  digest: ""
   pullPolicy: IfNotPresent
 
 # -- Labels added to every rendered resource. Merged with the standard

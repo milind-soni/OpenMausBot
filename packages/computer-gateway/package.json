@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1184.0"
+    "@aws-sdk/client-s3": "^3.1184.0",
+    "tar": "7.5.22"
   }
 }

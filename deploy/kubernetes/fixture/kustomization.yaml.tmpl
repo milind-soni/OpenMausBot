@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: omb-computer-fixture
+resources:
+  - ../../../packages/computer-controller/config/service_account.yaml
+  - ../../../packages/computer-controller/config/role.yaml
+  - ../../../packages/computer-controller/config/role_binding.yaml
+  - ../../../packages/computer-controller/config/deployment.yaml
+images:
+  - name: ghcr.io/openmausbot/computer-controller
+    newName: 620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/controller
+    digest: ${CONTROLLER_IMAGE_DIGEST}

@@ -377,6 +377,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.1184.0
         version: 3.1184.0
+      tar:
+        specifier: 7.5.22
+        version: 7.5.22
 
 packages:
 

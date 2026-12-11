@@ -38,6 +38,7 @@ helm install my-omb ./deploy/kubernetes \
 |-----------|---------|-------------|
 | `image.repository` | `ghcr.io/milind-soni/openmausbot` | Server image repository |
 | `image.tag` | `latest` | Server image tag. Pin to a release tag in production |
+| `image.digest` | `""` | Server image digest (e.g. `sha256:abc...`). When set, takes precedence over `tag` and produces `repository@digest` |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy |
 | `publicURL` | `""` (required) | Public HTTPS origin for pairing links and webhook URLs. Must be an https:// URL without path, query string or fragment |
 | `turnsMaxRunning` | `5` | Numeric `OMB_TURNS_MAX_RUNNING`. A 4 GiB harness limit supports 5 concurrent turns |
@@ -84,6 +85,17 @@ prerequisites, a ComputerClass example, and operational guidance.
 Pin `image.tag` to a specific release (e.g. `0.1.190`) in production. The
 `latest` tag is rebuilt on every push to main and is not stable across
 deployments.
+
+For digest pinning, set `image.digest`:
+
+```sh
+helm install my-omb ./deploy/kubernetes \
+  --set publicURL=https://maus.example.com \
+  --set image.digest=sha256:4aaec35899721703b5587c1e6737fb4b8d096ca3e5e3c97d0bd23e918803d980
+```
+
+When `image.digest` is set, the rendered image reference uses
+`repository@digest` instead of `repository:tag`.
 
 ## DNS and TLS Ingress
 

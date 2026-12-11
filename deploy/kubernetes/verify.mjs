@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execSync } from "node:child_process";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as yaml from "yaml";
 
@@ -501,6 +502,113 @@ const enabledEnv = Object.fromEntries((enabledHarness.env || []).map((e) => [e.n
 assert(enabledEnv.OMB_COMPUTER_PROVIDER === "kubernetes", "OMB_COMPUTER_PROVIDER = kubernetes");
 assert(enabledEnv.OMB_COMPUTER_NAMESPACE === "default", "OMB_COMPUTER_NAMESPACE = default (test release namespace)");
 assert(enabledEnv.OMB_COMPUTER_CLASS === "linux-desktop-standard", "OMB_COMPUTER_CLASS set from className");
+
+console.log("--- image.digest support ---");
+const digestOut = helm([
+  "template", "test-omb", chartDir,
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "image.digest=sha256:abc123def456",
+]);
+assert(typeof digestOut === "string", "helm template (digest) produces output");
+if (typeof digestOut !== "string") process.exit(1);
+const digestDocs = parseManifests(digestOut);
+const digestDeploy = digestDocs.find((d) => d.kind === "Deployment");
+assert(digestDeploy, "Deployment found with digest");
+const digestHarness = digestDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
+assert(digestHarness.image === "ghcr.io/milind-soni/openmausbot@sha256:abc123def456",
+  "harness image uses repository@digest when image.digest is set");
+assert(!digestHarness.image.includes(":latest"), "harness image does not include :tag when digest is set");
+
+// Verify digest does not appear as image.tag
+const digestTagOut = helm([
+  "template", "test-omb", chartDir,
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "image.tag=sha256:abc123def456",
+]);
+assert(typeof digestTagOut === "string", "helm template (digest-as-tag) produces output");
+if (typeof digestTagOut !== "string") process.exit(1);
+const digestTagDocs = parseManifests(digestTagOut);
+const digestTagDeploy = digestTagDocs.find((d) => d.kind === "Deployment");
+assert(digestTagDeploy, "Deployment found with digest-as-tag");
+const digestTagHarness = digestTagDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
+assert(digestTagHarness.image === "ghcr.io/milind-soni/openmausbot:sha256:abc123def456",
+  "digest passed as image.tag renders as repository:tag (not repository@digest)");
+
+console.log("--- fixture kustomization render ---");
+const fixtureDir = resolve(chartDir, "fixture");
+const kustomizationTmpl = readFileSync(resolve(fixtureDir, "kustomization.yaml.tmpl"), "utf-8");
+const renderedKustomization = kustomizationTmpl.replace(
+  "${CONTROLLER_IMAGE_DIGEST}",
+  "sha256:feedfacecafebabedeadbeefc0ffee1234567890abcdef1234567890abcdef12",
+);
+const kustomization = yaml.parse(renderedKustomization);
+assert(kustomization.apiVersion === "kustomize.config.k8s.io/v1beta1", "kustomization apiVersion");
+assert(kustomization.kind === "Kustomization", "kustomization kind");
+assert(kustomization.namespace === "omb-computer-fixture", "kustomization namespace = omb-computer-fixture");
+
+const resources = kustomization.resources || [];
+assert(resources.length === 4, "kustomization has exactly 4 resources");
+assert(resources.some((r) => r.endsWith("service_account.yaml")), "includes service_account.yaml");
+assert(resources.some((r) => r.endsWith("role.yaml")), "includes role.yaml");
+assert(resources.some((r) => r.endsWith("role_binding.yaml")), "includes role_binding.yaml");
+assert(resources.some((r) => r.endsWith("deployment.yaml")), "includes deployment.yaml");
+assert(!resources.some((r) => r.includes("computerclasses")), "does NOT include CRDs");
+assert(!resources.some((r) => r.includes("computers")), "does NOT include Computer CRDs");
+
+const images = kustomization.images || [];
+assert(images.length === 1, "kustomization has exactly 1 image override");
+assert(images[0].name === "ghcr.io/openmausbot/computer-controller", "image name matches controller");
+assert(images[0].newName === "620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/controller",
+  "image newName is ECR repository");
+assert(images[0].digest === "sha256:feedfacecafebabedeadbeefc0ffee1234567890abcdef1234567890abcdef12",
+  "image digest is pinned from envsubst");
+
+console.log("--- fixture computerclasses render ---");
+const computerClassesTmpl = readFileSync(resolve(fixtureDir, "computerclasses.yaml.tmpl"), "utf-8");
+const renderedClasses = computerClassesTmpl
+  .replace("${STORAGE_CLASS_NAME}", "gp3")
+  .replace("${QUAL_BUCKET}", "qual-bucket")
+  .replace("${QUAL_PREFIX}", "qual/prefix")
+  .replace("${IRSA_ROLE_ARN}", "arn:aws:iam::123456789012:role/qual-role");
+const classDocs = renderedClasses.split("---\n")
+  .map((raw) => raw.trim())
+  .filter(Boolean)
+  .map((raw) => {
+    try { return yaml.parse(raw); } catch { return null; }
+  })
+  .filter(Boolean);
+
+assert(classDocs.length === 3, "computerclasses.yaml.tmpl produces 3 documents");
+
+const pvcClass = classDocs.find((d) => d.kind === "ComputerClass" && d.metadata.name === "linux-desktop-pvc");
+assert(pvcClass, "PVC ComputerClass found");
+assert(pvcClass.metadata.namespace === "omb-computer-fixture", "PVC ComputerClass namespace");
+assert(pvcClass.spec.persistence.reclaimPolicy === "Retain", "PVC ComputerClass reclaimPolicy = Retain");
+assert(pvcClass.spec.persistence.storageClassName === "gp3", "PVC ComputerClass storageClassName from envsubst");
+assert(pvcClass.spec.persistence.mode === undefined || pvcClass.spec.persistence.mode === "PVC",
+  "PVC ComputerClass mode is PVC (default)");
+
+const s3Class = classDocs.find((d) => d.kind === "ComputerClass" && d.metadata.name === "linux-desktop-s3");
+assert(s3Class, "S3 ComputerClass found");
+assert(s3Class.metadata.namespace === "omb-computer-fixture", "S3 ComputerClass namespace");
+assert(s3Class.spec.persistence.mode === "S3", "S3 ComputerClass mode = S3");
+assert(s3Class.spec.persistence.s3.bucket === "qual-bucket", "S3 ComputerClass bucket from envsubst");
+assert(s3Class.spec.persistence.s3.prefix === "qual/prefix", "S3 ComputerClass prefix from envsubst");
+assert(s3Class.spec.persistence.s3.region === "us-east-1", "S3 ComputerClass region = us-east-1");
+assert(s3Class.spec.persistence.s3.serviceAccountName === "omb-computer-fixture-s3",
+  "S3 ComputerClass serviceAccountName");
+
+const s3Sa = classDocs.find((d) => d.kind === "ServiceAccount");
+assert(s3Sa, "S3 ServiceAccount found");
+assert(s3Sa.metadata.name === "omb-computer-fixture-s3", "S3 ServiceAccount name");
+assert(s3Sa.metadata.namespace === "omb-computer-fixture", "S3 ServiceAccount namespace");
+assert(s3Sa.metadata.annotations["eks.amazonaws.com/role-arn"] === "arn:aws:iam::123456789012:role/qual-role",
+  "S3 ServiceAccount IRSA annotation from envsubst");
+
+// Verify gateway image digest is hardcoded (not templated)
+const gatewayImage = "620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/gateway@sha256:804a949dc978047d3f539c833f9dd56c89266b393a7924994f12da8da097d772";
+assert(pvcClass.spec.image === gatewayImage, "PVC ComputerClass gateway image is hardcoded");
+assert(s3Class.spec.image === gatewayImage, "S3 ComputerClass gateway image is hardcoded");
 
 console.log("");
 console.log(`=== Results: ${passed} passed, ${failed} failed ===`);

@@ -44,7 +44,7 @@ spec:
             defaultMode: 0444
       containers:
         - name: {{ include "openmausbot.harnessContainerName" . }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "openmausbot.imageRef" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - name: OMB_PORT

@@ -20,6 +20,13 @@
     "node": ">=24"
   },
   "packageManager": "pnpm@10.33.0",
+  "pnpm": {
+    "overrides": {
+      "dompurify": "3.4.17",
+      "fast-uri": "3.1.9",
+      "source-map-js": "1.2.2"
+    }
+  },
   "scripts": {
     "clean": "node scripts/clean.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",

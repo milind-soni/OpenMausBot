@@ -147,10 +147,10 @@ When `spec.persistence.mode` is `S3`, the controller injects these env vars:
 | `OMB_WORKSPACE_S3_BUCKET`             | `spec.persistence.s3.bucket`              |
 | `OMB_WORKSPACE_S3_PREFIX`             | `spec.persistence.s3.prefix`              |
 | `OMB_WORKSPACE_S3_REGION`             | `spec.persistence.s3.region`              |
-| `OMB_WORKSPACE_SYNC_INTERVAL_SECONDS` | `spec.persistence.s3.syncIntervalSeconds` |
-| `OMB_WORKSPACE_SNAPSHOT_RETENTION`    | `spec.persistence.s3.snapshotRetention`   |
-| `OMB_WORKSPACE_MAX_ARCHIVE_BYTES`     | `spec.persistence.s3.maxArchiveBytes`     |
-| `OMB_COMPUTER_UID`                    | Downward API `metadata.uid` (immutable)   |
+| `OMB_WORKSPACE_S3_SYNC_INTERVAL_SECONDS` | `spec.persistence.s3.syncIntervalSeconds` |
+| `OMB_WORKSPACE_S3_SNAPSHOT_RETENTION`    | `spec.persistence.s3.snapshotRetention`   |
+| `OMB_WORKSPACE_S3_MAX_ARCHIVE_BYTES`     | `spec.persistence.s3.maxArchiveBytes`     |
+| `OMB_WORKSPACE_S3_COMPUTER_UID`          | Downward API `metadata.uid` (immutable)   |
 
 ## Example ComputerClass (S3 mode)
 

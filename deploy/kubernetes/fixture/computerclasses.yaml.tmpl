@@ -1,0 +1,56 @@
+---
+# PVC-mode ComputerClass
+apiVersion: mausbot.io/v1alpha1
+kind: ComputerClass
+metadata:
+  name: linux-desktop-pvc
+  namespace: omb-computer-fixture
+spec:
+  image: 620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/gateway@sha256:804a949dc978047d3f539c833f9dd56c89266b393a7924994f12da8da097d772
+  resources:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  persistence:
+    size: 20Gi
+    storageClassName: ${STORAGE_CLASS_NAME}
+    reclaimPolicy: Retain
+---
+# S3-mode ComputerClass
+apiVersion: mausbot.io/v1alpha1
+kind: ComputerClass
+metadata:
+  name: linux-desktop-s3
+  namespace: omb-computer-fixture
+spec:
+  image: 620712484131.dkr.ecr.us-east-1.amazonaws.com/syst/openmausbot/gateway@sha256:804a949dc978047d3f539c833f9dd56c89266b393a7924994f12da8da097d772
+  resources:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  persistence:
+    mode: S3
+    size: 20Gi
+    s3:
+      bucket: ${QUAL_BUCKET}
+      prefix: ${QUAL_PREFIX}
+      region: us-east-1
+      serviceAccountName: omb-computer-fixture-s3
+      syncIntervalSeconds: 300
+      snapshotRetention: 3
+      maxArchiveBytes: 1073741824
+---
+# ServiceAccount for S3 IRSA
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: omb-computer-fixture-s3
+  namespace: omb-computer-fixture
+  annotations:
+    eks.amazonaws.com/role-arn: ${IRSA_ROLE_ARN}

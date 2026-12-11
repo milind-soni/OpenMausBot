@@ -1,2 +1,2 @@
 #!/bin/sh
-exec node --experimental-strip-types /opt/openmausbot/computer-gateway/src/index.ts
+exec node --experimental-strip-types /opt/openmausbot/packages/computer-gateway/src/index.ts

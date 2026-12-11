@@ -5,18 +5,20 @@ WORKDIR /app
 # Install pnpm via corepack
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 
-# Copy package manifests
-COPY package.json pnpm-lock.yaml ./
+# Copy workspace manifests
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/computer-controller/package.json ./packages/computer-controller/
 
-# Install dependencies (package-local only)
-RUN pnpm install --frozen-lockfile
+# Install dependencies (workspace-aware, skip irrelevant postinstalls)
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter @openmausbot/computer-controller
 
-# Copy source
-COPY tsconfig.json ./
-COPY src/ ./src/
+# Copy the controller package's tsconfig and source
+COPY packages/computer-controller/tsconfig.json ./packages/computer-controller/
+COPY packages/computer-controller/tsconfig.build.json ./packages/computer-controller/
+COPY packages/computer-controller/src/ ./packages/computer-controller/src/
 
-# TypeScript check (noEmit — we run via tsx/node --experimental-strip-types)
-RUN pnpm check
+RUN pnpm --filter @openmausbot/computer-controller check \
+  && pnpm exec tsc -p packages/computer-controller/tsconfig.build.json
 
 # --- Runtime image ---
 FROM node:24-alpine
@@ -27,8 +29,8 @@ RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 
 COPY package.json ./
 COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/src ./src
+COPY --from=build /app/packages/computer-controller/dist ./dist
 
 USER nobody
 
-CMD ["node", "--experimental-strip-types", "src/main.ts"]
+CMD ["node", "dist/main.js"]

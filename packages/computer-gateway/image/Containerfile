@@ -6,9 +6,13 @@
 
 # ---- Build stage: produce a Node binary and shared library for the Cua image ----
 FROM node:24.15.0-bookworm-slim AS node-build
-# Node is already at /usr/local/bin/node in this image; copy it out.
 # The Cua base image (Debian bookworm) is ABI-compatible with this glibc.
 RUN cp /usr/local/bin/node /opt/node
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/computer-gateway/package.json ./packages/computer-gateway/
+RUN pnpm install --frozen-lockfile --ignore-scripts --prod --filter @openmausbot/computer-gateway
 
 # ---- Cua base stage: driver, fonts, workspace, supervisor ----
 FROM docker.io/trycua/xfce-cua@sha256:274eb636f5cf3fc58f705916ee72b7a701270b3877369d08533a385c5325be9b AS cua-base
@@ -141,12 +145,13 @@ RUN printf '%s\n' \
 # ---- Final stage: Cua base + Node + Gateway ----
 FROM cua-base
 
-# Copy Node binary and shared library from the build stage
+# Copy Node binary from the build stage (Node 24 is statically linked)
 COPY --from=node-build /opt/node /usr/local/bin/node
-COPY --from=node-build /usr/local/lib/libnode.so.* /usr/local/lib/
 
-# Copy gateway source from the repository context
-COPY packages/computer-gateway/src /opt/openmausbot/computer-gateway/src
+# Copy gateway source and production dependencies from the build context
+COPY packages/computer-gateway/src /opt/openmausbot/packages/computer-gateway/src
+COPY --from=node-build /app/node_modules /opt/openmausbot/node_modules
+COPY --from=node-build /app/packages/computer-gateway/node_modules /opt/openmausbot/packages/computer-gateway/node_modules
 
 # Gateway startup script
 COPY packages/computer-gateway/image/start-computer-gateway.sh /usr/local/bin/start-openmausbot-computer-gateway.sh

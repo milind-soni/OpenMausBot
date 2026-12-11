@@ -165,9 +165,9 @@ describe("Gateway additions", () => {
     assert.ok(!stageHeader.includes("static"), "Build stage comment must not say 'static'");
   });
 
-  it("copies Node binary and shared library into final image", () => {
+  it("copies Node binary into final image (Node 24 is statically linked — no libnode.so)", () => {
     assert.ok(containerfile.includes("COPY --from=node-build /opt/node /usr/local/bin/node"), "Containerfile must copy Node binary");
-    assert.ok(containerfile.includes("COPY --from=node-build /usr/local/lib/libnode.so.* /usr/local/lib/"), "Containerfile must copy libnode.so shared library");
+    assert.ok(!containerfile.includes("libnode.so"), "Containerfile must not reference libnode.so (Node 24 is statically linked)");
   });
 
   it("copies gateway source from packages/computer-gateway/src", () => {
@@ -176,7 +176,7 @@ describe("Gateway additions", () => {
 
   it("has start-computer-gateway.sh with node --experimental-strip-types", () => {
     assert.ok(startScript.includes("node --experimental-strip-types"), "start script must use --experimental-strip-types");
-    assert.ok(startScript.includes("/opt/openmausbot/computer-gateway/src/index.ts"), "start script must point to index.ts");
+    assert.ok(startScript.includes("/opt/openmausbot/packages/computer-gateway/src/index.ts"), "start script must point to index.ts");
   });
 
   it("has supervisor config for openmausbot-computer-gateway", () => {
@@ -206,10 +206,11 @@ describe("Gateway additions", () => {
     assert.ok(!containerfile.includes("kube"), "Containerfile must not reference kube");
   });
 
-  it("does NOT edit server/**, package manifests, or root config", () => {
-    // Verify the Containerfile does not import or COPY from server/ at build time
+  it("installs locked production dependencies without copying server code", () => {
     assert.ok(!containerfile.includes("COPY server/"), "Containerfile must not COPY from server/");
-    assert.ok(!containerfile.includes("package.json"), "Containerfile must not reference package.json");
+    assert.ok(containerfile.includes("--frozen-lockfile"), "dependency install must use the lockfile");
+    assert.ok(containerfile.includes("--prod --filter @openmausbot/computer-gateway"), "only gateway production dependencies are installed");
+    assert.ok(containerfile.includes("/opt/openmausbot/packages/computer-gateway/node_modules"), "runtime includes gateway dependencies with workspace-relative links intact");
   });
 });
 
