@@ -269,6 +269,13 @@ assert(caddyfile.includes("unix//run/openmausbot/hooks.sock"), "Caddyfile proxie
 assert(caddyfile.includes("flush_interval -1"), "Caddyfile disables SSE buffering");
 assert(caddyfile.includes("header_up -Accept-Encoding"), "Caddyfile removes Accept-Encoding");
 assert(caddyfile.includes("encode zstd gzip"), "Caddyfile enables compression");
+const mainProxyBlock = caddyfile.match(/handle\s*\{\s*reverse_proxy unix\/\/run\/openmausbot\/http\.sock\s*\{([^}]*)\}/)?.[1] || "";
+const webhookProxyBlock = caddyfile.match(/handle \/hooks\/\*\s*\{([^}]*)\}/)?.[1] || "";
+const forwardedProtoDirective = /^\s*header_up X-Forwarded-Proto https\s*$/gm;
+assert((caddyfile.match(forwardedProtoDirective) || []).length === 1, "Caddyfile has exactly one HTTPS forwarded-proto directive");
+assert((mainProxyBlock.match(/^\s*header_up X-Forwarded-Proto https\s*$/gm) || []).length === 1,
+  "main application proxy sets X-Forwarded-Proto to https exactly once");
+assert(!webhookProxyBlock.includes("header_up X-Forwarded-Proto https"), "webhook proxy does not override X-Forwarded-Proto");
 
 console.log("--- ingress-enabled render invariants ---");
 const ingressOut = helm([
