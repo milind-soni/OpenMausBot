@@ -113,7 +113,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
         </button>
         <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTour="bot-pill" triggerTitle={memoryAlert ?? undefined}
           triggerLabel={[t("chat.showConversations", { name: bot.name }), conversation, privacyLabel, memoryAlert, elsewhere > 0 && t("task.otherActivity", { count: elsewhere })].filter(Boolean).join(", ")}
-          triggerClassName="flex h-[39px] min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 text-ink"
+          triggerClassName="flex h-[39px] min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 text-ink/85 hover:text-ink"
           renderTrigger={({ open: shown }) => (
             <>
               <span dir="auto" title={bot.name} className="max-w-[200px] min-w-0 truncate text-[14px] font-medium leading-5">{bot.name}</span>
@@ -150,7 +150,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
       aria-label={spoken}
       aria-expanded={open}
       aria-controls={open ? BOT_PANEL_ID : undefined}
-      className={cn("group flex min-w-0 max-w-full items-center gap-2 rounded-full py-[5.5px] ps-[5.5px] pe-[13.5px] text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}
+      className={cn("group flex min-w-0 max-w-full items-center gap-2 rounded-full py-[5.5px] ps-[5.5px] pe-[13.5px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}
     >
       <BotAvatar bot={bot} size={28} {...avatar} glance={glance} />
       <span dir="auto" title={bot.name} className="min-w-0 truncate text-[14px] font-medium leading-5">{bot.name}</span>
