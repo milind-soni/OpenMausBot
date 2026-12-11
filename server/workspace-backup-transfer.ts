@@ -2,7 +2,7 @@
 // not all arrived in five minutes (`requestTimeout`) with a 408 that has no body, and proxies in front of a hosted server
 // keep limits of their own. So a backup goes up in parts, each a short request, comes down in ranges a cut download
 // continues from, and is opened by a worker while the request that asked for it has long been answered.
-import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, statfsSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -16,12 +16,30 @@ export const MAX_UPLOAD_PART_BYTES = 32 * 1024 ** 2;
 
 const failure = (message: string, status = 400) => Object.assign(new Error(message), { status });
 
+export const NO_ROOM_TEXT = "The disk ran out of room. Making a backup needs free space of about twice the size of the data it holds, and importing one about three times its size. Free some space and try again.";
+/** How many times its own size an uploaded backup needs free: the file, what it holds once opened, and that unpacked. */
+export const UPLOAD_ROOM_FACTOR = 3;
+
 /** What a disk with no room left says, as a sentence a person can act on; null for any other failure. */
 export function noRoomText(error: unknown): string | null {
   const text = error instanceof Error ? `${(error as NodeJS.ErrnoException).code ?? ""} ${error.message}` : "";
-  return /\bENOSPC\b|no space left on device/iu.test(text)
-    ? "The disk ran out of room. Making a backup needs free space of about twice the size of the data it holds, and importing one about three times its size. Free some space and try again."
-    : null;
+  return /\bENOSPC\b|\bEDQUOT\b|no space left on device/iu.test(text) ? NO_ROOM_TEXT : null;
+}
+
+/** What the system said of a file or folder (its message names a path on the server), as words that name none; null for
+ * any other failure. */
+export function diskErrorText(error: unknown): string | null {
+  const system = error as NodeJS.ErrnoException | null;
+  if (!(error instanceof Error) || typeof system?.code !== "string" || typeof system.syscall !== "string") return null;
+  return noRoomText(error) ?? "The server could not read or write the backup's files. Try again.";
+}
+
+/** The bytes free for new files on the disk that holds `directory`; null where that can't be told. */
+export function freeBytes(directory: string): number | null {
+  try {
+    const disk = statfsSync(directory), free = Number(disk.bavail) * Number(disk.bsize);
+    return Number.isFinite(free) && free >= 0 ? free : null;
+  } catch { return null; }
 }
 
 /** `file`, or the range of it the request asks for (one `bytes=from-to` range, as a download that was cut asks). The
@@ -47,16 +65,25 @@ export async function sendFile(req: IncomingMessage, res: ServerResponse, file: 
   await pipeline(createReadStream(file, { start, end }), res);
 }
 
-/** One part of an upload, written into `file` at `offset`: all `length` bytes of it, or an error (what was written of a
- * part cut short is written over by its next try). */
-export async function writeUploadPart(req: IncomingMessage, file: string, offset: number, length: number): Promise<void> {
-  let bytes = 0;
+/** One part of an upload, written into `file` at `offset`: all `length` bytes of it, or an error. An error is `cut` when
+ * the part only stopped arriving (what was written of it is written over by its next try); any other is one that sending
+ * the part again does not cure. `stop` ends the writing. */
+export async function writeUploadPart(req: IncomingMessage, file: string, offset: number, length: number, stop?: AbortSignal): Promise<void> {
+  let bytes = 0, over = false;
   const counted = new Transform({ transform(chunk: Buffer, _encoding, callback) {
     bytes += chunk.length;
-    callback(bytes > length ? failure("The upload was larger than it said.", 413) : null, chunk);
+    over = bytes > length;
+    callback(over ? failure("The upload was larger than it said.", 413) : null, chunk);
   } });
-  await pipeline(req.iterator({ destroyOnReturn: false }), counted, createWriteStream(file, { flags: "r+", start: offset }));
-  if (bytes !== length) throw failure("The upload was incomplete. Try again.");
+  try {
+    await pipeline(req.iterator({ destroyOnReturn: false }), counted, createWriteStream(file, { flags: "r+", start: offset }), { signal: stop });
+  } catch (error) {
+    // The file's own failure (no room, no file, a disk that went away) is the system's word on writing it.
+    const disk = /^(?:open|write|writev|close)$/u.test((error as NodeJS.ErrnoException | null)?.syscall ?? "");
+    if (disk || over || stop?.aborted || !(error instanceof Error)) throw error;
+    throw Object.assign(error, { cut: true });
+  }
+  if (bytes !== length) throw Object.assign(failure("The upload was incomplete. Try again."), { cut: true });
 }
 
 /** `offset` and `total` of an upload part, from its address. */

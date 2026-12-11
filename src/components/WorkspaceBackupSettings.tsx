@@ -6,7 +6,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { serverErrorText } from "@/lib/server-error";
 import { collectWorkspaceClientState, WORKSPACE_RESTORE_MARKER } from "@/lib/workspace-backup-client";
-import { previewUploadedBackup, uploadBackupFile } from "@/lib/workspace-backup-upload";
+import { cancelBackupUpload, previewUploadedBackup, uploadBackupFile } from "@/lib/workspace-backup-upload";
 import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsRows } from "./SettingsPrimitives";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { WorkspaceBackupRestartNotice, type BackupStatus } from "./WorkspaceBackupRecovery";
@@ -81,6 +81,10 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   const [uploadedId, setUploadedId] = useState<string | null>(null);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const transfer = useRef<AbortController | null>(null);
+  /** The upload the server holds whole for this dialog, until it is opened: cancelled when the dialog goes. */
+  const held = useRef<string | null>(null);
+  held.current = uploadedId;
+  const dropUpload = () => { if (held.current) cancelBackupUpload(held.current, api); held.current = null; };
   const [preview, setPreview] = useState<{ id: string; summary: WorkspaceBackupSummary } | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [exportRequest, setExportRequest] = useState(savedExportRequest);
@@ -104,7 +108,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   useEffect(() => {
     alive.current = true;
     void refresh();
-    return () => { alive.current = false; transfer.current?.abort(); };
+    return () => { alive.current = false; transfer.current?.abort(); dropUpload(); };
   }, [refresh]);
 
   useEffect(() => {
@@ -207,7 +211,9 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
       let id = uploadedId;
       if (!id) {
         id = await uploadBackupFile(file, (sent, total) => { if (alive.current && !signal.aborted) setUploadPercent(total > 0 ? Math.floor((sent / total) * 100) : 0); }, { api, signal });
-        if (alive.current && !signal.aborted) setUploadedId(id);
+        if (alive.current && !signal.aborted) { held.current = id; setUploadedId(id); }
+        // Closed while its last part was on the way: nobody is left to open it.
+        else cancelBackupUpload(id, api);
       }
       if (alive.current) setUploadPercent(null);
       const result = await previewUploadedBackup(id, importPassword, { api, signal }).catch((cause: unknown) => {
@@ -240,7 +246,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
   const disabled = busy !== null || exportPending || !status || status.busy || Boolean(status.pendingRestore);
   // Each dialog starts without the other's (or its own last) failure.
   const closeExport = () => { setExporting(false); setExportPassword(""); setConfirmPassword(""); setError(null); };
-  const closeImport = () => { transfer.current?.abort(); setImporting(false); setFile(null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); };
+  const closeImport = () => { transfer.current?.abort(); dropUpload(); setImporting(false); setFile(null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); };
   if (status?.pendingRestore) {
     return layout({ exportRow: null, importRow: <div className="px-4 py-3"><WorkspaceBackupRestartNotice serverRestarts={status.restarts === true} /></div> });
   }
@@ -289,7 +295,7 @@ export function WorkspaceBackupSettings({ layout = BOTH_ROWS }: { layout?: (rows
           <SettingsField label={t("backup.file")}>
             <span className="flex items-center gap-3">
               <input ref={fileInput} type="file" accept=".ombbackup" className="sr-only" tabIndex={-1} disabled={disabled}
-                onChange={(event) => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); }} />
+                onChange={(event) => { dropUpload(); setFile(event.target.files?.[0] ?? null); setUploadedId(null); setPreview(null); setConfirmation(""); setImportPassword(""); setError(null); }} />
               <button type="button" className="ui-button shrink-0" disabled={disabled} onClick={() => fileInput.current?.click()}>{t("backup.chooseFile")}</button>
               <span className="min-w-0 truncate text-[13px] leading-5 text-ink-secondary">{file?.name ?? t("backup.noFile")}</span>
             </span>

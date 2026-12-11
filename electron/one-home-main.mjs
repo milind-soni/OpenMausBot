@@ -226,7 +226,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     json: (method, route, body) => local.call(method, route, body, BACKUP_MS),
     // In parts: the server ends one request that takes over five minutes to arrive, as a large backup's would.
     upload: (file, bytes) => uploadInParts(file, bytes, async (route, part) => answer(await localRequest(route, { method: "PUT", signal: AbortSignal.timeout(PART_MS), ...patience(PART_MS),
-      headers: { "content-type": "application/octet-stream", "content-length": String(part.length) }, body: part }))),
+      headers: { "content-type": "application/octet-stream", "content-length": String(part.length) }, body: part })),
+      { drop: (route) => localRequest(route, { method: "DELETE", signal: AbortSignal.timeout(30_000) }) }),
   };
   const again = createHomeAgain({
     async exportGrant() {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
+import { CLOUD_BUSY_MS, createHomeAgain, EXPORT_MAX_MS, KEPT_COPY_MS, newer, POLL_MS, rangeOf, RESUME_WAIT_MS, STAGED_MS, UNANSWERED_MS } from "./one-home-again.mjs";
 
 const CLOUD = "https://omb-t-1.fly.dev";
 const reply = (status, body = {}) => ({ ok: status < 400, status, body });
@@ -229,10 +229,14 @@ function cutDownload(whole, cut, root, rest) {
   return { asked, download };
 }
 
+/** The rest of `whole` from `from`, as My Cloud answers a range; `said` is its `Content-Range` unless the true one. */
+const restOf = (whole, from, said = `bytes ${from}-${whole.length - 1}/${whole.length}`, body = whole.slice(from)) =>
+  new Response(body, { status: 206, headers: said === null ? {} : { "content-range": said } });
+
 test("a download cut on the way goes on from where it stopped, when My Cloud sends ranges", async (t) => {
   const whole = "0123456789".repeat(20);
   let w;
-  const { asked, download } = cutDownload(whole, 70, () => w.tempRoot, (from) => new Response(whole.slice(from), { status: 206 }));
+  const { asked, download } = cutDownload(whole, 70, () => w.tempRoot, (from) => restOf(whole, from));
   w = world([], { download });
   t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
   const kept = await w.again.keep(CLOUD);
@@ -247,6 +251,11 @@ test("a download that can't go on is given up: the whole file sent again, a refu
   for (const [name, rest, tries] of [
     ["the whole file again", () => new Response(whole), 2],
     ["a refusal", () => new Response("{}", { status: 404 }), 2],
+    // A rest that is not, by My Cloud's own word, the same file from the byte asked for is never added to the copy.
+    ["a rest that does not say where it starts", (from) => restOf(whole, from, null), 2],
+    ["a rest from another byte", (from) => restOf(whole, from, `bytes ${from - 10}-${whole.length - 1}/${whole.length}`, whole.slice(from - 10)), 2],
+    ["a rest of a file of another size", (from) => restOf(whole, from, `bytes ${from}-${whole.length + 9}/${whole.length + 10}`), 2],
+    ["a rest longer than it said", (from) => restOf(whole, from, undefined, `${whole.slice(from)}more`), 2],
     ["nothing more", () => { throw new Error("no connection"); }, 2 + UNANSWERED_MS / RESUME_WAIT_MS],
   ]) {
     let w;
@@ -257,6 +266,27 @@ test("a download that can't go on is given up: the whole file sent again, a refu
     assert.equal(asked.length, tries, name);
     assert.deepEqual(readdirSync(w.tempRoot), [], `${name}: no part left behind`);
   }
+});
+
+test("a rest that ends early without saying so is asked for again, and the copy kept is as long as My Cloud said", async (t) => {
+  const whole = "0123456789".repeat(20);
+  let w, short = true;
+  const { asked, download } = cutDownload(whole, 70, () => w.tempRoot, (from) => {
+    if (!short) return restOf(whole, from);
+    short = false;
+    return restOf(whole, from, undefined, whole.slice(from, 150));
+  });
+  w = world([], { download });
+  t.after(() => rmSync(w.tempRoot, { recursive: true, force: true }));
+  const kept = await w.again.keep(CLOUD);
+  assert.ok("kept" in kept, JSON.stringify(kept));
+  assert.equal(readFileSync(kept.kept, "utf8"), whole);
+  assert.deepEqual(asked.map(([range]) => range), [null, "bytes=70-", "bytes=150-"]);
+});
+
+test("reads where a range starts and how long its file is, and nothing from any other header", () => {
+  assert.deepEqual(rangeOf("bytes 70-199/200"), { start: 70, size: 200 });
+  for (const header of [null, undefined, "", "bytes */200", "bytes 70-199/*", "bytes 70-150/200", "bytes 199-70/200", "items 70-199/200", "bytes 70-199/200, 0-1/200"]) assert.equal(rangeOf(header), null, String(header));
 });
 
 test("a copy of My Cloud is kept as a backup file with its password beside it, never uploaded, restored or deleted here", async (t) => {

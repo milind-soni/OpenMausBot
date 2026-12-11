@@ -239,6 +239,25 @@ describe("Settings full backups", () => {
     expect(render().html).toContain("Validated backup");
   });
 
+  it("tells the server to keep nothing of an upload whose dialog is closed before it was opened", async () => {
+    await ready();
+    const file = new File(["archive"], "file.ombbackup");
+    open("import");
+    render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [file] } });
+    change(render().nodes.filter((node) => node.props.type === "password")[0], "not the password 12");
+    // Whole at the server, and its check failed on the password: held there for another try.
+    fixture.api.mockResolvedValueOnce(whole(file)).mockResolvedValueOnce({ state: "failed", error: "The backup password is incorrect." });
+    submit(formOf("backup-import")); await flush();
+    const cancelled = () => fixture.api.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([path]) => path as string);
+    expect(cancelled()).toEqual([]);
+    const sent = (fixture.api.mock.calls.find(([, init]) => init?.method === "PUT")![0] as string).split("?")[0];
+    render().nodes.find((node) => node.type === "button" && node.props.children === "Cancel")!.props.onClick!();
+    expect(cancelled()).toEqual([sent]);
+    // Once, however the dialog is closed after.
+    render().nodes.find((node) => node.type === "button" && node.props.children === "Cancel")?.props.onClick?.();
+    expect(cancelled()).toEqual([sent]);
+  });
+
   it("does not restore client state before restart, then replaces only the initiating browser's allowlist", async () => {
     storage.set("omb-pending-workspace-restore", "stage-id"); storage.set("omb-drafts", "old"); storage.set("auth-token", "keep");
     fixture.api.mockResolvedValueOnce({ busy: true, pendingRestore: true });

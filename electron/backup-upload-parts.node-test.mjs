@@ -59,3 +59,16 @@ test("a refusal of a part is the upload's answer, and a server that never takes 
   assert.deepEqual([said.ok, said.status], [false, 409]);
   assert.ok(stuck.held.routes.length <= 7, String(stuck.held.routes.length));
 });
+
+test("an upload that does not end whole is cancelled at the server, and one that does is not", async (t) => {
+  const text = "abcdefghij".repeat(10), id = "22222222-2222-4222-8222-222222222222", dropped = [];
+  const drop = async (route) => { dropped.push(route); throw new Error("the server is gone too"); };
+  const whole = fixture(t, text);
+  assert.equal((await uploadInParts(whole.file, text.length, whole.put, { partBytes: 40, id, drop })).ok, true);
+  assert.deepEqual(dropped, []);
+  const refused = fixture(t, text, (route) => (route.includes("offset=40&") ? reply(400, { error: "The disk ran out of room." }) : null));
+  assert.equal((await uploadInParts(refused.file, text.length, refused.put, { partBytes: 40, id, drop })).status, 400);
+  const lost = fixture(t, text, (route) => { if (route.includes("offset=40&")) throw new Error("no answer"); return null; });
+  await assert.rejects(uploadInParts(lost.file, text.length, lost.put, { partBytes: 40, id, drop }), /no answer/u);
+  assert.deepEqual(dropped, [`/api/workspace-backup/uploads/${id}`, `/api/workspace-backup/uploads/${id}`]);
+});

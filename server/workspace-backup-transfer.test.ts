@@ -1,26 +1,28 @@
 // A real encrypted backup through the routes a large one takes: made by a job, downloaded in ranges, uploaded in parts,
 // opened by a job in the worker. Nothing here is mocked.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { WorkspaceBackupExportStatus, WorkspaceBackupPreviewStatus } from "../shared/workspace-backup.ts";
 import { createWorkspaceBackupRoutes } from "./workspace-backup-http.ts";
 import { WorkspaceBackupMaintenance } from "./workspace-backup-maintenance.ts";
-import { MAX_UPLOAD_PART_BYTES, noRoomText } from "./workspace-backup-transfer.ts";
+import { diskErrorText, MAX_UPLOAD_PART_BYTES, NO_ROOM_TEXT, noRoomText, writeUploadPart } from "./workspace-backup-transfer.ts";
 
 const PASSWORD = "fixture password 123";
 // Real backups in a worker: seconds on Linux and macOS, longer on the Windows runners.
 const TIMEOUT_MS = 180_000;
 const homes: { dataDir: string; server: Server }[] = [];
 
-/** The backup routes over an owned data folder, every request its local owner's. */
-async function home(): Promise<{ dataDir: string; url: string }> {
-  const dataDir = mkdtempSync(join(tmpdir(), "omb-backup-transfer-"));
+type Extra = Partial<Parameters<typeof createWorkspaceBackupRoutes>[0]>;
+/** The backup routes over an owned data folder (`dataDir`, or a new one), every request its local owner's; `extra` adds
+ * options such as the room the disk says it has. */
+async function home(extra: Extra = {}, dataDir = mkdtempSync(join(tmpdir(), "omb-backup-transfer-"))): Promise<{ dataDir: string; url: string }> {
   const maintenance = new WorkspaceBackupMaintenance();
   const routes = createWorkspaceBackupRoutes({
+    ...extra,
     dataDir, appVersion: "0.1.71", restored: {},
     readBody: async (req: IncomingMessage) => {
       const chunks: Buffer[] = [];
@@ -139,6 +141,197 @@ it("starts an upload over when the server started again while it was under way",
   expect((await put(url, id, 4, 8, Buffer.from("5678"))).status).toBe(404);
   expect(await (await put(url, id, 0, 8, Buffer.from("1234"))).json()).toEqual({ id, received: 4, total: 8, complete: false });
   expect(await (await put(url, id, 4, 8, Buffer.from("5678"))).json()).toEqual({ id, received: 8, total: 8, complete: true });
+  expect(readFileSync(join(dataDir, ".backups", "uploads", `${id}.ombbackup`), "utf8")).toBe("12345678");
+});
+
+const uploadsOf = (dataDir: string) => (existsSync(join(dataDir, ".backups", "uploads")) ? readdirSync(join(dataDir, ".backups", "uploads")) : []);
+const held = async (url: string, id: string) => (await fetch(`${url}/api/workspace-backup/uploads/${id}`)).status;
+const cancel = (url: string, id: string) => fetch(`${url}/api/workspace-backup/uploads/${id}`, { method: "DELETE" });
+/** A part whose body is sent by hand: `send` writes some of it, `cut` drops the connection, `end` finishes it. */
+function slowPart(url: string, id: string, offset: number, total: number, length: number) {
+  const sent = request(`${url}/api/workspace-backup/uploads/${id}?offset=${offset}&total=${total}`, { method: "PUT", headers: { "content-type": "application/octet-stream", "content-length": String(length) } });
+  const answer = new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+    sent.on("error", reject);
+    sent.on("response", (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () => resolve({ status: response.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString() || "{}") }));
+    });
+  });
+  answer.catch(() => {});
+  return { answer, send: (bytes: Uint8Array) => new Promise<void>((resolve) => sent.write(bytes, () => resolve())), end: (bytes?: Uint8Array) => { sent.end(bytes); }, cut: () => { sent.destroy(); } };
+}
+/** The real writer of a part, which says when a part has reached it. */
+function watchedWriter() {
+  let entered: () => void = () => {};
+  const next = () => new Promise<void>((resolve) => { entered = resolve; });
+  const write: typeof writeUploadPart = (...args) => { entered(); return writeUploadPart(...args); };
+  return { write, next };
+}
+
+it("keeps nothing of an upload once a part fails for a reason another try does not cure, and frees the disk it filled", async () => {
+  // The disk fills while the second part is written: what the system then says of the file, after bytes of it landed.
+  let full = false;
+  const { url, dataDir } = await home({ writeUploadPart: async (req, file, offset, length, stop) => {
+    await writeUploadPart(req, file, offset, length, stop);
+    if (full) throw Object.assign(new Error(`ENOSPC: no space left on device, write '${file}'`), { code: "ENOSPC", errno: -28, syscall: "write" });
+  } });
+  const id = randomUUID(), bytes = Buffer.alloc(3_000, 7);
+  expect((await put(url, id, 0, 3_000, bytes.subarray(0, 1_000))).status).toBe(200);
+  expect(statSync(join(dataDir, ".backups", "uploads", `${id}.ombbackup`)).size).toBe(1_000);
+  full = true;
+  const refused = await put(url, id, 1_000, 3_000, bytes.subarray(1_000, 2_000));
+  const said = await refused.text();
+  expect([refused.status, JSON.parse(said)]).toEqual([400, { error: NO_ROOM_TEXT }]);
+  expect(said).not.toContain(dataDir);
+  // The file that filled the disk is gone at once, and the upload with it: nothing waits for an hour to pass.
+  expect(uploadsOf(dataDir)).toEqual([]);
+  expect(await held(url, id)).toBe(404);
+  expect((await put(url, id, 2_000, 3_000, bytes.subarray(2_000))).status).toBe(404);
+  // Room again: the same file goes up from its first byte.
+  full = false;
+  for (const offset of [0, 1_000, 2_000]) expect((await put(url, id, offset, 3_000, bytes.subarray(offset, offset + 1_000))).status).toBe(200);
+  expect(readFileSync(join(dataDir, ".backups", "uploads", `${id}.ombbackup`)).equals(bytes)).toBe(true);
+});
+
+it("answers a file the system can't write in words that name no path on the server, and forgets the upload", async () => {
+  const { url, dataDir } = await home(), id = randomUUID();
+  expect((await put(url, id, 0, 8, Buffer.from("1234"))).status).toBe(200);
+  // Its file is gone from under it (nothing is mocked: the system's own refusal to open it).
+  rmSync(join(dataDir, ".backups", "uploads", `${id}.ombbackup`));
+  const refused = await put(url, id, 4, 8, Buffer.from("5678"));
+  const said = await refused.text();
+  expect([refused.status, JSON.parse(said)]).toEqual([400, { error: "The server could not read or write the backup's files. Try again." }]);
+  expect(said).not.toMatch(/ENOENT|\.backups|uploads/u);
+  expect(said).not.toContain(dataDir);
+  expect(await held(url, id)).toBe(404);
+  expect(diskErrorText(new Error("The backup password is incorrect."))).toBeNull();
+  expect(diskErrorText(Object.assign(new Error("EDQUOT: disk quota exceeded, write"), { code: "EDQUOT", syscall: "write" }))).toBe(NO_ROOM_TEXT);
+});
+
+it("keeps an upload whose part only stopped arriving, for the part to be sent again", async () => {
+  const writer = watchedWriter();
+  const { url, dataDir } = await home({ writeUploadPart: writer.write }), id = randomUUID();
+  expect((await put(url, id, 0, 12, Buffer.from("1234"))).status).toBe(200);
+  const reached = writer.next(), part = slowPart(url, id, 4, 12, 4);
+  await part.send(Buffer.from("56"));
+  await reached;
+  part.cut();
+  // Once the server has seen the cut, the same part is taken again, over what arrived of it.
+  await expect.poll(async () => (await put(url, id, 4, 12, Buffer.from("abcd"))).status, { timeout: 30_000 }).toBe(200);
+  expect(await (await put(url, id, 8, 12, Buffer.from("9012"))).json()).toEqual({ id, received: 12, total: 12, complete: true });
+  expect(readFileSync(join(dataDir, ".backups", "uploads", `${id}.ombbackup`), "utf8")).toBe("1234abcd9012");
+});
+
+it("refuses an upload the disk has no room to keep and open, on its first part and before a byte is kept", async () => {
+  let free: number | null = 3_000 - 1;
+  const { url, dataDir } = await home({ freeBytes: () => free }), id = randomUUID();
+  const refused = await put(url, id, 0, 1_000, Buffer.alloc(400));
+  expect([refused.status, await refused.json()]).toEqual([413, { error: NO_ROOM_TEXT }]);
+  expect(uploadsOf(dataDir)).toEqual([]);
+  expect(await held(url, id)).toBe(404);
+  // The single-request upload likewise.
+  const single = await fetch(`${url}/api/workspace-backup/upload`, { method: "POST", body: Buffer.alloc(1_000) });
+  expect([single.status, await single.json()]).toEqual([413, { error: NO_ROOM_TEXT }]);
+  expect(uploadsOf(dataDir)).toEqual([]);
+  // Room for the file, what it holds and that unpacked: taken. So is one on a disk that does not say what it has.
+  free = 3_000;
+  expect((await put(url, id, 0, 1_000, Buffer.alloc(400))).status).toBe(200);
+  expect((await cancel(url, id)).status).toBe(200);
+  free = null;
+  expect((await put(url, randomUUID(), 0, 1_000, Buffer.alloc(400))).status).toBe(200);
+});
+
+it("cancels an upload when its sender says so: its file is gone, also while a part of it is being written", async () => {
+  const writer = watchedWriter();
+  const { url, dataDir } = await home({ writeUploadPart: writer.write }), id = randomUUID();
+  // Nothing held under an id: a cancel of it is answered all the same (it may be sent twice).
+  expect((await cancel(url, id)).status).toBe(200);
+  expect((await put(url, id, 0, 12, Buffer.from("1234"))).status).toBe(200);
+  expect([(await cancel(url, id)).status, await held(url, id), uploadsOf(dataDir)]).toEqual([200, 404, []]);
+  expect((await cancel(url, id)).status).toBe(200);
+  // Whole, waiting to be opened: cancelled the same way.
+  expect(await (await put(url, id, 0, 4, Buffer.from("1234"))).json()).toMatchObject({ complete: true });
+  expect([(await cancel(url, id)).status, await held(url, id), uploadsOf(dataDir)]).toEqual([200, 404, []]);
+  expect((await fetch(`${url}/api/workspace-backup/preview-jobs/${randomUUID()}`, json({ id, password: PASSWORD }))).status).toBe(404);
+
+  // A part on its way when the cancel arrives: the part is refused, and nothing of the upload stays.
+  expect((await put(url, id, 0, 12, Buffer.from("1234"))).status).toBe(200);
+  const reached = writer.next(), part = slowPart(url, id, 4, 12, 4);
+  await part.send(Buffer.from("56"));
+  await reached;
+  expect((await cancel(url, id)).status).toBe(200);
+  expect(await held(url, id)).toBe(404);
+  part.end(Buffer.from("78"));
+  await part.answer.then((answer) => expect(answer.status).toBeGreaterThanOrEqual(400), () => {});
+  await expect.poll(() => uploadsOf(dataDir), { timeout: 30_000 }).toEqual([]);
+});
+
+it("removes what is left of an upload on a timer, with no request to prompt it, and at once after a restart", async () => {
+  const { url, dataDir } = await home({ uploadIdleMs: 1, sweepMs: 20 }), id = randomUUID();
+  expect((await put(url, id, 0, 8, Buffer.from("1234"))).status).toBe(200);
+  // Left alone: no request is made of the server until the file is gone.
+  await expect.poll(() => uploadsOf(dataDir), { timeout: 30_000 }).toEqual([]);
+  expect(await held(url, id)).toBe(404);
+  // A file the timer finds that nothing holds (its upload ended while it could not be removed) goes too; others stay.
+  writeFileSync(join(dataDir, ".backups", "uploads", `${randomUUID()}.ombbackup`), "left behind");
+  writeFileSync(join(dataDir, ".backups", "uploads", "notes.txt"), "not an upload");
+  await expect.poll(() => uploadsOf(dataDir), { timeout: 30_000 }).toEqual(["notes.txt"]);
+
+  // What a server before this one was sent is held by nobody: removed as this one starts, however new it is.
+  const left = mkdtempSync(join(tmpdir(), "omb-backup-transfer-"));
+  mkdirSync(join(left, ".backups", "uploads"), { recursive: true });
+  writeFileSync(join(left, ".backups", "uploads", `${randomUUID()}.ombbackup`), "left behind a moment ago");
+  writeFileSync(join(left, ".backups", "uploads", "notes.txt"), "not an upload");
+  await home({}, left);
+  expect(uploadsOf(left)).toEqual(["notes.txt"]);
+});
+
+it("makes a second upload from the same owner wait for the first, and takes neither from under the other", async () => {
+  const { url, dataDir } = await home(), first = randomUUID(), second = randomUUID();
+  const clock = vi.spyOn(Date, "now");
+  try {
+    const started = Date.now(), minutes = (count: number) => started + count * 60_000;
+    clock.mockReturnValue(started);
+    expect((await put(url, first, 0, 8, Buffer.from("1234"))).status).toBe(200);
+    // Settings and the app bringing a Cloud home are one owner on this computer: the later one is told, in words.
+    const refused = await put(url, second, 0, 8, Buffer.from("abcd"));
+    expect([refused.status, await refused.json()]).toEqual([409, { error: "Another backup is being uploaded here. Wait for it to finish, then try again." }]);
+    const single = await fetch(`${url}/api/workspace-backup/upload`, { method: "POST", body: Buffer.from("abcdefgh") });
+    expect(single.status).toBe(409);
+    expect([await held(url, second), uploadsOf(dataDir)]).toEqual([404, [`${first}.ombbackup`]]);
+    // The first goes on, whole and its own.
+    clock.mockReturnValue(minutes(1));
+    expect(await (await put(url, first, 4, 8, Buffer.from("5678"))).json()).toEqual({ id: first, received: 8, total: 8, complete: true });
+    // Whole a moment ago, its check about to be asked for: still not replaced.
+    expect((await put(url, second, 0, 8, Buffer.from("abcd"))).status).toBe(409);
+    expect(readFileSync(join(dataDir, ".backups", "uploads", `${first}.ombbackup`), "utf8")).toBe("12345678");
+    // Quiet for minutes (a closed tab, a password not typed again): it gives way, as it always did.
+    clock.mockReturnValue(minutes(4));
+    expect((await put(url, second, 0, 8, Buffer.from("abcd"))).status).toBe(200);
+    expect([await held(url, first), uploadsOf(dataDir)]).toEqual([404, [`${second}.ombbackup`]]);
+    // An upload left part-way gives way after the same quiet, and not before.
+    const third = randomUUID();
+    clock.mockReturnValue(minutes(5));
+    expect((await put(url, third, 0, 8, Buffer.from("wxyz"))).status).toBe(409);
+    clock.mockReturnValue(minutes(7));
+    expect((await put(url, third, 0, 8, Buffer.from("wxyz"))).status).toBe(200);
+    expect(uploadsOf(dataDir)).toEqual([`${third}.ombbackup`]);
+  } finally { clock.mockRestore(); }
+});
+
+it("takes one try of a part at a time: a second try that arrives while the first is being written is told to wait", async () => {
+  const writer = watchedWriter();
+  const { url, dataDir } = await home({ writeUploadPart: writer.write }), id = randomUUID();
+  expect((await put(url, id, 0, 8, Buffer.from("1234"))).status).toBe(200);
+  const reached = writer.next(), part = slowPart(url, id, 4, 8, 4);
+  await part.send(Buffer.from("56"));
+  await reached;
+  // The same part again, with other bytes, while the first try is half written: not written, and told where it stands.
+  const again = await put(url, id, 4, 8, Buffer.from("abcd"));
+  expect([again.status, await again.json()]).toEqual([409, { id, received: 4, total: 8, complete: false, error: "This part of the upload was not the next one." }]);
+  part.end(Buffer.from("78"));
+  expect(await part.answer).toEqual({ status: 200, body: { id, received: 8, total: 8, complete: true } });
   expect(readFileSync(join(dataDir, ".backups", "uploads", `${id}.ombbackup`), "utf8")).toBe("12345678");
 });
 

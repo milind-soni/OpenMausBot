@@ -10,13 +10,25 @@ const MAX_REALIGNS = 5;
 
 /**
  * `file` (`bytes` long), uploaded part by part. The answer is the server's refusal of a part, or `{ id }` of the whole
- * upload, as the single-request upload answered.
+ * upload, as the single-request upload answered. An upload that does not end whole is cancelled at the server (`drop`,
+ * where given), which then keeps nothing of it.
  * @param {string} file
  * @param {number} bytes
  * @param {(route: string, body: Buffer) => Promise<{ ok: boolean, status: number, body: any }>} put
- * @param {{ partBytes?: number, id?: string }} [options]
+ * @param {{ partBytes?: number, id?: string, drop?: (route: string) => Promise<unknown> }} [options]
  */
-export async function uploadInParts(file, bytes, put, { partBytes = PART_BYTES, id = randomUUID() } = {}) {
+export async function uploadInParts(file, bytes, put, { partBytes = PART_BYTES, id = randomUUID(), drop } = {}) {
+  let whole = false;
+  try {
+    const said = await sendParts(file, bytes, put, partBytes, id);
+    whole = said.ok && said.body?.id === id;
+    return said;
+  } finally {
+    if (!whole && drop) await Promise.resolve().then(() => drop(`/api/workspace-backup/uploads/${id}`)).catch(() => {});
+  }
+}
+
+async function sendParts(file, bytes, put, partBytes, id) {
   const handle = await open(file, "r");
   try {
     let offset = 0, realigned = 0;

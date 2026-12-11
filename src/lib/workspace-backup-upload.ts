@@ -11,6 +11,8 @@ export const UPLOAD_PART_BYTES = 8 * 1024 ** 2;
 const PART_TIMEOUT_MS = 4 * 60_000;
 /** How many tries in a row may fail (no answer, a cut connection, a busy proxy) before the upload gives up. */
 const MAX_FAILURES = 8;
+/** How many times one upload may start again from its first byte (the server holds nothing of it any more). */
+const MAX_RESTARTS = 3;
 const POLL_MS = 2_000;
 /** How long the check of an uploaded backup may go unanswered before this page gives up asking. */
 const UNANSWERED_MS = 10 * 60_000;
@@ -34,11 +36,23 @@ export interface BackupTransferOptions {
   now?: () => number;
 }
 
+/** Tells the server to keep nothing of the upload `id`: it was given up, or its dialog was closed. Never waited on. */
+export function cancelBackupUpload(id: string, api: Api): void {
+  // Whatever becomes of it, it changes nothing about how the upload ended.
+  try { void Promise.resolve(api(`/api/workspace-backup/uploads/${id}`, { method: "DELETE", timeoutMs: 30_000, keepalive: true })).catch(() => {}); } catch {}
+}
+
 /** `file`, uploaded part by part; the id the server holds it under. A part that fails is sent again from where the
- * server says the upload stands, so a cut connection costs one part, never the file. */
-export async function uploadBackupFile(file: Blob, onProgress: (sent: number, total: number) => void, { api, signal, wait = pause }: BackupTransferOptions): Promise<string> {
-  const id = randomUuid(), total = file.size, path = `/api/workspace-backup/uploads/${id}`;
-  let offset = 0, failures = 0;
+ * server says the upload stands, so a cut connection costs one part, never the file. An upload that ends any other way
+ * than whole (given up, refused, its dialog closed) is cancelled at the server, which then keeps nothing of it. */
+export async function uploadBackupFile(file: Blob, onProgress: (sent: number, total: number) => void, options: BackupTransferOptions): Promise<string> {
+  const id = randomUuid();
+  try { return await sendParts(id, file, onProgress, options); } catch (cause) { cancelBackupUpload(id, options.api); throw cause; }
+}
+
+async function sendParts(id: string, file: Blob, onProgress: (sent: number, total: number) => void, { api, signal, wait = pause }: BackupTransferOptions): Promise<string> {
+  const total = file.size, path = `/api/workspace-backup/uploads/${id}`;
+  let offset = 0, failures = 0, restarts = 0;
   onProgress(0, total);
   for (;;) {
     signal?.throwIfAborted();
@@ -65,7 +79,8 @@ export async function uploadBackupFile(file: Blob, onProgress: (sent: number, to
       }
       // Nothing held under this id any more (the server started again): from the start, as when it is asked below.
       if (statusOf(cause) === 404 && offset > 0) {
-        if (++failures > MAX_FAILURES) throw cause;
+        // Counted over the whole upload: parts that arrive between two restarts do not make a third one free.
+        if (++failures > MAX_FAILURES || ++restarts > MAX_RESTARTS) throw cause;
         offset = 0;
         onProgress(0, total);
         continue;
@@ -80,7 +95,7 @@ export async function uploadBackupFile(file: Blob, onProgress: (sent: number, to
       } catch (asked) {
         signal?.throwIfAborted();
         // Nothing held under this id (the first part never arrived, or the server started again): from the start.
-        if (statusOf(asked) === 404) offset = 0;
+        if (statusOf(asked) === 404) { if (offset > 0 && ++restarts > MAX_RESTARTS) throw asked; offset = 0; }
         else if (!passing(asked)) throw asked;
       }
     }

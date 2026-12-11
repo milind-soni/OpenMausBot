@@ -3,10 +3,13 @@ import { previewUploadedBackup, UPLOAD_PART_BYTES, uploadBackupFile } from "./wo
 
 const refusal = (status: number, body: Record<string, unknown> = {}) => Object.assign(new Error(String(status)), { status, body });
 const wait = () => Promise.resolve();
+type Api = Parameters<typeof uploadBackupFile>[2]["api"] & { mock: { calls: unknown[][] } };
 /** A server that holds what it is sent in turn, as /api/workspace-backup/uploads does; `fail` may refuse a request first. */
 function holder(fail: (path: string, init: RequestInit | undefined, held: { received: number }) => unknown = () => null) {
-  const held = { received: 0, total: 0, parts: [] as number[], asked: 0 };
+  const held = { received: 0, total: 0, parts: [] as number[], asked: 0, cancelled: [] as (RequestInit & { timeoutMs?: number })[] };
   const api = vi.fn(async (path: string, init?: RequestInit) => {
+    // A cancel is answered whatever else is wrong, and noted: `fail` is never asked about one.
+    if (init?.method === "DELETE") { held.cancelled.push(init); return { id: path.split("/").at(-1) }; }
     const refused = fail(path, init, held);
     if (refused) throw refused;
     if (!init?.method) { held.asked++; if (!held.total) throw refusal(404, { error: "This upload is no longer held." }); return { received: held.received, total: held.total, complete: held.received === held.total }; }
@@ -17,7 +20,7 @@ function holder(fail: (path: string, init: RequestInit | undefined, held: { rece
     held.parts.push(offset);
     return { received: held.received, total: held.total, complete: held.received === held.total };
   });
-  return { held, api: api as never };
+  return { held, api: api as never as Api };
 }
 
 describe("a backup file uploaded in parts", () => {
@@ -29,6 +32,22 @@ describe("a backup file uploaded in parts", () => {
     expect(id).toMatch(/^[a-f0-9-]{36}$/);
     expect(held.parts).toEqual([0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2]);
     expect(progress).toEqual([0, UPLOAD_PART_BYTES, UPLOAD_PART_BYTES * 2, file.size]);
+    expect(held.cancelled).toEqual([]);
+  });
+
+  it("goes on from where the server says it stands when a part is answered as out of turn", async () => {
+    // An earlier try of the second part arrived whole while this one was on its way: the server stands past it.
+    let told = false;
+    const { held, api } = holder((path, init, state) => {
+      if (init?.method !== "PUT" || told || !path.includes(`offset=${UPLOAD_PART_BYTES}&`)) return null;
+      told = true;
+      state.received = UPLOAD_PART_BYTES * 2;
+      return refusal(409, { received: UPLOAD_PART_BYTES * 2, total: file.size, complete: false, error: "This part of the upload was not the next one." });
+    });
+    const waits: number[] = [];
+    await uploadBackupFile(file, () => {}, { api, wait: async (ms) => { waits.push(ms); } });
+    expect(held.parts).toEqual([0, UPLOAD_PART_BYTES * 2]);
+    expect(waits).toEqual([]);
   });
 
   it("sends a part cut on the way again (a bare 408, no answer at all), and nothing before it", async () => {
@@ -88,10 +107,49 @@ describe("a backup file uploaded in parts", () => {
   it("gives up with the server's refusal, and after too many failures in a row", async () => {
     const refused = holder(() => refusal(413, { error: "Select a backup containing no more than 50 GB of workspace data." }));
     await expect(uploadBackupFile(file, () => {}, { api: refused.api, wait })).rejects.toMatchObject({ status: 413 });
-    expect(refused.api).toHaveBeenCalledTimes(1);
+    expect(refused.api.mock.calls.map((call) => (call[1] as RequestInit).method)).toEqual(["PUT", "DELETE"]);
     const down = holder(() => new TypeError("Failed to fetch"));
     await expect(uploadBackupFile(file, () => {}, { api: down.api, wait })).rejects.toThrow("Failed to fetch");
     expect(down.held.parts).toEqual([]);
+  });
+
+  it("ends on the first answer that no room is left, or that another upload is under way, and waits for neither", async () => {
+    for (const [status, error] of [[400, "The disk ran out of room."], [413, "The disk ran out of room."], [409, "Another backup is being uploaded here. Wait for it to finish, then try again."]] as const) {
+      // After a part has arrived, as at the first one.
+      for (const at of [0, UPLOAD_PART_BYTES]) {
+        const waits: number[] = [];
+        const { api, held } = holder((path, init) => (init?.method === "PUT" && path.includes(`offset=${at}&`) ? refusal(status, { error }) : null));
+        await expect(uploadBackupFile(file, () => {}, { api, wait: async (ms) => { waits.push(ms); } })).rejects.toMatchObject({ status, message: String(status) });
+        expect([waits, held.asked, held.parts, held.cancelled.length]).toEqual([[], 0, at ? [0] : [], 1]);
+      }
+    }
+  });
+
+  it("does not start over for ever when the server keeps losing the upload", async () => {
+    // Each time the second part is sent the server holds nothing (another upload took its place): the first part
+    // arrives again every time, which must not make the next restart free.
+    const { api, held } = holder((path, init, state) => {
+      if (init?.method !== "PUT" || !path.includes(`offset=${UPLOAD_PART_BYTES}&`)) return null;
+      Object.assign(state, { received: 0, total: 0 });
+      return refusal(404, { error: "This upload is no longer held. Select the file again." });
+    });
+    await expect(uploadBackupFile(file, () => {}, { api, wait })).rejects.toMatchObject({ status: 404 });
+    expect(held.parts).toEqual([0, 0, 0, 0]);
+    expect(held.cancelled).toHaveLength(1);
+  });
+
+  it("cancels at the server an upload that is given up or abandoned, with a request of its own that is not waited on", async () => {
+    const stop = new AbortController();
+    const { api, held } = holder((path) => { if (path.includes(`offset=${UPLOAD_PART_BYTES}&`)) stop.abort(); return null; });
+    await expect(uploadBackupFile(file, () => {}, { api, wait, signal: stop.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(held.cancelled).toHaveLength(1);
+    // Not under the signal that ended the upload, and sent even as the page goes.
+    expect([held.cancelled[0].signal, held.cancelled[0].keepalive]).toEqual([undefined, true]);
+    const [path] = api.mock.calls.at(-1) as [string];
+    expect(path).toBe((api.mock.calls[0] as [string])[0].split("?")[0]);
+    // A cancel that fails changes nothing about how the upload ended.
+    const gone = vi.fn(async (_path: string, init?: RequestInit) => { throw init?.method === "DELETE" ? new TypeError("Failed to fetch") : refusal(413); });
+    await expect(uploadBackupFile(file, () => {}, { api: gone as never, wait })).rejects.toMatchObject({ status: 413 });
   });
 
   it("stops when it is abandoned", async () => {
