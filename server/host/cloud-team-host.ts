@@ -18,7 +18,7 @@ import { provideGitAudience } from "../github/git-access.ts";
 export interface CloudTeamHostDeps {
   team: CloudTeam | null;
   dataDir: string;
-  store: { groupByThread(threadId: string): { id: string } | undefined; readonly bots?: StoreBotThreads & TeamBoxBots };
+  store: { groupByThread(threadId: string): { id: string } | undefined; laneRoom?(threadId: string): string | undefined; readonly bots?: StoreBotThreads & TeamBoxBots };
   starters: { get(threadId: string): string | undefined };
   /** Keys that name no person (nobody, outside). */
   markers: ReadonlySet<string>;
@@ -51,7 +51,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
   const team = deps.team;
   const people: PeopleAbout = createPeopleAbout(deps.dataDir);
   const audienceOf = (threadId: string): Audience => (team ? deps.shares?.audienceOf(threadId) : null)
-    ?? threadAudienceFrom({ room: deps.store.groupByThread(threadId)?.id, starter: deps.starters.get(threadId), markers: deps.markers });
+    ?? threadAudienceFrom({ room: deps.store.groupByThread(threadId)?.id ?? deps.store.laneRoom?.(threadId), starter: deps.starters.get(threadId), markers: deps.markers });
   /** The person an audience is private to; a conversation shared with one person is nobody's own. */
   const ownPerson = (audience: Audience): string | null => {
     const person = audienceMember(audience);

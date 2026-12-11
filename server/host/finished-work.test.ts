@@ -23,8 +23,9 @@ describe("closesOnResult", () => {
     expect(closes({ openedBy: opened({ kind: "work" }) })).toBe(true);
   });
 
-  it("closes a thread a teammate opened with thread \"new\" for one hand-off", () => {
+  it("closes a thread a teammate opened with thread \"new\" for one hand-off, also once a room selection resumed it", () => {
     expect(closes({ openedBy: oneShot() })).toBe(true);
+    expect(closes({ openedBy: oneShot({ botId: "other" }) })).toBe(true);
   });
 
   it("keeps a thread start_thread opened on a teammate, or one a post_to_thread reached", () => {
@@ -51,8 +52,7 @@ describe("closesOnResult", () => {
     expect(closes({ openedBy: oneShot({ botId: "lead" }) }, "lead", "lead")).toBe(false);
   });
 
-  it("leaves a thread another bot opened, one already closed, and one nobody opened", () => {
-    expect(closes({ openedBy: oneShot({ botId: "other" }) })).toBe(false);
+  it("leaves another opener's standing work thread, one already closed, and one nobody opened", () => {
     expect(closes({ openedBy: opened({ kind: "work", botId: "other" }) })).toBe(false);
     expect(closes({ openedBy: oneShot(), closedBy: { botId: "chief", name: "Clive", at: 1 } })).toBe(false);
     expect(closes({})).toBe(false);
@@ -234,6 +234,12 @@ describe("createHandedClose", () => {
       expect(record).toMatchObject(closedAt(1_000_000));
       expect(record.openedBy).toEqual(oneShot());
     }
+  });
+
+  it("closes a one-shot thread another bot opened once the hand-off that resumed it ends", () => {
+    const { record, start } = world({ openedBy: oneShot({ botId: "scout", name: "Scout" }) });
+    start().ended(work({}), chief, false);
+    expect(record).toMatchObject({ closedBy: { botId: "scout", name: "Scout", at: 1_000_000 }, archivedAt: 1_000_000 });
   });
 
   it("closes at once work the server stopped itself, without the person's hour", () => {
