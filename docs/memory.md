@@ -322,6 +322,8 @@ each engine by its own abilities: the line under **Learn skills
 automatically** that says bots on an engine won't learn skills this way does
 not know about the helper.
 
+Automatic skill review is on by default; `features.skillReview: false` turns it off.
+
 **What leaves the bot's provider.** With a helper set, the text those jobs
 read is sent to the helper's provider, which may not be the one the bot runs
 on: the turns being captured and the bot's memory notes, the history being

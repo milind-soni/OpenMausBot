@@ -2,7 +2,7 @@ import { SAVE_RUN_AS_SKILL_LINE } from "../shared/learn-request.ts";
 
 export const LEARN_SOURCE_PREFIX = "learn:";
 export const LEARN_PROMPT_MARKER = "[/learn]";
-export const LEARN_DESCRIPTION_SOFT_MAX = 60;
+export const LEARN_DESCRIPTION_SOFT_MAX = 100;
 
 export function parseLearnCommand(text: string): { request: string } | null {
   const trimmed = text.trim();
@@ -27,7 +27,7 @@ export const AUTHORING_STANDARDS = `Follow these skill-authoring rules:
 
 Frontmatter:
 - name: lowercase-hyphenated, 1-64 chars, no spaces or underscores.
-- description: ONE sentence, preferably <=${LEARN_DESCRIPTION_SOFT_MAX} characters, ending with a period, saying when to use the skill: "Use when writing meeting recaps." No marketing words.
+- description: ONE sentence, preferably <=${LEARN_DESCRIPTION_SOFT_MAX} characters, ending with a period, saying when to use the skill and naming what the person's message looks like when they want it, including a bare input: "Use when the person pastes raw customer feedback." No marketing words.
 - Do not invent a license or compatibility field.
 
 Body section order (omit a section only if it has no content):
