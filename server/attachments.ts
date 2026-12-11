@@ -605,7 +605,12 @@ export async function saveNamedAttachment(name: string, chunks: AsyncIterable<Ui
       const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
       if (bytes + chunk.byteLength > FILE_MAX_BYTES) throw statusError(413, `attachments are limited to ${FILE_MAX_BYTES} bytes`);
       reservation.ensure(bytes + chunk.byteLength);
-      await file.write(chunk);
+      let offset = 0;
+      while (offset < chunk.byteLength) {
+        const result = await file.write(chunk, offset, chunk.byteLength - offset, null);
+        if (result.bytesWritten === 0) throw new Error("file write made no progress");
+        offset += result.bytesWritten;
+      }
       bytes += chunk.byteLength;
     }
     await file.close();
