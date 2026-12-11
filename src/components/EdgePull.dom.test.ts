@@ -22,12 +22,12 @@ afterEach(async () => {
   closeEdges(); vi.useRealTimers(); vi.unstubAllGlobals();
 });
 
-async function show(props: { botPanel?: boolean } = {}) {
+async function show(props: { botPanel?: boolean; top?: boolean } = {}) {
   const value = { state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   await act(async () => root.render(createElement(StoreContext.Provider, { value },
     createElement("aside", { "data-sidebar-root": "" }, createElement(KeepOpen, { edge: "left" })),
     createElement("main", { id: "chat" }),
-    createElement(EdgePull, { top: true, botPanel: props.botPanel ?? false, canOpenBotPanel: true }))));
+    createElement(EdgePull, { top: props.top ?? true, botPanel: props.botPanel ?? false, canOpenBotPanel: true }))));
 }
 const zone = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-zone="${edge}"]`)!;
 const line = (edge: string) => container.querySelector<HTMLElement>(`[data-edge-line="${edge}"]`)!;
@@ -92,5 +92,15 @@ it("in full screen the cursor leaving through the top of the screen, into macOS'
     expect(readEdgePull().open.top, "leaving by a side is not the top").toBe(false);
     await leave(0);
     expect(readEdgePull().open.top).toBe(true);
+  } finally { document.documentElement.removeAttribute("data-window-fullscreen"); }
+});
+
+it("without the top edge there is no top zone, and leaving full screen through the top brings nothing down", async () => {
+  await show({ top: false });
+  expect(container.querySelector('[data-edge-zone="top"]'), "the title bar's tabs keep the whole strip").toBeNull();
+  document.documentElement.setAttribute("data-window-fullscreen", "");
+  try {
+    await act(async () => { document.documentElement.dispatchEvent(new MouseEvent("mouseleave", { clientY: 0 })); });
+    expect(readEdgePull().open.top).toBe(false);
   } finally { document.documentElement.removeAttribute("data-window-fullscreen"); }
 });
