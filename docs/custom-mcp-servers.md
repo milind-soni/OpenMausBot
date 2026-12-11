@@ -126,6 +126,21 @@ key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
 
+### Hindsight
+
+In Plugins, find **Hindsight** and click **Connect**. The card uses Hindsight's
+official hosted MCP endpoint, `https://api.hindsight.vectorize.io/mcp`, and opens
+Hindsight's browser sign-in with your own Hindsight account. No API key is
+needed. After sign-in and tool discovery it enables the connection, and
+**Disconnect** and **Bot access** work as they do for Whop.
+
+Hindsight is a shared long-term memory: bots retain facts to it and recall them
+across chats, instead of each thread starting cold. A bot that can use Hindsight
+can read and write your memory banks — retain and recall, reflect over them, and
+make or delete banks — so choose which bots get it under **Bot access**. See the
+[Hindsight MCP documentation](https://docs.hindsight.ai/cloud/mcp). Existing
+custom entries at the official HTTP endpoint are recognized rather than replaced.
+
 ### Servers that ask you to sign in
 
 Some URL servers take no token; they want you to sign in with your browser
