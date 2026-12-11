@@ -9659,6 +9659,7 @@
   "attach.tooLarge": "{name} exceeds {limit} MB",
   "attach.unsupported": "Unable to attach {names}. Choose a supported image, document, or audio file.",
   "attach.uploadFailed": "{name}: {reason}",
+  "attach.dropUnavailable": "Couldn't read the dropped file. Use the file picker or drag it directly from your file manager.",
   "botIdentity.ai.modelInvalid": "Use a model ID of at most 200 characters without control characters",
   "botIdentity.ai.modelPlaceholder": "Model ID from your image provider",
   "botIdentity.ai.customApiHint": "OpenAI-compatible Images API. localhost refers to the {app} server, including when you open this page remotely.",
