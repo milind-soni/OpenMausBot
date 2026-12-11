@@ -1210,7 +1210,6 @@
   "chat.run.more": "+{count} ще",
   "composer.command.goalDesc": "Тримати команду в роботі, доки ціль не буде досягнута",
   "composer.command.goalBotDesc": "Тримати цього бота в роботі, доки ціль не буде досягнута",
-  "composer.command.learnDesc": "Скласти повторно використовувану навичку з цієї розмови",
   "composer.command.setupDesc": "Нехай цей бот ставить вам запитання й налаштує себе",
   "composer.busy.team": "Команда",
   "composer.busy.aBot": "Бот",

@@ -10030,7 +10030,7 @@ async function runClaimedGroupMemberTurn(
     }
     return false;
   }
-  // Claim /learn only once this turn dispatches, so a failed, held or cancelled first responder does not consume it.
+  // Claim the skill share only once this turn dispatches, so a failed, held or cancelled first responder does not consume it.
   if (roomSkills.claims) takeRoomSkills(skillAuthoringClaim, hop, bot.id, true);
   const turnTexts: string[] = [];
   let turnCompletedOk = false;

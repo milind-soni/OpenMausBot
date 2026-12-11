@@ -2362,7 +2362,6 @@
   "chat.run.more": "+{count} ещё",
   "composer.command.goalDesc": "Держит команду в работе, пока цель не достигнута",
   "composer.command.goalBotDesc": "Держать этого бота в работе, пока цель не будет достигнута",
-  "composer.command.learnDesc": "Составляет переиспользуемый навык из этого диалога",
   "composer.command.setupDesc": "Бот задаст вам вопросы и настроит сам себя",
   "composer.command.skillTag": "навык",
   "composer.busy.team": "Команда",

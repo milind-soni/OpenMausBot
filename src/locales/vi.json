@@ -1863,7 +1863,6 @@
   "chat.run.more": "+{count} nữa",
   "composer.command.goalDesc": "Duy trì team làm việc cho đến khi hoàn thành mục tiêu",
   "composer.command.goalBotDesc": "Duy trì bot này làm việc cho đến khi hoàn thành mục tiêu",
-  "composer.command.learnDesc": "Soạn thảo một kỹ năng có thể tái sử dụng từ cuộc trò chuyện này",
   "composer.command.setupDesc": "Để bot này phỏng vấn bạn và tự thiết lập",
   "composer.command.skillTag": "kỹ năng",
   "composer.busy.team": "Team",
