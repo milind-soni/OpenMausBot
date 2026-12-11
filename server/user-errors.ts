@@ -8,6 +8,8 @@ export const USER_ERROR = {
     "unauthorized: this browser is not signed in. Open the sign-in link that openmausbot serve or openmausbot pair prints on this computer, or pair it with a code from Settings → Devices",
   "serverError.auth.sessionExpired": "unauthorized: this session has expired or was revoked; pair this device again",
   "serverError.auth.sessionRevoked": "unauthorized: this session has expired or was revoked",
+  "serverError.auth.roleChanged": "unauthorized: your role in this team changed; pair this device again",
+  "serverError.auth.installationRemoved": "unauthorized: this copy of MausBot was removed from this place; connect it again from the app",
   "serverError.auth.crossOrigin": "forbidden: cross-origin request",
   "serverError.auth.browserSessionBearer":
     "unauthorized: this session belongs to a browser; sign in with a pairing code",
@@ -80,6 +82,7 @@ export const USER_ERROR = {
   "serverError.routine.checks": "Choose checks from calendar, mail and runs",
   "serverError.routine.checksRepeat": "Checks need a bot routine that repeats",
   "serverError.routine.severalBots": "Only a bot routine on a schedule or at a set time (not on a usage limit reset), without checks, a brief or one kept conversation, can run for several bots",
+  "serverError.routine.script": "A script runs in a bot routine for one bot, without checks, on a schedule or at one time",
   "serverError.routine.access": "Choose read-and-draft access or none",
   "serverError.routine.deliver": "Only a bot routine can deliver to the brief",
   "serverError.team.noSuchPhone": "no such phone",

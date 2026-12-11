@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerFrame } from "../../shared/wire";
 import { setLocale } from "@/lib/i18n";
 import type { LiveFrameListener } from "@/lib/live-events";
+import { newChatBot } from "@/state/new-chat";
 import type { Bot, Message } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -103,6 +104,15 @@ async function openLoaded(messages: Message[] = [ask, answer]) {
 }
 
 describe("a teammate's hand-off line", () => {
+  it("starts reading the job when a blank chat gets a saved thread", () => {
+    const draft = newChatBot(maestro, { botId: maestro.id, session: 1, held: [] });
+    render(sent(), draft);
+    expect(fixture.api).not.toHaveBeenCalled();
+
+    render(sent(), maestro);
+    expect(fixture.api).toHaveBeenCalledExactlyOnceWith(`/api/threads/${maestro.threadId}/job`, expect.anything());
+  });
+
   it("is a chip with the helper's face and name that opens the exchange in place of the chat, with no pop-up", () => {
     fixture.load.mockReturnValue(new Promise(() => {}));
     render(sent());

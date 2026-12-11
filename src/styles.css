@@ -2585,6 +2585,21 @@ body {
 .stagger > * {
   animation-delay: calc(var(--stagger, 40ms) * var(--i, 0));
 }
+::view-transition-group(*.sidebar-bot) {
+  animation-duration: 0.28s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(*.sidebar-bot),
+::view-transition-new(*.sidebar-bot) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+  animation-duration: 0.2s;
+}
+html[dir="rtl"]::view-transition-old(*.sidebar-bot),
+html[dir="rtl"]::view-transition-new(*.sidebar-bot) {
+  object-position: right top;
+}
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 0.28s;
@@ -3863,7 +3878,7 @@ button:disabled.bg-danger {
   -webkit-app-region: no-drag;
 }
 
-/* Simple's sidebar in the window frame: Search and New sit in its top corner
+/* Simple's sidebar in the window frame: the rail's button, Inbox, Search and New sit in its top corner
    (Sidebar's corner row), and the bot tiles rise beside them while their first
    row leaves the corner free (SidebarTileGrid measures it). */
 [data-sidebar-top-row="corner"] + [data-sidebar-tiles][data-beside-corner] {

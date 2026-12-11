@@ -1,0 +1,307 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { parseSkillMd } from "../shared/skill-md.ts";
+import { parseSkillSource } from "./skill-fetch.ts";
+import { zipFolder } from "./share-zip.ts";
+import { deviceIdsForBot, listSkillDevices } from "./workspace-skills-devices.ts";
+import {
+  addLinkedSkillFolder,
+  copyExternalSkillToWorkspace,
+  createWorkspaceSkill,
+  deleteWorkspaceSkill,
+  deleteWorkspaceSkillFile,
+  duplicateWorkspaceSkill,
+  installWorkspaceSkillFolder,
+  listWorkspaceSkillsSnapshot,
+  readSkillItemFile,
+  removeLinkedSkillFolder,
+  scanComputerLocations,
+  readWorkspaceSkillForBot,
+  toggleWorkspaceSkillForBot,
+  updateWorkspaceSkill,
+  workspaceSkillsForBot,
+  writeWorkspaceSkillFile,
+} from "./workspace-skills.ts";
+import { ensureSkillFrontmatter, extractSkillArchive, splitUploadedSkillFiles } from "./workspace-skills-archive.ts";
+
+const tempDirs: string[] = [];
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+describe("parseSkillSource enhancements", () => {
+  it("parses npx skills add commands with --skill and flags", () => {
+    expect(parseSkillSource("npx skills add vercel-labs/agent-skills --skill code-review -g")).toEqual({
+      owner: "vercel-labs",
+      repo: "agent-skills",
+      path: "",
+      skill: "code-review",
+    });
+    expect(parseSkillSource("pnpx skills add acme/skills -s deploy-check")).toEqual({
+      owner: "acme",
+      repo: "skills",
+      path: "",
+      skill: "deploy-check",
+    });
+    expect(parseSkillSource("acme/skills@sql-helper")).toEqual({
+      owner: "acme",
+      repo: "skills",
+      path: "",
+      skill: "sql-helper",
+    });
+  });
+});
+
+describe("workspace-skills archive & markdown helpers", () => {
+  it("wraps standalone markdown without frontmatter into valid SKILL.md", () => {
+    const md = ensureSkillFrontmatter("# Release Helper\n\nCheck changelog before tagging.", "release-helper.md");
+    expect(md).toContain("name: release-helper");
+    expect(md).toContain("description: Release Helper");
+  });
+
+  it("extracts multi-skill .skill / .zip archives", () => {
+    const zip = zipFolder("bundle", {
+      "alpha/SKILL.md": "---\nname: alpha\ndescription: Alpha skill\n---\nDo alpha.",
+      "alpha/scripts/run.sh": "#!/bin/sh\necho hi\n",
+      "beta/SKILL.md": "---\nname: beta\ndescription: Beta skill\n---\nDo beta.",
+    });
+    const extracted = extractSkillArchive(zip, "bundle.skill");
+    expect("error" in extracted).toBe(false);
+    if ("error" in extracted) return;
+    expect(extracted).toHaveLength(2);
+    expect(extracted.map((b) => b.files.map((f) => f.path)).flat()).toContain("scripts/run.sh");
+  });
+
+  it("splits single dropped markdown files into a skill bundle", () => {
+    const res = splitUploadedSkillFiles([
+      { path: "triage.md", content: "# Triage\nSort incoming bugs.", executable: false },
+    ]);
+    expect("error" in res).toBe(false);
+    if ("error" in res) return;
+    expect(res).toHaveLength(1);
+    expect(res[0]!.files[0]!.path).toBe("SKILL.md");
+  });
+
+  it("wraps standalone .mjs scripts and script folders into ready-to-run skills", () => {
+    const single = splitUploadedSkillFiles([
+      { path: "sync-crm.mjs", content: "// Syncs HubSpot deals into Notion.\nconsole.log('ok');\n", executable: true },
+    ]);
+    expect("error" in single).toBe(false);
+    if ("error" in single) return;
+    expect(single).toHaveLength(1);
+    expect(single[0]!.files.map((f) => f.path)).toEqual(["SKILL.md", "scripts/sync-crm.mjs"]);
+    const md = String(single[0]!.files[0]!.content);
+    expect(md).toContain("name: sync-crm");
+    expect(md).toContain("Syncs HubSpot deals into Notion.");
+    expect(md).toContain("node scripts/sync-crm.mjs");
+
+    const folder = splitUploadedSkillFiles([
+      { path: "release-tools/bump.mjs", content: "// Bump package versions.\n", executable: true },
+      { path: "release-tools/helpers/git.mjs", content: "export const tag = () => {};\n", executable: true },
+    ]);
+    expect("error" in folder).toBe(false);
+    if ("error" in folder) return;
+    expect(folder).toHaveLength(1);
+    expect(folder[0]!.files.map((f) => f.path)).toEqual(["SKILL.md", "scripts/bump.mjs", "helpers/git.mjs"]);
+  });
+
+  it("auto-discovers bare .mjs scripts inside linked folders and copies them to workspace", () => {
+    const dataDir = makeTempDir("omb-ws-mjs-linked-");
+    const externalDir = makeTempDir("omb-ext-mjs-");
+    writeFileSync(join(externalDir, "daily-brief.mjs"), "// Builds the daily engineering brief.\nconsole.log('hi');\n");
+
+    const linked = addLinkedSkillFolder(externalDir, { allBots: true, departments: [], bots: [] }, dataDir);
+    expect("error" in linked).toBe(false);
+    if ("error" in linked) return;
+    expect(linked.count).toBe(1);
+
+    const snap = listWorkspaceSkillsSnapshot([], { dataDir, localAvailable: true });
+    const item = snap.skills.find((s) => s.name === "daily-brief");
+    expect(item?.files).toEqual(["daily-brief.mjs"]);
+    expect(readSkillItemFile(item!.id, "SKILL.md", { dataDir })).toContain("node daily-brief.mjs");
+
+    const copied = copyExternalSkillToWorkspace(item!.id, { allBots: true, departments: [], bots: [] }, { dataDir });
+    expect("error" in copied).toBe(false);
+    if ("error" in copied) return;
+    expect(copied.files).toEqual(["SKILL.md", "scripts/daily-brief.mjs"]);
+  });
+});
+
+describe("workspace-skills store, scopes, linked folders & computer scanning", () => {
+  it("keeps colliding imports readable when the suffix lands beside a hyphen", () => {
+    const dataDir = makeTempDir("omb-ws-import-");
+    const stem = "a".repeat(61);
+    const name = `${stem}-ab`;
+    const install = (body: string) => installWorkspaceSkillFolder({
+      source: "Local folder",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: `---\nname: ${name}\ndescription: Demo\n---\n${body}` }],
+      renameOnCollision: true,
+      dataDir,
+    });
+
+    expect(install("Original")).toMatchObject({ name });
+    expect(install("Second")).toMatchObject({ name: `${stem}-2` });
+    expect(install("Third")).toMatchObject({ name: `${stem}-3` });
+    for (const [key, body] of [[name, "Original"], [`${stem}-2`, "Second"], [`${stem}-3`, "Third"]] as const) {
+      const text = readWorkspaceSkillForBot({ id: "b" }, key, dataDir);
+      expect(parseSkillMd(text!)).toMatchObject({ name: key, body });
+    }
+  });
+
+  it("makes room for the copy suffix when duplicating a long skill name", () => {
+    const dataDir = makeTempDir("omb-ws-copy-");
+    const stem = "b".repeat(58);
+    const name = `${stem}-abcd`;
+    expect(createWorkspaceSkill({ name, dataDir })).toMatchObject({ name });
+    const first = `${stem}-copy`;
+    const second = `${stem.slice(0, 57)}-copy-2`;
+    expect(duplicateWorkspaceSkill(name, undefined, dataDir)).toMatchObject({ name: first });
+    expect(duplicateWorkspaceSkill(name, undefined, dataDir)).toMatchObject({ name: second });
+    expect(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir).map((s) => s.name))
+      .toEqual([name, first, second].sort());
+  });
+
+  it("creates, edits, duplicates, renames, scopes, and resolves skills across bots and departments", () => {
+    const dataDir = makeTempDir("omb-ws-skills-");
+    const created = createWorkspaceSkill({
+      name: "code-review",
+      description: "Review pull requests carefully",
+      instructions: "Check tests and edge cases.",
+      scope: { allBots: true, departments: [], bots: [] },
+      dataDir,
+    });
+    expect("error" in created).toBe(false);
+    if ("error" in created) return;
+
+    const engBot = { id: "bot-eng", name: "Maya", section: "Engineering" };
+    const salesBot = { id: "bot-sales", name: "Theo", section: "Sales" };
+
+    expect(workspaceSkillsForBot(engBot, new Set(), dataDir).map((s) => s.name)).toEqual(["code-review"]);
+    expect(workspaceSkillsForBot(salesBot, new Set(), dataDir).map((s) => s.name)).toEqual(["code-review"]);
+
+    const scoped = updateWorkspaceSkill("code-review", { scope: { allBots: false, departments: ["Engineering"], bots: [] } }, dataDir);
+    expect("error" in scoped).toBe(false);
+    expect(workspaceSkillsForBot(engBot, new Set(), dataDir).map((s) => s.name)).toEqual(["code-review"]);
+    expect(workspaceSkillsForBot(salesBot, new Set(), dataDir)).toEqual([]);
+
+    toggleWorkspaceSkillForBot(engBot, "code-review", false, dataDir);
+    expect(workspaceSkillsForBot(engBot, new Set(), dataDir)).toEqual([]);
+    toggleWorkspaceSkillForBot(engBot, "code-review", true, dataDir);
+    expect(workspaceSkillsForBot(engBot, new Set(), dataDir).map((s) => s.name)).toEqual(["code-review"]);
+
+    const withFile = writeWorkspaceSkillFile("code-review", "scripts/lint.sh", "#!/bin/sh\necho ok\n", dataDir);
+    expect("error" in withFile).toBe(false);
+    expect(readSkillItemFile("ws:code-review", "scripts/lint.sh", { dataDir })).toContain("echo ok");
+    const afterDel = deleteWorkspaceSkillFile("code-review", "scripts/lint.sh", dataDir);
+    expect("error" in afterDel).toBe(false);
+
+    const dup = duplicateWorkspaceSkill("code-review", { allBots: false, departments: [], bots: ["bot-sales"] }, dataDir);
+    expect("error" in dup).toBe(false);
+    if ("error" in dup) return;
+    expect(dup.name).toBe("code-review-copy");
+    expect(workspaceSkillsForBot(salesBot, new Set(), dataDir).map((s) => s.name)).toEqual(["code-review-copy"]);
+
+    const renamed = updateWorkspaceSkill("code-review-copy", { rename: "sales-review" }, dataDir);
+    expect("error" in renamed).toBe(false);
+    expect(workspaceSkillsForBot(salesBot, new Set(), dataDir).map((s) => s.name)).toEqual(["sales-review"]);
+
+    expect("ok" in deleteWorkspaceSkill("sales-review", dataDir)).toBe(true);
+  });
+
+  it("auto-scans computer AI tool folders (including Hermes nested categories) and supports linked folders", () => {
+    const fakeHome = makeTempDir("omb-fake-home-");
+    const dataDir = makeTempDir("omb-ws-linked-");
+    const hermesSkill = join(fakeHome, ".hermes", "skills", "coding", "refactor-helper");
+    mkdirSync(hermesSkill, { recursive: true });
+    writeFileSync(join(hermesSkill, "SKILL.md"), "---\nname: refactor-helper\ndescription: Clean refactors\n---\nKeep diffs tight.");
+    writeFileSync(join(fakeHome, ".hermes", "skills", ".bundled_manifest"), "ignored-builtin:1.0\n");
+
+    const claudeSkill = join(fakeHome, ".claude", "skills", "ship-it");
+    mkdirSync(claudeSkill, { recursive: true });
+    writeFileSync(join(claudeSkill, "SKILL.md"), "---\nname: ship-it\ndescription: Ship release\n---\nVerify CI.");
+
+    const scanned = scanComputerLocations({ home: fakeHome, platform: "darwin", env: {} });
+    expect(scanned.skills.map((s) => s.name).sort()).toEqual(["refactor-helper", "ship-it"]);
+
+    const copied = copyExternalSkillToWorkspace("computer:hermes:refactor-helper", { allBots: true, departments: [], bots: [] }, {
+      dataDir, home: fakeHome, platform: "darwin", env: {},
+    });
+    expect("error" in copied).toBe(false);
+
+    const externalDir = makeTempDir("omb-external-skills-");
+    mkdirSync(join(externalDir, "team-style"), { recursive: true });
+    writeFileSync(join(externalDir, "team-style", "SKILL.md"), "---\nname: team-style\ndescription: Style guide\n---\nUse sentence case.");
+
+    const linked = addLinkedSkillFolder(externalDir, { allBots: false, departments: ["Design"], bots: [] }, dataDir);
+    expect("error" in linked).toBe(false);
+    if ("error" in linked) return;
+    expect(linked.count).toBe(1);
+
+    const snap = listWorkspaceSkillsSnapshot([{ id: "b1", name: "Nova", section: "Design" }], {
+      dataDir, localAvailable: true, home: fakeHome, platform: "darwin", env: {},
+    });
+    expect(snap.linkedFolders).toHaveLength(1);
+    expect(workspaceSkillsForBot({ id: "b1", section: "Design" }, new Set(), dataDir).map((s) => s.name)).toContain("team-style");
+
+    expect("ok" in removeLinkedSkillFolder(linked.id, dataDir)).toBe(true);
+  });
+
+  it("discovers local, cloud, team cloud, and VPS devices and applies device-scoped skills", () => {
+    const dataDir = makeTempDir("omb-ws-devices-");
+    const devices = listSkillDevices(
+      [
+        { id: "b-local", section: "Engineering", computer: "local" },
+        { id: "b-cloud", section: "Sales", computer: "cloud" },
+        { id: "b-vps", section: "Engineering", cloudBackend: "vps", vpsAlias: "prod-vps" },
+      ],
+      {
+        localAvailable: true,
+        cfg: { computerName: "MacBook Pro", vpsServers: [{ sshAlias: "prod-vps", name: "Prod VPS" }] },
+        teamComputers: [{ id: "tc-1", name: "Design Cloud", section: "Design", createdAt: 1 }],
+      },
+    );
+    expect(devices.map((d) => `${d.id}:${d.kind}:${d.label}`)).toEqual([
+      "local:local:MacBook Pro",
+      "cloud:tc-1:cloud:Design Cloud",
+      "cloud:cloud:Cloud",
+      "vps:prod-vps:vps:Prod VPS",
+    ]);
+
+    const created = createWorkspaceSkill({
+      name: "vps-health",
+      description: "Check VPS systemd units",
+      scope: { allBots: false, departments: [], bots: [], devices: ["vps:prod-vps"] },
+      dataDir,
+    });
+    expect("error" in created).toBe(false);
+    const vpsBot = { id: "b-vps", section: "Engineering", deviceIds: ["vps:prod-vps"] };
+    const localBot = { id: "b-local", section: "Engineering", deviceIds: ["local"] };
+    expect(workspaceSkillsForBot(vpsBot, new Set(), dataDir).map((s) => s.name)).toEqual(["vps-health"]);
+    expect(workspaceSkillsForBot(localBot, new Set(), dataDir)).toEqual([]);
+    expect(readWorkspaceSkillForBot(localBot, "vps-health", dataDir)).toBeNull();
+    expect(readWorkspaceSkillForBot(vpsBot, "vps-health", dataDir)).toContain("vps-health");
+
+    toggleWorkspaceSkillForBot(vpsBot, "vps-health", false, dataDir);
+    expect(workspaceSkillsForBot(vpsBot, new Set(), dataDir)).toEqual([]);
+    expect(readWorkspaceSkillForBot(vpsBot, "vps-health", dataDir)).toContain("vps-health");
+  });
+
+  it("gives each bot the devices it runs on", () => {
+    const source = { localAvailable: true, teamComputers: [{ id: "tc-1", name: "Design Cloud", section: "Design", createdAt: 1 }] };
+    expect(deviceIdsForBot({ id: "a", section: "Engineering" }, source)).toEqual(["local"]);
+    expect(deviceIdsForBot({ id: "b", section: "Engineering", computer: "cloud" }, source)).toEqual(["cloud"]);
+    expect(deviceIdsForBot({ id: "c", section: "Design" }, source)).toEqual(["cloud:tc-1", "cloud"]);
+    expect(deviceIdsForBot({ id: "d", section: "Engineering", computer: "off" }, source)).toEqual([]);
+    expect(deviceIdsForBot({ id: "e", section: "Engineering" }, { ...source, localAvailable: false, cloudHome: true })).toEqual(["cloud"]);
+  });
+});
