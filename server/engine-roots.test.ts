@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { cliOutsideBoxMounts } from "./engine-roots.ts";
@@ -33,5 +35,20 @@ describe("cliOutsideBoxMounts", () => {
   it("judges the command word when the CLI string carries arguments", () => {
     expect(cliOutsideBoxMounts(`"${inData("tools", "grok", "grok")}" --fast`, dataDir)).toBe(true);
     expect(cliOutsideBoxMounts(`${inData("tools", "standalone", "grok", "grok")} --fast`, dataDir)).toBe(false);
+  });
+
+  it("treats a `..`-prefixed name as an ordinary segment, a `..` segment as a traversal", () => {
+    expect(cliOutsideBoxMounts(inData("tools", "standalone", "..custom", "grok"), dataDir)).toBe(false);
+    expect(cliOutsideBoxMounts(inData("tools", "standalone", "..", "grok"), dataDir)).toBe(true);
+  });
+
+  it("judges the whole string when it names an existing file, like resolveCliSpawn", () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-roots-"));
+    const dir = join(root, "omb-data");
+    const outside = join(root, "omb-data extra", "bin", "grok");
+    mkdirSync(dirname(outside), { recursive: true });
+    writeFileSync(outside, "");
+    // Tokenizing first would judge `<root>/omb-data` — inside the data folder — while the spawned file sits outside it.
+    expect(cliOutsideBoxMounts(outside, dir)).toBe(false);
   });
 });
