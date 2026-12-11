@@ -173,30 +173,30 @@ function slugParts(slug: string): { app: string; words: string } {
   return { app: tokens.slice(0, appTokens).join("").toLowerCase(), words: sentence(tokens.slice(appTokens).join(" ")) };
 }
 
-/** A top-level text field of a tool input, also read from a preview cut too short to parse. */
-function inputField(raw: string, input: Record<string, unknown> | undefined, key: string): string | undefined {
-  if (input) return text(input[key]);
-  const found = new RegExp(`^ {2}"${key}": ("(?:[^"\\\\]|\\\\.)*")`, "m").exec(raw)?.[1];
-  return found ? text(parse(`{"value":${found}}`)?.value) : undefined;
+const CUT = "[… preview shortened]";
+/** A preview the server cut inside a long text: what it still holds, that text ending in the cut's own mark. */
+function parseCut(raw: string): Record<string, unknown> | undefined {
+  if (!raw.endsWith(`\n${CUT}`)) return undefined;
+  const kept = raw.slice(0, -CUT.length - 1).replace(/(?<!\\)((?:\\\\)*)\\(?:u[0-9a-f]{0,3})?$/i, "$1");
+  return [1, 2, 3, 4].map((depth) => parse(`${kept}${CUT}"${"}".repeat(depth)}`)).find(Boolean);
 }
 
 /** Antigravity titles its rows for people ("MCP Tool exec", "File notes.md", a command's first line) and names the call
  * in capitalized input keys. Such a row in the names and keys every other engine uses; any other row as it is. */
 function plainRow(message: RunMessage): RunMessage {
   const tool = message.tool;
-  if (message.kind !== "activity" || !tool?.input || tool.name.startsWith("mcp__")) return message;
-  const raw = tool.input;
-  const input = parse(raw);
-  const as = (name: string, given: unknown): RunMessage => ({ ...message, tool: { ...tool, name, input: input ? JSON.stringify(given) : raw } });
-  const server = tool.name.startsWith("MCP Tool ") ? inputField(raw, input, "ServerName") : undefined;
-  const called = server && inputField(raw, input, "ToolName");
-  if (called) return as(`mcp__${server}__${called}`, input?.Arguments ?? {});
-  if (input && input.command === undefined && text(input.CommandLine)) return as("shell", { command: input.CommandLine, ...(text(input.Cwd) ? { cwd: input.Cwd } : {}) });
-  const path = tool.name.startsWith("File ") ? inputField(raw, input, "Path") : undefined;
-  if (!path) return message;
-  const has = (key: string) => (input ? input[key] !== undefined : raw.includes(`\n  "${key}": `));
-  if (has("Replacement")) return as("Edit", { ...input, file_path: path });
-  return has("Content") ? as("Write", { file_path: path, content: input?.Content }) : as("Read", { file_path: path });
+  if (message.kind !== "activity" || !tool?.name || !tool.input || tool.name.startsWith("mcp__")) return message;
+  const whole = parse(tool.input);
+  const input = whole ?? parseCut(tool.input);
+  if (!input) return message;
+  const as = (name: string, given: unknown): RunMessage => ({ ...message, tool: { ...tool, name, input: JSON.stringify(given) } });
+  const { ServerName: server, ToolName: called, CommandLine: command, Cwd: cwd, Path: path } = input;
+  if (tool.name.startsWith("MCP Tool ") && text(server) && text(called)) return as(`mcp__${server}__${called}`, input.Arguments ?? {});
+  if (input.command === undefined && text(command)) return as("shell", { command, ...(text(cwd) ? { cwd } : {}) });
+  if (!tool.name.startsWith("File ") || !text(path)) return message;
+  if (Object.keys(input).some((key) => key.startsWith("Replacement"))) return as("Edit", { ...input, file_path: path });
+  if (input.Content !== undefined) return as("Write", { file_path: path, content: input.Content });
+  return as(whole ? "Read" : "Edit", { ...input, file_path: path });
 }
 
 /** The server and bare tool of an MCP name (mcp__composio__GMAIL_SEND_EMAIL); a bare name has no server. */
