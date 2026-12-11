@@ -253,9 +253,9 @@ export function parseRuleSignals(text: string): RuleSignal[] {
   });
 }
 
-/** The person said it themselves, in a 1:1 chat: a room, or the bot's own words, never start a rule reminder. */
+/** The owner said it themselves, in a 1:1 chat: a room, or the bot's own words, never start a rule reminder. */
 export function ruleStated(signal: RuleSignal, turns: readonly CaptureTurn[]): boolean {
-  return turns.some((turn) => !turn.room && statedIn(turn.person, signal.evidence));
+  return turns.some((turn) => !turn.room && turn.owner !== false && statedIn(turn.person, signal.evidence));
 }
 
 /** A preference or fact is kept only when what was said to the bot states it in so many words; for About me

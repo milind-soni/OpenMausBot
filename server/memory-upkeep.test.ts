@@ -466,6 +466,12 @@ describe("the upkeep loop", () => {
       expect(memory()).not.toContain("decisions first");
     });
 
+    it("ignores a rule another person said", async () => {
+      answers.push(correction);
+      await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ ...turn, owner: false }] });
+      expect(missed).toEqual([]);
+    });
+
     it("room batches give no rule signals", async () => {
       answers.push(correction);
       await upkeep().capture({ botId: BOT.id, threadId: "t1", turns: [{ ...turn, room: [{ by: "person", name: "Asha", text: turn.person }] }] });
