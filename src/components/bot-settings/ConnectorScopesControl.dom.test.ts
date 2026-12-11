@@ -32,8 +32,8 @@ describe("ConnectorScopesControl access level", () => {
     const { group, buttons } = levels({ apps: level ? { gmail: level } : {} });
     const chosen = buttons.filter((button) => button.getAttribute("aria-pressed") === "true");
     expect(chosen.map((button) => button.textContent)).toEqual([label]);
-    expect(chosen[0]!.className).toContain("bg-accent-text");
-    for (const other of buttons.filter((button) => button !== chosen[0])) expect(other.className).not.toContain("bg-accent-text");
+    expect(chosen[0]!.className).toContain("bg-ink/[0.14]");
+    for (const other of buttons.filter((button) => button !== chosen[0])) expect(other.className).not.toContain("bg-ink/[0.14]");
     expect(group.className).not.toMatch(/\bbg-(card|menu|raised)\b/);
   });
 });
