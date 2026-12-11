@@ -16,6 +16,7 @@ import { listWorkflowSkills, removeWorkflowSkill, saveWorkflowSkill } from "../s
 import { installLibrarySkill, readLibrarySkillFile, setLibrarySkillEveryBot, setLibrarySkillOptOut } from "../skill-library.ts";
 import type { Store } from "../store.ts";
 import { installSkill, listSkills, readSkillFile, resolveBotSkills, setSkillEnabled } from "../skills.ts";
+import { wireSkillsForAllBots } from "../skills-for-all-bots.ts";
 import { skillsSystemPrompt } from "../skills-index.ts";
 import { fakeGitHub } from "../testing/fake-github.ts";
 import { workspaceDir } from "../workspace.ts";
@@ -530,7 +531,10 @@ describe("a bot's opt-outs from every-bot skills", () => {
 });
 
 describe("saved Skill Burgers in a chat's `/` list", () => {
-  afterEach(() => { for (const saved of listWorkflowSkills()) removeWorkflowSkill(saved.name, saved.sha256); });
+  afterEach(() => {
+    wireSkillsForAllBots(null);
+    for (const saved of listWorkflowSkills()) removeWorkflowSkill(saved.name, saved.sha256);
+  });
 
   type Listed = { name: string; description: string; enabled: boolean };
   const skillsOf = async (base: string, botId: string, query = "?threadId=thread") => {
@@ -556,18 +560,21 @@ describe("saved Skill Burgers in a chat's `/` list", () => {
 
   it("keeps one line for a name the bot already has, and leaves out a burger taken off the bot", async () => {
     const botId = "route-burger-skip";
+    wireSkillsForAllBots({ team: false, bot: (id) => (id === botId ? { id } : null), bots: () => [{ id: botId }] });
     burger("burger-twin", "The shared one");
     burger("burger-off", "Taken off this bot");
     burger("burger-kept", "Still offered");
     installSkill(botId, "lib", [{ path: "SKILL.md", content: SKILL.replace("pdf-forms", "burger-twin") }]);
     const base = await serve(botId);
-    // Its own skill still off: `/burger-twin` runs the shared one.
-    expect((await skillsOf(base, botId)).filter((skill) => skill.name === "burger-twin" && skill.enabled)).toEqual([expect.objectContaining({ description: "The shared one" })]);
+    // Its own skill still off: `/burger-twin` runs the shared one, which is no skill of this bot's to put on all bots.
+    const twin = (await skillsOf(base, botId)).filter((skill) => skill.name === "burger-twin" && skill.enabled);
+    expect(twin).toEqual([expect.objectContaining({ description: "The shared one" })]);
+    expect(twin[0]).not.toHaveProperty("canUseOnAllBots");
     expect(setSkillEnabled(botId, "burger-twin", true)).not.toHaveProperty("error");
     expect((await skillsOf(base, botId)).map((skill) => skill.name)).toContain("burger-off");
     setLibrarySkillOptOut(botId, "burger-off", true);
     const listed = await skillsOf(base, botId);
-    expect(listed.filter((skill) => skill.name === "burger-twin")).toEqual([expect.objectContaining({ description: "Fills PDF forms." })]);
+    expect(listed.filter((skill) => skill.name === "burger-twin")).toEqual([expect.objectContaining({ description: "Fills PDF forms.", canUseOnAllBots: true })]);
     expect(listed.map((skill) => skill.name)).toContain("burger-kept");
     expect(listed.map((skill) => skill.name)).not.toContain("burger-off");
   });

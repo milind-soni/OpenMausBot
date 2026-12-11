@@ -84,7 +84,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       // Only a chat's `/` list names its thread. The settings lists don't, and couldn't switch a burger off for this bot.
       const burgers = asked && skillBurgerEnabled(cfg) ? workflowSkillListings(bot.id, new Set(skills.filter((skill) => skill.enabled).map((skill) => skill.name))) : [];
       return json(res, 200, {
-        skills: withAllBotsOffer(bot, auth, [...skills, ...burgers]),
+        skills: [...withAllBotsOffer(bot, auth, skills), ...burgers],
         staged: listStagedSkillWrites(m[1]).map(stagedSkillListing),
       });
     }
