@@ -1139,6 +1139,7 @@
   "approval.card.profileWantsToOther": "{name} ต้องการอัปเดตโปรไฟล์ของ @{target}",
   "approval.compact.wantsToRun": "{name} ต้องการรัน",
   "approval.compact.maySend": "อาจส่ง",
+  "approval.lendingLift.why": "บันทึกเป็นตัวกำหนดสิ่งที่บอทจะทำต่อไป และอาจมีข้อความของคนอื่นปนอยู่ในบันทึกนี้ โปรดตรวจสอบก่อนอนุญาตให้บอทใช้คอมพิวเตอร์ของคุณ",
   "approval.outbound.sendTo": "ส่งไปยัง {app} หรือไม่?",
   "approval.outbound.sendOnBehalf": "ส่งในนามของคุณหรือไม่?",
   "approval.outbound.runCode": "รันโค้ดบน {app} หรือไม่?",

@@ -1241,6 +1241,7 @@
   "approval.card.profileWantsToOther": "{name} ingin memperbarui profil @{target}",
   "approval.compact.wantsToRun": "{name} ingin menjalankan",
   "approval.compact.maySend": "Mungkin mengirim",
+  "approval.lendingLift.why": "Catatan mengarahkan apa yang dilakukan bot nantinya, dan kata-kata orang lain mungkin telah masuk ke catatan ini. Periksa dulu sebelum Anda mengizinkannya menggunakan komputer Anda.",
   "approval.outbound.sendTo": "Kirim ke {app}?",
   "approval.outbound.sendOnBehalf": "Kirim atas nama Anda?",
   "approval.outbound.runCode": "Jalankan kode di {app}?",

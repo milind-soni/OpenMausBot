@@ -3173,6 +3173,7 @@
   "approval.applied.details": "Details",
   "approval.applied.hideDetails": "Details ausblenden",
   "approval.compact.maySend": "Kann senden",
+  "approval.lendingLift.why": "Notizen lenken, was ein Bot später tut, und in diese könnten Worte von jemand anderem gelangt sein. Prüfe sie, bevor du ihn deinen Computer nutzen lässt.",
   "approval.status.expired": "Abgelaufen – frag nach einem neuen Vorschlag",
   "onboarding.card.custom": "Eigene Antwort eingeben",
   "onboarding.card.dismiss": "Frage schließen",

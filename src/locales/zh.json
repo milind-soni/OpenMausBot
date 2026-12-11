@@ -1179,6 +1179,7 @@
   "approval.card.profileWantsToOther": "{name} 想更新 @{target} 的资料",
   "approval.compact.wantsToRun": "{name} 想运行",
   "approval.compact.maySend": "可能会发送",
+  "approval.lendingLift.why": "笔记会影响机器人之后的做法，而这些笔记里可能混入了别人的话。请先检查，再允许它使用你的电脑。",
   "approval.outbound.sendTo": "发送到 {app}？",
   "approval.outbound.sendOnBehalf": "以你的名义发送？",
   "approval.outbound.runCode": "在 {app} 上运行代码？",

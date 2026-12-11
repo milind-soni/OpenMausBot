@@ -1148,6 +1148,7 @@
   "approval.card.profileWantsToOther": "{name} می‌خواهد پروفایل @{target} را به‌روزرسانی کند",
   "approval.compact.wantsToRun": "{name} می‌خواهد اجرا کند",
   "approval.compact.maySend": "ممکن است بفرستد",
+  "approval.lendingLift.why": "یادداشت‌ها کارهای بعدی ربات را هدایت می‌کنند و ممکن است حرف‌های شخص دیگری وارد این یادداشت‌ها شده باشد. پیش از آنکه اجازه دهید از کامپیوتر شما استفاده کند، آن‌ها را بررسی کنید.",
   "approval.outbound.sendTo": "ارسال به {app}؟",
   "approval.outbound.sendOnBehalf": "ارسال از طرف شما؟",
   "approval.outbound.runCode": "اجرای کد روی {app}؟",

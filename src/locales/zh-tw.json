@@ -1088,6 +1088,7 @@
   "approval.card.profileWantsToOther": "{name} 想要更新 @{target} 的角色資料",
   "approval.compact.wantsToRun": "{name} 想要執行",
   "approval.compact.maySend": "可能會傳送",
+  "approval.lendingLift.why": "筆記會影響機器人之後的做法，而這些筆記裡可能混入了別人的話。請先檢查，再允許它使用你的電腦。",
   "approval.outbound.sendTo": "要傳送到 {app} 嗎？",
   "approval.outbound.sendOnBehalf": "要代表你傳送嗎？",
   "approval.outbound.runCode": "要在 {app} 上執行程式碼嗎？",

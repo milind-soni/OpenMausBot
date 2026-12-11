@@ -1283,6 +1283,7 @@
   "approval.card.profileWantsToOther": "{name} quer atualizar o perfil de @{target}",
   "approval.compact.wantsToRun": "{name} quer executar",
   "approval.compact.maySend": "Pode enviar",
+  "approval.lendingLift.why": "As notas orientam o que um bot faz depois, e palavras de outra pessoa podem ter entrado nestas. Confira-as antes de permitir que ele use seu computador.",
   "approval.outbound.sendTo": "Enviar para {app}?",
   "approval.outbound.sendOnBehalf": "Enviar em seu nome?",
   "approval.outbound.runCode": "Executar código em {app}?",
