@@ -326,6 +326,78 @@ describe("MausBot, every person's helper", () => {
       expect(placeMausBots(cloud).map((bot) => bot.id)).toEqual([arrivingMaus.id]);
     });
 
+    it("a copy to a My Cloud nobody used: this computer's MausBot arriving first becomes the one MausBot and the Chief, and the unused one is archived", async () => {
+      const cloud = new Store(selection);
+      cloud.seedIfEmpty();
+      boot(cloud);
+      const starter = placeMausBots(cloud)[0]!;
+      expect(cloud.bot(starter.id)).toMatchObject({ chiefOfStaff: true });
+      const nova = cloud.createBot({ name: "Nova" }, { id: "desk-nova-000010", seedMessages: false });
+      expect(await arrive(cloud, nova.id, fields({ pinned: true }), "Amit's MacBook", { copy: true, first: true })).toBe(200);
+      expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([starter.id]);
+      const arriving = cloud.createBot({ name: "MausBot" }, { id: "desk-maus-000011", seedMessages: false });
+      cloud.appendMessage(arriving.threadId, { role: "user", kind: "text", text: "Hi" });
+      // It was not the Chief on its computer, and it is the one the person talks to: it is the Chief here.
+      expect(await arrive(cloud, arriving.id, fields({ defaultBot: {}, welcomed: true, managedSections: ["General"] }), "Amit's MacBook", { copy: true, first: true, sourceDefault: true })).toBe(200);
+      expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([arriving.id]);
+      expect(cloud.bot(arriving.id)).toMatchObject({ name: "MausBot", managedSections: ["General"] });
+      expect(placeMausBots(cloud).map((bot) => bot.id)).toEqual([arriving.id]);
+      expect(cloud.bot(starter.id)).toMatchObject({ hidden: true });
+      expect([cloud.bot(starter.id)?.defaultBot, Boolean(cloud.bot(starter.id)?.chiefOfStaff)]).toEqual([undefined, false]);
+      expect(cloud.bots.filter((bot) => !bot.hidden && bot.name === "MausBot").map((bot) => bot.id)).toEqual([arriving.id]);
+      expect(boot(cloud)?.id).toBe(arriving.id);
+      // A later copy sends none of the Chief's fields; were they sent, they would change nothing.
+      cloud.setChiefOfStaff(nova.id);
+      expect(await arrive(cloud, arriving.id, fields({ defaultBot: {}, chiefOfStaff: true, managedSections: ["Other"] }), "Amit's MacBook", { copy: true, sourceDefault: true })).toBe(200);
+      expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([nova.id]);
+      expect(cloud.bot(arriving.id)?.managedSections).toBeUndefined();
+    });
+
+    it("a copy never takes the Chief's role from a bot the person used or chose on My Cloud", async () => {
+      // My Cloud's own MausBot was used: it stays the MausBot and the Chief.
+      const used = new Store(selection);
+      used.seedIfEmpty();
+      const theirs = boot(used)!;
+      used.appendMessage(theirs.threadId, { role: "user", kind: "text", text: "Hi" });
+      used.patchBot(theirs.id, { managedSections: ["Mine"] });
+      const arriving = used.createBot({ name: "MausBot" }, { id: "desk-maus-000012", seedMessages: false });
+      expect(await arrive(used, arriving.id, fields({ defaultBot: {}, chiefOfStaff: true, managedSections: ["General"] }), "Amit's MacBook", { copy: true, first: true, sourceDefault: true })).toBe(200);
+      expect(used.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([theirs.id]);
+      expect(used.bot(theirs.id)).toMatchObject({ managedSections: ["Mine"] });
+      expect(used.bot(theirs.id)?.hidden).toBeFalsy();
+      expect(placeMausBots(used).map((bot) => bot.id)).toEqual([theirs.id]);
+      expect(used.bot(arriving.id)).toMatchObject({ name: "MausBot (from Amit's MacBook)" });
+      expect([used.bot(arriving.id)?.chiefOfStaff, used.bot(arriving.id)?.managedSections]).toEqual([undefined, undefined]);
+    });
+
+    it("a copy leaves a Chief the person chose on My Cloud, though its own MausBot was never used", async () => {
+      const cloud = new Store(selection);
+      cloud.seedIfEmpty();
+      boot(cloud);
+      const lee = cloud.createBot({ name: "Lee" }, { id: "cloud-lee-000013", seedMessages: false });
+      cloud.setChiefOfStaff(lee.id);
+      const maus = cloud.createBot({ name: "MausBot" }, { id: "desk-maus-000014", seedMessages: false });
+      expect(await arrive(cloud, maus.id, fields({ defaultBot: {}, chiefOfStaff: true }), "Amit's MacBook", { copy: true, first: true, sourceDefault: true })).toBe(200);
+      expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([lee.id]);
+      expect(placeMausBots(cloud).map((bot) => bot.id)).toEqual([maus.id]);
+    });
+
+    it("on a My Cloud nobody used, a copy gives the Chief's role to nothing but this computer's MausBot arriving for the first time", async () => {
+      const cloud = new Store(selection);
+      cloud.seedIfEmpty();
+      boot(cloud);
+      const starter = placeMausBots(cloud)[0]!;
+      // This computer's Chief that is not its MausBot.
+      const pixel = cloud.createBot({ name: "Pixel" }, { id: "desk-chief-00015", seedMessages: false });
+      expect(await arrive(cloud, pixel.id, fields({ chiefOfStaff: true, managedSections: ["General"] }), "Amit's MacBook", { copy: true, first: true })).toBe(200);
+      expect(cloud.bot(pixel.id)?.managedSections).toBeUndefined();
+      // Its MausBot on a copy that does not say it is arriving.
+      const later = cloud.createBot({ name: "MausBot" }, { id: "desk-maus-000016", seedMessages: false });
+      expect(await arrive(cloud, later.id, { chiefOfStaff: true, managedSections: ["General"] }, "Amit's MacBook", { copy: true, sourceDefault: true })).toBe(200);
+      expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([starter.id]);
+      expect(cloud.bot(starter.id)?.hidden).toBeFalsy();
+    });
+
     it("still makes one MausBot on My Cloud when this computer's arrives renamed and with its own picture", async () => {
       const cloud = new Store(selection);
       cloud.seedIfEmpty();

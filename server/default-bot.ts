@@ -169,6 +169,15 @@ export function takeArrivingDefaultBot(store: Pick<Store, "bots" | "patchBot" | 
   if (!arriving.defaultBot || defaultBotPerson(arriving)) store.patchBot(id, { defaultBot: {} });
 }
 
+/** The bot this place made for itself (by id, from the ledger), while it is this place's only Chief, still shown, and
+ * nobody has used it: the one Chief a copy may take the role from (server/cloud-send-kinds.ts). */
+export function unusedStarterChief(store: Pick<Store, "bot" | "bots" | "messagesFor">, dataDir: string): BotRecord | undefined {
+  const own = ledger(dataDir)[""];
+  const seed = own ? store.bot(own) : null;
+  if (!seed || !seed.chiefOfStaff || seed.hidden || usedBot(store, seed)) return undefined;
+  return store.bots.some((bot) => bot.id !== seed.id && bot.chiefOfStaff) ? undefined : seed;
+}
+
 /** After a bot arrives by a move: the MausBot this place made for itself (by id, from the ledger), once it is neither
  * the MausBot nor the Chief and nobody has used it, is archived, so the move leaves one MausBot and nothing of the
  * person's is lost. */

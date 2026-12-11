@@ -130,16 +130,22 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     }
   }
 
-  /** A bot's fields only a move carries, for these parts: one absent here is cleared there. A copy (`ctx.copy`) never
-   * sends the Chief's fields: My Cloud acts only on the fields that are present (server/cloud-send-kinds.ts), so which
-   * bot is its Chief, and what that Chief manages, stay as the person has them there. */
-  async function sendBotFields(ctx, botId, parts) {
-    const names = parts.filter((part) => !(ctx.copy && part === "chief")).flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
-    if (!names.length) return {};
+  /** A bot's fields only a move carries, for these parts: one absent here is cleared there. A copy (`ctx.copy`) does not
+   * send the Chief's fields: My Cloud acts only on the fields that are present (server/cloud-send-kinds.ts), so which
+   * bot is its Chief, and what that Chief manages, stay as the person has them there. One case differs, and My Cloud
+   * decides it (`first`, to a Cloud that says it knows the rule, `ctx.copyChief`): this computer's own MausBot arriving
+   * for the first time takes the role from the bot My Cloud made for itself, when that bot is its Chief and nobody ever
+   * used it. An older Cloud is sent no Chief field at all. */
+  async function sendBotFields(ctx, botId, parts, first = false) {
+    if (!parts.some((part) => MOVE_BOT_PARTS[part] && !(ctx.copy && part === "chief"))) return {};
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(`bot:${botId}`)}`);
+    const crown = ctx.copy && first && ctx.copyChief === true && record(held?.record) && Boolean(held.record.defaultBot);
+    // Offered the role, the bot goes with all its move-only fields, as on its first arrival: My Cloud needs its MausBot mark to decide.
+    const names = (crown ? Object.keys(MOVE_BOT_PARTS) : parts.filter((part) => !(ctx.copy && part === "chief"))).flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
     const fields = Object.fromEntries(names.map((name) => [name, record(held?.record) && held.record[name] !== undefined ? held.record[name] : null]));
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: `bot:${botId}`, dataDir: held?.dataDir ?? "-", record: fields,
-      ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}), ...(record(held?.record) && held.record.defaultBot ? { sourceDefault: true } : {}) });
+      ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}), ...(record(held?.record) && held.record.defaultBot ? { sourceDefault: true } : {}),
+      ...(ctx.copy ? { copy: true, ...(crown ? { first: true } : {}) } : {}) });
     return answer.ok ? {} : Object.fromEntries(parts.filter((part) => MOVE_BOT_PARTS[part]).map((part) => [part, refusal(answer, "My Cloud refused this setting.")]));
   }
 

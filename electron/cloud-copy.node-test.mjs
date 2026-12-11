@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
-import { NAMED_MAX, createCloudCopy, onHereOffThere, parseCopyState } from "./cloud-copy.mjs";
+import { NAMED_MAX, countCopy, createCloudCopy, onHereOffThere, parseCopyState } from "./cloud-copy.mjs";
 import { installOneHome } from "./one-home-main.mjs";
 
 const CLOUD = "https://omb-u-1.fly.dev";
@@ -180,6 +183,17 @@ test("the offer's one line counts what a copy would carry now, and says nothing 
   assert.equal(await make(undefined).preview(), null);
 });
 
+test("the count leaves out what a copy leaves: a bot switched off under \"Also on My Cloud\" or removed there, with its chats and automations", () => {
+  const items = [{ key: "bot:ember", kind: "bot" }, { key: "bot:juno", kind: "bot" }, { key: "bot:gone", kind: "bot" }, { key: "skill:ember:notes", kind: "skill", bot: "ember" },
+    { key: "routine:r1", kind: "routine", bot: "ember" }, { key: "routine:r2", kind: "routine", bot: "juno" }, { key: "webhook:w1", kind: "webhook", bot: "ember" },
+    { key: "call:c1", kind: "call", bot: "gone" }, { key: "app-event:a1", kind: "app-event", bot: "ember" }, { key: "setting:profile", kind: "setting" }, null, { kind: "bot" }];
+  const chats = [{ threadId: "t1", bot: "ember" }, { threadId: "t2", bot: "juno" }, { threadId: "t3", bot: "gone" }, { threadId: "t4" }, "x"];
+  assert.deepEqual(countCopy(items, chats), { bots: 3, chats: 4, automations: 5 });
+  assert.deepEqual(countCopy(items, chats, { "bot:juno": "you", "bot:gone": "removed", "webhook:w1": "you" }), { bots: 1, chats: 2, automations: 2 },
+    "an off bot's chats and automations stay with it, and an automation switched off by itself stays too");
+  assert.deepEqual(countCopy(null, undefined), { bots: 0, chats: 0, automations: 0 });
+});
+
 test("in the app: the copy is there with moves off, only on this computer's page, and never for a computer with a move's journal in any phase", async () => {
   const handlers = new Map();
   let state = null, kept = null;
@@ -225,7 +239,40 @@ test("in the app: the copy is there with moves off, only on this computer's page
       kept = { v: 1, phase, paused: true, cloud: { origin: CLOUD, account: "acct-1" } };
       assert.equal(ask("cloud-copy:state", "local").available, false, `${phase} is never a paused move`);
     }
+    // Paused after it froze this computer: the pause lifted the freeze and went back to "copy", but the move ran its
+    // final pass, so it holds.
+    kept = { v: 1, phase: "copy", paused: true, frozenAt: 5_000, startedAt: 4_000, cloud: { origin: CLOUD, account: "acct-1" } };
+    assert.equal(ask("cloud-copy:state", "local").available, false, "paused after its final pass");
+    assert.throws(() => ask("cloud-copy:start", "local"), /can't be copied to My Cloud right now/u);
+    await main.copy.look();
+    assert.equal(main.copy.view(), null, "and no offer");
   } finally { main.close(); }
+});
+
+test("in the app: a paused move that sent anything holds this computer; one paused before its first pass does not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "copy-paused-"));
+  const file = join(dir, "cloud-send.json");
+  const available = (sendState, journal) => {
+    if (sendState) writeFileSync(file, JSON.stringify(sendState)); else rmSync(file, { force: true });
+    const handlers = new Map();
+    const main = installOneHome({
+      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => ({ origin: CLOUD }),
+      cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => file, window: () => null,
+      localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
+      localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+      account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine: { status: "ready", origin: CLOUD, moves: false } }) }),
+      journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => journal, write: () => {} }, keep: { read: () => null, write: () => {} },
+    });
+    try { return handlers.get("cloud-copy:state")({ page: "local" }).available; } finally { main.close(); }
+  };
+  const paused = { v: 1, phase: "copy", paused: true, startedAt: 4_000, cloud: { origin: CLOUD, account: "acct-1" } };
+  try {
+    assert.equal(available(null, paused), true, "paused before any pass");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 3_000 } } }, paused), true, "an earlier move's pass is not this move's");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused), false, "this move planned a pass: what differed is settled as My Cloud's");
+    assert.equal(available({ v: 1, clouds: { "https://omb-u-2.fly.dev": { moved: 4_500 } } }, paused), true, "another Cloud's record says nothing of this one");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, null), true, "with no journal there is no move to hold it");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("with one bot and moves on the old move starts by itself, and the offer never comes up beside it", async () => {

@@ -159,6 +159,11 @@ settled part would look unchanged on My Cloud to the next copy. It keeps the par
 1Password are sent whole, so while one part of either is My Cloud's own, none of it goes; what was changed only on
 the computer goes once that part is the same on both sides.
 
+`theirs` is the copy's alone. Only a copy's plan rewrites it, so only a copy's plan reads it: a move plans without it
+(`electron/cloud-send.mjs` `plan`). Otherwise a part the two sides agreed on again without a copy running, then
+changed on the computer, would be held back by a move and settled as My Cloud's, and lost when the computer's copy is
+deleted. A part that still differs on both sides at a move is the move's to settle by its own rule, as before.
+
 | | Changed only on the computer | Changed on My Cloud (or on both) |
 |---|---|---|
 | A part of a bot, a skill, a login, a setting, a 1Password choice | Goes | My Cloud's stays; named in the result of every copy |
@@ -173,15 +178,23 @@ the computer goes once that part is the same on both sides.
 - The computer's MausBot becomes My Cloud's MausBot only when nobody used the
   one My Cloud made for itself; when My Cloud's own was used it stays, and the
   arriving one is named after the computer. This is the move's rule.
-- Which bot is Chief on My Cloud never changes in a copy, on a bot's first arrival or later. The copy does not send
-  the Chief's fields at all (`electron/cloud-send-kinds.mjs` `sendBotFields`; My Cloud acts only on the fields it is
-  sent), does not compare them, and does not name the difference. The move still carries them.
+- Which bot is Chief on My Cloud does not change in a copy, on a bot's first arrival or later, with one exception
+  below. The copy does not send the Chief's fields (`electron/cloud-send-kinds.mjs` `sendBotFields`; My Cloud acts
+  only on the fields it is sent), does not compare them, and does not name the difference. The move still carries them.
+- The exception is a My Cloud nobody used yet. The bot it made for itself is its Chief. When the computer's own
+  MausBot arrives there for the first time and that Chief was never used (no message from the person, nothing about
+  it changed: `server/default-bot.ts` `usedBot`, the test the move uses to archive it), the arriving MausBot becomes
+  the Chief and the MausBot, and the unused one is archived as in a move. My Cloud then shows one MausBot, the one
+  with the person's chats. My Cloud decides this (`server/cloud-send-kinds.ts` `applyBotFields`,
+  `unusedStarterChief`): the copy marks the send as a copy and as a first arrival, and only to a Cloud that says it
+  knows the rule (`copyChief` in `server/environment.ts`); an older Cloud is sent no Chief field.
+- In every other case the Chief stays: a Chief the person used, a bot the person made Chief there, a MausBot that
+  arrives on a later copy, and any bot that is not the computer's MausBot, whatever is Chief on the computer.
 
 Known limits:
 
-- On a My Cloud nobody used yet, the bot it made for itself is its Chief. When the computer's MausBot arrives there,
-  that bot stops being the MausBot but stays Chief, and because it is Chief it is not archived as the move would
-  archive it. My Cloud then shows both, and its Chief is the empty one until the person makes another bot Chief.
+- The computer's MausBot is copied only once the person used it. If other bots are copied first and the MausBot
+  later, the rule above still applies at the MausBot's first arrival, as long as My Cloud's Chief is still unused.
 - A bot, skill, login or automation deleted on My Cloud after a copy is not brought back.
   An MCP server, an AI key or a mailbox deleted there is copied again by the next copy (an MCP server as it is on the
   computer, so switched on when it is on here). The result does not say which.
@@ -208,11 +221,17 @@ Not offered, and the button is not shown:
 
 - with a move journal in any phase (copying, frozen, moved, on its way home,
   back). These people see what they see today: the move's own line and the
-  "Keep this computer's bots on this computer" switch. One journal does not count: a move the Admin paused before its
-  switch (`phase: "copy", paused: true`, written only after any freeze was lifted). That computer never moved, nothing
-  on it is frozen and nothing was switched on in My Cloud, so it is offered the copy. If the Admin lets the move go on
-  again, the journal holds the computer again and a copy under way stops at its next step
-  (`electron/one-home.mjs` `moveHolds`);
+  "Keep this computer's bots on this computer" switch. One journal does not count: a move the Admin paused before it
+  sent anything (`phase: "copy", paused: true`, no `frozenAt`, and no pass of this move planned). That computer never
+  moved, nothing on it is frozen and nothing was switched on in My Cloud, so it is offered the copy. If the Admin lets
+  the move go on again, the journal holds the computer again and a copy under way stops at its next step
+  (`electron/one-home.mjs` `moveHolds`). A paused move that did send holds the computer, for two reasons. One that
+  froze the computer ran its final pass, which lets go of sign-ins and app events here; a pause lifts the freeze and
+  goes back to `phase: "copy"` but keeps `frozenAt`, and `moveHolds` reads that. And every pass of a move, the first
+  too, settles what differs on both sides as My Cloud's in the send's record; a copy reading that record would take
+  the part as unchanged on My Cloud and write over it at the computer's next change. The journal does not say whether
+  a pass ran, so the send keeps when a move last planned (`moved` in `cloud-send.json`) and the copy is held when that
+  is not before the journal's start (`electron/one-home-main.mjs`);
 - while one bot has moved or is moving to My Cloud or to another place;
 - while a server of the person's own is chosen as home;
 - while another folder's server runs (a profile or the clean workspace).
@@ -250,7 +269,9 @@ None of these loses data, so none is changed here.
 ## Before it starts
 
 The offer says in one line what would go now: how many bots, chats and
-automations.
+automations. It counts what a copy carries: not a bot switched off under "Also on My Cloud" or removed on My Cloud,
+nor that bot's chats and automations, nor an automation switched off by itself (`electron/cloud-copy.mjs`
+`countCopy`). A bot nobody used is in neither the count nor the copy.
 
 ## Left for later
 

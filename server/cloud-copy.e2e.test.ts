@@ -56,8 +56,8 @@ function homeStores() {
 }
 /** Every file under this computer's data folder, hashed: its settings and keys, bots, chats, logins, sign-ins, memory
  * and files. Left out is only what its own running server writes by itself whether or not anything is copied
- * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, database journals and logs); the app events' store is read as in homeStores. */
-const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
+ * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, the record of its own store checks, database journals and logs); the app events' store is read as in homeStores. */
+const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|registry-history\.json|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
 function homeFolder() {
   const out: Record<string, string> = {};
   const walk = (folder: string, under: string) => {
@@ -297,6 +297,33 @@ it("a copy never writes over what changed on My Cloud: a bot, a key, an app and 
   expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "You are Nova, the same again." })).status).toBe(200);
   expect((await copyNow() as { theirs: string[] }).theirs).not.toContain("Nova");
   expect(((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; soul?: string }>).find((bot) => bot.id === nova.id)!.soul).toBe("You are Nova, the same again.");
+}, hostTimeout(600_000));
+
+it("this computer's own MausBot, arriving for the first time, is the Chief on a My Cloud whose own was never used; a Chief chosen there after stays", async () => {
+  const { local, onCloud } = fx;
+  type Listed = { id: string; threadId: string; name: string; defaultBot?: unknown; hidden?: boolean; chiefOfStaff?: boolean };
+  const listed = async (side: Side) => (await side("GET", "/api/bots")).body.bots as Listed[];
+  const mine = (await listed(local)).find((bot) => bot.defaultBot)!;
+  const starter = (await listed(onCloud)).find((bot) => bot.defaultBot)!;
+  expect(mine.id).not.toBe(starter.id);
+  expect(chiefThere, "My Cloud's Chief is the MausBot it made for itself, which nobody used").toEqual([starter.id]);
+  expect((await listed(onCloud)).map((bot) => bot.id), "unused here, this computer's MausBot was never copied").not.toContain(mine.id);
+  await turn(local, mine, "Hello MausBot.");
+
+  expect(await copyNow(), fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(await chiefs(onCloud), "the one the person talks to is the Chief there too").toEqual([mine.id]);
+  const there = await listed(onCloud);
+  expect(there.filter((bot) => bot.defaultBot).map((bot) => bot.id)).toEqual([mine.id]);
+  expect(there.filter((bot) => !bot.hidden && bot.name === mine.name).map((bot) => bot.id), "one MausBot, not two").toEqual([mine.id]);
+  expect((await messages(onCloud, mine.threadId)).map((row) => row.id)).toEqual((await messages(local, mine.threadId)).map((row) => row.id));
+  expect(await chiefs(local), "and nothing changed on this computer").toEqual([nova.id]);
+
+  // The person makes another bot the Chief on My Cloud: later copies leave that alone.
+  expect((await onCloud("PATCH", `/api/bots/${nova.id}`, { chiefOfStaff: true })).status).toBe(200);
+  expect((await local("PATCH", `/api/bots/${mine.id}`, { soul: "Answer briefly." })).status).toBe(200);
+  expect(await copyNow(), fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(await chiefs(onCloud)).toEqual([nova.id]);
+  expect((await listed(onCloud)).find((bot) => bot.id === mine.id)).toMatchObject({ soul: "Answer briefly." });
 }, hostTimeout(600_000));
 
 it("a computer with a move's journal is not offered the copy and cannot start one", async () => {

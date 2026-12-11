@@ -21,7 +21,7 @@ import type { AppTriggerManager } from "./app-triggers.ts";
 import type { CalendarCall, CalendarCallManager } from "./calendar-calls.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import type { CloudSendItem } from "./cloud-send.ts";
-import { keptDefaultBot, retireUnusedStarter, takeArrivingDefaultBot } from "./default-bot.ts";
+import { keptDefaultBot, retireUnusedStarter, takeArrivingDefaultBot, unusedStarterChief } from "./default-bot.ts";
 import { watchAsMade } from "./host/default-watch.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills, storeImportedSkills, type ImportedSkillInput } from "./imported-skills.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -282,6 +282,15 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
   const parsed = botFieldsSchema.safeParse(raw);
   if (!parsed.success) refuse(400, "send the bot's fields as this computer holds them");
   const fields = parsed.data!;
+  if (source.copy) {
+    // A copy never changes which bot is this place's Chief or what the Chief manages. The one exception: the other
+    // computer's own MausBot, arriving for the first time, takes the role from the bot this place made for itself when
+    // that bot is the Chief and nobody ever used it. It becomes the MausBot here too, and the unused one is archived
+    // below, as in a move. A Chief the person used or chose here always stays.
+    const takes = source.first === true && Boolean(fields.defaultBot) && !keptDefaultBot(deps.store, id) && Boolean(unusedStarterChief(deps.store, deps.dataDir));
+    if (takes) fields.chiefOfStaff = true;
+    else { delete fields.chiefOfStaff; delete fields.managedSections; }
+  }
   const patch: Partial<BotRecord> = {};
   const set = <K extends keyof BotRecord>(key: K, value: BotRecord[K] | undefined) => { if (Object.hasOwn(fields, key)) patch[key] = value as BotRecord[K]; };
   set("hidden", fields.hidden ?? undefined);
@@ -402,9 +411,10 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
 }
 
 const putSchema = z.object({ v: z.literal(1), key: z.string().max(200), dataDir: z.string().min(1).max(4096), record: z.unknown(), runs: z.array(z.unknown()).max(2_000).optional(),
-  computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional() });
+  computer: z.string().max(120).optional(), sourceDefault: z.boolean().optional(), copy: z.boolean().optional(), first: z.boolean().optional() });
 
-type ArrivingSource = { computer?: string; defaultBot?: boolean };
+/** `copy`: a copy brings it, not a move; `first`: the bot is arriving for the first time. */
+type ArrivingSource = { computer?: string; defaultBot?: boolean; copy?: boolean; first?: boolean };
 
 /** This computer's name as a person knows it, which a MausBot that moves away is named for when the place it goes keeps its own. */
 function thisComputerName(): string {
@@ -431,7 +441,7 @@ export async function moveKindsRoute(deps: MoveKindsDeps, context: RouteContext)
       const body = putSchema.safeParse(await readBody(req, KIND_BODY_MAX));
       const key = body.success ? parseKey(body.data.key) : null;
       if (!body.success || !key) { json(res, 400, { error: "send { v: 1, key, dataDir, record }" }); return true; }
-      await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault });
+      await adopt(deps, key.kind, key.id, body.data.record, body.data.runs, body.data.dataDir, owner, { computer: body.data.computer, defaultBot: body.data.sourceDefault, copy: body.data.copy, first: body.data.first });
       json(res, 200, { v: 1, ok: true });
       return true;
     }

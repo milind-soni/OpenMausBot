@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
 import { choosable, createBotMove } from "./bot-move-main.mjs";
-import { createCloudCopy } from "./cloud-copy.mjs";
+import { countCopy, createCloudCopy } from "./cloud-copy.mjs";
 import { createLinkHandover } from "./mcp-link-handover.mjs";
 import { createMoveLease } from "./move-lease.mjs";
 import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
@@ -351,11 +351,16 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // Copy my bots to My Cloud (cloud-copy.mjs): whatever the Admin says about moves, and never for a computer a move's
   // journal holds (one-home.mjs moveHolds: any but a move the Admin paused before anything froze or switched), with a
   // bot that moved or is moving, or with another folder's server running.
+  /** A move of this journal planned a pass: what the send recorded since is a move's, settled parts included. */
+  const movedSince = (held) => held != null && send.movedAt() > 0 && send.movedAt() >= (Number(held.startedAt) || 0);
   copy = createCloudCopy({
     store: jsonFile(() => join(dirname(journalFile()), "cloud-copy.json")),
     send: { copy: () => send.copyPass(), checkCopy: (options) => send.copyCheck(options), snapshot: () => send.snapshot() },
     cloud: () => oneHomeCloud(account()?.state()),
-    blocked: () => moveHolds(journal.read()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
+    // A paused move that planned a pass recorded what both sides held otherwise as settled (cloud-send-parts.mjs
+    // settleDiffering): a copy would read those parts as unchanged on My Cloud and write over them at this computer's
+    // next change. The journal does not say whether a pass ran, so the send is asked when a move last planned.
+    blocked: () => moveHolds(journal.read()) || movedSince(journal.read()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
     // The one-time move starts by itself (one-home.mjs run) when the Admin lets this account move, the bots are not kept
     // here, and there is nothing to choose: its line comes then, so the offer does not.
     moveStarts: async () => {
@@ -367,9 +372,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     bots: async () => (await botsHere()).length,
     counts: async () => {
       const [items, chats] = await Promise.all([local.json("/api/cloud-send?move=1"), local.json("/api/cloud-send/chats")]);
-      const kinds = (Array.isArray(items?.items) ? items.items : []).map((item) => item?.kind);
-      return { bots: kinds.filter((kind) => kind === "bot").length, chats: Array.isArray(chats?.conversations) ? chats.conversations.length : 0,
-        automations: kinds.filter((kind) => ["routine", "webhook", "call", "app-event"].includes(kind)).length };
+      return countCopy(items?.items, chats?.conversations, send.off());
     },
     asks: () => accountsHere() <= 1 && !home.keeps(),
     release: () => copySession.end(),

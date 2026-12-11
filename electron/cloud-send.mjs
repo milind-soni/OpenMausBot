@@ -113,7 +113,7 @@ const addCounts = (total, sent) => countsOf({ ...Object.fromEntries(COUNTED.map(
  * by item), what the person kept here, the bots a send made
  * there whose fields still wait to be recorded (`created`), the bots a send asked My Cloud to make and has not heard back
  * about (`creating`), the bots a copy made there that My Cloud has not yet kept as this computer's (`brought`), the sign-ins My Cloud took that this computer still holds
- * (`release`), the bot files a move put there (`files`, path to sha256), whether each automation a move carried was
+ * (`release`), the bot files a move put there (`files`, path to sha256), when a move last planned (`moved`), whether each automation a move carried was
  * on here (`on`), the conversations a move's check found whole (`verified`: this computer's newest row and row count
  * then, and how many rows My Cloud's manifest said it had), and those whose earlier rows My Cloud made its owner's
  * (`stamped`). */
@@ -137,6 +137,7 @@ export function parseSendState(value) {
         brought: record(entry.brought) ? Object.fromEntries(Object.entries(entry.brought).filter(([key, on]) => key.startsWith("bot:") && on === true)) : {},
         release: Array.isArray(entry.release) ? entry.release.filter((held) => record(held) && typeof held.id === "string" && typeof held.digest === "string").slice(0, 200) : [],
         files: record(entry.files) ? Object.fromEntries(Object.entries(entry.files).filter(([path, sha]) => typeof sha === "string" && /^[a-f0-9]{64}$/u.test(sha) && path.length <= 4096)) : {},
+        moved: Number.isSafeInteger(entry.moved) ? entry.moved : 0,
         on: record(entry.on) ? Object.fromEntries(Object.entries(entry.on).filter(([key, on]) => /^(?:routine|call|webhook|app-event):[\w-]{1,128}$/u.test(key) && typeof on === "boolean")) : {},
         verified: record(entry.verified) ? Object.fromEntries(Object.entries(entry.verified).filter(([threadId, seen]) => /^[\w-]{1,200}$/u.test(threadId) && record(seen)
           && typeof seen.newest === "string" && Number.isSafeInteger(seen.rows) && Number.isSafeInteger(seen.there))) : {},
@@ -292,13 +293,14 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const kept = entry(origin);
     // A Cloud too old to keep a secret by its id would make a new one every send.
     const going = theirs?.vault ? mine : { ...mine, items: (mine?.items ?? []).filter((item) => item.kind !== "secret") };
-    // A copy leaves what the person switched off under "Also on My Cloud"; a move has to carry it all.
-    const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything && !copy ? removedOnly(kept.off) : kept.off, force, theirs: kept.theirs, made: Object.keys(kept.created) });
+    // A copy leaves what is off under "Also on My Cloud"; a move carries it all. `theirs` is the copy's alone: only a copy rewrites it, so no other send reads it.
+    const planned = planSend({ local: going, cloud: theirs, sent: kept.sent, off: everything && !copy ? removedOnly(kept.off) : kept.off, force, theirs: copy ? kept.theirs : {}, made: Object.keys(kept.created) });
     if (everything && !copy && !team) mergeRoutines(planned.rows);
     let changed = false;
     for (const [key, parts] of Object.entries(planned.baseline)) { kept.sent[key] = { ...kept.sent[key], ...parts }; changed = true; }
     for (const key of planned.removed) { kept.off[key] = "removed"; delete kept.sent[key]; delete kept.created[key]; changed = true; }
     if (everything && settleDiffering(planned, kept, mine, theirs, copy)) changed = true;
+    if (everything && !copy) { kept.moved = now(); changed = true; } // a move's plan settles: no copy may follow it (movedAt)
     if (changed) persist();
     return planned;
   }
@@ -372,6 +374,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const described = await session.call("GET", "/.well-known/openmausbot/environment");
     if (described.status >= 500) throw Object.assign(new CloudSendError("unreachable", "My Cloud did not answer. Try again."), { status: described.status });
     if (!(Number(described.body?.capabilities?.move) >= 1)) throw new CloudSendError("outdated", outdated);
+    return described.body.capabilities;
   }
 
   /** Every item that waits, and then the chats, over one owner session, always signed out; what My Cloud holds after. A
@@ -388,9 +391,9 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (before.status === 404) throw new CloudSendError("outdated", outdated);
       const theirs = before.ok ? parseSendSummary(before.body) : null;
       if (!theirs) throw refusedError("unreachable", before, "My Cloud did not answer. Try again.");
-      let computer = team ? { label: team.label } : null;
+      let computer = team ? { label: team.label } : null, takes = null;
       if (move) {
-        await assertTakesMove(session, outdated);
+        takes = await assertTakesMove(session, outdated);
         // A bot moving into a team carries nothing of the person's: their apps and keys stay.
         // A sign-in that refreshes itself stays with the bots that stay: only one place can hold it.
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
@@ -407,7 +410,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, copy: job.copy, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
+        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -760,7 +763,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     markCreated(ctx, row.key);
     const parts = Object.keys(BOT_PARTS).filter((part) => part !== "name" && (part !== "model" || modelKept));
     const retry = new Set(), refused = await patchBot(ctx, bot, parts, retry);
-    if (ctx.move) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, Object.keys(MOVE_BOT_PARTS)));
+    if (ctx.move) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, Object.keys(MOVE_BOT_PARTS), true));
     const picture = await sendPicture(ctx, bot, retry);
     if (picture) refused[PICTURE_PART] = picture;
     const accepted = retry.size ? Object.keys(ctx.localItems.get(row.key)?.parts ?? {}).filter((part) => !retry.has(part)) : null; // the parts to retry stay to send
@@ -783,7 +786,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const fields = parts.filter((part) => part !== PICTURE_PART && !MOVE_BOT_PARTS[part]);
     const retry = new Set(), refused = fields.length ? await patchBot(ctx, bot, fields, retry) : {};
     const moveParts = ctx.move ? parts.filter((part) => MOVE_BOT_PARTS[part]) : [];
-    if (moveParts.length) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, moveParts));
+    // A bot an earlier send made here and was cut short on is still arriving (`created`, until its fields are recorded).
+    if (moveParts.length) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, moveParts, entry(ctx.origin).created[row.key] === true));
     if (parts.includes(PICTURE_PART)) { const picture = await sendPicture(ctx, bot, retry); if (picture) refused[PICTURE_PART] = picture; }
     const recorded = parts.filter((part) => !retry.has(part)); if (recorded.length) done(ctx, row.key, recorded, recorded.length < parts.length);
     if (Object.keys(refused).length < parts.length) ctx.result.updatedBots.push(bot.name);
@@ -978,6 +982,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (origin && typeof signature === "string") { entry(origin).dismissed = signature.slice(0, 20_000); persist(); }
       return publish();
     },
+    /** `off`: what the person switched off under "Also on My Cloud" or what was removed there, by key; `moved`: when a move last planned (0: never). */
+    forCopy() { const kept = cloud.origin() ? entry(cloud.origin()) : null; return { off: { ...kept?.off }, moved: kept?.moved ?? 0 }; },
     /** Each automation a move carried, by key, and whether it was on here when it went: what the switch turns on there. */
     switches() {
       const origin = cloud.origin();

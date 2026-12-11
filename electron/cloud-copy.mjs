@@ -48,6 +48,17 @@ export function onHereOffThere(automations) {
   return list(automations).filter((entry) => record(entry) && entry.on === true && entry.there === false && typeof entry.name === "string" && entry.name.trim()).map((entry) => entry.name.trim());
 }
 
+/** What a copy would carry now, counted from this computer's own lists: its bots, their conversations and their
+ * automations, without what the person switched off under "Also on My Cloud" or what was removed there (`off`, by key;
+ * a bot's goes with it), which a copy leaves. */
+export function countCopy(items, conversations, off = {}) {
+  const left = (item) => Boolean(off[item.key]) || (typeof item.bot === "string" && Boolean(off[`bot:${item.bot}`]));
+  const going = list(items).filter((item) => record(item) && typeof item.key === "string" && !left(item));
+  return { bots: going.filter((item) => item.kind === "bot").length,
+    chats: list(conversations).filter((head) => record(head) && !(typeof head.bot === "string" && off[`bot:${head.bot}`])).length,
+    automations: going.filter((item) => ["routine", "webhook", "call", "app-event"].includes(item.kind)).length };
+}
+
 /** What a copy did not get across, one line per thing the person knows: what a pass could not send, then what the check
  * still misses. */
 function leftOf(outcome, report, t) {

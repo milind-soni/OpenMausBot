@@ -250,6 +250,7 @@ export function createCloudSend(deps: {
   /** Each automation a move carried ("routine:<id>", "call:<id>", "webhook:<id>", "app-event:<id>") and whether it was
    * on here when it went. */
   switches(): Record<string, boolean>;
+  forCopy(): { off: Record<string, "you" | "removed">; moved: number };
   setItem(key: string, on: boolean): CloudSendSnapshot;
   dismiss(signature: string): CloudSendSnapshot;
   waiting(): { bots: number; total: number } | null;

@@ -10,6 +10,8 @@ export interface CloudCopyKept {
   last: null | ({ account: string; seen?: true } & NonNullable<CloudCopyState["last"]>);
 }
 export function parseCopyState(value: unknown): CloudCopyKept;
+/** What a copy would carry now, without what is switched off under "Also on My Cloud" or was removed there. */
+export function countCopy(items: unknown, conversations: unknown, off?: Record<string, string>): CloudCopyPreview;
 /** The automations that are on here and arrived switched off on My Cloud, by name. */
 export function onHereOffThere(automations: unknown): string[];
 
