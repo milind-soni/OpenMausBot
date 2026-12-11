@@ -55,7 +55,7 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   const runs = async () => (await api("GET", "/api/routines")).runs as any[];
   const run = async (id: string) => (await runs()).find((candidate) => candidate.id === id);
   const routine = async (name: string) => (await api("POST", "/api/routines", {
-    name, prompt: `Do the ${name} check.`, botId: bot.id, enabled: false,
+    name, prompt: `Do the ${name} check.`, botId: bot.id, enabled: false, sameConversation: false,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
   }, 201)).routine.id as string;
   const runNow = async (routineId: string) => (await api("POST", `/api/routines/${routineId}/run`, undefined, 201)).run.id as string;

@@ -29,7 +29,7 @@ export function WindowCaptionButtons({ visible }: { visible: boolean }) {
   // style.
   const noDrag = { WebkitAppRegion: "no-drag" } as CSSProperties;
   const captionButton = cn(
-    "flex h-7 w-11 items-center justify-center text-ink-secondary",
+    "flex h-10 w-11 items-center justify-center text-ink-secondary",
     "hover:bg-raised hover:text-ink active:bg-raised/60",
   );
 

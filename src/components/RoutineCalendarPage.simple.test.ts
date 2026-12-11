@@ -373,6 +373,25 @@ describe("routine editor", () => {
     expect(editor()).not.toContain("Keep one conversation per routine");
   });
 
+  it("starts a new repeating routine with Keep one conversation per routine on, and without the lent computer while it is", () => {
+    fixture.advanced = true;
+    fixture.values = [];
+    fixture.state = { ...fixture.state!, config: { box: { configured: false }, routineLending: true } as AppState["config"] };
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id] }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    const tree = () => capture(() => EventEditor(props));
+    const option = (label: string) => tree().find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === label);
+    (tree().find((node) => node.props["aria-label"] === "Repeat")!.props.onChange as (event: unknown) => void)({ target: { value: "daily" } });
+    expect(option("Keep one conversation per routine")?.props.checked).toBe(true);
+    expect(option("May use my lent computer")).toBeUndefined();
+    click(buttons(tree()).get("Save"));
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect([path, init.method]).toEqual(["/api/routines", "POST"]);
+    expect(JSON.parse(init.body)).toMatchObject({ sameConversation: true, useLentComputer: false });
+
+    (option("Keep one conversation per routine")!.props.onChange as (checked: boolean) => void)(false);
+    expect(option("May use my lent computer")?.props.checked).toBe(false);
+  });
+
   it.each([
     { type: "once", at: Date.now() + 3_600_000 },
     { type: "limit_reset", engine: "test", repeat: "once", at: null },
