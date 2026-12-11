@@ -13963,6 +13963,7 @@
   "cloudCopy.settings.line": "Seus bots vão para o My Cloud com as conversas, a memória, as skills, os arquivos e as automações. Nada muda neste computador, e copiar de novo só adiciona e atualiza.",
   "cloudCopy.settings.button": "Copiar meus bots para o My Cloud",
   "cloudCopy.settings.last": "Última cópia: {date}.",
+  "cloudCopy.settings.held": "Uma mudança para o My Cloud começou neste computador e está em espera, por isso os bots não podem ser copiados agora. Para copiar, ative antes “{setting}”.",
   "native.cloud.copy.unavailable": "Não é possível copiar os bots deste computador para o My Cloud agora. Verifique se o My Cloud está pronto e tente novamente.",
   "native.cloud.copy.failed": "A cópia para o My Cloud parou. Tente novamente.",
   "native.cloud.copy.cutShort": "O app foi fechado antes de a cópia terminar. Copie novamente para enviar o restante.",

@@ -73,7 +73,7 @@ export function CloudCopySettings({ bridge }: { bridge: CloudCopyBridge | undefi
     const unsubscribe = bridge.onNotice(look);
     return () => { alive = false; unsubscribe(); };
   }, [bridge, read]);
-  if (!bridge || !state || (!state.available && !state.running && !state.last)) return null;
+  if (!bridge || !state || (!state.available && !state.running && !state.last && !state.held)) return null;
   const last = state.last;
   const when = last ? new Intl.DateTimeFormat(activeLocale(), { dateStyle: "medium", timeStyle: "short" }).format(last.at) : "";
   return <SettingsGroup label={t("cloudCopy.settings.group")} block="copy">
@@ -82,6 +82,7 @@ export function CloudCopySettings({ bridge }: { bridge: CloudCopyBridge | undefi
         <SettingRow title={t("cloudCopy.settings.title")} subtitle={t("cloudCopy.settings.line")}
           message={<>
             {state.running && <span role="status" className="block">{t("cloudCopy.line.copying")}</span>}
+            {state.held && <span role="status" className="block" data-cloud-copy-held="">{t("cloudCopy.settings.held", { setting: t("cloudAccount.keepHere.title") })}</span>}
             {!state.running && last?.ok && <span role="status" className="block" data-cloud-copy-last="">{t("cloudCopy.settings.last", { date: when })}</span>}
             {!state.running && last?.ok && copyResultLines(last).map((line) => <span key={line} className="block" dir="auto" data-cloud-copy-result="">{line}</span>)}
             {!state.running && last && !last.ok && <span role="alert" className="block text-danger">{last.error ? t("cloudCopy.line.failed", { error: last.error }) : t("cloudCopy.line.failedPlain")}</span>}

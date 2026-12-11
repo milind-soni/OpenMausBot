@@ -360,6 +360,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     // A paused move that planned a pass recorded what both sides held otherwise as settled (cloud-send-parts.mjs
     // settleDiffering): a copy would read those parts as unchanged on My Cloud and write over them at this computer's
     // next change. The journal does not say whether a pass ran, so the send is asked when a move last planned.
+    // A paused move shows no line of its own (one-home.mjs view), so Settings says why the button is off.
+    held: () => { const moving = journal.read(); return moving?.paused === true && (moveHolds(moving) || movedSince(moving)); },
     blocked: () => moveHolds(journal.read()) || movedSince(journal.read()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
     // The one-time move starts by itself (one-home.mjs run) when the Admin lets this account move, the bots are not kept
     // here, and there is nothing to choose: its line comes then, so the offer does not.

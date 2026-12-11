@@ -8,6 +8,9 @@
 //   3. a move carried every part only this computer changed;
 //   4. every write to My Cloud was one this world knows how to account for.
 //
+// Nothing here holds a copy back after a move: "the move's journal gone" is what the keep switch leaves, and a copy
+// may follow a move at any point, so the rule is checked by itself, without the app's hold (one-home-main.mjs).
+//
 // A failure prints its seed and the steps so far. `OMB_INVARIANT_SEEDS=from-to` runs other seeds.
 import assert from "node:assert/strict";
 import test from "node:test";

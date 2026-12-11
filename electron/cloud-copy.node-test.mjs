@@ -257,7 +257,7 @@ test("in the app: a paused move that sent anything holds this computer; one paus
   const dir = mkdtempSync(join(tmpdir(), "copy-paused-"));
   const file = join(dir, "cloud-send.json");
   let home = { origin: CLOUD };
-  const available = (sendState, journal) => {
+  const stateOf = (sendState, journal) => {
     if (sendState) writeFileSync(file, JSON.stringify(sendState)); else rmSync(file, { force: true });
     const handlers = new Map();
     const main = installOneHome({
@@ -268,8 +268,9 @@ test("in the app: a paused move that sent anything holds this computer; one paus
       account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine: { status: "ready", origin: CLOUD, moves: false } }) }),
       journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => journal, write: () => {} }, keep: { read: () => null, write: () => {} },
     });
-    try { return handlers.get("cloud-copy:state")({ page: "local" }).available; } finally { main.close(); }
+    try { return handlers.get("cloud-copy:state")({ page: "local" }); } finally { main.close(); }
   };
+  const available = (sendState, journal) => stateOf(sendState, journal).available;
   const paused = { v: 1, phase: "copy", paused: true, startedAt: 4_000, cloud: { origin: CLOUD, account: "acct-1" } };
   try {
     assert.equal(available(null, paused), true, "paused before any pass");
@@ -277,6 +278,12 @@ test("in the app: a paused move that sent anything holds this computer; one paus
     assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused), false, "this move planned a pass: what differed is settled as My Cloud's");
     assert.equal(available({ v: 1, clouds: { "https://omb-u-2.fly.dev": { moved: 4_500 } } }, paused), true, "another Cloud's record says nothing of this one");
     assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, null), true, "with no journal there is no move to hold it");
+    // Settings is told when what holds the copy is a move that waits, which has no line of its own.
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused).held, true, "a paused move that sent");
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, { ...paused, frozenAt: 5_000 }).held, true, "a move paused after it froze");
+    assert.equal(stateOf(null, paused).held, undefined, "a paused move that never sent holds nothing");
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, { ...paused, paused: undefined }).held, undefined, "a move going on says so in its own line");
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, null).held, undefined, "and with the journal gone nothing is held");
     // A record kept before the send wrote `moved`: a move's last whole pass, or the switches only a move records, say one ran.
     assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_200, reason: "move", result: {} } } } }, paused), false, "an older record whose last whole pass was the move's");
     assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_800, reason: "button", result: {} }, on: { "routine:r1": true } } } }, paused), false, "an older record with a move's switches");

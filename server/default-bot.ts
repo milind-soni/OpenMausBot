@@ -152,11 +152,12 @@ export function keptDefaultBot(store: Pick<Store, "bots" | "messagesFor">, arriv
 /** A move brought this place's MausBot from another computer. When nobody used the MausBot this place had, the arriving
  * one becomes the one MausBot here, and the one this place had becomes an ordinary bot (retireUnusedStarter archives it).
  * When this place's own MausBot was used, it stays the MausBot, and the arriving one becomes an ordinary bot that can be
- * deleted, named for the computer it came from so the two are told apart. */
-export function takeArrivingDefaultBot(store: Pick<Store, "bots" | "patchBot" | "messagesFor">, id: string, computer?: string): void {
+ * deleted, named for the computer it came from so the two are told apart. `stays`: a copy that does not make the arriving
+ * one this place's Chief leaves this place's MausBot what it is, used or not. */
+export function takeArrivingDefaultBot(store: Pick<Store, "bots" | "patchBot" | "messagesFor">, id: string, computer?: string, stays = false): void {
   const arriving = store.bots.find((bot) => bot.id === id);
   if (!arriving) return;
-  const kept = keptDefaultBot(store, id);
+  const kept = keptDefaultBot(store, id) ?? (stays ? store.bots.find((bot) => bot.id !== id && bot.defaultBot && !defaultBotPerson(bot) && !bot.hidden) : undefined);
   if (kept) {
     const from = computer?.trim() || "another computer";
     const plain = [DEFAULT_BOT_NAME, kept.name].map((name) => name.trim().toLowerCase()).includes(arriving.name.trim().toLowerCase());

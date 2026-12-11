@@ -376,6 +376,9 @@ describe("MausBot, every person's helper", () => {
         expect(seen.chiefs).toEqual([seen.starter.id]);
         expect(seen.starter.hidden).toBeFalsy();
         expect([seen.arriving.chiefOfStaff, seen.arriving.managedSections]).toEqual([undefined, undefined]);
+        // And it stays this place's MausBot: the arriving one is an ordinary bot, named for its computer.
+        expect(seen.starter.defaultBot).toBeTruthy();
+        expect([seen.arriving.defaultBot, seen.arriving.name]).toEqual([undefined, "MausBot (from Amit's MacBook)"]);
       };
 
       it("nothing done: the control, where the arriving MausBot does become the Chief", async () => {
@@ -418,12 +421,14 @@ describe("MausBot, every person's helper", () => {
       const cloud = new Store(selection);
       cloud.seedIfEmpty();
       boot(cloud);
+      const own = placeMausBots(cloud)[0]!;
       const lee = cloud.createBot({ name: "Lee" }, { id: "cloud-lee-000013", seedMessages: false });
       cloud.setChiefOfStaff(lee.id);
       const maus = cloud.createBot({ name: "MausBot" }, { id: "desk-maus-000014", seedMessages: false });
       expect(await arrive(cloud, maus.id, fields({ defaultBot: {}, chiefOfStaff: true }), "Amit's MacBook", { copy: true, first: true, sourceDefault: true })).toBe(200);
       expect(cloud.bots.filter((bot) => bot.chiefOfStaff).map((bot) => bot.id)).toEqual([lee.id]);
-      expect(placeMausBots(cloud).map((bot) => bot.id)).toEqual([maus.id]);
+      expect(placeMausBots(cloud).map((bot) => bot.id), "and My Cloud's own MausBot stays the MausBot, shown").toEqual([own.id]);
+      expect([Boolean(cloud.bot(own.id)?.hidden), cloud.bot(maus.id)?.name]).toEqual([false, "MausBot (from Amit's MacBook)"]);
     });
 
     it("on a My Cloud nobody used, a copy gives the Chief's role to nothing but this computer's MausBot arriving for the first time", async () => {

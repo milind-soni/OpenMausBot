@@ -94,13 +94,14 @@ function leftOf(outcome, report, t) {
  *   t?(key: string, params?: Record<string, string | number>): string,
  * }} deps `cloud`: My Cloud by the Admin's verified word, whatever it says about moves. `blocked`: a move's journal
  * holds this computer (any phase, but not a move the Admin paused before anything froze), it has a bot or place move, or
- * it does not run its own copy: no copy is offered or started. `moveStarts`: the one-time move starts by itself now (the
+ * it does not run its own copy: no copy is offered or started. `held`: what blocks is a move that began here and waits
+ * (the Admin paused it), which Settings says beside the button. `moveStarts`: the one-time move starts by itself now (the
  * Admin lets this account move and there is nothing to choose), so the offer does not come up.
  * `frozen`: this computer's server is frozen for a move. `bots`: how many bots here a person could copy. `counts`: what a copy would carry now, counted, for the offer. `asks`: whether
  * the offer may come up by itself (false with several accounts here, or while the person keeps this computer's bots
  * here); the button in Settings works either way. `release`: signs the copy's session out.
  */
-export function createCloudCopy({ store, send, cloud, blocked, moveStarts = async () => false, frozen, bots, counts = async () => null, asks = () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
+export function createCloudCopy({ store, send, cloud, blocked, held = () => false, moveStarts = async () => false, frozen, bots, counts = async () => null, asks = () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
   let running = null, step = null, offering = false, closed = false;
 
   const read = () => { try { return parseCopyState(store.read()); } catch { return parseCopyState(null); } };
@@ -224,7 +225,8 @@ export function createCloudCopy({ store, send, cloud, blocked, moveStarts = asyn
       const mine = cloud();
       const last = mine ? lastOf(mine.account) : null;
       const { account: _account, seen: _seen, ...outcome } = last ?? {};
-      return { available: available(), running: Boolean(running), last: last ? outcome : null };
+      const waits = !running && Boolean(target()) && held();
+      return { available: available(), running: Boolean(running), last: last ? outcome : null, ...(waits ? { held: true } : {}) };
     },
     /** "Not now": a no that is kept for this account. The button in Settings still copies. */
     decline() {

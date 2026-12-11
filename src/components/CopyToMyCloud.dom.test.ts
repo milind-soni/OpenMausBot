@@ -86,7 +86,12 @@ it("the line says how the copy goes; done, it names what is on here and opens My
 it("Settings has the button only when a copy can run; it asks first, with no \"Not now\" to remember", async () => {
   await settings({ available: false, running: false, last: null });
   expect(q("[data-cloud-copy-start]"), "hidden for someone with a move's journal or no Cloud").toBeNull();
+  // A move that began here and waits has no line of its own: the row is there, its button off, with the reason and the way out.
+  await settings({ available: false, running: false, held: true, last: null });
+  expect((q("[data-cloud-copy-start]") as HTMLButtonElement).disabled).toBe(true);
+  expect(q("[data-cloud-copy-held]")!.textContent).toBe("A move to My Cloud started on this computer and is on hold, so its bots can't be copied now. To copy them, first turn on “Keep this computer's bots on this computer”.");
   await settings(idle);
+  expect(q("[data-cloud-copy-held]")).toBeNull();
   expect(q("[data-cloud-copy-start]")!.textContent).toBe("Copy my bots to My Cloud");
   await click(q("[data-cloud-copy-start]"));
   expect(page.copyStart).not.toHaveBeenCalled();

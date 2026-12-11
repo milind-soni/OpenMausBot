@@ -371,3 +371,28 @@ it("a computer with a move's journal is not offered the copy and cannot start on
   } finally { rmSync(fx.journalFile, { force: true }); }
   expect(fx.copy.state().available).toBe(true);
 });
+
+it("a move that stopped before its switch holds the copy and says so; once its journal is gone, a copy still leaves what My Cloud changed and names it", async () => {
+  const { local, onCloud } = fx;
+  const soulThere = async () => ((await onCloud("GET", "/api/bots")).body.bots as Array<{ id: string; soul?: string }>).find((bot) => bot.id === nova.id)?.soul;
+  // Changed on both sides, then a pass of a move the Admin pauses: the move keeps My Cloud's, as it always did.
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "Nova, as this computer has it." })).status).toBe(200);
+  expect((await onCloud("PATCH", `/api/bots/${nova.id}`, { soul: "Nova, as My Cloud has it." })).status).toBe(200);
+  const journal = { v: 1, phase: "copy", paused: true, startedAt: Date.now() - 1_000, cloud: { origin: fx.cloudBase, account: "acct-fixture" } };
+  writeFileSync(fx.journalFile, JSON.stringify(journal));
+  try {
+    expect(fx.copy.state(), "paused before any pass, the computer never moved").toMatchObject({ available: true });
+    expect((await fx.move()).result.failed, fx.logs()).toEqual([]);
+    expect(await soulThere()).toBe("Nova, as My Cloud has it.");
+    expect(fx.copy.state(), "the move sent: the copy waits, and Settings is told why").toMatchObject({ available: false, held: true });
+    expect(() => fx.call("cloud-copy:start", "local")).toThrow("This computer's bots can't be copied to My Cloud right now.");
+  } finally { rmSync(fx.journalFile, { force: true }); }
+  // "Keep this computer's bots on this computer" clears a move that never switched: the copy is there again.
+  expect(fx.copy.state().available).toBe(true);
+  expect(fx.copy.state().held).toBeUndefined();
+  expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "Nova, changed here again." })).status).toBe(200);
+  const done = await copyNow();
+  expect(done, fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect((done as { theirs: string[] }).theirs, "left as it is there, and named").toContain("Nova");
+  expect(await soulThere(), "My Cloud's own change is not written over").toBe("Nova, as My Cloud has it.");
+}, hostTimeout(600_000));

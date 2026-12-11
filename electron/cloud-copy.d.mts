@@ -22,6 +22,8 @@ export function createCloudCopy(deps: {
   cloud(): null | { origin: string | null; account: string; ready: boolean; ended: boolean; verified?: boolean };
   /** A move's journal holds this computer, it has a bot or place move, or it does not run its own copy. */
   blocked(): boolean;
+  /** What blocks is a move that began here and waits: Settings says so beside the button. */
+  held?(): boolean;
   /** The one-time move starts by itself now, so the offer does not come up. */
   moveStarts?(): Promise<boolean>;
   frozen(): Promise<boolean>;

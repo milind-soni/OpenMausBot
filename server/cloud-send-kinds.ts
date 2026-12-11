@@ -298,6 +298,8 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
   const parsed = botFieldsSchema.safeParse(raw);
   if (!parsed.success) refuse(400, "send the bot's fields as this computer holds them");
   const fields = parsed.data!;
+  // In a copy that leaves the Chief, this place's own MausBot stays the MausBot too, used or not.
+  let ownStays = false;
   if (source.copy) {
     // A copy never changes which bot is this place's Chief or what the Chief manages. The one exception: the other
     // computer's own MausBot, arriving for the first time at a place where nothing was ever done (placeUntouched),
@@ -306,6 +308,7 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
     const takes = source.first === true && Boolean(fields.defaultBot) && !keptDefaultBot(deps.store, id) && placeUntouched(deps, id, source.bringing ?? []);
     if (takes) fields.chiefOfStaff = true;
     else { delete fields.chiefOfStaff; delete fields.managedSections; }
+    ownStays = !takes;
   }
   const patch: Partial<BotRecord> = {};
   const set = <K extends keyof BotRecord>(key: K, value: BotRecord[K] | undefined) => { if (Object.hasOwn(fields, key)) patch[key] = value as BotRecord[K]; };
@@ -346,7 +349,7 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
     deps.store.setChiefOfStaff(id);
     if (patch.managedSections) deps.store.patchBot(id, { managedSections: patch.managedSections });
   }
-  if (fields.defaultBot) takeArrivingDefaultBot(deps.store, id, source.computer);
+  if (fields.defaultBot) takeArrivingDefaultBot(deps.store, id, source.computer, ownStays);
   retireUnusedStarter(deps.store, deps.dataDir);
 }
 
