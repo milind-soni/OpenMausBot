@@ -29,6 +29,14 @@ describe("legacy MCP SSE endpoint rewriting", () => {
     expect(result.text).toBe("id: first\nevent: endpoint\nretry: 3000\ndata: /b/test-token/mcp-orders/.mcp-sse/session\n\n");
   });
 
+  it("forwards endpoint blocks without data while waiting for an announcement", async () => {
+    const prelude = "event: endpoint\n\nid: waiting\nevent: endpoint\nretry: 3000\n\n";
+    const message = 'event: message\ndata: {"ready":true}\n\n';
+    const result = await rewrite([Buffer.from(prelude + "event: endpoint\ndata: ?session_id=abc\n\n" + message)]);
+    expect(result.endpoints).toEqual(["https://mcp.example/service/sse?session_id=abc"]);
+    expect(result.text).toBe(prelude + "event: endpoint\ndata: /b/test-token/mcp-orders/.mcp-sse/session\n\n" + message);
+  });
+
   it("only registers an endpoint on the configured origin without embedded credentials", async () => {
     for (const endpoint of ["", "https://different.example/messages", "https://user:password@mcp.example/messages"]) {
       await expect(rewrite([Buffer.from(`event: endpoint\ndata: ${endpoint}\n\n`)])).rejects.toThrow("Invalid MCP SSE endpoint");
