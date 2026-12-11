@@ -34,7 +34,7 @@ it("reports every run into the bot's main thread while fresh executions, approva
     await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" });
     const originalThread = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === bot.id).threadId;
     const { routine } = await api("POST", "/api/routines", {
-      name: "Persistent report", prompt: "Report this run's state.", botId: bot.id, enabled: false,
+      name: "Persistent report", prompt: "Report this run's state.", botId: bot.id, enabled: false, sameConversation: false,
       schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
     }, 201);
     const completed: any[] = [];
