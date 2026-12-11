@@ -42,9 +42,10 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
     console: { type: "http", url: "https://console.example/mcp", headers: { Authorization: "Bearer team-console-key" }, enabled: true },
   } } as unknown as AppConfig;
   const minted: Array<{ threadId: string; connectorsFor?: string }> = [];
+  const allowlistWarnings: Array<{ botId: string; threadId: string }> = [];
   const composio = {
     configured: () => true,
-    mcpIntegration: vi.fn(async (_cfg: AppConfig, context: { commsToken: string; as?: unknown }) => ({ command: "node", args: ["bridge"], env: { TOKEN: context.commsToken, AS: context.as ? "own" : "team" } })),
+    mcpIntegration: vi.fn(async (_cfg: AppConfig, context: { commsToken: string; as?: unknown; onAllowlistOversized?: () => void }) => ({ command: "node", args: ["bridge"], env: { TOKEN: context.commsToken, AS: context.as ? "own" : "team" } })),
     connectedServices: vi.fn(async (_cfg: AppConfig, as?: { token: string }) => (as?.token === ADA_ACCESS.token || as?.token === CLEO_ACCESS.token
       ? { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", status: "ACTIVE", alias: "own@gmail.example" }] } } : {})),
     verifiedConnectedServiceSlugs: vi.fn(async () => ["google_search_console"] as readonly string[]),
@@ -65,12 +66,13 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
       return [name, { type: "http", url: server.url, headers: server.headers } as McpServerSpec];
     })),
     isOwnerLive: () => true,
+    onAllowlistOversized: (botId, threadId) => allowlistWarnings.push({ botId, threadId }),
     ...(options.roster ? { roster: () => options.roster! } : {}),
     ...(options.fullAccess ? { fullAccess: options.fullAccess } : {}),
     brokerUrl: () => ADA_ACCESS.url,
     composio: composio as never,
   });
-  return { host, dataDir, minted, composio, cfg, mcpOAuth };
+  return { host, dataDir, minted, composio, cfg, mcpOAuth, allowlistWarnings };
 }
 
 /** Ada has her own installation, and her own key for the mail server; Gmail and mail are each person's. With `cleo`, Cleo
@@ -147,6 +149,19 @@ describe("whose connection a turn may use", () => {
 });
 
 describe("apps each person connects", () => {
+  it("reports an oversized allowlist once per turn across team and personal bridges", async () => {
+    const { host, dataDir, composio, allowlistWarnings } = setup();
+    adaConnected(host, dataDir);
+    composio.mcpIntegration.mockImplementation(async (_cfg, context) => {
+      context.onAllowlistOversized?.();
+      return { command: "node", args: ["bridge"], env: { TOKEN: context.commsToken, AS: context.as ? "own" : "team" } };
+    });
+    await host.appsIntegrations({ id: "scout", name: "Scout" }, "ada-chat", "gen-1");
+    expect(allowlistWarnings).toEqual([{ botId: "scout", threadId: "ada-chat" }]);
+    await host.appsIntegrations({ id: "scout", name: "Scout" }, "ada-chat", "gen-2");
+    expect(allowlistWarnings).toHaveLength(2);
+  });
+
   it("mounts a member's own bridge only in her own chats, minted for her, and in no other", async () => {
     const { host, dataDir, minted } = setup({ requester: { "main-chat": CLEO } });
     adaConnected(host, dataDir);

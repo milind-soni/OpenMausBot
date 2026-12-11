@@ -95,8 +95,7 @@ interface IntegrationContext {
   harnessUrl: string;
   commsToken: string;
   botId: string;
-  threadId: string;
-  connectorTools?: Record<string, ConnectorToolGrant>;
+  threadId: string; connectorTools?: Record<string, ConnectorToolGrant>; onAllowlistOversized?: () => void;
   /** A Team Cloud member's own installation, instead of this server's. */
   as?: BrokerAccess;
 }
@@ -241,6 +240,7 @@ export async function mcpIntegration(
       `[composio] connector allowlist for bot ${context.botId} exceeds ${CONNECTOR_ALLOWED_TOOLS_MAX_BYTES} bytes;`
       + " tools/list stays unfiltered and grants are enforced per call",
     );
+    context.onAllowlistOversized?.();
   }
   const serviceSlugs = context.connectorTools === undefined
     ? undefined

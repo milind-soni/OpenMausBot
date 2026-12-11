@@ -215,6 +215,7 @@ import { chosenBackups, recoveryCapabilityError, startupBackups } from "./automa
 import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts";
+import { prepareCheckpointAndBrowser, prepareTurnMounts } from "./host/turn-pre-dispatch.ts";
 import {
   isRemoteMcpServer, mcpServerProblemFor,
   parseStoredMcpServer,
@@ -1373,7 +1374,7 @@ const mcpOAuth = new McpOAuthManager({
 const teamConnections = createTeamConnectionsHost({ team: CLOUD_TEAM, dataDir: DATA_DIR, cfg: () => cfg, adminOrigin: CLOUD_HOME?.adminOrigin ?? null, harnessUrl: `http://127.0.0.1:${PORT}`, audienceOf: teamHost.audienceOf,
   requester: (threadId, generation) => actingPeople.requester(threadId, generation), conversationPerson: teamConversationPerson, personName: (person) => teamHost.personName(person), roster: () => (teamOwners.people?.list() ?? []).map((member) => ({ person: personKey({ id: "", email: member.email }), email: member.email, role: member.role })),
   mint: (capability) => mintInternalCapability({ ...capability, depth: 0, kind: "connectors", skillAuthoring: false, createdBots: 0, openedThreads: 0 }), mcpOAuth, isOwnerLive: (owner) => sessions.isLive(owner) || isCardOwnerLive(store, owner), onSettled: (name, phase, owner) => mcpSignInCards.settled(name, phase, owner), onRefresh: (person, name, outcome) => connectionHealth.refreshed(person, name, outcome), onPersonChanged: (person, kind, id) => connectionHealth.connectedAgain({ kind, id, person }),
-  botMcp: (bot) => mcpServersHost.mounted(bot), oauthClient: mcpKeys.oauthClient, brokerUrl: () => (CLOUD_TEAM ? cloudConnectedAppsBrokerUrl() || null : null), fullAccess: fullAccessForSource, composio }); teamConnections.primeApps(); const connectionHealth = createConnectionHealthHost({ dataDir: CLOUD_TEAM ? DATA_DIR : null, mcpServers: () => cfg.mcpServers ?? {}, mcpOAuth, connections: teamConnections, bots: () => store.bots, botServers: (bot) => Object.keys(mcpServersHost.mounted(bot)), roster: () => teamOwners.people?.list() ?? [], personKey: (email) => personKey({ id: "", email }), personName: (email) => teamHost.people.profile(personKey({ id: "", email })).name || null, test: (name, signal) => mcpConfig.test(name, { signal, person: () => null }), asleep: () => cloudPowerNow()?.sleeping() ?? false, wokeAt: () => cloudPowerNow()?.sleptUntil() ?? null }); if (CLOUD_TEAM) connectionHealth.start();
+  botMcp: (bot) => mcpServersHost.mounted(bot), oauthClient: mcpKeys.oauthClient, brokerUrl: () => (CLOUD_TEAM ? cloudConnectedAppsBrokerUrl() || null : null), fullAccess: fullAccessForSource, onAllowlistOversized: (_botId, threadId) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: "notice: This bot's app allowlist is too large to filter its tool list. The full connected-app tool list is visible this turn; permissions are still enforced on every call. Remove some allowed tools to restore filtering.", ok: false } }); }, composio }); teamConnections.primeApps(); const connectionHealth = createConnectionHealthHost({ dataDir: CLOUD_TEAM ? DATA_DIR : null, mcpServers: () => cfg.mcpServers ?? {}, mcpOAuth, connections: teamConnections, bots: () => store.bots, botServers: (bot) => Object.keys(mcpServersHost.mounted(bot)), roster: () => teamOwners.people?.list() ?? [], personKey: (email) => personKey({ id: "", email }), personName: (email) => teamHost.people.profile(personKey({ id: "", email })).name || null, test: (name, signal) => mcpConfig.test(name, { signal, person: () => null }), asleep: () => cloudPowerNow()?.sleeping() ?? false, wokeAt: () => cloudPowerNow()?.sleptUntil() ?? null }); if (CLOUD_TEAM) connectionHealth.start();
 // OpenCode reads provider keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, …) from its environment. Wired before the first catalog probe below.
 let openCodeOrganisationManaged = (): boolean => false;
 const openCodeKeysAllowed = (): boolean => openCodeProviderKeysAllowed({
@@ -5359,9 +5360,9 @@ const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: stri
 // Not every driver stamps every item with a turnId (some ACP agents), so unstamped rows go to the thread's live turn.
 const liveTurnByThread = new Map<string, string>();
 
-function forgetTurnCheckpoint(threadId: string): void {
+function forgetTurnCheckpoint(threadId: string, expectedPin?: string): void {
   const checkpoint = turnCheckpoints.get(threadId);
-  if (!checkpoint) return;
+  if (!checkpoint || expectedPin !== undefined && checkpoint.pin !== expectedPin) return;
   turnCheckpoints.delete(threadId);
   void checkpoints.release(checkpoint.botId, checkpoint.cwd, checkpoint.pin);
 }
@@ -7745,12 +7746,15 @@ async function beginTurn(
         skills,
       );
       setup.lap("context"); if (phoneOffered && !linkLimited) integrations.phone = phoneIntegration(bot.id, threadId, dispatchClaimId);
-      if (bot.composio !== false && composio.configured(cfg) && instance.adapter.capabilities.composioMcp === true) {
-        Object.assign(integrations, await teamConnections.appsIntegrations(bot, threadId, dispatchClaimId, instance.adapter.capabilities.mcpToolsFoundByName ? "dotted" : "plain")); setup.lap("apps");
-      }
+      const { apps, customMcp: custom } = await prepareTurnMounts(
+        bot.composio !== false && composio.configured(cfg) && instance.adapter.capabilities.composioMcp === true
+          ? () => teamConnections.appsIntegrations(bot, threadId, dispatchClaimId, instance.adapter.capabilities.mcpToolsFoundByName ? "dotted" : "plain").then((mounted) => { setup.lap("apps"); return mounted; }) : undefined,
+        instance.adapter.capabilities.customMcp === true && !proactive.fence.confines(threadId) && !botApiThread(threadId)
+          ? async () => { const mounted = await mcpServersHost.prepare(bot).then(() => teamConnections.turnMcp(bot, threadId, dispatchClaimId)); setup.lap("mcp"); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id); return mounted; } : undefined,
+      );
+      if (apps) Object.assign(integrations, apps);
       // User MCP servers' tools are never pre-allowed: every call rides the normal permission flow.
-      if (instance.adapter.capabilities.customMcp === true && !proactive.fence.confines(threadId) && !botApiThread(threadId)) {
-        const custom = await mcpServersHost.prepare(bot).then(() => teamConnections.turnMcp(bot, threadId, dispatchClaimId)); setup.lap("mcp"); if (lentMcp.elsewhere(bot)) await lendingMemory?.prime(bot.id);
+      if (custom) {
         attachCustomMcp(integrations, { ...custom, ...lentMcp.mounts(bot, { botId: bot.id, threadId, generation: dispatchClaimId }) }, cfg, { botId: bot.id, threadId }, teamConnections.mcpServerApps(bot, { servers: custom, bridged: Boolean(integrations.composio), blocked: (slug) => managedPolicy.appsConnectRefusal([slug]) }));
         if (Object.keys(custom).length) Object.assign(integrations, chatAppsMcp.turnMounts(custom, bot.toolScope));
       }
@@ -8117,17 +8121,19 @@ async function beginTurn(
       const profilePrompt = integrations.agents ? PROFILE_PROMPT : "";
       const recallPrompt = integrations.agents && bot.memoryEnabled !== false ? SESSION_SEARCH_SYSTEM_PROMPT : "";
       const learnPrompt = skillAuthoring ? profilePrompt ? LEARN_RULES_PROMPT : LEARN_PROMPT : "";
-      // Wait for the snapshot right before dispatch: the engine must not edit the project until it settles.
-      if (checkpointCwd) { setup.lap("sync");
-        const before = await checkpoints.snapshot(bot.id, checkpointCwd, `turn ${threadId.slice(0, 8)}`, undefined, { pin: dispatchClaimId }); setup.lap("checkpoint");
-        if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
-          if (before) void checkpoints.release(bot.id, checkpointCwd, dispatchClaimId);
-          throw new DirectTurnSetupCancelled("turn stopped during checkpoint");
-        }
-        forgetTurnCheckpoint(threadId);
-        if (before) turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: before, pin: dispatchClaimId });
-      }
-      // One bot snapshot for the browser bearer, setupModeActive and the prompt's soul, so a soul saved mid-dispatch cannot split them.
+      const browserBot = store.bot(bot.id) ?? bot;
+      const mountedComputer = surfaceOfComputerKind(computerKind);
+      const prepared = await prepareCheckpointAndBrowser({
+        checkpoint: checkpointCwd ? () => { setup.lap("sync"); return checkpoints.snapshot(bot.id, checkpointCwd, `turn ${threadId.slice(0, 8)}`, undefined, { pin: dispatchClaimId }).then((before) => { setup.lap("checkpoint"); return before; }); } : undefined,
+        browser: !linkLimited && plan.browser && builtInBrowserEnabled(cfg) && browserBot.browser !== false && instance.adapter.capabilities.browserMcp === true
+          ? () => { setup.lap("sync"); return openBrowserBeside(() => browserIntegration(bot.id, browserBot.browserProfile, { threadId, generation: dispatchClaimId }), mountedComputer, (error) => console.warn(`[browser] thread ${threadId}: left out beside ${mountedComputer} (${redactSecretsInText(String(error), bot.id)})`)).then((opened) => { setup.lap("browser"); return opened; }); } : undefined,
+        claimIsCurrent: () => directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId),
+        releaseCheckpoint: () => { if (checkpointCwd) void checkpoints.release(bot.id, checkpointCwd, dispatchClaimId); },
+      });
+      if (!prepared) throw new DirectTurnSetupCancelled("turn stopped during pre-dispatch");
+      forgetTurnCheckpoint(threadId);
+      if (prepared.before && checkpointCwd) turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: prepared.before, pin: dispatchClaimId });
+      // Setup can outlive a soul save; the prompt and setup mode use the bot as it is after both pre-dispatch jobs settle.
       const liveBot = store.bot(bot.id);
       const setupMode =
         agentsMounted &&
@@ -8143,28 +8149,17 @@ async function beginTurn(
       if (liveBot && instance.adapter.capabilities.emailMcp === true) { const mail = emailIntegration(liveBot, { threadId, generation: dispatchClaimId }); if (mail) integrations.email = mail; }
       if (liveBot && instance.adapter.capabilities.deviceMcp === true) await lendingMemory?.prime(bot.id); const phone = liveBot && instance.adapter.capabilities.deviceMcp === true ? phones.integration(liveBot, { threadId, generation: dispatchClaimId }) : null;
       if (phone) integrations.device = phone;
-      const mountedComputer = surfaceOfComputerKind(computerKind);
-      if (
-        liveBot && !linkLimited &&
-        plan.browser &&
-        builtInBrowserEnabled(cfg) &&
-        liveBot.browser !== false &&
-        instance.adapter.capabilities.browserMcp === true
-      ) {
-        const selectedProfile = liveBot.browserProfile;
-        setup.lap("sync"); browser = await openBrowserBeside(() => browserIntegration(bot.id, selectedProfile, { threadId, generation: dispatchClaimId }),
-          mountedComputer, (error) => console.warn(`[browser] thread ${threadId}: left out beside ${mountedComputer} (${redactSecretsInText(String(error), bot.id)})`)); setup.lap("browser");
-        if (browser) integrations.browser = browser.integration;
-        if (browser) {
-          const spec = browser.spec;
-          const session = browser.session;
-          // The preview shares the profile with tool calls: claim the same browser:<session> resource, and skip the frame while another thread holds it.
-          browserCapture = async () => {
-            const owner = turnResourceOwners.get(threadId);
-            if (!owner || !claimTurnResource(owner, `browser:${session}`)) throw new Error("another thread is using this browser");
-            return browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec);
-          };
-        }
+      browser = prepared.browser;
+      if (browser) {
+        integrations.browser = browser.integration;
+        const spec = browser.spec;
+        const session = browser.session;
+        // The preview shares the profile with tool calls: claim the same browser:<session> resource, and skip the frame while another thread holds it.
+        browserCapture = async () => {
+          const owner = turnResourceOwners.get(threadId);
+          if (!owner || !claimTurnResource(owner, `browser:${session}`)) throw new Error("another thread is using this browser");
+          return browserRuntime.previewFrame(session, () => browserFrame(spec, session), spec);
+        };
       }
       if (autoPinAllowed()) {
         const claimSlot = autoVmClaims.get(threadId);
@@ -8350,7 +8345,7 @@ async function beginTurn(
       handoffs.abandon(threadId, dispatchClaimId);
       if (computerSelectionTurns.get(threadId)?.generation === dispatchClaimId) computerSelectionTurns.delete(threadId);
       clearCancelledProviderHandshake(threadId, `direct:${dispatchClaimId}`);
-      clearDirectTurnDispatch(threadId, dispatchClaimId);
+      clearDirectTurnDispatch(threadId, dispatchClaimId); forgetTurnCheckpoint(threadId, dispatchClaimId);
       revokeInternalCapabilityGeneration(threadId, dispatchClaimId);
       const ownsLatestGeneration = directTurnGenerationByThread.get(threadId) === dispatchClaimId;
       releaseTurnResources(resourceOwner);

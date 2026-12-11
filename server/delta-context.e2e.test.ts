@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1343,6 +1343,30 @@ it.skipIf(process.platform === "win32")("gives a delegated return today's fresh 
   await f.wait();
   expect(f.nativeSession()).toBe(Object.values(f.task().resumeCursors)[0]);
   expect(count(f.prompt(f.turns().at(-1)), "SETUP_SOUL_RESULT")).toBe(0);
+}), hostTimeout(90_000));
+
+it.skipIf(process.platform === "win32")("releases the checkpoint pin when Stop cancels a turn during pre-dispatch", () => fixture(async (f) => {
+  const project = join(f.dataDir, "cancel-project");
+  mkdirSync(project);
+  writeFileSync(join(project, "README.md"), "checkpoint base");
+  await f.api(`/api/bots/${f.chief.id}`, { cwd: project }, "PATCH");
+  const hold = join(f.dataDir, "cancel-git.hold");
+  const held = join(f.dataDir, "cancel-git.held");
+  await f.restart(() => {}, "SIGTERM", { PATH: [holdingGit(f.dataDir, hold, held), dirname(process.execPath)].join(delimiter) });
+  await warmUp(f);
+  const shadows = join(f.dataDir, "checkpoints", f.chief.id);
+  const shadow = join(shadows, readdirSync(shadows).find((name) => existsSync(join(shadows, name, ".git")))!, ".git");
+  const liveRefs = () => execFileSync("git", ["for-each-ref", "--format=%(refname)", "refs/omb-live"], { encoding: "utf8", env: { ...process.env, GIT_DIR: shadow } }).trim();
+
+  writeFileSync(hold, "hold");
+  f.plan[f.chief.id] = { reply: "must not dispatch" };
+  await f.send("Stop this turn while its checkpoint is held");
+  await expect.poll(() => existsSync(held), { timeout: 20_000 }).toBe(true);
+  await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
+  rmSync(hold);
+  await f.idle();
+  await expect.poll(liveRefs, { timeout: 20_000 }).toBe("");
+  expect(f.turns().filter((turn: any) => f.prompt(turn).includes("Stop this turn while its checkpoint is held"))).toHaveLength(0);
 }), hostTimeout(90_000));
 
 it("gives a Codex return the model chosen while its teammate worked", () => fixture(async (f) => {
