@@ -315,7 +315,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: (posted ?? copies[0]!).id });
     deps.wrote(target.bot, target.threadId);
     if (line.kind === "failure" || asks || (!settled.has(run.id) && routineRunNeedsReview(run))) store.patchTask(target.bot.id, target.threadId, { unread: true });
-    if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, run);
+    if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, reply.question === undefined ? run : { ...run, pushLine: undefined });
     return true;
   };
 

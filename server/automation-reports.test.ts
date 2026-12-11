@@ -1027,6 +1027,20 @@ describe("automation reports", () => {
     expect(f.notifiedLines).toEqual([line]);
   });
 
+  it("leaves the person's phone line out for a question a later quiet run settled while it was held behind a busy chat", () => {
+    const f = fixture();
+    const scheduledFor = Date.now();
+    f.busy.add(f.main);
+    const asked = f.finished("NEEDS INPUT: Reconnect Gmail?", "Inbox brief", { scheduledFor, pushLine: "Orders are in" });
+    f.reports.runSettled(asked, `turn-${asked.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: scheduledFor + 60_000 });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["done"]);
+    expect(f.notifiedLines).toEqual([undefined]);
+  });
+
   it("sends the answer to a copied card only to a run of the same bot", () => {
     const f = fixture();
     const sam = f.store.createBot({ name: "Sam" });
