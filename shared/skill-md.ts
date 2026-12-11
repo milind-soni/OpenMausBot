@@ -21,7 +21,15 @@ export interface ParsedSkill {
   compatibility?: string;
   /** Optional comma-separated frontmatter tags, normalized for browsing. */
   tags?: string[];
+  /** Claude Code: the skill is only used when the person types `/name`, never offered to the model. */
+  disableModelInvocation?: true;
   body: string;
+}
+
+/** Frontmatter booleans used by the Agent Skills / Claude Code convention (`true` / `yes` / `1`). */
+export function isTruthyFrontmatterFlag(raw: string | undefined): boolean {
+  const value = (raw ?? "").trim().toLowerCase();
+  return value === "true" || value === "yes" || value === "1";
 }
 
 /** Browsing tags: lowercase slug-ish words, short enough for chip rows. */
@@ -103,8 +111,15 @@ export function parseSkillMd(raw: string): ParsedSkill | { error: string } {
     license: fields.license || undefined,
     compatibility: fields.compatibility || undefined,
     tags: parseSkillTags(fields.tags),
+    ...(isTruthyFrontmatterFlag(fields["disable-model-invocation"]) ? { disableModelInvocation: true as const } : {}),
     body: frontmatter.body,
   };
+}
+
+export function disableModelInvocationFromSkillMd(text: string | null): true | undefined {
+  if (!text) return undefined;
+  const parsed = parseSkillMd(text);
+  return !("error" in parsed) && parsed.disableModelInvocation ? true : undefined;
 }
 
 /** The single-line `key: value` fields of a SKILL.md's frontmatter, keys lowercased; null without a frontmatter block. */

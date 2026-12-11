@@ -18,6 +18,7 @@ import { streamedReply, StreamingReplyContext } from "@/state/live-reply";
 import { downloadSnippetFile, parseFenceInfo, startsWrapped } from "../lib/code-block";
 import { markdownImageName, markdownImageOpenUrl } from "../lib/markdown-image";
 import { repairMarkdownTables } from "../lib/markdown-tables";
+import { escapeLiteralDollars, formatDisplayMathBlock } from "../lib/markdown-math";
 import { TRANSCRIPT_WINDOW_SIZE } from "../lib/transcript-window";
 import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { linkPlainPaths } from "../../shared/markdown-plain-paths";
@@ -518,43 +519,6 @@ const NO_MENTION_PEERS: readonly MentionPeer[] = [];
 
 const MARKDOWN_IMAGE = "![";
 
-const CURRENCY_DOLLAR = /(?<![$\p{L}\p{N}])(?:R|US|AU|A|CA|C|NZ|HK|SG|S|MX|NT|BZ|Z)\$(?=[ \t\u00a0]?\d)/gu;
-
-/**
- * Pandoc's rule: an opening `$` is followed by non-space, a closing `$` is preceded by non-space and not followed by a
- * digit, and the pair stays inside one paragraph.
- */
-function escapeLiteralDollars(text: string): string {
-  const display: string[] = [];
-  const hidden = text
-    .replace(/\$\$[\s\S]*?\$\$/g, (math) => `\u0000OMB_MATH_${display.push(math) - 1}\u0000`)
-    .replace(CURRENCY_DOLLAR, (sign) => `${sign.slice(0, -1)}\\$`);
-  const literal = new Set<number>();
-  const singles: number[] = [];
-  for (let i = 0; i < hidden.length; i++) {
-    if (hidden[i] === "\\") i++;
-    else if (hidden[i] === "$") singles.push(i);
-  }
-  let open: number | null = null;
-  for (const at of singles) {
-    if (open !== null) {
-      const closes = !/\s/.test(hidden[at - 1]) && !/\d/.test(hidden[at + 1] ?? "")
-        && !/\n[ \t]*\n/.test(hidden.slice(open, at));
-      if (closes) { open = null; continue; }
-      literal.add(open);
-    }
-    open = /\S/.test(hidden[at + 1] ?? "") ? at : null;
-    if (open === null) literal.add(at);
-  }
-  if (open !== null) literal.add(open);
-  let escaped = "";
-  for (let i = 0; i < hidden.length; i++) escaped += literal.has(i) ? "\\$" : hidden[i];
-  display.forEach((math, index) => {
-    escaped = escaped.split(`\u0000OMB_MATH_${index}\u0000`).join(math);
-  });
-  return escaped;
-}
-
 export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number, number>): string {
   if (!imageOffsets && !mayHoldMath(text)) return text;
   const protectedCode: Array<{ value: string; sourceOffset: number }> = [];
@@ -583,10 +547,14 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     text = text.slice(0, start) + protect(text.slice(start, end), start) + text.slice(end);
   }
   let normalized = text
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_match, math: string) => `$$\n${math}\n$$`)
+    .replace(/(?:(^|\n)([ \t]*))?\\\[([\s\S]*?)\\\]/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
+      formatDisplayMathBlock(prefix, indent, math),
+    )
     .replace(/\\\(([\s\S]*?)\\\)/g, (_match, math: string) => `$${math.trim()}$`)
     // remark-math treats flow math as a block only when the fences occupy their own lines.
-    .replace(/\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, math: string) => `$$\n${math}\n$$`);
+    .replace(/(?:(^|\n)([ \t]*))?\$\$[ \t]*([^\n][\s\S]*?)[ \t]*\$\$/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
+      formatDisplayMathBlock(prefix, indent, math),
+    );
   // An unpaired display fence makes remark-math swallow the rest of the message into one math block, so a KaTeX parse error paints the whole remainder red; escape the orphan fence.
   const fences = [...normalized.matchAll(/\$\$/g)];
   if (fences.length % 2 === 1) {
