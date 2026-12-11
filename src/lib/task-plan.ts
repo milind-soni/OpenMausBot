@@ -43,6 +43,8 @@ export interface TaskPlan {
   failed: boolean;
   /** The row that says the turn was stopped, when it was: the card says it in its foot instead. */
   stopped?: Message;
+  /** Which of the person's messages it answers, counted from the transcript's start: every attempt at one request shares it. */
+  asked: number;
 }
 
 /** One plan per turn. Rows without a turn id belong to the turn the person's last message began. */
@@ -61,14 +63,49 @@ export function taskPlans(messages: readonly Message[]): TaskPlan[] {
     const steps = planSteps(message.tool!.input) ?? [];
     const plan = plans.get(key);
     if (plan) { plan.ids.push(message.id); plan.steps = steps; latest = plan; }
-    else plans.set(key, latest = { anchorId: message.id, ids: [message.id], steps, failed: false });
+    else plans.set(key, latest = { anchorId: message.id, ids: [message.id], steps, failed: false, asked });
   }
   return [...plans.values()];
 }
 
-/** The stopped rows a plan card speaks for. A plan with no steps draws no card, so its row stays. */
-export function planStoppedIds(messages: readonly Message[]): Set<string> {
-  return new Set(taskPlans(messages).flatMap((plan) => (plan.steps.length && plan.stopped ? [plan.stopped.id] : [])));
+/** One request's plans as the chat shows them: the latest attempt's card, the earlier attempts folded above it, and the
+ * engine's technical notes (a session it rebuilt, a recovery it tried) under the card's Details. */
+export interface PlanRequest {
+  /** Oldest first: the last is the card on screen. */
+  attempts: TaskPlan[];
+  notes: Message[];
+}
+
+const NOTE = /^(recovery|notice):/;
+
+/** A status line about the engine's own machinery, which a plan card can hold: never one that asks the person to act. */
+function isTechnicalNote(message: Message): boolean {
+  const tool = message.kind === "activity" ? message.tool : undefined;
+  return Boolean(tool && NOTE.test(tool.name) && !tool.setup && !tool.rescue && !message.bugReport && tool.nameCode !== "chat.notice.savedToThread");
+}
+
+export function planRequests(messages: readonly Message[]): PlanRequest[] {
+  const requests = new Map<number, PlanRequest>();
+  for (const plan of taskPlans(messages)) {
+    const request = requests.get(plan.asked);
+    if (request) request.attempts.push(plan);
+    else requests.set(plan.asked, { attempts: [plan], notes: [] });
+  }
+  let asked = 0;
+  for (const message of messages) {
+    if (message.role === "user") asked += 1;
+    else if (isTechnicalNote(message)) requests.get(asked)?.notes.push(message);
+  }
+  return [...requests.values()];
+}
+
+/** The rows plan cards speak for: a stopped row its card's foot says, and the notes under Details. A plan with no steps
+ * draws no card, so its rows stay. */
+export function planCardRowIds(messages: readonly Message[]): Set<string> {
+  return new Set(planRequests(messages).flatMap((request) => {
+    const drawn = request.attempts.filter((plan) => plan.steps.length);
+    return drawn.length ? [...drawn.flatMap((plan) => (plan.stopped ? [plan.stopped.id] : [])), ...request.notes.map((note) => note.id)] : [];
+  }));
 }
 
 export type PlanStepState = "pending" | "running" | "completed" | "failed" | "stopped";

@@ -15,6 +15,8 @@ export declare function readStrip(value: unknown, zoom?: number): RailStrip | nu
 export interface RailLook { skin: string; paint: Record<string, string> }
 /** A look a page sent, if it is one: a skin this app knows and only a theme's own properties, each a plain value. */
 export declare function readLook(value: unknown): RailLook | null;
+/** ⌃1–9 on macOS (Ctrl alone): the place it opens, 1 to 9; null for any other key, and anywhere but macOS. */
+export declare function placeKey(input: { type?: string; key?: string; control?: boolean; meta?: boolean; alt?: boolean; shift?: boolean }, platform?: string): number | null;
 /** `window.ogb.rail`. The page beside the rail offers the button that hides and shows it: `state()` from a document is
  * that offer, and main hides the rail only beside a document that made it. `drawsFrame()` from a document says it draws
  * the window's frame, so main puts the traffic lights in its top bar; `drawsFrame(false)`, that it draws none (the
@@ -46,6 +48,11 @@ export interface ChromeRailBridge {
   /** The page beside the rail: the room it leaves for the rail in its own top bar, in its own pixels; the rail sits there
    * as a strip of tabs until that page's next document. Null: back at the window's left edge. */
   top?(room: RailStrip | null): Promise<void>;
+  /** The page beside the rail: its tabs in that page's top bar go out of sight (true) and come back with the bar's other
+   * contents. Only tabs the page asked for: the rail at the window's edge stays. */
+  tuck?(tucked: boolean): Promise<void>;
+  /** The rail's own page: ⌃1–9 on macOS, pressed on the page beside it, opens its Nth place. */
+  onPlaceKey?(callback: (place: number) => void): () => void;
   /** The rail's own page: where it sits as a strip in the window's top bar, in the window's points; null at the left edge. */
   onStrip?(callback: (strip: RailStrip | null) => void): () => void;
   /** The rail's own page: whether the page beside it has announcements new to the person; null while that page hasn't
@@ -76,4 +83,5 @@ export declare function createChromeRail(deps: {
   prefs?: () => { railHidden(): boolean; setRailHidden(hidden: boolean): void; windowFrame?(): boolean } | null;
   changed?: () => void;
   log?: (line: string) => void;
+  platform?: string;
 }): ChromeRail;

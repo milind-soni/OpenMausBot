@@ -5,7 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, RAIL_STRIP_MAX_BOTTOM, RAIL_STRIP_MAX_HEIGHT, createChromeRail, readLook, readStrip, stripAt } from "./chrome-rail.mjs";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, RAIL_STRIP_MAX_BOTTOM, RAIL_STRIP_MAX_HEIGHT, createChromeRail, placeKey, readLook, readStrip, stripAt } from "./chrome-rail.mjs";
 import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
@@ -28,20 +28,20 @@ function viewMaker() {
     const contents = Object.assign(new EventEmitter(), { mainFrame: { id: "rail-frame" }, loaded: [], sent: [], focused: 0, closed: false, opener: null,
       loadURL(url) { this.loaded.push(url); return Promise.resolve(); }, setWindowOpenHandler(handler) { this.opener = handler; },
       send(channel, ...values) { this.sent.push([channel, ...values]); }, focus() { this.focused++; }, isDestroyed() { return this.closed; }, close() { this.closed = true; } });
-    const view = { options, webContents: contents, bounds: null, background: null, setBounds(bounds) { this.bounds = bounds; }, setBackgroundColor(color) { this.background = color; } };
+    const view = { options, webContents: contents, bounds: null, background: null, visible: true, setBounds(bounds) { this.bounds = bounds; }, setBackgroundColor(color) { this.background = color; }, setVisible(on) { this.visible = on; } };
     made.push(view);
     return view;
   };
   return { made, createView };
 }
 
-function world({ wanted = true, hidden = false, frame = true, openComputer = null } = {}) {
+function world({ wanted = true, hidden = false, frame = true, openComputer = null, platform = "darwin" } = {}) {
   const { win, page, children } = appWindow();
   const { made, createView } = viewMaker();
   const state = { wanted, hidden, changes: 0 };
   const prefs = { railHidden: () => state.hidden, setRailHidden: (value) => { state.hidden = value; }, windowFrame: () => frame };
   const rail = createChromeRail({ createView, preload: "/app/preload.cjs", args: () => ["--omb-local-origin=http://127.0.0.1:8799", "--omb-company-desktop=1"], url: () => RAIL,
-    wanted: () => state.wanted, prefs: () => prefs, changed: () => { state.changes++; }, openComputer });
+    wanted: () => state.wanted, prefs: () => prefs, changed: () => { state.changes++; }, openComputer, platform });
   const handlers = new Map(), listeners = new Map();
   rail.install({ handle: (channel, handler) => handlers.set(channel, handler), on: (channel, listener) => listeners.set(channel, listener) });
   /** The page beside the rail asks, from its main frame. */
@@ -457,7 +457,7 @@ test("the rail's own page keeps its size at any zoom of this app's page (Chromiu
 
 test("every page beside the rail, from any server, gets the button's bridge, learns only whether there is a rail to hide, and says when it draws the frame; the rail's own channels stay this app's", async () => {
   const remote = pageWithPreload("https://bots.example.test", "/", (channel) => (channel === "rail:offer" ? { available: "yes", hidden: 1, places: [{ id: "home" }] } : { available: true, hidden: true }));
-  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "top", "showLook"]);
+  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "top", "showLook", "tuck"]);
   /** A value made in the page's own context, as this one sees it. */
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(await remote.bridge.rail.state()), { available: false, hidden: false }, "two plain answers, nothing else main might send");
@@ -478,7 +478,7 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   remote.hear("rail:state", { available: true, hidden: true });
   assert.deepEqual(plain(heard), [{ available: true, hidden: false }]);
   const local = pageWithPreload("http://127.0.0.1:8799", "/");
-  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "top", "showLook", "act", "onUnread", "expand", "onStrip", "onLook", "onSkin", "onFramed"]);
+  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "top", "showLook", "tuck", "act", "onUnread", "expand", "onStrip", "onLook", "onSkin", "onFramed", "onPlaceKey"]);
   const framed = [];
   const unheard = local.bridge.rail.onFramed((value) => framed.push(value));
   local.hear("rail:framed", false);
@@ -561,6 +561,51 @@ test("the rail's page that couldn't load (this app's server was restarting) load
   contents.emit("did-finish-load");
   w.rail.refresh();
   assert.equal(loads(), 3, "and the load that worked stays");
+});
+
+test("the page beside tucks its tabs away with its top bar's other contents: they fade, then go out of sight, and come back at once", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.rail.attach(w.win);
+  const [view] = w.made, tucks = () => view.webContents.sent.filter(([channel]) => channel === "rail:tucked").map(([, value]) => value);
+  w.ask("rail:tuck", true);
+  assert.equal(view.visible, true, "the rail at the window's edge is never tucked away");
+  w.ask("rail:top", { x: 80, width: 400, height: 28 });
+  w.ask("rail:tuck", false);
+  w.ask("rail:tuck", true);
+  assert.deepEqual(tucks().slice(-2), [false, true], "the rail's page hears it, to fade");
+  assert.equal(view.visible, true, "in sight while it fades");
+  t.mock.timers.tick(200);
+  assert.equal(view.visible, false);
+  w.rail.expand(true);
+  assert.equal(view.visible, true, "a sheet of the rail's still covers the window");
+  w.rail.expand(false);
+  w.ask("rail:tuck", false);
+  assert.equal(view.visible, true);
+  w.ask("rail:tuck", true);
+  t.mock.timers.tick(200);
+  w.page.emit("did-navigate");
+  assert.equal(tucks().at(-1), false, "the next document starts with nothing tucked away");
+  assert.throws(() => w.handlers.get("rail:tuck")({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, true), /only available to the page beside/);
+});
+
+test("⌃1–9 on macOS opens a place: main takes the key before the page beside and the rail's page opens it", () => {
+  const w = world();
+  w.rail.attach(w.win);
+  const [view] = w.made, keys = () => view.webContents.sent.filter(([channel]) => channel === "rail:place-key").map(([, value]) => value);
+  const press = (input) => { let prevented = false; w.page.emit("before-input-event", { preventDefault: () => { prevented = true; } }, input); return prevented; };
+  assert.equal(press({ type: "keyDown", key: "2", control: true }), true);
+  assert.equal(press({ type: "keyDown", key: "2", meta: true }), false, "⌘2 stays the page's: the second bot");
+  assert.deepEqual(keys(), [2]);
+  assert.equal(placeKey({ type: "keyDown", key: "1", control: true }, "win32"), null, "Ctrl+1–9 picks a bot off macOS");
+  assert.equal(placeKey({ type: "keyDown", key: "0", control: true }, "darwin"), null);
+  assert.equal(placeKey({ type: "keyUp", key: "1", control: true }, "darwin"), null);
+  assert.equal(placeKey({ type: "keyDown", key: "1", control: true, shift: true }, "darwin"), null);
+  const one = world({ wanted: false });
+  one.rail.attach(one.win);
+  let prevented = false;
+  one.page.emit("before-input-event", { preventDefault: () => { prevented = true; } }, { type: "keyDown", key: "1", control: true });
+  assert.equal(prevented, false, "no rail, no places: the key stays the page's");
 });
 
 test("a strip slides along its row: it starts where it was, eases out, and ends exactly where the page asked", () => {

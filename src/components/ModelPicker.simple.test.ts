@@ -555,7 +555,7 @@ describe("the model picker in Simple mode", () => {
       const tracedClasses = traced.match(/^<button class="([^"]*)"/)![1]!.split(" ");
       expect(tracedClasses).toEqual(expect.arrayContaining(["relative", "h-9", "hover:bg-ink/[0.04]"]));
       expect(tracedClasses.join(" ")).not.toContain("shadow-");
-      expect(traced).toMatch(/<svg aria-hidden="true" data-usage-outline="plenty" class="pointer-events-none absolute inset-0 size-full"/);
+      expect(traced).toMatch(/<span aria-hidden="true" data-usage-outline="plenty" class="pointer-events-none absolute inset-0 rounded-full"/);
       expect(traced).toContain('<span class="sr-only">Claude: 3% used</span>');
       expect(traced).not.toContain("data-usage-bars");
     } finally {

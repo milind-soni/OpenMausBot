@@ -388,6 +388,8 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const asked = useRef<string | null>(null);
   useEffect(() => { if (asked.current && state.places.find((place) => place.id === asked.current)?.active) asked.current = null; }, [state.places]);
   const navRef = useRef<HTMLElement>(null);
+  const openNth = useRef<(place: number) => void>(() => {});
+  useEffect(() => (chrome ? window.ogb?.rail?.onPlaceKey?.((place) => openNth.current(place)) : undefined), [chrome]);
   useEffect(() => {
     if (!more && !menu) return;
     const away = (event: MouseEvent) => {
@@ -430,6 +432,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
       else { const note = switchNote(said); if (note) setAccounts({ adding: null, note }); }
     }, done);
   };
+  openNth.current = (nth) => { const place = state.places[nth - 1]; if (place) open(place); };
   const framed = windowFramed(capabilities), draggable = capabilities.windowChrome !== "native";
   // In a framed window the rail is part of the frame: the window's own rail runs the full height, its top in the frame's
   // top bar (the traffic lights' place), so its places start under that bar. With the frame turned off, or beside a page

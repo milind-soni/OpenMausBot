@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "@/state/store";
 import { groupTranscript } from "./activity-runs";
 import { PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel";
-import { isPlanStep, planCard, planSteps, planStoppedIds, taskPlans } from "./task-plan";
+import { isPlanStep, planCard, planCardRowIds, planRequests, planSteps, taskPlans } from "./task-plan";
 
 let at = 0;
 const step = (id: string, name: string, input: string | undefined, extra: Partial<Message> = {}): Message =>
@@ -66,9 +66,24 @@ describe("one plan per turn", () => {
   it("speaks for the row that says its turn was stopped, unless it has no steps to draw", () => {
     const stopped = step("stop", PERSON_STOPPED_TURN_NAME, undefined);
     expect(taskPlans([step("p1", "TodoWrite", SECOND), stopped])[0]).toMatchObject({ failed: false, stopped: { id: "stop" } });
-    expect([...planStoppedIds([step("p1", "TodoWrite", SECOND), stopped])]).toEqual(["stop"]);
-    expect(planStoppedIds([step("p1", "TodoWrite", SECOND), text("ask", "user"), stopped]).size).toBe(0);
-    expect(planStoppedIds([step("p1", "TodoWrite", '{"todos":[]}'), stopped]).size).toBe(0);
+    expect([...planCardRowIds([step("p1", "TodoWrite", SECOND), stopped])]).toEqual(["stop"]);
+    expect(planCardRowIds([step("p1", "TodoWrite", SECOND), text("ask", "user"), stopped]).size).toBe(0);
+    expect(planCardRowIds([step("p1", "TodoWrite", '{"todos":[]}'), stopped]).size).toBe(0);
+  });
+
+  it("groups the attempts at one request, oldest first, and holds the engine's technical notes for the latest card", () => {
+    const note = step("note", "recovery: Claude Code could not reopen this conversation's session, so it started again.", undefined, { turnId: "turn-2" });
+    const signIn = step("sign-in", "notice: Claude is signed out.", undefined, { tool: { name: "notice: Claude is signed out.", ok: true, setup: true } });
+    const messages = [
+      text("ask", "user"), step("p1", "TodoWrite", SECOND), step("stop1", PERSON_STOPPED_TURN_NAME, undefined),
+      note, signIn, step("p2", "TodoWrite", SECOND, { turnId: "turn-2" }), step("stop2", PERSON_STOPPED_TURN_NAME, undefined, { turnId: "turn-2" }),
+      text("next", "user"), step("p3", "TodoWrite", FIRST, { turnId: "turn-3" }),
+    ];
+    const requests = planRequests(messages);
+    expect(requests.map((request) => request.attempts.map((plan) => plan.anchorId))).toEqual([["p1", "p2"], ["p3"]]);
+    expect(requests[0]!.notes.map((one) => one.id), "a note asking the person to act stays its own row").toEqual(["note"]);
+    expect([...planCardRowIds(messages)].sort()).toEqual(["note", "stop1", "stop2"]);
+    expect(planCardRowIds([text("ask", "user"), step("p1", "TodoWrite", '{"todos":[]}'), note]).size, "no card, no fold").toBe(0);
   });
 
   it("stands in the transcript once, out of the folded steps", () => {

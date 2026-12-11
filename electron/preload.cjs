@@ -83,6 +83,11 @@ if (isLocalPage) ipcRenderer.on("rail:strip", (_event, strip) => { railStrip = r
 const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
 let railUnread = null;
 if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
+// The rail's own page fades out while the page beside tucks its tabs away, before main hides its view.
+if (isLocalPage) ipcRenderer.on("rail:tucked", (_event, tucked) => {
+  document.documentElement?.setAttribute?.("data-rail-tucked-ready", "");
+  document.documentElement?.toggleAttribute?.("data-rail-tucked", tucked === true);
+});
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -285,6 +290,8 @@ const bridge = {
     // rail sits there as a strip of tabs, or back at the window's left edge.
     top: (room) => ipcRenderer.invoke("rail:top", room && typeof room === "object" ? { x: Number(room.x), y: Number(room.y ?? 0), width: Number(room.width), height: Number(room.height) } : null),
     showLook: (look) => ipcRenderer.send("rail:look", look),
+    // The tabs it asked for in its top bar go out of sight (true) while that bar's other contents are, and come back.
+    tuck: (tucked) => ipcRenderer.invoke("rail:tuck", tucked === true),
     ...(isLocalPage ? {
       act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
         ? ipcRenderer.invoke("rail:act", action) : Promise.reject(new Error("Choose what to open.")),
@@ -309,6 +316,11 @@ const bridge = {
         const handler = (_event, framed) => cb(framed === true);
         ipcRenderer.on("rail:framed", handler);
         return () => ipcRenderer.removeListener("rail:framed", handler);
+      },
+      onPlaceKey: (cb) => {
+        const handler = (_event, place) => { if (Number.isInteger(place) && place >= 1 && place <= 9) cb(place); };
+        ipcRenderer.on("rail:place-key", handler);
+        return () => ipcRenderer.removeListener("rail:place-key", handler);
       },
     } : {}),
   },

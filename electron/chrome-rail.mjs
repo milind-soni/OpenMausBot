@@ -82,6 +82,15 @@ export function readLook(value) {
   return paint.every(allowed) ? { skin: value.skin, paint: Object.fromEntries(paint) } : null;
 }
 
+/** How long the rail's page takes to fade out (styles.css) before its tucked view goes out of sight. */
+const TUCK_FADE_MS = 200;
+
+/** ⌃1–9 on macOS, where ⌘1–9 picks a bot: the place it opens. Elsewhere Ctrl+1–9 is the bots' key, so none. */
+export function placeKey(input, platform = process.platform) {
+  if (platform !== "darwin" || input?.type !== "keyDown" || !input.control || input.meta || input.alt || input.shift) return null;
+  return typeof input.key === "string" && /^[1-9]$/.test(input.key) ? Number(input.key) : null;
+}
+
 /** Chromium's net::ERR_ABORTED: a load replaced by another, not a page that failed. */
 const ABORTED = -3;
 
@@ -100,7 +109,7 @@ const ABORTED = -3;
  * (railPlaces: everyone has one); `args()`: the preload's arguments, as the window's own page gets them; `prefs()`:
  * where this desktop keeps the person's choice to hide it; `changed()`: the rail came or went beside the page.
  */
-export function createChromeRail({ createView, preload, args, url, wanted, prefs = () => null, changed = () => {}, log = () => {}, openComputer = null }) {
+export function createChromeRail({ createView, preload, args, url, wanted, prefs = () => null, changed = () => {}, log = () => {}, openComputer = null, platform = process.platform }) {
   let view = null, win = null, shown = false, expanded = false, held = false;
   // The rail's page didn't load (this app's server was restarting): it loads again at the next refresh, or it stays a blank strip.
   let unloaded = false;
@@ -108,8 +117,9 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   let framed = true, frameGrace = null;
   // The document beside the rail offered its button; a new one may still (`grace`); the page stopped responding.
   let offered = false, grace = null, hung = false, told = "";
-  // The room the document beside leaves for the rail in its top bar, while it asks for the rail there.
-  let strip = null;
+  // The room the document beside leaves for the rail in its top bar, while it asks for the rail there; tucked away with
+  // that bar's other contents, and out of sight (`veiled`) once the rail's page has faded.
+  let strip = null, tucked = false, veiled = false, veilTimer = null;
   // How the page beside looks, told again to a rail's page that loads after that page said it: the skin main hears from
   // any of its documents, and the whole look its document told, which wins until the next document.
   let skin = null, look = null;
@@ -127,6 +137,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     if (!view || !shown || !alive()) return;
     const [width, height] = win.getContentSize();
     const at = stripAt(strip, slide && { from: slide.from, done: (Date.now() - slide.began) / STRIP_SLIDE_MS });
+    view.setVisible?.(!(veiled && at && !expanded));
     if (at && !expanded) view.setBounds({ x: Math.min(at.x, width), y: Math.min(at.y, height), width: Math.max(0, Math.min(at.width, width - at.x)), height: Math.max(0, Math.min(at.height, height - at.y)) });
     else view.setBounds({ x: 0, y: 0, width: expanded ? width : Math.min(CHROME_RAIL_WIDTH, width), height });
   };
@@ -146,6 +157,14 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     page()?.send("rail:state", state);
   };
   const stopGrace = () => { clearTimeout(grace); grace = null; };
+  const tuck = (on) => {
+    if (on === tucked) return;
+    tucked = on;
+    clearTimeout(veilTimer); veilTimer = null;
+    rail.send("rail:tucked", on);
+    if (on) veilTimer = setTimeout(() => { veilTimer = null; veiled = true; layout(); }, TUCK_FADE_MS);
+    else { veiled = false; layout(); }
+  };
   const startGrace = () => {
     stopGrace();
     grace = setTimeout(() => { grace = null; rail.refresh(); }, RAIL_OFFER_GRACE_MS);
@@ -167,6 +186,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
   /** The page beside the rail has another document, or lost the one it had. */
   const nextDocument = () => {
     if (strip) { strip = null; rail.send("rail:strip", null); }
+    tuck(false);
     const keep = hidden();
     offered = false; hung = false; told = "";
     // The next document tells its own look, or its skin alone; the last one's theme isn't its.
@@ -190,7 +210,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     contents.on("will-navigate", stay);
     contents.on("will-redirect", stay);
     contents.on("render-process-gone", () => { log("chrome rail: its page went away; loading it again"); void contents.loadURL(url()).catch(() => {}); });
-    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); const now = worn(); if (now) contents.send("rail:look", now); contents.send("rail:unread", unread); contents.send("rail:strip", strip); });
+    contents.on("did-finish-load", () => { contents.send("rail:framed", framed); const now = worn(); if (now) contents.send("rail:look", now); contents.send("rail:unread", unread); contents.send("rail:strip", strip); contents.send("rail:tucked", tucked); });
     // Only a load's failing says so: the error page that replaces it finishes loading too.
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) unloaded = true; });
     load(contents);
@@ -200,7 +220,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
     /** The window the rail stands beside: its size moves the rail, and each of its documents gets the room again. */
     attach(next) {
       win = next;
-      shown = false; expanded = false; held = false; offered = false; hung = false; told = ""; strip = null;
+      shown = false; expanded = false; held = false; offered = false; hung = false; told = ""; strip = null; tucked = false; veiled = false;
       skin = null; look = null;
       framed = prefs()?.windowFrame?.() !== false;
       // The window's first document has the same time as any other to offer the button and to draw the frame.
@@ -217,10 +237,17 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
       // Electron 43 reports an error page that replaced the document here, not as did-navigate.
       contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) nextDocument(); });
       contents.on("unresponsive", () => { hung = true; rail.refresh(); });
+      // Main takes ⌃1–9 before the page beside (where Ctrl is the bots' key off macOS), and the rail's page opens that place.
+      contents.on("before-input-event", (event, input) => {
+        const place = placeKey(input, platform);
+        if (place === null || !shown || !view) return;
+        event.preventDefault();
+        rail.send("rail:place-key", place);
+      });
       contents.on("responsive", () => { hung = false; rail.refresh(); });
       win.once("closed", () => {
         if (view && !view.webContents.isDestroyed()) view.webContents.close?.({ waitForBeforeUnload: false });
-        stopGrace(); stopSlide(); clearTimeout(frameGrace); frameGrace = null;
+        stopGrace(); stopSlide(); clearTimeout(frameGrace); frameGrace = null; clearTimeout(veilTimer); veilTimer = null;
         view = null; win = null; shown = false; expanded = false; offered = false;
       });
       rail.refresh();
@@ -314,6 +341,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
           slide = { from: strip, began: Date.now(), timer: setInterval(() => { if (!alive() || Date.now() - slide.began >= STRIP_SLIDE_MS) stopSlide(); layout(); }, 16) };
         }
         strip = next;
+        if (!strip) tuck(false);
         if (moved) { rail.refresh(); if (shown) tellPage(); }
         layout();
         rail.send("rail:strip", strip);
@@ -322,6 +350,12 @@ export function createChromeRail({ createView, preload, args, url, wanted, prefs
       ipcMain.on("rail:look", (event, value) => {
         const next = pageBeside(event) ? readLook(value) : null;
         if (next) { look = next; tellLook(); }
+      });
+      // Security: a page beside tucks away only the tabs it asked for in its own top bar, which a room of a point wide
+      // already could; the rail at the window's edge, and its sheets, stay in sight.
+      ipcMain.handle("rail:tuck", (event, on) => {
+        if (!pageBeside(event)) throw new Error("rail:tuck is only available to the page beside the window's rail");
+        tuck(on === true);
       });
       ipcMain.handle("rail:draws-frame", (event, drawn) => {
         if (!pageBeside(event)) throw new Error("rail:draws-frame is only available to the page beside the window's rail");

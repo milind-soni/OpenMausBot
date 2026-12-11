@@ -133,6 +133,30 @@ describe("a cancelled turn", () => {
     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "editMessage", messageId: "ask" }));
   });
 
+  it("shows only the latest attempt's card, folds the earlier one into a grey row and the engine's note under Details", () => {
+    const plan = "- [x] Export\n- [~] Match\n- [ ] Flag";
+    const note = "Claude Code could not reopen this conversation's session, so it started again from the chat.";
+    render({ ...bot, messages: [
+      ask,
+      { id: "plan1", role: "bot", kind: "activity", at: 2, turnId: "t1", tool: { name: "TodoWrite", ok: true, input: plan } },
+      { id: "cancel1", role: "bot", kind: "activity", at: 3, turnId: "t1", tool: { name: "stopped: You stopped this.", ok: true } },
+      { id: "note", role: "bot", kind: "activity", at: 4, turnId: "t2", tool: { name: `recovery: ${note}`, ok: true } },
+      { id: "plan2", role: "bot", kind: "activity", at: 5, turnId: "t2", tool: { name: "TodoWrite", ok: true, input: plan } },
+      { id: "cancel2", role: "bot", kind: "activity", at: 6, turnId: "t2", tool: { name: "stopped: You stopped this.", ok: true } },
+    ] });
+    expect(host.querySelectorAll("[data-task-plan]")).toHaveLength(1);
+    const earlier = host.querySelector<HTMLButtonElement>("[data-plan-earlier] button")!;
+    expect(earlier.textContent).toBe("1 earlier attempt");
+    expect(host.textContent!.split("You stopped this.")).toHaveLength(2);
+    const details = host.querySelector("[data-plan-details]")!;
+    expect(details.textContent).toContain(note);
+    expect(host.textContent!.split(note), "the note is said once, under Details").toHaveLength(2);
+    const retry = host.querySelector("[data-plan-retry]")!;
+    expect(retry.classList.contains("bot-button"), "Retry is the bot's own filled button").toBe(true);
+    flushSync(() => earlier.click());
+    expect(host.querySelectorAll("[data-task-plan]")).toHaveLength(2);
+  });
+
   it("offers Retry only on the latest turn, and not while the bot is busy", () => {
     const task = bot.tasks![0]!;
     render({

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 
 const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, admin: true as boolean | null, team: false, state: {} as Record<string, unknown>, dispatch: vi.fn() }));
 vi.mock("react", async (original) => ({
@@ -75,6 +76,10 @@ const itemWords = (node: ReactElement<Props>) => (node.type === NewBotItems ? "N
 function plusMenu(admin: boolean | null, team = false) {
   return openPlusMenu(admin, team).filter(item).map(itemWords);
 }
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("the sidebar's + menu", () => {
   it("offers a new bot, a department, templates and Import… to someone who can make one, and while that isn't known yet", () => {

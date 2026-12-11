@@ -15,10 +15,8 @@ export const SIMPLE_TOP_BUTTON = `${SIMPLE_TOP} ${ELEVATED_CONTROL} ${ELEVATED_H
 export const SIMPLE_TOP_TOGGLE = `${SIMPLE_TOP} ${ELEVATED_CONTROL} ${ELEVATED_TINT} ${SIMPLE_TOP_FOCUS}`;
 
 const SIMPLE_DESK = "flex size-8 shrink-0 items-center justify-center rounded-full";
-/** Everyone and Inbox at the top of Simple's sidebar on a computer. */
+/** Everyone, Inbox and New at the top of Simple's sidebar on a computer: neutral, so Send stays the one filled button. */
 export const SIMPLE_DESK_BUTTON = `${SIMPLE_DESK} text-ink/90 ${ELEVATED_CONTROL} ${ELEVATED_HOVER} ${SIMPLE_TOP_FOCUS}`;
-/** New beside them: the one filled button of the sidebar. */
-export const SIMPLE_DESK_NEW = `${SIMPLE_DESK} bg-accent text-accent-ink hover:brightness-110 ${SIMPLE_TOP_FOCUS}`;
 /** Whether Simple's sidebar opens on its framed window's corner (the rail's button, Inbox, Search and New) instead of a top
  * row: not on the phone's list, nor while the sidebar shows only avatars. */
 export function sidebarCorner({ framed, advanced, phone, icons }: { framed: boolean; advanced: boolean; phone: boolean; icons: boolean }): boolean {

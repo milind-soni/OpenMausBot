@@ -40,6 +40,7 @@ import { tilesClearCorner } from "./SidebarTiles";
 import { NotificationRail } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
 import { WindowFrameBar } from "./WindowFrameBar";
+import { closeEdges, readEdgePull, setEdgePin } from "@/lib/edge-pull";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
@@ -225,6 +226,21 @@ describe("the window frame's top bar", () => {
     fixture.update = { status: "downloaded", version: "0.1.176" };
     await mount(createElement(WindowFrameBar, { sidebarUpdate: false }));
     expect(bar()!.querySelector("[data-update-indicator='downloaded']")).not.toBeNull();
+  });
+
+  it("in Simple, while its contents are away, the whole strip is the push (no drag region, which hides the cursor); back, it drags again", async () => {
+    setAdvancedMode(false);
+    closeEdges();
+    try {
+      await mount(createElement(WindowFrameBar));
+      expect(bar()!.hasAttribute("data-window-drag")).toBe(false);
+      expect(bar()!.getAttribute("data-edge-handle")).toBe("top");
+      await act(async () => { bar()!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })); bar()!.dispatchEvent(new PointerEvent("pointerenter")); });
+      expect(readEdgePull().arming).toBe("top");
+      await act(async () => setEdgePin("top", true));
+      expect(bar()!.hasAttribute("data-window-drag")).toBe(true);
+      expect(bar()!.hasAttribute("data-edge-handle")).toBe(false);
+    } finally { closeEdges(); }
   });
 
   it("in Simple the rail foot's entries sit just before Settings, in the bar's button look; Advanced leaves them on the rail", async () => {
