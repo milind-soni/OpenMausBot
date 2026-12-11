@@ -16,17 +16,17 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14888,
-  "src/state/store.tsx": 3240,
+  "server/index.ts": 14694,
+  "src/state/store.tsx": 3238,
   "electron/main.mjs": 3107,
   "server/store.ts": 2240,
-  "src/components/Sidebar.tsx": 1616,
+  "src/components/Sidebar.tsx": 1613,
   "server/drivers/claude.ts": 1793,
   "server/drivers/acp/core.ts": 1514,
   "server/drivers/codex.ts": 1570,
   "server/routines.ts": 1528,
   "src/components/ComputerPanel.tsx": 1771,
-  "src/components/RoutineCalendarPage.tsx": 1455,
+  "src/components/RoutineCalendarPage.tsx": 1445,
   "server/config.ts": 1191,
   "src/components/ChatView.tsx": 1178,
   "server/routine-requests.ts": 1445,
@@ -41,7 +41,6 @@ const LINES: Record<string, number> = {
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
   "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
-  "src/components/ChatMarkdown.tsx": 1017,
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
 

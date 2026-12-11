@@ -55,7 +55,12 @@ export function writeGenerationFile(dataDir: string, mark: GenerationMark, sync:
   const line = Buffer.from(generationLine(mark), "utf8");
   const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT, 0o600);
   try {
-    writeSync(fd, line, 0, line.length, 0);
+    let offset = 0;
+    while (offset < line.length) {
+      const written = writeSync(fd, line, offset, line.length - offset, offset);
+      if (written === 0) throw new Error("registry.generation write made no progress");
+      offset += written;
+    }
     ftruncateSync(fd, line.length);
     if (sync) fsyncSync(fd);
   } finally {
