@@ -50100,7 +50100,9 @@
       "app.liveHeld.tooManyFiles": "b2bb15b6e645df366e51e90c5db787b0fcdb47d19d0f60d14a11aafffa7e1241",
       "app.liveHeld.noIndex": "11fd3cc6f76dc99e7653998bbb617cb1015faafdc757b7193a0c3d50b41308e5",
       "app.liveHeld.missing": "e92c4c22dd7ff80bad79fe97d72b932d8935f5ce39f1b228c6b5a42f672636b3",
-      "app.liveHeld.told": "7284e7cd9c671513345d4681f05df767a47a35b66b1df1f69d7927f3d9ded78e"
+      "app.liveHeld.told": "7284e7cd9c671513345d4681f05df767a47a35b66b1df1f69d7927f3d9ded78e",
+      "folder.dropOut": "c6f8b1e1fd1080d1606d627800a3a2a77f4e70996d3d458c40917b9ee48f16fd",
+      "native.splash.restoringBackup": "6213aa486f525ef5b6021b57b0aac0117d966ce60881175e7ff3a8631e991bd4"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

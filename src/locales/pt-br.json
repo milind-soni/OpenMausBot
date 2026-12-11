@@ -6638,6 +6638,8 @@
   "backup.importPassword": "Senha deste backup",
   "backup.validate": "Validar backup",
   "backup.validating": "Validando backup…",
+  "backup.uploading": "Enviando backup… {percent}%",
+  "backup.requestCut": "O servidor não concluiu esta solicitação (erro {status}). Verifique a conexão e tente novamente.",
   "backup.preview": "Backup validado",
   "backup.date": "Criado em",
   "backup.version": "Versão do app",

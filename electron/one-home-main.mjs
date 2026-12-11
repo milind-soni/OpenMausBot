@@ -5,10 +5,9 @@
 // moved to is gone while My Cloud is another (`gone`). The person's own
 // choice to keep this computer's bots here (Settings → MausBot Cloud, Advanced) is kept beside the journal.
 import { createHash } from "node:crypto";
-import { createReadStream, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
 
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
 import { choosable, createBotMove } from "./bot-move-main.mjs";
@@ -18,6 +17,7 @@ import { createMoveLease } from "./move-lease.mjs";
 import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
 import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
+import { uploadInParts } from "./backup-upload-parts.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
 import { awayIn, createOneHome, moveHolds, parseJournal, underWay } from "./one-home.mjs";
 import { heldInProfile, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
@@ -37,6 +37,8 @@ const BACK_LABEL = "Move to this computer";
 const LINK_LABEL = "MausBot MCP link";
 /** How long this computer's server may take to take in, or open, a backup brought from My Cloud. */
 const BACKUP_MS = 60 * 60_000;
+/** One part of a backup's upload to this computer's server. */
+const PART_MS = 4 * 60_000;
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -228,8 +230,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const backupLocal = {
     // A preview unpacks the whole backup, as long as its upload may take: a big one is not cut short and taken again.
     json: (method, route, body) => local.call(method, route, body, BACKUP_MS),
-    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(BACKUP_MS), ...patience(BACKUP_MS),
-      headers: { "content-type": "application/octet-stream", "content-length": String(bytes) }, body: Readable.toWeb(createReadStream(file)) })),
+    // In parts: the server ends one request that takes over five minutes to arrive, as a large backup's would.
+    upload: (file, bytes) => uploadInParts(file, bytes, async (route, part) => answer(await localRequest(route, { method: "PUT", signal: AbortSignal.timeout(PART_MS), ...patience(PART_MS),
+      headers: { "content-type": "application/octet-stream", "content-length": String(part.length) }, body: part })),
+      { drop: (route) => localRequest(route, { method: "DELETE", signal: AbortSignal.timeout(30_000) }) }),
   };
   const again = createHomeAgain({
     async exportGrant() {
