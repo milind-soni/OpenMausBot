@@ -1423,13 +1423,13 @@ export function RoutineEditor({
   routine,
   bots,
   lockedBotId, initialBotId,
-  defaultRunOn, plain,
+  defaultRunOn, plain, routinesOnly,
   onClose,
 }: {
   routine?: Routine;
   bots: Bot[];
   lockedBotId?: string; initialBotId?: string;
-  defaultRunOn?: RoutineRunOn; plain?: boolean;
+  defaultRunOn?: RoutineRunOn; plain?: boolean; routinesOnly?: boolean;
   onClose: () => void;
 }) {
   const at = routine?.schedule.type === "once"
@@ -1441,5 +1441,5 @@ export function RoutineEditor({
       : routine?.schedule.type === "cron"
         ? routine.nextRunAt ?? nextHour()
       : nextHour();
-  return <EventEditor seed={{ kind: "routine", at, durationMinutes: routine?.durationMinutes ?? 30, botIds: lockedBotId ? [lockedBotId] : routine ? [routine.botId] : initialBotId ? [initialBotId] : bots.length === 1 ? [bots[0]!.id] : [], routine }} bots={bots} lockedBotId={lockedBotId} defaultRunOn={defaultRunOn} plain={plain} onClose={onClose} onSavedCall={() => {}} />;
+  return <EventEditor seed={{ kind: "routine", at, durationMinutes: routine?.durationMinutes ?? 30, botIds: lockedBotId ? [lockedBotId] : routine ? [routine.botId] : initialBotId ? [initialBotId] : bots.length === 1 ? [bots[0]!.id] : [], routine }} bots={bots} lockedBotId={lockedBotId} defaultRunOn={defaultRunOn} plain={plain} routinesOnly={routinesOnly} onClose={onClose} onSavedCall={() => {}} />;
 }
