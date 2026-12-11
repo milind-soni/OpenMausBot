@@ -290,6 +290,29 @@ test("this computer's own page keeps its permissions through the same handlers",
   assert.equal(check("clipboard-read", "https://other.example", { isMainFrame: true }, local), false);
 });
 
+test("display capture on this computer's page does not ask macOS for the microphone, while audio requests do", async () => {
+  const asked = [];
+  const local = { getURL: () => LOCAL_PAGE };
+  const handlers = appPermissionHandlers({
+    rendererOrigin: () => LOCAL_ORIGIN,
+    mainContents: () => local,
+    cloudHomeOrigin: () => null,
+    systemMicrophone: () => "not-determined",
+    askSystemMicrophone: () => {
+      asked.push("microphone");
+      return Promise.resolve(true);
+    },
+  });
+  const request = (details) => new Promise((resolve) => {
+    handlers.request(local, "media", resolve, { requestingUrl: LOCAL_PAGE, isMainFrame: true, ...details });
+  });
+  assert.equal(await request({ mediaTypes: [] }), true, "display capture stays allowed");
+  assert.deepEqual(asked, [], "display-only media never asks for the system microphone");
+  assert.equal(await request({ mediaTypes: ["audio"] }), true, "explicit audio array asks");
+  assert.equal(await request({ mediaType: "audio" }), true, "explicit mediaType audio asks");
+  assert.deepEqual(asked, ["microphone", "microphone"]);
+});
+
 test("the app installs these handlers, with its one rule for My Cloud and a wait for the saved sign-in", () => {
   const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(main, /setPermissionRequestHandler\(appPermissions\.request\)/);
