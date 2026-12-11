@@ -42,7 +42,7 @@ function room(options: { threadId?: string; shared?: { messages: Map<string, Mes
   /** How a teammate's report reads now, when it no longer reads as it did. */
   const reports = new Map<string, string>();
   const transcript = createRoomTranscript({
-    store: { messagesFor: (id) => threads.get(id) ?? [] },
+    store: { messagesFor: (id) => threads.get(id) ?? [], groupByThread: () => undefined },
     teammateReportContext: (requestId) => reports.get(requestId) ?? `[report ${requestId}]`,
   });
   // `env: {}`: the developer's own OMB_ROOM_SESSIONS must not decide a test.
