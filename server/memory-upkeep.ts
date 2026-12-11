@@ -4,13 +4,13 @@ import { join } from "node:path";
 import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, newCandidates, parseCandidates, parseRuleSignals, ruleStated, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn, type RuleSignal } from "./memory-capture.ts";
+import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, missedRules, newCandidates, parseCandidates, parseRuleSignals, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn, type RuleSignal } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
 import { mergeTopicText } from "./memory-topics.ts";
 import { isForgotten } from "./profile-learned.ts";
-import { mergeUsualAsks, otherUsualLines, parseUsualAsks, renderUsualAsks, USUAL_ASKS_FILE } from "./usual-asks.ts";
+import { nextUsualAsks, parseUsualAsks, USUAL_ASKS_FILE } from "./usual-asks.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
@@ -494,15 +494,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const signals = parseRuleSignals(answer);
     // A reminder that fails to queue must never cost the batch its facts.
     try {
-      conversations.forEach((conversation, i) => {
-        if (!still[i] || conversation.turns.some((turn) => turn.room)) return;
-        const turnIds = conversation.turns.flatMap((turn) => turn.turnId ?? []);
-        if (deps.skillChangedIn?.(id, conversation.threadId, turnIds)) return;
-        for (const signal of signals) {
-          if ((signal.from ?? (conversations.length === 1 ? i + 1 : 0)) !== i + 1) continue;
-          if (ruleStated(signal, conversation.turns) && !heldBySkill([signal.evidence], skillTexts)) deps.missedRule?.(id, signal);
-        }
-      });
+      const changed = (threadId: string, turnIds: readonly string[]) => deps.skillChangedIn?.(id, threadId, turnIds) ?? false;
+      for (const rule of missedRules(conversations, still, signals, skillTexts, changed)) deps.missedRule?.(id, rule);
     } catch (error) {
       log(`memory upkeep: could not queue a missed rule for ${id}: ${(error as Error).message}`);
     }
@@ -855,8 +848,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       }));
       const { kept } = candidates.length ? fileCandidates(botId, candidates, { source, via: "dream" }) : { kept: [] };
       const usualBefore = readRaw(botId, usualPath);
-      const asks = mergeUsualAsks(parseUsualAsks(usualBefore ?? ""), dreamt.usual.map((item) => ({ text: item.text, count: item.from.length })), dreamt.declined.map((item) => item.text), today);
-      const usualAfter = asks.length || usualBefore !== null ? renderUsualAsks(asks, otherUsualLines(usualBefore ?? "")) : usualBefore;
+      const usualAfter = nextUsualAsks(usualBefore, dreamt.usual.map((item) => ({ text: item.text, count: item.from.length })), dreamt.declined.map((item) => item.text), today);
       if (usualAfter !== usualBefore) {
         try {
           writeMemoryTopic(botId, USUAL_ASKS_FILE, usualAfter!);

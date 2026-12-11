@@ -275,6 +275,16 @@ const ruleWords = (text: string) => new Set((foldForMatch(text).match(/[\p{L}\p{
 
 /** Whether one of `skillTexts` already holds the rule a quote states: at least seven in ten of its words, and three or
  * more, are in one skill. A rule for one kind of task kept in its skill is not a memory too. */
+/** Rules the person stated in a batch's 1:1 conversations that no skill holds and the bot did not act on in those turns. */
+export function missedRules(conversations: readonly CaptureBatch[], still: readonly boolean[], signals: readonly RuleSignal[], skillTexts: readonly string[], skillChangedIn: (threadId: string, turnIds: readonly string[]) => boolean): RuleSignal[] {
+  return conversations.flatMap((conversation, i) => {
+    if (!still[i] || conversation.turns.some((turn) => turn.room)) return [];
+    if (skillChangedIn(conversation.threadId, conversation.turns.flatMap((turn) => turn.turnId ?? []))) return [];
+    return signals.filter((signal) => (signal.from ?? (conversations.length === 1 ? i + 1 : 0)) === i + 1
+      && ruleStated(signal, conversation.turns) && !heldBySkill([signal.evidence], skillTexts));
+  });
+}
+
 export function heldBySkill(quotes: readonly string[], skillTexts: readonly string[]): boolean {
   const skills = skillTexts.map(ruleWords);
   return quotes.some((quote) => {

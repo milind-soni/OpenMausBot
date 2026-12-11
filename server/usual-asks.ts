@@ -60,3 +60,9 @@ export function offered(asks: readonly UsualAsk[]): UsualAsk[] {
     .sort((a, b) => b.seen - a.seen || b.last.localeCompare(a.last))
     .slice(0, MAX_OFFERED);
 }
+
+/** The usual-asks file after a dream: unchanged when there is nothing to keep and no file yet. */
+export function nextUsualAsks(before: string | null, found: readonly { text: string; count: number }[], declined: readonly string[], today: string): string | null {
+  const asks = mergeUsualAsks(parseUsualAsks(before ?? ""), found, declined, today);
+  return asks.length || before !== null ? renderUsualAsks(asks, otherUsualLines(before ?? "")) : before;
+}
