@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { windowBackground, windowChromeOptions } from "./window-chrome.mjs";
+import { lightsInBar, windowBackground, windowChromeOptions } from "./window-chrome.mjs";
 
 describe("window chrome", () => {
   it("uses inset traffic lights on macOS", () => {
     expect(windowChromeOptions("darwin")).toEqual({
       titleBarStyle: "hiddenInset",
-      trafficLightPosition: { x: 12, y: 7 },
+      trafficLightPosition: { x: 12, y: 13 },
     });
+  });
+
+  it("centres the traffic lights in the frame's 40px top bar, and in an older page's 28px one", () => {
+    expect(lightsInBar(40)).toEqual({ x: 12, y: 13 });
+    expect(lightsInBar(undefined), "an older page doesn't say its bar's height").toEqual({ x: 12, y: 7 });
+    expect(lightsInBar(400), "never lower than this release's bar").toEqual({ x: 12, y: 13 });
   });
 
   it("hides the native title bar on Windows; caption buttons are renderer-drawn", () => {

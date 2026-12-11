@@ -9,11 +9,11 @@ import { DEFAULT_PROFILE } from "./clean-workspace.mjs";
  * @param {{
  *   home: { refresh(): Promise<{ kind: string }>, show(options?: object): Promise<unknown>, opensNow(ask: unknown): boolean | null },
  *   places: { remembered(): any, remember(place: null): void },
- *   profiles: { open(id: string): Promise<boolean | null> } | null,
+ *   profiles: { open(id: string): Promise<boolean | null>, stayed?(): string | null } | null,
  *   server(id: string): Promise<boolean | "own" | "sign-in">,
  *   log?(line: string): void,
  * }} deps `home`: the home window. `profiles`: the workspaces of this computer's own, null where there are
- * none. `server(id)`: opens the server saved by hand under that id without a dialog, false when it isn't saved or doesn't
+ * none; `stayed()`, the one that is this computer's own copy now (one-home-stayed.mjs), opens when nothing else is remembered. `server(id)`: opens the server saved by hand under that id without a dialog, false when it isn't saved or doesn't
  * answer in a short wait, "sign-in" when it answers but this app isn't signed in there, "own" when it is this computer's
  * own server (saved-server.mjs reopenSavedServerAtLaunch).
  * @returns {Promise<"remembered" | "cloud" | "this-mac" | "home">} where the window went: the remembered place, My Cloud
@@ -21,8 +21,11 @@ import { DEFAULT_PROFILE } from "./clean-workspace.mjs";
  */
 export async function openStartPlace({ home, places, profiles, server, log = () => {} }) {
   const { kind } = await home.refresh();
-  const last = places.remembered();
+  const stayed = profiles?.stayed?.() ?? null;
+  const last = places.remembered() ?? (stayed ? { profile: stayed } : null);
   if (!last) { await home.show(); return "home"; }
+  // This computer's own copy needs no sign-in: it opens as This Mac does, whoever is signed in.
+  if (stayed && last.profile === stayed && (await profiles.open(stayed)) === true) return "remembered";
   // A server saved by hand belongs to this computer, not to an account: it reopens even when nobody is signed in.
   const saved = typeof last.server === "string" ? await server(last.server).catch(() => false) : false;
   if (saved === true) return "remembered";
