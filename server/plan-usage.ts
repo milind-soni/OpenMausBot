@@ -386,6 +386,12 @@ function unexpectedUsage(driver: PlanDriver): string {
   return `${PRODUCT_NAME[driver]} returned an unexpected usage response`;
 }
 
+/** 429 is the provider turning usage reads away for a while (another app reading the same login counts too), not a new answer format. */
+function failedRead(driver: PlanDriver, status: number): string {
+  if (status === 429) return `${PRODUCT_NAME[driver]} is limiting how often usage can be read; try again in a few minutes`;
+  return status === 0 || status >= 500 ? couldNotReach(driver) : unexpectedUsage(driver);
+}
+
 function claudeRoot(body: unknown): Record<string, unknown> | null {
   const root = asRecord(body);
   if (!root) return null;
@@ -813,9 +819,7 @@ async function fetchClaude(account: PlanAccount, token: string, deps: PlanUsageD
     "anthropic-beta": "oauth-2025-04-20",
   }, deps.timeoutMs ?? PROVIDER_TIMEOUT_MS);
   if (authRejected(result.status)) return errorRow(account, signInAgain("claude"));
-  if (!result.ok || result.body === null || typeof result.body !== "object") {
-    return errorRow(account, result.status === 0 || result.status >= 500 ? couldNotReach("claude") : unexpectedUsage("claude"));
-  }
+  if (!result.ok || result.body === null || typeof result.body !== "object") return errorRow(account, failedRead("claude", result.status));
   return okRow(account, parseClaudeUsage(result.body));
 }
 
@@ -832,9 +836,7 @@ async function fetchCodex(
   if (accountId) headers["ChatGPT-Account-Id"] = accountId;
   const result = await fetchJson(deps.fetch, CODEX_USAGE_URL, headers, deps.timeoutMs ?? PROVIDER_TIMEOUT_MS);
   if (authRejected(result.status)) return errorRow(account, signInAgain("codex"));
-  if (!result.ok || result.body === null || typeof result.body !== "object") {
-    return errorRow(account, result.status === 0 || result.status >= 500 ? couldNotReach("codex") : unexpectedUsage("codex"));
-  }
+  if (!result.ok || result.body === null || typeof result.body !== "object") return errorRow(account, failedRead("codex", result.status));
   return okRow(account, parseCodexUsage(result.body));
 }
 
@@ -844,7 +846,7 @@ async function fetchOpenCode(account: PlanAccount, token: string, deps: PlanUsag
   // 403 is Go's own answer for a key without a Go subscription: the account works and has no allowance to report.
   if (result.status === 403) return okRow(account, { plan: null, fiveHour: closedWindow(), weekly: closedWindow(), extra: [], models: [] });
   if (authRejected(result.status)) return errorRow(account, "OpenCode refused the saved credentials");
-  if (!result.ok || result.body === null || typeof result.body !== "object") return errorRow(account, result.status === 0 || result.status >= 500 ? couldNotReach("opencode") : unexpectedUsage("opencode"));
+  if (!result.ok || result.body === null || typeof result.body !== "object") return errorRow(account, failedRead("opencode", result.status));
   const windows = parseOpenCodeUsage(result.body);
   // A 200 with no meter at all is not an allowance: it is an answer this row cannot read.
   return windows.plan ? okRow(account, windows) : errorRow(account, unexpectedUsage("opencode"));

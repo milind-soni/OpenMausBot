@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -290,15 +290,18 @@ export function listWorkspaceSkillsSnapshot(
   };
 }
 
-function uniqueWorkspaceName(desired: string, index: Record<string, WorkspaceEntry>): string {
-  const base = slugifySkillName(desired);
-  if (!index[base]) return base;
+function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>, suffix = ""): string {
+  const candidate = (ending: string) => {
+    const stem = name.slice(0, SKILL_NAME_MAX - ending.length).replace(/-$/, "");
+    return `${stem}${ending}`;
+  };
+  const first = candidate(suffix);
+  if (!index[first]) return first;
   for (let i = 2; i < 100; i++) {
-    const suffix = `-${i}`;
-    const candidate = `${base.slice(0, 64 - suffix.length)}${suffix}`;
-    if (!index[candidate]) return candidate;
+    const numbered = candidate(`${suffix}-${i}`);
+    if (!index[numbered]) return numbered;
   }
-  return `${base.slice(0, 55)}-${randomUUID().slice(0, 8)}`;
+  return candidate(`${suffix}-${randomUUID().slice(0, 8)}`);
 }
 
 function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
@@ -475,7 +478,7 @@ export function duplicateWorkspaceSkill(
   const index = readWorkspaceIndex(dataDir);
   const entry = index[name];
   if (!entry) return { error: `No workspace skill named "${name}".` };
-  const nextName = uniqueWorkspaceName(`${name}-copy`, index);
+  const nextName = uniqueWorkspaceName(name, index, "-copy");
   const fromDir = workspaceSkillDir(name, dataDir);
   const toDir = workspaceSkillDir(nextName, dataDir);
   try {
