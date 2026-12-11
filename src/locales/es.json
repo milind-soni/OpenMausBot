@@ -2163,7 +2163,6 @@
   "chat.run.more": "+{count} más",
   "composer.command.goalDesc": "Mantener al equipo trabajando hasta completar el objetivo",
   "composer.command.goalBotDesc": "Mantener a este bot trabajando hasta completar el objetivo",
-  "composer.command.learnDesc": "Redactar una habilidad reutilizable a partir de esta conversación",
   "composer.command.setupDesc": "Que este bot te entreviste y se configure solo",
   "composer.command.skillTag": "habilidad",
   "composer.busy.team": "El equipo",

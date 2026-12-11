@@ -2330,7 +2330,6 @@
   "chat.run.more": "+{count} więcej",
   "composer.command.goalDesc": "Utrzymuj zespół w pracy, aż cel zostanie osiągnięty",
   "composer.command.goalBotDesc": "Utrzymuj tego bota w pracy, aż cel zostanie osiągnięty",
-  "composer.command.learnDesc": "Utwórz z tej rozmowy umiejętność wielokrotnego użytku",
   "composer.command.setupDesc": "Pozwól temu botowi przeprowadzić wywiad i skonfigurować się",
   "composer.command.skillTag": "umiejętność",
   "composer.busy.team": "Zespół",

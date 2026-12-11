@@ -1871,7 +1871,6 @@
   "chat.run.more": "+{count} tane daha",
   "composer.command.goalDesc": "Hedef tamamlanana kadar ekibin çalışmasını sağlayın",
   "composer.command.goalBotDesc": "Hedef tamamlanana kadar bu botun çalışmasını sağlayın",
-  "composer.command.learnDesc": "Bu sohbetten yeniden kullanılabilir bir beceri taslağı oluşturun",
   "composer.command.setupDesc": "Bu botun sizinle mülakat yapmasını ve kendini kurmasını sağlayın",
   "composer.command.skillTag": "beceri",
   "composer.busy.team": "Ekip",
