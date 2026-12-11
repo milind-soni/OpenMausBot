@@ -31,7 +31,7 @@ import { anySidePanel, botPanelFloats, panelsMovingSidebar, sidebarFoldsForPanel
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
   ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InboxPanel, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
-  PluginsPanel, preloadScreens, PublishedAppsPage, RemoteAgentSettingsPanel, SkillBurgersPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
+  PluginsPanel, preloadScreens, PublishedAppsPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
 import {
   CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, RoomFeedView, TeamWelcome, WebPanelPage,
@@ -45,6 +45,7 @@ import { NotificationRail, NotificationsPanel } from "@/components/Notifications
 import { useNotificationFeed } from "@/lib/notification-preferences";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { CliLoginCard } from "@/components/CliLoginCard";
+import { ExtensionLoginCard } from "@/components/ExtensionLoginCard";
 import { AppGrantNotice } from "@/components/AppGrantPrompt";
 import { BotLimitPopup } from "@/components/BotLimitPopup";
 import { CloudAsleepStrip } from "@/components/CloudAsleepStrip";
@@ -111,7 +112,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
     activeView, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
     computerOpen, inspectorOpen, activityOpen, routinesFocus, instances,
-    shortcutsOpen, webPanelId, appSettingsOpen, notice,
+    shortcutsOpen, webPanelId, appSettingsOpen, notice, skillsFocusBotId,
   } = useStoreSelector((s) => ({
     config: s.config,
     bots: s.bots,
@@ -122,6 +123,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     connected: s.connected,
     cloudAdd: s.cloudAdd,
     activeView: s.activeView,
+    skillsFocusBotId: s.skillsFocusBotId,
     selectedId: s.selectedId,
     newChat: s.newChat,
     pluginsOpen: s.pluginsOpen,
@@ -459,6 +461,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     <HomeLine />
     <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
+    <ExtensionLoginCard />
   </>;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
@@ -510,6 +513,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <WebPanelPage />
       ) : activeView === "skill-burgers" && skillBurger ? (
         <SkillBurgersPage />
+      ) : activeView === "skills" ? (
+        <SkillsFinderPage initialBotId={skillsFocusBotId} />
       ) : activeView === "published-apps" ? (
         <PublishedAppsPage />
       ) : activeView === "announcements" ? (
@@ -555,7 +560,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         </main>
       )}
       {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
-      <PlaceChatKeeper />{(settingsOpen || computerOpen) && bot && isPlaceId(bot.id) && <PlacedBotPanel key={`placed:${bot.id}`} bot={bot} />}{settingsOpen && bot && !isPlaceId(bot.id) && (
+      <PlaceChatKeeper />{(settingsOpen || computerOpen) && bot && isPlaceId(bot.id) && <PlacedBotPanel key={`placed:${bot.id}`} bot={bot}
+        overlay={(notificationFeed && notificationsOpen && !twoSidePanelsFit) || botPanelFloats(sidePanels, sidebarAndBotPanelFit)} />}{settingsOpen && bot && !isPlaceId(bot.id) && (
         remoteClient
           ? <RemoteAgentSettingsPanel bot={bot} overlay={computerOpen && !twoSidePanelsFit} />
           : <BotSettingsDialog key="settings" bot={bot} overlay={((inspectorOpen || computerOpen || (notificationFeed && notificationsOpen)) && !twoSidePanelsFit) || botPanelFloats(sidePanels, sidebarAndBotPanelFit)} />

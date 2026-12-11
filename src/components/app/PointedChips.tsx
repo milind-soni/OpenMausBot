@@ -1,20 +1,49 @@
 import { useRef, useState } from "react";
-import { Crosshair, Highlighter, MessageSquare, StickyNote, X } from "lucide-react";
+import { Crosshair, Highlighter, MessageSquare, PenLine, SquareDashed, StickyNote, X } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { removePointedChip, setFileCommentStatus, setPointedNote, useFileComments, usePointedChips } from "@/lib/pointed-chips";
+import { removeBrowserPick, setBrowserPickNote, useBrowserPicks, type BrowserPickChip } from "@/lib/browser-picks";
 import { fileCommentPlaceLabel } from "../FileComments";
 import { pointedLabel } from "../../../shared/app-frame/point";
+import { browserPickSite } from "../../../shared/browser-pick";
 
-/** The parts of a page the person pointed at, waiting to go with their next message. Each is numbered as its outline
- * in the page is, and a click on it opens a note that goes to the bot with that part. */
-export function PointedChips({ threadId }: { threadId: string }) {
+const CHIP = "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-2.5 pe-1 text-[13px] text-ink";
+const REMOVE = "flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink";
+
+/** A browser pick's words on its chip: the element's own text, or what kind of mark it is. */
+export function browserPickLabel(pick: Pick<BrowserPickChip, "what" | "element">): string {
+  if (pick.what === "area") return t("browser.point.area");
+  if (pick.what === "drawing") return t("browser.point.drawing");
+  return pointedLabel({ text: pick.element?.text ?? "" }) ?? t("chat.preview.pointedPart");
+}
+
+/** The parts of a page, or of the bot's browser, the person pointed at, and their comments on files, waiting to go with
+ * their next message in that order. Each is numbered as its outline in the page is, and a click on a pick opens a note
+ * that goes to the bot with that part. */
+export function PointedChips({ threadId, onPictureRemoved }: {
+  threadId: string;
+  /** A removed browser pick's picture, to take off the message with it. */
+  onPictureRemoved?: (name: string) => void;
+}) {
   const chips = usePointedChips(threadId);
+  const browserPicks = useBrowserPicks(threadId);
   const [editing, setEditing] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const comments = useFileComments(threadId).filter((comment) => comment.status === "queued");
-  if (!chips.length && !comments.length) return null;
-  const open = chips.find((chip) => chip.id === editing);
-  const openLabel = open ? pointedLabel(open) ?? t("chat.preview.pointedPart") : "";
+  if (!chips.length && !browserPicks.length && !comments.length) return null;
+  const openChip = chips.find((chip) => chip.id === editing);
+  const openPick = browserPicks.find((pick) => pick.id === editing);
+  const open = openChip ?? openPick;
+  const openLabel = openChip ? pointedLabel(openChip) ?? t("chat.preview.pointedPart") : openPick ? browserPickLabel(openPick) : "";
+  const noteButton = (id: string, label: string, number: number, detail: string, note: string | undefined) => (
+    <button type="button" data-pointed-note-for={id} onClick={() => setEditing(editing === id ? null : id)} aria-expanded={editing === id}
+      aria-label={t("chat.preview.notePoint", { label })} className="flex min-w-0 items-center gap-1.5">
+      <span className="shrink-0 text-[12px] font-semibold text-accent-text">{number}</span>
+      <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
+      <bdi dir="auto" className="max-w-24 shrink-0 truncate text-[12px] text-ink-tertiary">{detail}</bdi>
+      {note ? <StickyNote size={12} aria-hidden="true" className="shrink-0 text-accent-text" /> : null}
+    </button>
+  );
   return (
     <div data-pointed-chips className="mb-2">
       <div ref={list} className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
@@ -22,18 +51,29 @@ export function PointedChips({ threadId }: { threadId: string }) {
           const label = pointedLabel(chip) ?? t("chat.preview.pointedPart");
           const Icon = chip.range ? Highlighter : Crosshair;
           return (
-            <span key={chip.id} data-pointed-chip={chip.selector} title={`${chip.title} · <${chip.tag}> ${chip.selector}${chip.note ? `\n${chip.note}` : ""}`}
-              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-2.5 pe-1 text-[13px] text-ink">
+            <span key={chip.id} data-pointed-chip={chip.selector} title={`${chip.title} · <${chip.tag}> ${chip.selector}${chip.note ? `\n${chip.note}` : ""}`} className={CHIP}>
               <Icon size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
-              <button type="button" data-pointed-note-for={chip.id} onClick={() => setEditing(editing === chip.id ? null : chip.id)} aria-expanded={editing === chip.id}
-                aria-label={t("chat.preview.notePoint", { label })} className="flex min-w-0 items-center gap-1.5">
-                <span className="shrink-0 text-[12px] font-semibold text-accent-text">{index + 1}</span>
-                <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
-                <span className="shrink-0 text-[12px] text-ink-tertiary">{`<${chip.tag}>`}</span>
-                {chip.note ? <StickyNote size={12} aria-hidden="true" className="shrink-0 text-accent-text" /> : null}
+              {noteButton(chip.id, label, index + 1, `<${chip.tag}>`, chip.note)}
+              <button type="button" onClick={() => removePointedChip(threadId, chip.id)} aria-label={t("chat.preview.removePoint", { label })} className={REMOVE}>
+                <X size={12} />
               </button>
-              <button type="button" onClick={() => removePointedChip(threadId, chip.id)} aria-label={t("chat.preview.removePoint", { label })}
-                className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink">
+            </span>
+          );
+        })}
+        {browserPicks.map((pick, index) => {
+          const label = browserPickLabel(pick);
+          const Icon = pick.what === "element" ? Crosshair : pick.what === "area" ? SquareDashed : PenLine;
+          const site = browserPickSite(pick.pageUrl);
+          const detail = pick.what === "element" ? `<${pick.element?.tag ?? ""}>` : site;
+          const remove = () => {
+            const removed = removeBrowserPick(threadId, pick.id);
+            if (removed?.picture) onPictureRemoved?.(removed.picture);
+          };
+          return (
+            <span key={pick.id} data-browser-pick-chip={pick.what} title={`${pick.title || pick.pageUrl}${pick.element ? ` · <${pick.element.tag}> ${pick.element.selector}` : ""}${pick.note ? `\n${pick.note}` : ""}`} className={CHIP}>
+              <Icon size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
+              {noteButton(pick.id, label, chips.length + index + 1, detail, pick.note)}
+              <button type="button" onClick={remove} aria-label={t("chat.preview.removePoint", { label })} className={REMOVE}>
                 <X size={12} />
               </button>
             </span>
@@ -44,15 +84,13 @@ export function PointedChips({ threadId }: { threadId: string }) {
           const label = pointedLabel({ text: comment.quote }) ?? fileCommentPlaceLabel(comment.anchor);
           return (
             <span key={comment.id} data-file-comment-chip={comment.id} title={`${comment.path} · ${fileCommentPlaceLabel(comment.anchor)}${comment.note ? `
-${comment.note}` : ""}`}
-              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-2.5 pe-1 text-[13px] text-ink">
+${comment.note}` : ""}`} className={CHIP}>
               <MessageSquare size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
-              <span className="shrink-0 text-[12px] font-semibold text-accent-text">{chips.length + index + 1}</span>
+              <span className="shrink-0 text-[12px] font-semibold text-accent-text">{chips.length + browserPicks.length + index + 1}</span>
               <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
               <bdi dir="auto" className="max-w-24 shrink-0 truncate text-[12px] text-ink-tertiary">{name}</bdi>
               {comment.note ? <StickyNote size={12} aria-hidden="true" className="shrink-0 text-accent-text" /> : null}
-              <button type="button" onClick={() => setFileCommentStatus(threadId, comment.id, "open")} aria-label={t("fileComments.chipRemove", { label })}
-                className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink">
+              <button type="button" onClick={() => setFileCommentStatus(threadId, comment.id, "open")} aria-label={t("fileComments.chipRemove", { label })} className={REMOVE}>
                 <X size={12} />
               </button>
             </span>
@@ -61,7 +99,7 @@ ${comment.note}` : ""}`}
       </div>
       {open ? (
         <input data-pointed-note autoFocus value={open.note ?? ""}
-          onChange={(event) => setPointedNote(threadId, open.id, event.target.value)}
+          onChange={(event) => (openChip ? setPointedNote : setBrowserPickNote)(threadId, open.id, event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== "Escape") return;
             event.preventDefault();

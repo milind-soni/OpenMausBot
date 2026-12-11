@@ -1,8 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
 
 const SCRIPT = join(import.meta.dirname, "..", "..", "deploy", "update.sh");
 const FAKE = join(import.meta.dirname, "fake-compose-docker.mjs");
@@ -21,6 +22,24 @@ const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+// One fake docker for the whole file, answering over loopback: an update makes about 60 docker calls, and starting Node
+// for each was most of this file's time. Each install keeps its own state folder (FAKE_DOCKER_DIR), as before.
+let fakeDocker: ChildProcess | undefined;
+let fakeDockerPort = 0;
+// Loaded only where the file runs: Windows skips it, and loading it there failed with a SyntaxError.
+let client: (port: number) => string;
+beforeAll(async () => {
+  if (!posix) return;
+  ({ client } = await import("./fake-compose-docker.mjs"));
+  fakeDocker = spawn(process.execPath, [FAKE], { env: { ...process.env, FAKE_DOCKER_SERVE: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+  fakeDockerPort = await new Promise<number>((resolve, reject) => {
+    let said = "";
+    fakeDocker!.stdout!.on("data", (chunk) => { said += chunk; if (said.includes("\n")) resolve(Number(said.trim())); });
+    fakeDocker!.once("exit", (code) => reject(new Error(`the fake docker exited (${code}) before it listened`)));
+  });
+});
+afterAll(() => { fakeDocker?.stdin?.end(); fakeDocker?.kill(); });
 
 /** Every file under `dir` with its content: what "the data as it was" means. */
 function tree(dir: string, prefix = ""): Record<string, string> {
@@ -54,7 +73,7 @@ function install(target: Record<string, unknown> = {}, extra: Record<string, unk
   copyFileSync(SCRIPT, join(deploy, "update.sh"));
   writeFileSync(join(deploy, "docker-compose.yml"), "services: {}\n");
   writeFileSync(join(deploy, ".env"), ENV);
-  writeFileSync(join(root, "bin", "docker"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+  writeFileSync(join(root, "bin", "docker"), client(fakeDockerPort));
   chmodSync(join(root, "bin", "docker"), 0o755);
   const next = { ...NEW, ...target };
   // A version that never answers is waited for; two seconds of that is enough here.

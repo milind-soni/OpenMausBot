@@ -81,6 +81,7 @@ function place(label: string, bots: Bot[], version?: number) {
     ?? (() => { const away = rooms.absent().find((one) => one.id === id); return away ? { id, name: away.name, color: "blue", home: { place: away.place, placeName: away.placeName, botId: away.botId, gone: away.gone } } : null; })();
   const roomStore = {
     bot: member, groups, group: (id: string) => groups.find((group) => group.id === id) ?? null,
+    groupByThread: (threadId: string) => groups.find((group) => group.threadId === threadId),
     groupTaskByThread: (groupId: string, threadId: string) => (groups.some((group) => group.id === groupId && group.threadId === threadId) ? {} : undefined),
     activePath: (threadId: string) => words.get(threadId) ?? [], messagesFor: (threadId: string) => words.get(threadId) ?? [],
     appendMessage: (threadId: string, message: Omit<Line, "id">, command?: { kind: string; key: string }) => {
@@ -101,7 +102,7 @@ function place(label: string, bots: Bot[], version?: number) {
   const syncs: Array<{ background: boolean }> = [];
   const sockets = new Set<import("node:net").Socket>();
 
-  function boot(options: { limits?: { queueMs?: number; stallMs?: number }; tell?: { afterMs: number; withinMs: number }; backgroundWaitMs?: number } = {}) {
+  function boot(options: { limits?: { queueMs?: number; stallMs?: number }; tell?: { afterMs: number; withinMs: number }; backgroundWaitMs?: number; fileRetryMs?: number } = {}) {
     rooms = createLinkedRooms({ dataDir: dir, store: roomStore as never, coordinator: () => coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person) => link.wanted(person),
       window: (threadId, reader) => createRoomTranscript({ store: roomStore as never, teammateReportContext: () => "" }).window(threadId, "Sam", undefined, reader),
       opener: (botId, threadId) => (routineThreads.has(threadId) ? { requester: { kind: "routine_run", runId: "run-1", botId, threadId }, origin: { kind: "routine", source: "routine", ref: "routine-1" } } : undefined),
@@ -109,7 +110,7 @@ function place(label: string, bots: Bot[], version?: number) {
     link = createBotLink({
       rooms, directoryChanged: () => { directoryChanges += 1; rooms.sync(); },
       dataDir: dir, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full", paused: (bot) => Boolean((bot as Bot).paused), acceptRefusal: (bot) => (bot as Bot).farWorkRefused ?? null,
-      ...(options.tell ? { tellAfterMs: options.tell.afterMs, tellWithinMs: options.tell.withinMs } : {}), ...(options.backgroundWaitMs ? { backgroundWaitMs: options.backgroundWaitMs } : {}),
+      ...(options.tell ? { tellAfterMs: options.tell.afterMs, tellWithinMs: options.tell.withinMs } : {}), ...(options.backgroundWaitMs ? { backgroundWaitMs: options.backgroundWaitMs } : {}), ...(options.fileRetryMs ? { fileRetryMs: options.fileRetryMs } : {}),
       openThread: (bot, title, opener, brief) => { const id = `${bot.id}-work-${++openedCount}`; threads.add(id); opened.push({ threadId: id, title, from: opener.name, brief }); return id; },
       hasThread: (_botId, threadId) => threads.has(threadId), personName: () => "Sam", handed: (input) => { if (handedFails.on) throw new Error("the line could not be written"); handed.push(input); },
       sentRow: (input) => { sent.push({ recipient: input.recipient.name, threadId: input.threadId, ...(input.roomId ? { roomId: input.roomId } : {}) }); },
@@ -248,7 +249,7 @@ afterEach(async () => {
 });
 
 /** A computer and a Cloud. The same id, `shared`, is a different bot in each. */
-async function two(options: { paired?: boolean; limits?: { queueMs?: number; stallMs?: number }; tell?: { afterMs: number; withinMs: number }; backgroundWaitMs?: number } = {}) {
+async function two(options: { paired?: boolean; limits?: { queueMs?: number; stallMs?: number }; tell?: { afterMs: number; withinMs: number }; backgroundWaitMs?: number; fileRetryMs?: number } = {}) {
   const computer = place("computer", [{ id: "shared", name: "Scout" }, { id: "local-writer", name: "Writer" }]).boot(options);
   const cloud = place("cloud", [{ id: "shared", name: "Atlas" }, { id: "cloud-analyst", name: "Analyst" }]).boot(options);
   places.push(computer, cloud);
@@ -890,7 +891,8 @@ describe("the link between a computer and its Cloud", () => {
   });
 
   it("a file that could not cross is tried again on a timer, on a link that never drops", async () => {
-    const { computer, cloud } = await two();
+    // The first wait is 5 s in the app; 1.5 s here, still well past the second this test looks for nothing happening.
+    const { computer, cloud } = await two({ fileRetryMs: 1_500 });
     cloud.failOnce(/^GET \/api\/bot-link\/file$/);
     await cloud.handOff("cloud-analyst", call(["Writer"], "Write this up", { files: [cloud.keep("figures.csv", Buffer.from("a,b\n1,2"))] }));
     await new Promise((resolve) => setTimeout(resolve, 1_000));

@@ -276,6 +276,17 @@ describe("handing on for the desktop app's own window", () => {
     expect(steered.handed.get("n")).toBeUndefined();
   });
 
+  it("names whom passed-on work acts for without recording anything: the turn's person, else the lender for work that lends", () => {
+    const own = world({ threads: { own: [{ id: "m1", at: 1, role: "user" }] }, direct: { own: request("g1", { messageId: "m1" }) } });
+    expect(own.people.actingFor({ threadId: "own", generation: "g1" }, true, ADA)).toBe(ADA);
+    expect(own.people.actingFor({ threadId: "own", generation: "g1" }, false, ADA)).toBeNull();
+    expect(own.handed.get("g1")).toBeUndefined();
+    const named = world({ threads: { ada: [said("m1", 1, ADA)] }, direct: { ada: request("g1", { messageId: "m1" }) } });
+    expect(named.people.actingFor({ threadId: "ada", generation: "g1" }, true, BEN)).toBe(ADA);
+    const joined = world({ threads: { own: [{ id: "m1", at: 1, role: "user" }, said("m2", 2, BEN)] }, direct: { own: request("g1", { messageId: "m1" }) } });
+    expect(joined.people.actingFor({ threadId: "own", generation: "g1" }, true, ADA)).toBeNull();
+  });
+
   it("keeps the person whose own line started the turn over the lender", () => {
     const { people, handed } = world({ threads: { ada: [said("m1", 1, ADA)] }, direct: { ada: request("g1", { messageId: "m1" }) } });
     people.handOn({ threadId: "ada", generation: "g1" }, { id: "n", rootId: "r" }, true, BEN);
