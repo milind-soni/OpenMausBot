@@ -2072,6 +2072,18 @@ describe("a bot's own routine changes", () => {
     expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
   });
 
+  it("can undo an update of a routine whose push line looks like a secret, and keeps the line", async () => {
+    const { service, routines } = own();
+    const submit = (proposal: RoutineProposalInput) => service.submit({ botId: "bot-a", threadId: "ask-thread", proposal });
+    const routineId = (await submit(createProposal())).result!.resultId;
+    const { name } = routines.listRoutines()[0]!;
+    const pushLine = "Key sk-proj-abcdefghijklmnopqrstuv is ready";
+    routines.update(routineId, { pushLine });
+    const renamed = await submit({ action: "update", routineId, changes: { name: "Renamed" } });
+    expect(undo(service, renamed.requestId)).toMatchObject({ state: "undone", action: "update" });
+    expect(routines.listRoutines()[0]).toMatchObject({ name, pushLine });
+  });
+
   it.each([
     ["pause", false], ["pause", true], ["resume", false], ["resume", true],
   ] as const)("restores the previous enabled state after %s from %s", async (action, enabled) => {

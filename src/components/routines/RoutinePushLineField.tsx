@@ -3,7 +3,6 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { ROUTINE_PUSH_LINE_MAX } from "@/lib/routines";
 
-/** The person's own words for the alert a closed phone app shows when this routine's run finishes. */
 export function RoutinePushLineField({ value, onChange, indented }: { value: string; onChange: (value: string) => void; indented?: boolean }) {
   const help = useId();
   return (

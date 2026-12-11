@@ -879,9 +879,10 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
   }
 }
 
-function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestSnapshot | undefined {
+/** `pushLine` only matters to an undone delete, which makes the routine anew: an undone update leaves the live line alone. */
+function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
-  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? ""))) return undefined;
+  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
   const snapshot: RoutineRequestSnapshot = {
     name: enabledOnly ? name.slice(0, 80) : name,
     instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
@@ -891,7 +892,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestS
     ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
     ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
-    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(!enabledOnly && routine.pushLine ? { pushLine: routine.pushLine } : {}),
+    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(deleting && routine.pushLine ? { pushLine: routine.pushLine } : {}),
     enabled: routine.enabled,
     ...(!enabledOnly && routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
     ...(!enabledOnly && routine.groupId ? { groupId: routine.groupId } : {}),
@@ -995,7 +996,7 @@ export class RoutineRequestService {
       throw new RoutineRequestError("The requesting turn ended before this proposal could be saved", 401);
     }
     const before = automatic && operation.action !== "create" && operation.action !== "run_now"
-      ? this.snapshotOf(operation.routineId, owner, operation.action === "pause" || operation.action === "resume")
+      ? this.snapshotOf(operation.routineId, owner, operation.action === "pause" || operation.action === "resume", operation.action === "delete")
       : undefined;
     if (automatic) {
       messageInput.card.options = [];
@@ -1033,9 +1034,9 @@ export class RoutineRequestService {
     throw new RoutineRequestError(result.state === "invalid" ? result.error : "The routine change could not be applied", result.state === "invalid" ? result.status : 409);
   }
 
-  private snapshotOf(routineId: string, owner: string, enabledOnly = false): RoutineRequestSnapshot | undefined {
+  private snapshotOf(routineId: string, owner: string, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
     const routine = ownedRoutine(this.routines, routineId, owner);
-    return routine ? routineSnapshot(routine, enabledOnly) : undefined;
+    return routine ? routineSnapshot(routine, enabledOnly, deleting) : undefined;
   }
 
   private recordAutoApplied(

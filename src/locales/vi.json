@@ -3519,7 +3519,7 @@
   "routines.runOnStartupHelp": "Chạy một lần mỗi khi ứng dụng mở ra, dành cho máy tính thường tắt vào thời gian đã lên lịch. Lịch trình vẫn tiếp tục chạy như bình thường.",
   "routines.pushLineLabel": "Nội dung thông báo trên điện thoại",
   "routines.pushLinePlaceholder": "Bản tóm tắt buổi sáng đã sẵn sàng",
-  "routines.pushLineHelp": "Khi một lần chạy hoàn tất lúc ứng dụng trên điện thoại đang đóng, điện thoại sẽ hiện dòng này sau tên bot. Nội dung đi qua dịch vụ thông báo của {app} và hiện trên màn hình khóa, nên đừng ghi điều gì riêng tư. Để trống để nhận thông báo thông thường.",
+  "routines.pushLineHelp": "Khi một lần chạy hoàn tất thành công và không cần gì từ bạn lúc ứng dụng trên điện thoại đang đóng, điện thoại sẽ hiện dòng này sau tên bot. Nội dung đi qua dịch vụ thông báo của {app} và hiện trên màn hình khóa, nên đừng ghi điều gì riêng tư. Để trống để nhận thông báo thông thường.",
   "routines.overlapLabel": "Nếu lần chạy trước vẫn đang chạy",
   "routines.overlapSkip": "Bỏ qua lần chạy này",
   "routines.overlapQueue": "Xếp hàng một lần chạy",

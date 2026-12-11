@@ -1,9 +1,9 @@
 /** Closed-app phone alerts, version 1: what a paired phone sends its computer or Cloud, what that server sends the push
  * relay in the hosted control plane (cloudflare/control-plane), and what the phone receives from Apple or Google.
  *
- * A push is content-free by construction: the alert's kind, a title built from the bot's and room's names (or the
- * line the person wrote on a routine for this), opaque ids and the phone's own tag for the computer. Never message text,
- * a reply, a file path or a secret. The phone fetches the
+ * A push carries the alert's kind, a title built from the bot's and room's names, opaque ids and the phone's own tag for
+ * the computer. It never carries message text, a reply, a file path or a secret the server holds. The one free text is the
+ * line a person may write on a routine for this: it goes out as they wrote it, whatever it says. The phone fetches the
  * content from its computer when it opens. */
 
 export const PHONE_PUSH_WIRE_VERSION = 1 as const;

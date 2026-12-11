@@ -5629,7 +5629,7 @@
   "routines.runOnStartupHelp": "Parte una volta ogni volta che l'app si apre, per un computer che spesso è spento all'orario pianificato. La pianificazione continua come al solito.",
   "routines.pushLineLabel": "Testo dell'avviso sul telefono",
   "routines.pushLinePlaceholder": "Il riepilogo del mattino è pronto",
-  "routines.pushLineHelp": "Quando un'esecuzione finisce mentre l'app del telefono è chiusa, il telefono mostra questo testo dopo il nome del bot. Passa dal servizio di notifiche di {app} e compare nella schermata di blocco, quindi non scrivere nulla di privato. Lascialo vuoto per l'avviso abituale.",
+  "routines.pushLineHelp": "Quando un'esecuzione riesce e non ha bisogno di nulla da te mentre l'app del telefono è chiusa, il telefono mostra questo testo dopo il nome del bot. Passa dal servizio di notifiche di {app} e compare nella schermata di blocco, quindi non scrivere nulla di privato. Lascialo vuoto per l'avviso abituale.",
   "routines.overlapLabel": "Se l'esecuzione precedente è ancora in corso",
   "routines.overlapSkip": "Salta questa occorrenza",
   "routines.overlapQueue": "Metti in coda un'esecuzione",

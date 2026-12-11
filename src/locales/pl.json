@@ -4239,7 +4239,7 @@
   "routines.runOnStartupHelp": "Uruchamia się raz przy każdym otwarciu aplikacji, jeśli komputer często jest wyłączony o zaplanowanej porze. Harmonogram działa nadal jak zwykle.",
   "routines.pushLineLabel": "Tekst powiadomienia w telefonie",
   "routines.pushLinePlaceholder": "Poranne podsumowanie jest gotowe",
-  "routines.pushLineHelp": "Gdy uruchomienie skończy się przy zamkniętej aplikacji w telefonie, telefon pokaże ten tekst po nazwie bota. Przechodzi on przez usługę powiadomień {app} i widać go na ekranie blokady, więc nie wpisuj niczego prywatnego. Zostaw puste, aby dostawać zwykłe powiadomienie.",
+  "routines.pushLineHelp": "Gdy uruchomienie skończy się pomyślnie i niczego od ciebie nie potrzebuje, a aplikacja w telefonie jest zamknięta, telefon pokaże ten tekst po nazwie bota. Przechodzi on przez usługę powiadomień {app} i widać go na ekranie blokady, więc nie wpisuj niczego prywatnego. Zostaw puste, aby dostawać zwykłe powiadomienie.",
   "routines.overlapLabel": "Jeśli poprzednie uruchomienie nadal trwa",
   "routines.overlapSkip": "Pomiń to wystąpienie",
   "routines.overlapQueue": "Dodaj jedno uruchomienie do kolejki",

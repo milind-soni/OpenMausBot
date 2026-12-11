@@ -23,7 +23,7 @@ it("keeps the line through a restart and an update that does not name it, and an
   expect(h.manager.listRoutines()[0]!.pushLine).toBe("Morning brief is ready");
   h.manager.update(id, { name: "Daily brief" });
   expect(h.open().listRoutines()[0]).toMatchObject({ name: "Daily brief", pushLine: "Morning brief is ready" });
-  for (const pushLine of [null, "", "  ", "\uFEFF"]) {
+  for (const pushLine of [null, "", "  ", "\uFEFF", `${"\u200B".repeat(100)}A`]) {
     h.manager.update(id, { pushLine: "Set again" });
     expect(h.manager.listRoutines()[0]!.pushLine).toBe("Set again");
     h.manager.update(id, { pushLine });
