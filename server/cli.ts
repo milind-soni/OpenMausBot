@@ -70,7 +70,7 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export interface CliOptions {
-  command: "setup" | "start" | "serve" | "pair" | "sessions" | "status" | "login" | "logout" | "access" | "service" | "browser" | "fleet" | "help" | "version";
+  command: "setup" | "start" | "serve" | "pair" | "sessions" | "status" | "login" | "logout" | "access" | "service" | "browser" | "fleet" | "recovery" | "help" | "version";
   port: number;
   dataDir: string;
   label?: string;
@@ -85,6 +85,7 @@ export interface CliOptions {
   client: boolean;
   pair: boolean;
   revoke?: string;
+  objectId?: string;
   /** `access list|add|remove` */
   accessAction?: "list" | "add" | "remove";
   chatOnly?: boolean;
@@ -122,7 +123,7 @@ export interface CliOptions {
   pairTtlMs?: number;
 }
 
-const COMMANDS = ["setup", "start", "serve", "pair", "sessions", "devices", "status", "login", "logout", "access", "service", "browser", "fleet", "help", "--help", "-h", "--version", "-v", "version"];
+const COMMANDS = ["setup", "start", "serve", "pair", "sessions", "devices", "status", "login", "logout", "access", "service", "browser", "fleet", "recovery", "help", "--help", "-h", "--version", "-v", "version"];
 
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, homes: DataHomes = {}): CliOptions | { error: string } {
   const implicitStart = !argv.length || (argv[0]!.startsWith("--") && argv[0] !== "--help" && argv[0] !== "--version");
@@ -178,6 +179,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
       else if (arg === "--local") options.local = true;
       else if (arg === "--json") options.json = true;
       else if (arg === "--email") options.email = value();
+      else if (options.command === "recovery" && arg === "owner" && i === 0) {}
+      else if (options.command === "recovery" && arg === "--object-id") options.objectId = value();
       else if (options.command === "sessions" && (arg === "revoke" || arg === "list")) { if (arg === "revoke") options.revoke = value(); }
       else if (options.command === "access" && !options.accessAction && (arg === "list" || arg === "add" || arg === "remove")) {
         options.accessAction = arg;
@@ -213,6 +216,8 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
   const publicUrlRefusal = options.publicUrl ? publicUrlProblem(options.publicUrl) : null;
   if (publicUrlRefusal) return { error: publicUrlRefusal };
   if (options.tunnel && (options.tailscale || options.relay)) return { error: options.relay ? "choose one of --relay (phones through MausBot Relay) and --tunnel (a public address)" : "choose one of --tailscale (your tailnet) and --tunnel (a public address)" };
+  if (options.command === "recovery" && rest[0] !== "owner") return { error: "recovery needs: owner --object-id ENTRA_USER_OBJECT_ID --email PROFILE_EMAIL" };
+  if (options.command === "recovery" && rest.slice(1).some(arg => arg === "owner")) return { error: "recovery owner accepts only --data-dir, --object-id and --email" };
   if (options.command === "access" && !options.accessAction) return { error: "access needs one of: list, add EMAIL [--chat-only], remove EMAIL" };
   if (options.command === "service" && !options.serviceAction) return { error: "service needs one of: install [the same options as serve], uninstall" };
   if (options.domain && (options.tailscale || options.tunnel || options.publicUrl)) return { error: "--domain already gives the server its address; drop --tailscale, --tunnel and --public-url" };
@@ -989,6 +994,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return serveUntilStopped(options);
     case "pair":
       return runPair(options);
+    case "recovery":
+      return (await import("./recovery-cli.ts")).runOwnerRecovery(options);
     case "sessions":
       return runSessions(options);
     case "status":

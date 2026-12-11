@@ -53,6 +53,7 @@ export const USAGE = `openmausbot — your team of AI bots, ready in a few steps
                     [--public-url https://host | --domain HOST | --tunnel | --tailscale] [--lan] [--relay]
   openmausbot pair  [--label NAME] [--phone [ios|android]] [--ttl 24h] [--public-url https://host]
   openmausbot devices [revoke ID]
+  openmausbot recovery owner --data-dir DIR --object-id ENTRA_USER_OBJECT_ID --email PROFILE_EMAIL
   openmausbot --version
   openmausbot account login [--email you@example.com] [--relay] | logout | status
   openmausbot access list | add EMAIL [--chat-only] | remove EMAIL
@@ -76,6 +77,8 @@ pair    a new pairing code for the running server, with its link and QR
         (--phone: chat and approvals only; --ttl keeps it open up to 24h,
         still single use)
 devices lists paired devices; "devices revoke ID" signs one out
+recovery owner creates a ten-minute, one-use admin recovery link while the
+        server is stopped; uses the explicit Entra object id and profile email
 account login signs this machine in to an OpenMausBot account (an emailed
         code) and reserves its public address for --tunnel; with --relay it
         reserves none, for serve --relay. account logout releases that

@@ -5,7 +5,11 @@ import type { SessionRecord } from "./sessions.ts";
 const hashed = (basis: string) => `p_${createHash("sha256").update(basis).digest("base64url").slice(0, 22)}`;
 
 /** Hashed, so a message or a thread can carry it without handing other members a session id. */
-export function personKey(session: Pick<SessionRecord, "id" | "email">): string {
+export function personKey(session: Pick<SessionRecord, "id" | "email"> & Partial<Pick<SessionRecord, "authMethod" | "issuer" | "tenantId" | "objectId">> & { personId?: string }): string {
+  if (session.personId) return session.personId;
+  if (session.authMethod && session.issuer && session.tenantId && session.objectId) {
+    return hashed(`entra:${session.issuer}\0${session.tenantId.toLowerCase()}\0${session.objectId.toLowerCase()}`);
+  }
   return hashed(session.email ? `email:${session.email.trim().toLowerCase()}` : `session:${session.id}`);
 }
 

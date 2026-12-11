@@ -6,7 +6,7 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { codeProblem, codeReady, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { codeProblem, codeReady, microsoftOnlyLanding, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
@@ -22,6 +22,23 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it("offers Microsoft only without an explicit pairing code or dormant email sign-in", () => {
+  const descriptor = (capabilities: Record<string, unknown>) => ({ environmentId: "e", label: "Server", platform: "linux", version: "1", capabilities: { remoteSessions: true, selfUpdate: "operator", ...capabilities } }) as EnvironmentDescriptor;
+  expect(microsoftOnlyLanding(descriptor({ entraSignIn: true, emailSignIn: false }), null)).toBe(true);
+  expect(microsoftOnlyLanding(descriptor({ entraSignIn: true, emailSignIn: true }), null)).toBe(false);
+  expect(microsoftOnlyLanding(descriptor({ entraSignIn: true, emailSignIn: false }), code)).toBe(false);
+  expect(microsoftOnlyLanding(descriptor({ emailSignIn: false }), null)).toBe(false);
+  expect(en["pair.microsoft"]).toBe("Sign in with Microsoft");
+});
+
+it("preserves service-trust and browser sign-in reasons instead of calling them expired sessions", () => {
+  for (const reason of [en["pair.serviceTrust"], en["pair.browser.signInFailed"]]) {
+    const html = renderToStaticMarkup(createElement(PairPage, { initialCode: null, reason }));
+    expect(html).toContain(reason);
+    expect(html).not.toContain(en["pair.sessionEnded"]);
+  }
+});
 
 it("in the desktop app, a code the link carried connects at once; a browser still asks", () => {
   expect(pairsAutomatically(code, true)).toBe(true);

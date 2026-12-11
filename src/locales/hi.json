@@ -3130,6 +3130,8 @@
   "pair.emailCode": "आपके ईमेल से आया साइन-इन कोड",
   "pair.useEmail": "ईमेल से साइन इन करें",
   "pair.intro.code": "सर्वर से मिला पेयरिंग कोड डालें। यह एक बार, दस मिनट तक काम करता है।",
+  "pair.intro.microsoft": "साइन इन करने के लिए अपने संगठन का Microsoft खाता उपयोग करें।",
+  "pair.microsoft": "Microsoft से साइन इन करें",
   "pair.fromLink": "लिंक से",
   "pair.onPhone": "फ़ोन पर हैं?",
   "pair.openInApp": "{app} ऐप में खोलें",

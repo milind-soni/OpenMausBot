@@ -6695,6 +6695,8 @@
   "pair.emailCode": "Код входа из письма",
   "pair.useEmail": "Войти по почте",
   "pair.intro.code": "Введите код связки с сервера. Он работает один раз, десять минут.",
+  "pair.intro.microsoft": "Войдите с помощью корпоративной учетной записи Microsoft.",
+  "pair.microsoft": "Войти через Microsoft",
   "pair.fromLink": "Из ссылки",
   "pair.onPhone": "На телефоне?",
   "pair.openInApp": "Открыть в приложении {app}",

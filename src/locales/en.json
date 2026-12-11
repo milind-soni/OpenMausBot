@@ -9772,6 +9772,8 @@
   "pair.intro.email": "Enter your email and we will send you a one-time code.",
   "pair.intro.cloud": "To open the Cloud, choose {open} in the {app} app on your computer (Settings → {section}), or Use in your browser on your Plan page. Have a pairing code? Enter it below.",
   "pair.intro.code": "Enter the pairing code from the server. It works once, for ten minutes.",
+  "pair.intro.microsoft": "Use your organization's Microsoft account to sign in.",
+  "pair.microsoft": "Sign in with Microsoft",
   "pair.openingCloud": "Opening the Cloud…",
   "pair.connectingTo": "Connecting to {name}…",
   "pair.thisOpenMausBot": "this {app}",

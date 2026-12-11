@@ -3568,6 +3568,8 @@
   "pair.emailCode": "Anmeldecode aus deiner E-Mail",
   "pair.useEmail": "Mit E-Mail anmelden",
   "pair.intro.code": "Gib den Kopplungscode vom Server ein. Er funktioniert einmal, zehn Minuten lang.",
+  "pair.intro.microsoft": "Nutzen Sie Ihr Microsoft-Konto Ihrer Organisation, um sich anzumelden.",
+  "pair.microsoft": "Mit Microsoft anmelden",
   "pair.fromLink": "Aus dem Link",
   "pair.onPhone": "Auf dem Telefon?",
   "pair.openInApp": "In der {app}-App öffnen",

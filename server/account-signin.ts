@@ -4,6 +4,7 @@
 import { resolveCompanionControlPlaneURL } from "../electron/companion-account-service.mjs";
 import { ControlPlaneError, createControlPlaneClient, normalizeAccountEmail, type ControlPlaneClient } from "../electron/control-plane-client.mjs";
 import type { Scope } from "./sessions.ts";
+import { emailOtpEnabled } from "./entra-oidc-config.ts";
 import { createSignInMail, SignInMailError, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
@@ -54,6 +55,11 @@ export function createEmailSignIn(options: {
 }): EmailSignIn {
   const env = options.env ?? process.env;
   const allow = () => (typeof options.allow === "function" ? options.allow() : options.allow);
+  if (!emailOtpEnabled(env)) return {
+    enabled: () => false,
+    start: async () => ({ ok: false, status: 404, ...userError("serverError.email.notSetUp") }),
+    verify: async () => ({ ok: false, status: 404, ...userError("serverError.email.notSetUp") }),
+  };
   const smtpUrl = env.OMB_SIGNIN_SMTP_URL?.trim();
   if (smtpUrl) {
     return mailedSignIn(allow, createSignInMail({ url: smtpUrl, from: env.OMB_SIGNIN_SMTP_FROM,

@@ -9670,6 +9670,8 @@
   "pair.intro.email": "Inserisci la tua email e ti invieremo un codice una volta sola.",
   "pair.intro.cloud": "Per aprire il Cloud, scegli {open} nel {app} app sul tuo computer (Impostazioni → {section}), o Utilizzare nel browser sulla pagina del Piano. Hai un codice di accoppiamento? Inseriscilo qui sotto.",
   "pair.intro.code": "Inserisci il codice di abbinamento del server. Funziona una volta, per dieci minuti.",
+  "pair.intro.microsoft": "Usa l’account Microsoft della tua organizzazione per accedere.",
+  "pair.microsoft": "Accedi con Microsoft",
   "pair.openingCloud": "Apertura del Cloud…",
   "pair.connectingTo": "Collegamento a {name}…",
   "pair.thisOpenMausBot": "questo {app}",

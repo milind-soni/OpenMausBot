@@ -5935,6 +5935,8 @@
   "pair.emailCode": "Código de inicio de sesión de tu correo",
   "pair.useEmail": "Iniciar sesión con correo",
   "pair.intro.code": "Introduce el código de vinculación del servidor. Funciona una vez, durante diez minutos.",
+  "pair.intro.microsoft": "Usa la cuenta de Microsoft de tu organización para iniciar sesión.",
+  "pair.microsoft": "Iniciar sesión con Microsoft",
   "pair.fromLink": "Del enlace",
   "pair.onPhone": "¿En tu teléfono?",
   "pair.openInApp": "Abrir en la app de {app}",
