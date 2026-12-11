@@ -45,7 +45,9 @@ export function KeepOpen({ edge, className }: { edge: Edge; className?: string }
 }
 
 const GLOW = "pointer-events-none fixed z-[46] bg-[rgba(245,245,245,0.45)] shadow-[0_0_8px_rgba(245,245,245,0.25)] transition-opacity duration-[120ms] motion-reduce:transition-none";
-const ZONE: Record<Edge, string> = { top: "inset-x-0 top-0 h-2", left: "bottom-0 left-0 top-10 w-2", right: "bottom-0 right-0 top-10 w-2" };
+// The right edge reaches over the window's margin into the chat card's empty edge (no button sits within 40px of it): a
+// thin edge meant hunting for the last pixel. The left has the whole rail; the top, in a window, the whole strip.
+const ZONE: Record<Edge, string> = { top: "inset-x-0 top-0 h-2", left: "bottom-0 left-0 top-10 w-2", right: "bottom-0 right-0 top-10 w-8" };
 const LINE: Record<Edge, string> = { top: "inset-x-[120px] top-0 h-px", left: "inset-y-[120px] left-0 w-px", right: "inset-y-[120px] right-0 w-px" };
 
 /**
