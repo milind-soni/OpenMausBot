@@ -48,15 +48,21 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
   const ownApp = (): McpOAuthClientConfig | undefined => entries().find(({ entry }) => entry?.oauth?.clientId)?.entry?.oauth;
 
   const status = (): GoogleConnectionStatus => {
-    const services = entries().map(({ service, entry }) => ({
-      id: service.id as GoogleServiceId,
-      name: service.name,
-      on: isOn(entry),
-      signedIn: entry !== null && deps.mcpOAuth.authState(service.name, service.url) === "signed-in",
-      ...(entry === null ? { taken: true as const } : {}),
-    }));
-    const on = services.filter((service) => service.on);
     const own = ownApp();
+    // The built-in app offers some services in part, and some not at all (shared/google-mcp-app.ts).
+    const builtIn = !own?.clientId && Boolean(google.app.clientId);
+    const services: GoogleConnectionStatus["services"] = entries().map(({ service, entry }) => {
+      const offered = builtIn ? google.appScopes[service.id] : service.scopes;
+      return {
+        id: service.id as GoogleServiceId,
+        name: service.name,
+        on: isOn(entry),
+        signedIn: entry !== null && deps.mcpOAuth.authState(service.name, service.url) === "signed-in",
+        ...(entry === null ? { taken: true as const } : {}),
+        ...(!offered ? { ownAppOnly: true as const } : offered.length < service.scopes.length ? { limited: true as const } : {}),
+      };
+    });
+    const on = services.filter((service) => service.on && !service.ownAppOnly);
     const first = google.services[0]!;
     const held = deps.mcpOAuth.signInRecord(first.name, first.url);
     return {
@@ -104,6 +110,8 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
     if (!client && !google.app.clientId && wanted.length) {
       return { ok: false, status: 400, error: "Set up your own Google app first: paste its client ID and secret." };
     }
+    const ownAppOnly = client ? undefined : google.services.find((service) => wanted.includes(service.id) && !google.appScopes[service.id]);
+    if (ownAppOnly) return { ok: false, status: 409, error: `${ownAppOnly.label} needs your own Google app for now. Set one up on this card, or turn ${ownAppOnly.label} off.` };
 
     // A sign-in belongs to the app that made it, and goes with the last service. It is ended at Google only once every
     // entry is written: a write that fails leaves the person signed in as before. Writing may already forget it here

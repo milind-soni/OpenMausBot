@@ -31,10 +31,12 @@ function GoogleMark() {
 
 /** Google's own services, through Google's own MCP servers, with one Google sign-in. Each service that is on is an MCP
  * server bots use like any other; the switches pick which ones, and Connect signs in once for all of them. */
-export function GoogleCard({ refreshKey = 0, onConnection }: {
+export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
   refreshKey?: number;
   /** true once connected, false otherwise, null until the server has answered */
   onConnection?: (connected: boolean | null) => void;
+  /** Shows the Email card: Gmail works there with an app password, with no Google Cloud project. */
+  onOpenEmail?: () => void;
 }) {
   const [status, setStatus] = useState<GoogleConnectionStatus | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -169,6 +171,8 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
     }
   };
 
+  const openOwnApp = () => { setOwnOpen(true); setClientId(ownApp?.clientId ?? ""); setClientSecret(""); setError(null); };
+
   if (hidden) return null;
   const waiting = busy === "sign-in";
   const anyOn = status?.services.some((service) => service.on) ?? false;
@@ -222,14 +226,25 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
             {status.services.map((service) => {
               const label = LABEL.get(service.id) ?? service.id;
               const on = picked.has(service.id);
-              const note = service.taken ? t("google.service.taken") : service.on && !service.signedIn ? t("google.service.needsSignIn") : null;
+              const offered = !service.taken && !service.ownAppOnly;
+              const note = service.taken ? t("google.service.taken") : !offered ? null : service.on && !service.signedIn ? t("google.service.needsSignIn")
+                : service.limited ? t(service.id === "chat" ? "google.service.limitedChat" : "google.service.limitedFiles") : null;
+              const email = service.id === "gmail" && onOpenEmail;
               return (
-                <li key={service.id} data-google-service={service.id} className="flex min-h-8 items-center gap-3 py-0.5">
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
-                    {label}
-                    {note && <span className="ms-2 text-[12px] text-ink-secondary">{note}</span>}
-                  </span>
-                  <Switch compact checked={on && !service.taken} disabled={busy !== null || service.taken === true} aria-label={label} onClick={() => toggle(service.id)} />
+                <li key={service.id} data-google-service={service.id} className="flex flex-col py-0.5">
+                  <div className="flex min-h-8 items-center gap-3">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={note ?? undefined}>
+                      {label}
+                      {note && <span className="ms-2 text-[12px] text-ink-secondary">{note}</span>}
+                    </span>
+                    <Switch compact checked={on && offered} disabled={busy !== null || !offered} aria-label={label} onClick={() => toggle(service.id)} />
+                  </div>
+                  {service.ownAppOnly && !service.taken && (
+                    <p data-google-own-app-only className="pb-1 text-[12px] leading-relaxed text-ink-secondary">
+                      {email && <><button type="button" onClick={onOpenEmail} className={link}>{t("google.service.gmailEmail")}</button>{" "}</>}
+                      <button type="button" onClick={openOwnApp} className={link}>{t(email ? "google.service.gmailOwn" : "google.service.ownAppOnly")}</button>
+                    </p>
+                  )}
                 </li>
               );
             })}
@@ -285,7 +300,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
         ) : (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 text-[12px] text-ink-secondary">
             {ownApp && <span className="truncate" title={ownApp.clientId}>{t("google.ownApp.using", { clientId: ownApp.clientId })}</span>}
-            <button type="button" onClick={() => { setOwnOpen(true); setClientId(ownApp?.clientId ?? ""); setClientSecret(""); setError(null); }} className={link}>
+            <button type="button" onClick={openOwnApp} className={link}>
               {t(ownApp ? "google.ownApp.change" : "google.ownApp.use")}
             </button>
           </div>

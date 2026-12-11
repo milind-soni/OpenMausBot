@@ -75,14 +75,14 @@ function serve() {
   });
 }
 
-async function mount(initial: GoogleConnectionStatus | null) {
+async function mount(initial: GoogleConnectionStatus | null, props: { onOpenEmail?: () => void } = {}) {
   status = initial;
   calls = [];
   serve();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(createElement(GoogleCard, { onConnection })));
+  await act(async () => root.render(createElement(GoogleCard, { onConnection, ...props })));
   await settle();
 }
 
@@ -243,5 +243,24 @@ describe("the Google card", () => {
   it("is not offered on a Team Cloud", async () => {
     await mount(null);
     expect(host.querySelector('[data-app-tile="google"]')).toBeNull();
+  });
+
+  it("with the built-in app, offers Gmail through Email or the person's own app, and says what a part-offered service can't do", async () => {
+    const onOpenEmail = vi.fn();
+    const base = statusOf(["drive", "chat"], ["drive", "chat"], { source: "built-in" });
+    await mount({ ...base, services: base.services.map((service) => service.id === "gmail" ? { ...service, ownAppOnly: true as const }
+      : ["drive", "docs", "sheets", "slides", "chat"].includes(service.id) ? { ...service, limited: true as const } : service) }, { onOpenEmail });
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-google-service="${id}"]`)!;
+    expect(row("gmail").querySelector("[data-google-own-app-only]")!.textContent).toBe("Use the Email app with a Gmail app password, or your own Google app.");
+    expect(row("gmail").querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+    expect(row("drive").textContent).toContain("Only files the bot made or you opened with it");
+    expect(row("chat").textContent).toContain("Can’t read message history");
+    expect(row("calendar").textContent).toBe("Calendar");
+    const [email, own] = [...row("gmail").querySelectorAll<HTMLButtonElement>("[data-google-own-app-only] button")];
+    await act(async () => email!.click());
+    expect(onOpenEmail).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("[data-google-own-app]")).toBeNull();
+    await act(async () => own!.click());
+    expect(host.querySelector("[data-google-own-app]")).toBeTruthy();
   });
 });

@@ -2,6 +2,7 @@
 // worded by an MCP client or by this server's own proxies are recognised. A tool's own error ("thread not found") is that
 // tool's answer rather than the server failing, so it gets no line and its output speaks for itself.
 import { googleService } from "../shared/google-mcp.ts";
+import { GOOGLE_APP_SCOPES } from "../shared/google-mcp-app.ts";
 import { serverLine, type ServerLineKey } from "./server-lines.ts";
 
 export type McpFailureKind = "sign-in" | "refused" | "not-found" | "timeout" | "cant-connect";
@@ -14,6 +15,8 @@ const KIND_LINE: Readonly<Record<McpFailureKind, ServerLineKey>> = {
   "cant-connect": "server.mcp.problem.cantConnect",
 };
 
+/** Google's words for a token that lacks a scope a call needs (Google's API errors; RFC 6750 section 3.1). */
+const INSUFFICIENT_SCOPE = /insufficient[ _](?:authentication[ _])?scopes?|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i;
 const NAMED = String.raw`(?:The )?MCP server "[^"]+"`;
 const FAILURES: ReadonlyArray<readonly [RegExp, McpFailureKind]> = [
   // The credential broker's own answers (bot-box/broker-mcp-refusal.ts).
@@ -75,11 +78,19 @@ export function mcpToolProblem(tool: string, ok: boolean | undefined, output: st
   if (ok !== false || !output) return {};
   const servers = Array.isArray(configured) ? configured : Object.keys(configured);
   const server = mcpServerOfTool(tool, servers);
-  const kind = server ? mcpFailureKind(output) : null;
-  if (!server || !kind) return {};
-  // A Google service refusing its sign-in is most often a Google app not made for an AI agent: say what to change.
+  if (!server) return {};
+  const kind = mcpFailureKind(output);
   // Only the entry the Google card made: a server someone set up under such a name before is theirs.
-  const url = Array.isArray(configured) ? undefined : ((configured as Record<string, { url?: unknown } | undefined>)[server]?.url);
-  const google = (kind === "sign-in" || kind === "refused") && url !== undefined ? googleService(server, url) : undefined;
-  return { problem: google ? serverLine(language, "server.mcp.problem.google", { name: google.label }) : serverLine(language, KIND_LINE[kind], { name: server }) };
+  const entry = Array.isArray(configured) ? undefined : (configured as Record<string, { url?: unknown; oauth?: { clientId?: unknown } } | undefined>)[server];
+  const google = entry ? googleService(server, entry.url) : undefined;
+  // The built-in Google app asks for part of some services' scopes (shared/google-mcp-app.ts): a call that needs the rest
+  // is refused on its own, and only the person's own app can make it. Not the AI-agent refusal: that one is every call's.
+  if (google && !entry?.oauth?.clientId && (GOOGLE_APP_SCOPES[google.id]?.length ?? 0) < google.scopes.length
+    && (kind === "refused" || INSUFFICIENT_SCOPE.test(output))) {
+    return { problem: serverLine(language, "server.mcp.problem.googleScope", { name: google.label }) };
+  }
+  if (!kind) return {};
+  // A Google service refusing its sign-in is most often a Google app not made for an AI agent: say what to change.
+  const agentApp = kind === "sign-in" || kind === "refused" ? google : undefined;
+  return { problem: agentApp ? serverLine(language, "server.mcp.problem.google", { name: agentApp.label }) : serverLine(language, KIND_LINE[kind], { name: server }) };
 }

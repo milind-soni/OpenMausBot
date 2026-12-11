@@ -318,7 +318,7 @@ export class McpOAuthManager {
     const service = googleServiceOf(this.google, name, url);
     const record = this.store.get(...this.keyOf(name, url));
     // A Google server answers without a sign-in but works for nobody: it needs one until Google granted its scopes.
-    if (service) return record?.state === "signed-in" && record.tokens && googleServiceGranted(service, record.tokens.scope) ? "signed-in" : "needs-sign-in";
+    if (service) return record?.state === "signed-in" && record.tokens && googleServiceGranted(this.google, service, record) ? "signed-in" : "needs-sign-in";
     if (!record) return "none";
     return record.state === "signed-in" && record.tokens ? "signed-in" : "needs-sign-in";
   }
