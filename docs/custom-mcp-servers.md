@@ -128,7 +128,7 @@ again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/int
 
 ### AdPlug
 
-Six AdPlug cards in Plugins connect your bots to your ad platforms, Google Merchant Center, Google Search Console and HubSpot. Each card uses one of AdPlug's official hosted MCP endpoints:
+Seven AdPlug cards in Plugins connect your bots to your ad platforms, Google Merchant Center, Google Search Console, Google Analytics and HubSpot. Each card uses one of AdPlug's official hosted MCP endpoints:
 
 | Card | Official endpoint | What a bot can reach |
 | --- | --- | --- |
@@ -137,15 +137,16 @@ Six AdPlug cards in Plugins connect your bots to your ad platforms, Google Merch
 | **AdPlug LinkedIn Ads** | `https://api.adplug.app/mcp/linkedin-ads` | Campaigns, ad sets and ads, audiences and targeting, Lead Gen Forms and their leads, conversions, demographic and reach reports, LinkedIn's public Ad Library |
 | **AdPlug Merchant Center** | `https://api.adplug.app/mcp/google-merchant-center` | Product feeds, disapproved and limited products with Google's fix for each, feed audits (missing GTINs, products about to expire, products that never served), Shopping and free-listing performance, price competitiveness and best sellers |
 | **AdPlug Search Console** | `https://api.adplug.app/mcp/google-search-console` | Clicks, impressions, average position, queries and pages, pages losing traffic, why a page is or isn't indexed, sitemaps, Core Web Vitals |
+| **AdPlug Google Analytics** | `https://api.adplug.app/mcp/google-analytics` | Traffic by channel and source, real-time visitors, landing pages, UTM campaigns, key events, ecommerce revenue, funnels, visits from ChatGPT and other AI assistants, and an audit of whether the tracking can be trusted |
 | **AdPlug HubSpot** | `https://api.adplug.app/mcp/hubspot` | Contacts, companies, deals, pipelines, lifecycle stages, lists, workflows, marketing emails and CRM reports, in every HubSpot portal you connect. HubSpot is on AdPlug's paid plans. |
 
-**AdPlug Ads** covers ad platforms only. Search Console, Merchant Center and HubSpot aren't part of it, so add their cards next to it when a bot needs them. Google Ads and LinkedIn Ads also have cards of their own, for a bot that works on just one of them.
+**AdPlug Ads** covers ad platforms only. Search Console, Google Analytics, Merchant Center and HubSpot aren't part of it, so add their cards next to it when a bot needs them. Google Ads and LinkedIn Ads also have cards of their own, for a bot that works on just one of them.
 
 Click **Connect** on a card and it opens AdPlug's browser sign-in. Sign in with your AdPlug account, or create one free on the same page. No API key is needed. After sign-in and tool discovery it enables the connection, and **Disconnect** and **Bot access** work as they do for Whop. AdPlug's access token lasts an hour, and OpenMausBot refreshes it shortly before it runs out, so you don't have to sign in again every hour.
 
 Signing in to AdPlug doesn't connect any platform. Connect each platform once on AdPlug's [Connections page](https://adplug.app/dashboard/connections). Every card that covers that platform can then use it. If a platform isn't connected yet, AdPlug's status tool tells the bot, with the link where you connect it. If you connect several Google accounts or HubSpot portals in AdPlug, they all come through the same card, with no extra connection in OpenMausBot.
 
-A bot that can use an AdPlug card can read the accounts that card reaches. On a paid AdPlug plan it can also make changes: create, pause, enable and remove campaigns, and change budgets, keywords, negative keywords, ads, audiences, Merchant Center products and feeds, Search Console sitemaps and properties, and HubSpot records. On AdPlug's Free plan it can preview a change but not apply it. Choose which bots get each card under **Bot access**.
+A bot that can use an AdPlug card can read the accounts that card reaches. On a paid AdPlug plan it can also make changes: create, pause, enable and remove campaigns, and change budgets, keywords, negative keywords, ads, audiences, Merchant Center products and feeds, Search Console sitemaps and properties, Google Analytics settings such as key events and data streams, and HubSpot records. On AdPlug's Free plan it can preview a change but not apply it. Choose which bots get each card under **Bot access**.
 
 In Google Ads, a new campaign starts paused unless the bot sets it to enabled. On Meta, new campaigns, ad sets and ads start paused, but a post goes live as soon as it's made. On Reddit, anything new starts paused unless the bot asks for it to be active.
 

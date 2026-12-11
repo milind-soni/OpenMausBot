@@ -163,6 +163,15 @@ export const HOSTED_MCP_APPS = [
     keywords: "google search console gsc seo organic search rankings average position clicks impressions ctr queries keywords pages indexing index coverage url inspection sitemaps core web vitals webmaster tools",
   },
   {
+    id: "adplug-google-analytics",
+    label: "AdPlug Google Analytics",
+    url: "https://api.adplug.app/mcp/google-analytics",
+    icon: { image: adplugLogo },
+    description: "adplugGoogleAnalytics.description",
+    notice: "adplugGoogleAnalytics.notice",
+    keywords: "google analytics ga4 web analytics traffic sessions users engagement landing pages channels sources utm campaigns key events conversions ecommerce revenue funnels realtime ai referrals chatgpt tracking audit",
+  },
+  {
     id: "adplug-hubspot",
     label: "AdPlug HubSpot",
     url: "https://api.adplug.app/mcp/hubspot",
