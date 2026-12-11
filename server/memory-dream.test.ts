@@ -291,7 +291,7 @@ describe("the dream prompt and its answer", () => {
   it("marks a chat that keeps its own notes as good only for usual or declined", () => {
     const prompt = dreamPrompt({ botName: "Scout", today: "2026-10-22", conversations: [conversations[0]!, { ...conversations[1]!, scoped: true }], notebook: [] });
     expect(prompt).toContain('Conversation 1 ("Drafts"):');
-    expect(prompt).toContain("Conversation 2 (this chat keeps its own notes: cite it only for usual or declined):");
+    expect(prompt).toContain("Conversation 2 (this chat keeps its own notes: never cite it for learned or outdated):");
   });
 
   it("asks for usual asks and declines beside the current ones", () => {

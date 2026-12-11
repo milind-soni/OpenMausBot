@@ -133,7 +133,7 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
 }
 
 function conversationLabel(conversation: DreamConversation): string {
-  const parts = [conversation.title ? `"${clean(conversation.title, 60)}"` : "", conversation.scoped ? "this chat keeps its own notes: cite it only for usual or declined" : ""].filter(Boolean);
+  const parts = [conversation.title ? `"${clean(conversation.title, 60)}"` : "", conversation.scoped ? "this chat keeps its own notes: never cite it for learned or outdated" : ""].filter(Boolean);
   return parts.length ? ` (${parts.join(", ")})` : "";
 }
 

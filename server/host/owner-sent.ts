@@ -9,10 +9,7 @@ export interface OwnerSentDeps {
   sessions(): readonly DeviceSession[];
 }
 
-/** The owner wrote it: a line naming nobody (this computer's own window), or on a server of one person's own one of their
- * live full-access devices (person-key.ts lendingPerson), such as their paired phone. On My Cloud only the proven owner,
- * since a line naming nobody there may be anyone's (cloud-owner-lines.ts). A guest, a chat-only pairing, a script token,
- * a team member, another address, a relayed person or a device no longer paired is never the owner. */
+/** Security: only the owner's own words: no sender or their live full-access device off Cloud, the proven owner on My Cloud; never anyone else. */
 export function createOwnerSent(deps: OwnerSentDeps): (sender: ResolvedSender | undefined) => boolean {
   return (sender) => {
     const id = sender?.id;
