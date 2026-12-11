@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
+import type { BrowserPick } from "../../shared/browser-pick.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -30,8 +31,8 @@ export interface FailedComposerSend {
   /** Bot ids picked from the @ list. */
   mentions?: string[];
   followUp?: FollowUp;
-  /** The page parts and file comments the send carried; a retry carries the same. */
-  pointed?: PointedItem[];
+  /** The page parts, browser picks and file comments the send carried; a retry carries the same. */
+  pointed?: Array<PointedItem | BrowserPick>;
   /** The ids of the file comments in `pointed`, in their file's list. */
   commentIds?: string[];
 }
@@ -362,6 +363,9 @@ export function leadComposerDraft(id: string, text: string): void {
   if (!getDraft(getStore(), id).startsWith(text)) prependComposerDraft(id, text);
 }
 
+/** The names of the files a draft holds now, an image still uploading included. */
+export const draftAttachmentNames = (id: string): ReadonlySet<string> => new Set(getDraftAttachments(getStore(), id).flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])));
+
 export function appendDraftAttachments(id: string, additions: Attachment[]): void {
   if (additions.length === 0) return;
   markDraftEdited(id);
@@ -428,6 +432,44 @@ export function useDraftAttachmentPending(id: string): boolean {
 export function addCitationToDraft(id: string, citation: Attachment, send: boolean): void {
   appendDraftAttachments(id, [citation]);
   if (send) requestDraftSend(id);
+}
+
+/** The names of the offered files the message box took; a full message box takes fewer. */
+type DraftFileTaker = (files: File[]) => Promise<readonly string[]>;
+const fileOfferListeners = new Map<string, Set<DraftFileTaker>>();
+
+export const hasDraftComposer = (id: string): boolean => Boolean(fileOfferListeners.get(id)?.size);
+
+/** Hands files made outside the message box (an annotated page) to the composer showing this draft, which takes them
+ *  as if the person picked them. "absent" when no composer shows it, "refused" when it did not take every file. */
+export async function offerDraftFiles(id: string, files: File[]): Promise<"taken" | "refused" | "absent"> {
+  const [take] = fileOfferListeners.get(id) ?? [];
+  if (!take) return "absent";
+  const taken = new Set(await take(files));
+  return files.every((file) => taken.has(file.name)) ? "taken" : "refused";
+}
+
+export function useDraftFileOffers(id: string, take: DraftFileTaker): void {
+  useEffect(() => {
+    const listeners = fileOfferListeners.get(id) ?? new Set<DraftFileTaker>();
+    listeners.add(take);
+    fileOfferListeners.set(id, listeners);
+    return () => {
+      listeners.delete(take);
+      if (listeners.size === 0) fileOfferListeners.delete(id);
+    };
+  }, [id, take]);
+}
+
+const placeKeepingSends = new Set<string>();
+
+/** A send from the Cite card leaves the reader where they were, instead of taking the conversation to its end. */
+export function keepReadingPlaceFor(sendId: string): void {
+  placeKeepingSends.add(sendId);
+}
+
+export function keepsReadingPlace(sendId: string): boolean {
+  return placeKeepingSends.has(sendId);
 }
 
 /** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
@@ -520,9 +562,11 @@ function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
   return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
 }
 
-export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
+/** A failed send goes back into its untouched draft, or beside an edited one with a Retry. `keepBeside` sends it beside
+ * the draft anyway, for a send whose pointed parts no longer fit back into the message box. */
+export function recoverFailedComposerSend(sent: ComposerSendSnapshot, keepBeside = false): "restored" | "outbox" {
   sent = landedSend(sent);
-  if (draftRevision(sent.draftId) !== sent.revision) {
+  if (keepBeside || draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,
       text: sent.text,

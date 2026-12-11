@@ -34,17 +34,18 @@ import {
   restoredRequestText,
   useComposerDraft,
   useComposerChannelMode,
-  useDraftAttachmentPending, useSendOnRequest,
+  useDraftAttachmentPending, useSendOnRequest, keepReadingPlaceFor,
   useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
-import { inMentionSections, MentionMenu, teammateChoices, typedSpaceAgain, unmatchedMention, type MentionChoice } from "./MentionMenu"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
+import { inMentionSections, MentionMenu, teammateChoices, typedSpaceAgain, unmatchedMention, type MentionChoice } from "./MentionMenu"; import { useMentionApps } from "./use-mention-apps"; import { appsField } from "@/lib/app-mentions"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
 import { SlashCommandMenu } from "./SlashCommandMenu"; import { ComposerFailedSends } from "./ComposerFailedSends";
-import { MentionTextarea } from "./MentionTextarea"; import { useSuggestedReply } from "./use-suggested-reply"; import { SUGGESTION_HINT_ID, SuggestedReplyGhost } from "./SuggestedReplyGhost";
+import { MentionTextarea, revealCaret } from "./MentionTextarea"; import { useSuggestedReply } from "./use-suggested-reply"; import { SUGGESTION_HINT_ID, SuggestedReplyGhost } from "./SuggestedReplyGhost";
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { requeueFileComments, takePointedChips, useFileComments } from "@/lib/pointed-chips";
+import { picturesForSend, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
@@ -58,7 +59,7 @@ import {
   clipboardImageFiles,
   composeMessage,
   dataContextFor,
-  discardUnsentUpload,
+  discardUnplacedAttachments, discardUnsentUpload,
   composerShouldRefocus,
   composerTakesFocusOnOpen,
   imageBytesLeft,
@@ -90,10 +91,10 @@ import {
   QueuedComposerMessages,
   composerCanSteerQueuedMessages,
   doubleEnterSteerWindowExpiresAt,
-  doubleEnterSteersQueue,
+  doubleEnterSteersQueue, queuedImageNeedsStop,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
-import { skillAuthoringEnabled, skillReviewEnabled } from "@/lib/feature-flags";
+import { skillReviewEnabled } from "@/lib/feature-flags";
 import { departmentChoices, mentionChoicesForQuery, mentionQueryAt, teamDepartmentChoices } from "@/lib/mentions"; import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
 import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
 import {
@@ -160,8 +161,8 @@ export function Composer({
   const steerInstanceId = group
     ? members?.find((member) => member.id === groupBusyBotId)?.modelSelection.instanceId
     : bot?.modelSelection.instanceId;
-  const canSteer =
-    state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities?.queueing === true;
+  const steerCapabilities = state.instances.find((i) => i.instanceId === steerInstanceId)?.capabilities;
+  const canSteer = steerCapabilities?.queueing === true;
   const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
   const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
@@ -202,8 +203,9 @@ export function Composer({
     [draftId, setAttachments],
   );
   const restoreDraft = useCallback(
-    (sent: ComposerDraftSnapshot) => {
-      const outcome = recoverFailedComposerSend(sent);
+    /** `keepBeside`: the send's pointed parts no longer fit back into the message box, so it waits beside it. */
+    (sent: ComposerDraftSnapshot, keepBeside = false) => {
+      const outcome = recoverFailedComposerSend(sent, keepBeside);
       if (outcome === "restored") {
         restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
       }
@@ -321,9 +323,8 @@ export function Composer({
 
   const slash = composerSlashTrigger(text, caret);
   const locale = activeLocale();
-  const slashSkills = useSlashSkills(group || isPlaceId(bot?.id) ? undefined : bot?.id, threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
-  const canLearn = skillAuthoringEnabled(state.config) && !isPlaceId(bot?.id) &&
-    (group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot)), canRefine = !group && skillReviewEnabled(state.config);
+  const slashSkills = useSlashSkills((group ? (members ?? []).filter((member) => !isPlaceId(member.id)) : bot ? [bot] : []).map((member) => member.id), threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
+  const canRefine = !group && skillReviewEnabled(state.config);
   const commandCandidates = useMemo(() => {
     if (!slash || slash.start === dismissedSlashAt) return [];
     const available: ComposerSlashCommand[] = [];
@@ -334,14 +335,6 @@ export function Composer({
       label: "/goal",
       description: t(group ? "composer.command.goalDesc" : "composer.command.goalBotDesc"),
     });
-    if (builtIns && canLearn) {
-      available.push({
-        kind: "command",
-        id: "learn",
-        label: "/learn",
-        description: t("composer.command.learnDesc"),
-      });
-    }
     if (builtIns && !group && supportsAgents(state.instances, bot)) available.push({
       kind: "command",
       id: "setup",
@@ -353,10 +346,10 @@ export function Composer({
     available.push(...skillSlashCommands(slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine]);
   const commandPickerOpen = commandCandidates.length > 0;
 
-  const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail();
+  const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail(); const appChoices = useMentionApps(bot, Boolean(bot && !group && !isPlaceId(bot.id)), text, bots, teammates.people);
   const candidates = useMemo(() => {
     if (!mention || mention.start === dismissedAt || isPlaceId(bot?.id)) return []; // a My Cloud bot's chat names none of this computer's
     const pool: MentionChoice[] = group
@@ -364,9 +357,9 @@ export function Composer({
           ...(!group.dm ? [{ id: "__everyone__", name: "everyone" }, ...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))] : []),
           ...(members ?? []).map((member) => ({ id: member.id, name: member.name, bot: member })),
         ]
-      : [...(!bot?.defaultBot?.person ? teamDepartmentChoices(bots, state.departmentMeta.members) : []), ...bots.filter((member) => member.id !== bot?.id && !member.hidden && !isPlaceId(member.id) && !hiddenFromSidebar(member, viewer)).map((member) => ({ id: member.id, name: member.name, bot: member }))];
+      : [...(!bot?.defaultBot?.person ? teamDepartmentChoices(bots, state.departmentMeta.members) : []), ...bots.filter((member) => member.id !== bot?.id && !member.hidden && !isPlaceId(member.id) && !hiddenFromSidebar(member, viewer)).map((member) => ({ id: member.id, name: member.name, bot: member })), ...appChoices];
     return inMentionSections(mentionChoicesForQuery([...pool, ...teammateChoices(teammates.people)], mention.query));
-  }, [mention, dismissedAt, bots, bot?.id, bot?.defaultBot?.person, group, members, teammates, viewer, state.departmentMeta.members]);
+  }, [mention, dismissedAt, bots, bot?.id, bot?.defaultBot?.person, group, members, teammates, viewer, state.departmentMeta.members, appChoices]);
   const mentionPickerOpen = candidates.length > 0;
   const unmatched = mention && mention.start !== dismissedAt && !isPlaceId(bot?.id) ? unmatchedMention(mention.query, candidates) : null;
   const commandMotion = useMenuMotion(commandPickerOpen);
@@ -425,17 +418,10 @@ export function Composer({
       inputRef.current?.setSelectionRange(next.caret, next.caret);
     });
   };
-  const teachTask = () => {
-    const learn = "/learn ";
-    editText(learn + text.replace(/^\/learn\s*/, "").trimStart());
-    setCaret(learn.length);
-    setChannelMode("chat");
-    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(learn.length, learn.length); });
-  };
 
   const sharedChat = Boolean(state.config?.team && !group && profile?.tasks?.some((task) => task.threadId === threadId && !task.private));
   const queuedMessages = sharedChat ? [] : state.queued ?? [];
-  const pendingCount = queuedMessages.length;
+  const pendingCount = queuedMessages.length, queuedImagesNeedStop = queuedImageNeedsStop(queuedMessages[0]?.text, steerCapabilities?.steerImages, Boolean(group));
   const canSteerQueued = composerCanSteerQueuedMessages(
     busy,
     locked,
@@ -456,7 +442,7 @@ export function Composer({
     if (group) {
       if (roomSteers) dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
       else settle();
-    } else if (bot && canSteer) {
+    } else if (bot && canSteer && !queuedImagesNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
     } else if (bot) {
       dispatch({ type: "interrupt", botId: bot.id, threadId, onError: settle });
@@ -511,27 +497,24 @@ export function Composer({
   const place = modeBot && !remoteClient && advanced ? { bot: modeBot, task: composerTask, disabled: Boolean(modeBot.busy), onPin: pinPlace } : undefined;
   const { choice: approvalChoice, dialogs: approvalDialogs } = useThreadApproval(modeBot);
   const uploadImage = useCallback((file: File) => (placed ? Promise.resolve(null) : uploadDraftImage(draftId, file)), [draftId, placed]);
-  const pickFiles = async (picked: FileList | readonly File[] | null) => {
-    if (!picked?.length) return; if (placed) return filesThere();
+  const pickFiles = async (picked: FileList | readonly File[] | null, keep?: (attachment: Attachment) => boolean): Promise<Attachment[]> => {
+    if (!picked?.length) return []; if (placed) { filesThere(); return []; }
     const escapesBefore = escapeBlurs.current;
     changeDraftAttachmentPending(draftId, true);
+    let added: Attachment[] = [];
     try {
-      const { attachments: added, notice } = await intakeFilesWithNotice(Array.from(picked), {
-        allowImages: engineSupportsImages,
-        getPath: pathForFile,
-        localPath: localPathForFile,
-        uploadImage,
-        imageSlots: imageSlotsLeft(attachments),
-        imageBytes: imageBytesLeft(attachments),
+      const { attachments: taken, notice } = await intakeFilesWithNotice(Array.from(picked), {
+        allowImages: engineSupportsImages, getPath: pathForFile, localPath: localPathForFile, uploadImage,
+        imageSlots: imageSlotsLeft(attachments), imageBytes: imageBytesLeft(attachments),
       });
-      if (added.length) addAttachments(added);
-      if (notice) setAttachmentNotice(notice);
-    } finally {
-      changeDraftAttachmentPending(draftId, false);
-    }
+      added = keep ? taken.filter(keep) : taken; discardUnplacedAttachments(taken.filter((each) => !added.includes(each)));
+      if (added.length) addAttachments(added); if (notice) setAttachmentNotice(notice);
+    } finally { changeDraftAttachmentPending(draftId, false); }
     refocusInput(escapesBefore);
+    return added;
   };
 
+  usePickPictureIntake(draftId, threadId, pickFiles);
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const commentsQueued = useFileComments(threadId).some((comment) => comment.status === "queued") && !group && effectiveChannelMode !== "goal";
   const sendable = hasContent || commentsQueued;
@@ -571,10 +554,10 @@ export function Composer({
     if (group) {
       (onSendGroup ?? dispatch)({ type: "sendGroup", groupId: group.id, mode: failedMode, ...(failed.followUp ? { followUp: failed.followUp } : {}), ...retry });
     } else if (bot) {
-      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...retry });
+      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
     }
   };
-  const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
+  const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
     if (locked || attachmentPending) return;
     if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
     if (fork.command || side.command) {
@@ -589,11 +572,12 @@ export function Composer({
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
-    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments);
+    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
+    const { sent: sentAttachments, left: leftPictures } = picturesForSend(threadId, attachments, !bot || Boolean(group) || (effectiveChannelMode !== "goal" && sentThread === threadId));
+    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), sentAttachments);
     if (!composed && !commentsQueued) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
-    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId: sentThread } : undefined);
     const sentDraft: ComposerDraftSnapshot = {
       draftId: sentDraftId,
@@ -601,14 +585,14 @@ export function Composer({
       sendId: restoredSendId(sentDraftId) ?? randomUuid(),
       text: freshPrompt || text,
       requestText: body,
-      attachments: [...attachments],
+      attachments: sentThread === threadId ? [...attachments] : sentAttachments,
       reply: sentThread === threadId ? replyTo ?? null : null,
       replyToId: sentThread === threadId ? replyTo?.id : undefined,
       threadId: sentThread,
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false });
+      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false }); if (fromCiteCard) keepReadingPlaceFor(sentDraft.sendId);
       (onSendGroup ?? dispatch)({
         type: "sendGroup",
         groupId: group.id,
@@ -623,26 +607,26 @@ export function Composer({
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
       if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
-      const pointed = points ? [...points.pointed, ...points.comments] : undefined;
+      const points = effectiveChannelMode === "goal" ? null : takeAllPointed(sentThread, attachments); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
+      const pointed = points?.pointed;
       const sending: ComposerDraftSnapshot = {
-        ...sentDraft, ...(pointed ? { pointed, commentIds: points!.commentIds } : {}),
+        ...sentDraft, ...(points ? { pointed: points.pointed, commentIds: points.commentIds } : {}),
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
-      };
+      }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
-        ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
-        onError: () => { if (restoreDraft(sending) === "restored") points?.restore(); },
+        ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
+        onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
       });
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
-    setAttachments([]); picks.clear();
+    setAttachments(leftPictures); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
   };
 
-  useSendOnRequest(draftId, send, !locked && !attachmentPending);
+  useSendOnRequest(draftId, () => send(followUpFor(false), true), !locked && !attachmentPending);
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedFiles = clipboardFilesToAttach(e.clipboardData); if (placed && (pastedFiles.length || clipboardHasImages(e.clipboardData))) { e.preventDefault(); filesThere(); return; }
     if (pastedFiles.length > 0) {
@@ -746,13 +730,13 @@ export function Composer({
               botName={approvalBot?.name} asker={approvalBot}
               count={approvals.length}
               index={0}
-              locale={activeLocale()}
+              locale={activeLocale()} threadId={threadId}
               actions={<PendingApprovalActions part="primary" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
               more={approval.message.inbox ? undefined : <PendingApprovalActions part="more" pending={approval} threadId={threadId} bot={approvalBot} onCancelTurn={interruptTurn} />}
             />
           </div>
         )}
-        <PointedChips threadId={threadId} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
+        <PointedChips threadId={threadId} onPictureRemoved={(name) => { const picture = attachments.find((attachment) => "name" in attachment && attachment.name === name); if (picture) removeAttachment(picture.id); }} />{!group && bot && <SetupRequestChip bot={bot} threadId={threadId} />}
         <ComposerAttachments
           items={attachments}
           onAdd={placed ? filesThere : addAttachments}
@@ -770,7 +754,7 @@ export function Composer({
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
           onSteer={canSteerQueued && (!group || roomSteers) ? steerQueued : undefined}
-          steerInterrupts={!group && !canSteer}
+          steerInterrupts={!group && (!canSteer || queuedImagesNeedStop)}
           held={Boolean(group) && busy && !roomSteers}
           steerMode={group ? "next" : "all"}
           steering={steering}
@@ -794,7 +778,6 @@ export function Composer({
             <PhonePlus
               onAttach={() => fileInput.current?.click()}
               goal={goal}
-              teach={canLearn ? teachTask : undefined}
               approval={approvalChoice && modeBot && { name: modeBot.name, choice: approvalChoice }}
               callBotId={bot && !group ? bot.id : undefined}
               place={place}
@@ -817,7 +800,7 @@ export function Composer({
           />
           {!locked && simpleDock && (
             <div className="flex items-center gap-1 shrink-0">
-              <ComposerPlusMenu onAttach={() => fileInput.current?.click()} goal={goal} teach={canLearn ? teachTask : undefined} />
+              <ComposerPlusMenu onAttach={() => fileInput.current?.click()} goal={goal} />
               {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
               {goal?.on && <GoalToggle {...goal} />}
               {approvalChoice && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile) && <ApprovalChip choice={approvalChoice} />}
@@ -827,7 +810,7 @@ export function Composer({
           <MentionTextarea
           wrapperClassName={stacked ? "basis-full" : undefined} ghost={suggestion.text ? <SuggestedReplyGhost text={suggestion.text} onUse={suggestion.accept} /> : undefined}
           inputRef={inputRef} {...composerFocus}
-          peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members)]), ...teammates.peers]}
+          peers={[...(group ? [...(members ?? []), ...(group.dm ? [] : [...departmentChoices(members ?? []), ...teamDepartmentChoices(bots, state.departmentMeta.members, departmentChoices(members ?? []))]) ] : [...bots.filter((member) => member.id !== bot?.id), ...teamDepartmentChoices(bots, state.departmentMeta.members), ...appChoices]), ...teammates.peers]}
           everyone={Boolean(group && !group.dm)}
           dir="auto"
           rows={1}
@@ -912,7 +895,7 @@ export function Composer({
                 return;
               }
               send(followUpFor(alternateSend(e.nativeEvent, sendKey)));
-            } else if (applyComposerListKey(e, text, caret, (n) => { if (recording) stopDictation(); editText(n.text); setCaret(n.caret); requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(n.caret, n.caret); }); })) return;
+            } else if (applyComposerListKey(e, text, caret, (n) => { if (recording) stopDictation(); editText(n.text); setCaret(n.caret); requestAnimationFrame(() => { const input = inputRef.current; if (!input) return; input.focus(); input.setSelectionRange(n.caret, n.caret); revealCaret(input); }); })) return;
             if (e.key !== "Escape") return;
             if (recording) stopDictation();
             else if (!e.defaultPrevented) {
@@ -939,7 +922,7 @@ export function Composer({
           />
           {stacked && (
             <ComposerAdvancedTools profile={profile} bot={modeBot} task={composerTask} locked={locked} remoteClient={remoteClient}
-              onAttach={() => fileInput.current?.click()} goal={goal} teach={canLearn ? teachTask : undefined} approval={approvalChoice}
+              onAttach={() => fileInput.current?.click()} goal={goal} approval={approvalChoice}
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
               onPin={pinPlace} />
           )}

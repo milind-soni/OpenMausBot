@@ -52,6 +52,7 @@ beforeEach(async () => {
   proxy = createPlaceProxy();
   proxy.setOwnerToken(OWNER);
   proxy.setSession({ origin: cloudUrl, token: TOKEN });
+  proxy.openBot("cloud", "scout");
   local = createServer((req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     void proxy.route({ req, res, url, path: url.pathname, method: req.method!, auth: callerAuth, json, readBody }).then((out) => {
@@ -59,6 +60,9 @@ beforeEach(async () => {
     });
   });
   localUrl = await listen(local);
+  // The page reads the bot it opened first: its conversations are then known to be its own.
+  await ask("/api/bots/cloud%3Ascout?messages=0");
+  seen.length = 0;
 });
 
 afterEach(async () => {
@@ -133,11 +137,47 @@ describe("the conversation of a My Cloud bot, through this computer's server", (
     expect(seen).toEqual([]);
   });
 
-  it("refuses what a conversation does not need, without asking My Cloud: settings, deleting the bot, renaming", async () => {
+  it("forwards the whole bot open here, its settings, deleting it and renaming it included, and nothing about any other bot", async () => {
     for (const [method, path] of [["PATCH", "/api/bots/cloud:scout"], ["DELETE", "/api/bots/cloud:scout"], ["GET", "/api/bots/cloud:scout/soul"], ["POST", "/api/bots/cloud:scout/computer/provision"]] as const) {
       const answer = await ask(path, { method, ...(method === "GET" || method === "DELETE" ? {} : { body: "{}" }) });
-      expect(answer.status).toBe(404);
+      expect(answer.status, path).toBe(200);
+    }
+    expect(seen.map(({ method, url }) => `${method} ${url}`)).toEqual(["PATCH /api/bots/scout", "DELETE /api/bots/scout", "GET /api/bots/scout/soul", "POST /api/bots/scout/computer/provision"]);
+    seen.length = 0;
+    // Another bot of My Cloud's, never opened here, is nobody's to reach through this page: not by its path, not by a
+    // body or a query that names it, not by a conversation of its.
+    for (const [method, path, body] of [["GET", "/api/bots/cloud:ledger", undefined], ["PATCH", "/api/bots/cloud:ledger", "{}"], ["GET", "/api/bots/cloud:ledger/soul", undefined],
+      ["PATCH", "/api/bots/cloud:scout", JSON.stringify({ fallbackBotId: "cloud:ledger" })], ["PATCH", "/api/bots/cloud:scout", JSON.stringify({ fallbackBotId: "ledger" })],
+      ["POST", "/api/bots/cloud:scout/messages", JSON.stringify({ threadId: "cloud:t9", text: "hi" })], ["GET", "/api/threads/cloud:t9/messages", undefined],
+      ["GET", "/api/bots/cloud:scout/memory/thread/t1?threadId=cloud:t9", undefined]] as const) {
+      const answer = await ask(path, { method, ...(body ? { body } : {}) });
+      expect(answer.status, `${method} ${path} ${body}`).toBe(404);
       expect(await codeOf(answer)).toBe("place_unsupported");
+    }
+    // The one look again at the open bot, for the conversation nobody had named yet.
+    expect(seen.map(({ method, url }) => `${method} ${url}`)).toEqual(["GET /api/bots/scout?messages=0"]);
+  });
+
+  it("forwards only the bot opened last: the one before it goes with its conversations", async () => {
+    proxy.openBot("cloud", "ledger");
+    expect(await codeOf(await ask("/api/bots/cloud:scout"))).toBe("place_unsupported");
+    expect(await codeOf(await ask("/api/threads/cloud:t1/messages"))).toBe("place_unsupported");
+    expect((await ask("/api/bots/cloud:ledger")).status).toBe(200);
+    expect(proxy.openBot("cloud", "../x")).toBe(false);
+    expect((await ask("/api/bots/cloud:ledger")).status).toBe(200);
+  });
+
+  it("refuses what is about the place's account or its own machine, without asking it", async () => {
+    for (const [method, path] of [["GET", "/api/bots/cloud:scout/computer/join"], ["POST", "/api/bots/cloud:scout/computer/join"], ["GET", "/api/bots/cloud:scout/browser/stream"],
+      ["POST", "/api/bots/cloud:scout/memory/open"], ["GET", "/api/threads/cloud:t1/events"], ["GET", "/api/bots/cloud:scout/no-such-family"],
+      ["POST", "/api/bots/cloud:scout/skills/rough-cut/all-bots"], ["DELETE", "/api/bots/cloud:scout/skills/rough-cut/all-bots"],
+      ["DELETE", "/api/bots/cloud:scout/skills/rough-cut?scope=all-bots"]] as const) {
+      const answer = await ask(path, { method, ...(method === "GET" ? {} : { body: "{}" }) });
+      expect(answer.status, path).toBe(404);
+      expect(await codeOf(answer)).toBe("place_unsupported");
+    }
+    for (const path of ["/api/places/cloud/vault", "/api/places/cloud/config", "/api/places/cloud/billing", "/api/places/cloud/members", "/api/places/cloud/phones", "/api/places/cloud/keys"]) {
+      expect((await ask(path)).status, path).toBe(418);
     }
     expect(seen).toEqual([]);
   });
@@ -490,6 +530,10 @@ describe("places by key", () => {
       listenPlacePort({ on: (_event, next) => { listener = next; } }, proxy);
       listener({ data: { type: "openmausbot:place-session", place: SERVER, origin: serverUrl, token: SERVER_TOKEN, name: "Mac mini" } });
       expect(proxy.hasSession(SERVER)).toBe(true);
+      // Main's word that the person opened this bot here: until then, nothing of it is forwarded.
+      expect(await codeOf(await ask(`/api/bots/${SERVER}%3Ascout`))).toBe("place_unsupported");
+      listener({ data: { type: "openmausbot:place-bot", place: SERVER, bot: "scout" } });
+      listener({ data: { type: "openmausbot:place-bot", place: SERVER, bot: "../x" } });
 
       const answer = await ask(`/api/bots/${SERVER}%3Ascout?messages=80`);
       expect(answer.status).toBe(200);
@@ -507,10 +551,12 @@ describe("places by key", () => {
       expect(asked).toHaveLength(1);
 
       // The same routes and no more, and a refusal names the server by the person's name for it.
-      const settings = await ask(`/api/bots/${SERVER}:scout/soul`);
-      expect(settings.status).toBe(404);
-      expect(await settings.json()).toMatchObject({ code: "place_unsupported", errorKey: "serverError.place.unsupportedAt", errorParams: { place: "Mac mini" }, error: "This works on Mac mini's own page. Open it from the bot's menu." });
-      expect(asked.map((one) => one.url)).toEqual(["/api/bots/scout?messages=80"]);
+      expect((await ask(`/api/bots/${SERVER}:scout/soul`)).status).toBe(200);
+      const elsewhere = await ask(`/api/bots/${SERVER}:scout/computer/join`, { method: "POST", body: "{}" });
+      expect(elsewhere.status).toBe(404);
+      expect(await elsewhere.json()).toMatchObject({ code: "place_unsupported", errorKey: "serverError.place.unsupportedAt", errorParams: { place: "Mac mini" }, error: "This works on Mac mini's own page. Open it from the bot's menu." });
+      expect(asked.map((one) => one.url)).toEqual(["/api/bots/scout?messages=80", "/api/bots/scout/soul"]);
+      asked.splice(1);
       // Another server's key is still no place, and nobody but the app's window gets a word, the name included.
       expect(await codeOf(await ask(`/api/bots/${OTHER}:scout`))).toBe("place_unsupported");
       const stranger = await ask(`/api/bots/${SERVER}:scout`, {}, null);
@@ -535,6 +581,9 @@ describe("places by key", () => {
       // A session the server no longer takes (the person signed out there, or removed the device) is dropped at the
       // first refusal and never sent again; My Cloud's is left as it is.
       listener({ data: { type: "openmausbot:place-session", place: SERVER, origin: serverUrl, token: SERVER_TOKEN, name: "Mac mini" } });
+      // The bots open there went with the session: main says them again with the new one.
+      expect(await codeOf(await ask(`/api/bots/${SERVER}:gone`))).toBe("place_unsupported");
+      listener({ data: { type: "openmausbot:place-bot", place: SERVER, bot: "gone" } });
       expect(await ask(`/api/bots/${SERVER}:gone`).then((gone) => gone.json())).toMatchObject({ code: "place_signin", errorKey: "serverError.place.signInAt", errorParams: { place: "Mac mini" } });
       expect(proxy.hasSession(SERVER)).toBe(false);
       expect(await codeOf(await ask(`/api/bots/${SERVER}:scout`))).toBe("place_unsupported");
@@ -744,11 +793,61 @@ describe("the model of a conversation opened in place", () => {
     expect(seen).toEqual([{ method: "PATCH", url: "/api/bots/scout/tasks/t1", authorization: `Bearer ${TOKEN}`, body: JSON.stringify(picked) }]);
     seen.length = 0;
     for (const [method, path] of [
-      ["PATCH", "/api/bots/cloud%3Ascout"], ["PUT", "/api/bots/cloud%3Ascout"], ["PATCH", "/api/bots/cloud%3Ascout/model"],
+      ["PUT", "/api/bots/cloud%3Ascout"], ["PATCH", "/api/bots/cloud%3Ascout/model"],
       ["POST", "/api/bots/cloud%3Ascout/instances"], ["GET", "/api/bots/cloud%3Ascout/instances"],
     ] as const) expect(await codeOf(await ask(path, { method, ...(method === "GET" ? {} : { body: JSON.stringify(picked) }) }))).toBe("place_unsupported");
     // The place's engines themselves are this computer's own routes here: nothing of the place's is reached by them.
     for (const path of ["/api/instances", "/api/instances/claude/refresh-models", "/api/places/cloud/instances", "/api/places/cloud/models/claude"]) expect((await ask(path, { method: "POST", body: "{}" })).status).toBe(418);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("what the panel of a bot open in place reads of its place", () => {
+  const routines = { routines: [{ id: "r1", botId: "scout", title: "Flats" }, { id: "r2", botId: "ledger", title: "Books" }], runs: [{ id: "u1", routineId: "r1" }, { id: "u2", routineId: "r2" }], runLimits: { max: 3 } };
+  beforeEach(() => {
+    answerWith = (req, res) => {
+      const reply = (body: unknown) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+      if (req.url === "/api/skills-library/rough-cut") return reply({ text: "# Rough cut", path: "/data/skills/rough-cut/SKILL.md" });
+      if (req.url === "/api/connectors/connected") return reply({ configured: true, credentialStore: "ok", inventoryComplete: true, services: { gmail: { connected: true, accounts: [{ id: "ca_1", alias: "work", status: "ACTIVE", token: "secret-token" }], apiKey: "k" } } });
+      if (req.url?.startsWith("/api/routines")) return reply(req.method === "GET" ? routines : { routine: { id: "r1", botId: "scout" } });
+      reply({ ok: true });
+    };
+  });
+
+  it("cuts a library skill and the connected apps to what the panel draws", async () => {
+    expect(await (await ask("/api/places/cloud/skills-library/rough-cut")).json()).toEqual({ text: "# Rough cut" });
+    expect(await codeOf(await ask("/api/places/cloud/skills-library/rough-cut", { method: "PATCH", body: JSON.stringify({ enabled: true }) }))).toBe("place_unsupported");
+    const apps = await ask("/api/places/cloud/connected-apps");
+    const text = await apps.text();
+    expect(text).not.toContain("secret-token");
+    expect(JSON.parse(text)).toEqual({ configured: true, credentialStore: "ok", inventoryComplete: true, services: { gmail: { connected: true, accounts: [{ id: "ca_1", alias: "work", status: "ACTIVE" }] } } });
+    expect(seen.map(({ method, url, authorization }) => `${method} ${url} ${authorization}`)).toEqual([`GET /api/skills-library/rough-cut Bearer ${TOKEN}`, `GET /api/connectors/connected Bearer ${TOKEN}`]);
+  });
+
+  it("lists, makes, changes and runs only the routines of a bot open here", async () => {
+    const listed = await (await ask("/api/places/cloud/routines?bot=cloud%3Ascout&since=5")).json();
+    expect(listed).toEqual({ routines: [{ id: "r1", botId: "cloud:scout", title: "Flats" }], runs: [{ id: "u1", routineId: "r1" }], runLimits: { max: 3 } });
+    expect(await codeOf(await ask("/api/places/cloud/routines?bot=cloud%3Aledger"))).toBe("place_unsupported");
+    expect((await ask("/api/places/cloud/routines", { method: "POST", body: JSON.stringify({ botId: "cloud:scout", title: "Trains", groupId: null }) })).status).toBe(200);
+    for (const body of [{ botId: "cloud:ledger", title: "x" }, { title: "x" }, { botId: "ledger" }, { botId: "cloud:scout", groupId: "g1" }]) {
+      expect(await codeOf(await ask("/api/places/cloud/routines", { method: "POST", body: JSON.stringify(body) })), JSON.stringify(body)).toBe("place_unsupported");
+    }
+    expect((await ask("/api/places/cloud/routines/r1", { method: "PATCH", body: JSON.stringify({ enabled: false }) })).status).toBe(200);
+    expect((await ask("/api/places/cloud/routines/r1/run", { method: "POST", body: "{}" })).status).toBe(200);
+    expect((await ask("/api/places/cloud/routines/r1", { method: "DELETE" })).status).toBe(200);
+    // Another bot's routine, or one that moves to another bot, is refused once the place's own list says whose it is.
+    expect(await codeOf(await ask("/api/places/cloud/routines/r2", { method: "PATCH", body: JSON.stringify({ enabled: false }) }))).toBe("place_unsupported");
+    expect(await codeOf(await ask("/api/places/cloud/routines/r1", { method: "PATCH", body: JSON.stringify({ botId: "cloud:ledger" }) }))).toBe("place_unsupported");
+    expect(seen.filter(({ method }) => method !== "GET").map(({ method, url, body }) => `${method} ${url} ${body}`)).toEqual([
+      `POST /api/routines ${JSON.stringify({ botId: "scout", title: "Trains", groupId: null })}`, `PATCH /api/routines/r1 ${JSON.stringify({ enabled: false })}`, "POST /api/routines/r1/run {}", "DELETE /api/routines/r1 ",
+    ]);
+  });
+
+  it("answers nothing of a place with no bot open here, and nobody but the app's window", async () => {
+    expect(await codeOf(await ask("/api/places/cloud/skills-library/rough-cut", {}, null))).toBe("place_unsupported");
+    proxy.setSession(null);
+    proxy.setSession({ origin: cloudUrl, token: TOKEN });
+    for (const path of ["/api/places/cloud/skills-library/rough-cut", "/api/places/cloud/connected-apps", "/api/places/cloud/routines?bot=cloud%3Ascout"]) expect(await codeOf(await ask(path)), path).toBe("place_unsupported");
     expect(seen).toEqual([]);
   });
 });

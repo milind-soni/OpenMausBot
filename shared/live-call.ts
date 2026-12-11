@@ -4,6 +4,19 @@ export * from "../packages/phone-protocol/src/live-call.ts";
 
 export const LIVE_STANDBY_IDLE_SECONDS_DEFAULT = 15;
 
+/** Quiet after speech that ends the person's turn in a call: long enough for a short thinking pause mid-sentence. */
+export const CALL_PAUSE_MS_DEFAULT = 1_700;
+export const CALL_PAUSE_MS_MIN = 500;
+export const CALL_PAUSE_MS_MAX = 5_000;
+export const CALL_PAUSE_MS_CHOICES = [1_200, 1_700, 2_500, 3_500] as const;
+
+/** A saved pause that this build understands, or the default for absent, out-of-range or non-integer values. */
+export function callPauseMs(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= CALL_PAUSE_MS_MIN && value <= CALL_PAUSE_MS_MAX
+    ? value
+    : CALL_PAUSE_MS_DEFAULT;
+}
+
 /** GPT-Live caps each append at 500 tokens. A 500 UTF-8 byte budget is
  * conservative even for emoji/CJK, unlike a prose-only character estimate.
  * Byte-level tokenization cannot produce more tokens than input bytes. */

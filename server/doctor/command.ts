@@ -1,11 +1,13 @@
 // `openmausbot doctor --data [--fix] [--data-dir DIR] [--json]`: the doctor on this computer's data folder, without the
-// server. It reports; with --fix it applies the safe repairs, only while no server uses the folder.
+// server. It reports; with --fix it applies the safe repairs, only while no server uses the folder. `--recover <choice>`
+// applies one recovery choice a person names for a folder whose start stopped (checks/registry-stop.ts), and nothing else.
 import { resolve } from "node:path";
 
 import { defaultDataDir } from "../data-dir.ts";
 import { serverVersion } from "../environment.ts";
-import { EXIT, flag } from "../headless/args.ts";
+import { EXIT, flag, usageError } from "../headless/args.ts";
 import type { VerbContext, VerbOutcome } from "../headless/context.ts";
+import { recoveryChoiceOf } from "./checks/registry-stop.ts";
 import { runDoctor } from "./run.ts";
 import type { DoctorReport } from "./types.ts";
 
@@ -30,5 +32,9 @@ export function dataDoctorOutcome(report: DoctorReport): VerbOutcome {
 
 export async function dataDoctor(ctx: VerbContext): Promise<VerbOutcome> {
   const dataDir = resolve(flag(ctx.flags, "data-dir") ?? defaultDataDir(ctx.env));
-  return dataDoctorOutcome(runDoctor({ dataDir, version: serverVersion(), mode: "command", fix: ctx.flags.fix === true }));
+  const named = flag(ctx.flags, "recover");
+  const recover = named === undefined ? undefined : recoveryChoiceOf(named);
+  if (recover === null) throw usageError(`--recover takes one of: registry-keep-rows, registry-put-back, registry-restore-copy, registry-before-rows, registry-take-inline (got "${named}")`);
+  if (recover && ctx.flags.fix === true) throw usageError("--recover applies one choice and nothing else: leave out --fix");
+  return dataDoctorOutcome(runDoctor({ dataDir, version: serverVersion(), mode: "command", fix: ctx.flags.fix === true || recover !== undefined, ...(recover ? { recover } : {}) }));
 }

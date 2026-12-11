@@ -57,8 +57,9 @@ import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { SidebarTileGrid } from "./SidebarTiles";
 import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
+import { SidebarInboxButton } from "./SidebarInboxRow";
 import { SidebarSearchPill, SidebarSearchToggle } from "./SidebarSimpleTop";
-import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
+import { SidebarRailSeparator, SidebarRailTop, SimpleRailFooter } from "./SidebarSimpleRail";
 
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
   id, threadId: `${id}-thread`, name: id, title: "", description: "", notifications: true,
@@ -150,6 +151,16 @@ describe("Simple-mode sidebar layout", () => {
     const advanced = render();
     expect(advanced.tree.find((node) => node.type === GlassScrollFrame)!.props.fade).toBe(true);
     expect(advanced.root.props.className).toContain("max-md:[--scroll-fade-surface:var(--color-app)]");
+  });
+
+  it.each([["Simple", false], ["Advanced", true]])("stops the list at its ends without a bounce in %s", (_mode, advanced) => {
+    fixture.advanced = advanced;
+    for (const collapsed of [false, true]) {
+      const list = render(collapsed).tree.find((node) => node.type === GlassScroller)!;
+      const scroller = renderToStaticMarkup(createElement(GlassScrollFrame, { fade: true, children: createElement(GlassScroller, { ...list.props, children: "rows" }) }))
+        .match(/class="([^"]*\boverflow-y-auto\b[^"]*)"/)?.[1];
+      expect(scroller?.split(" ")).toContain("overscroll-y-none");
+    }
   });
 
   it("stacks the top bar, and the + menu that drops from it, above the list's scroll fade in both modes", () => {
@@ -337,7 +348,8 @@ describe("Simple-mode sidebar layout", () => {
     fixture.values = [];
     fixture.state = { ...fixture.state, bots: [bot("chief", { chiefOfStaff: true, pinned: true }), bot("atlas", { pinned: true }), bot("bea")] };
     const grid = render().tree.find((node) => node.type === SidebarTileGrid)!.props as Record<string, unknown>;
-    expect(Object.keys(grid).sort()).toEqual(["corner", "pinned", "primary", "row"]);
+    expect(Object.keys(grid).sort()).toEqual(["corner", "dispatch", "pinnable", "pinned", "primary", "row"]);
+    expect(grid.pinnable).toBe(true);
     expect([(grid.primary as Bot).id, ...(grid.pinned as Bot[]).map((candidate) => candidate.id)]).toEqual(["chief", "atlas"]);
     fixture.storage.delete("omb-web-panels");
   });
@@ -361,9 +373,15 @@ describe("Simple-mode sidebar layout", () => {
     expect(tree.some((node) => node.props["data-sidebar-top-buttons"] !== undefined)).toBe(false);
   });
 
-  it("puts round search and the same + menu at the top of the rail, and dragging its edge out opens it again", () => {
+  it("puts inbox, search and the same + menu at the top of the rail, and dragging its edge out opens it again", () => {
     setSidebarDensity("icons");
-    const top = () => render().tree.find((node) => node.props["data-sidebar-rail-top"] !== undefined)!;
+    const railTop = () => render().tree.find((node) => node.type === SidebarRailTop)!;
+    const drawn = nodes(SidebarRailTop(railTop().props as Parameters<typeof SidebarRailTop>[0]));
+    expect(drawn[0]!.props["data-sidebar-rail-top"]).toBe(true);
+    const inbox = drawn.findIndex((node) => node.type === SidebarInboxButton);
+    expect(inbox).toBeGreaterThan(-1);
+    expect(inbox).toBeLessThan(drawn.findIndex((node) => node.props["aria-label"] === "Search bots and messages"));
+    const top = () => ({ props: { children: railTop().props.plus as ReactNode } });
     const plus = () => nodes(top().props.children).find((node) => node.type === "button" && node.props["aria-label"] === "New or share")!;
     expect(plus().props.className).toEqual(expect.stringContaining("size-9"));
     (plus().props.onClick as () => void)();
@@ -404,7 +422,7 @@ describe("Simple-mode sidebar layout", () => {
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newBot" }]);
   });
 
-  const railSearch = (tree: ReactElement<Props>[]) => tree.find((node) => node.type === "button" && node.props["aria-label"] === "Search bots and messages")!.props.onClick as () => void;
+  const railSearch = (tree: ReactElement<Props>[]) => tree.find((node) => node.type === SidebarRailTop)!.props.onSearch as () => void;
 
   it("opens the search pill from the rail's search button by expanding the sidebar", () => {
     setSidebarDensity("icons");

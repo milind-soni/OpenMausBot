@@ -21,6 +21,24 @@ export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
 }
 
+export type ComposerPreviewImage = PreviewImage & { id: string };
+
+/** Pending composer images as a preview queue, in chip order, keyed by attachment id. */
+export function composerImagePreviews(items: readonly Attachment[]): ComposerPreviewImage[] {
+  return items.flatMap((attachment) => {
+    if (attachment.kind !== "image") return [];
+    const image = previewImage(attachment.path, attachment.name);
+    if (image) return [{ ...image, id: attachment.id }];
+    if (attachment.previewUrl) return [{ src: attachment.previewUrl, name: attachment.name, id: attachment.id }];
+    return [];
+  });
+}
+
+/** Index of `id` in the preview queue, or -1 when that chip is not in it. */
+export function composerPreviewIndex(images: readonly ComposerPreviewImage[], id: string): number {
+  return images.findIndex((image) => image.id === id);
+}
+
 const THREAD_PANEL = "[data-thread-panel]";
 
 // The open thread panel under a point, or null for the main view. The drop overlay covers the
@@ -62,7 +80,18 @@ export function ComposerAttachments({
   uploadImage: (file: File) => Promise<Attachment | null>;
 }) {
   const [dragging, setDragging] = useState(false);
-  const [preview, setPreview] = useState<PreviewImage | null>(null);
+  // Live queue by id so a failed upload drops its revoked blob instead of leaving it arrowable.
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewQueue = previewId ? composerImagePreviews(items) : [];
+  const previewIndex = previewId ? composerPreviewIndex(previewQueue, previewId) : -1;
+  const preview = previewIndex >= 0 ? previewQueue[previewIndex]! : null;
+  const openPreview = (id: string) => {
+    if (composerPreviewIndex(composerImagePreviews(items), id) < 0) return;
+    setPreviewId(id);
+  };
+  useEffect(() => {
+    if (previewId !== null && previewIndex < 0) setPreviewId(null);
+  }, [previewId, previewIndex]);
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
   // A drop past the images the message can still take is left out with a notice.
@@ -194,11 +223,7 @@ export function ComposerAttachments({
               <Chip key={a.id} label="IMAGE" title={a.name} onRemove={() => onRemove(a.id)}>
                 <button
                   type="button"
-                  onClick={() => {
-                    const image = previewImage(a.path, a.name);
-                    const src = image?.src ?? a.previewUrl;
-                    if (src) setPreview(image ?? { src, name: a.name });
-                  }}
+                  onClick={() => openPreview(a.id)}
                   disabled={!attachmentImageUrl(a.path) && !a.previewUrl}
                   aria-busy={a.uploading || undefined}
                   className="relative flex h-[76px] w-full items-center justify-center overflow-hidden rounded-lg bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default"
@@ -235,7 +260,15 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && <LazyAttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {preview && (
+        <LazyAttachmentPreviewDialog
+          key={`${previewId}:${previewQueue.map((image) => image.id).join(",")}`}
+          image={preview}
+          images={previewQueue.length > 1 ? previewQueue : undefined}
+          initialIndex={previewIndex}
+          onClose={() => setPreviewId(null)}
+        />
+      )}
     </>
   );
 }

@@ -110,11 +110,11 @@ jobs:
     # run): its own run, a run on a commit with the same tree, or, for a
     # version-only bump, its parent's (scripts/release-ci.mjs, docs/ci.md).
     # The wait overlaps the platform builds, so a green commit costs no time;
-    # a red or missing verdict stops the release before any draft exists. Main keeps
-    # one CI run going and one waiting, so a burst of merges can replace the
-    # release commit's own run: scripts/release-ci.mjs then runs CI on the
-    # commit in its own lane (a release-ci/v<version> branch no merge can
-    # touch) and deletes that branch afterwards.
+    # a red or missing verdict stops the release before any draft exists. A push
+    # to main runs only Linux's and Windows' shards, so without a full run on
+    # the same tree scripts/release-ci.mjs runs CI on the commit in its own lane
+    # (a release-ci/v<version> branch no merge can touch) and deletes that
+    # branch afterwards.
     name: CI passed on the release commit
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'

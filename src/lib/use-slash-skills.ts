@@ -13,18 +13,27 @@ export function enabledSlashSkills(body: SkillsResponse | null | undefined): Sla
       : []);
 }
 
-export function useSlashSkills(botId: string | undefined, threadId: string, active: boolean): SlashSkill[] {
-  const [skills, setSkills] = useState<{ botId: string; list: SlashSkill[] } | null>(null);
+/** The skills every list has, in the first list's order: a room offers only the skills all its bots share. */
+export function sharedSlashSkills(lists: readonly (readonly SlashSkill[])[]): SlashSkill[] {
+  const [first = [], ...rest] = lists;
+  return first.filter((skill) => rest.every((list) => list.some((other) => other.name === skill.name)));
+}
+
+export function useSlashSkills(botIds: readonly string[], threadId: string, active: boolean): SlashSkill[] {
+  const key = botIds.join(",");
+  const [skills, setSkills] = useState<{ key: string; list: SlashSkill[] } | null>(null);
   useEffect(() => {
-    if (!botId || !active) return;
+    if (!key || !active) return;
     let cancelled = false;
-    api(`/api/bots/${botId}/skills?threadId=${encodeURIComponent(threadId)}`)
-      .then((body) => { if (!cancelled) setSkills({ botId, list: enabledSlashSkills(body as SkillsResponse) }); })
-      .catch(() => { if (!cancelled) setSkills({ botId, list: [] }); });
+    Promise.all(key.split(",").map((botId) =>
+      api(`/api/bots/${botId}/skills?threadId=${encodeURIComponent(threadId)}`)
+        .then((body) => enabledSlashSkills(body as SkillsResponse))
+        .catch(() => [])))
+      .then((lists) => { if (!cancelled) setSkills({ key, list: sharedSlashSkills(lists) }); });
     return () => {
       cancelled = true;
       setSkills(null);
     };
-  }, [botId, threadId, active]);
-  return active && skills && skills.botId === botId ? skills.list : [];
+  }, [key, threadId, active]);
+  return active && skills && skills.key === key ? skills.list : [];
 }

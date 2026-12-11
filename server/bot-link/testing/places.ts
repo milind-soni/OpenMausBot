@@ -9,7 +9,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { createLinkLimits } from "../far-side.ts";
 import { createLinkGrants } from "../link-grants.ts";
 import { createBotLink, type BotLink, type BotLinkDeps, type CoordinateContext } from "../link.ts";
-import { createOwnerLineage, heldToOwner, type StartingLine } from "../owner-lineage.ts";
+import { createOwnerLineage, type StartingLine } from "../owner-lineage.ts";
 import { peerKey, type Frame, type PlaceKind } from "../protocol.ts";
 
 const dirs: string[] = [];
@@ -56,11 +56,11 @@ export function place(selfKind: PlaceKind, options: { confinable?: (botId: strin
   type Run = (node: HandoffView) => HostTurnResult | void | Promise<HostTurnResult | void>;
   let onRun: Run = () => {};
   const grants = createLinkGrants({ dataDir: dir });
-  /** What this place's own records say, as index.ts reads them: the flag, who can sign in, each conversation's run,
-   * guest and key, and a room thread's lines. */
-  const facts = { together: false, single: true, runs: new Map<string, { triggerSource: "webhook" | "schedule"; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }>(), guests: new Set<string>(), keys: new Set<string>(), lines: new Map<string, StartingLine[]>() };
-  // As index.ts wires it: the flag, or a link to My Cloud this place's owner's app had it make.
-  const lineage = createOwnerLineage({ on: () => heldToOwner(facts.together, () => link.dials()), single: () => facts.single, run: (threadId) => facts.runs.get(threadId) as never, guest: (threadId) => facts.guests.has(threadId), api: (threadId) => facts.keys.has(threadId),
+  /** What this place's own records say, as index.ts reads them: who can sign in, each conversation's run, guest and
+   * key, and a room thread's lines. */
+  const facts = { single: true, runs: new Map<string, { triggerSource: "webhook" | "schedule"; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }>(), guests: new Set<string>(), keys: new Set<string>(), lines: new Map<string, StartingLine[]>() };
+  // As index.ts wires it.
+  const lineage = createOwnerLineage({ single: () => facts.single, run: (threadId) => facts.runs.get(threadId) as never, guest: (threadId) => facts.guests.has(threadId), api: (threadId) => facts.keys.has(threadId),
     lastLine: (threadId) => facts.lines.get(threadId)?.findLast((line) => line.kind === "text") });
   const limits = createLinkLimits({
     selfKind, grant: (peer) => grants.granted(peer), sourceKind: (peer) => link.kindOfLinked(peer), source: (id) => link.sourceOf(id), placeName: (peer) => link.placeName(peer),

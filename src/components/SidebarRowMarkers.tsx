@@ -1,6 +1,7 @@
 import { Star } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { MAIN_THREAD_TITLE } from "../../shared/wire";
 
 /** The colour behind a Simple row, which the status dot on its avatar is ring-cut against. */
 export function rowSurface(selected: boolean): string {
@@ -57,12 +58,18 @@ export function RowStatusText({ working = false, failed = false, unread }: { wor
   return text ? <span className="sr-only">{text}</span> : null;
 }
 
+export function titleSaysMain(title: string): boolean {
+  const said = title.trim().toLocaleLowerCase();
+  return [MAIN_THREAD_TITLE, t("task.mainThread"), t("sidebar.threads.main")].some((word) => word.toLocaleLowerCase() === said);
+}
+
 /** The bot's main thread ("Set as main thread"): one mark for every list of its threads. It never shrinks, so a long
- * title is cut short before it. */
-export function MainThreadMark({ className }: { className?: string }) {
+ * title is cut short before it. Beside a title that already says Main it keeps only the star. */
+export function MainThreadMark({ className, threadTitle }: { className?: string; threadTitle?: string }) {
+  const bare = threadTitle !== undefined && titleSaysMain(threadTitle);
   const label = t("sidebar.bot.simple.mainThread");
   return <span role="img" data-main-thread-mark="" aria-label={label} title={label}
     className={cn("flex shrink-0 items-center gap-1 text-[12px] font-medium leading-4 text-ink-secondary", className)}>
-    <Star size={14} aria-hidden="true" className="fill-current" />{t("sidebar.threads.main")}
+    <Star size={14} aria-hidden="true" className="fill-current" />{!bare && t("sidebar.threads.main")}
   </span>;
 }
