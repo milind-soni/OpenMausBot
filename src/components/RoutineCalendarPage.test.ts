@@ -72,6 +72,21 @@ describe("failures on the Automations page", () => {
     expect(markup).not.toMatch(/Open problem run logs|Mark all as read|Run logs/);
   });
 
+  it("says a failure with one red chip and its reason in grey, and leaves a working schedule's on to its switch", () => {
+    const once = { ...routine("broken", "Broken report"), enabled: false, schedule: { type: "once" as const, at: 1 } };
+    fixture.state = { ...initialState, bots: [bot], routines: [routine("fine", "Fine brief"), once], routineRuns: [failed, completed] };
+    const markup = markupOf();
+    const failedRow = /<li data-automation="broken"[\s\S]*?<\/li>/.exec(markup)![0];
+    expect(failedRow).toMatch(/data-automation-chip=""[^>]*bg-danger\/10[^>]*>Didn&#x27;t finish</);
+    expect(failedRow.match(/danger/g), "the chip is the only red").toHaveLength(2);
+    expect(failedRow).toMatch(/data-automation-problem=""[^>]*text-ink-secondary/);
+    expect(failedRow).not.toContain("lucide-x");
+    const workingRow = /<li data-automation="fine"[\s\S]*?<\/li>/.exec(markup)![0];
+    expect(workingRow).not.toContain("bg-success");
+    expect(markup).toMatch(/data-automations-new="[^"]*"[^>]*class="[^"]*bg-ink\/\[0\.06\]/);
+    expect(markup).not.toMatch(/data-automations-new="[^"]*"[^>]*bg-accent/);
+  });
+
   it("lands a 'problems' link from a chat or notice on the list, needs-you first, instead of a separate log", () => {
     fixture.state = { ...initialState, bots: [bot], routines: [routine("broken", "Broken report")], routineRuns: [failed, { ...failed, id: "f0", scheduledFor: 50, createdAt: 50 }],
       routinesFocus: { section: "logs", runStatus: "problems", nonce: 1 } };

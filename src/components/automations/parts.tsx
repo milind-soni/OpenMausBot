@@ -1,4 +1,4 @@
-import { Check, TriangleAlert, X } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 
 import { AUTOMATION_FIX_LABEL, runAwaitingAnswer, type Automation, type AutomationStatus } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -6,12 +6,12 @@ import { t } from "@/lib/i18n";
 import type { useAllAutomationActions } from "./app-actions";
 import { useStoreDispatch } from "@/state/store-select";
 
-/** A coloured dot for Working and Paused; a warning sign for Needs you; a quiet check for Done, a cross when it didn't finish. */
+/** A warning sign for Needs you, a quiet check for Done and a grey dot for Paused. Working and a run that didn't finish
+ * keep an empty space: the switch says it is on, and the red chip says it failed. */
 export function StatusMark({ status, className }: { status: AutomationStatus; className?: string }) {
   if (status.state === "needs-you") return <TriangleAlert size={15} aria-hidden="true" className={cn("shrink-0 text-warning", className)} />;
-  if (status.unfinished) return <X size={14} aria-hidden="true" className={cn("shrink-0 text-danger", className)} />;
-  if (status.state === "done") return <Check size={14} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary", className)} />;
-  return <span aria-hidden="true" className={cn("size-2.5 shrink-0 rounded-full", status.state === "working" ? "bg-success" : "bg-ink-tertiary/60", className)} />;
+  if (status.state === "done" && !status.unfinished) return <Check size={14} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary", className)} />;
+  return <span aria-hidden="true" data-status-mark={status.state} className={cn("size-2.5 shrink-0 rounded-full", status.state === "paused" && "bg-ink-tertiary/60", className)} />;
 }
 
 /** The one button that fixes what "Needs you" names; a run that waits on the person can also be cancelled. */
