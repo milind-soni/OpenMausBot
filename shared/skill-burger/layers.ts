@@ -139,7 +139,7 @@ function redirectOf(command: string): { path: string; append: boolean } | null {
 /** A fetch from the web (curl or wget to an http address) with nothing sent: a read, but one a workflow needs again. */
 const FETCH = /(?:^|[\s;&|(])(?:curl|wget)\s[^|;&]*https?:\/\//;
 /** An input the driver clipped, or a value the server masked: the call can't be repeated as recorded. */
-const CLIPPED = /\[(?:(?:additional data|large content|binary content) omitted|… preview shortened)\]|••••••|«redacted \d+ chars»/;
+const CLIPPED = /\[(?:redacted|(?:additional (?:data|items|fields)|large content|binary content) omitted|… preview shortened)\]|••••••|«redacted \d+ chars»/;
 
 function parse(text: string | undefined): Record<string, unknown> | undefined {
   if (!text) return undefined;
@@ -174,11 +174,25 @@ function slugParts(slug: string): { app: string; words: string } {
 }
 
 const CUT = "[… preview shortened]";
-/** A preview the server cut inside a long text: what it still holds, that text ending in the cut's own mark. */
 function parseCut(raw: string): Record<string, unknown> | undefined {
   if (!raw.endsWith(`\n${CUT}`)) return undefined;
   const kept = raw.slice(0, -CUT.length - 1).replace(/(?<!\\)((?:\\\\)*)\\(?:u[0-9a-f]{0,3})?$/i, "$1");
-  return [1, 2, 3, 4].map((depth) => parse(`${kept}${CUT}"${"}".repeat(depth)}`)).find(Boolean);
+  let open = "";
+  let quoted = false;
+  let complete = "";
+  const closedAt = (end: number, comma: string) => `${kept.slice(0, end)}${comma}${open[0] === "]" ? "" : '"…":'}"${CUT}"${open}`;
+  for (let i = 0; i < kept.length; i += 1) {
+    const char = kept[i]!;
+    if (quoted && char === "\\") i += 1;
+    else if (char === '"') quoted = !quoted;
+    else if (quoted) continue;
+    else if (char === "{" || char === "[") {
+      open = (char === "{" ? "}" : "]") + open;
+      complete = closedAt(i + 1, "");
+    } else if (char === "}" || char === "]") open = open.slice(1);
+    else if (char === ",") complete = closedAt(i, ",");
+  }
+  return (quoted ? parse(`${kept}${CUT}"${open}`) : undefined) ?? parse(complete);
 }
 
 /** Antigravity titles its rows for people ("MCP Tool exec", "File notes.md", a command's first line) and names the call
@@ -191,7 +205,7 @@ function plainRow(message: RunMessage): RunMessage {
   if (!input) return message;
   const as = (name: string, given: unknown): RunMessage => ({ ...message, tool: { ...tool, name, input: JSON.stringify(given) } });
   const { ServerName: server, ToolName: called, CommandLine: command, Cwd: cwd, Path: path } = input;
-  if (tool.name.startsWith("MCP Tool ") && text(server) && text(called)) return as(`mcp__${server}__${called}`, input.Arguments ?? {});
+  if (tool.name.startsWith("MCP Tool ") && text(server) && text(called)) return as(`mcp__${server}__${called}`, input.Arguments ?? (whole ? {} : { "…": CUT }));
   if (input.command === undefined && text(command)) return as("shell", { command, ...(text(cwd) ? { cwd } : {}) });
   if (!tool.name.startsWith("File ") || !text(path)) return message;
   if (Object.keys(input).some((key) => key.startsWith("Replacement"))) return as("Edit", { ...input, file_path: path });

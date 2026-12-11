@@ -6,7 +6,6 @@ import { burgerLayers, computerRows, type RunMessage } from "../../shared/skill-
 
 let sequence = 0;
 const ask: RunMessage = { id: "ask", role: "user", kind: "text", text: "Prepare the report" };
-/** A row as the ACP driver stores an Antigravity call: its title cut at 80 characters, its input as a preview. */
 const row = (title: string, rawInput: Record<string, unknown>): RunMessage => {
   const id = `m${++sequence}`;
   return { id, role: "bot", kind: "activity", tool: { name: title.slice(0, 80), itemId: id, ok: true, summary: commandSummary(rawInput), input: toolDetailPreview(rawInput) } };
@@ -90,6 +89,22 @@ describe("an Antigravity run", () => {
   it.each([0, 1, 2, 3, 4, 5, 6])("reads a record cut %i characters into an escape", (shift) => {
     const content = `${"a".repeat(shift)}${"\\\u0001\"".repeat(900)}`;
     expect(layers(row("File odd.md", { Path: "odd.md", Content: content }))).toMatchObject([{ tool: "Write", words: "odd.md", replay: "ai" }]);
+  });
+
+  it.each(Array.from({ length: 40 }, (_, shift) => shift))("keeps the tool of a call cut inside a list, %i characters on", (shift) => {
+    const ranges = Array.from({ length: 30 }, (_, i) => ({ range: `Sheet${i}!A1:B2`, rows: [i, true, "y".repeat(200)] }));
+    const [layer] = layers(mcp("composio", "GOOGLESHEETS_BATCH_GET", { id: "z".repeat(shift), ranges }));
+    expect(layer).toMatchObject({ kind: "app", tool: "GOOGLESHEETS_BATCH_GET", replay: "ai", args: { id: "z".repeat(shift) } });
+    expect(JSON.stringify(layer!.args)).toContain("[… preview shortened]");
+  });
+
+  it("never replays a call whose record left out a value", () => {
+    const many = Array.from({ length: 41 }, (_, i) => `A${i}`);
+    for (const args of [{ ranges: many }, Object.fromEntries(many.map((key) => [key, 1])), { password: "hunter2" }]) {
+      expect(layers(mcp("composio", "GOOGLESHEETS_BATCH_GET", args))).toMatchObject([{ tool: "GOOGLESHEETS_BATCH_GET", replay: "ai" }]);
+      expect(layers(row("mcp__composio__GOOGLESHEETS_BATCH_GET", args))).toMatchObject([{ tool: "GOOGLESHEETS_BATCH_GET", replay: "ai" }]);
+    }
+    expect(layers(mcp("composio", "GOOGLESHEETS_BATCH_GET", { ranges: many.slice(1) }))).toMatchObject([{ replay: "exact" }]);
   });
 
   it("finds its desktop actions", () => {
