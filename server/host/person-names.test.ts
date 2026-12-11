@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personKey } from "../person-key.ts";
 import { personOf } from "../replies.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { cleanDisplayName, createOwnerDevices, createPersonNames, seedFromPairing, selfHostedMember } from "./person-names.ts";
+import { cleanDisplayName, createOwnerDevices, createPersonNames, isOwnerDeviceSession, seedFromPairing, selfHostedMember } from "./person-names.ts";
 
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
@@ -139,12 +139,14 @@ describe("who the one profile in Settings belongs to on a self-hosted server", (
 });
 
 describe("the server's own devices", () => {
-  const PHONE = { id: "s-phone" };
-  const LAPTOP = { id: "s-laptop", email: "boss@example.invalid" };
+  const ADMIN = ["admin" as const];
+  const CLIENT = ["client" as const];
+  const PHONE = { id: "s-phone", scopes: ADMIN };
+  const LAPTOP = { id: "s-laptop", email: "boss@example.invalid", scopes: ADMIN };
   const phoneKey = personKey(PHONE);
   const file = (dir: string) => join(dir, "people", "owner-devices.json");
 
-  it("answers no until a live session with no address holds the key, and records it when one does", () => {
+  it("answers no until a live session of the server's own person holds the key, and records it when one does", () => {
     const dir = dataDir();
     const devices = createOwnerDevices(dir);
     expect(devices.ownDevice(phoneKey, []), "no session: not a device of the server's own").toBe(false);
@@ -154,18 +156,34 @@ describe("the server's own devices", () => {
     expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ keys: [phoneKey] });
   });
 
+  it("answers for an address by the person it belongs to, never by this rule", () => {
+    expect(isOwnerDeviceSession({ email: "boss@example.invalid", scopes: ADMIN }), "an admin with an address").toBe(false);
+    expect(isOwnerDeviceSession({ email: "boss@example.invalid", audience: "own", scopes: ADMIN }), "even on their own computer").toBe(false);
+    expect(selfHostedMember({ email: "boss@example.invalid" }, "boss@example.invalid"), "the address the profile names is the owner's").toBe(false);
+    expect(selfHostedMember({ email: "sam@example.invalid" }, "boss@example.invalid"), "another address is a member's").toBe(true);
+  });
+
+  it("takes an admin with no address as the server's own, whatever the link was marked", () => {
+    const dir = dataDir();
+    expect(isOwnerDeviceSession({ scopes: ADMIN })).toBe(true);
+    expect(createOwnerDevices(dir).ownDevice(phoneKey, [PHONE])).toBe(true);
+    expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ keys: [phoneKey] });
+  });
+
   it("keeps the key after its session is revoked, so a conversation the device started stays the server's own", () => {
     const dir = dataDir();
+    const own = { id: "s-own-chat", audience: "own" as const, scopes: CLIENT };
+    const ownKey = personKey(own);
     const devices = createOwnerDevices(dir);
-    expect(devices.ownDevice(phoneKey, [PHONE])).toBe(true);
-    expect(devices.ownDevice(phoneKey, []), "the session is gone; the attribution is not").toBe(true);
-    expect(createOwnerDevices(dir).ownDevice(phoneKey, []), "and it is read back on the next start").toBe(true);
+    expect(devices.ownDevice(ownKey, [own])).toBe(true);
+    expect(devices.ownDevice(ownKey, []), "the session is gone; the attribution is not").toBe(true);
+    expect(createOwnerDevices(dir).ownDevice(ownKey, []), "and it is read back on the next start").toBe(true);
   });
 
   it("is kept sorted and unique, in a file only its owner can read", () => {
     const dir = dataDir();
     const devices = createOwnerDevices(dir);
-    const second = { id: "a-tablet" };
+    const second = { id: "a-tablet", scopes: ADMIN };
     for (const session of [PHONE, second, PHONE]) expect(devices.ownDevice(personKey(session), [session])).toBe(true);
     const keys = (JSON.parse(readFileSync(file(dir), "utf8")) as { keys: string[] }).keys;
     expect(keys).toEqual([...new Set(keys)].sort());
@@ -176,23 +194,30 @@ describe("the server's own devices", () => {
   it("is nobody when someone else shares this computer: a guest's session is not a device of the server's own", () => {
     const dir = dataDir();
     const devices = createOwnerDevices(dir);
-    // Sharing this computer opens a session with no address for someone else, marked guest (routes/share-computer.ts).
-    const guest = { id: "s-guest", audience: "guest" as const };
-    expect(devices.ownDevice(personKey(guest), [guest]), "their conversations are their own, not the server's").toBe(false);
+    const guests = [{ id: "s-guest", audience: "guest" as const, scopes: CLIENT }, { id: "s-guest-admin", audience: "guest" as const, scopes: ADMIN }];
+    for (const guest of guests) {
+      expect(isOwnerDeviceSession(guest), guest.id).toBe(false);
+      expect(devices.ownDevice(personKey(guest), [guest]), "their conversations are their own, not the server's").toBe(false);
+    }
     expect(existsSync(file(dir)), "and nothing of theirs is written down").toBe(false);
   });
 
   it("counts a device the person shared to their own devices, chat-only or not", () => {
     const dir = dataDir();
-    const own = { id: "s-own-chat", audience: "own" as const };
+    const own = { id: "s-own-chat", audience: "own" as const, scopes: CLIENT };
+    expect(isOwnerDeviceSession(own)).toBe(true);
     expect(createOwnerDevices(dir).ownDevice(personKey(own), [own])).toBe(true);
+    expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ keys: [personKey(own)] });
   });
 
-  it("is never a script's token, a team member or a vouched owner", () => {
+  it("is not a code the person made for someone else, which reaches no further than chat", () => {
     const dir = dataDir();
     const devices = createOwnerDevices(dir);
-    const others = [{ id: "s-token", token: true as const }, { id: "s-team", teamRole: "member" as const }, { id: "s-vouched", owner: "boss@example.invalid" }];
-    for (const session of others) expect(devices.ownDevice(personKey(session), [session]), session.id).toBe(false);
+    const others = [{ id: "s-paired-other", scopes: CLIENT }, { id: "s-token", token: true as const, scopes: CLIENT }, { id: "s-team", teamRole: "member" as const, scopes: CLIENT }, { id: "s-vouched", owner: "boss@example.invalid", scopes: CLIENT }];
+    for (const session of others) {
+      expect(isOwnerDeviceSession(session), session.id).toBe(false);
+      expect(devices.ownDevice(personKey(session), [session]), session.id).toBe(false);
+    }
     expect(existsSync(file(dir))).toBe(false);
   });
 

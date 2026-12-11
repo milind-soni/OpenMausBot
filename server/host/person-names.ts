@@ -67,14 +67,13 @@ export function createPersonNames(dataDir: string): PersonNames {
   };
 }
 
-type OwnDeviceSession = Pick<SessionRecord, "id" | "email" | "owner" | "teamRole" | "token" | "audience">;
+type OwnDeviceSession = Pick<SessionRecord, "id" | "email" | "audience" | "scopes">;
 
-/** A session of the server's own person: no address, and not someone else's. Sharing this computer with someone else is
- * the one way another person holds a session with no address here, and it marks that session `guest`
- * (routes/share-computer.ts); a pairing code the person made is a device of their own, chat-only or not, so an unmarked
- * pairing stays theirs. Never a vouched owner, a team member or a script's token. */
-function ownPersonSession(session: OwnDeviceSession): boolean {
-  return !session.email && !session.owner && !session.teamRole && !session.token && session.audience !== "guest";
+/** A session of the server's own person: no address, never someone else's, and either an admin or a link made for a
+ * device of their own. A link made for someone else is marked `guest`, and a code made for another person reaches no
+ * further than chat, so neither answers as the server's own. */
+export function isOwnerDeviceSession(session: Pick<SessionRecord, "email" | "audience" | "scopes">): boolean {
+  return !session.email && session.audience !== "guest" && (session.scopes.includes("admin") || session.audience === "own");
 }
 
 /** The server's own devices, by person key: a session of the server's own person is the owner's, and a conversation one
@@ -96,7 +95,7 @@ export function createOwnerDevices(dataDir: string): OwnerDevices {
   return {
     ownDevice(person, sessions) {
       if (keys.has(person)) return true;
-      if (!sessions.some((session) => ownPersonSession(session) && personKey(session) === person)) return false;
+      if (!sessions.some((session) => isOwnerDeviceSession(session) && personKey(session) === person)) return false;
       keys.add(person);
       try {
         mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
