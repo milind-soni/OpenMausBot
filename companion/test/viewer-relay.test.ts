@@ -302,6 +302,25 @@ describe("VPS companion viewer relay", () => {
     await vi.waitFor(() => expect(vm.received()).toBe("one,two,three,four"));
   });
 
+  it("closes a Local VM upgrade that keeps sending while its lease check is in flight", async () => {
+    const answers: Array<(owned: boolean) => void> = [];
+    const vm = await localVmViewer(() => new Promise((resolve) => answers.push(resolve)));
+    const client = createConnection({ host: "127.0.0.1", port: vm.port });
+    sockets.push(client);
+    client.on("error", () => {});
+    client.write(upgradeRequest(vm.path));
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const closed = new Promise<void>((resolve) => client.once("close", () => resolve()));
+    client.write(Buffer.alloc(256 * 1024));
+    await Promise.race([
+      closed,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("oversized preface stayed open")), 2_000)),
+    ]);
+    answers[0]!(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(vm.upgrades).toHaveLength(0);
+  });
+
   it("pins HTTP and WebSocket traffic to the session, device, and loopback viewer", async () => {
     let upgradedPath = "";
     const viewer = createServer((req, res) => {
