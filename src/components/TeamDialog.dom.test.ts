@@ -63,13 +63,16 @@ describe("a department's dialogs", () => {
     fixture.state = { ...acme(), sections: ["Marketing", "Engineering", "Leaf"], departmentMeta: { members: {}, coordination: { enabled: false, mode: "all" }, parents: { Engineering: "Marketing", Leaf: "Engineering" } } } as AppState;
     fixture.calls.length = 0;
     draw(createElement(TeamDialog, { key: "rename", section: "Engineering", rename: true, onClose: () => {} }));
-    const select = document.querySelector<HTMLSelectElement>("select")!;
+    const select = document.querySelector<HTMLSelectElement>("select[data-select-native]")!;
+    const trigger = document.querySelector<HTMLButtonElement>('[data-select-trigger][aria-label="Move to department"]')!;
     expect([...select.options].map(option => option.value)).toEqual(["", "Marketing"]);
     expect(select.value).toBe("Marketing");
-    act(() => {
-      select.value = "";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    expect(select.getAttribute("aria-hidden")).toBe("true");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
+    act(() => trigger.click());
+    const rootOption = document.querySelector<HTMLElement>('[role="option"][data-value=""]')!;
+    act(() => rootOption.click());
+    expect(select.value).toBe("");
     await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Save name")!.click(); });
     expect(fixture.calls[0]).toEqual(["/api/sidebar-sections?section=Engineering", { name: "Engineering", parent: null }]);
   });

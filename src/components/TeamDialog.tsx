@@ -4,6 +4,7 @@ import { Plus, X } from "lucide-react";
 import { api, type Bot } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BotPickerList } from "./BotPickerList";
+import { Select } from "./Select";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -123,11 +124,10 @@ export function TeamDialog({ section, parent: requestedParent, rename = false, o
             className="mt-1 w-full rounded-lg border border-hairline/50 bg-inset px-3 py-2 text-[14px] text-ink" />
         </label>}
         {(!moving || rename) && <label className="mb-3 block text-[13px] text-ink-secondary">{t("sidebar.section.moveToContext")}
-          <select value={parent} disabled={saving} onChange={(event) => setParent(event.target.value)}
-            className="mt-1 w-full rounded-lg border border-hairline/50 bg-inset px-3 py-2 text-[14px] text-ink">
+          <Select className="mt-1 w-full" aria-label={t("sidebar.section.moveToContext")} value={parent} disabled={saving} onChange={(event) => setParent(event.target.value)}>
             <option value="">{t("team.noDepartment")}</option>
             {(state.sections ?? []).filter(department => !blockedParents.has(department)).map(department => <option key={department} value={department}>{parentPath(department)}</option>)}
-          </select>
+          </Select>
         </label>}
         {!rename && <>
           <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">
