@@ -50,13 +50,12 @@ describe("the sidebar tiles", () => {
     expect(html).not.toContain("data-provider-mark");
   });
 
-  it("gives the crown to the main tile only, and only when it is the Chief", () => {
-    const tileHtml = (extra: Partial<Bot>, primary: boolean) => renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(extra)), primary }));
-    const main = tileHtml({ chiefOfStaff: true }, true);
-    expect(main).toContain('data-testid="chief-badge"');
-    expect(main).toContain('title="MausBot · Chief of Staff"');
-    expect(tileHtml({ chiefOfStaff: true }, false)).not.toContain('data-testid="chief-badge"');
-    expect(tileHtml({}, true)).not.toContain('data-testid="chief-badge"');
+  it.each([true, false])("shows the crown only on Chief tiles (main %s)", (primary) => {
+    const tileHtml = (candidate: Bot) => renderToStaticMarkup(createElement(SidebarBotTile, { ...props(candidate), primary }));
+    const chief = tileHtml(bot({ chiefOfStaff: true }));
+    expect(chief).toContain('data-testid="chief-badge"');
+    expect(chief).toContain('aria-label="MausBot · Chief of Staff"');
+    expect(tileHtml(bot())).not.toContain('data-testid="chief-badge"');
   });
 
   it("fills the selected tile and marks it current, and shows working, waiting and unread as a dot on the avatar", () => {
