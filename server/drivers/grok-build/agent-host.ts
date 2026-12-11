@@ -78,11 +78,10 @@ export type Notify = (sessionId: string, update: AcpUpdate) => void;
 const fastParamValue = (params: readonly ModelParameterValue[] | undefined): string | undefined =>
   params?.find((param) => param.id === "fast")?.value;
 
-/** Model selections resolved from the account's catalog:
- * - single-variant models (e.g. Plus plan) carry their one required parameter set;
- * - models with both `fast=false` and `fast=true` variants map `<id>` to explicit `fast=false`
- *   (because `@cursor/sdk` id-only requests default Composer 2.5 to Fast billing) and `<id>-fast` to `fast=true`.
- * Other multi-variant models are left to the server's own default. */
+/** Model selections resolved from the account's catalog: `@cursor/sdk` 1.5.3 bills Composer 2.5 as Fast when a
+ * request carries only the model id, so `<id>` maps to explicit `fast=false` and `<id>-fast` to `fast=true`.
+ * Single-variant models keep their one required parameter set. Other multi-variant models are left to the server's
+ * own default. */
 export function catalogModelSelections(models: readonly ModelListItem[]): Map<string, ModelSelection> {
   const selections = new Map<string, ModelSelection>();
   for (const model of models) {
