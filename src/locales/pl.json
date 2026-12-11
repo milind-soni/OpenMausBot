@@ -6636,7 +6636,6 @@
   "pair.intro.code": "Wpisz kod parowania z serwera. Działa raz, przez dziesięć minut.",
   "pair.intro.microsoft": "Zaloguj się przy użyciu konta Microsoft swojej organizacji.",
   "pair.microsoft": "Zaloguj się przez Microsoft",
-  "pair.sessionExpired": "Twoja sesja wygasła lub została unieważniona. Zaloguj się ponownie.",
   "pair.fromLink": "Z linku",
   "pair.onPhone": "Na telefonie?",
   "pair.openInApp": "Otwórz w aplikacji {app}",

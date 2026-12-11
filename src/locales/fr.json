@@ -3281,7 +3281,6 @@
   "pair.intro.code": "Saisissez le code d'association du serveur. Il fonctionne une fois, pendant dix minutes.",
   "pair.intro.microsoft": "Utilisez le compte Microsoft de votre organisation pour vous connecter.",
   "pair.microsoft": "Se connecter avec Microsoft",
-  "pair.sessionExpired": "Votre session a expiré ou a été révoquée. Reconnectez-vous.",
   "pair.fromLink": "Depuis le lien",
   "pair.onPhone": "Sur votre téléphone ?",
   "pair.openInApp": "Ouvrir dans l'application {app}",

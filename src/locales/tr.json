@@ -5429,7 +5429,6 @@
   "pair.intro.code": "Sunucudaki eşleştirme kodunu girin. Bir kez, on dakika boyunca çalışır.",
   "pair.intro.microsoft": "Oturum açmak için kuruluşunuzun Microsoft hesabını kullanın.",
   "pair.microsoft": "Microsoft ile oturum aç",
-  "pair.sessionExpired": "Oturumunuzun süresi doldu veya oturum iptal edildi. Yeniden oturum açın.",
   "pair.fromLink": "Bağlantıdan",
   "pair.onPhone": "Telefonda mısınız?",
   "pair.openInApp": "{app} uygulamasında aç",

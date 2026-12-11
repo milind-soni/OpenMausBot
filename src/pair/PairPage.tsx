@@ -214,7 +214,6 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         ) : microsoftOnly ? (
           <div>
             <a href="/api/auth/entra/start" className={`${button} block text-center no-underline`}>{t("pair.microsoft")}</a>
-            {reason ? <p role="status" className="mt-3 text-[13px] text-ink-secondary">{t("pair.sessionExpired")}</p> : null}
           </div>
         ) : mode === "email" ? (
           <form onSubmit={submitEmail}>

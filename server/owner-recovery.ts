@@ -13,7 +13,8 @@ const grantSchema = z.object({
   email: z.string().email(), createdAt: z.number().int(), expiresAt: z.number().int(),
 }).strict();
 type Grant = z.infer<typeof grantSchema>;
-const consumedGrants = new Map<string, Grant>();
+const historySchema = z.object({ version: z.literal(1), grants: z.array(grantSchema).max(32) }).strict();
+const HISTORY_LIMIT = 32;
 
 export interface OwnerRecoveryCreation {
   url: string;
@@ -23,6 +24,9 @@ export interface OwnerRecoveryCreation {
 
 function recoveryFile(dataDir: string): string {
   return join(dataDir, "owner-recovery.json");
+}
+function historyFile(dataDir: string): string {
+  return join(dataDir, "owner-recovery-history.json");
 }
 function hash(code: string): string {
   return createHash("sha256").update(normalizePairingCode(code)).digest("hex");
@@ -38,6 +42,30 @@ function publicOrigin(value: string): string {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.origin !== value.replace(/\/$/, "") || url.username || url.password || url.search || url.hash) throw new Error("OMB_PUBLIC_URL must be an exact HTTPS origin");
   return url.origin;
+}
+function readGrant(dataDir: string): Grant | null {
+  try {
+    const parsed = grantSchema.safeParse(JSON.parse(readFileSync(recoveryFile(dataDir), "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+function readHistory(dataDir: string): Grant[] {
+  try {
+    const parsed = historySchema.safeParse(JSON.parse(readFileSync(historyFile(dataDir), "utf8")));
+    return parsed.success ? parsed.data.grants : [];
+  } catch {
+    return [];
+  }
+}
+function rememberGrant(dataDir: string, grant: Grant): void {
+  const grants = [grant, ...readHistory(dataDir).filter(previous => previous.codeHash !== grant.codeHash)].slice(0, HISTORY_LIMIT);
+  writeFileAtomic(historyFile(dataDir), JSON.stringify({ version: 1, grants }, null, 2) + "\n", { mode: 0o600 });
+}
+function replay(dataDir: string, code: string): Grant | null {
+  const presented = hash(code);
+  return readHistory(dataDir).find(grant => sameHash(grant.codeHash, presented)) ?? null;
 }
 
 export async function createOwnerRecovery(options: {
@@ -57,6 +85,8 @@ export async function createOwnerRecovery(options: {
   const lease = (options.acquireLease ?? acquireDataDirLease)(options.dataDir);
   try {
     const now = (options.now ?? Date.now)();
+    const previous = readGrant(options.dataDir);
+    if (previous) rememberGrant(options.dataDir, previous);
     const code = generatePairingCode();
     const grant: Grant = { version: 1, codeHash: hash(code), issuer: user.issuer, tid: user.tid, oid: user.oid, email: user.email, createdAt: now, expiresAt: now + PAIRING_CODE_TTL_MS };
     writeFileAtomic(recoveryFile(options.dataDir), JSON.stringify(grant, null, 2) + "\n", { mode: 0o600 });
@@ -83,47 +113,42 @@ export function redeemOwnerRecovery(options: {
   source: string;
   requestId: string;
   now?: () => number;
-  sessions: Pick<SessionRegistry, "pairingAttemptAllowed" | "notePairingFailure" | "clearPairingFailures" | "issueEntra">;
+  sessions: Pick<SessionRegistry, "pairingAttemptAllowed" | "clearPairingFailures" | "issueEntra">;
   roster: (identity: { issuer: string; tenantId: string; objectId: string }) => EntraUser | null;
 }): RecoveryRedemption | null {
-  if (!options.browser || !options.cookie) return null;
-  const allowed = options.sessions.pairingAttemptAllowed(options.source);
-  if (!allowed.ok) throw Object.assign(new Error("Too many pairing attempts"), { status: 429, retryAfterMs: allowed.retryAfterMs });
   const file = recoveryFile(options.dataDir);
-  if (!existsSync(file)) {
-    const consumed = consumedGrants.get(options.dataDir);
-    if (consumed && sameHash(consumed.codeHash, hash(options.code))) appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(consumed), after: { requestId: options.requestId, outcome: "replay" }, actor: { kind: "worker" } });
+  const grant = readGrant(options.dataDir);
+  const previous = replay(options.dataDir, options.code);
+  if (!options.browser || !options.cookie) {
+    const matched = grant && sameHash(grant.codeHash, hash(options.code)) ? grant : previous;
+    if (matched) appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(matched), after: { requestId: options.requestId, outcome: previous ? "non_browser_replay" : "non_browser" }, actor: { kind: "worker" } });
     return null;
   }
-  let grant: Grant;
-  try {
-    const parsed = grantSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    if (!parsed.success) throw new Error("invalid");
-    grant = parsed.data;
-  } catch {
-    options.sessions.notePairingFailure(options.source);
-    appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", after: { requestId: options.requestId, outcome: "invalid_grant" }, actor: { kind: "worker" } });
+  const allowed = options.sessions.pairingAttemptAllowed(options.source);
+  if (!allowed.ok) throw Object.assign(new Error("Too many pairing attempts"), { status: 429, retryAfterMs: allowed.retryAfterMs });
+  if (!grant) {
+    if (existsSync(file)) appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", after: { requestId: options.requestId, outcome: "invalid_grant" }, actor: { kind: "worker" } });
+    if (previous) appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(previous), after: { requestId: options.requestId, outcome: "replay" }, actor: { kind: "worker" } });
     return null;
   }
   const now = (options.now ?? Date.now)();
   if (grant.expiresAt <= now) {
     unlinkSync(file);
+    rememberGrant(options.dataDir, grant);
     appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_expired", target: target(grant), after: { requestId: options.requestId, outcome: "expired" }, actor: { kind: "worker" } });
     return null;
   }
   if (!sameHash(grant.codeHash, hash(options.code))) {
-    options.sessions.notePairingFailure(options.source);
-    appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(grant), after: { requestId: options.requestId, outcome: "wrong_code" }, actor: { kind: "worker" } });
+    appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(previous ?? grant), after: { requestId: options.requestId, outcome: previous ? "replay" : "wrong_code" }, actor: { kind: "worker" } });
     return null;
   }
   const user = options.roster({ issuer: grant.issuer, tenantId: grant.tid, objectId: grant.oid });
   if (!user || user.role !== "admin" || user.email !== grant.email) {
-    options.sessions.notePairingFailure(options.source);
     appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(grant), after: { requestId: options.requestId, outcome: "roster_refused" }, actor: { kind: "worker" } });
     return null;
   }
   unlinkSync(file);
-  consumedGrants.set(options.dataDir, grant);
+  rememberGrant(options.dataDir, grant);
   const issued = options.sessions.issueEntra({ label: options.label, issuer: user.issuer, tenantId: user.tid, objectId: user.oid, email: user.email, role: user.role, authMethod: "owner-recovery" });
   options.sessions.clearPairingFailures(options.source);
   appendAdminAction(options.dataDir, { category: "session", action: "session.recovery_redeem", target: target(user), after: { requestId: options.requestId, outcome: "success" }, actor: { kind: "session", sessionId: issued.session.id, label: issued.session.label, email: user.email } });

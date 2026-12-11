@@ -9647,7 +9647,6 @@
   "pair.intro.code": "ป้อนรหัสจับคู่จากเซิร์ฟเวอร์ ใช้ได้ครั้งเดียวและมีอายุสิบนาที",
   "pair.intro.microsoft": "ใช้บัญชี Microsoft ขององค์กรเพื่อลงชื่อเข้าใช้",
   "pair.microsoft": "ลงชื่อเข้าใช้ด้วย Microsoft",
-  "pair.sessionExpired": "เซสชันของคุณหมดอายุหรือถูกเพิกถอนแล้ว โปรดลงชื่อเข้าใช้อีกครั้ง",
   "pair.openingCloud": "กำลังเปิดคลาวด์…",
   "pair.connectingTo": "กำลังเชื่อมต่อกับ {name}…",
   "pair.thisOpenMausBot": "{app} นี้",

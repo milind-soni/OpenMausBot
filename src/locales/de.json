@@ -3570,7 +3570,6 @@
   "pair.intro.code": "Gib den Kopplungscode vom Server ein. Er funktioniert einmal, zehn Minuten lang.",
   "pair.intro.microsoft": "Nutzen Sie Ihr Microsoft-Konto Ihrer Organisation, um sich anzumelden.",
   "pair.microsoft": "Mit Microsoft anmelden",
-  "pair.sessionExpired": "Ihre Sitzung ist abgelaufen oder wurde widerrufen. Melden Sie sich erneut an.",
   "pair.fromLink": "Aus dem Link",
   "pair.onPhone": "Auf dem Telefon?",
   "pair.openInApp": "In der {app}-App öffnen",

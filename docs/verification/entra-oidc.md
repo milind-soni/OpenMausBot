@@ -78,7 +78,9 @@ Set `OMB_ENTRA_OIDC_USERS_FILE` and `OMB_PUBLIC_URL` in the recovery process.
 The command refuses a live lease, a missing/invalid roster, members, unknown
 object IDs and ambiguous matches. It prints a ten-minute, one-use recovery URL
 only to the invoking terminal. The data directory stores only the code hash in
-owner-only `owner-recovery.json`.
+owner-only `owner-recovery.json`. Consumed, expired and replaced grants leave a
+bounded owner-only hash history in `owner-recovery-history.json`, so replay
+audit survives restarts and newer grants without retaining any recovery code.
 
 Open the URL in a browser and choose Connect. Redemption uses the existing
 `POST /api/auth/pair` route only with `browser:true` and `cookie:true`, consumes
@@ -102,8 +104,9 @@ pnpm typecheck
 ```
 
 Tests generate throwaway RSA keys, X.509 certificates and JWKS documents. The
-e2e fixture uses temporary data and loopback HTTP servers; no live tenant,
-application, user data or browser download is involved. Stop fixture servers
+e2e fixture launches the real `server/index.ts` request path with temporary
+data and loopback fake-Entra HTTP servers; no live tenant, application, user
+data or browser download is involved. Stop fixture servers
 and remove temporary directories after each test.
 
 Fake-Entra success is not production qualification. A separately authorized

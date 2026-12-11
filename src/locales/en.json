@@ -9774,7 +9774,6 @@
   "pair.intro.code": "Enter the pairing code from the server. It works once, for ten minutes.",
   "pair.intro.microsoft": "Use your organization's Microsoft account to sign in.",
   "pair.microsoft": "Sign in with Microsoft",
-  "pair.sessionExpired": "Your session expired or was revoked. Sign in again.",
   "pair.openingCloud": "Opening the Cloud…",
   "pair.connectingTo": "Connecting to {name}…",
   "pair.thisOpenMausBot": "this {app}",

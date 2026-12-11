@@ -9612,7 +9612,6 @@
   "pair.intro.code": "输入服务器上的配对代码。它只能使用一次，有效十分钟。",
   "pair.intro.microsoft": "使用你所在组织的 Microsoft 帐户登录。",
   "pair.microsoft": "使用 Microsoft 登录",
-  "pair.sessionExpired": "你的会话已过期或被撤销。请重新登录。",
   "pair.openingCloud": "正在打开 Cloud…",
   "pair.connectingTo": "正在连接 {name}…",
   "pair.thisOpenMausBot": "这个 {app}",

@@ -9721,7 +9721,6 @@
   "pair.intro.code": "Digite o código de pareamento do servidor. Ele funciona uma vez, por dez minutos.",
   "pair.intro.microsoft": "Use a conta Microsoft da sua organização para entrar.",
   "pair.microsoft": "Entrar com a Microsoft",
-  "pair.sessionExpired": "Sua sessão expirou ou foi revogada. Entre novamente.",
   "pair.openingCloud": "Abrindo o Cloud…",
   "pair.connectingTo": "Conectando a {name}…",
   "pair.thisOpenMausBot": "este app {app}",

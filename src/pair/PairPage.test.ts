@@ -32,6 +32,14 @@ it("offers Microsoft only without an explicit pairing code or dormant email sign
   expect(en["pair.microsoft"]).toBe("Sign in with Microsoft");
 });
 
+it("preserves service-trust and browser sign-in reasons instead of calling them expired sessions", () => {
+  for (const reason of [en["pair.serviceTrust"], en["pair.browser.signInFailed"]]) {
+    const html = renderToStaticMarkup(createElement(PairPage, { initialCode: null, reason }));
+    expect(html).toContain(reason);
+    expect(html).not.toContain(en["pair.sessionEnded"]);
+  }
+});
+
 it("in the desktop app, a code the link carried connects at once; a browser still asks", () => {
   expect(pairsAutomatically(code, true)).toBe(true);
   expect(pairsAutomatically(code, false)).toBe(false);

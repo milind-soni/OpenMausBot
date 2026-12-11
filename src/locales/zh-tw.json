@@ -8564,7 +8564,6 @@
   "pair.intro.code": "輸入伺服器上的配對代碼。它只能使用一次，有效十分鐘。",
   "pair.intro.microsoft": "使用貴組織的 Microsoft 帳戶登入。",
   "pair.microsoft": "使用 Microsoft 登入",
-  "pair.sessionExpired": "您的工作階段已過期或已撤銷。請重新登入。",
   "pair.openingCloud": "正在開啟 Cloud…",
   "pair.connectingTo": "正在連線至 {name}…",
   "pair.thisOpenMausBot": "這個 {app}",

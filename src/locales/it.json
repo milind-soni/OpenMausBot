@@ -9672,7 +9672,6 @@
   "pair.intro.code": "Inserisci il codice di abbinamento del server. Funziona una volta, per dieci minuti.",
   "pair.intro.microsoft": "Usa l’account Microsoft della tua organizzazione per accedere.",
   "pair.microsoft": "Accedi con Microsoft",
-  "pair.sessionExpired": "La sessione è scaduta o è stata revocata. Accedi di nuovo.",
   "pair.openingCloud": "Apertura del Cloud…",
   "pair.connectingTo": "Collegamento a {name}…",
   "pair.thisOpenMausBot": "questo {app}",

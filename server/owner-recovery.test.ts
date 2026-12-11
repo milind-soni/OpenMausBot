@@ -73,9 +73,9 @@ describe("offline owner recovery", () => {
     const again = acquireDataDirLease(root); again.release();
   });
 
-  it("applies source lockout to recovery attempts", async () => {
+  it("leaves wrong-code accounting to the pair exchange fallback", async () => {
     const h = await fixture();
-    for (let i = 0; i < 5; i += 1) h.redeem({ code: "AAAA-AAAA-AAAA", requestId: `wrong-${i}` });
-    expect(() => h.redeem()).toThrow(/Too many/);
+    for (let i = 0; i < 5; i += 1) expect(h.redeem({ code: "AAAA-AAAA-AAAA", requestId: `wrong-${i}` })).toBeNull();
+    expect(h.redeem()).toMatchObject({ ok: true });
   });
 });

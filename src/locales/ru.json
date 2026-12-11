@@ -6697,7 +6697,6 @@
   "pair.intro.code": "Введите код связки с сервера. Он работает один раз, десять минут.",
   "pair.intro.microsoft": "Войдите с помощью корпоративной учетной записи Microsoft.",
   "pair.microsoft": "Войти через Microsoft",
-  "pair.sessionExpired": "Срок сеанса истек или сеанс был отозван. Войдите снова.",
   "pair.fromLink": "Из ссылки",
   "pair.onPhone": "На телефоне?",
   "pair.openInApp": "Открыть в приложении {app}",
