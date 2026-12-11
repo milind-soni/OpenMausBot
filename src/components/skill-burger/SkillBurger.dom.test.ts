@@ -202,6 +202,7 @@ it.each([1, 2, 10])("groups %i composed fields with their app step and leaves ou
 });
 
 it("rests for one day after three closes in a row, then offers again", async () => {
+  localStorage.removeItem("omb-skill-burger-closes");
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-11T10:00:00Z") });
   try {
     const offer = (turn: number) => render([{ ...ask, id: `u${turn}` }, app(`a${turn}`, "GOOGLESHEETS_BATCH_GET"), app(`b${turn}`, "GMAIL_SEND_EMAIL")]);
