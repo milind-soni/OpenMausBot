@@ -304,7 +304,8 @@ const sandboxOffSessions = new Set<string>();
 
 /** Whether the installation's Session is known to be made without the apps' sandbox: its id is the one the row
  *  records, or this isolate made it. Composio's echo is not asked: a Session from before has the sandbox on whatever
- *  it answers. On a database without migration 0007 nothing is recorded, so each isolate replaces the Session once. */
+ *  it answers. On a database without migration 0007 nothing is recorded: an isolate trusts only the Sessions it made, so
+ *  isolates keep replacing one another's. The sandbox stays off, at the cost of new Sessions, until 0007 is applied. */
 function sandboxKnownOff(installation: InstallationRow, sessionId: string) {
   return installation.sandbox_off_session_id === sessionId || sandboxOffSessions.has(sessionId);
 }
@@ -526,7 +527,7 @@ async function proxyMcp(request: Request, installation: InstallationRow, env: En
   let viaSandbox = sandboxOffered ? await sandboxSession(installation, env) : null;
   if (sandboxUse === "direct" && !viaSandbox) return sandboxRefusal(frame);
   const reused = viaSandbox ? undefined : verifiedSession(installation);
-  if (reused) touchLastSeen(installation, env, ctx);
+  if (reused || viaSandbox) touchLastSeen(installation, env, ctx);
   let session = viaSandbox ?? reused ?? await verifySession(installation, env, ctx);
   const incomingMcpSession = request.headers.get("mcp-session-id");
   const forward = (target: ComposioSession) => {

@@ -157,7 +157,7 @@ describe("the apps' sandbox is off unless the app asks for it", () => {
     expect(row!.session_id).not.toBe("trs_before");
     expect(h.composio.sessions.get(row!.session_id)?.sandbox).toBe(false);
     expect(await toolNames(await mcp(h, owner, list))).toEqual(["GMAIL_SEND_EMAIL"]);
-    expect(created(h), "kept for as long as this isolate lives").toHaveLength(1);
+    expect(created(h), "kept by the isolate that made it").toHaveLength(1);
     expect(await refusal(await mcp(h, owner, call("COMPOSIO_REMOTE_WORKBENCH"), OFFERED))).toContain("was not performed");
     expect(sentToMcp(h).every((one) => !one.path.includes("trs_before"))).toBe(true);
   });

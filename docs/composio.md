@@ -285,7 +285,7 @@ Composio can run code a bot writes on Composio's own servers (`COMPOSIO_REMOTE_W
 
 - **Off by default.** The managed service makes every installation's Session without the sandbox, so a bot isn't offered the code tools and a call to them is refused, by the app and again by the service.
 - **Full access turns it on.** Set the bot to **Full access** and its turns are offered the code tools. A bot whose settings limit its connected apps (an app set to read only, or left off) never gets them, even at Full access.
-- **Each run asks.** Every run shows the **Send on your behalf?** card with the code, at Full access and under **Send without asking** too. Nothing runs until you choose Allow, and allowing one run allows only that run. A routine or script with nobody to answer does not run it.
+- **Each run asks.** Every run shows an approval card with the start of the code (its first 400 characters), at Full access and under **Send without asking** too. Nothing runs until you choose Allow, and allowing one run allows only that run. A routine or script with nobody to answer does not run it.
 - **Only a direct call.** Code tools named inside `COMPOSIO_MULTI_EXECUTE_TOOL` or a batch of requests are refused, because nothing could show you what would run.
 
 Files a bot attaches to an app tool (see [Files a tool takes](#files-a-tool-takes)) are a different path: the app uploads them itself and the bot never receives a link to them.

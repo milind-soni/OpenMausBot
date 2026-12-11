@@ -46,9 +46,10 @@ every connected app, and can put a file in Composio's storage behind a link anyo
 - A sandbox tool named inside another tool's arguments or in a batch of requests is always refused, and a body that is
   not JSON is answered 400: nothing the Worker cannot read is forwarded.
 
-Deploy order: apply `0007_app_sandbox.sql` first (additive), then the code. On a database without it the code still
-keeps the sandbox off (each isolate replaces an installation's Session once, having nowhere to record it) and answers
-every sandbox call with the refusal.
+Deploy order: apply `0007_app_sandbox.sql` first (additive), then the code; the CI deploy stops until it is applied.
+On a database without it the code still keeps the sandbox off and answers every sandbox call with the refusal, but it
+has nowhere to record which Session is safe, so Workers keep replacing one another's Sessions until it is applied.
+The first request of each installation after the deploy makes one new Session.
 
 ## App events (Composio triggers)
 
