@@ -833,7 +833,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
-      // Project-only settings still find the personal memory and rules via ancestors when the bot lives under HOME.
       const projectMemory = isolated && !shellOff(turn) && turnCliVersion && versionAtLeast(turnCliVersion, [2, 1, 332]) ? claudeProjectMemory(cwd, homedir()) : null, systemText = withProjectMemory(launchSystem, projectMemory);
       if (isolated) Object.assign(own, { claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**"), ...(projectMemory?.excludes ?? [])], skillOverrides: { ...CLAUDE_BUNDLED_SKILL_LISTING } });
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
