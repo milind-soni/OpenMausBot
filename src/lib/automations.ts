@@ -4,7 +4,7 @@ import { cronPresetText, cronText } from "@/lib/cron-text";
 import { clockOptions } from "@/lib/clock-time";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, type Routine, type RoutineRun, type RoutineSchedule } from "@/lib/routines";
+import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
 import type { WebhookAttempt, WebhookTrigger } from "@/lib/webhooks";
 import type { AppTrigger } from "@/lib/app-triggers";
 import { appProblem, appStatusParts, appWhen, skippedToday } from "@/lib/app-automations";
@@ -39,6 +39,9 @@ export interface Automation {
   useLentComputer?: true;
   /** Its newest runs in a row whose cloud desktop did not start, while its scheduled runs are spaced out for it. */
   noStartStreak?: number;
+  /** Runs this program on each check before any AI run, and what it did last. */
+  script?: RoutineScript;
+  scriptRun?: RoutineScriptRun;
 }
 
 const runTime = (run: RoutineRun) => run.startedAt ?? run.scheduledFor ?? run.createdAt;
@@ -55,6 +58,7 @@ export function automationsFrom(sources: { routines: readonly Routine[]; webhook
       ...(routine.checkedAt !== undefined ? { checkedAt: routine.checkedAt } : {}), ...(routine.checkTrouble ? { checkTrouble: routine.checkTrouble, ...(routine.checkTroubleCode ? { checkTroubleCode: routine.checkTroubleCode } : {}) } : {}),
       ...(routine.access === "read-and-draft" ? { readsAndDrafts: true } : {}), ...(routine.noStartStreak ? { noStartStreak: routine.noStartStreak } : {}),
       ...(routine.useLentComputer ? { useLentComputer: true as const } : {}),
+      ...(routine.script ? { script: routine.script, ...(routine.scriptRun ? { scriptRun: routine.scriptRun } : {}) } : {}),
     })),
     ...sources.webhooks.map((webhook): Automation => ({
       kind: "webhook", id: webhook.id, name: webhook.name, botId: webhook.botId, instructions: webhook.prompt, enabled: webhook.enabled,
@@ -268,7 +272,7 @@ export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | und
 /** Done when a one-time automation's time has passed, Paused when switched off. Needs you when its last run waits on the
  * person, its app needs reconnecting, failed for a reason only the person can fix, or failed twice running. A run that
  * failed and then recovered is Working. */
-export function automationStatus(automation: Pick<Automation, "enabled" | "runs"> & Partial<Pick<Automation, "schedule" | "appTrigger" | "checkTrouble" | "checkTroubleCode">>, now = Date.now()): AutomationStatus {
+export function automationStatus(automation: Pick<Automation, "enabled" | "runs"> & Partial<Pick<Automation, "schedule" | "appTrigger" | "checkTrouble" | "checkTroubleCode" | "scriptRun">>, now = Date.now()): AutomationStatus {
   if (!automation.enabled) return isDone(automation, now) ? { state: "done" } : { state: "paused" };
   const app = automation.appTrigger && appProblem(automation.appTrigger);
   if (app) return { state: "needs-you", ...app };
@@ -286,8 +290,9 @@ export function automationStatus(automation: Pick<Automation, "enabled" | "runs"
   return { state: "working" };
 }
 
-/** A one-time automation whose time has passed: turning it back on would have nothing to do. */
-export const isDone = (automation: Partial<Pick<Automation, "schedule">>, now = Date.now()) =>
+/** A one-time automation whose time has passed, or one whose script ended it: turning it back on would have nothing to do. */
+export const isDone = (automation: Partial<Pick<Automation, "schedule" | "scriptRun">>, now = Date.now()) =>
+  automation.scriptRun?.outcome === "done" ||
   (automation.schedule?.type === "once" && automation.schedule.at <= now) ||
   (automation.schedule?.type === "limit_reset" && automation.schedule.repeat === "once" && automation.schedule.at !== null && automation.schedule.at <= now);
 
@@ -327,6 +332,7 @@ export function statusLine(automation: Automation, now = Date.now()): string {
   else if (!automation.appTrigger) parts.push(t("automations.notRunYet"));
   if (automation.appTrigger) parts.push(...appStatusParts(automation.appTrigger, Boolean(latest)), ...[skippedToday(automation.appTrigger, now) ?? []].flat());
   if (automation.nextRunAt != null) parts.push(t("automations.next", { when: nextWhen(automation.nextRunAt, now) }));
+  if (automation.script) parts.push(t("automations.script.tag"));
   if (automation.readsAndDrafts) parts.push(t("automations.readsAndDrafts"));
   else if (automation.enabled && automation.schedule?.type === "limit_reset") parts.push(t("automations.limit.timeUnknown"));
   return parts.join(" · ");
@@ -414,4 +420,21 @@ export function automationSubtitle(automation: Automation, botName: string): str
   return automation.kind === "schedule" && automation.schedule
     ? `${plainWhen(automation.schedule)} · ${botName}`
     : automationSentence(automation, botName);
+}
+
+/** The tools a script uses, in plain words. */
+export function scriptUsesText(uses: readonly string[]): string {
+  if (!uses.length) return t("automations.script.usesNone");
+  const words = uses.map((use) => use === "app:*" ? t("automations.script.use.anyApp") : use.startsWith("app:") ? use.slice(4)
+    : use === "shell" ? t("automations.script.use.shell") : use === "browser" ? t("automations.script.use.browser") : use === "fetch" ? t("automations.script.use.fetch") : use);
+  return t("automations.script.uses", { uses: words.join(", ") });
+}
+
+/** What a script did at its last check, in one line. */
+export function scriptRunText(run: RoutineScriptRun | undefined, now = Date.now()): string {
+  if (!run) return t("automations.script.never");
+  const when = lastWhen(run.at, now);
+  if (run.outcome === "failed") return t("automations.script.last.failed", { when, count: run.failures });
+  if (run.outcome === "done") return t("automations.script.last.done", { when });
+  return t(run.outcome === "sent" ? "automations.script.last.sent" : run.outcome === "held" ? "automations.script.last.held" : "automations.script.last.quiet", { when });
 }

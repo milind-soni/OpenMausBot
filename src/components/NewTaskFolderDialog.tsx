@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStoreDispatch } from "@/state/store-select";
 import { createPortal } from "react-dom";
 import { FolderOpen } from "lucide-react";
@@ -15,6 +15,8 @@ export function NewTaskFolderDialog({ bot, onClose, onReturnFocus }: { bot: Bot;
   const pending = useRef(false);
   const dialog = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const inputId = useId();
+  const pickFolder = window.ogb?.remoteClient?.active ? undefined : window.ogb?.pickFolder;
   const close = () => { if (!pending.current) onClose(); };
   useModalDialog(dialog, close);
   const returnFocus = useRef(onReturnFocus);
@@ -43,11 +45,24 @@ export function NewTaskFolderDialog({ bot, onClose, onReturnFocus }: { bot: Bot;
         dispatch({ type: "newTask", botId: bot.id, projectId, cwd: cwd.trim(), onCreated: onClose,
           onError: (message) => { pending.current = false; setSaving(false); setError(message); } });
       }}>
-        <label className="mt-4 block text-[12px] text-ink-secondary">{t("task.folder.path")}
-          <input ref={input} value={cwd} disabled={saving} aria-describedby="new-task-folder-description" autoComplete="off" spellCheck={false}
+        <label htmlFor={inputId} className="mt-4 block text-[12px] text-ink-secondary">{t("task.folder.path")}</label>
+        <div className="mt-1 flex items-center gap-2">
+          <input id={inputId} ref={input} value={cwd} disabled={saving} aria-describedby="new-task-folder-description" autoComplete="off" spellCheck={false}
             onChange={(event) => { setCwd(event.target.value); setError(null); }} placeholder={t("task.folder.placeholder")}
-            className="mt-1 w-full rounded-lg border border-hairline/50 bg-inset px-3 py-2 font-mono text-[13px] text-ink focus:border-focus focus:outline-none" />
-        </label>
+            className="min-w-0 flex-1 rounded-lg border border-hairline/50 bg-inset px-3 py-2 font-mono text-[13px] text-ink focus:border-focus focus:outline-none" />
+          {pickFolder && (
+            <button type="button" disabled={saving} aria-label={t("botAccess.folder.choose")} title={t("botAccess.folder.choose")}
+              onClick={() => void pickFolder(cwd.trim() || undefined).then((chosen) => {
+                if (!chosen) return;
+                setCwd(chosen);
+                setError(null);
+                input.current?.focus();
+              })}
+              className="ui-icon-button shrink-0 focus-visible:outline-2 focus-visible:outline-focus">
+              <FolderOpen size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
         {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" disabled={saving} onClick={close} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised disabled:opacity-40">{t("common.cancel")}</button>

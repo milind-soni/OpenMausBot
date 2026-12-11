@@ -14,7 +14,8 @@ import type { Bot, Group, Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { BotAvatar } from "./Avatar";
-import { CALL_ENDPOINT_MS, callSpeechEndFix, callSpeechEndNote, speechBridge } from "@/lib/speech";
+import { callSpeechEndFix, callSpeechEndNote, speechBridge } from "@/lib/speech";
+import { callPauseMs } from "../../shared/live-call";
 import { isRoutineApproval, isSkillApproval, pendingApprovals, spokenApprovalPrompt } from "./PendingApproval";
 import { titledCard } from "./ApprovalCard";
 import { chineseConsent, NO, YES } from "../../shared/call-consent";
@@ -94,6 +95,9 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     if (alive.current) setPhase(next);
   }, []);
 
+  const endpointMs = useRef(callPauseMs(config?.tts?.callPauseMs));
+  endpointMs.current = callPauseMs(config?.tts?.callPauseMs);
+
   const hush = useCallback(() => {
     void bridge?.speechStop();
   }, [bridge]);
@@ -105,7 +109,7 @@ export default function GroupCall({ group, members }: { group: Group; members: B
     setHeard("");
     setNote(null);
     if (mutedRef.current) return;
-    void bridge?.speechStart({ endpointMs: CALL_ENDPOINT_MS }).catch(() => {
+    void bridge?.speechStart({ endpointMs: endpointMs.current }).catch(() => {
       if (alive.current && currentCall() === group.id) {
         setNote(t("call.turns.micFailed"));
       }

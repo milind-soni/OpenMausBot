@@ -49,6 +49,8 @@ describe("what the app may do", () => {
     ["GET", "/api/instances"],
     ["POST", "/api/instances/claude/claude-update"],
     ["POST", "/api/instances/claude.work/claude-update"],
+    ["POST", "/api/instances/antigravity/install"],
+    ["POST", "/api/instances/claude.work/install"],
     ["GET", "/api/team-map"],
     ["GET", "/api/companion/endpoints"],
     ["GET", "/api/bots"],
@@ -69,6 +71,19 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/messages/msg_2/edit"],
     ["GET", "/api/bots/bot_123/overview"],
     ["GET", "/api/bots/bot_123/memory/capacity"],
+    ["GET", "/api/bots/bot_123/memory"],
+    ["GET", "/api/bots/bot_123/memory/file"],
+    ["PUT", "/api/bots/bot_123/memory/file"],
+    ["GET", "/api/bots/bot_123/memory/journal"],
+    ["POST", "/api/bots/bot_123/memory/journal/chg_1/revert"],
+    ["GET", "/api/bots/bot_123/skills"],
+    ["POST", "/api/bots/bot_123/skills"],
+    ["PATCH", "/api/bots/bot_123/skills/research-notes"],
+    ["DELETE", "/api/bots/bot_123/skills/research-notes"],
+    ["POST", "/api/bots/bot_123/skill-template"],
+    ["GET", "/api/bots/bot_123/command-allowlist"],
+    ["POST", "/api/bots/bot_123/command-allowlist"],
+    ["DELETE", "/api/bots/bot_123/command-allowlist/rule_1"],
     ["GET", "/api/bots/bot_123/activity"],
     ["GET", "/api/bots/bot_123/mcp-servers"],
     ["GET", "/api/team-memory"],
@@ -156,6 +171,13 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/secret-cards/msg_2/save"],
     ["POST", "/api/bots/bot_123/sign-in-cards/msg_3/done"],
     ["POST", "/api/bots/bot_123/sign-in-cards/msg_3/cancel"],
+    ["GET", "/api/vault"],
+    ["POST", "/api/vault/secrets"],
+    ["PATCH", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
+    ["DELETE", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"],
+    ["POST", "/api/logins"],
+    ["PATCH", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
+    ["DELETE", "/api/logins/9e8d7c6b-5a49-4382-a716-f5e4d3c2b1a0"],
   ];
 
   for (const [method, path] of calls) {
@@ -164,6 +186,21 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("never opens a password manager's items or a login's fill to a phone", () => {
+    expect(ask("PATCH", "/api/logins/1password/items/v/i")).not.toBeNull();
+    expect(ask("GET", "/api/vault/secrets/3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")).not.toBeNull();
+  });
+
+  it("never lets a phone disconnect or refresh a password manager, which share the logins path", () => {
+    for (const [method, path] of [
+      ["DELETE", "/api/logins/1password"],
+      ["DELETE", "/api/logins/bitwarden"],
+      ["PATCH", "/api/logins/bitwarden"],
+      ["POST", "/api/logins/bitwarden/refresh"],
+      ["DELETE", "/api/vault/secrets/not-a-vault-id"],
+    ]) expect(ask(method, path), `${method} ${path}`).not.toBeNull();
+  });
+
   it("does not list phones to a phone", () => {
     expect(ask("GET", "/api/phones")?.status).toBe(404);
     expect(ask("DELETE", "/api/phones/companion%3Ad1")?.status).toBe(404);
@@ -223,31 +260,43 @@ describe("what it may not", () => {
     }
   });
 
-  it("keeps memory contents closed while allowing only the capacity counters", () => {
+  it("reads and edits a bot's memory files, and nothing that deletes, tidies or reaches another bot's", () => {
     expect(ask("GET", "/api/bots/bot_123/memory/capacity", false)?.status).toBe(401);
+    expect(ask("GET", "/api/bots/bot_123/memory", false)?.status).toBe(401);
     for (const [method, path] of [
-      ["GET", "/api/bots/bot_123/memory"],
-      ["GET", "/api/bots/bot_123/memory/file?path=MEMORY.md"],
-      ["PUT", "/api/bots/bot_123/memory/file"],
+      ["DELETE", "/api/bots/bot_123/memory/file"],
+      ["PUT", "/api/bots/bot_123/memory"],
       ["POST", "/api/bots/bot_123/memory/capacity"],
+      ["POST", "/api/bots/bot_123/memory/tidy"],
+      ["POST", "/api/bots/bot_123/memory/reviewed"],
+      ["GET", "/api/bots/bot_123/memory/mine"],
+      ["GET", "/api/bots/bot_123/memory/thread/th_1"],
+      ["DELETE", "/api/bots/bot_123/memory/journal"],
+      ["POST", "/api/bots/bot_123/memory/journal/chg_1"],
       ["GET", "/api/bots/bot_123/memory/../memory/capacity"],
+      ["GET", "/api/bots/bot_123/../bot_456/memory"],
+      ["GET", "/api/bots/bot_123/memory/file/extra"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
   });
 
-  it("reads a bot's skills and changes none of them", () => {
+  it("switches, removes, imports and writes a bot's skills, and reaches nothing else of skills", () => {
     expect(ask("GET", "/api/bots/bot_123/skills", false)?.status).toBe(401);
+    expect(ask("POST", "/api/bots/bot_123/skills", false)?.status).toBe(401);
     for (const [method, path] of [
-      ["POST", "/api/bots/bot_123/skills"],
       ["PUT", "/api/bots/bot_123/skills"],
       ["PATCH", "/api/bots/bot_123/skills"],
       ["DELETE", "/api/bots/bot_123/skills"],
+      // A skill's text and files stay on the host.
       ["GET", "/api/bots/bot_123/skills/research"],
-      ["PATCH", "/api/bots/bot_123/skills/research"],
+      ["PUT", "/api/bots/bot_123/skills/research"],
       ["POST", "/api/bots/bot_123/skills/import"],
+      ["PATCH", "/api/bots/bot_123/skills/../skills/research"],
+      ["GET", "/api/bots/bot_123/skill-template"],
       ["GET", "/api/bots/bot_123/../skills"],
       ["GET", "/api/skills"],
+      ["POST", "/api/skills/library"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -400,13 +449,55 @@ describe("what it may not", () => {
     expect(allowed("POST", "/api/limit-resets/after-reset")).toBe(false);
   });
 
-  it("lets a phone update Claude Code and change nothing else about engines", () => {
+  it("lets a phone add, rename, hide and remove engine accounts and servers, and look for Ollama", () => {
+    for (const [method, path] of [
+      ["GET", "/api/instances/hidden"],
+      ["GET", "/api/instances/ollama"],
+      ["POST", "/api/instances/claude-accounts"],
+      ["POST", "/api/instances/chatgpt-accounts"],
+      ["POST", "/api/instances/antigravity-accounts"],
+      ["POST", "/api/instances/openai-compat"],
+      ["POST", "/api/instances/claude-endpoint"],
+      ["POST", "/api/instances/codex-endpoint"],
+      ["POST", "/api/instances/claude-bedrock"],
+      ["PATCH", "/api/instances/claude-0b6c/claude-endpoint"],
+      ["PATCH", "/api/instances/codex-endpoint-0b6c/codex-endpoint"],
+      ["PATCH", "/api/instances/claude-0b6c/claude-bedrock"],
+      ["PATCH", "/api/instances/claude"],
+      ["PATCH", "/api/instances/claude.work"],
+      ["DELETE", "/api/instances/openai-compat-0b6c"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(true);
+    }
+  });
+
+  it("keeps the rest of engine settings on the computer", () => {
     for (const [method, path] of [
       ["GET", "/api/instances/claude/claude-update"],
       ["POST", "/api/instances/../claude-update"],
       ["POST", "/api/instances/.../claude-update"],
       ["POST", "/api/instances/%2e%2e/claude-update"],
-      ["PATCH", "/api/instances/claude"],
+      ["POST", "/api/instances/../install"],
+      ["POST", "/api/instances/%2e%2e/install"],
+      ["GET", "/api/instances/antigravity/install"],
+      ["PATCH", "/api/instances/.."],
+      ["DELETE", "/api/instances/."],
+      ["DELETE", "/api/instances/%2e%2e"],
+      ["PATCH", "/api/instances/../claude-endpoint"],
+      ["PATCH", "/api/instances/a/b"],
+      ["POST", "/api/instances/claude"],
+      ["PUT", "/api/instances/claude"],
+      ["DELETE", "/api/instances/claude/claude-endpoint"],
+      ["POST", "/api/instances/claude/claude-endpoint"],
+      ["PATCH", "/api/instances/claude/icon"],
+      ["GET", "/api/instances/claude"],
+      ["POST", "/api/instances/ollama"],
+      ["POST", "/api/instances/hidden"],
+      ["POST", "/api/instances/codex/refresh-models"],
+      ["POST", "/api/instances/codex/check"],
+      ["GET", "/api/instances/antigravity/leftover-files"],
+      ["GET", "/api/cli-candidates"],
+      ["POST", "/api/cli-test"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -430,7 +521,6 @@ describe("what it may not", () => {
       ["POST", "/api/instances/codex/auth/status"],
       // Opens a terminal on the computer itself, for a person sitting at it: never from a phone.
       ["POST", "/api/instances/claude/auth/terminal"],
-      ["POST", "/api/instances/codex/install"],
       ["PUT", "/api/config/extra"],
       ["PATCH", "/api/config"],
     ] as Array<[string, string]>) {
@@ -464,6 +554,22 @@ describe("what it may not", () => {
     ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
   });
 
+  it("lists saved apps and published sites and opens a saved app, and changes none of them", () => {
+    expect(allowed("GET", "/api/local-apps")).toBe(true);
+    expect(allowed("GET", "/api/local-apps/la_ABCDEFGHijklmn_-/app")).toBe(true);
+    expect(allowed("GET", "/api/published-apps")).toBe(true);
+    for (const [method, path] of [
+      ["POST", "/api/local-apps"],
+      ["GET", "/api/local-apps/la_ABCDEFGHijklmn_-"],
+      ["PATCH", "/api/local-apps/la_ABCDEFGHijklmn_-"],
+      ["DELETE", "/api/local-apps/la_ABCDEFGHijklmn_-"],
+      ["GET", "/api/local-apps/la_short/app"],
+      ["GET", "/api/local-apps/la_ABCDEFGHijklmn_-/app/../../config"],
+      ["GET", "/api/published-apps/framing"],
+      ["POST", "/api/published-apps/delete"],
+    ] as const) expect(allowed(method, path), `${method} ${path}`).toBe(false);
+  });
+
   it("reads a bot's Data and nothing that runs, changes or exports it", () => {
     expect(allowed("GET", "/api/bots/bot_123/data")).toBe(true);
     expect(allowed("POST", "/api/bots/bot_123/data/page")).toBe(true);
@@ -490,6 +596,32 @@ describe("what it may not", () => {
     expect(allowed("DELETE", "/api/bots/../config")).toBe(false);
     expect(allowed("GET", "/api/bots/bot_123")).toBe(false);
     expect(ask("DELETE", "/api/bots/bot_123", false)?.status).toBe(401);
+  });
+
+  it("adds and removes one saved command permission, and nothing beside it", () => {
+    expect(ask("GET", "/api/bots/bot_123/command-allowlist", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["DELETE", "/api/bots/bot_123/command-allowlist"],
+      ["POST", "/api/bots/bot_123/command-allowlist/rule_1"],
+      ["PATCH", "/api/bots/bot_123/command-allowlist/rule_1"],
+      ["PUT", "/api/bots/bot_123/command-allowlist"],
+      ["DELETE", "/api/bots/bot_123/command-allowlist/../../config"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps pairing, the Local VM and engine command paths on the Mac", () => {
+    for (const [method, path] of [
+      ["POST", "/api/devices/pair"],
+      ["DELETE", "/api/devices/d1"],
+      ["POST", "/api/companion/pairing"],
+      ["POST", "/api/local-computer/setup"],
+      ["POST", "/api/instances/claude/auth/terminal"],
+      ["POST", "/api/cli-test"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
   });
 
   it("is not fooled by a prefix", () => {

@@ -369,3 +369,11 @@ export function cloudPageSenderAllowed(event, { contents, homeOrigin, activeOrig
   if (event?.sender !== contents || !event.senderFrame || event.senderFrame !== contents.mainFrame) return false;
   try { return new URL(event.senderFrame.url).origin === homeOrigin; } catch { return false; }
 }
+
+/** Whether this browser session (`fetch`: the window's own, with its cookie) is signed in at `origin`. */
+export async function cloudHomeSignedIn(fetch, origin, timeoutMs = 5_000) {
+  try {
+    const response = await fetch(`${origin}/api/auth/session`, { credentials: "include", signal: AbortSignal.timeout(timeoutMs) });
+    return response.ok && (await response.json())?.kind === "session";
+  } catch { return false; }
+}

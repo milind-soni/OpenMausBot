@@ -139,6 +139,18 @@ describe("readThreadEvents", () => {
     expect(page.total).toEqual({ runtime: 3, native: 2 });
   });
 
+  it("validates subagent entries and usage, keeping an agentId-only heartbeat", () => {
+    const eventsDir = tmp();
+    const nativeDir = tmp();
+    const base = { provider: "claude", threadId: "t1", createdAt: "1", type: "subagent.updated", agentId: "agent" };
+    writeFileSync(join(eventsDir, "t1.ndjson"),
+      line({ ...base, eventId: "bad-entries", entries: [null] }) +
+      line({ ...base, eventId: "bad-usage", usage: { input: "bad", output: 1 } }) +
+      line({ ...base, eventId: "heartbeat" }));
+    const page = readThreadEvents({ eventsDir, nativeDir, threadId: "t1" });
+    expect(page.entries.map((entry) => (entry.data as { eventId?: string }).eventId)).toEqual(["heartbeat"]);
+  });
+
   it("keeps a structured ask's questions and drops a malformed one", () => {
     const eventsDir = tmp();
     const nativeDir = tmp();
