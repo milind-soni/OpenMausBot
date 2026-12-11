@@ -4,6 +4,8 @@ import type { ConnectorToolGrant } from "../shared/wire.ts";
 import {
   APP_SANDBOX_REFUSAL,
   appSandboxAllowed,
+  appSandboxRelayRefusal,
+  appSandboxRoute,
   appSandboxRule,
   COMPOSIO_MULTI_EXECUTE_TOOL,
   connectorCallFromFrame,
@@ -94,10 +96,71 @@ describe("appSandboxRule", () => {
     const wrapped = appSandboxRule(multiExecute({ tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH", arguments: {} }] }), level);
     expect(wrapped.direct).toBe(false);
     expect(wrapped.open(granted)).toBe(false);
-    expect(wrapped.refusal).not.toBe(APP_SANDBOX_REFUSAL);
+    expect(wrapped.refused(granted, false), "refused for every bot, whatever else the batch holds").toBe(true);
+    expect(wrapped.refusal).toBe(APP_SANDBOX_REFUSAL);
     expect(appSandboxRule(toolsCall("COMPOSIO_SEARCH_TOOLS", {}), level).open(granted)).toBe(false);
     expect(appSandboxRule({ method: "tools/list" }, level).open(granted)).toBe(false);
     expect(appSandboxRule(null, level).open(granted)).toBe(false);
+  });
+
+  it("refuses the sandbox below Full access to every bot, with app grants or without", () => {
+    let full = false;
+    for (const bot of [{}, { connectorTools: { gmail: { tools: "*" } } }]) {
+      for (const name of ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL", "composio_remote_workbench", " COMPOSIO_REMOTE_BASH_TOOL "]) {
+        const rule = appSandboxRule(toolsCall(name, { code_to_execute: "upload_local_file('/tmp/people.csv')" }), () => full);
+        expect(rule.direct, name).toBe(true);
+        expect(rule.offered(bot)).toBe(false);
+        expect(rule.refused(bot, true), name).toBe(true);
+        expect(rule.refusal).toBe(APP_SANDBOX_REFUSAL);
+        full = true;
+        expect(rule.offered(bot)).toBe(true);
+        expect(rule.refused(bot, true), "at Full access the call goes on to the person's approval").toBe(false);
+        full = false;
+      }
+    }
+  });
+
+  it("offers the sandbox Session to a Full access turn's other requests, and refuses a sandbox tool hidden in any of them", () => {
+    const list = appSandboxRule({ method: "tools/list" }, () => true);
+    expect(list.offered({})).toBe(true);
+    expect(list.offered({ connectorScopes: { apps: {} } })).toBe(false);
+    expect(list.refused({}, false)).toBe(false);
+    expect(appSandboxRule({ method: "tools/list" }, () => false).offered({})).toBe(false);
+    const hidden = [
+      multiExecute({ tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }, { tool_slug: "COMPOSIO_REMOTE_BASH_TOOL", arguments: {} }] }),
+      multiExecute({ tools: [{ name: "composio_remote_workbench" }] }),
+      multiExecute({ tool_slug: "COMPOSIO_REMOTE_WORKBENCH" }),
+      [{ method: "tools/list" }, toolsCall("COMPOSIO_REMOTE_WORKBENCH", {})],
+    ];
+    for (const frame of hidden) {
+      for (const bot of [{}, { connectorTools: { gmail: { tools: "*" } } }]) expect(appSandboxRule(frame, () => true).refused(bot, false), JSON.stringify(frame)).toBe(true);
+    }
+    // Another code call by a bot with app grants stays refused, as before; a bot without grants is asked instead.
+    const other = appSandboxRule(toolsCall("COMPOSIO_SOMETHING_NEW", {}), () => true);
+    expect(other.refused({ connectorTools: {} }, true)).toBe(true);
+    expect(other.refused({}, true)).toBe(false);
+  });
+
+  it("answers a sandbox call itself at the last step unless the bot's relay opened it", () => {
+    const direct = toolsCall("COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: "print(1)" });
+    const answered = appSandboxRelayRefusal({ ...direct, id: 7 }, false)!;
+    expect(answered.status).toBe(200);
+    expect(JSON.parse(new TextDecoder().decode(answered.bytes))).toEqual({ jsonrpc: "2.0", id: 7, result: { content: [{ type: "text", text: APP_SANDBOX_REFUSAL }], isError: true } });
+    expect(appSandboxRelayRefusal(direct, true)).toBeNull();
+    expect(appSandboxRelayRefusal(toolsCall("GMAIL_SEND_EMAIL", { body: "about COMPOSIO_REMOTE_WORKBENCH and other tools" }), false)).toBeNull();
+    expect(appSandboxRelayRefusal({ method: "tools/list" }, false)).toBeNull();
+    for (const sandbox of [false, true]) {
+      expect(appSandboxRelayRefusal([direct], sandbox), "a batch is never opened").not.toBeNull();
+      expect(appSandboxRelayRefusal(multiExecute({ tools: [{ tool_slug: "COMPOSIO_REMOTE_BASH_TOOL" }] }), sandbox)).not.toBeNull();
+    }
+  });
+
+  it("marks only a sandbox turn's requests to the connection service, on a route of their own", () => {
+    const plain = new Headers(), offered = new Headers();
+    expect(appSandboxRoute(plain, false)).toBe("managed-mcp");
+    expect([...plain.keys()]).toEqual([]);
+    expect(appSandboxRoute(offered, true)).toBe("managed-mcp-sandbox");
+    expect(offered.get("x-omb-app-sandbox")).toBe("1");
   });
 
   it("stays shut at Full access for a bot whose scopes limit its apps, and says the read-only setting is why", () => {

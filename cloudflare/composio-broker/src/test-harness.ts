@@ -138,7 +138,10 @@ export const GMAIL_TYPE = {
   version: "20260901_00",
 };
 
-export interface FakeSession { id: string; user_id: string }
+/** `sandbox`: made with the code tools (Composio's default when a Session names no `workbench`). */
+export interface FakeSession { id: string; user_id: string; sandbox: boolean }
+
+const FAKE_SANDBOX_TOOLS = ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"];
 
 /** The slice of Composio's v3.1 API the broker calls, with the semantics the design relies on: an identical upsert
  *  returns (and re-enables) the existing instance, manage answers 409 for "already in that state", and a tool router
@@ -193,7 +196,7 @@ export function fakeComposio() {
       config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true } },
     });
     if (method === "POST" && path === "/tool_router/session" && body) {
-      const session = { id: `trs_${next++}`, user_id: String(body.user_id) };
+      const session = { id: `trs_${next++}`, user_id: String(body.user_id), sandbox: (body.workbench as { enable?: unknown } | undefined)?.enable !== false };
       sessions.set(session.id, session);
       return reply(sessionPayload(session), 201);
     }
@@ -214,10 +217,12 @@ export function fakeComposio() {
     if (session && method === "POST" && sessionPath![2] === "/mcp") {
       const rpc = (body ?? {}) as { id?: unknown; method?: unknown; params?: { name?: unknown } };
       if (rpc.method === "tools/call") {
+        // Composio rejects a sandbox call on a Session made without the sandbox.
+        if (!session.sandbox && FAKE_SANDBOX_TOOLS.includes(String(rpc.params?.name))) return reply({ error: { message: "Workbench is disabled for this session" } }, 400);
         const mine = accounts.filter((account) => account.user_id === session.user_id && /^active$/i.test(account.status)).map((account) => account.id);
         return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { content: [{ type: "text", text: JSON.stringify({ tool: rpc.params?.name, user: session.user_id, accounts: mine }) }] } });
       }
-      if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: [{ name: "GMAIL_SEND_EMAIL", inputSchema: { type: "object" } }] } });
+      if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: ["GMAIL_SEND_EMAIL", ...(session.sandbox ? FAKE_SANDBOX_TOOLS : [])].map((name) => ({ name, inputSchema: { type: "object" } })) } });
       return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-composio", version: "1" } } });
     }
     if (method === "GET" && path === "/triggers_types") {

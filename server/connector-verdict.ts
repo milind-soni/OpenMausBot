@@ -3,40 +3,71 @@
 // must hold even against a model that garbles the protocol.
 import { CONNECTOR_TOOL_NAME_PATTERN, type ConnectorToolGrant } from "../shared/wire.ts";
 import { EMAIL_SLUG } from "../shared/email.ts";
+import { APP_SANDBOX_HEADER, APP_SANDBOX_TOOLS, appSandboxUse } from "../shared/app-sandbox.ts";
 
 /** The connected apps' sandbox: Composio's code tools. Code run there can reach any connected app, past a bot's per-app
- * grants and scopes, so a bot with per-app grants runs it only at Full access, only by a direct call, and never while its
- * scopes limit its apps (a read-only app holds even at Full access). */
-export const APP_SANDBOX_TOOLS: readonly string[] = ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"];
+ * grants and scopes, and can put a file in Composio's storage behind a link anyone can open. So every bot runs it only
+ * at Full access, only by a direct call, never while its scopes limit its apps (a read-only app holds even at Full
+ * access), and each run waits on the person's approval (server/outbound-hold.ts). */
+export { APP_SANDBOX_TOOLS };
 
 /** The service Composio's own tools are named for (COMPOSIO_REMOTE_WORKBENCH → composio). */
 export const APP_SANDBOX_SERVICE = "composio";
 
 /** A bot asked to run code in the apps' sandbox below Full access, with its apps limited, or inside a batch. */
-export const APP_SANDBOX_REFUSAL = "This call was not performed. A bot with its own connected-app grants runs code in the apps' "
-  + "sandbox only at Full access, and only by calling COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside "
-  + "COMPOSIO_MULTI_EXECUTE_TOOL). It never runs while the bot's settings limit its connected apps, such as an app set to read only, "
-  + "because that code could reach past the limit. Use a direct app tool, or tell the person what this needs.";
+export const APP_SANDBOX_REFUSAL = "This call was not performed. A bot runs code in the apps' sandbox only at Full access, only by "
+  + "calling COMPOSIO_REMOTE_WORKBENCH or COMPOSIO_REMOTE_BASH_TOOL directly (never inside COMPOSIO_MULTI_EXECUTE_TOOL or a batch of "
+  + "requests), and only after the person approves that run. It never runs while the bot's settings limit its connected apps, such as "
+  + "an app set to read only, because that code could reach past the limit. Use a direct app tool, or tell the person what this needs.";
 
 const OPAQUE_CODE_REFUSAL = "OpenMausBot cannot verify this code against this bot's tool grants. Use a direct app tool.";
 
-/** A tools/call frame that calls the apps' sandbox directly. */
-function appSandboxCall(frame: unknown): boolean {
-  if (!frame || typeof frame !== "object" || Array.isArray(frame)) return false;
-  const { method, params } = frame as { method?: unknown; params?: unknown };
-  const name = params && typeof params === "object" && !Array.isArray(params) ? (params as { name?: unknown }).name : undefined;
-  return method === "tools/call" && typeof name === "string" && APP_SANDBOX_TOOLS.includes(name);
-}
+/** The bot fields the sandbox's rule reads. */
+type SandboxBot = { connectorScopes?: unknown; connectorTools?: unknown };
 
 /** Whether the apps' sandbox may be offered to a bot at all: a bot whose scopes limit its apps never gets it. */
 export const appSandboxAllowed = (bot: { connectorScopes?: unknown }): boolean => bot.connectorScopes === undefined;
 
-/** The relay's rule for the apps' sandbox: a direct call (`direct`) passes a bot's per-app grants only while the turn runs at
- * Full access and the bot's scopes limit nothing, judged again each time it is asked (at dispatch too, with the bot as it is
- * then). `refusal` is what the bot is told when the call stays refused. */
-export function appSandboxRule(frame: unknown, fullAccess: () => boolean): { direct: boolean; open(bot: { connectorScopes?: unknown }): boolean; refusal: string } {
-  const direct = appSandboxCall(frame);
-  return { direct, open: (bot) => direct && appSandboxAllowed(bot) && fullAccess(), refusal: direct ? APP_SANDBOX_REFUSAL : OPAQUE_CODE_REFUSAL };
+/** The relay's rule for the apps' sandbox, judged again each time it is asked (at dispatch too, with the bot as it is then).
+ * `offered`: the turn runs at Full access and the bot's scopes limit nothing, so its requests go to the Session that has the
+ * sandbox. `open`: this request is a direct call (`direct`) on such a turn. `refused`: the request must not go out. That is
+ * any bot's sandbox call that is not open or that hides inside another tool or a batch, and any other code call (`opaque`)
+ * by a bot with per-app grants. `refusal` is what the bot is told. */
+export function appSandboxRule(frame: unknown, fullAccess: () => boolean): {
+  direct: boolean;
+  offered(bot: SandboxBot): boolean;
+  open(bot: SandboxBot): boolean;
+  refused(bot: SandboxBot, opaque: boolean): boolean;
+  refusal: string;
+} {
+  const use = appSandboxUse(frame);
+  const direct = use === "direct";
+  const offered = (bot: SandboxBot) => appSandboxAllowed(bot) && fullAccess();
+  const open = (bot: SandboxBot) => direct && offered(bot);
+  return {
+    direct, offered, open,
+    refused: (bot, opaque) => use === "hidden" || (direct && !open(bot)) || (opaque && bot.connectorTools !== undefined && !open(bot)),
+    refusal: use === "none" ? OPAQUE_CODE_REFUSAL : APP_SANDBOX_REFUSAL,
+  };
+}
+
+/** The last check before a request leaves for Composio (composio.relayMcp). Security: `sandbox` is true only from a bot's
+ * relay, for a turn the sandbox is offered to and, for a sandbox call, a run the person approved. Any other caller's sandbox
+ * call, and one hidden inside another tool or a batch of requests (which no check upstream of here reads), is answered here
+ * and never sent. */
+export function appSandboxRelayRefusal(payload: unknown, sandbox: boolean): { status: number; bytes: Uint8Array; contentType: string } | null {
+  const use = appSandboxUse(payload);
+  if (use === "none" || (use === "direct" && sandbox)) return null;
+  const id = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as { id?: unknown }).id ?? null : null;
+  const answer = { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: APP_SANDBOX_REFUSAL }], isError: true } };
+  return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(answer)), contentType: "application/json" };
+}
+
+/** Marks a request to the managed connection service for the installation's sandbox Session, and names the route. The
+ * service keeps the sandbox in a Session of its own, so the two routes never share a transport session. */
+export function appSandboxRoute(headers: Headers, sandbox: boolean): string {
+  if (sandbox) headers.set(APP_SANDBOX_HEADER, "1");
+  return sandbox ? "managed-mcp-sandbox" : "managed-mcp";
 }
 
 /** The only Composio meta-tool whose arguments name target tools. */

@@ -279,6 +279,17 @@ This operation cursor-paginates both the Session toolkit state and the user's co
 
 The existing scoped `GET /api/connectors?services=gmail,slack` operation remains available for lightweight post-OAuth polling and backward compatibility.
 
+## Running code in the apps' sandbox
+
+Composio can run code a bot writes on Composio's own servers (`COMPOSIO_REMOTE_WORKBENCH` and `COMPOSIO_REMOTE_BASH_TOOL`). That code reaches every connected app, and it can put a file in Composio's storage and get back a link that anyone can open without signing in. So the sandbox is off unless you turn it on for a bot, and each run waits for you:
+
+- **Off by default.** The managed service makes every installation's Session without the sandbox, so a bot isn't offered the code tools and a call to them is refused, by the app and again by the service.
+- **Full access turns it on.** Set the bot to **Full access** and its turns are offered the code tools. A bot whose settings limit its connected apps (an app set to read only, or left off) never gets them, even at Full access.
+- **Each run asks.** Every run shows the **Send on your behalf?** card with the code, at Full access and under **Send without asking** too. Nothing runs until you choose Allow, and allowing one run allows only that run. A routine or script with nobody to answer does not run it.
+- **Only a direct call.** Code tools named inside `COMPOSIO_MULTI_EXECUTE_TOOL` or a batch of requests are refused, because nothing could show you what would run.
+
+Files a bot attaches to an app tool (see [Files a tool takes](#files-a-tool-takes)) are a different path: the app uploads them itself and the bot never receives a link to them.
+
 ## Per-bot tool grants
 
 The workspace-level connections above say which accounts exist. A second, per-bot layer says which of an app's **tools** each bot may actually call. Open a bot's settings on the desktop, and under **Connected apps** each service can be set to:
@@ -299,4 +310,4 @@ A bot with no grant record at all keeps the legacy behavior: every tool on every
 
 Grants are enforced on the real tool names at call time (including batches inside the MULTI_EXECUTE meta-tool), the tool list offered to the model is filtered to the granted set, and every allow/deny writes a decision-log row. Refusals do not enumerate what else is granted. Paired phones see each bot's grants read-only in its profile (What this bot does → App tools); grants are assigned on the computer, never from a phone.
 
-Connected-app sends also follow the bot's **Permissions → Sending on your behalf** setting at every access level, including Full access. **Ask every time** requires approval for each send regardless of prompt language. **Send without asking** lets sends go out on their own, with no daily limit. A Full-access bot with no setting here sends without asking. Reading and drafting are not sends; below Full access, code the app can't read always asks, even under Send without asking; at Full access it goes out without a card unless the rule is Ask every time.
+Connected-app sends also follow the bot's **Permissions → Sending on your behalf** setting at every access level, including Full access. **Ask every time** requires approval for each send regardless of prompt language. **Send without asking** lets sends go out on their own, with no daily limit. A Full-access bot with no setting here sends without asking. Reading and drafting are not sends. A call the app can't read (code, or an app tool it does not know) always asks, at every access level and under Send without asking.

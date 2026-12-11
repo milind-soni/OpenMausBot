@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
-import { createOutboundHold, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { createOutboundHold, sendsWithoutAsking, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
 import { SCRIPT_CANNOT_ASK, scriptThreadId } from "./routine-script-thread.ts";
 import { OutboundRequestService } from "./outbound-requests.ts";
 
@@ -196,15 +196,24 @@ describe("Full access with no sending rule of its own", () => {
     expect(allowing.appended).toEqual([]);
   });
 
-  it("at Full access sends a call it cannot inspect without a card, with no rule or Send without asking", async () => {
-    const held = setup(bot(undefined));
-    for (let sent = 0; sent < 30; sent++) await expect(send(held, { fullAccess: true, opaque: true })).resolves.toEqual({ ok: true, approved: false });
-    expect(held.appended).toEqual([]);
-
-    const allowingFull = setup(bot({ policy: "allow" }));
-    await expect(send(allowingFull, { fullAccess: true, opaque: true })).resolves.toEqual({ ok: true, approved: false });
-    expect(allowingFull.appended).toEqual([]);
-  });
+  it.each([["no rule", undefined], ["Send without asking", { policy: "allow" as const }]])(
+    "at Full access still asks before a call it cannot inspect, with %s",
+    async (_label, rule) => {
+      expect(sendsWithoutAsking(rule, true, true)).toBeNull();
+      const held = setup(bot(rule));
+      const pending = held.hold.hold({ ...held.input, opaque: true, fullAccess: true, active: () => true });
+      expect(held.appended).toHaveLength(1);
+      // Approving one run approves that run only: the next one asks again.
+      held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "allow" });
+      await expect(pending).resolves.toEqual({ ok: true, approved: true });
+      const next = held.hold.hold({ ...held.input, opaque: true, fullAccess: true, active: () => true });
+      expect(held.appended).toHaveLength(2);
+      held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[1].message.card!.requestId as string, behavior: "deny" });
+      await expect(next).resolves.toMatchObject({ ok: false });
+      // At dispatch an unapproved run is stopped, whatever the level or the rule.
+      expect(() => held.hold.beforeDispatch({ bot: held.input.bot, threadId: "t1", tool: "COMPOSIO_PROXY_EXECUTE", opaque: true, fullAccess: true, approved: false })).toThrow(/approval/);
+    },
+  );
 
   it("below Full access, Send without asking still asks before a call it cannot inspect", async () => {
     const allowing = setup(bot({ policy: "allow" }));

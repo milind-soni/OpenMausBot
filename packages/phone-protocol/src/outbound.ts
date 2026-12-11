@@ -178,6 +178,8 @@ export function connectorCallsIn(name: string, args: unknown): ConnectorCall[] {
       if (!isRecord(item)) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
       const slug = [item.tool_slug, item.slug, item.name, item.tool].find((value) => typeof value === "string" && value);
       if (typeof slug !== "string") return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
+      // Code tools named inside a batch are as opaque as a direct call to them.
+      if (/^COMPOSIO_REMOTE_(?:WORKBENCH|BASH_TOOL)$/i.test(slug.trim())) return [{ slug: "COMPOSIO_PROXY_EXECUTE", arguments: args }];
       calls.push({
         slug,
         ...(item.arguments !== undefined ? { arguments: item.arguments } : {}),
