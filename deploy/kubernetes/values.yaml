@@ -20,6 +20,24 @@ commonAnnotations: {}
 # https:// URL without a path, query string or fragment. Required.
 publicURL: ""
 
+entraOidc:
+  # -- Enable Microsoft Entra OIDC authentication in the harness.
+  enabled: false
+  # -- Exact issuer: https://login.microsoftonline.com/<tenant-id>/v2.0.
+  issuer: ""
+  # -- Entra tenant ID. Must match the issuer tenant.
+  tenantId: ""
+  # -- Entra application (client) ID.
+  clientId: ""
+  # -- External Opaque Secret containing client-key.pem and client-cert.pem.
+  clientSecretName: ""
+  # -- External ConfigMap containing the strict users.json roster.
+  usersConfigMapName: ""
+
+emailOtp:
+  # -- Email OTP must be disabled when Entra OIDC is enabled.
+  enabled: true
+
 # -- Number of turns that may run simultaneously. A 4 GiB harness limit
 # supports 5 concurrent turns (see docs/self-hosting.md).
 turnsMaxRunning: 5

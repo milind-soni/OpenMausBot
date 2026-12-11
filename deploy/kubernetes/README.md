@@ -41,6 +41,13 @@ helm install my-omb ./deploy/kubernetes \
 | `image.digest` | `""` | Server image digest (e.g. `sha256:abc...`). When set, takes precedence over `tag` and produces `repository@digest` |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy |
 | `publicURL` | `""` (required) | Public HTTPS origin for pairing links and webhook URLs. Must be an https:// URL without path, query string or fragment |
+| `entraOidc.enabled` | `false` | Enable Microsoft Entra OIDC configuration and mounts in the harness |
+| `entraOidc.issuer` | `""` | Exact issuer `https://login.microsoftonline.com/<tenant-id>/v2.0`; required when enabled and its tenant must match `tenantId` |
+| `entraOidc.tenantId` | `""` | Entra tenant ID; required when enabled |
+| `entraOidc.clientId` | `""` | Entra application (client) ID; required when enabled |
+| `entraOidc.clientSecretName` | `""` | External Opaque Secret with exactly the client key and certificate keys; required when enabled |
+| `entraOidc.usersConfigMapName` | `""` | External ConfigMap with the `users.json` roster; required when enabled |
+| `emailOtp.enabled` | `true` | Email OTP setting; must be `false` when Entra OIDC is enabled |
 | `turnsMaxRunning` | `5` | Numeric `OMB_TURNS_MAX_RUNNING`. A 4 GiB harness limit supports 5 concurrent turns |
 | `storage.size` | `10Gi` | Size of the RWO PVC mounted at `/data` |
 | `storage.className` | `""` | StorageClass name (empty = cluster default) |
@@ -64,6 +71,54 @@ helm install my-omb ./deploy/kubernetes \
 | `caddy.image.repository` | `caddy` | Caddy image repository |
 | `caddy.image.tag` | `2.10.2` | Caddy image tag |
 | `caddy.image.pullPolicy` | `IfNotPresent` | Caddy image pull policy |
+
+## Microsoft Entra OIDC
+
+Entra OIDC is disabled by default. Enabling it requires `issuer`, `tenantId`,
+`clientId`, `clientSecretName`, and `usersConfigMapName`, plus
+`emailOtp.enabled=false`. The issuer must be exactly
+`https://login.microsoftonline.com/<tenant-id>/v2.0`, with the same tenant ID
+as `entraOidc.tenantId`. `publicURL` remains the only callback origin and must
+be HTTPS.
+
+Create the authentication inputs as external, versioned resources before
+rendering or upgrading the release. The Opaque Secret named by
+`clientSecretName` must contain `client-key.pem` and `client-cert.pem`; the
+ConfigMap named by `usersConfigMapName` must contain `users.json`. For example:
+
+```sh
+kubectl create secret generic openmausbot-entra-client-v1 \
+  --from-file=client-key.pem=./client-key.pem \
+  --from-file=client-cert.pem=./client-cert.pem
+
+kubectl create configmap openmausbot-entra-users-v1 \
+  --from-file=users.json=./users.json
+```
+
+The chart mounts only those two keys into the harness, read-only, at
+`/var/run/secrets/openmausbot/entra` and `/etc/openmausbot/entra`. It does not
+create either resource, mount them into Caddy, accept inline PEM data, or read
+secret values through environment variables.
+
+The matching application slice, not this chart, owns authentication behavior
+and its operational gates:
+
+- Startup validation must reject missing or malformed client credentials and
+  roster data before serving Entra sign-in.
+- `users.json` is the strict user roster. Stored `signIn.emails` and
+  `signIn.memberEmails` lists must be empty; the chart does not migrate stored
+  state or render `OMB_SIGNIN_EMAILS` or `OMB_SIGNIN_MEMBER_EMAILS`.
+- Sessions have a fixed eight-hour lifetime. The offline recovery path must be
+  verified without relying on Entra availability.
+- Rotate credentials and roster with new versioned Secret and ConfigMap names,
+  then update both values together. Gate rollout on startup validation,
+  certificate and roster correctness, sign-in, and offline recovery.
+- For rollback, restore the previous image digest and both previous versioned
+  resource names together after checking credential and roster compatibility.
+  Do not mutate a mounted version in place as a substitute for rollback.
+
+These checks are application and deployment gates; the chart only validates
+Helm values and supplies the confirmed environment and file contract.
 
 ## Kubernetes computer provider
 
