@@ -27,6 +27,10 @@ interface Fixture {
   lift: () => void;
   /** Moves the server's clock (only its clock: its timers carry on) to just past this reset (epoch seconds). */
   passReset: (resetsAt: number) => Promise<void>;
+  /** Moves the server's clock this far ahead of now, short of any reset. */
+  moveClock: (ms: number) => Promise<void>;
+  /** What the accounts' usage reads say from now on, as the usage widget shows it. */
+  usage: (providers: unknown[]) => void;
   claudePrompts: () => unknown[];
   dataDir: string;
   evidence: unknown[];
@@ -100,6 +104,11 @@ async function withLimitFixture(setup: { recovery?: unknown; features?: Record<s
         await waitForExit(server ?? fixture.child, { signal: "SIGTERM" });
         await start();
       },
+      moveClock: async (ms) => {
+        writeFileSync(join(dataDir, "resume-clock-ms"), String(ms));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      },
+      usage: (providers) => writeFileSync(usageFile, JSON.stringify({ providers })),
       passReset: async (resetsAt) => {
         writeFileSync(join(dataDir, "resume-clock-ms"), String(Math.max(0, resetsAt * 1000 + 1_500 - Date.now())));
         // The hook reads the file every 20 ms.
@@ -253,6 +262,46 @@ it("continues on the backup engine with one line, and goes back to its own engin
     expect(JSON.stringify(claudePrompts()[1])).toContain("Now polish it");
     expect(back.findLast((message) => message.role === "bot" && message.kind === "text")).toMatchObject({ text: "hello from fake claude" });
     evidence.push({ first, back });
+  });
+}, 150_000);
+
+it("goes back to its own engine at the next message once its usage shows room again, long before the reset it was refused with", async () => {
+  await withLimitFixture({ recovery: { enabled: true, backup: codex } }, async ({ api, control, limit, lift, moveClock, usage, claudePrompts, evidence }) => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+    limit(resetsAt);
+    const { bot } = await control("new-bot", "--name", "Planner");
+    const threadId = bot.activeTaskId;
+    const claudeModel = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection;
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Draft the launch plan");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    const task = async () => (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).tasks.find((entry: any) => entry.threadId === threadId);
+    expect((await task()).modelSelection).toEqual(codex);
+    expect(claudePrompts()).toHaveLength(1);
+
+    // The person uses a reset: Claude has room again hours before the reset it named, and its usage says so.
+    lift();
+    const hour = 3_600_000, now = Date.now();
+    usage([{ id: "claude", name: "Verification fixture", driver: "claude", ok: true, error: null, plan: "max", extra: [], models: [],
+      fiveHour: { available: true, usedPercent: 4, remainingPercent: 96, resetsAt: new Date(now + 4.5 * hour).toISOString() },
+      weekly: { available: true, usedPercent: 20, remainingPercent: 80, resetsAt: new Date(now + 5 * 24 * hour).toISOString() } }]);
+    // Past the usage widget's five minutes, so its next look reads usage again; still hours before the reset.
+    await moveClock(6 * 60_000);
+    const widget = await api("GET", "/api/limit-resets?refresh=1");
+    expect(widget.engines).toContainEqual(expect.objectContaining({ engine: "claude", blocked: false, usedPercent: 20 }));
+    expect(widget.engines.find((limit: any) => limit.engine === "claude").held).toBeUndefined();
+
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "Now polish it");
+    expect((await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30")).status).toBe("settled");
+    const back = await messagesOf(api, threadId);
+    expect((await task()).modelSelection).toEqual(claudeModel);
+    expect(claudePrompts()).toHaveLength(2);
+    expect(JSON.stringify(claudePrompts()[1])).toContain("Now polish it");
+    expect(recoveryLines(back)).toEqual([
+      expect.stringContaining("so Codex took over"),
+      "recovery: Verification fixture's limit has reset, so this conversation is back on Verification fixture.",
+    ]);
+    expect(back.findLast((message) => message.role === "bot" && message.kind === "text")).toMatchObject({ text: "hello from fake claude" });
+    evidence.push({ widget, back });
   });
 }, 150_000);
 

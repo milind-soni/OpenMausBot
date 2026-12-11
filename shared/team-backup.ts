@@ -48,7 +48,7 @@ const task = z.object({
   // restore cannot re-arm one generated title on a row that used it.
   titleFromFirstMessage: z.literal(true).optional(),
   titleMode: z.enum(["automatic", "manual"]).optional(),
-  /** Work from outside reached this conversation: it stays confined after a restore. */
+  /** Read by nothing; kept so a backup that has it still restores. */
   outside: z.literal(true).optional(),
   openedBy: z.object({ botId: key, name, at: timestamp, kind: z.enum(["pair", "work"]).optional() }).optional(),
   closedBy: z.object({ botId: key, name, at: timestamp }).optional(),
@@ -169,6 +169,8 @@ const backupSchema = z.object({
     checks: z.array(z.enum(["calendar", "mail", "runs"])).max(3).optional(),
     access: z.literal("read-and-draft").optional(),
     deliver: z.literal("brief").optional(),
+    // Code and args only: the import reads the code again and approves it, or leaves the routine out where scripts don't run.
+    script: z.object({ code: z.string().min(1).max(32 * 1024), args: z.unknown().optional() }).strict().optional(),
   })).max(2_000),
 });
 

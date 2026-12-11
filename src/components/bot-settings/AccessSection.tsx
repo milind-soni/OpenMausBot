@@ -41,6 +41,7 @@ import type { ConnectorScope, ConnectorScopes } from "../../../shared/connector-
 import type { ConnectorAccount } from "@/lib/connector-status";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { isPlaceId } from "@/lib/place-chat";
 
 /**
  * Claude keeps sessions per project folder, so the server pins each task's folder on its first turn. PATCHed directly,
@@ -51,7 +52,8 @@ export function useWorkingFolder(bot: Pick<Bot, "id" | "cwd">) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const canPick = Boolean(window.ogb?.pickFolder);
+  // A bot of another place works in a folder on its place's own disk: it is typed, never picked from this computer's.
+  const canPick = Boolean(window.ogb?.pickFolder) && !isPlaceId(bot.id);
 
   const save = async (cwd: string | null) => {
     setSaving(true);

@@ -443,6 +443,8 @@ export async function launchHomeWorld(fx: CloudSendFixture, { chrome, versionEve
       if (railRef) await cdp.request("Emulation.setDeviceMetricsOverride", { width: railCovers ? size.width : 36, height: size.height, deviceScaleFactor: 2, mobile: false }, railRef.sessionId);
     },
     "rail:draws-frame": () => null,
+    // This harness keeps the rail at the window's edge (36px above): it lays no tabs in the page's top bar.
+    "rail:tabs": () => null,
     "desktop-notices:state": () => ({ seen: [...NOTICES], cloud: false }),
     "desktop-notices:seen": () => null,
     "cloud-plan:state": () => ({ status: "paid", tier: "pro", home: true }),

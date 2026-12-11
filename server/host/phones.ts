@@ -93,8 +93,26 @@ export function createPhones(deps: PhonesDeps) {
     if (deps.shared) return "shared";
     if (deps.cloudHome) return deps.cloudLendingRefusal(turn);
     if (!desktopPhones()) return deps.sharedMembership() ? "shared" : "service";
+    return desktopRefusal(turn, (session) => session.scopes.includes("admin"));
+  }
+
+  /** turnOwnerRefusal, naming the case where only devices signed in here for chat and approvals made the conversation
+   * someone else's: for the refusal's words only, the turn stays refused. */
+  function turnOwnerRefusalWords(turn: Turn): TurnOwnerRefusal | "chat-only-device" | null {
+    const why = turnOwnerRefusal(turn);
+    if (why !== "someone-else" || deps.shared || deps.cloudHome) return why;
+    return desktopRefusal(turn, (session) => session.scopes.includes("admin") || mayBeOwnersDevice(session)) === null ? "chat-only-device" : why;
+  }
+
+  /** A chat-only device that may be the owner's own: never a guest's, a team member's or someone's email sign-in, so they
+   * are not told to pair again with full access. */
+  function mayBeOwnersDevice(session: ReturnType<PhonesDeps["sessions"]["list"]>[number]): boolean {
+    return session.audience !== "guest" && session.teamRole === undefined && !session.email;
+  }
+
+  function desktopRefusal(turn: Turn, counts: (session: ReturnType<PhonesDeps["sessions"]["list"]>[number]) => boolean): TurnOwnerRefusal | null {
     const lending = desktopLendingTurn({ ...deps.cloudLendingTurn(turn), thread: store.messagesFor(turn.threadId) }, {
-      adminPersons: () => new Set(deps.sessions.list().filter((session) => session.scopes.includes("admin")).map((session) => personKey(session))),
+      adminPersons: () => new Set(deps.sessions.list().filter(counts).map((session) => personKey(session))),
       originIsUser: () => deps.originIsUser(turn),
       ownerWrote: (id) => {
         const manager = deps.routines(), routine = manager?.routineHeld ? manager.routineHeld(id) : manager?.listRoutines().find((candidate) => candidate.id === id);
@@ -128,6 +146,7 @@ export function createPhones(deps: PhonesDeps) {
     },
     turnOwner,
     turnOwnerRefusal,
+    turnOwnerRefusalWords,
     /** Where the person is, from where the turn came from: the phone's send, the person at the computer, or nobody. */
     place(threadId: string, personAsked: boolean): PhonePlace {
       const request = deps.request(threadId);

@@ -12,22 +12,28 @@ import { Readable } from "node:stream";
 
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
 import { choosable, createBotMove } from "./bot-move-main.mjs";
+import { createLinkHandover } from "./mcp-link-handover.mjs";
 import { createMoveLease } from "./move-lease.mjs";
 import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
 import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
 import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
+import { heldInProfile, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
 import { installTeamMove } from "./team-move-main.mjs";
 import { installPlaceMove } from "./place-move-main.mjs";
+import { patience } from "./patient-fetch.mjs";
 import nativeText from "./native-text.cjs";
 
 const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
 const BACK_LABEL = "Move to this computer";
+const LINK_LABEL = "MausBot MCP link";
+/** How long this computer's server may take to take in, or open, a backup brought from My Cloud. */
+const BACKUP_MS = 60 * 60_000;
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -126,25 +132,27 @@ async function answer(response) {
  *   teamJournal?: { read(): unknown, write(value: unknown): void },
  *   keep?: { read(): unknown, write(value: unknown): void },
  *   reportTimers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void },
+ *   linkTimers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void },
  *   other?(): null | { view(): unknown, seen(): unknown, retry(): Promise<unknown>, active(): boolean },
  *   accountsHere?(): number,
  *   clean?: import("./clean-workspace.mjs").CleanWorkspace | null,
  *   ownPlaces?(): unknown,
  *   openPlace?(place: { id: string }): void,
  *   placeJournal?: { read(): unknown, write(value: unknown): void },
- * }} deps `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
+ *   linkKeyFile?(): string | null,
+ * }} deps `linkKeyFile`: where this computer's own copy keeps its MausBot MCP link's secret (mcp-link-handover.mjs). `accountsHere`: how many accounts are signed in on this device: with more than one, which Cloud this computer's bots
  * belong in is the person's to say, so no first move starts by itself. `localRequest`: this computer's server, as its owner (main adds the owner's header), and only its own copy while `clean`
  * (the clean workspace) runs. `account`: the MausBot
  * Cloud sign-in (cloud-account.mjs). `journal`: where the move's journal is kept, journalFile by default; `keep`: the
  * person's choice to keep this computer's bots here, one-home-keep.json beside it by default. `openTeam`:
  * shows a team's page, where a bot moved into it from My Cloud now lives (team-move-main.mjs, whose journal is
  * `teamJournal`, team-moves.json beside this one by default). `reportTimers`: the waits of the move's report to the Admin
- * (move-status.mjs), setTimeout's by default. `other`: the move to a server of the person's own (own-home-main.mjs):
- * while it is chosen no move to My Cloud starts, and its line is the one this computer's page shows. The rest are
- * installCloudSend's.
+ * (move-status.mjs), setTimeout's by default; `linkTimers`, the MCP link handover's retries, the same. `other`: the
+ * move to a server of the person's own (own-home-main.mjs): while it is chosen no move to My Cloud starts, and its line
+ * is the one this computer's page shows. The rest are installCloudSend's.
  */
 export function installOneHome({ localRequest: anyServer, clean = null, account, journalFile, tempRoot, lend, phone, openHome, openLocal, restart, version, log = () => {}, journal: kept, keep: keptChoice, openTeam, teamJournal,
-  reportTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
+  reportTimers, linkTimers, other = () => null, ownPlaces = () => null, openPlace, placeJournal, linkKeyFile = () => null, dataDir = null, accountsHere = () => 1, chooses = false, t = nativeText.englishText.t, moveLending = () => null, allowCommands = async () => false, ...sendDeps }) {
   const fetchImpl = sendDeps.fetch ?? globalThis.fetch;
   const localRequest = clean ? clean.realCopy(anyServer) : anyServer;
   const onOwnCopy = (work) => (clean ? clean.holding(work) : work());
@@ -162,6 +170,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     onChange: () => send.publish(), log });
   const journal = kept ?? jsonFile(journalFile);
   const keep = keptChoice ?? jsonFile(() => join(dirname(journalFile()), "one-home-keep.json"));
+  /** The place opened last (home-places.mjs): a profile there is the one used, as keep takes a profile as home. */
+  const lastPlace = jsonFile(() => join(dirname(journalFile()), "home-place.json"));
+  /** The profile that is this computer's own copy now (one-home-stayed.mjs), or null. */
+  const stayed = () => stayedProfile(journal.read());
   const status = () => moveStatus({ journal: parseJournal(journal.read()), state: account()?.state(), kept: home.keeps(), facts: home.facts(), now: Date.now(), version });
   const report = createMoveStatusReport({
     status,
@@ -184,7 +196,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
 
   const local = {
-    call: async (method, route, body) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(120_000),
+    call: async (method, route, body, timeoutMs = 120_000) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(timeoutMs), ...patience(timeoutMs),
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })),
     async json(route) {
       const got = await local.call("GET", route);
@@ -208,8 +220,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
 
   const backupLocal = {
-    json: local.call,
-    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(60 * 60_000),
+    // A preview unpacks the whole backup, as long as its upload may take: a big one is not cut short and taken again.
+    json: (method, route, body) => local.call(method, route, body, BACKUP_MS),
+    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(BACKUP_MS), ...patience(BACKUP_MS),
       headers: { "content-type": "application/octet-stream", "content-length": String(bytes) }, body: Readable.toWeb(createReadStream(file)) })),
   };
   const again = createHomeAgain({
@@ -223,6 +236,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: HOME_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
+    // Copies of My Cloud kept as this computer's bots come home in a profile (one-home.mjs comeHomeIn), never deleted.
+    keepDir: join(dirname(journalFile()), "My Cloud copies"),
   });
   const keepHome = createHomeAgain({
     async exportGrant() {
@@ -234,6 +249,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     open: (grant) => openOwnerSession({ origin: grant.origin, grant: async () => grant }, fetchImpl, { label: KEEP_LABEL, background: false }),
     local: backupLocal,
     tempRoot: tempRoot(),
+    // Copies of My Cloud kept as this computer's bots come home in a profile (one-home.mjs comeHomeIn), never deleted.
+    keepDir: join(dirname(journalFile()), "My Cloud copies"),
   });
 
   // Two computers moving into one Cloud take turns at the heavy part (server/cloud-send-lease.ts).
@@ -257,6 +274,16 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) win.webContents?.send?.("place-move:changed"); } });
+  // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
+  const link = createLinkHandover({
+    journal: () => parseJournal(journal.read()), ended: () => oneHomeCloud(account()?.state())?.ended === true,
+    // Home in a profile, the frozen copy's secret is never deleted: the link handover is given none.
+    keyFile: () => (stayed() ? null : linkKeyFile()),
+    handed: jsonFile(() => join(dirname(journalFile()), "mcp-link-handed.json")), open: (origin) => openOwnerSession({ origin, grant: () => target().grant() }, fetchImpl, { label: LINK_LABEL }),
+    local: (method, route, body) => local.call(method, route, body, 30_000), asleep: () => sendDeps.power?.asleep?.() === true, log, ...(linkTimers ? { timers: linkTimers } : {}),
+  });
+  const moveLink = () => { try { return link.run(); } catch (error) { log(`mcp link: ${error?.message ?? error}`); return Promise.resolve(); } };
+
   home = createOneHome({
     journal,
     t,
@@ -279,7 +306,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
       marker: () => local.json("/api/move/freeze"),
       async forget() {
-        const got = await onOwnCopy(() => local.call("POST", "/api/move/forget"));
+        // The MCP link's secret stays only while My Cloud holds that link: the way to hand it over again, or bring it home.
+        const keepLink = link.handedTo() === cloudOrigin();
+        const got = await onOwnCopy(() => local.call("POST", "/api/move/forget", keepLink ? { keepLink: true } : undefined));
         if (!got.ok) throw Object.assign(new Error("This computer's copy could not be deleted."), { status: got.status });
       },
     },
@@ -301,7 +330,11 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     },
     lastInput: typed,
     ownCopy: () => clean?.ownCopy() ?? true,
-    onChange: () => { send.publish(); report.changed(); },
+    // The profile that holds the bots that moved, the one open or else the one opened last (home-place.json): turning
+    // keep on takes it as home (one-home-stayed.mjs).
+    stays: () => (dataDir ? movedBotsProfile({ dataDir: dataDir(), running: clean?.profile() ?? null, remembered: lastPlace.read()?.profile ?? null }) : null),
+    heldInProfile: () => Boolean(dataDir) && heldInProfile({ dataDir: dataDir() }),
+    onChange: () => { send.publish(); report.changed(); void moveLink(); },
   });
 
   /** The switch "Keep this computer's bots on this computer": `shown` only to someone with a Cloud of their own the move
@@ -309,7 +342,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const keepState = () => {
     const cloud = oneHomeCloud(account()?.state()), moving = parseJournal(journal.read());
     return { shown: Boolean(cloud?.origin) && (!moving || moving.cloud.account === cloud.account) && (cloud.moves || Boolean(moving) || home.keeps()), on: home.keeps(), moved: awayIn(moving) && moving.phase !== "keeping",
-      coming: underWay(moving) };
+      coming: underWay(moving), ...(stayed() !== null ? { stayed: true } : {}) };
   };
   const onPage = (channel, handler) => (event, ...args) => {
     if (!sendDeps.cloudPage(event)) throw new Error(`${channel} is only available in this app's window`);
@@ -329,7 +362,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   };
   const botMoveState = () => {
     const moving = parseJournal(journal.read());
-    return { available: cloudTakesBots() && (!moving || moving.phase === "back"), moving: botMove.moving() };
+    return { available: cloudTakesBots() && (!moving || moving.phase === "back") && stayed() === null, moving: botMove.moving() };
   };
   sendDeps.ipcMain.handle("cloud-send:bot-move-state", localPage("cloud-send:bot-move-state", botMoveState));
   // Asked on whichever page is open: a person just back from buying My Cloud is looking at My Cloud. The bots come from this
@@ -386,6 +419,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     publish: () => { placeMove.sweep(); return send.publish(); },
     /** The switch "Keep this computer's bots on this computer", as Settings shows it, and the person turning it. */
     keep: { state: keepState, set: (on) => home.keep(on === true) },
+    stayed,
     /** Why the account signed in can't be left now: its move, or a bot of its own moving into a team, is under way. */
     holding: () => { const bot = teamMove.view()?.phase; return home.moving() || (bot && !["done", "failed"].includes(bot)) || botMove.moving().length || placeMove.moving().length ? "moving" : null; },
     /** A move to My Cloud, its way home, or a bot's move is under way (any journal phase but done and back, unless paused): the
@@ -399,12 +433,15 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       void placeMove.kick().catch((error) => log(`place move: ${error?.message ?? error}`));
       const cloud = oneHomeCloud(account()?.state());
       if (cloud?.ended) void botMove.back(cloud.account);
+      void moveLink();
       return home.kick();
     },
     /** Home is My Cloud: this computer's own server is frozen for good. */
     away: () => home.away(),
     view: () => home.view(),
-    close: () => { teamMove.close(); botMove.close(); placeMove.close(); home.close(); report.close(); void moveSession.end(); void backSession.end(); },
+    /** The MCP link's handover, settled (tests). */
+    link: moveLink,
+    close: () => { link.close(); teamMove.close(); botMove.close(); placeMove.close(); home.close(); report.close(); void moveSession.end(); void backSession.end(); },
     /** A bot moving from My Cloud into a team (team-move-main.mjs). */
     teamMove,
     placeMove,

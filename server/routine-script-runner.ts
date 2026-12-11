@@ -1,0 +1,254 @@
+// Runs one routine script in a worker thread of its own (routine-script.worker.ts). Security invariant: the server's
+// thread never runs the program and never waits on it past its limit. Each run's memory (the heap and the typed arrays
+// outside it) is capped, a run has at most 8 tool calls going at once and 500 in all, every call is checked here again
+// against the tools the person approved (the slug that really runs, and for an app the toolkit that slug belongs to by
+// the connected apps' list), and at most 4 scripts run at once across all routines, 3 of one bot's: the others wait
+// for a turn, which always comes since every run ends at its own limit.
+import { existsSync } from "node:fs";
+import { Worker } from "node:worker_threads";
+
+import { appRefusal } from "./routine-script-globals.ts";
+import { boundedOutput, readResult, SCRIPT_MEMORY_MB, SCRIPT_TIMEOUT_MS, type ScriptInput, type ScriptOutcome, type ScriptTools } from "./routine-script.ts";
+import type { WorkerCall, WorkerEnd, WorkerReply, WorkerStart } from "./routine-script.worker.ts";
+import { appFrame } from "./skill-burger/executors.ts";
+
+/** Tool calls one run may have going at once; later ones wait for one to end. */
+export const SCRIPT_CALLS_AT_ONCE = 8;
+/** Tool calls one run may make in all. */
+export const SCRIPT_CALLS_PER_RUN = 500;
+/** Scripts that may run at once across all routines. */
+export const SCRIPTS_AT_ONCE = 4;
+/** Scripts one bot may run at once, so another bot's script always finds a turn. */
+export const SCRIPTS_PER_BOT = 3;
+/** What the program's thread may hand back, console lines and the returned value together; each is then held to its own
+ * limit (32 KB of output, 64 KB of state), so one long console line is cut, not lost. */
+const RESULT_BYTES = 1024 * 1024;
+const MEMORY_BYTES = SCRIPT_MEMORY_MB * 1024 * 1024;
+const MEMORY_CHECK_MS = 100;
+
+const outOfTime = (ms: number) => `The script ran out of time (${ms / 1000} s).`;
+const TOO_MUCH_MEMORY = `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.`;
+const TOO_MANY_CALLS = `A routine script makes at most ${SCRIPT_CALLS_PER_RUN} tool calls in one run.`;
+
+let scriptsRunning = 0;
+const runningFor = new Map<string, number>();
+const waitingForTurn: Array<{ owner: string; start: () => void }> = [];
+
+const mayStart = (owner: string) => scriptsRunning < SCRIPTS_AT_ONCE && (runningFor.get(owner) ?? 0) < SCRIPTS_PER_BOT;
+
+function begin(owner: string): () => void {
+  scriptsRunning++;
+  runningFor.set(owner, (runningFor.get(owner) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    scriptsRunning--;
+    const left = (runningFor.get(owner) ?? 1) - 1;
+    if (left > 0) runningFor.set(owner, left);
+    else runningFor.delete(owner);
+    // The first ones waiting that may start now, in the order they came; one whose bot holds its share waits on.
+    for (let at = 0; at < waitingForTurn.length && scriptsRunning < SCRIPTS_AT_ONCE;) {
+      const next = waitingForTurn[at]!;
+      if (!mayStart(next.owner)) { at++; continue; }
+      waitingForTurn.splice(at, 1);
+      next.start();
+    }
+  };
+}
+
+/** A turn among the scripts that run at once; call the release once done. Not getting one at once is no failure: the
+ * script waits, however long the runs ahead of it take, and its routine keeps its state. */
+function turn(owner: string): Promise<() => void> {
+  if (mayStart(owner)) return Promise.resolve(begin(owner));
+  return new Promise((resolve) => waitingForTurn.push({ owner, start: () => resolve(begin(owner)) }));
+}
+
+/** The worker's file: the source beside this one, or the bundle's built copy. */
+function workerFile(): URL {
+  const source = new URL("./routine-script.worker.ts", import.meta.url);
+  return existsSync(source) ? source : new URL("./routine-script.worker.js", import.meta.url);
+}
+
+type AppInput = { app: string; tool: string; args: Record<string, unknown>; account?: string };
+
+function slugThatRuns(tool: string): string {
+  try {
+    return appFrame(tool, {}, undefined, 0).slug;
+  } catch {
+    return tool;
+  }
+}
+
+/** Why the call may not run, checked here on the server's thread whatever the program's thread let through; `known`,
+ * the connected apps' toolkits, tells which app a slug belongs to. */
+export function callRefusal(uses: ReadonlySet<string>, call: Pick<WorkerCall, "tool" | "input">, known: readonly string[] = []): string | null {
+  if (call.tool === "app") {
+    const input = (call.input ?? {}) as Partial<AppInput>;
+    if (typeof input.app !== "string" || typeof input.tool !== "string") return "tools.app needs the app and the tool.";
+    // The slug that really runs: a plain tool's name (gmail.search_emails) becomes its connected-app slug.
+    return appRefusal(uses, input.app, input.tool, known) ?? appRefusal(uses, input.app, slugThatRuns(input.tool), known);
+  }
+  return uses.has(call.tool) ? null : `This script was approved without ${call.tool}.`;
+}
+
+/** One tool call the program made, run here on the server's thread through the bot's own doors. An app call is checked
+ * first against the connected apps' toolkits (`toolkits`), so approving zoho never lets ZOHO_MAIL_* run. */
+async function runCall(tools: ScriptTools, call: WorkerCall, signal: AbortSignal, uses: ReadonlySet<string>, toolkits: () => Promise<readonly string[]>): Promise<unknown> {
+  const input = (call.input ?? {}) as Record<string, unknown>;
+  if (call.tool === "app") {
+    const known = await toolkits().catch((error: unknown) => {
+      throw new Error(`Could not tell which app ${String(input.tool)} belongs to: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    const refused = callRefusal(uses, call, known);
+    if (refused) throw new Error(refused);
+    return tools.app({ ...(input as AppInput), signal });
+  }
+  if (call.tool === "shell") return tools.shell({ ...(input as { command: string; cwd?: string; where?: "vm" }), signal });
+  if (call.tool === "fetch") return tools.fetch({ ...(input as { url: string; method: string; headers: Record<string, string>; body?: string }), signal });
+  return tools.browser(call.name ?? "", Array.isArray(call.input) ? call.input : [], signal);
+}
+
+/** How the worker's end reads as the run's outcome. */
+function outcomeOf(end: WorkerEnd, timeoutMs: number): ScriptOutcome {
+  if (end.end === "thrown") return { ok: false, error: `The script could not run: ${end.message}` };
+  const logs = end.logs.length ? boundedOutput(end.logs.join("\n")) : undefined;
+  const withLogs = logs ? { output: logs } : {};
+  if (end.end === "returned") {
+    const read = readResult(end.value);
+    return typeof read === "string" ? { ok: false, error: read, ...withLogs } : { ...read, ...withLogs };
+  }
+  if (end.end === "failed") {
+    const where = end.line ? ` (line ${end.line})` : "";
+    const message = end.kind === "TimeoutExceeded" ? outOfTime(timeoutMs) : `${end.message.split("\n    at ")[0]!.replace(/^Error: /u, "")}${where}`;
+    return { ok: false, error: message, ...withLogs };
+  }
+  return { ok: false, error: "The script stopped: it cannot wait outside a tool call.", ...withLogs };
+}
+
+/** The program's tool calls, run at most SCRIPT_CALLS_AT_ONCE at a time and SCRIPT_CALLS_PER_RUN in all. */
+function callQueue(input: ScriptInput, worker: Worker, signal: AbortSignal) {
+  const uses = new Set(input.uses);
+  let known: Promise<readonly string[]> | undefined;
+  const toolkits = () => (known ??= input.tools.toolkits ? input.tools.toolkits() : Promise.resolve([]));
+  const queued: WorkerCall[] = [];
+  let going = 0, made = 0;
+  const answer = (reply: WorkerReply) => {
+    if (signal.aborted) return;
+    try {
+      worker.postMessage(reply);
+    } catch (error) {
+      // A value that can't cross to the program's thread fails the call at once instead of leaving it waiting.
+      const failed: WorkerReply = { reply: reply.reply, ok: false, error: `The tool's answer could not be handed to the script: ${error instanceof Error ? error.message : String(error)}` };
+      try {
+        worker.postMessage(failed);
+      } catch {
+        // The thread has ended.
+      }
+    }
+  };
+  const next = () => {
+    while (going < SCRIPT_CALLS_AT_ONCE && queued.length && !signal.aborted) {
+      const call = queued.shift()!;
+      going++;
+      runCall(input.tools, call, signal, uses, toolkits).then(
+        (value) => ({ reply: call.call, ok: true as const, value }),
+        (error: unknown) => ({ reply: call.call, ok: false as const, error: error instanceof Error ? error.message : String(error) }),
+      ).then(answer).catch(() => {}).finally(() => {
+        going--;
+        next();
+      });
+    }
+  };
+  return (call: WorkerCall) => {
+    const refused = ++made > SCRIPT_CALLS_PER_RUN ? TOO_MANY_CALLS : callRefusal(uses, call);
+    if (refused) return answer({ reply: call.call, ok: false, error: refused });
+    queued.push(call);
+    next();
+  };
+}
+
+let unmeasured = false;
+
+/** Said once: where the runtime can't measure one thread's memory, a run is held to the process's growth instead. */
+function processGrowth(why: string): () => Promise<number> {
+  if (!unmeasured) {
+    unmeasured = true;
+    console.warn(`[routines] a script's own memory can't be measured here (${why}), so a run is held to the server's memory growth while it runs instead`);
+  }
+  const start = process.memoryUsage.rss();
+  return () => Promise.resolve(process.memoryUsage.rss() - start);
+}
+
+/** Ends the run when its thread holds more than the cap, typed arrays and other memory outside the heap included. Never
+ * skipped: without worker.getHeapStatistics (it came in Node 24), or when it fails, the process's growth since the run
+ * began is the measure, which counts every thread's, so a run beside another's large one may be the one stopped. A check
+ * still going when the run ends or its thread exits fails ("Worker instance not running"): that says nothing about the
+ * runtime, so it is let go. Exported for tests. */
+export function watchMemory(worker: Worker, over: () => void): () => void {
+  let measure = typeof worker.getHeapStatistics === "function"
+    ? () => worker.getHeapStatistics().then((heap) => heap.used_heap_size + heap.external_memory)
+    : processGrowth("no worker.getHeapStatistics");
+  let checking = false, ended = false;
+  worker.once("exit", () => {
+    ended = true;
+  });
+  const timer = setInterval(() => {
+    if (checking) return;
+    checking = true;
+    measure().then((bytes) => {
+      if (bytes > MEMORY_BYTES) over();
+    }, (error: unknown) => {
+      if (ended) return;
+      measure = processGrowth(`worker.getHeapStatistics failed: ${error instanceof Error ? error.message : String(error)}`);
+    }).finally(() => {
+      checking = false;
+    });
+  }, MEMORY_CHECK_MS);
+  timer.unref?.();
+  return () => {
+    ended = true;
+    clearInterval(timer);
+  };
+}
+
+/** Runs a program once, in a thread of its own. It never takes longer than its limit once its turn comes, whatever the
+ * program does or a tool it called ignores the stop, and never holds the server's thread. */
+export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
+  const timeoutMs = input.timeoutMs ?? SCRIPT_TIMEOUT_MS;
+  const release = await turn(input.owner ?? "");
+  const abort = new AbortController();
+  let worker: Worker | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopWatching = () => {};
+  try {
+    return await new Promise<ScriptOutcome>((resolve) => {
+      timer = setTimeout(() => resolve({ ok: false, error: outOfTime(timeoutMs) }), timeoutMs);
+      try {
+        // Not the parent's flags (no test loader or inspector port); its heap is capped.
+        worker = new Worker(workerFile(), { execArgv: [], resourceLimits: { maxOldGenerationSizeMb: SCRIPT_MEMORY_MB, maxYoungGenerationSizeMb: 16 } });
+        const running = worker;
+        stopWatching = watchMemory(running, () => resolve({ ok: false, error: TOO_MUCH_MEMORY }));
+        const call = callQueue(input, running, abort.signal);
+        running.on("message", (message: WorkerCall | WorkerEnd) => ("end" in message ? resolve(outcomeOf(message, timeoutMs)) : call(message)));
+        running.on("error", (error: Error & { code?: string }) => resolve({ ok: false, error: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? TOO_MUCH_MEMORY : `The script could not run: ${error.message}` }));
+        running.on("exit", () => resolve({ ok: false, error: "The script could not run: its thread stopped." }));
+        running.postMessage({ code: input.code, ...(input.args === undefined ? {} : { args: input.args }), uses: [...input.uses], state: input.state, now: input.now, runs: input.runs, timeoutMs, resultBytes: RESULT_BYTES } satisfies WorkerStart);
+      } catch (error) {
+        resolve({ ok: false, error: `The script could not run: ${error instanceof Error ? error.message : String(error)}` });
+      }
+    });
+  } finally {
+    clearTimeout(timer);
+    stopWatching();
+    abort.abort();
+    void worker?.terminate();
+    // Whatever happened, the turn goes to the next one waiting.
+    release();
+    try {
+      input.tools.close?.();
+    } catch {
+      // The run ended either way.
+    }
+  }
+}
