@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createAboutMe } from "./about-me.ts";
 
-function aboutMe(person?: (layer: string, plan: (current: string) => { next: string; count: number } | null) => number | null) {
+function aboutMe(person?: (layer: string, plan: (current: string) => { next: string; count: number } | null) => number | "full" | null) {
   let text = "Line one.";
   const write = vi.fn((next: string) => { text = next; });
   const changed = vi.fn();
@@ -46,6 +46,14 @@ describe("the About me a learned fact lands in", () => {
     expect(owning.facts.forget("scout", (text) => text.includes("Pune"))).toEqual(["Lives in Pune"]);
     expect(owning.changed).toHaveBeenCalledOnce();
     expect(owning.write, "the one About me is never touched for a layer the hook owns").not.toHaveBeenCalled();
+  });
+
+  it("a hook that answers full kept nothing: the one About me is left alone and nobody is told", () => {
+    const { facts, write, changed, read } = aboutMe(() => "full");
+    expect(facts.learn(scout, ["Lives in Pune"])).toBe("full");
+    expect(write).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(read()).toBe("Line one.");
   });
 
   it("a hook that answers null declines: the one About me takes the facts", () => {

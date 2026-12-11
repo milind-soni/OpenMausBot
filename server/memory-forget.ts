@@ -73,7 +73,7 @@ export function ownersOwnAsk(path: ReadonlyArray<{ role: string; kind?: string; 
 }
 
 export type BotMemoryResult = MemoryUpdateResult | { ok: true; forgotten: string[]; aboutMe: string[] }
-  | { ok: true; preference: "saved" | "known"; person?: string };
+  | { ok: true; preference: "saved" | "known" | "full"; person?: string };
 
 /** The longest preference one line of About me holds: one standing wish, not instructions. */
 export const PREFERENCE_CHARS = 300;
@@ -85,10 +85,11 @@ export interface PreferenceTarget {
   /** This About me is one person's own, not the server's one profile: the forgotten records and the removed-fact
    * identity of the server's profile are neither theirs to lift nor applied to them (the save asks profile-learned.ts
    * for its own records). Absent on the server's own target. It covers the save only: `forget` still writes the
-   * server's one record from any layer (rememberForgotten below), which is older than this and left as it is. */
+   * server's one record from any layer (rememberForgotten below). */
   scoped?: true;
-  /** Adds the line; 0 when it was there already or the person removed it before. */
-  save(text: string): number;
+  /** Adds the line; 0 when it was there already or the person removed it before, and "full" when their About me has no
+   * room left and nothing was saved. */
+  save(text: string): number | "full";
 }
 
 /** memory_update from a bot's turn. forget takes the passage in oldText; `aboutMe` is null when this conversation may not
@@ -110,7 +111,8 @@ export function botMemoryUpdate(
     // Said again now, it holds again, even after the person had it forgotten. The records are the server's one profile's,
     // so a save into a person's own About me leaves them alone.
     if (!opts.prefer.scoped) clearForgotten(text);
-    return { ok: true, preference: opts.prefer.save(text) > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
+    const saved = opts.prefer.save(text);
+    return { ok: true, preference: saved === "full" ? "full" : saved > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
   }
   if (body.action === "forget") {
     const passage = typeof body.oldText === "string" ? body.oldText : "";

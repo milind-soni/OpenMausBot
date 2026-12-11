@@ -54,6 +54,8 @@ export interface CloudTeamHostDeps {
      * equal to `ownerKey`. A device paired with a code is the owner's
      * (host/person-names.ts selfHostedMember), so without this a conversation it started would read as a member's. */
     ownDevice(person: string): boolean;
+    /** The distinct people whose own lines this conversation holds, each by their key, and null for the owner's. */
+    writers(threadId: string): ReadonlyArray<string | null>;
   };
 }
 
@@ -155,6 +157,16 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     const starter = deps.starters.get(threadId);
     return !starter || deps.markers.has(starter) || selfHostedOwnPerson(starter) ? null : starter;
   };
+  /** Whose About me a turn on a self-hosted server gets: the person it acts for, so nobody reads another person's own
+   * profile by writing in their conversation. "server" is the server's one profile, a key is that member's own, and
+   * null is nobody's, which is answered with an empty one. Never called on a team. */
+  const profilePersonFor = (threadId: string, actor: string | null): "server" | string | null => {
+    if (actor !== null) return deps.markers.has(actor) || selfHostedOwnPerson(actor) ? "server" : actor;
+    const whose = new Set(deps.selfHosted!.writers(threadId).map((writer) => writer === null || selfHostedOwnPerson(writer) ? "server" : writer));
+    if (whose.size !== 1) return null;
+    const only = [...whose][0]!;
+    return only === "server" ? "server" : deps.markers.has(only) ? null : only;
+  };
   /** The member a memory layer belongs to on a self-hosted server, for the facts a turn saved into it. Null off that
    * server, for a bot's own folder, for a room's layer, for a marker and for the owner's. Never gated on a record
    * existing: a member's first turn would otherwise put their own words in the owner's About me. */
@@ -190,6 +202,8 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** The member whose own conversation this is on a self-hosted server, for the facts a turn there saves. */
     selfHostedThreadPerson,
+    /** Whose About me and whose saved preference a self-hosted turn acting for `actor` belongs to. */
+    profilePersonFor: (threadId: string, actor: string | null): "server" | string | null => (team || !deps.selfHosted ? "server" : profilePersonFor(threadId, actor)),
     /** The layer whose About me facts stated in these conversations belong to: a member's own layer of the bot when
      * every one of those conversations is that member's, the bot's own id when none of them is any member's (so the
      * facts reach the server's one About me exactly as before), and null when they span more than one person's, which
@@ -214,7 +228,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     /** Captured facts about the person, into that person's own "About you"; nothing for the team's or a room's layer.
      * Off a team: a member's own layer on a self-hosted server, and null for every other layer there, which sends the
      * facts to the server's one About me (the owner's) as before. */
-    learnAbout(layerOrBotId: string, plan: (current: string) => { next: string; count: number } | null): number | null {
+    learnAbout(layerOrBotId: string, plan: (current: string) => { next: string; count: number } | null): number | "full" | null {
       const person = team ? ownPerson(layerAudience(layerOrBotId)) : selfHostedLayerPerson(layerOrBotId);
       if (!person) return team ? 0 : null;
       const planned = plan(people.read(person));
@@ -222,7 +236,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
       // A member's own About me is kept to ABOUT_ME_MAX (people-about.ts), which is shorter than the plan's own limit,
       // so a longer one would be cut on the way to disk and the facts reported kept all the same. Refuse it whole
       // instead, and never offer it to the server's one About me, which is the owner's and not theirs.
-      if (!team && planned.next.trim().length > ABOUT_ME_MAX) return 0;
+      if (!team && planned.next.trim().length > ABOUT_ME_MAX) return "full";
       people.write(person, planned.next);
       return planned.count;
     },
@@ -243,8 +257,15 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** "About the user" for a turn: on a team only a member's own, with their name, in their own conversations; the
      * server's profile otherwise. */
-    profileFor<T extends { aboutMe?: string }>(threadId: string, serverProfile: T | undefined): T | { aboutMe: string; person?: string } | undefined {
+    profileFor<T extends { aboutMe?: string }>(threadId: string, serverProfile: T | undefined, actor?: string | null): T | { aboutMe: string; person?: string } | undefined {
       if (!team) {
+        if (actor !== undefined && deps.selfHosted) {
+          const person = profilePersonFor(threadId, actor);
+          if (person === "server") return serverProfile;
+          if (person === null) return { aboutMe: "" };
+          const name = deps.selfHosted.name(person);
+          return { aboutMe: people.read(person), ...(name ? { person: name } : {}) };
+        }
         const member = selfHostedThreadPerson(threadId);
         if (!member) return serverProfile;
         const own = deps.selfHosted!.name(member);

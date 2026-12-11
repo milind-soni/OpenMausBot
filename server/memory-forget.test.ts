@@ -72,6 +72,13 @@ describe("a preference saved into one person's own About me", () => {
     expect(clearForgotten).not.toHaveBeenCalled();
   });
 
+  it("says their About me is full, apart from a preference already in it", () => {
+    expect(botMemoryUpdate("scout--member-p_jo00000000000000000000", { action: "prefer", text: "Replies in German" },
+      { source: "test", aboutMe: null, prefer: { person: "Jo", scoped: true, save: () => "full" } })).toEqual({ ok: true, preference: "full", person: "Jo" });
+    expect(botMemoryUpdate("scout--member-p_jo00000000000000000000", { action: "prefer", text: "Replies in German" },
+      { source: "test", aboutMe: null, prefer: { person: "Jo", scoped: true, save: () => 0 } })).toEqual({ ok: true, preference: "known", person: "Jo" });
+  });
+
   it("restores suppression for the server's one About me, which is the owner's own", () => {
     const answer = botMemoryUpdate("scout", { action: "prefer", text: "Replies in German" },
       { source: "test", aboutMe: null, prefer: { save: () => 1 } });

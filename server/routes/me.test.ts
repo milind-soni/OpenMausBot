@@ -81,7 +81,7 @@ describe("/api/me for a member of a self-hosted server", () => {
     const store = createPersonNames(dir);
     const host = createCloudTeamHost({
       team: null, dataDir: dir, store: { groupByThread: () => undefined }, starters: new Map(), markers: new Set(["nobody"]),
-      selfHosted: { member: (record) => selfHostedMember(record, OWNER), name: (person) => store.byKey(person) ?? undefined, ownerKey: () => personKey({ id: "", email: OWNER }), ownDevice: () => false },
+      selfHosted: { member: (record) => selfHostedMember(record, OWNER), name: (person) => store.byKey(person) ?? undefined, ownerKey: () => personKey({ id: "", email: OWNER }), ownDevice: () => false, writers: () => [] },
     });
     const { routes, changed } = selfHosted({ store, shownAs: (record) => store.of(record) ?? record.email ?? record.label },
       { read: (record) => host.ownProfile(record), save: (record, patch) => host.saveOwnProfile(record, patch) });

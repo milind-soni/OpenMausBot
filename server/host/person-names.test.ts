@@ -1,15 +1,24 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { personKey } from "../person-key.ts";
 import { personOf } from "../replies.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { cleanDisplayName, createOwnerDevices, createPersonNames, isOwnerDeviceSession, seedFromPairing, selfHostedMember } from "./person-names.ts";
 
+const writes = vi.hoisted(() => ({ fail: 0 }));
+vi.mock("../atomic.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../atomic.ts")>();
+  return { ...real, writeFileAtomic: (...args: Parameters<typeof real.writeFileAtomic>) => {
+    if (writes.fail > 0) { writes.fail -= 1; throw new Error("no room on the disk"); }
+    return real.writeFileAtomic(...args);
+  } };
+});
+
 const dirs: string[] = [];
-afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
+afterEach(async () => { writes.fail = 0; for (const dir of dirs.splice(0)) await removeTempDir(dir); });
 const dataDir = () => { const dir = mkdtempSync(join(tmpdir(), "omb-person-names-")); dirs.push(dir); return dir; };
 
 describe("a name a person chooses on a self-hosted server", () => {
@@ -44,6 +53,18 @@ describe("a name a person chooses on a self-hosted server", () => {
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(JSON.parse(readFileSync(file, "utf8")))).not.toContain("grace@example.test");
     expect(createPersonNames(dir).of({ id: "s2", email: "grace@example.test" })).toBe("Grace");
+  });
+
+  it("keeps the live name when the write fails, so a name nobody can read back is never in use", () => {
+    const dir = dataDir();
+    const names = createPersonNames(dir);
+    names.save({ id: "s1", email: "grace@example.test" }, "Grace");
+    writes.fail = 1;
+    expect(() => names.save({ id: "s1", email: "grace@example.test" }, "Hopper")).toThrow();
+    expect(names.of({ id: "s1", email: "grace@example.test" }), "the name that is on disk").toBe("Grace");
+    expect(createPersonNames(dir).of({ id: "s1", email: "grace@example.test" })).toBe("Grace");
+    names.save({ id: "s1", email: "grace@example.test" }, "Hopper");
+    expect(createPersonNames(dir).of({ id: "s1", email: "grace@example.test" })).toBe("Hopper");
   });
 
   it("drops a name in the file that would not be accepted now", () => {
@@ -189,7 +210,19 @@ describe("the server's own devices", () => {
     const keys = (JSON.parse(readFileSync(file(dir), "utf8")) as { keys: string[] }).keys;
     expect(keys).toEqual([...new Set(keys)].sort());
     expect(keys).toHaveLength(2);
-    expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
+  });
+
+  it("keeps a device whose record could not be written, and writes it on the next call", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    const phoneKey = personKey(PHONE);
+    writes.fail = 1;
+    expect(devices.ownDevice(phoneKey, [PHONE]), "the device is the server's own whether or not the record reached disk").toBe(true);
+    expect(existsSync(file(dir)), "nothing was written").toBe(false);
+    expect(devices.ownDevice(phoneKey, []), "and it is still answered for from memory").toBe(true);
+    expect(JSON.parse(readFileSync(file(dir), "utf8")), "the retry saved it").toEqual({ keys: [phoneKey] });
+    expect(createOwnerDevices(dir).ownDevice(phoneKey, []), "so a restart still knows it").toBe(true);
   });
 
   it("is nobody when someone else shares this computer: a guest's session is not a device of the server's own", () => {

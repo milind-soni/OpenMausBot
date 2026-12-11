@@ -26,8 +26,9 @@ export interface AboutMeDeps {
   today(): string;
   /** A Team Cloud keeps one About me per person, found from the memory layer of their conversation, and so does a
    * member's own conversation on a self-hosted server. Null means this layer is nobody's, so the server's one About me
-   * (the owner's) takes the facts as before; a number, including 0, means the person's own took them. */
-  person?: (layer: string, plan: Plan) => number | null;
+   * (the owner's) takes the facts as before; a number, including 0, means the person's own took them; "full" means
+   * their own has no room left and nothing was saved. */
+  person?: (layer: string, plan: Plan) => number | "full" | null;
 }
 
 export type AboutMe = ReturnType<typeof createAboutMe>;
@@ -46,14 +47,14 @@ export function createAboutMe(deps: AboutMeDeps) {
     /** `ownProfile`: the layer handed in is one person's own, so the server's forgotten and removed records are not
      * applied to it (profile-learned.ts planLearned). It is refused for the server's own About me, which those records
      * are, so the flag can never quietly lift the person's own forget there. */
-    learn(from: { botId: string; botName: string }, texts: readonly string[], opts?: { ownProfile?: boolean }): number {
+    learn(from: { botId: string; botName: string }, texts: readonly string[], opts?: { ownProfile?: boolean }): number | "full" {
       const ownProfile = opts?.ownProfile === true;
       if (deps.person) {
         const count = deps.person(from.botId, learnPlan(from, texts, ownProfile).plan);
         // Their own About me took them, so the settings screens of that person's own devices are told too. The owner's
         // list of learned facts stays the owner's: commitLearned is for the one About me only.
         if (count !== null) {
-          if (count) deps.changed();
+          if (count !== "full" && count) deps.changed();
           return count;
         }
       }

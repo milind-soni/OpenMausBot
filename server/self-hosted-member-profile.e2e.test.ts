@@ -308,7 +308,7 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
     expect(told_).not.toContain(BOSS);
   }, 240_000);
 
-  it("keeps the owner's profile in a room, unchanged from a server without any of this", async () => {
+  it("gives a room turn the About me of the member whose line it answers, never the owner's", async () => {
     const room = await api("POST", "/api/groups", { memberIds: [ids.bot], name: "Front desk" }, BOSS);
     expect(room.status, JSON.stringify(room.body)).toBe(201);
     const threadId = room.body.group.threads?.[0]?.threadId ?? room.body.group.threadId as string;
@@ -322,7 +322,7 @@ posixOnly("each signed-in member of a self-hosted server keeps their own About m
       return answered.length ? JSON.stringify(answered) : null;
     }, 120_000);
     expect(reply, `no room reply:\n${log.slice(-4_000)}`).not.toBeNull();
-    expect(reply).toContain("OWNER-ABOUT-MARKER");
-    expect(reply).not.toContain("JO-ABOUT-MARKER");
+    expect(reply).toContain("JO-ABOUT-MARKER");
+    expect(reply, "the owner's About me is not handed to the member who wrote").not.toContain("OWNER-ABOUT-MARKER");
   }, 240_000);
 });
