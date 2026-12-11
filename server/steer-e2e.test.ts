@@ -826,7 +826,7 @@ posixOnly("mid-turn steering e2e", () => {
       threadId: room.threadId,
     });
     expect(still.status).toBe(200);
-    expect(still.body).toMatchObject({ ok: true, queued: true, blockedBy: "engine" });
+    expect(still.body).toMatchObject({ ok: true, queued: true });
     expect((await getGroup())?.working).toBe(true);
     expect((await getGroup())?.messages.some((m: any) => m.text === "second")).toBe(false);
 
