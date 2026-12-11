@@ -224,6 +224,17 @@ describe("the server's own devices", () => {
     expect(isOwnerDeviceSession(marked), "the same code, marked as the person's own device").toBe(true);
   });
 
+  it("asks nothing of a session beyond its address, its link and its scope", () => {
+    const dir = dataDir();
+    const devices = createOwnerDevices(dir);
+    const admins = [{ id: "s-token-admin", token: true as const, scopes: ADMIN }, { id: "s-team-admin", teamRole: "member" as const, scopes: ADMIN }, { id: "s-vouched-admin", owner: "boss@example.invalid", scopes: ADMIN }];
+    for (const session of admins) {
+      expect(isOwnerDeviceSession(session), session.id).toBe(true);
+      expect(devices.ownDevice(personKey(session), [session]), session.id).toBe(true);
+    }
+    expect((JSON.parse(readFileSync(file(dir), "utf8")) as { keys: string[] }).keys).toHaveLength(3);
+  });
+
   it("starts empty when the record cannot be read, rather than refusing to answer", () => {
     const dir = dataDir();
     mkdirSync(join(dir, "people"), { recursive: true });
