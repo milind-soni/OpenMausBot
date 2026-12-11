@@ -124,6 +124,9 @@ it.skipIf(process.platform !== "linux").each(["direct", "goal"] as const)(
   if (bundle) cpSync(join(ROOT, "dist-server"), bundle, { recursive: true });
   const gate = join(home, "ack"), cursorLog = join(home, "local-action-receipt.json");
   const helperHome = actionFixtureHome();
+  // The fixture home can sit inside this checkout, whose package.json is "type": "module": Node would load the
+  // extensionless helper as ESM, where `require` is undefined. Pin the helper's own scope to CommonJS.
+  writeFileSync(join(helperHome, "package.json"), JSON.stringify({ type: "commonjs" }));
   const helper = join(helperHome, "fixture-action'one'"), cli = join(home, "fixture-codex");
   // A tokenizer would silently select this different, executable file.
   writeFileSync(join(helperHome, "fixture-actionone"), "#!/bin/sh\nexit 99\n", { mode: 0o700 });
