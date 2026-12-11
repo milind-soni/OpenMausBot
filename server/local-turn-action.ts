@@ -6,7 +6,8 @@ import { Duplex } from "node:stream";
 import type { AppConfig } from "./config.ts";
 import { json, readDecodedBody } from "./harness/http.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
-import type { LocalActionBinding, LocalActionTurn } from "./local-turn-action-binding.ts";
+import { ipcPeer, isLoopbackHost, isProxied, networkPeer } from "./request-auth.ts";
+import { bindLocalActionTurn, type LocalActionBinding, type LocalActionTurn, type LocalActionTurnSource } from "./local-turn-action-binding.ts";
 export { bindLocalActionTurn, type LocalActionBinding, type LocalActionTurn, type LocalActionTurnSource } from "./local-turn-action-binding.ts";
 
 const PAYLOAD_LIMIT = 8192;
@@ -231,4 +232,52 @@ export async function handleLocalActionPost(
     result = { outcome: "unknown" };
   }
   json(res, 200, result);
+}
+
+export type LocalActionTurnRef = { botId: string; threadId: string; generation: string; roomHandoffId?: string };
+
+type StartupLocalAction = NonNullable<ReturnType<typeof startupLocalAction>>;
+
+export type LocalActionRouteDeps<Capability extends LocalActionTurnRef> = {
+  action: ReturnType<typeof startupLocalAction>;
+  managedRefused(): boolean;
+  signals: { signal(capability: Capability, res: ServerResponse): AbortSignal };
+  coordinatedHandoffs: ReadonlyMap<string, { nodeId: string }>;
+  isActive(capability: Capability): boolean;
+  activeGenerations: ReadonlyMap<string, string>;
+  providerTurns: { uniqueTurn(threadId: string, generation: string): string | undefined };
+  nativeTurnId(threadId: string, turnId: string): string | undefined;
+  runningEngines: ReadonlyMap<string, { adapter: { localActionTurnIsRunning?(threadId: string, turnId: string): boolean } }>;
+  child: LocalActionTurnSource["child"];
+};
+
+export function createLocalActionRouteHandler<Capability extends LocalActionTurnRef>(deps: LocalActionRouteDeps<Capability>) {
+  return {
+    gate(req: IncomingMessage, res: ServerResponse, isRoute: boolean): StartupLocalAction | null {
+      if (!isRoute) return null;
+      const { action } = deps;
+      if (!action || deps.managedRefused()) { json(res, 404, { error: "local_action_disabled" }); return null; }
+      if (networkPeer(req) || ipcPeer(req) || isProxied(req) || !isLoopbackHost(req.headers.host)) {
+        json(res, 403, { error: "local_action_requires_loopback" }); return null;
+      }
+      return action;
+    },
+    async handle(req: IncomingMessage, res: ServerResponse, action: StartupLocalAction, senderId: string, capability: Capability, url: URL): Promise<void> {
+      if (!action.allows(senderId)) return json(res, 403, { error: "local_action_not_allowed" });
+      if (url.search) return json(res, 400, { error: "invalid_request" });
+      const signal = deps.signals.signal(capability, res);
+      const { botId, threadId, generation, roomHandoffId } = capability;
+      await handleLocalActionPost(req, res, () => bindLocalActionTurn({
+        botId, threadId, generation, roomHandoffId, coordinatedHandoffId: deps.coordinatedHandoffs.get(generation)?.nodeId,
+      }, {
+        activeGeneration: (id) => !signal.aborted && deps.isActive(capability) && !deps.managedRefused() ? deps.activeGenerations.get(id) : undefined,
+        providerTurn: (id, owner) => {
+          const registered = deps.providerTurns.uniqueTurn(id, owner);
+          return registered === undefined ? undefined : deps.nativeTurnId(id, registered);
+        },
+        nativeTurnIsRunning: (id) => deps.runningEngines.get(threadId)?.adapter.localActionTurnIsRunning?.(threadId, id) === true,
+        child: deps.child,
+      }), (invocation) => action.run(invocation, signal));
+    },
+  };
 }

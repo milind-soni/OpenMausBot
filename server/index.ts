@@ -514,9 +514,7 @@ import {
   RetiredTurnRegistry,
   guardTurnDispatch,
   isTurnEventQuarantined, TURN_ENDED_REFUSAL,
-} from "./turn-dispatch-guard.ts";
-import { LOCAL_TURN_ACTION_PATH } from "./drivers/agents-client.ts";
-import { bindLocalActionTurn, handleLocalActionPost, startupLocalAction } from "./local-turn-action.ts";
+} from "./turn-dispatch-guard.ts"; import { LOCAL_TURN_ACTION_PATH } from "./drivers/agents-client.ts"; import { createLocalActionRouteHandler, startupLocalAction } from "./local-turn-action.ts"; import { createNativeTurnStarter, localActionEligible } from "./drivers/codex-local-action.ts";
 import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { publishListenUrl } from "./listen-url.ts";
 import { acquireDataDirLeaseForProcess, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, licenseRefreshWanted, loadEnterpriseLayer, refreshLicense, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts"; import { licensePlace, startLicenseRefresh } from "./license-source.ts";
@@ -533,8 +531,6 @@ import {
   clearSessionCookie,
   isLoopbackHost,
   isProxied,
-  ipcPeer,
-  networkPeer,
   pairingWireFromRequest,
   requestOrigin,
   requestSource,
@@ -781,8 +777,7 @@ delete process.env.OMB_CLI_OWNER_STDIN;
 let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 const FALLBACK_PUBLIC_URL = process.env.OMB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null; const tailnetShare = createTailnetShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), log: (line) => console.log(line) }); const lanShare = createLanShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), wanted: () => (managedPolicy.remoteAccessRefusal() ? [] : sessions.homeAddresses()), log: (line) => console.log(line) });
-const cfg = loadConfig();
-const localAction = !CLOUD_HOME && !HOSTED_WORKSPACE && !DESKTOP_MANAGED ? startupLocalAction(cfg.localTurnAction) : null;
+const cfg = loadConfig(); const localAction = !CLOUD_HOME && !HOSTED_WORKSPACE && !DESKTOP_MANAGED ? startupLocalAction(cfg.localTurnAction) : null;
 const hostedModels = hostedModelPolicy(DATA_DIR);
 const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg);
 const decorateHostedProvider = hostedModels ? (instance: ProviderInstance) => hostedModels.decorate(instance) : undefined;
@@ -8271,25 +8266,6 @@ async function beginTurn(
       const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
       const held = runsOnOwnSubscription(instanceId) ? null : limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
-      // Saved steps choose whether a native dispatch is necessary. Mint only at that dispatch,
-      // including a replay's fallback, and recheck the generation because the replay may have awaited input.
-      const startNativeTurn = (input: SendTurnInput) => {
-        const action = localAction?.allows(bot.id) && instance.driverKind === "codex" && !quickModel &&
-          !opts?.app && !guestConfined && !confined && !apiFenced && !linkLimits.held(threadId) &&
-          !botBox.enabled() && !botBox.refusing() && !managedDesktop.enrolled() && managedPolicy.current() === null &&
-          instance.adapter.supportsLocalTurnAction?.(input) === true &&
-          !companyShutdown && directTurnGenerationByThread.get(threadId) === dispatchClaimId &&
-          activeInternalGenerationByThread.get(threadId) === dispatchClaimId &&
-          !directRequestOwners.get(threadId)?.stopped && store.taskByThread(bot.id, threadId)?.busy === true;
-        if (action) {
-          const token = mintInternalCapability({
-            kind: "local-turn-proof", botId: bot.id, threadId, generation: dispatchClaimId, depth: commsDepth,
-            skillAuthoring: false, createdBots: 0, openedThreads: 0,
-          }, { perTurn: true });
-          return instance.adapter.sendTurn({ ...input, startupRecovery: false, localTurnAction: { token } });
-        }
-        return quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined);
-      };
       burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
         threadId,
         botId: bot.id,
@@ -8317,7 +8293,7 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), startNativeTurn)), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }), createNativeTurnStarter({ eligible: (input) => localActionEligible({ allowed: !!localAction?.allows(bot.id), codex: instance.driverKind === "codex", quickModel: !!quickModel, app: !!opts?.app, guestConfined, confined, apiFenced, linkHeld: !!linkLimits.held(threadId), boxEnabled: botBox.enabled(), boxRefusing: botBox.refusing(), managedEnrolled: managedDesktop.enrolled(), managedActive: managedPolicy.current() !== null, supports: instance.adapter.supportsLocalTurnAction?.(input) === true, companyShutdown, generationsCurrent: directTurnGenerationByThread.get(threadId) === dispatchClaimId && activeInternalGenerationByThread.get(threadId) === dispatchClaimId, ownerStopped: !!directRequestOwners.get(threadId)?.stopped, threadBusy: store.taskByThread(bot.id, threadId)?.busy === true }), mintProof: () => mintInternalCapability({ kind: "local-turn-proof", botId: bot.id, threadId, generation: dispatchClaimId, depth: commsDepth, skillAuthoring: false, createdBots: 0, openedThreads: 0 }, { perTurn: true }), sendActionTurn: (input, token) => instance.adapter.sendTurn({ ...input, startupRecovery: false, localTurnAction: { token } }), fallback: (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined) }))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
@@ -12433,7 +12409,7 @@ ROUTES.push(
   }),
 );
 
-const toolResults = new ToolResults();
+const toolResults = new ToolResults(); const localActionRouteHandler = createLocalActionRouteHandler<InternalCapability>({ action: localAction, managedRefused: () => managedDesktop.enrolled() || managedPolicy.current() !== null, signals: turnCallSignals, coordinatedHandoffs: directCoordinationSettlers, isActive: internalCapabilityIsActive, activeGenerations: activeInternalGenerationByThread, providerTurns: internalGenerationByProviderTurn, nativeTurnId: (id, registered) => savedSteps.dispatch.nativeTurnId(id, registered), runningEngines: runningTurnEngines, child: (id) => coordinator.node(id) });
 const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
   markRequestArrival(); if (CLOUD_TEAM) holdBodyDeadline(req, res);
   let url: URL;
@@ -12749,14 +12725,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 201, { token });
     }
     if (path.startsWith("/api/internal/")) {
-      const localActionRoute = path === LOCAL_TURN_ACTION_PATH;
-      const action = localActionRoute && localAction && !managedDesktop.enrolled() && managedPolicy.current() === null ? localAction : null;
-      if (localActionRoute && !action) return json(res, 404, { error: "local_action_disabled" });
-      if (action && (networkPeer(req) || ipcPeer(req) || isProxied(req) || !isLoopbackHost(req.headers.host))) {
-        return json(res, 403, { error: "local_action_requires_loopback" });
-      }
-      const internalCapability: InternalCapability | null = authorizedInternalCapability(req.headers.authorization) ??
-        (localActionRoute ? null : lateToolResults.endedTurnCapability(req.headers.authorization));
+      const localActionRoute = path === LOCAL_TURN_ACTION_PATH, action = localActionRouteHandler.gate(req, res, localActionRoute); if (localActionRoute && !action) return; const internalCapability: InternalCapability | null = authorizedInternalCapability(req.headers.authorization) ?? (localActionRoute ? null : lateToolResults.endedTurnCapability(req.headers.authorization));
       if (!internalCapability) {
         return json(res, 401, { error: "unauthorized" });
       }
@@ -12787,26 +12756,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : "agents";
       if (internalCapability.kind !== requiredCapabilityKind) {
         return json(res, 403, { error: "this internal capability cannot access that service" });
-      }
-      if (action) {
-        if (!action.allows(internalSender.id)) return json(res, 403, { error: "local_action_not_allowed" });
-        if (url.search) return json(res, 400, { error: "invalid_request" });
-        const signal = turnCallSignals.signal(internalCapability, res);
-        const { botId, threadId, generation, roomHandoffId } = internalCapability;
-        await handleLocalActionPost(req, res, () => bindLocalActionTurn({
-          botId, threadId, generation, roomHandoffId, coordinatedHandoffId: directCoordinationSettlers.get(generation)?.nodeId,
-        }, {
-          activeGeneration: (id) => !signal.aborted && internalCapabilityIsActive(internalCapability) &&
-            !managedDesktop.enrolled() && managedPolicy.current() === null ? activeInternalGenerationByThread.get(id) : undefined,
-          providerTurn: (id, owner) => {
-            const registered = internalGenerationByProviderTurn.uniqueTurn(id, owner);
-            return registered === undefined ? undefined : savedSteps.dispatch.nativeTurnId(id, registered);
-          },
-          nativeTurnIsRunning: (id) => runningTurnEngines.get(threadId)?.adapter.localActionTurnIsRunning?.(threadId, id) === true,
-          child: (id) => coordinator.node(id),
-        }), (invocation) => action.run(invocation, signal));
-        return;
-      }
+      } if (action) { await localActionRouteHandler.handle(req, res, action, internalSender.id, internalCapability, url); return; }
       if (requiredCapabilityKind !== "agents" && requiredCapabilityKind !== "hooks") usageTrace.timeServed(req, res, internalCapability.threadId);
       // The opaque bearer is the authority: refuse disagreeing sender ids, so a Full bot cannot reuse its token to impersonate a peer.
       for (const key of ["self", "fromBotId", "botId"] as const) {
