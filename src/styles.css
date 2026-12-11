@@ -3868,13 +3868,17 @@ button:disabled.bg-danger {
    chevron or icon overlay would otherwise drag over the field. A modal's
    full-window backdrop is cut out with its dialog, so a press on it over a
    header still closes the dialog instead of moving the window. The
-   full-screen live desktop covers the headers beneath it the same way. */
+   full-screen live desktop covers the headers beneath it the same way. The
+   places' tabs live in another view laid over the top bar's tabs room
+   (electron/chrome-rail.mjs); a drag region of this page under that view
+   takes its clicks, so the room is cut out and the tabs' page draws its own. */
 [data-window-drag] :has(> :is(select, input)),
 [data-window-drag] :is(button, a[href], input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])),
 :is([role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tooltip"]),
 .fixed:has(> :is([role="dialog"], [role="alertdialog"], [aria-modal="true"])),
 [data-browser-transport],
-[data-live-desktop][data-expanded] {
+[data-live-desktop][data-expanded],
+[data-window-drag] [data-frame-tabs-room] {
   -webkit-app-region: no-drag;
 }
 
