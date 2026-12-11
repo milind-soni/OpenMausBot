@@ -34,7 +34,7 @@ export function useChatWelcome(bot: Bot, messages: readonly Message[], on: boole
 
 const answeredCalls = new Set<string>();
 
-/** Until the person clicks into the welcome or types, its message box breathes a ring in the bot's colour (styles.css).
+/** Until the person clicks into the welcome or types, its message box breathes a ring in the bot's colour (hierarchy.css).
  * Once answered it stays still for the rest of the session in that conversation. Focus alone does not answer it: the box
  * takes focus by itself when a chat opens. */
 function useComposerCall(head: RefObject<HTMLDivElement | null>, threadId: string, color: Bot["color"]) {

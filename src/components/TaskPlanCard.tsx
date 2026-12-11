@@ -52,6 +52,7 @@ export function TaskPlanView({ title, card, foot, notes = [], onWatch }: {
   const done = card.state === "completed", open = toggled ?? !done;
   const steps = all ? card.steps : card.steps.slice(0, SHOWN_STEPS);
   const count = t("chat.plan.steps", { done: card.done, total: card.total });
+  const retry = botButton(foot?.color, "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus", "bg-ink/[0.08] text-ink hover:bg-ink/[0.12]");
   return (
     <section data-task-plan={card.state} aria-label={title} className={cn("w-full max-w-[680px] overflow-hidden rounded-2xl text-[14px] text-ink", ELEVATED_CARD)}>
       <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-3", open ? "pb-2" : "pb-3")}>
@@ -106,14 +107,11 @@ export function TaskPlanView({ title, card, foot, notes = [], onWatch }: {
       {foot && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t-[0.5px] border-ink/10 py-1.5 ps-4 pe-2 text-[13px] text-ink-secondary">
           <span className="py-1">{foot.words}</span>
-          {foot.onRetry && (() => {
-            const look = botButton(foot.color, "inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus", "bg-ink/[0.08] text-ink hover:bg-ink/[0.12]");
-            return (
-              <button type="button" data-plan-retry onClick={foot.onRetry} className={look.className} style={look.style}>
-                <RefreshCw size={12} aria-hidden="true" /> {t("chat.retry")}
-              </button>
-            );
-          })()}
+          {foot.onRetry && (
+            <button type="button" data-plan-retry onClick={foot.onRetry} className={retry.className} style={retry.style}>
+              <RefreshCw size={12} aria-hidden="true" /> {t("chat.retry")}
+            </button>
+          )}
         </div>
       )}
       {notes.length > 0 && (
