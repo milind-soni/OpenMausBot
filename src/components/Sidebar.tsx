@@ -7,7 +7,7 @@ import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from 
 import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
-import { SidebarWorkingStep } from "./SidebarWorkingStep"; import { FadeLine } from "./FadeLine";
+import { SidebarWorkingStep, workingThreadId } from "./SidebarWorkingStep"; import { FadeLine } from "./FadeLine";
 import { openBotRow } from "@/state/thread-navigation";
 import { openRoomRow } from "@/lib/last-room-thread";
 
@@ -614,7 +614,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
       <HelperThreadGroup tasks={orderedThreadList(helpers)} renderThread={renderThread} /><ArchivedThreadGroup tasks={aside.archived} renderThread={renderThread} />
       <ThreadListFooter bulk={bulk} rows={shownRows} selected={selection} total={ownTasks.length} canShowAll={!query && !showAll && ownTasks.length > visibleTasks.length} canSelect={tasks.length > 1}
         onShowAll={() => setShowAll(true)} onShowFewer={showAll && !query && !bulk.active && visibleSidebarThreads(ownTasks, bot.threadId, query, projects, false, routineRuns, bot.mainThreadId).length < ownTasks.length ? () => setShowAll(false) : undefined} freshConversation onDelete={(threadIds) => deleteThreadsInBulk({ botId: bot.id }, threadIds, dispatch)}
-        onRetitle={(threadIds) => retitleThreadsInBulk(bot.id, threadIds)} />
+        onRetitle={(threadIds) => retitleThreadsInBulk(bot.id, threadIds)} onArchive={(threadIds) => threadIds.forEach((threadId) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { archivedAt: Date.now() } }))} />
       <LocalComputerAutoWarning
         open={permissionRefresh?.kind === "local-auto"}
         onCancel={() => setPermissionRefresh(null)}
@@ -812,7 +812,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           ) : (
             <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px]", waiting ? simpleRow ? "text-warning" : "font-semibold text-warning" : "text-ink-secondary")}>
               <RowMoveLine bot={bot}>{working ? (
-                <SidebarWorkingStep bot={bot} last={last} />
+                <SidebarWorkingStep bot={bot} last={last} subagentMessages={workingThreadId(bot) === bot.threadId ? visible : []} />
               ) : (
                 <FadeLine>{waiting ? waitingPreview(visible) : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued && !failed ? t("task.queued") : failed ? lastLine(bot, visible, instances, advanced) : placed ? placedLine(bot, advanced) : botPreview(bot, visible, instances, advanced)}</FadeLine>
               )}</RowMoveLine>

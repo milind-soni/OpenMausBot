@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createCheckBacks } from "../host/check-backs.ts";
+import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { CHECK_BACK_MESSAGES, checkBackRefusal, createCheckBackRoutes, createCheckBackToolRoutes, type CheckBackTurnFacts } from "./check-backs.ts";
 import { PASS, type RouteContext } from "./table.ts";
@@ -21,14 +22,15 @@ function ctx(path: string, method: string, body?: unknown) {
   return { context, sent };
 }
 
-function setup(refusal: string | null = null, ownerLine?: string) {
+function setup(refusal: string | null = null, ownerLine?: string, lends?: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "omb-check-back-routes-"));
   dirs.push(dir);
   const checkBacks = createCheckBacks({ dataDir: dir, now: () => T0, alive: () => true, busy: () => false, line: (record) => `line-${record.id}`, start: async () => {}, log: () => {} });
   let body: unknown;
   const tool = createCheckBackToolRoutes({
     checkBacks, requireActive: () => {}, botId: () => "scout", threadId: () => "t1", refusal: () => refusal, zone: () => "America/New_York",
-    origin: () => ({ kind: "user", request: "watch CI" }), ownerLine: () => ownerLine, readBody: async () => body, now: () => T0,
+    origin: () => ({ kind: "user", request: "watch CI", person: ADA }), ownerLine: () => ownerLine, readBody: async () => body, now: () => T0,
+    ...(lends === undefined ? {} : { lends: () => lends }),
   });
   const call = async (args: unknown) => {
     body = args;
@@ -39,6 +41,7 @@ function setup(refusal: string | null = null, ownerLine?: string) {
   return { checkBacks, call };
 }
 
+const ADA = personKey({ id: "", email: "ada@acme.test" });
 const person: CheckBackTurnFacts = { owned: true, room: false, depth: 0, handedOff: false, routineRun: false, outsideDriven: false, personStarted: true, guest: false };
 
 describe("checkBackRefusal", () => {
@@ -124,5 +127,15 @@ describe("check_back and the lent computer", () => {
     const plain = setup();
     await plain.call({ when: "in 10 minutes", note: "look at the build" });
     expect(plain.checkBacks.list("scout", "t1")[0]!.ownerLine).toBeUndefined();
+  });
+
+  it("keeps the person's lent computer on a server of their own only when the setting turn could use it", async () => {
+    const lent = setup(null, undefined, true);
+    expect((await lent.call({ when: "in 10 minutes", note: "look at the build" })).status).toBe(201);
+    expect(lent.checkBacks.list("scout", "t1")[0]!.origin).toEqual({ kind: "user", request: "watch CI", person: ADA, lends: true });
+    for (const plain of [setup(null, undefined, false), setup()]) {
+      await plain.call({ when: "in 10 minutes", note: "look at the build" });
+      expect(plain.checkBacks.list("scout", "t1")[0]!.origin).toEqual({ kind: "user", request: "watch CI", person: ADA });
+    }
   });
 });

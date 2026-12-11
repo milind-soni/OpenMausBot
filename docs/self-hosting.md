@@ -1440,7 +1440,9 @@ When someone opens the app, the server downloads the project's public announceme
 (`raw.githubusercontent.com`, at most once an hour, a plain GET with nothing of yours in it) and its pages may show one of
 its cards in the corner: product news, a tip, or a sponsor's offer, each once per person
 ([docs/announcements.md](announcements.md)). Set `OMB_DISABLE_ANNOUNCEMENTS=1` in the server's environment to never
-download it and never show those cards.
+download it and never show those cards. The same ask reads `announcements/prompts.json`, the project's switch for
+MausBot Cloud's upgrade prompts; those are only ever shown on MausBot Cloud and in the desktop app, never on a server of
+your own, and `OMB_UPGRADE_PROMPTS=off` turns them off outright.
 
 ## Attachment storage
 
@@ -2235,6 +2237,23 @@ macOS).
 | Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
 | Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
 | Settings file | `config.json` | Never: it tells you `openmausbot config restore latest` when dated copies exist. |
+| Conversations database | `registry-stop.json` | Never by `--fix`. When a start stopped because the conversations database is missing, damaged or an older copy, the check says why and names the choices that can work; you pick one (below). |
+
+**When a start stops and asks for a choice.** A server whose conversations live in `registry.db` stops, with one
+line at the end of its log, rather than start without them. The line either says nothing is wrong with your data and
+to start again (the database was in use, the folder could not be written, or the disk was full; exit code 74), or it
+names the choices that can work for this folder (exit code 78, which the service unit does not restart). With the
+server stopped, run the one you choose:
+
+```sh
+openmausbot doctor --data --recover registry-keep-rows
+```
+
+It applies that one choice and nothing else, and only against the stop it answers. Whatever it replaces is moved
+aside in the data folder as `<name>.aside-<time>`, never deleted, and never tidied away by the server: remove those
+files yourself once you are sure. Then start the server. A choice can be undone: when the database is missing and an
+earlier choice moved one aside, the line offers `registry-put-back`, which puts it back. An error nobody expected is
+tried again twice; if it comes back a third time in a row the server stops with code 78 and a line that says so.
 
 Before changing anything, a repair copies it into
 `<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed

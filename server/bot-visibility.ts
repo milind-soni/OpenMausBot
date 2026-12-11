@@ -627,6 +627,12 @@ export function frameForMember(payload: Record<string, unknown>, ctx: FrameConte
     }
     case "bot.deleted":
       return seen.bots.delete(str(payload.botId)) ? payload : undefined;
+    case "thread.deleted": {
+      const botId = str(payload.botId);
+      if (!visible.bot(botId)) return undefined;
+      const ids = Array.isArray(payload.threadIds) ? payload.threadIds.filter((id): id is string => typeof id === "string" && !visible.hides(id)) : [];
+      return ids.length > 0 ? { ...payload, threadIds: ids } : undefined;
+    }
     case "group": {
       const group = field("group");
       const id = str(group.id);

@@ -22,11 +22,10 @@ async function fixture(run: EmailHostDeps["run"] = {}, bot: EmailBot | null = { 
   const dataDir = mkdtempSync(join(tmpdir(), "omb-mail-host-")); dirs.push(dataDir);
   const service = createEmailService({ dataDir, publicOnly: false, guard: openGuard, discover: { fetchText: async () => null, mx: async () => [], srv: async () => [], cname: async () => [], reverse: async () => [] }, test: { mailbox: (async () => ({ messages: 1 })) as never, sending: (async () => {}) as never } });
   if (connected) await service.connect({ address: "me@shop.example", password: PASSWORD });
-  const marked: string[] = [];
   const rows: Array<Record<string, unknown>> = [];
-  const host = createEmailHost({ service, dataDir, bot: () => bot, inRoom: () => false, appendMessage: (_thread, message) => rows.push(message), markOutside: (threadId) => marked.push(threadId), run });
+  const host = createEmailHost({ service, dataDir, bot: () => bot, inRoom: () => false, appendMessage: (_thread, message) => rows.push(message), run });
   const call = (name: string, args: Record<string, unknown> = {}) => host.handle({ method: "tools/call", params: { name, arguments: args } }, { botId: "b1", threadId: "t1" }, () => {}) as Promise<EmailToolResult>;
-  return { host, service, marked, rows, call, dataDir };
+  return { host, service, rows, call, dataDir };
 }
 
 const ALL_READS = {
@@ -41,7 +40,7 @@ describe("a turn's Email tools", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omb-mail-host-")); dirs.push(dataDir);
     const service = createEmailService({ dataDir, publicOnly: false, guard: openGuard });
     let change: (event: { type: string; threadId?: string; botId?: string }) => void = () => {};
-    createEmailHost({ service, dataDir, bot: () => null, inRoom: () => false, appendMessage: () => {}, markOutside: () => {}, onChange: (listener) => { change = listener; } });
+    createEmailHost({ service, dataDir, bot: () => null, inRoom: () => false, appendMessage: () => {}, onChange: (listener) => { change = listener; } });
     const file = (bot: string, thread: string) => { const folder = boxUploadsDir(dataDir, bot, thread); mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "a.pdf"), "x"); return join(folder, "a.pdf"); };
     const [one, two, three] = [file("b1", "t1"), file("b1", "t2"), file("b2", "t3")];
     change({ type: "thread.deleted", threadId: "t1" });
@@ -52,33 +51,15 @@ describe("a turn's Email tools", () => {
     expect(existsSync(two)).toBe(true);
   });
 
-  it("every read marks the conversation as outside work, before the mail comes back", async () => {
-    for (const name of EMAIL_READ_TOOL_NAMES) {
-      let markedFirst = false;
-      const { marked, call } = await fixture({ ...ALL_READS, ...(name === "EMAIL_READ_MESSAGE" ? { readMessage: (async () => { markedFirst = marked.length === 1; return ALL_READS.readMessage(); }) as never } : {}) });
-      const answer = await call(name, name === "EMAIL_READ_MESSAGE" ? { uid: 9 } : {});
-      expect(answer.isError, name).toBeUndefined();
-      expect(marked, name).toEqual(["t1"]);
-      if (name === "EMAIL_READ_MESSAGE") expect(markedFirst).toBe(true);
-    }
-  });
-
-  it("a read that fails halfway still leaves the conversation marked", async () => {
-    const { marked, call } = await fixture({ listMessages: (async () => { throw new EmailError("network", "gone"); }) as never });
-    expect((await call("EMAIL_LIST_MESSAGES")).isError).toBe(true);
-    expect(marked).toEqual(["t1"]);
-  });
-
-  it("sending marks nothing, reports only how many it went to, and shows one row", async () => {
+  it("sending reports only how many it went to, and shows one row", async () => {
     const sent: Array<Record<string, unknown>> = [];
-    const { marked, rows, call } = await fixture({ sendMessage: (async (_a: unknown, _g: unknown, input: Record<string, unknown>) => { sent.push(input); return { messageId: "<1@x>", accepted: ["a@b.example"], rejected: [], filed: true }; }) as never });
+    const { rows, call } = await fixture({ sendMessage: (async (_a: unknown, _g: unknown, input: Record<string, unknown>) => { sent.push(input); return { messageId: "<1@x>", accepted: ["a@b.example"], rejected: [], filed: true }; }) as never });
     const answer = await call("EMAIL_SEND_MESSAGE", { to: ["a@b.example"], subject: "Hi", text: "Body" });
     expect(answer.isError).toBeUndefined();
     expect(sent).toEqual([{ to: ["a@b.example"], subject: "Hi", text: "Body" }]);
     const html = '<b>signature</b>';
     await call("EMAIL_SEND_MESSAGE", { to: ["a@b.example"], subject: "Hi", text: "Body", html, inline_images: [] });
     expect(sent[1]).toEqual({ to: ["a@b.example"], subject: "Hi", text: "Body", html, inline_images: [] });
-    expect(marked).toEqual([]);
     expect(rows).toHaveLength(2);
     expect(JSON.stringify(rows)).not.toContain("a@b.example");
     expect(JSON.stringify(rows)).not.toContain("Body");
@@ -133,12 +114,11 @@ describe("a turn's Email tools", () => {
 
   it("a move runs on the named folder, answers what moved and what wasn't there, and leaves one activity line", async () => {
     const calls: unknown[] = [];
-    const { marked, rows, call } = await fixture({ moveMessages: (async (_a: unknown, _g: unknown, input: Record<string, unknown>) => { calls.push(input); return { to: "Kunden/2026", moved: [4, 5], not_found: [9] }; }) as never });
+    const { rows, call } = await fixture({ moveMessages: (async (_a: unknown, _g: unknown, input: Record<string, unknown>) => { calls.push(input); return { to: "Kunden/2026", moved: [4, 5], not_found: [9] }; }) as never });
     const answer = await call("EMAIL_MOVE_MESSAGES", { mailbox: "support", uids: [4, 5, 9], to: "Kunden/2026" });
     expect(answer.isError, answer.content[0]?.text).toBeUndefined();
     expect(calls).toEqual([{ mailbox: "support", uids: [4, 5, 9], to: "Kunden/2026" }]);
     expect(JSON.parse(answer.content[0]!.text)).toEqual({ account: "me@shop.example", mailbox: "support", to: "Kunden/2026", moved: [4, 5], not_found: [9] });
-    expect(marked, "moving is not reading").toEqual([]);
     expect(rows).toEqual([{ role: "bot", kind: "activity", tool: { name: "mcp__email__EMAIL_MOVE_MESSAGES", ok: true, summary: "Moved 2 message(s) in me@shop.example to Kunden/2026" } }]);
   });
 
@@ -185,7 +165,6 @@ describe("a turn's Email tools", () => {
   it("an unconnected turn is told how to ask, and asks for a mailbox by name when there are several", async () => {
     const empty = await fixture({}, undefined, false);
     expect((await empty.call("EMAIL_LIST_MESSAGES")).content[0]!.text).toContain("request_credential");
-    expect(empty.marked, "nothing read, nothing marked").toEqual([]);
     const two = await fixture(ALL_READS);
     await two.service.connect({ address: "two@shop.example", password: PASSWORD });
     expect((await two.call("EMAIL_LIST_MESSAGES")).content[0]!.text).toContain("Say which mailbox");
@@ -196,7 +175,6 @@ describe("a turn's Email tools", () => {
   it("re-reads the bot on every call: a bot gone or narrowed is refused, before any mail is read", async () => {
     const gone = await fixture(ALL_READS, null);
     expect((await gone.call("EMAIL_LIST_MESSAGES")).content[0]!.text).toBe("This bot no longer exists.");
-    expect(gone.marked).toEqual([]);
   });
 
   it("a read-only bot reads and can't send; a bot with connected apps off gets neither", async () => {
@@ -235,9 +213,8 @@ describe("a turn's Email tools", () => {
   });
 
   it("a turn no longer active is refused before anything runs", async () => {
-    const { host, marked } = await fixture(ALL_READS);
+    const { host } = await fixture(ALL_READS);
     await expect(host.handle({ method: "tools/call", params: { name: "EMAIL_LIST_MESSAGES", arguments: {} } }, { botId: "b1", threadId: "t1" }, () => { throw new Error("ended"); })).rejects.toThrow("ended");
-    expect(marked).toEqual([]);
   });
 
   it("mounts only while a mailbox is connected, and its prompt says how to ask otherwise", async () => {
