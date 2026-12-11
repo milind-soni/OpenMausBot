@@ -19,7 +19,7 @@ import { LINK_ASLEEP, linkPath } from "./device-link-protocol.mjs";
 import { isSystemDrive, shareableDrive } from "./shared-drives.mjs";
 import nativeText from "./native-text.cjs";
 import { actingBot } from "./lending-indicator.mjs";
-import { keepLeased, lentJobs } from "./lent-jobs.mjs";
+import { actingBots, jobLanes, keepLeased, lentJobs } from "./lent-jobs.mjs";
 
 const uuid = value => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 const DATA_VOLUME = "/System/Volumes/Data";
@@ -258,21 +258,13 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** The Clouds whose device link is open now. */
   const linked = new Set();
   const inUse = new Map();
-  /** Each bot that acted here lately, by Cloud and bot name, until ACTING_MS after its last action ends (`held` while it runs). */
-  const acting = new Map();
-  const actedFor = (id, by, held = false) => {
-    const key = `${id}\n${by.name}`;
-    clearTimeout(acting.get(key)?.timer);
-    const timer = held ? null : setTimeout(() => { acting.delete(key); changed(); }, ACTING_MS);
-    timer?.unref?.();
-    acting.set(key, { env: id, by, timer });
-  };
-  const forgetHeld = (id, by) => { const key = `${id}\n${by.name}`; if (acting.get(key)?.timer === null) acting.delete(key); };
-  const forgetActing = id => { for (const [key, entry] of acting) if (id === undefined || entry.env === id) { clearTimeout(entry.timer); acting.delete(key); } };
+  /** Each bot that acted here lately, until ACTING_MS after its last action ends. */
+  const acting = actingBots(() => changed(), ACTING_MS);
+  const actedFor = acting.acted, forgetHeld = acting.forgetHeld, forgetActing = acting.forget;
   const actingOn = env => status.get(env.id)?.connected ? [...acting.values()].filter(entry => entry.env === env.id) : [];
   let closed = false;
   let maintainerOff = false;
-  const executing = lentJobs(envId => supportsParallel.has(envId));
+  const executing = lentJobs(envId => supportsParallel.has(envId)), inLane = jobLanes();
   const changed = () => { if (!closed) try { onChange(summary()); } catch {} };
   const summary = () => {
     const browsing = [...inUse.keys()].find(id => linked.has(id));
@@ -584,7 +576,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
                   control = await hostControl(job.id, jobSignal);
                   jobSignal.throwIfAborted();
                 }
-                result = await executeSharedOperation(effectiveGrant, job.operation, jobSignal, async () => {
+                result = await inLane(job.operation, jobSignal, () => executeSharedOperation(effectiveGrant, job.operation, jobSignal, async () => {
                   if (!live.cua) {
                     const connection = await cuaConnection();
                     jobSignal.throwIfAborted();
@@ -593,7 +585,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
                     live.cua = createSharedCua(mcp, { t });
                   }
                   return live.cua;
-                }, () => (live.mcp ??= createLentMcp({ ports: () => ownPorts({ serverPorts: serverPorts() }) })));
+                }, () => (live.mcp ??= createLentMcp({ ports: () => ownPorts({ serverPorts: serverPorts() }) }))));
               } catch (error) { result = sharedComputerError(error); if (job.operation.action.startsWith("computer_")) { live.cua?.close(); live.cua = null; } }
               finally {
                 const stopped = leased.stop();
