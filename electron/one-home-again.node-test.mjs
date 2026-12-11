@@ -219,7 +219,8 @@ test("a copy of My Cloud is kept as a backup file with its password beside it, n
   assert.equal(names.length, 2, `the backup and its password, nothing half-written: ${names}`);
   const password = names.find((name) => name.endsWith(" password.txt"));
   assert.match(readFileSync(join(w.tempRoot, password), "utf8"), /^[\w-]{32}\n$/u);
-  assert.equal(statSync(join(w.tempRoot, password)).mode & 0o777, 0o600);
+  // Windows has no POSIX modes (stat reports 0o666), so only check them where they exist.
+  if (process.platform !== "win32") assert.equal(statSync(join(w.tempRoot, password)).mode & 0o777, 0o600);
   assert.deepEqual([w.uploads, w.previews, w.restored.length], [0, 0, 0]);
 });
 
