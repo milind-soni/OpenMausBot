@@ -3191,7 +3191,6 @@
   "settings.experimental.skillAuthoringDetail": "기본값은 켜짐이에요. 검증 카드에서 봇의 검증 실행을 스킬로 저장하거나, 지원되는 봇에게 /create-verification-skill을 실행하게 하세요. 새로 만들거나 바뀐 스킬은 채팅에 되돌리기와 함께 표시돼요.",
   "settings.experimental.skillAuthoringAria": "봇이 스킬 초안을 쓰도록 허용",
   "settings.experimental.skillReview": "스킬 자동 학습",
-  "settings.experimental.skillReviewDetail": "기본값은 꺼짐이에요. 봇이 대화에서 도구 단계를 충분히 실행하면 백그라운드에서 그 대화를 검토하고 자기 스킬을 만들거나 개선할 수 있어요. 검토에는 봇의 엔진을 쓰고 지출 한도에 포함돼요. 변경 사항은 채팅에 되돌리기와 함께 표시돼요.",
   "settings.experimental.skillReviewNeedsAuthoring": "먼저 “봇이 직접 스킬을 쓸 수 있음”을 켜세요.",
   "settings.experimental.skillReviewAria": "봇이 스킬을 자동으로 배우게 하기",
   "settings.experimental.skillReviewSteps": "검토할 도구 단계 수",

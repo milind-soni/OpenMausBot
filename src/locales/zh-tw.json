@@ -3548,7 +3548,6 @@
   "settings.experimental.skillAuthoringDetail": "預設為開啟。你可以從「驗證」卡片將機器人的驗證執行儲存為技能，或請支援的機器人執行 /create-verification-skill。每個新增或變更的技能都會顯示在對話中，並可復原。",
   "settings.experimental.skillAuthoringAria": "允許機器人草擬技能",
   "settings.experimental.skillReview": "自動學習技能",
-  "settings.experimental.skillReviewDetail": "預設關閉。機器人在對話中執行足夠多的工具步驟後，會在背景檢視該對話，並可能建立或改進自己的技能。檢視會使用機器人的 AI，並計入花費上限。每項變更都會顯示在聊天中，並可復原。",
   "settings.experimental.skillReviewNeedsAuthoring": "請先開啟「允許機器人自行撰寫技能」。",
   "settings.experimental.skillReviewAria": "允許機器人自動學習技能",
   "settings.experimental.skillReviewSteps": "回顧前的工具步驟數",

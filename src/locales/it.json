@@ -3978,7 +3978,6 @@
   "settings.experimental.skillAuthoringDetail": "Attiva per impostazione predefinita. Salva la verifica di un bot come skill dalla scheda Verifica, oppure chiedi a un bot supportato di eseguire /create-verification-skill. Ogni skill nuova o modificata compare nella chat con Annulla.",
   "settings.experimental.skillAuthoringAria": "Consenti ai bot di scrivere bozze di skill",
   "settings.experimental.skillReview": "Impara le skill in automatico",
-  "settings.experimental.skillReviewDetail": "Disattivato per impostazione predefinita. Dopo che un bot ha eseguito abbastanza passaggi con gli strumenti in una conversazione, rivede quella conversazione in background e può creare o migliorare le proprie skill. La revisione usa l'AI del bot e rientra nei limiti di spesa. Ogni modifica compare nella chat con Annulla.",
   "settings.experimental.skillReviewNeedsAuthoring": "Prima attiva “I bot possono scrivere le proprie skill”.",
   "settings.experimental.skillReviewAria": "Lascia che i bot imparino le skill in automatico",
   "settings.experimental.skillReviewSteps": "Rivedi dopo questo numero di passaggi con gli strumenti",

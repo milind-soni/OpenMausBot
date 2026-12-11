@@ -4154,7 +4154,6 @@
   "settings.experimental.skillAuthoringDetail": "Aktif secara default. Simpan eksekusi verifikasi bot sebagai skill dari kartu Verifikasi, atau minta bot yang didukung menjalankan /create-verification-skill. Setiap skill baru atau yang diubah muncul di percakapan dengan Urungkan.",
   "settings.experimental.skillAuthoringAria": "Izinkan bot menyusun draf skill",
   "settings.experimental.skillReview": "Pelajari skill secara otomatis",
-  "settings.experimental.skillReviewDetail": "Nonaktif secara bawaan. Setelah bot menjalankan cukup banyak langkah alat dalam percakapan, bot meninjau percakapan tersebut di latar belakang dan dapat membuat atau menyempurnakan skill-nya sendiri. Peninjauan ini menggunakan AI bot dan dihitung dalam batas pengeluaran. Setiap perubahan ditampilkan di percakapan dengan tombol Urungkan.",
   "settings.experimental.skillReviewNeedsAuthoring": "Aktifkan “Bot dapat menulis skillnya sendiri” terlebih dahulu.",
   "settings.experimental.skillReviewAria": "Izinkan bot mempelajari skill secara otomatis",
   "settings.experimental.skillReviewSteps": "Tinjau setelah jumlah langkah alat ini",

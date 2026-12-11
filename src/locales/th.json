@@ -3967,7 +3967,6 @@
   "settings.experimental.skillAuthoringDetail": "เปิดไว้เป็นค่าเริ่มต้น บันทึกรอบการทำงานที่บอทตรวจสอบแล้วเป็น skill จากการ์ดตรวจสอบ หรือขอให้บอทที่รองรับรัน /create-verification-skill skill ใหม่หรือที่เปลี่ยนจะแสดงในแชตพร้อมปุ่มเลิกทำ",
   "settings.experimental.skillAuthoringAria": "อนุญาตให้บอทร่าง skill",
   "settings.experimental.skillReview": "เรียนรู้ skill อัตโนมัติ",
-  "settings.experimental.skillReviewDetail": "ปิดไว้เป็นค่าเริ่มต้น เมื่อบอทใช้ขั้นตอนเครื่องมือในการสนทนาครบตามจำนวนที่กำหนด บอทจะตรวจสอบการสนทนานั้นในเบื้องหลังและอาจสร้างหรือปรับปรุง skill ของตัวเอง การตรวจสอบใช้ AI ของบอทและนับรวมในเพดานค่าใช้จ่าย การเปลี่ยนแปลงแต่ละรายการแสดงในแชตพร้อมปุ่มเลิกทำ",
   "settings.experimental.skillReviewNeedsAuthoring": "เปิด “ให้บอทเขียน skill เองได้” ก่อน",
   "settings.experimental.skillReviewAria": "ให้บอทเรียนรู้ skill อัตโนมัติ",
   "settings.experimental.skillReviewSteps": "ตรวจสอบหลังใช้ขั้นตอนเครื่องมือจำนวนนี้",
