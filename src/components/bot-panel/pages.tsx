@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { shortPath } from "@/lib/short-path";
+import { isPlaceId } from "@/lib/place-chat";
 import { ApiError, type Bot } from "@/state/store";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { connectAppFromBot } from "../AppGrantPrompt";
@@ -46,7 +47,8 @@ function errorText(error: unknown, fallback: string): string {
 export function AppsPage({ bot, derived }: PageContext) {
   const dispatch = useStoreDispatch();
   const apps = useBotApps(bot);
-  const { servers: allServers, error: mcpError } = useMcpServers();
+  const placed = isPlaceId(bot.id);
+  const { servers: allServers, error: mcpError } = useMcpServers(!placed);
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
   const mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
@@ -110,7 +112,7 @@ export function AppsPage({ bot, derived }: PageContext) {
           ))}
         </Card>
       )}
-      <Card>
+      {!placed && <Card>
         <LinkRow
           data-panel-link="add-app"
           icon={Plus}
@@ -118,7 +120,7 @@ export function AppsPage({ bot, derived }: PageContext) {
         >
           {t("botPanel.apps.connectAnother")}
         </LinkRow>
-      </Card>
+      </Card>}
     </>
   );
 }
@@ -198,7 +200,10 @@ export function SkillsPage({ bot }: PageContext) {
   const dispatch = useStoreDispatch();
   const skills = useManagedSkills(bot);
   const { source, setSource, importing, imported, submit, canPick } = useSkillImport(bot.id, skills, t("botPanel.skills.importFailed"));
-  const skillBurger = useFeature("skillBurger");
+  // A bot of another place: its place's library and saved workflows are on its place's page; this computer's are not its.
+  // Nor are the person's other bots there, so no skill goes on or comes off all of them from here.
+  const placed = isPlaceId(bot.id);
+  const skillBurger = useFeature("skillBurger") && !placed;
   const own = skills.skills.filter((skill) => skill.origin !== "project" && !isBurgerSource(skill.source));
   const project = skills.skills.filter((skill) => skill.origin === "project");
 
@@ -241,14 +246,14 @@ export function SkillsPage({ bot }: PageContext) {
             disabled={Boolean(skills.working)}
             onChange={() => void skills.toggle(skill)}
             extra={skill.origin === "imported" || skill.origin === "native" ? undefined : <>
-              {canUseOnAllBots(skill) && (
+              {!placed && canUseOnAllBots(skill) && (
                 <button type="button" data-panel-action={`all-bots-skill:${skill.name}`} aria-label={t("skills.allBots.useName", { name: skill.name })} title={t("skills.allBots.use")}
                   disabled={Boolean(skills.working)} onClick={() => void skills.putOnAllBots(skill)}
                   className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-tertiary hover:bg-ink/[0.05] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50">
                   <Users size={15} />
                 </button>
               )}
-              <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />
+              {!(placed && onAllBots(skill)) && <TrashButton data-panel-action={`remove-skill:${skill.name}`} label={t("botPanel.skills.remove", { name: skill.name })} disabled={Boolean(skills.working)} onClick={() => void remove(skill)} />}
             </>}
           />
         ))}
@@ -262,7 +267,7 @@ export function SkillsPage({ bot }: PageContext) {
           ))}
         </Card>
       )}
-      <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />
+      {!placed && <OrgSkillsCard bot={bot} onAdded={() => void skills.refresh()} />}
       <Card>
         <TextRow
           data-panel-form="skill-import"
@@ -280,7 +285,7 @@ export function SkillsPage({ bot }: PageContext) {
           </LinkRow>
         )}
         {imported?.map((line) => <NoteRow key={line}>{line}</NoteRow>)}
-        <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("skillsFinder.openManager")}</LinkRow>
+        {!placed && <LinkRow data-panel-link="browse-skills" onClick={browse}>{t("skillsFinder.openManager")}</LinkRow>}
       </Card>
       {skills.reviewing && (
         <SkillReviewDialog

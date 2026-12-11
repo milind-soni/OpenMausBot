@@ -132,7 +132,7 @@ describe("words a person typed", () => {
     expect(typedBy(bot, "open notes/standup now")).toBe("open notes/standup now");
     expect(typedBy(bot, "see https://x.test/standup")).toBe("see https://x.test/standup");
     expect(typedBy(bot, "the /standups folder")).toBe("the /standups folder");
-    expect(skillMentions("run /learn then /goal and /standup")).toEqual(["standup"]);
+    expect(skillMentions("run /setup then /goal and /standup")).toEqual(["standup"]);
     expect(skillMentions("open /standup.txt or /standup,now")).toEqual([]);
     expect(typedBy(bot, "open /standup.txt")).toBe("open /standup.txt");
   });
