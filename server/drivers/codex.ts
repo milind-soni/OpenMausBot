@@ -3,7 +3,7 @@ export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts"
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { bindCodexTurnConfig } from "./codex-turn-config-proof.ts";
 import { LOCAL_TURN_ACTION_FLAG, LOCAL_TURN_ACTION_TOKEN } from "./agents-client.ts";
-import { botBox } from "../bot-box/box.ts";
+import { LocalActionResumeRefused, LocalActionSetupRefused, supportsCodexLocalTurnAction } from "./codex-local-action.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
@@ -99,8 +99,6 @@ function decodeConfig(raw: unknown): CodexConfig {
 }
 
 const PRIVATE_ENV_FAMILIES = ["OMB_GATE_CONFIG_", "OMB_REMOTE_MCP_CONFIG_"];
-class LocalActionResumeRefused extends Error {}
-class LocalActionSetupRefused extends Error {}
 const PROXY_LITERAL_ENV = ["NODE_USE_ENV_PROXY", "NO_PROXY", "no_proxy"];
 const SHELL_ESSENTIALS = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "LANG", "TZ"]);
 
@@ -327,17 +325,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       createdAt: new Date().toISOString(),
     });
 
-    const supportsLocalTurnAction = (turn: SendTurnInput): boolean =>
-      process.platform === "linux" && config.authMode !== "chatgpt-plan" && !config.managed &&
-      !botBox.enabled() && !botBox.refusing() && turn.toolScope === undefined && !turn.guestConfined && !turn.ephemeral &&
-      !turn.sessionReset && typeof turn.resumeCursor === "string" && !!turn.resumeCursor && !!turn.integrations?.agents &&
-      !Object.hasOwn(turn.integrations.custom ?? {}, "agents");
-
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       const action = turn.localTurnAction;
-      if (action && !supportsLocalTurnAction(turn)) {
+      if (action && !supportsCodexLocalTurnAction(config, turn)) {
         throw new Error("The local action requires an unscoped, local Codex turn with an existing native thread and its own agents proxy.");
       }
       const generation = planGeneration;
@@ -1529,7 +1521,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         strictResume: true, nativeCompaction: true,
       },
       sendTurn,
-      supportsLocalTurnAction,
+      supportsLocalTurnAction: (turn) => supportsCodexLocalTurnAction(config, turn),
       compactSession: codexCompactSession({ instanceId, warm, active, turnId: newId, providerOf: (model) => codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, model).modelProvider,
         refusal: () => disposed ? "this provider was removed" : planSigningOut ? "this account is being disconnected" : null }),
       interruptTurn: async (threadId) => {
