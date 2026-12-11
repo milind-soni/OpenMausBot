@@ -1719,6 +1719,35 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: "/tmp/work" }) });
   });
 
+  it("on a Cloud shares a folder of this computer from My Cloud's own page, and elsewhere says where to, in place of a path box nobody can fill", async () => {
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
+    const rendered = body("folder");
+    expect(find(rendered, "data-panel-choice", "private").props.checked).toBe(true);
+    expect(has(rendered, "data-panel-choice", "pick")).toBe(false);
+    expect(has(rendered, "data-panel-form", "folder-path")).toBe(false);
+    expect(rendered.html).toContain("Files");
+    expect(rendered.html).not.toContain("Nothing on this computer is touched");
+
+    expect(has(rendered, "data-panel-link", "share-folder")).toBe(false);
+
+    const shareFolder = vi.fn(() => Promise.resolve({ name: "Clients" }));
+    (window as unknown as { ogb: unknown }).ogb = { home: { shareFolder } };
+    click(find(body("folder"), "data-panel-link", "share-folder"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(shareFolder).toHaveBeenCalledOnce();
+    expect(body("folder").html).toContain("“Clients” is shared");
+    expect(fixture.api).not.toHaveBeenCalled();
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true, team: { id: "t", name: "Team" } } };
+    expect(has(body("folder"), "data-panel-link", "share-folder")).toBe(false);
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
+    (window as unknown as { ogb: unknown }).ogb = {};
+
+    const set = body("folder", makeBot({ cwd: "/data/Synced/mac/site" }));
+    expect(find(set, "data-panel-choice", "pick").props.checked).toBe(true);
+    click(find(set, "data-panel-choice", "private"));
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: null }) });
+  });
+
   it("closes the Apps pop-up before Open browser shows the browser", () => {
     fixture.ownerOrAdmin = true;
     (ofType(opened(makeBot(), "apps", "data-panel-page"), BrowserLogins)!.props.onOpenBrowser as () => void)();

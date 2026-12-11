@@ -477,12 +477,12 @@ test("My Cloud's own page, once it is home, gets this app's chat links, diagnost
   for (const key of ["cloudAccount", "companion", "environments", "credential", "setCredential", "saveFile", "revealInFolder", "pickFolder"]) assert.equal(home.bridge[key], undefined, key);
   await home.bridge.home.repair();
   await assert.rejects(home.bridge.home.signIn(), /Choose Sign in/, "only from the person's click");
-  await assert.rejects(home.bridge.cloudPlan.signIn(), /Choose Sign in/);
+  await assert.rejects(home.bridge.cloudPlan.signIn(), /Choose Sign in/); await assert.rejects(home.bridge.home.shareFolder(), /Choose Share a folder/, "only from the person's click");
   const clicked = preload(CLOUD, { home: true, activation: true });
   await clicked.bridge.home.signIn(); await clicked.bridge.cloudPlan.signIn();
   assert.deepEqual([...home.invoked, ...clicked.invoked].map(([channel]) => channel), ["home:repair", "home:sign-in", "home:sign-in"]);
   const other = preload("https://bots.example.test", { home: false });
-  for (const key of keys) assert.equal(other.bridge[key], undefined, key);
+  for (const key of keys) assert.equal(other.bridge[key], undefined, key); assert.equal(other.bridge.home?.shareFolder, undefined);
   for (const page of [home, other]) {
     const opened = [];
     page.bridge.onOpenAppSettings(section => opened.push(section ?? "settings"));

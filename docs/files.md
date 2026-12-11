@@ -98,7 +98,7 @@ Folders shared from the Files page before lent folders keep working. Once this c
 
 The calls are listed in `electron/cloud-sync.d.mts` (`CloudFilesBridge`).
 
-- **Who can call them.** The channels answer this computer's own window only (`localWorkspaceOnly`). The My Cloud page gets no Files bridge.
+- **Who can call them.** The channels answer this computer's own window only (`localWorkspaceOnly`). The My Cloud page gets no Files bridge, with one exception: from a bot's Working folder page it may ask for one more folder (`files:share-from-cloud`, on the person's click). Main opens the picker, checks the folder, asks "Share “Clients” with My Cloud?" in its own dialog and shares it as **Add a folder** does; the page never names a path and gets back the folder's name only. A team's Cloud and any other server are refused.
 - **How a folder is shared.** A folder reaches `share` only as a token for one the person picked in the native dialog, or one the app suggested and checked. A token is used once, and expires after 30 minutes.
 
 ## Not in v1
