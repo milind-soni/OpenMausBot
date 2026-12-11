@@ -128,7 +128,12 @@ function refresh(dataDir: string, read: Read, now: Date): Read {
   try {
     fd = openSync(file, "r");
     const bytes = Buffer.alloc(size - read.size);
-    const got = readSync(fd, bytes, 0, bytes.length, read.size);
+    let got = 0;
+    while (got < bytes.length) {
+      const count = readSync(fd, bytes, got, bytes.length - got, read.size + got);
+      if (count === 0) break;
+      got += count;
+    }
     read.size += countLines(read, bytes.subarray(0, got));
     read.mtimeMs = mtimeMs;
     return read;
