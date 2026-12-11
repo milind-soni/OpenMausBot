@@ -50,12 +50,15 @@ export function loadMcpServers(force = false): Promise<McpServerSummary[]> {
   return inflight;
 }
 
-export function useMcpServers(): { servers: McpServerSummary[] | null; error: boolean; refresh: () => Promise<McpServerSummary[]> } {
+const NONE = { servers: [] as McpServerSummary[], error: false };
+
+/** `here` false: for a bot of another place, whose servers are that place's: this computer's are never read for it. */
+export function useMcpServers(here = true): { servers: McpServerSummary[] | null; error: boolean; refresh: () => Promise<McpServerSummary[]> } {
   const current = useSyncExternalStore(subscribe, snapshot, snapshot);
   useEffect(() => {
-    void loadMcpServers(true);
-  }, []);
-  return { ...current, refresh: () => loadMcpServers(true) };
+    if (here) void loadMcpServers(true);
+  }, [here]);
+  return here ? { ...current, refresh: () => loadMcpServers(true) } : { ...NONE, refresh: async () => [] };
 }
 
 /** The servers a bot can be given: every bot's, and its own. */

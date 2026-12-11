@@ -153,6 +153,16 @@ describe("Simple-mode sidebar layout", () => {
     expect(advanced.root.props.className).toContain("max-md:[--scroll-fade-surface:var(--color-app)]");
   });
 
+  it.each([["Simple", false], ["Advanced", true]])("stops the list at its ends without a bounce in %s", (_mode, advanced) => {
+    fixture.advanced = advanced;
+    for (const collapsed of [false, true]) {
+      const list = render(collapsed).tree.find((node) => node.type === GlassScroller)!;
+      const scroller = renderToStaticMarkup(createElement(GlassScrollFrame, { fade: true, children: createElement(GlassScroller, { ...list.props, children: "rows" }) }))
+        .match(/class="([^"]*\boverflow-y-auto\b[^"]*)"/)?.[1];
+      expect(scroller?.split(" ")).toContain("overscroll-y-none");
+    }
+  });
+
   it("stacks the top bar, and the + menu that drops from it, above the list's scroll fade in both modes", () => {
     const zOf = (markup: string, attribute: string) => Number(new RegExp(`${attribute}[^>]*class="[^"]*\\bz-\\[?(\\d+)`).exec(markup)?.[1]);
     for (const advanced of [false, true]) {

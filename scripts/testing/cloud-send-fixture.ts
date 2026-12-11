@@ -23,6 +23,7 @@ import { bitwardenCliPath } from "../../server/host/bitwarden-cli.ts";
 import { removeTempDir, waitForExit } from "../../server/testing/cleanup.ts";
 import type { FakeBwAccount } from "../../server/testing/fake-bw.ts";
 import { freePortBlock } from "../../server/testing/ports.ts";
+import type { OwnServer } from "./own-home-fixture.ts";
 
 const SERVER_DIR = fileURLToPath(new URL("../../server/", import.meta.url));
 export const CLOUD_HOST = "omb-t-5e6d7c8b9a0f.fly.dev";
@@ -108,6 +109,10 @@ export interface CloudSendFixture {
   /** Another computer of the same person, with its own server, app and MausBot Cloud sign-in, that can move to the same
    * My Cloud. `label`: its name (OMB_ENVIRONMENT_LABEL). */
   addDesk(options: { label: string }): Promise<CloudSendDesk>;
+  /** A server of the person's own (`openmausbot serve`, nothing of MausBot Cloud), paired with this app as a pairing link
+   * pairs it. `clock`: a file holding how many ms its clock runs ahead, read every 100 ms: a server that saw time pass
+   * while this computer slept. */
+  addServer(name: string, options?: { env?: NodeJS.ProcessEnv; clock?: string }): Promise<OwnServer>;
   close(): Promise<void>;
 }
 
@@ -523,6 +528,28 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   });
   const reopened = () => { main.close(); main = wire(); };
   const desks: Array<{ close(): void }> = [];
+  const servers: OwnServer[] = [];
+  async function addServer(name: string, { env: more = {}, clock }: { env?: NodeJS.ProcessEnv; clock?: string } = {}): Promise<OwnServer> {
+    const port = await freePortBlock([0, 1]), base = `http://127.0.0.1:${port}`, home = `server-${servers.length + 1}`;
+    const ahead = clock ? ["--import", `data:text/javascript,${encodeURIComponent(`import { readFileSync } from "node:fs"; const real = Date.now; let ahead = 0;
+      const look = () => { try { ahead = Number(readFileSync(${JSON.stringify(clock)}, "utf8")) || 0; } catch {} }; look(); setInterval(look, 100).unref(); Date.now = () => real() + ahead;`)}`] : [];
+    await start(home, { OMB_ENVIRONMENT_LABEL: name, ...more }, port, ahead);
+    // `openmausbot pair` on that server, then the link opened in this app: a session of the admin scope.
+    const minted = await fetch(`${base}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ label: "My desktop" }) });
+    const code = ((await minted.json()) as { code: string }).code;
+    const paired = await fetch(`${base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, label: "OpenMausBot app" }) });
+    const token = ((await paired.json()) as { token: string }).token;
+    if (typeof token !== "string") throw new Error(`could not pair with ${name}`);
+    const as: OwnServer["as"] = async (method, path, body) => {
+      const response = await fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: response.status, body: parse(await response.text()) };
+    };
+    const server: OwnServer = { name, base, dataDir: join(root, home, ".openmausbot"), token, as, place: { id: `place-${servers.length + 1}`, kind: "remote", name, origin: base } };
+    servers.push(server);
+    return server;
+  }
+
   async function addDesk({ label }: { label: string }): Promise<CloudSendDesk> {
     const name = `desktop-${desks.length + 2}`, deskPort = await freePortBlock([0, 1]), base = `http://127.0.0.1:${deskPort}`;
     const capability = randomBytes(32).toString("base64url");
@@ -653,6 +680,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     team: teamFixture,
     grant: async (label) => ({ origin: cloudBase, code: await mintCode(label), expiresAt: Date.now() + 300_000 }),
     addDesk,
+    addServer,
     async close() {
       main.close();
       for (const desk of desks) desk.close();
