@@ -111,4 +111,4 @@ spec:
                           default: 1073741824
             status:
               type: object
-              x-kubernetes-preserve-unknown-fields: false
+              x-kubernetes-preserve-unknown-fields: true
