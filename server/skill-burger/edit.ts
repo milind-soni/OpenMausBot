@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import { caseName, caseOf, onCase, workflowStepSchema, type Workflow, type WorkflowStep } from "../../shared/skill-burger/format.ts";
+import type { FileTargetBindings } from "../../shared/skill-burger/file-target.ts";
 
 const condition = z.object({ $step: z.string(), path: z.string().max(200).optional(), op: z.enum(["eq", "ne", "gt", "lt", "exists"]), value: z.unknown().optional() }).strict();
 
@@ -43,13 +44,26 @@ function rewriteRefs(node: unknown, renamed: ReadonlyMap<string, string>): unkno
 
 /** The workflow with `edit` made, or what is wrong with it. */
 export function applyEdit(workflow: Workflow, edit: WorkflowEdit): Workflow | { error: string } {
+  const edited = applyEditWithTargets(workflow, edit);
+  return "error" in edited ? edited : edited.workflow;
+}
+
+export function retainedFileTargets(workflow: Workflow, fileTargets: FileTargetBindings): FileTargetBindings {
+  return Object.fromEntries(workflow.steps.filter((step) => step.kind === "file" && Object.hasOwn(fileTargets, step.id)).map((step) => [step.id, fileTargets[step.id]!]));
+}
+
+function renamedFileTargets(fileTargets: FileTargetBindings, renamed: ReadonlyMap<string, string>): FileTargetBindings {
+  return Object.fromEntries(Object.entries(fileTargets).filter(([id]) => renamed.has(id)).map(([id, parts]) => [renamed.get(id)!, parts]));
+}
+
+export function applyEditWithTargets(workflow: Workflow, edit: WorkflowEdit, fileTargets: FileTargetBindings = {}, addedTargets: FileTargetBindings = {}): { workflow: Workflow; fileTargets: FileTargetBindings } | { error: string } {
   const steps = [...workflow.steps];
   if (edit.action === "set_when") {
     const at = steps.findIndex((step) => step.id === edit.step);
     if (at < 0) return { error: `there is no step ${edit.step}` };
     const { when: _old, ...rest } = steps[at]!;
     steps[at] = (edit.when ? { ...rest, when: edit.when } : rest) as WorkflowStep;
-    return { ...workflow, steps };
+    return { workflow: { ...workflow, steps }, fileTargets };
   }
   if (edit.action === "remove_case") {
     const at = steps.findIndex((step) => step.id === edit.decide);
@@ -67,7 +81,8 @@ export function applyEdit(workflow: Workflow, edit: WorkflowEdit): Workflow | { 
     const cases = decide.cases.filter((one) => one !== edit.case);
     const rules = decide.rules?.filter((rule) => rule.case !== edit.case);
     const next = { ...decide, cases, ...(rules ? { rules } : {}), ...(decide.otherwise === edit.case ? { otherwise: undefined } : {}) };
-    return { ...workflow, steps: cases.length ? kept.map((step) => (step.id === edit.decide ? next : step)) : kept.filter((step) => step.id !== edit.decide) };
+    const edited = { ...workflow, steps: cases.length ? kept.map((step) => (step.id === edit.decide ? next : step)) : kept.filter((step) => step.id !== edit.decide) };
+    return { workflow: edited, fileTargets: retainedFileTargets(edited, fileTargets) };
   }
   let decideId = edit.decide.id;
   let at = decideId ? steps.findIndex((step) => step.id === decideId) : -1;
@@ -102,12 +117,17 @@ export function applyEdit(workflow: Workflow, edit: WorkflowEdit): Workflow | { 
     added.push(checked.data);
   }
   steps.splice(end + 1, 0, ...added);
-  return { ...workflow, steps };
+  return { workflow: { ...workflow, steps }, fileTargets: { ...fileTargets, ...renamedFileTargets(addedTargets, renamed) } };
 }
 
 /** The workflow with `fix` (the steps the bot took to get past step `id` when it failed) put just before that step. The
  * step stays: going on from it ran it again, and it worked once the fix was in. The fix steps take ids of their own. */
 export function insertFix(workflow: Workflow, id: string, fix: readonly WorkflowStep[]): Workflow | { error: string } {
+  const edited = insertFixWithTargets(workflow, id, fix);
+  return "error" in edited ? edited : edited.workflow;
+}
+
+export function insertFixWithTargets(workflow: Workflow, id: string, fix: readonly WorkflowStep[], fileTargets: FileTargetBindings = {}, addedTargets: FileTargetBindings = {}): { workflow: Workflow; fileTargets: FileTargetBindings } | { error: string } {
   const at = workflow.steps.findIndex((step) => step.id === id);
   if (at < 0) return { error: `there is no step ${id}` };
   if (!fix.length) return { error: "there is no fix to keep" };
@@ -127,20 +147,20 @@ export function insertFix(workflow: Workflow, id: string, fix: readonly Workflow
     if (!checked.success) return { error: `a fix step isn't one a Skill Burger can run: ${checked.error.issues[0]?.message ?? "invalid"}` };
     added.push(checked.data);
   }
-  return { ...workflow, steps: [...workflow.steps.slice(0, at), ...added, ...workflow.steps.slice(at)] };
+  return { workflow: { ...workflow, steps: [...workflow.steps.slice(0, at), ...added, ...workflow.steps.slice(at)] }, fileTargets: { ...fileTargets, ...renamedFileTargets(addedTargets, renamed) } };
 }
 
 /** What each change replaced, by id, so its Undo can put it back. Kept a day. */
 export function createEditUndo(now: () => number = Date.now) {
-  const kept = new Map<string, { name: string; previous: Workflow; sha256: string; at: number }>();
+  const kept = new Map<string, { name: string; previous: Workflow; fileTargets: FileTargetBindings; sha256: string; at: number }>();
   return {
-    keep(name: string, previous: Workflow, sha256: string): string {
+    keep(name: string, previous: Workflow, sha256: string, fileTargets: FileTargetBindings = {}): string {
       for (const [id, entry] of kept) if (now() - entry.at > 24 * 60 * 60_000) kept.delete(id);
       const id = randomUUID();
-      kept.set(id, { name, previous, sha256, at: now() });
+      kept.set(id, { name, previous, fileTargets, sha256, at: now() });
       return id;
     },
-    take(id: string): { name: string; previous: Workflow; sha256: string } | null {
+    take(id: string): { name: string; previous: Workflow; fileTargets: FileTargetBindings; sha256: string } | null {
       const entry = kept.get(id);
       kept.delete(id);
       return entry ?? null;

@@ -5,15 +5,17 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 
 import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from "../../shared/skill-burger/saved.ts";
-import { isSkillName } from "../../shared/skill-md.ts";
+import { isSkillName, readSkillFrontmatter } from "../../shared/skill-md.ts";
+import { parseFileTargets, type FileTargetBindings } from "../../shared/skill-burger/file-target.ts";
 import { caseOf, WORKFLOW_FILE, WORKFLOW_MAX_BYTES, WORKFLOW_TAG, renderWorkflowSkillMd, workflowSchema, workflowSkillName, type Workflow } from "../../shared/skill-burger/format.ts";
 import {
-  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex,
+  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex,
   retireLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot,
 } from "../skill-library.ts";
-import { listSkills, readManifest, removeSkill, skillDirectory } from "../skills.ts";
+import { listSkills, readManifest, readSkillFile, removeSkill, skillDirectory } from "../skills.ts";
 
 export type { SavedWorkflow };
 
@@ -45,19 +47,44 @@ function botFolder(botId: string, name: string): string | null {
 }
 
 const revision = (instructionSha256: string, workflow: Workflow) => createHash("sha256").update(instructionSha256).update("\0").update(JSON.stringify(workflow)).digest("hex");
+const workflowHash = (workflow: Workflow) => createHash("sha256").update(JSON.stringify(workflow)).digest("hex");
+const fileTargetsMarker = z.object({ version: z.literal(1), workflowSha256: z.string().regex(/^[a-f0-9]{64}$/), targets: z.unknown() }).strict();
 
-function readAt(place: BurgerPlace, name: string, root: string): { workflow: Workflow; sha256: string; instructionSha256: string; botId?: string } | null {
+function readFileTargets(text: string, workflow: Workflow): FileTargetBindings | null {
+  const fields = readSkillFrontmatter(text)?.fields;
+  const header = text.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1] ?? "";
+  const markers = [...header.matchAll(/^[\t ]*file-targets-v1[\t ]*:/gim)];
+  if (!markers.length) return {};
+  if (markers.length !== 1 || !fields || !Object.hasOwn(fields, "file-targets-v1")) return null;
+  try {
+    const checked = fileTargetsMarker.safeParse(JSON.parse(fields["file-targets-v1"]!));
+    if (!checked.success || checked.data.workflowSha256 !== workflowHash(workflow)) return null;
+    return parseFileTargets(checked.data.targets, workflow);
+  } catch {
+    return null;
+  }
+}
+
+const bundleKey = (workflow: Workflow, fileTargets: FileTargetBindings) => JSON.stringify([workflow, Object.fromEntries(workflow.steps.filter((step) => Object.hasOwn(fileTargets, step.id)).map((step) => [step.id, fileTargets[step.id]]))]);
+
+function readAt(place: BurgerPlace, name: string, root: string): { workflow: Workflow; fileTargets: FileTargetBindings; text: string; sha256: string; instructionSha256: string; botId?: string } | null {
   if (!isSkillName(name)) return null;
   if ("everyChat" in place) {
     const entry = readSkillLibraryIndex(root)[name];
     if (!entry?.tags?.includes(WORKFLOW_TAG)) return null;
     const workflow = parsed(join(librarySkillDirectory(root, name), WORKFLOW_FILE));
-    return workflow ? { workflow, sha256: revision(entry.sha256, workflow), instructionSha256: entry.sha256, botId: burgerBotOf(entry.source) } : null;
+    const text = readLibrarySkillFile(name, root);
+    if (!workflow || text === null || createHash("sha256").update(text).digest("hex") !== entry.sha256) return null;
+    const fileTargets = readFileTargets(text, workflow);
+    return fileTargets ? { workflow, fileTargets, text, sha256: revision(entry.sha256, workflow), instructionSha256: entry.sha256, botId: burgerBotOf(entry.source) } : null;
   }
   const folder = botFolder(place.botId, name);
   const workflow = parsed(folder && join(folder, WORKFLOW_FILE));
   const entry = readManifest(place.botId)[name];
-  return workflow && entry ? { workflow, sha256: revision(entry.sha256, workflow), instructionSha256: entry.sha256, botId: place.botId } : null;
+  const text = readSkillFile(place.botId, name);
+  if (!workflow || !entry || text === null || createHash("sha256").update(text).digest("hex") !== entry.sha256) return null;
+  const fileTargets = readFileTargets(text, workflow);
+  return fileTargets ? { workflow, fileTargets, text, sha256: revision(entry.sha256, workflow), instructionSha256: entry.sha256, botId: place.botId } : null;
 }
 
 const listed = (name: string, workflow: Workflow, sha256: string, savedAt: string, botId: string | undefined): SavedWorkflow => ({
@@ -100,14 +127,9 @@ export function listWorkflowSkills(root: string = skillsLibraryRoot()): SavedWor
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
-export function readWorkflowSkill(name: string, root: string = skillsLibraryRoot()): { text: string; workflow: Workflow } | null {
+export function readWorkflowSkill(name: string, root: string = skillsLibraryRoot()): { text: string; workflow: Workflow; fileTargets: FileTargetBindings } | null {
   const found = readAt(GLOBAL, name, root);
-  if (!found) return null;
-  try {
-    return { text: readFileSync(librarySkillFilePath(name, root), "utf8"), workflow: found.workflow };
-  } catch {
-    return null;
-  }
+  return found ? { text: found.text, workflow: found.workflow, fileTargets: found.fileTargets } : null;
 }
 
 function taken(botIds: readonly string[], root: string): Set<string> {
@@ -116,11 +138,11 @@ function taken(botIds: readonly string[], root: string): Set<string> {
 
 /** Writes a checked workflow under `name` for every chat; the caller has made sure the name is free. `origin`: the bot
  * it was made with. */
-function write(name: string, workflow: Workflow, origin: string | undefined, root: string): SavedWorkflow | Failure {
+function write(name: string, workflow: Workflow, origin: string | undefined, root: string, fileTargets: FileTargetBindings = {}): SavedWorkflow | Failure {
   const body = `${JSON.stringify(workflow, null, 2)}\n`;
   if (Buffer.byteLength(body, "utf8") > WORKFLOW_MAX_BYTES) return { error: "This run is too large to save as a skill." };
   const installed = installLibrarySkill({
-    name, instructions: renderWorkflowSkillMd(name, workflow), source: origin ? burgerSource(origin) : "skill-burger", tags: [WORKFLOW_TAG],
+    name, instructions: renderWorkflowSkillMd(name, workflow, fileTargets, workflowHash(workflow)), source: origin ? burgerSource(origin) : "skill-burger", tags: [WORKFLOW_TAG],
     reviewState: "approved", files: [{ path: WORKFLOW_FILE, content: body }], root,
   });
   if ("error" in installed) return { error: installed.error };
@@ -139,14 +161,19 @@ function erase(name: string, sha256: string, root: string): { removed: true } | 
 
 /** Saves a run for every chat and every bot. `name` is the person's own, or one made from the summary, free across the
  * library and every bot's own skills; the same run saved again from the same bot is the copy already there. */
-export function saveWorkflowSkill(input: { workflow: unknown; botIds: readonly string[]; name?: string; origin?: string; savedBy?: string | null; root?: string }): SavedWorkflow | Failure {
+export function saveWorkflowSkill(input: { workflow: unknown; fileTargets?: unknown; botIds: readonly string[]; name?: string; origin?: string; savedBy?: string | null; root?: string }): SavedWorkflow | Failure {
   const root = input.root ?? skillsLibraryRoot();
   const checked = workflowSchema.safeParse(input.workflow);
   if (!checked.success) return { error: "This run can't be saved as a skill." };
+  const fileTargets = parseFileTargets(input.fileTargets === undefined ? {} : input.fileTargets, checked.data);
+  if (!fileTargets) return { error: "This run has invalid file targets." };
   const asked = input.name?.trim();
-  const same = JSON.stringify(checked.data);
+  const same = bundleKey(checked.data, fileTargets);
   if (!asked) {
-    const already = listWorkflowSkills(root).find((skill) => skill.botId === input.origin && JSON.stringify(readAt(GLOBAL, skill.name, root)?.workflow) === same);
+    const already = listWorkflowSkills(root).find((skill) => {
+      const found = readAt(GLOBAL, skill.name, root);
+      return skill.botId === input.origin && found && bundleKey(found.workflow, found.fileTargets) === same;
+    });
     if (already) return already;
   }
   const names = taken(input.botIds, root);
@@ -154,7 +181,7 @@ export function saveWorkflowSkill(input: { workflow: unknown; botIds: readonly s
     if (!isSkillName(asked)) return { error: "Use lowercase letters, numbers and hyphens for the name." };
     if (names.has(asked)) return { error: "That name is taken. Try another.", taken: true };
   }
-  const saved = write(asked || workflowSkillName(checked.data.summary, names), checked.data, input.origin, root);
+  const saved = write(asked || workflowSkillName(checked.data.summary, names), checked.data, input.origin, root, fileTargets);
   if (!("error" in saved)) setSaver(root, saved.name, input.savedBy);
   return saved;
 }
@@ -169,23 +196,25 @@ export function removeWorkflowSkill(name: string, sha256: string | undefined, ro
 }
 
 /** The burger a bot runs by this name: the one every chat uses, else (not moved yet) one of the bot's own. */
-export function findWorkflowSkill(botId: string, name: string, root: string = skillsLibraryRoot()): { workflow: Workflow; sha256: string } | null {
+export function findWorkflowSkill(botId: string, name: string, root: string = skillsLibraryRoot()): { workflow: Workflow; fileTargets: FileTargetBindings; sha256: string } | null {
   const found = readAt(GLOBAL, name, root) ?? readAt({ botId }, name, root);
-  return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
+  return found ? { workflow: found.workflow, fileTargets: found.fileTargets, sha256: found.sha256 } : null;
 }
 
 /** Puts a changed workflow in place of the copy with `sha256`, under the same name; the old copy comes back if the new
  * one can't be written. */
-export function replaceWorkflowSkill(input: { name: string; workflow: unknown; sha256: string; root?: string }): SavedWorkflow | Failure | { stale: true } {
+export function replaceWorkflowSkill(input: { name: string; workflow: unknown; fileTargets?: unknown; sha256: string; root?: string }): SavedWorkflow | Failure | { stale: true } {
   const root = input.root ?? skillsLibraryRoot();
   const checked = workflowSchema.safeParse(input.workflow);
   if (!checked.success) return { error: checked.error.issues.map((issue) => issue.message).join("; ").slice(0, 300) };
+  const fileTargets = parseFileTargets(input.fileTargets === undefined ? {} : input.fileTargets, checked.data);
+  if (!fileTargets) return { error: "This run has invalid file targets." };
   const found = readAt(GLOBAL, input.name, root);
   if (!found || found.sha256 !== input.sha256) return { stale: true };
   const gone = erase(input.name, found.sha256, root);
   if (!("removed" in gone)) return "error" in gone ? gone : { stale: true };
-  const written = write(input.name, checked.data, found.botId, root);
-  if ("error" in written) write(input.name, found.workflow, found.botId, root);
+  const written = write(input.name, checked.data, found.botId, root, fileTargets);
+  if ("error" in written) write(input.name, found.workflow, found.botId, root, found.fileTargets);
   return written;
 }
 
@@ -196,7 +225,7 @@ export function renameWorkflowSkill(input: { name: string; to: string; botIds: r
   if (!found || (input.sha256 && found.sha256 !== input.sha256)) return { stale: true };
   if (!isSkillName(input.to)) return { error: "Use lowercase letters, numbers and hyphens for the name." };
   if (taken(input.botIds, root).has(input.to)) return { error: "That name is taken. Try another.", taken: true };
-  const renamed = write(input.to, found.workflow, found.botId, root);
+  const renamed = write(input.to, found.workflow, found.botId, root, found.fileTargets);
   if ("error" in renamed) return renamed;
   const gone = erase(input.name, found.sha256, root);
   if (!("removed" in gone)) {
@@ -216,14 +245,17 @@ export function migrateBotBurgers(botIds: readonly string[], root: string = skil
     for (const skill of listSkills(botId).filter((one) => isBurgerSource(one.source))) {
       const found = readAt({ botId }, skill.name, root);
       if (!found) continue;
-      const same = JSON.stringify(found.workflow);
-      const there = listWorkflowSkills(root).find((one) => one.botId === botId && (one.name === skill.name || one.name.startsWith(`${skill.name}-`)) && JSON.stringify(readAt(GLOBAL, one.name, root)?.workflow) === same);
+      const same = bundleKey(found.workflow, found.fileTargets);
+      const there = listWorkflowSkills(root).find((one) => {
+        const existing = readAt(GLOBAL, one.name, root);
+        return one.botId === botId && (one.name === skill.name || one.name.startsWith(`${skill.name}-`)) && existing && bundleKey(existing.workflow, existing.fileTargets) === same;
+      });
       let to = there?.name;
       if (!to) {
         const names = taken([], root);
         to = skill.name;
         for (let n = 2; names.has(to); n += 1) to = `${skill.name}-${n}`;
-        const written = write(to, found.workflow, botId, root);
+        const written = write(to, found.workflow, botId, root, found.fileTargets);
         if ("error" in written) continue;
       }
       const gone = removeSkill(botId, skill.name);
