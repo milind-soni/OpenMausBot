@@ -10678,6 +10678,8 @@
   "native.dialog.mic.deny": "Não permitir",
   "native.dialog.mic.title": "Permitir que “{name}” use o microfone?",
   "native.dialog.mic.detail": "{host} quer ouvir você em uma chamada ao vivo. Permita o acesso apenas a um servidor em que você confia. O app guarda sua resposta para esse servidor até você removê-lo usando a opção “Esquecer”.",
+  "native.point.needsAccess": "Apontar e perguntar precisa de Acessibilidade",
+  "native.point.allow": "Permitir",
   "native.dialog.forgotten.title": "Conexão esquecida; não foi possível confirmar a saída do servidor",
   "native.dialog.forgotten.detail": "O compartilhamento do computador foi interrompido. Revogue a sessão deste app para computador nesse servidor quando ele estiver acessível novamente.",
   "native.dialog.unreachable.title": "Não foi possível acessar {name}",
