@@ -1,3 +1,4 @@
+import { registerPathDir, resetPathCacheForTests } from "../env-path.ts";
 // Claude turns on the fake CLI, part 2; the fixture is server/testing/claude-driver-turns.ts.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -308,6 +309,33 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(text).toContain("<system-reminder>");
     expect(text).toContain("likes tea");
     expect(text.endsWith("hi")).toBe(true);
+  });
+
+  it("rebuilds an unknown recorded prompt when the CLI changes after resume planning", async () => {
+    const newer = join(fx.scratch, "resume-newer"), older = join(fx.scratch, "resume-older");
+    for (const [dir, version] of [[newer, "2.1.321"], [older, "2.1.197"]]) {
+      mkdirSync(dir);
+      const script = `#!/usr/bin/env node\nprocess.env.FAKE_CLAUDE_VERSION = ${JSON.stringify(version)};\nimport(${JSON.stringify(new URL("../testing/fake-claude-cli.ts", import.meta.url).href)});\n`;
+      writeFileSync(join(dir, "claude.js"), script);
+      if (process.platform === "win32") writeFileSync(join(dir, "claude.CMD"), `@echo off\r\n"${process.execPath.replaceAll("%", "%%")}" "%~dp0\\claude.js" %*\r\n`);
+      else writeFileSync(join(dir, "claude"), script, { mode: 0o755 });
+    }
+    writeFileSync(join(fx.scratch, "previous-session.txt"), "old system prompt");
+    try {
+      resetPathCacheForTests();
+      registerPathDir(newer);
+      await fx.create(undefined, { FAKE_CLAUDE_PROMPT_STATE: fx.scratch, FAKE_CLAUDE_TOOL_CALLS: "[]" }, { cli: "claude" });
+      await fx.instance.snapshot();
+      expect(fx.instance.adapter.capabilities.strictResume).toBe(true);
+      registerPathDir(older);
+      expect(fx.instance.adapter.capabilities.strictResume).toBe(false);
+      const sent = await fx.instance.adapter.sendTurn({ threadId: "t-switch-resume", text: "continue", system: "new system prompt", resumeCursor: "previous-session", resumeRefreshesPrompt: true, recoveryText: "earlier conversation and continue" });
+      expect(await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === sent.turnId)).toMatchObject({ ok: true });
+      expect(fx.recorder.events.filter((e) => e.type === "item.completed" && e.turnId === sent.turnId && e.itemType === "assistant_text")).toMatchObject([{ text: "new system prompt" }]);
+      expect(fx.recorder.events.find((e) => e.type === "session.started" && e.turnId === sent.turnId)).toMatchObject({ rebuilt: true });
+    } finally {
+      resetPathCacheForTests();
+    }
   });
 
   it("refreshes a resumed session's recorded prompt on every turn when the CLI supports it", async () => {

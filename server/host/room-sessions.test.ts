@@ -309,7 +309,7 @@ describe("room sessions: a member's own session", () => {
     expect(second.result).toStrictEqual({
       mode: "resume",
       text: `${CLOCK}\n\n${NOTE}\nOmkar: Trim the middle. CHARLIE\n\n(Reply to the conversation above as Editor.)`,
-      send: { resumeCursor: "S1", recoveryText: r.full(second) },
+      send: { resumeCursor: "S1", recoveryText: r.full(second), resumeRefreshesPrompt: true },
     });
     // If the driver has to rebuild, it rebuilds from the whole turn.
     expect(second.result.send.recoveryText).toContain("Omkar: Cut the intro. ALPHA\nEditor: Intro cut. BRAVO\nOmkar: Trim the middle. CHARLIE");
@@ -502,7 +502,7 @@ describe("room sessions: when a record is not trusted", () => {
     r.finish(reset, "S2", { reply: "Fresh." });
     r.say("Tighten the outro.");
     const next = r.dispatch("editor");
-    expect(next.result.send).toStrictEqual({ resumeCursor: "S2", recoveryText: r.full(next) });
+    expect(next.result.send).toStrictEqual({ resumeCursor: "S2", recoveryText: r.full(next), resumeRefreshesPrompt: true });
     expect(r.body(next)).toBe(`${NOTE}\nOmkar: Tighten the outro.`);
   });
 
