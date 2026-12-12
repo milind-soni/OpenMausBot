@@ -9,7 +9,6 @@ import type { BotButton } from "@/lib/bot-button";
 export function PointSendControls({ canSend, onSend, button }: { canSend: boolean; onSend: () => void; button: BotButton }) {
   return (
     <>
-      {/* Voice comes with the next part of Point and ask; the mic shows where it will be. */}
       <button type="button" disabled aria-label={t("point.card.voice")} title={t("point.card.voice")}
         className={cn("flex shrink-0 items-center justify-center disabled:opacity-60", SIMPLE_CONTROL)}>
         <Mic size={14} aria-hidden="true" />
