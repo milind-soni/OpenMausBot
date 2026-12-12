@@ -284,6 +284,7 @@ describe("one place holds several links", () => {
     expect(record.links[keyOf("cloud")]).toMatchObject({ role: "dialer", kind: "cloud", origin: cloudOrigin });
 
     await computer.handOff("writer", call(["Builder"], "Build the page"));
+    await until(() => server.runs.length === 1, "the server starts the computer's work");
     await server.handOff("builder", call(["Analyst"], "Count the orders"));
     await until(() => computer.results.length === 1 && server.results.length === 1, "both results are back");
     expect(server.runs[0]).toEqual({ botId: "builder", text: "Build the page" });

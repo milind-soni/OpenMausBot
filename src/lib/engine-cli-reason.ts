@@ -7,6 +7,7 @@ const MESSAGE_KEY: Record<EngineCliReasonCode, LocaleKey> = {
   "cli-not-installed-recheck": "engineCliReason.cliNotInstalledRecheck",
   "cli-not-found": "engineCliReason.cliNotFound",
   "cli-not-executable-recheck": "engineCliReason.cliNotExecutableRecheck",
+  "cli-outside-box-mounts": "engineCliReason.cliOutsideBoxMounts",
   "cli-version-timeout": "engineCliReason.cliVersionTimeout",
   "cli-version-check-failed": "engineCliReason.cliVersionCheckFailed",
   "cli-version-empty": "engineCliReason.cliVersionEmpty",
@@ -24,7 +25,7 @@ const MESSAGE_KEY: Record<EngineCliReasonCode, LocaleKey> = {
 export function localizedEngineCliReason(text: string, code: EngineCliReason | undefined, appName = productName()): string {
   const key = code && Object.hasOwn(MESSAGE_KEY, code.code) ? MESSAGE_KEY[code.code] : undefined;
   if (!key) return text;
-  const { cli, engineName, seconds, kilobytes, exitCode, detail } = code!.params ?? {};
+  const { cli, engineName, seconds, kilobytes, exitCode, detail, roots } = code!.params ?? {};
   return t(key, {
     app: appName,
     ...(cli ? { cli } : {}),
@@ -33,5 +34,6 @@ export function localizedEngineCliReason(text: string, code: EngineCliReason | u
     ...(kilobytes != null ? { kilobytes } : {}),
     ...(exitCode != null ? { exitCode } : {}),
     ...(detail ? { detail } : {}),
+    ...(roots ? { roots } : {}),
   });
 }

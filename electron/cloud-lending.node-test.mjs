@@ -45,7 +45,7 @@ async function scratch(t) {
   return dir;
 }
 
-function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = false, timeouts = false, long = false } = {}) {
+function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = false, timeouts = false, long = false, parallel = false } = {}) {
   const json = (value, status = 200) => ({ ok: status < 400, status, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
   const state = { paired: true, environmentId: randomUUID(), sessionId: randomUUID(), connects: [], disconnects: 0, disconnectBodies: [], results: [], queue: [], waiting: null };
   const nextJob = () => new Promise(resolve => { state.waiting = resolve; });
@@ -56,7 +56,7 @@ function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = f
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
     if (route === "/api/auth/session") return state.paired ? json({ kind: "session", id: state.sessionId, scopes, ...(cloudHome ? { cloudHome: true } : {}) }) : json({ error: "unauthorized" }, 401);
-    if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(details ? { lendingDetails: true } : {}), ...(timeouts ? { commandTimeouts: true } : {}), ...(long ? { longCommands: true } : {}) } });
+    if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { sharedComputers: true, ...(details ? { lendingDetails: true } : {}), ...(timeouts ? { commandTimeouts: true } : {}), ...(long ? { longCommands: true } : {}), ...(parallel ? { parallelJobs: true } : {}) } });
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { state.connects.push(body); return json({ ok: true }); }
     if (route.endsWith("/poll")) {
@@ -64,7 +64,7 @@ function cloudHome({ cloudHome = true, scopes = ["admin", "client"], details = f
       init?.signal?.throwIfAborted();
       return json({ job });
     }
-    if (route.endsWith("/lease")) { await state.leaseHeld; return json({ active: true }); }
+    if (route.endsWith("/lease")) { state.leases = (state.leases ?? 0) + 1; await state.leaseHeld; return json({ active: true }); }
     if (route.endsWith("/result")) { state.results.push(body.result); return json({ ok: true }); }
     if (route.endsWith("/disconnect")) { state.disconnects++; state.disconnectBodies.push(body); return json({ ok: true }); }
     throw new Error(`no route ${route}`);
@@ -473,4 +473,42 @@ test("says it runs commands up to 900 seconds only to a Cloud that takes it, sin
     await connected(sharing, 1, home);
     assert.equal(home.connects[0].longCommands, long ? true : undefined);
   }
+});
+
+test("a Cloud that sends jobs side by side gets a file read while a screen action still runs, but never a second screen action, and signing out stops them all", async t => {
+  const { folderPath, home, sharing, driver, leases, setCloud } = await lendingFixture(t, { home: { parallel: true } });
+  await sharing.saveCloud(env, { folders: [{ id: randomUUID(), path: folderPath, write: false }], screen: true });
+  await connected(sharing, 1, home);
+  assert.equal(home.connects[0].parallelJobs, true);
+  home.push({ action: "computer_call", tool_name: "drag", arguments: {} });
+  await until(async () => (await readFile(driver.calls, "utf8").catch(() => "")).includes("drag"), "the drag to start");
+  home.push({ action: "read_file", folder_id: home.connects[0].folders[0].id, path: "plan.md" });
+  await until(() => home.results.length === 1, "the read beside the drag");
+  assert.notEqual(home.results[0].isError, true, home.results[0].content?.[0]?.text);
+  assert.equal(JSON.parse(home.results[0].content[0].text).content, "from the Mac");
+  home.push({ action: "computer_call", tool_name: "click", arguments: {} });
+  await until(() => home.results.length === 2, "the second screen action's answer");
+  assert.equal(home.results[1].isError, true);
+  assert.match(home.results[1].content[0].text, /busy/);
+  assert.equal(sharing.cloudState(env).busy, true, "the drag still runs");
+  const pid = Number(await readFile(driver.pid, "utf8"));
+  setCloud({ status: "signed-out", accountId: null, origin: null });
+  sharing.cloudChanged();
+  await until(() => !alive(pid), "the drag to be stopped");
+  await until(() => leases.some(entry => entry.startsWith("release:")), "the screen lease to be released");
+  assert.equal(sharing.cloudState(env).busy, false);
+});
+
+test("a Cloud that does not send jobs side by side still gets one at a time", async t => {
+  const { folderPath, home, sharing, driver } = await lendingFixture(t);
+  await sharing.saveCloud(env, { folders: [{ id: randomUUID(), path: folderPath, write: false }], screen: true });
+  await connected(sharing, 1, home);
+  assert.equal(home.connects[0].parallelJobs, undefined, "an older Cloud refuses a field it does not know");
+  home.push({ action: "computer_call", tool_name: "drag", arguments: {} });
+  await until(async () => (await readFile(driver.calls, "utf8").catch(() => "")).includes("drag"), "the drag to start");
+  home.push({ action: "read_file", folder_id: home.connects[0].folders[0].id, path: "plan.md" });
+  const leased = home.leases;
+  await until(() => home.leases >= leased + 2, "two more heartbeats of the running drag");
+  assert.equal(home.results.length, 0, "the read is never refused nor run beside the drag");
+  assert.equal(home.queue.length, 1, "the read waits for the drag");
 });

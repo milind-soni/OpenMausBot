@@ -135,7 +135,7 @@ describe("the setup card under a new bot's greeting", () => {
   });
 
   it("settles quietly, with no answer, when the person writes something else first", () => {
-    for (const text of ["What's the weather in Paris?", "/learn the inbox"]) {
+    for (const text of ["What's the weather in Paris?", "/setup watch the inbox"]) {
       const view = renderOffer(offered, [offered, { id: "u1", role: "user", kind: "text", at: 2, text } as Message]);
       expect(view.html).toContain("Pick a starting point");
       expect(view.html).not.toContain("Your answer");
