@@ -3617,6 +3617,8 @@
   "attach.downloaded": "Downloaded",
   "attach.showInFolder": "Show in folder",
   "attach.showInFinder": "Show in Finder",
+  "attach.copyPath": "Copy full path",
+  "attach.pathCopied": "Path copied",
   "attach.originalMissing": "The original file was moved or deleted",
   "attach.folderEmpty": "This folder has no files to open here",
   "attach.folderFilesAria": "Files in {name}",

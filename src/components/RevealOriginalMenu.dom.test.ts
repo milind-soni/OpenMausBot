@@ -10,6 +10,9 @@ import { ChatMarkdown } from "./ChatMarkdown";
 afterEach(() => {
   document.body.innerHTML = "";
   delete (window as { ogb?: unknown }).ogb;
+  delete (navigator as { clipboard?: unknown }).clipboard;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const ORIGINAL = "/home/me/Reports/q3.pdf";
@@ -29,6 +32,85 @@ const openMenu = (target: Element) => act(async () => {
   target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
 });
 const menuButton = () => document.querySelector<HTMLButtonElement>("[role=group] button");
+const copyButton = () => document.querySelectorAll<HTMLButtonElement>("[role=group] button")[1];
+const stubClipboard = (writeText: (text: string) => Promise<void>) =>
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+it("shows the full path above the actions, left to right and selectable", async () => {
+  (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown") };
+  const root = await mount(createElement(Attachment));
+  await openMenu(document.getElementById("attachment")!);
+  const path = document.querySelector<HTMLElement>("[role=group] p")!;
+  expect(path.textContent).toBe(ORIGINAL);
+  expect(path.getAttribute("dir")).toBe("ltr");
+  expect(path.title).toBe(ORIGINAL);
+  expect(path.className).toContain("select-text");
+  expect([...document.querySelectorAll("[role=group] button")].map(button => button.textContent)).toEqual(["Show in folder", "Copy full path"]);
+  expect(document.activeElement).toBe(menuButton());
+  act(() => root.unmount());
+});
+
+it("copies the exact path, says so for a moment and keeps the menu open", async () => {
+  const writeText = vi.fn(async () => undefined);
+  stubClipboard(writeText);
+  const revealInFolder = vi.fn(async () => "shown");
+  (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder };
+  const root = await mount(createElement(Attachment));
+  await openMenu(document.getElementById("attachment")!);
+  vi.useFakeTimers();
+  await act(async () => { copyButton().click(); });
+  expect(writeText).toHaveBeenCalledWith(ORIGINAL);
+  expect(copyButton().textContent).toBe("Path copied");
+  expect(revealInFolder).not.toHaveBeenCalled();
+  await act(async () => { vi.advanceTimersByTime(1200); });
+  expect(copyButton().textContent).toBe("Copy full path");
+  act(() => root.unmount());
+});
+
+it("starts each opening of the menu without the last copy's confirmation", async () => {
+  stubClipboard(vi.fn(async () => undefined));
+  (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown") };
+  const other = "/home/me/Reports/q4.pdf";
+  function TwoAttachments() {
+    const reveal = useRevealOriginalMenu();
+    return createElement("div", null,
+      createElement("button", { type: "button", id: "first", ...reveal.targetProps(ORIGINAL) }, "q3.pdf"),
+      createElement("button", { type: "button", id: "second", ...reveal.targetProps(other) }, "q4.pdf"),
+      reveal.menu);
+  }
+  const root = await mount(createElement(TwoAttachments));
+  await openMenu(document.getElementById("first")!);
+  await act(async () => { copyButton().click(); });
+  expect(copyButton().textContent).toBe("Path copied");
+  await openMenu(document.getElementById("second")!);
+  expect(document.querySelector("[role=group] p")!.textContent).toBe(other);
+  expect(copyButton().textContent).toBe("Copy full path");
+  await act(async () => { menuButton()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  await openMenu(document.getElementById("first")!);
+  expect(copyButton().textContent).toBe("Copy full path");
+  act(() => root.unmount());
+});
+
+it("says when the path could not be copied", async () => {
+  stubClipboard(vi.fn(async () => { throw new Error("denied"); }));
+  (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown"), copyText: vi.fn(async () => false) };
+  const root = await mount(createElement(Attachment));
+  await openMenu(document.getElementById("attachment")!);
+  await act(async () => { copyButton().click(); });
+  expect(copyButton().textContent).toBe("Could not copy");
+  act(() => root.unmount());
+});
+
+it("moves a menu that would run past the bottom of the window up until it shows", async () => {
+  (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown") };
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 190 } as DOMRect);
+  const root = await mount(createElement(Attachment));
+  await act(async () => {
+    document.getElementById("attachment")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: window.innerHeight - 20 }));
+  });
+  expect(document.querySelector<HTMLElement>("[role=group]")!.style.top).toBe(`${window.innerHeight - 8 - 190}px`);
+  act(() => root.unmount());
+});
 
 it("gives focus back to the attachment when Escape closes the menu", async () => {
   (window as { ogb?: unknown }).ogb = { platform: "linux", revealInFolder: vi.fn(async () => "shown") };
