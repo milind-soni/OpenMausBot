@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HOSTED_MCP_APPS, type HostedApp } from "@/lib/hosted-mcp-apps";
+import { publishLiveFrame } from "@/lib/live-events";
 import { setLocale } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({
@@ -152,6 +153,17 @@ describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("The $label card
       await act(async () => testRequest!.resolve({ ok: true, tools: [{ name: "any" }] }));
       await settle();
       expect(calls("PATCH")).toEqual([[`/api/mcp/servers/${app.id}`, { enabled: true }]]);
+    });
+
+    it("keeps Cancel and the sign-in status on the server signing in when another one at the same address connects", async () => {
+      servers.push(listing(app, { name: `${app.id}-2`, auth: "signed-in" }));
+      await connect();
+      servers[1]!.enabled = true;
+      await act(async () => publishLiveFrame({ kind: "mcp.changed" }));
+      await settle();
+      expect(card(app).querySelector('[aria-label="Connected"]')).not.toBeNull();
+      expect(button(app, "Cancel")).toBeTruthy();
+      expect(card(app).querySelector('[role="status"]')?.textContent).toContain(`Loading ${app.label}’s tools`);
     });
 
     it("leaves the other hosted apps' buttons alone while this one signs in", async () => {
