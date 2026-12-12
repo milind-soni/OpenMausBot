@@ -21,13 +21,6 @@ before, and so does every read in a guest's turn, since a bot's folder holds its
 owner's memory. On a Cloud the bot's box also shows it its own `SOUL.md`,
 read-only.
 
-**Files you attached to the conversation are read the same way.** Each one
-counts by its own path in the upload store (or the conversation's own read-only
-copy on a Cloud), never the whole store and never another conversation's
-upload. Looking inside an attached zip also never asks: `unzip -l`, `unzip -p`,
-`unzip -t`, `unzip -Z` and `zipinfo`, which list it or write a member to the
-output. Extracting it to disk, or changing it, still asks.
-
 Every bot and conversation starts at **Full access**, the default T3 Code uses
 too: each engine runs in its own most permissive mode, and a real question or
 a missing credential still reaches you. That covers a bot made in New bot,
@@ -253,6 +246,16 @@ the sending conversation's own when the hand-off opens that thread (above), and
 the thread's own when it reuses one. A consultation (`consult: true`)
 answers from what the teammate knows and acts on nothing, so no level travels
 with it. Questions and missing credentials still reach you.
+
+## Files you attached
+
+A bot reads the files you attached to its conversation the way it reads its own
+files: at any level, with no card, except in a guest's turn. Each one counts by
+its own path in the upload store (or the conversation's own read-only copy on a
+Cloud), never the whole store and never another conversation's upload. Looking inside an attached zip
+also never asks: `unzip -l`, `unzip -p`, `unzip -t`, `unzip -Z` and `zipinfo`,
+which list it or write a member to the output. Extracting it to disk, or
+changing it, still asks.
 
 ## Answering a request
 
