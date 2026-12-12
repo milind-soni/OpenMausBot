@@ -11272,6 +11272,8 @@
   "serverError.mcp.addressAsText": "Send the MCP server address as text.",
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",
   "serverError.attachment.alreadyInMessage": "This file is already in a message, so it stays.",
+  "serverError.attachment.storageFull": "attachments storage is full ({limit} limit)",
+  "serverError.attachment.storageFullClear": "attachments storage is full ({limit} limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).",
   "routines.server.backupSignedOut": "Starting again on the backup AI: this bot's AI is signed out",
   "routines.server.busyTooLong": "Did not run: the bot was busy for more than {minutes} minutes",
   "routines.server.overLimit": "Stopped: this run ran longer than the {hours}-hour limit",

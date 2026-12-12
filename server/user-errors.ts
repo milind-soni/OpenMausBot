@@ -262,6 +262,9 @@ export const USER_ERROR = {
   "serverError.mcp.addressAsText": "Send the MCP server address as text.",
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",
   "serverError.attachment.alreadyInMessage": "This file is already in a message, so it stays.",
+  "serverError.attachment.storageFull": "attachments storage is full ({limit} limit)",
+  "serverError.attachment.storageFullClear":
+    "attachments storage is full ({limit} limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).",
   "serverError.engine.signedOut": "{name} is signed out.",
   "serverError.engine.ownSignIn": "{name} runs on each person's own Claude subscription here. Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API key.",
   "serverError.engine.ownSignInShared": "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.",

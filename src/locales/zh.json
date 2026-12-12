@@ -10665,6 +10665,8 @@
   "serverError.mcp.addressAsText": "请以文本形式发送 MCP 服务地址。",
   "serverError.mcp.addressChanged": "MCP 服务地址有变化。请重新加载该服务后重试。",
   "serverError.attachment.alreadyInMessage": "这个文件已经在消息里了，所以会保留。",
+  "serverError.attachment.storageFull": "附件存储空间已满（上限 {limit}）",
+  "serverError.attachment.storageFullClear": "附件存储空间已满（上限 {limit}）。请在 设置 → 数据 → 存储 中清除旧附件（仅在高级模式中显示；开关在设置底部）。",
   "routines.server.backupSignedOut": "正在改用备用 AI 重新开始：这个机器人的 AI 已退出登录",
   "routines.server.busyTooLong": "没有运行：机器人忙碌超过了 {minutes} 分钟",
   "routines.server.overLimit": "已停止：这次运行超过了 {hours} 小时的上限",

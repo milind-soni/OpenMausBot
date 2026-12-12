@@ -10700,6 +10700,8 @@
   "serverError.mcp.addressAsText": "ส่งที่อยู่เซิร์ฟเวอร์ MCP เป็นข้อความ",
   "serverError.mcp.addressChanged": "ที่อยู่เซิร์ฟเวอร์ MCP เปลี่ยนไปแล้ว โหลดเซิร์ฟเวอร์ใหม่แล้วลองอีกครั้ง",
   "serverError.attachment.alreadyInMessage": "ไฟล์นี้อยู่ในข้อความแล้ว จึงคงไว้ที่เดิม",
+  "serverError.attachment.storageFull": "พื้นที่เก็บไฟล์แนบเต็มแล้ว (จำกัด {limit})",
+  "serverError.attachment.storageFullClear": "พื้นที่เก็บไฟล์แนบเต็มแล้ว (จำกัด {limit}) ล้างไฟล์แนบเก่าได้ที่ การตั้งค่า → ข้อมูล → พื้นที่จัดเก็บ (แสดงในโหมดขั้นสูง สวิตช์อยู่ด้านล่างสุดของการตั้งค่า)",
   "routines.server.backupSignedOut": "จะเริ่มใหม่ด้วย AI สำรอง: AI ของบอทนี้ออกจากระบบแล้ว",
   "routines.server.busyTooLong": "ไม่ได้รัน: บอทไม่ว่างนานเกิน {minutes} นาที",
   "routines.server.overLimit": "หยุดแล้ว: รอบนี้ทำงานนานเกินเพดาน {hours} ชั่วโมง",

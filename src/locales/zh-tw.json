@@ -9499,6 +9499,8 @@
   "serverError.mcp.addressAsText": "請以文字傳送 MCP 伺服器網址。",
   "serverError.mcp.addressChanged": "MCP 伺服器網址已變更。請重新載入伺服器後再試一次。",
   "serverError.attachment.alreadyInMessage": "這個檔案已在訊息中，因此會保留。",
+  "serverError.attachment.storageFull": "附件儲存空間已滿（上限 {limit}）",
+  "serverError.attachment.storageFullClear": "附件儲存空間已滿（上限 {limit}）。請在 設定 → 資料 → 儲存空間 中清除舊附件（僅在進階模式中顯示；開關在設定底部）。",
   "routines.server.backupSignedOut": "改用備用 AI 重新開始：這個機器人的 AI 已登出",
   "approval.applied.waitFollowUp": "接著 {name} 將會：{followUp}",
   "chat.notice.waitDone.urlContains": "{label}：完成。{url} 現在顯示「{text}」。",

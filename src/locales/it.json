@@ -10666,6 +10666,8 @@
   "serverError.mcp.addressAsText": "Invia l'indirizzo del server MCP come testo.",
   "serverError.mcp.addressChanged": "L'indirizzo del server MCP è cambiato. Ricarica il server e riprova.",
   "serverError.attachment.alreadyInMessage": "Questo file è già in un messaggio, quindi rimane.",
+  "serverError.attachment.storageFull": "lo spazio per gli allegati è pieno (limite {limit})",
+  "serverError.attachment.storageFullClear": "lo spazio per gli allegati è pieno (limite {limit}). Elimina gli allegati vecchi in Impostazioni → Dati → Spazio (visibile in Modalità avanzata; l'interruttore è in fondo alle Impostazioni).",
   "routines.server.backupSignedOut": "Riavvio sull'AI di riserva: l'AI di questo bot è disconnessa",
   "routines.server.busyTooLong": "Non eseguito: il bot è stato occupato per più di {minutes} minuti",
   "routines.server.overLimit": "Interrotta: questa esecuzione ha superato il limite di {hours} ore",
