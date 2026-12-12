@@ -90,6 +90,16 @@ async function fixture(seen: (person: string, threadId: string) => boolean = () 
 }
 
 describe("local apps", () => {
+  it("refuses a valid save without replacing a damaged catalog", async () => {
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(localAppsFile(DATA_DIR), "{");
+    const { page, save } = await fixture();
+    const result = await save(page());
+    expect(result.status).toBe(503);
+    expect(result.body.error).toContain("local-apps.json");
+    expect(readFileSync(localAppsFile(DATA_DIR), "utf8")).toBe("{");
+  });
+
   it("saves a page as an app with its title, and saving it again answers with the same app", async () => {
     const { page, save, call } = await fixture();
     const messageId = page();

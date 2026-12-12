@@ -35,9 +35,7 @@ export interface LocalAppRecord {
 
 export const localAppsFile = (dataDir: string) => join(dataDir, "local-apps.json");
 
-function readRecords(file: string): LocalAppRecord[] {
-  return readFile(file) ?? [];
-}
+export const CATALOG_UNREADABLE = "Repair or restore local-apps.json, then restart OpenMausBot before changing saved apps.";
 
 /** null when the file is there but isn't one this build reads. */
 function readFile(file: string): LocalAppRecord[] | null {
@@ -50,21 +48,29 @@ function readFile(file: string): LocalAppRecord[] | null {
   try {
     const parsed = JSON.parse(text) as { version?: unknown; apps?: unknown };
     if (parsed.version !== 1 || !Array.isArray(parsed.apps)) return null;
-    return parsed.apps.filter((app): app is LocalAppRecord => typeof app?.id === "string" && LOCAL_APP_ID.test(app.id) &&
+    const valid = parsed.apps.every((app): app is LocalAppRecord => typeof app?.id === "string" && LOCAL_APP_ID.test(app.id) &&
       typeof app.name === "string" && typeof app.botId === "string" && typeof app.threadId === "string" && typeof app.messageId === "string" &&
       Array.isArray(app.versions) && app.versions.length > 0 && app.versions.every((version: LocalAppVersion) => typeof version?.doc === "string" && DOC.test(version.doc) && Number.isInteger(version.rev)));
+    return valid ? parsed.apps : null;
   } catch {
     return null;
   }
 }
 
-/** Every document a saved app keeps, read from its file: the app-docs sweep keeps them however the chat changed. */
+function readDocRefs(dataDir: string): string[] | null {
+  return readFile(localAppsFile(dataDir))?.flatMap((app) => app.versions.map((version) => version.doc)) ?? null;
+}
+
 export function localAppDocRefs(dataDir: string): string[] {
-  return readRecords(localAppsFile(dataDir)).flatMap((app) => app.versions.map((version) => version.doc));
+  return readDocRefs(dataDir) ?? [];
 }
 
 /** The chat's documents and the saved apps' together: what the app-docs sweep must keep. */
-export const withLocalAppDocs = (dataDir: string) => (): string[] => [...appDocRefs(), ...localAppDocRefs(dataDir)];
+export const withLocalAppDocs = (dataDir: string) => (): string[] => {
+  const refs = readDocRefs(dataDir);
+  if (!refs) throw new Error(CATALOG_UNREADABLE);
+  return [...appDocRefs(), ...refs];
+};
 
 /** The newest versions, the pinned one always among them. */
 export function keptVersions(versions: readonly LocalAppVersion[], pinnedRev?: number): LocalAppVersion[] {
@@ -86,6 +92,10 @@ export class LocalAppsStore {
     const read = readFile(this.file);
     this.readable = read !== null;
     this.records = read ?? [];
+  }
+
+  private assertReadable(): void {
+    if (!this.readable) throw new Error(CATALOG_UNREADABLE);
   }
 
   private save(): void {
@@ -114,6 +124,7 @@ export class LocalAppsStore {
   }
 
   add(input: Omit<LocalAppRecord, "id" | "createdAt" | "updatedAt">, now = Date.now()): LocalAppRecord {
+    this.assertReadable();
     const record: LocalAppRecord = { ...input, id: `la_${randomBytes(12).toString("base64url")}`, versions: keptVersions(input.versions), createdAt: now, updatedAt: now };
     this.records = [record, ...this.records];
     this.save();
@@ -122,6 +133,7 @@ export class LocalAppsStore {
 
   /** After the apps already here, as many as there is room for. */
   append(records: readonly LocalAppRecord[]): void {
+    this.assertReadable();
     const room = records.filter((record) => !this.get(record.id)).slice(0, Math.max(0, LOCAL_APPS_MAX - this.records.length));
     if (!room.length) return;
     this.records = [...this.records, ...room.map((record) => ({ ...record, versions: keptVersions(record.versions) }))];
@@ -129,6 +141,7 @@ export class LocalAppsStore {
   }
 
   update(id: string, change: (record: LocalAppRecord) => LocalAppRecord, now = Date.now()): LocalAppRecord | null {
+    this.assertReadable();
     const index = this.records.findIndex((record) => record.id === id);
     if (index === -1) return null;
     const changed = change(this.records[index]!);
@@ -142,6 +155,7 @@ export class LocalAppsStore {
   }
 
   remove(id: string): boolean {
+    this.assertReadable();
     const before = this.records.length;
     this.records = this.records.filter((record) => record.id !== id);
     if (this.records.length === before) return false;

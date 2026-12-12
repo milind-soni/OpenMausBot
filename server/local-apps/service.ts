@@ -9,7 +9,7 @@ import { createPageFiles, PAGE_FILES_PREFIX, type PageFilesViewer } from "../pag
 import type { Message, StoreChange } from "../store.ts";
 import type { MausColor } from "../../shared/wire.ts";
 import { rememberRemovedStarter, seedStarterApps, type StarterSource } from "./starters.ts";
-import { LocalAppsStore, type LocalAppRecord, type LocalAppVersion } from "./store.ts";
+import { CATALOG_UNREADABLE, LocalAppsStore, type LocalAppRecord, type LocalAppVersion } from "./store.ts";
 
 /** Where a saved folder page's files load from. They answer while the app still keeps that version, whatever became of
  * the chat it came from. */
@@ -24,7 +24,7 @@ export interface LocalAppsChat {
   onChange?(listener: (change: StoreChange) => void): () => void;
 }
 
-export type SaveRefusal = { ok: false; status: 404 | 409 | 507; error: string };
+export type SaveRefusal = { ok: false; status: 404 | 409 | 503 | 507; error: string };
 
 const NOT_HERE = "That page is not in this conversation.";
 
@@ -133,6 +133,7 @@ export function createLocalApps(deps: {
       if (!row || (row.from && row.from.botId !== botId)) return { ok: false, status: 404, error: NOT_HERE };
       if (row.app.source !== "html") return { ok: false, status: 409, error: "Only a page a bot made can be saved as an app." };
       if (!row.app.doc) return { ok: false, status: 409, error: "This page isn't stored, so it can't be saved as an app." };
+      if (!store.readable) return { ok: false, status: 503, error: CATALOG_UNREADABLE };
       const existing = store.fromPage(threadId, messageId, owner);
       if (existing) return { ok: true, app: followRow(existing), created: false };
       if (store.full()) return { ok: false, status: 507, error: "There are too many saved apps here. Remove one first." };
