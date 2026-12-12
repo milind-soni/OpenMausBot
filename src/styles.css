@@ -1951,7 +1951,7 @@ body {
 }
 [data-settings-look] [data-switch] > span {
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   background: #fff;
@@ -1959,7 +1959,7 @@ body {
   transition-duration: 150ms;
 }
 [data-settings-look] [data-switch][aria-checked="true"] > span {
-  left: 14px;
+  inset-inline-start: 14px;
   background: var(--switch-knob-on);
 }
 /* One button family in Settings: 28 tall pills, 13/20 500; secondary on a 5% ink fill. */

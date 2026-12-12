@@ -19,6 +19,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
   const showThreads = useShowThreads();
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const q = query.trim();
 
   useEffect(() => {
@@ -39,7 +40,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
       alive = false;
       clearTimeout(t);
     };
-  }, [q]);
+  }, [q, retry]);
 
   if (q.length < MIN_QUERY) return null;
 
@@ -54,10 +55,14 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
 
   return (
     <div className="mt-2 border-t border-hairline/40 pt-2">
-      <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-secondary">
+      <div role="status" aria-atomic="true" className="px-3 pb-1 text-[12px] font-medium text-ink-secondary">
         {hits ? t("search.messagesCount", { count: `${hits.length}${hits.length === 40 ? "+" : ""}` }) : t("search.messages")}
       </div>
-      {error && <div className="px-3 py-2 text-[13px] text-danger">{t("search.failed", { error })}</div>}
+      {error && <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px] text-danger">
+        <span className="min-w-0 break-words">{t("search.failed", { error })}</span>
+        <button type="button" className="ui-button ui-button-sm" onClick={() => setRetry((value) => value + 1)}>{t("common.tryAgain")}</button>
+      </div>}
+      {!hits && !error && <div role="status" className="px-3 py-3 text-[13px] text-ink-secondary">{t("chat.find.searching")}</div>}
       {hits && hits.length === 0 && !error && <div className="px-3 py-3 text-[13px] text-ink-secondary">{t("search.noMatch", { query: q })}</div>}
       {hits?.map((hit) => {
         const bot = hit.botId ? bots.find((b) => b.id === hit.botId) : undefined;
@@ -66,9 +71,10 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
         const after = hit.snippet.slice(hit.matchStart + hit.matchLength);
         return (
           <button
+            type="button"
             key={`${hit.threadId}:${hit.messageId}`}
             onClick={() => void land(hit)} {...(hit.botId && !showThreads ? readAheadIntent(hit.botId, hit.threadId) : {})}
-            className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-raised/60"
+            className="flex w-full items-start gap-2.5 rounded-md px-3 py-2 text-start hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06]"
           >
             {bot ? (
               <BotAvatar bot={bot} state="idle" size={26} animated={false} />
@@ -77,19 +83,19 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
             )}
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-1.5 text-[12px] text-ink-secondary">
-                <span className="truncate font-medium text-ink">{hit.from ?? hit.name}</span>
-                {hit.task ? <span className="truncate">· {hit.task}</span> : null}
-                <span className="ml-auto shrink-0 tabular-nums">{formatTime(hit.at)}</span>
+                <span title={hit.from ?? hit.name} className="truncate font-medium text-ink">{hit.from ?? hit.name}</span>
+                {hit.task ? <span title={hit.task} className="truncate">· {hit.task}</span> : null}
+                <span className="ms-auto shrink-0 tabular-nums">{formatTime(hit.at)}</span>
               </span>
               <span dir="auto" className={cn("mt-0.5 line-clamp-2 text-[13px] leading-snug", hit.role === "user" ? "text-ink" : "text-ink-secondary")}>
-                {hit.kind === "activity" && <Wrench size={11} className="mr-1 inline text-ink-secondary" />}
+                {hit.kind === "activity" && <Wrench size={14} aria-hidden="true" className="me-1 inline text-ink-secondary" />}
                 {before}
                 <mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{match}</mark>
                 {after}
               </span>
               {!hit.onActivePath && (
-                <span className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-secondary">
-                  <GitBranch size={10} /> {t("search.otherVersion")}
+                <span className="mt-0.5 flex items-center gap-1 text-[12px] text-ink-secondary">
+                  <GitBranch size={14} aria-hidden="true" /> {t("search.otherVersion")}
                 </span>
               )}
             </span>

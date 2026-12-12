@@ -14,26 +14,38 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
   const dispatch = storeRef.dispatch;
   const showThreads = useShowThreads();
   const inputRef = useRef<HTMLInputElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const requestRef = useRef(0);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [index, setIndex] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
     inputRef.current?.select();
   }, []);
 
+  const close = () => {
+    onClose();
+    if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus({ preventScroll: true });
+  };
+
   useEffect(() => {
     const trimmed = query.trim();
     const request = ++requestRef.current;
+    setFailed(false);
     if (!trimmed) {
       setHits([]);
       setIndex(0);
       setLoading(false);
       return;
     }
+    setHits([]);
+    setIndex(0);
     setLoading(true);
     const timer = window.setTimeout(() => {
       void api(`/api/search?q=${encodeURIComponent(trimmed)}&limit=100&threadId=${encodeURIComponent(threadId)}`)
@@ -42,17 +54,17 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
           setHits(Array.isArray(body?.hits) ? body.hits : []);
           setIndex(0);
         })
-        .catch((error) => {
+        .catch(() => {
           if (request !== requestRef.current) return;
           setHits([]);
-          dispatch({ type: "error", message: error instanceof Error ? error.message : t("chat.find.failed") });
+          setFailed(true);
         })
         .finally(() => {
           if (request === requestRef.current) setLoading(false);
         });
     }, 180);
-    return () => window.clearTimeout(timer);
-  }, [dispatch, query, threadId]);
+    return () => { window.clearTimeout(timer); requestRef.current++; };
+  }, [query, threadId, retry]);
 
   const land = (next: number) => {
     const hit = hits[next];
@@ -79,7 +91,7 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
     );
   };
   const move = (delta: number) => {
-    if (!hits.length) return;
+    if (loading || !hits.length) return;
     land((index + delta + hits.length) % hits.length);
   };
 
@@ -89,64 +101,79 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
   }, [hits]);
 
   return (
-    <div className="w-full px-5 pb-2">
-      <div className="flex items-center gap-1.5 rounded-xl border border-hairline/50 bg-panel px-2 py-1.5 shadow-sm focus-within:border-focus">
-        <Search size={15} className="shrink-0 text-ink-secondary" />
-        <input
-          ref={inputRef}
-          dir="auto"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
-            if (event.key === "Escape") {
-              event.preventDefault();
-              onClose();
-            } else if (event.key === "Enter") {
-              event.preventDefault();
-              move(event.shiftKey ? -1 : 1);
-            }
-          }}
-          placeholder={t("chat.find.placeholder")}
-          aria-label={t("chat.find.placeholder")}
-          className="min-w-0 flex-1 bg-transparent px-1 text-[13px] text-ink outline-none placeholder:text-ink-tertiary"
-        />
-        <span className="min-w-[58px] text-right text-[12px] tabular-nums text-ink-secondary">
-          {loading
-            ? t("chat.find.searching")
-            : query.trim()
-              ? hits.length
-                ? t("chat.find.position", { index: index + 1, count: hits.length })
-                : t("chat.find.noResults")
-              : ""}
-        </span>
-        <button
-          type="button"
-          onClick={() => move(-1)}
-          disabled={!hits.length}
-          aria-label={t("chat.find.previous")}
-          className="rounded-md p-1 text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-30"
-        >
-          <ChevronUp size={15} />
-        </button>
-        <button
-          type="button"
-          onClick={() => move(1)}
-          disabled={!hits.length}
-          aria-label={t("chat.find.next")}
-          className="rounded-md p-1 text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-30"
-        >
-          <ChevronDown size={15} />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={t("chat.find.close")}
-          className="rounded-md p-1 text-ink-secondary hover:bg-raised hover:text-ink"
-        >
-          <X size={15} />
-        </button>
+    <div className="w-full px-3 pb-2 sm:px-5" onKeyDown={(event) => {
+      if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
+    }}>
+      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-hairline bg-panel p-1 focus-within:border-focus">
+        <div className="flex min-w-0 flex-[1_1_8rem] items-center gap-2 ps-2">
+          <Search size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+          <input
+            ref={inputRef}
+            dir="auto"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+              } else if (event.key === "Enter") {
+                event.preventDefault();
+                move(event.shiftKey ? -1 : 1);
+              }
+            }}
+            placeholder={t("chat.find.placeholder")}
+            aria-label={t("chat.find.placeholder")}
+            className="h-8 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary"
+          />
+        </div>
+        <div className="ms-auto flex shrink-0 items-center gap-1">
+          <span role="status" aria-atomic="true" className="min-w-[58px] px-1 text-end text-[12px] tabular-nums text-ink-secondary">
+            {loading
+              ? t("chat.find.searching")
+              : query.trim() && !failed
+                ? hits.length
+                  ? t("chat.find.position", { index: index + 1, count: hits.length })
+                  : t("chat.find.noResults")
+                : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => move(-1)}
+            disabled={loading || !hits.length}
+            aria-label={t("chat.find.previous")}
+            title={t("chat.find.previous")}
+            className="ui-icon-button ui-button-ghost shrink-0 touch:min-h-10 touch:min-w-10"
+          >
+            <ChevronUp size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => move(1)}
+            disabled={loading || !hits.length}
+            aria-label={t("chat.find.next")}
+            title={t("chat.find.next")}
+            className="ui-icon-button ui-button-ghost shrink-0 touch:min-h-10 touch:min-w-10"
+          >
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={close}
+            aria-label={t("chat.find.close")}
+            title={t("chat.find.close")}
+            className="ui-icon-button ui-button-ghost shrink-0 touch:min-h-10 touch:min-w-10"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
       </div>
+      {failed && <div role="status" className="flex flex-wrap items-center gap-2 px-2 pt-2 text-[13px] text-danger">
+        <span>{t("chat.find.failed")}</span>
+        <button type="button" className="ui-button ui-button-sm" onClick={() => setRetry((value) => value + 1)}>{t("common.tryAgain")}</button>
+      </div>}
     </div>
   );
 }
