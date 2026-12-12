@@ -113,6 +113,35 @@ describe("claudeCanUseTool", () => {
     expect(opened).toEqual([]);
   });
 
+  const wholeTool = (toolName: string) => ({ type: "addRules", rules: [{ toolName }], behavior: "allow", destination: "session" });
+
+  it("allows the whole tool for the session on Always, next to the CLI's suggestions", async () => {
+    const { asks, opened } = harness();
+    const canUseTool = claudeCanUseTool(asks);
+    const suggested = [{ type: "addRules" as const, rules: [{ toolName: "Write", ruleContent: "src/**" }], behavior: "allow" as const, destination: "session" as const }];
+    const withSuggestions = canUseTool("Write", { file_path: "src/a.ts" }, { signal: signal(), suggestions: suggested, toolUseID: "tu-1" } as never);
+    asks.answer(opened[0]!.id, "allow", undefined, true);
+    await expect(withSuggestions).resolves.toMatchObject({ behavior: "allow", updatedPermissions: [...suggested, wholeTool("Write")] });
+    const mcp = canUseTool("mcp__notes__search", { q: "x" }, { signal: signal(), toolUseID: "tu-2" } as never);
+    asks.answer(opened[1]!.id, "allow", undefined, true);
+    await expect(mcp).resolves.toMatchObject({ behavior: "allow", updatedPermissions: [wholeTool("mcp__notes__search")] });
+  });
+
+  it("never widens a shell past the CLI's own command rules on Always", async () => {
+    const { asks, opened } = harness();
+    const canUseTool = claudeCanUseTool(asks);
+    const prefix = [{ type: "addRules" as const, rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow" as const, destination: "session" as const }];
+    const withPrefix = canUseTool("Bash", { command: "npm test" }, { signal: signal(), suggestions: prefix, toolUseID: "tu-1" } as never);
+    asks.answer(opened[0]!.id, "allow", undefined, true);
+    await expect(withPrefix).resolves.toEqual({ behavior: "allow", updatedInput: { command: "npm test" }, updatedPermissions: prefix });
+    const noSuggestions = canUseTool("Bash", { command: "git status" }, { signal: signal(), toolUseID: "tu-2" } as never);
+    asks.answer(opened[1]!.id, "allow", undefined, true);
+    await expect(noSuggestions).resolves.toEqual({ behavior: "allow", updatedInput: { command: "git status" } });
+    const powershell = canUseTool("PowerShell", { command: "dir" }, { signal: signal(), toolUseID: "tu-3" } as never);
+    asks.answer(opened[2]!.id, "allow", undefined, true);
+    await expect(powershell).resolves.toEqual({ behavior: "allow", updatedInput: { command: "dir" } });
+  });
+
   it("hands the CLI's own suggested rules back only on Always", async () => {
     const { asks, opened } = harness();
     const canUseTool = claudeCanUseTool(asks);

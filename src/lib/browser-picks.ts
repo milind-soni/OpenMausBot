@@ -6,8 +6,8 @@ import { draftAttachmentNames, hasDraftComposer, offerDraftFiles, useDraftFileOf
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
-import type { PointCaptureView, PointMainMessage, PointPictureView } from "../../shared/point-and-ask";
-import { sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import type { PointCaptureView, PointMainMessage, PointPictureView, PointWordsView } from "../../shared/point-and-ask";
+import { clipSaid, sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
 import { pictureName } from "./point-chat";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
@@ -177,7 +177,21 @@ export async function takeCapture(view: PointCaptureView): Promise<boolean> {
     return false;
   }
   takenCaptures.set(view.id, { target, chip: chip.id, name });
+  spokenChips.set(view.id, { threadId: target.threadId, chip: chip.id });
+  for (const old of [...spokenChips.keys()].slice(0, -32)) spokenChips.delete(old);
   return true;
+}
+
+/** A taken capture's chip, by the capture's number, for the words heard after it. */
+const spokenChips = new Map<number, { threadId: string; chip: string }>();
+
+/** What was said while a taken capture was drawn joins its chip, and so the message. */
+export function takeCaptureWords({ id, said }: PointWordsView): void {
+  const spoken = spokenChips.get(id);
+  spokenChips.delete(id);
+  const list = spoken ? picks[spoken.threadId] : undefined;
+  if (!spoken || !list?.some((pick) => pick.id === spoken.chip)) return;
+  set({ ...picks, [spoken.threadId]: list.map((pick) => (pick.id === spoken.chip && pick.kind === "screen" ? { ...pick, said: clipSaid(said) } : pick)) });
 }
 
 /** The picture of a taken capture joins the message while its chip is there. A capture with no picture keeps its chip
@@ -192,6 +206,7 @@ export async function takeCapturePicture(picture: PointPictureView): Promise<voi
 function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
   if (message.kind === "capture") return takeCapture(message.value);
   if (message.kind === "picture") void takeCapturePicture(message.value);
+  else if (message.kind === "words") takeCaptureWords(message.value);
   else {
     const taken = takenCaptures.get(message.value.id);
     takenCaptures.delete(message.value.id);

@@ -13,7 +13,7 @@ const STEADY_MS = 60_000;
  * there is none. `onEvent(event)`: each event the helper sends (point-protocol.mjs). `onStart()`: a helper is running,
  * ready for its first commands.
  */
-export function createPointerHelper({ spawn, binary, ownerPid = process.pid, args = [], onEvent, onStart = () => {}, log = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, delays = RESTART_DELAYS_MS }) {
+export function createPointerHelper({ spawn, binary, ownerPid = process.pid, args = [], onEvent, onStart = () => {}, onStop = () => {}, log = () => {}, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, delays = RESTART_DELAYS_MS }) {
   let child = null, wanted = false, timer = null, failures = 0, startedAt = 0, starting = null;
 
   const schedule = () => {
@@ -60,6 +60,7 @@ export function createPointerHelper({ spawn, binary, ownerPid = process.pid, arg
     proc.on("close", (code, signal) => {
       if (child !== proc) return;
       child = null;
+      onStop();
       if (!wanted) return;
       if (now() - startedAt >= STEADY_MS) failures = 0;
       log(`pointer helper stopped (${signal ?? code})`);

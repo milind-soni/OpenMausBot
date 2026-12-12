@@ -11,6 +11,7 @@ import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
+import { createPointVoice } from "./point-voice.mjs";
 
 export const POINT_PAGE = "/point";
 /** While this computer's server is still coming up; after these the flag is read again only on a switch or home change. */
@@ -94,7 +95,7 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir() }) {
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false }) {
   let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
@@ -112,7 +113,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {
@@ -125,6 +126,10 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       } else if (channel === "point-card:allow-screen") {
         askedScreen = true;
         helper.send("ask-screen-access");
+      } else if (channel === "point-card:dictate") {
+        const win = card.window();
+        if (win && localVoice && value === true) localVoice.start(win, {});
+        else if (win && localVoice) localVoice.finish(win);
       } else if (channel === "point-card:open-in-app") {
         if (ID.test(value?.botId ?? "") && ID.test(value?.threadId ?? "")) openLink(`openmausbot://thread/${encodeURIComponent(value.threadId)}?bot=${encodeURIComponent(value.botId)}`);
       }
@@ -132,8 +137,17 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   });
   const route = createPointRoute({
     BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
-    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view) },
+    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
+  const voice = localVoice && speech
+    ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
+      onPreparing: (percent) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", { percent }); } })
+    : null;
+  /** The input's own mic stops with the input. */
+  function stopCardMic() {
+    const win = card.window();
+    if (win && localVoice) localVoice.stop(win);
+  }
   const helper = createPointerHelper({
     spawn, binary: helperPath, ownerPid, log, args: devArgs,
     onStart: () => {
@@ -147,8 +161,11 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         log(`point pictures have no folder: ${error?.message ?? error}`);
       }
       card.prepare();
+      // A helper that started again forgets the hold it had: a recording for it is dropped.
+      voice?.cancelled();
     },
     onEvent: event => {
+      if (voice?.event(event)) return;
       switch (event.type) {
         case "ready":
           accessibility = event.accessibility;
@@ -170,6 +187,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "capture": {
           const id = ++captures;
           numbers.set(event.id, id);
+          voice?.captured(event, id);
           route.capture(event, { id, pick: screenPick(event), app: event.app?.name ?? null, icon: event.icon ?? null });
           break;
         }
@@ -183,6 +201,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         }
         case "escape":
           card.close();
+          break;
+        case "cancel":
+          voice?.cancelled();
           break;
         case "allow":
           openAccessibility();
@@ -283,6 +304,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       if (flagTimer) clearTimer(flagTimer);
       if (accessWatch) clearTimer(accessWatch);
       flagTimer = accessWatch = null;
+      voice?.close();
       helper.stop();
       route.clear();
       card.destroy();
