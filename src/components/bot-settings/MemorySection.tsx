@@ -34,6 +34,7 @@ import { shortPath } from "@/lib/short-path";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { roomMemoryCaptureEnabled } from "@/lib/feature-flags";
+import { isPlaceId } from "@/lib/place-chat";
 import { api, ApiError, type Bot, type ConfigStatus } from "@/state/store";
 import { Switch } from "../SettingsPrimitives";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
@@ -132,6 +133,8 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const [reviewing, setReviewing] = useState(false);
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const learnFromRooms = roomMemoryCaptureEnabled(state.config);
+  // Learning from rooms is a setting of the whole app, this computer's here: a bot of another place leaves it to its own.
+  const placed = isPlaceId(bot.id);
   const [roomsSaving, setRoomsSaving] = useState(false);
   const [roomsError, setRoomsError] = useState("");
 
@@ -314,15 +317,18 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         {overview && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-secondary" title={overview.workspacePath}>
-              {shortPath(overview.workspacePath, home)}
+              {placed ? overview.workspacePath : shortPath(overview.workspacePath, home)}
             </span>
-            <button type="button" className={buttonCls} onClick={() => void openLocation("obsidian")}>
-              {t("memory.openObsidian")}
-            </button>
-            <button type="button" className={cn(buttonCls, "inline-flex items-center gap-1.5")} onClick={() => void openLocation("folder")}>
-              <FolderOpen size={14} />
-              {t("memory.showFileManager")}
-            </button>
+            {/* A bot of another place keeps its notes on that place's own disk, which no app here opens. */}
+            {!placed && <>
+              <button type="button" className={buttonCls} onClick={() => void openLocation("obsidian")}>
+                {t("memory.openObsidian")}
+              </button>
+              <button type="button" className={cn(buttonCls, "inline-flex items-center gap-1.5")} onClick={() => void openLocation("folder")}>
+                <FolderOpen size={14} />
+                {t("memory.showFileManager")}
+              </button>
+            </>}
           </div>
         )}
       </div>
@@ -358,7 +364,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         tidying={tidying}
         onToggle={toggleUpkeep}
         onTidy={() => void tidyNow()}
-        rooms={{ enabled: learnFromRooms, saving: roomsSaving, error: roomsError, onToggle: () => void toggleRooms() }}
+        rooms={placed ? undefined : { enabled: learnFromRooms, saving: roomsSaving, error: roomsError, onToggle: () => void toggleRooms() }}
         aboutMe={advanced ? { enabled: bot.memoryLearnAboutMe !== false, onToggle: () => dispatch({ type: "updateBot", botId: bot.id, patch: { memoryLearnAboutMe: bot.memoryLearnAboutMe === false } }) } : undefined}
         model={active && bot.memoryUpkeep !== false
           ? <MemoryModelSetting key={bot.id} bot={bot} upkeep={upkeep} className="mt-3 border-t border-hairline/40" /> : undefined}

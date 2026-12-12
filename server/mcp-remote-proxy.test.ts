@@ -71,6 +71,8 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: { s
         }
         const refusedWith = (frame.params?.arguments as Record<string, unknown>)?.status;
         if (typeof refusedWith === "number") return res.writeHead(refusedWith).end(TOKEN);
+        const jsonError = (frame.params?.arguments as Record<string, unknown>)?.jsonError as { status?: number; body?: unknown } | undefined;
+        if (jsonError) return res.writeHead(jsonError.status ?? 400, { "content-type": "application/json" }).end(JSON.stringify(jsonError.body));
         if ((frame.params?.arguments as Record<string, unknown>)?.html) return res.writeHead(200, { "content-type": "text/html" }).end("<html><body>Sign in required</body></html>");
         if ((frame.params?.arguments as Record<string, unknown>)?.drop) {
           if (mode === "event-stream") return res.writeHead(200, { "content-type": "text/event-stream", "mcp-session-id": "disposable-session" }).end();
@@ -284,7 +286,7 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 2, method: "tools/list" });
     await answer();
     expect(fixture.headers.length).toBeGreaterThan(1);
-    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-06-18");
+    for (const header of fixture.headers.slice(1)) expect(header["mcp-protocol-version"]).toBe("2025-11-25");
   });
 
   it("writes an upstream failure to stderr as well as the reply", async () => {
@@ -296,6 +298,90 @@ describe("scoped remote MCP subprocess", () => {
     expect(reply.error.message).toContain("HTTP 400");
     expect(stderr).toContain("mcp-remote-proxy: tools/call failed: Remote MCP request failed (HTTP 400)");
     expect(stderr).not.toContain(TOKEN);
+  });
+
+  it("surfaces redacted JSON-RPC error details from HTTP 400 responses", async () => {
+    fixture = await remoteFixture("http");
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    send({
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "read",
+        arguments: {
+          jsonError: {
+            status: 400,
+            body: {
+              jsonrpc: "2.0",
+              id: 2,
+              error: { code: -32022, message: `Unsupported protocol version for ${TOKEN}`, data: { supported: ["2025-11-25"] } },
+            },
+          },
+        },
+      },
+    });
+    const reply = await answer();
+    expect(reply.error.message).toBe("Remote MCP request failed (HTTP 400): Unsupported protocol version for «redacted» (supported: 2025-11-25)");
+    expect(stderr).toContain("mcp-remote-proxy: tools/call failed: Remote MCP request failed (HTTP 400): Unsupported protocol version for «redacted» (supported: 2025-11-25)");
+    expect(stderr).not.toContain(TOKEN);
+
+    send({
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "read",
+        arguments: {
+          jsonError: {
+            status: 400,
+            body: {
+              jsonrpc: "2.0",
+              id: 3,
+              error: { code: -32022, message: `${"p".repeat(280)} ${TOKEN}` },
+            },
+          },
+        },
+      },
+    });
+    const boundary = await answer();
+    expect(boundary.error.message).toContain("«redacted»");
+    expect(boundary.error.message).not.toContain("disposable-remote");
+    expect(stderr).not.toContain(TOKEN);
+
+    const closed = once(child!, "close"); child!.kill(); await closed;
+    const shortSecret = "abc123";
+    const shortServer = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; }).on("end", () => {
+        const frame = JSON.parse(body || "{}") as { id?: unknown; method?: string };
+        if (frame.method === "initialize") {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+            jsonrpc: "2.0", id: frame.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "short", version: "1" } },
+          }));
+          return;
+        }
+        if (frame.method === undefined || frame.method.startsWith("notifications/")) {
+          res.writeHead(202).end();
+          return;
+        }
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32022, message: `Rejected credential ${shortSecret}` },
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => shortServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const shortUrl = `http://127.0.0.1:${(shortServer.address() as AddressInfo).port}/mcp`;
+      start(gateServer({ name: "notes", server: { type: "http", url: shortUrl, headers: { Authorization: `Bearer ${shortSecret}` } }, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+      send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } });
+      expect((await answer()).result.serverInfo.name).toBe("short");
+      send({ id: 2, method: "tools/list" });
+      const shortReply = await answer();
+      expect(shortReply.error.message).toBe("Remote MCP request failed (HTTP 400): Rejected credential «redacted»");
+      expect(stderr).not.toContain(shortSecret);
+    } finally {
+      await new Promise((resolve) => shortServer.close(resolve));
+    }
   });
 
   it("runs the shipped helpers without a TypeScript source tree", async () => {

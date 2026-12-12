@@ -197,7 +197,7 @@ describe("CI path scope", () => {
       expect(selectCiScope([file]).checks).toContain("windows-cua");
     });
 
-  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"]])("runs the server's checks for the desktop's %j", (file) => {
+  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"], ["point.html"], ["native/pointer/Package.swift"]])("runs the server's checks for the desktop's %j", (file) => {
     expect(selectCiScope([file])).toEqual({ areas: ["desktop"], checks: checks("server") });
   });
 
@@ -280,6 +280,7 @@ describe("CI outputs", () => {
       "scripts/testing/key-readback.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
+      "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",
       "scripts/testing/team-conversation-share-ui.e2e.test.ts",
       "scripts/testing/team-own-chat.e2e.test.ts",
@@ -351,6 +352,7 @@ describe("CI outputs", () => {
       "server/cloud-team-templates.e2e.test.ts",
       "server/cloud-team-tiers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
+      "server/engine-images-board.e2e.test.ts",
       "server/host/brief-words.test.ts",
       "server/host/lending-lifts.test.ts",
       "server/lent-folders.e2e.test.ts",
@@ -407,6 +409,7 @@ describe("CI outputs", () => {
       "server/own-home.e2e.test.ts",
       "server/place-move.e2e.test.ts",
       "server/place-move-back.e2e.test.ts",
+      "server/place-move-relay.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
       "server/team-protocol.e2e.test.ts",

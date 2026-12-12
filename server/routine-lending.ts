@@ -25,6 +25,8 @@ export interface RoutineLendFacts {
   authored: (routine: Routine) => boolean;
   /** An installed package brought this routine: its instructions are not the person's own. */
   packaged: (routineId: string) => boolean;
+  /** Someone else can sign in with a guest link now (chat and approvals only). */
+  guests?: boolean;
 }
 
 /** The person's lending key when this turn is an eligible routine run's, else null. */
@@ -35,6 +37,12 @@ export function routineLentPerson(facts: RoutineLendFacts): string | null {
   if (!request.automationRunId) return null;
   const run = facts.runs.find((candidate) => candidate.id === request.automationRunId);
   if (!run || run.threadId !== facts.threadId || (run.status !== "running" && run.status !== "waiting")) return null;
+  // A wait's follow-up set by a turn that could lend (waits.ts lends), reporting in the chat it was set in. Security: it
+  // joins that chat, so while a guest can sign in and write there it lends nothing, read at wake as well as when set.
+  if (run.eventSource === "wait") {
+    return run.waitLends === true && facts.guests !== true && run.target === "bot" && run.webhookId === `wait:${run.deliveryId}` && run.resultsThreadId === run.threadId
+      && !run.sameConversation ? OWN_SERVER_LENDER : null;
+  }
   // Security: a room goal is a team's, and an outside event is nobody's; neither may lend one person's computer. A run that
   // continues an earlier conversation carries more than the person's own instructions, so it never lends either.
   if (run.target !== "bot" || run.webhookId !== undefined || run.eventSource !== undefined || run.useLentComputer !== true || run.sameConversation) return null;
@@ -56,12 +64,14 @@ export function routineLentPersonFrom(
   generation: string,
   manager: { listRuns(): RoutineRun[]; listRoutines(): Routine[]; packageStamps(): Array<{ routineId: string }> } | null,
   authored: (routine: Routine) => boolean,
+  guests: () => boolean = () => false,
 ): string | null {
   if (!own || !manager || !request?.automationRunId || request.stopped) return null;
   return routineLentPerson({
     own, request, threadId, generation,
     runs: manager.listRuns(), routines: manager.listRoutines(), authored,
     packaged: (routineId) => manager.packageStamps().some((stamp) => stamp.routineId === routineId),
+    guests: guests(),
   });
 }
 

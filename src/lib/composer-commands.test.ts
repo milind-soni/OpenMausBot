@@ -10,7 +10,7 @@ import {
   threadCommandFromComposer,
   sideQuestionFromComposer, SIDE_QUESTION_ALIASES,
   type ComposerSlashCommandId, builtInCommandText } from "./composer-commands";
-import { enabledSlashSkills } from "./use-slash-skills";
+import { enabledSlashSkills, sharedSlashSkills } from "./use-slash-skills";
 
 describe("composer slash commands", () => {
   it("opens command search for the unfinished slash token at the caret", () => {
@@ -63,8 +63,8 @@ describe("composer slash commands", () => {
       replaceComposerSlashTrigger("/go later", { query: "go", start: 0, end: 3 }, ""),
     ).toEqual({ text: " later", caret: 0 });
     expect(
-      replaceComposerSlashTrigger("/le", { query: "le", start: 0, end: 3 }, "/learn "),
-    ).toEqual({ text: "/learn ", caret: 7 });
+      replaceComposerSlashTrigger("/se", { query: "se", start: 0, end: 3 }, "/setup "),
+    ).toEqual({ text: "/setup ", caret: 7 });
   });
 
   it("turns a manually typed goal command into a goal request", () => {
@@ -139,7 +139,6 @@ describe("composer slash commands", () => {
 describe("burst", () => {
   it("leaves /burst in the composer for the person to finish, and /goal only flips the mode", () => {
     expect(builtInCommandText("burst")).toBe("/burst ");
-    expect(builtInCommandText("learn")).toBe("/learn ");
     expect(builtInCommandText("setup")).toBe("/setup ");
     expect(builtInCommandText("archive")).toBe("/archive ");
     expect(builtInCommandText("delete")).toBe("/delete ");
@@ -161,5 +160,16 @@ describe("burst", () => {
     expect(slashCommandMatches(btw, "by")).toBe(true);
     expect(slashCommandMatches(btw, "bt")).toBe(true);
     expect(slashCommandMatches(btw, "fo")).toBe(false);
+  });
+});
+
+describe("sharedSlashSkills", () => {
+  it("keeps only the skills every bot in a room has, in the first bot's order", () => {
+    const standup = { name: "standup", description: "Writes the standup." };
+    const release = { name: "release", description: "Prepares a release." };
+    const notes = { name: "notes", description: "Takes notes." };
+    expect(sharedSlashSkills([[standup, release, notes], [notes, { ...standup, description: "Other text." }], [standup, notes]])).toEqual([standup, notes]);
+    expect(sharedSlashSkills([[standup], []])).toEqual([]);
+    expect(sharedSlashSkills([])).toEqual([]);
   });
 });

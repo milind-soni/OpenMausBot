@@ -64,9 +64,12 @@ describe("configuration boundaries", () => {
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
-    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
-    expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
+  });
+  it("loads and takes the places keys without keeping them: a person's places always work together", () => {
+    const stale = { allPlaces: true, placesWorkTogether: false, moveBetweenPlaces: true };
+    expect(parseStoredConfig({ features: { ...stale, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseConfigPatch({ features: stale }).features).toEqual({});
   });
 
   it("requires an explicit backup to opt into automatic recovery without reloading engines", () => {
@@ -172,6 +175,14 @@ describe("configuration boundaries", () => {
     expect(() => parseConfigPatch({ tts: { playbackRate: 1.1 } })).toThrow("playbackRate");
   });
 
+  it("accepts only a call pause between half a second and five seconds", () => {
+    for (const callPauseMs of [500, 1_700, 5_000]) {
+      expect(parseConfigPatch({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+      expect(parseStoredConfig({ tts: { callPauseMs } }).tts).toEqual({ callPauseMs });
+    }
+    for (const callPauseMs of [499, 5_001, 1_700.5]) expect(() => parseConfigPatch({ tts: { callPauseMs } })).toThrow("callPauseMs");
+  });
+
   it("validates optional Fish Audio synthesis settings", () => {
     const tts = { fishSynthesis: { temperature: 0, topP: 1, speed: 0.5, mp3Bitrate: 128 } };
     expect(parseConfigPatch({ tts }).tts).toEqual(tts);
@@ -205,6 +216,12 @@ describe("configuration boundaries", () => {
     expect(maxConcurrentChildThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64)), "only a plan's limit lets children through").toBe(2);
     expect(botThreadLimitText({}, starter)).toContain("Starter runs one thread at a time per bot");
     expect(botThreadLimitText({ threads: { maxConcurrentPerBot: 5 } }, desktop(16))).toBe("this bot has reached its limit of 5 parallel threads — wait for one to finish");
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64), { maxThreads: 5 }), "a bot's own number beats the saved one").toBe(5);
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 8 } }, desktop(64), { maxThreads: 1 })).toBe(1);
+    expect(maxConcurrentBotThreads({ threads: { maxConcurrentPerBot: 2 } }, desktop(64), {}), "a bot without one follows Settings").toBe(2);
+    expect(maxConcurrentBotThreads({}, starter, { maxThreads: 8 }), "a plan's limit beats a bot's own number").toBe(1);
+    expect(maxConcurrentChildThreads({ threads: { maxConcurrentPerBot: 8 } }, desktop(64), { maxThreads: 2 })).toBe(2);
+    expect(botThreadLimitText({ threads: { maxConcurrentPerBot: 8 } }, desktop(16), { maxThreads: 4 })).toContain("limit of 4 parallel threads");
     expect(parseStoredConfig({ threads: { maxConcurrentPerBot: 16 } })).toEqual({ threads: { maxConcurrentPerBot: 16 } });
     expect(maxConcurrentBotThreads(parseConfigPatch({ threads: { maxConcurrentPerBot: 1 } }))).toBe(1);
     for (const value of [0, -1, 17, 1.5, "10", null]) {

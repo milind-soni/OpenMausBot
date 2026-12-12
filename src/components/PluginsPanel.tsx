@@ -24,16 +24,17 @@ import {
   type ConnectorStatus,
 } from "@/lib/connector-status";
 import { SidebarPopoverMenu } from "./SidebarPopoverMenu";
-import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogSections, connectorDescription, inCategory, listedConnection, rankCategories, withConnectedCards } from "@/lib/app-catalog";
+import { appCategoryLabel, CATEGORY_SECTION_SIZE, catalogCategory, catalogSections, connectorDescription, inCategory, listedConnection, rankCategories, withConnectedCards } from "@/lib/app-catalog";
 import { McpServersPanel } from "./McpServersPanel";
 import { ComposioDashboardBanner } from "./ComposioDashboardBanner";
 import { composioAppName } from "./keys/ComposioUsers";
-import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, type HostedApp, type HostedConnections } from "@/lib/hosted-mcp-apps";
+import { HOSTED_MCP_APPS, mcpServerConnected, ownMcpServer, PARTNER_APP, type HostedApp, type HostedConnections, type HostedMcpAppId } from "@/lib/hosted-mcp-apps";
 import { isRemoteMcpListing, type McpServerListing } from "./mcp-draft";
 import { useSuggestedApps } from "@/lib/app-suggestions";
-import { matchesCatalogSearch } from "../../shared/app-suggestions";
+import { matchesCatalogSearch, SUGGESTED_SECTION_SIZE } from "../../shared/app-suggestions";
 import { EmailCard } from "./EmailCard";
 import { PostizCard } from "./PostizCard";
+import { GOOGLE_CARD_SEARCH, GoogleCard } from "./GoogleCard";
 import { POSTIZ_CATALOG_CARD, POSTIZ_SEARCH } from "@/lib/postiz";
 import { X_CARD_SEARCH, XCard } from "./XCard";
 import { GITHUB_CARD_CATEGORIES, GITHUB_CARD_SEARCH, GithubAppCard } from "./github/GithubAppCard";
@@ -154,6 +155,7 @@ export function PluginsPanel() {
   const [xConnected, setXConnected] = useState<boolean | null>(null);
   const [postizConnected, setPostizConnected] = useState<boolean | null>(null);
   const [emailConnected, setEmailConnected] = useState<boolean | null>(null);
+  const [googleConnected, setGoogleConnected] = useState<boolean | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerListing[]>([]);
   const githubSignedIn = useGithubConnected(); const githubShown = useGithubShown();
 
@@ -320,6 +322,8 @@ export function PluginsPanel() {
   const { suggestions, picking, pick } = useSuggestedApps(cards !== null && configured && inventoryPhase === "ready", `${cardsRefresh}:${Object.keys(status).filter((slug) => status[slug]?.connected).sort().join()}`);
   const [disconnecting, setDisconnecting] = useState<{ slug: string; label: string; account: ConnectorAccount } | null>(null); disconnectingRef.current = disconnecting;
   const [whom, setWhom] = useState<ConnectWhom>("me");
+  // After the older state, which tests seed by call order. Where the partner's card goes in Suggested.
+  const [suggestedSlot, setSuggestedSlot] = useState<HTMLElement | null>(null);
 
   const openConnectUrl = async (url: string) => {
     if (opening.current) return;
@@ -423,6 +427,7 @@ export function PluginsPanel() {
   const showEmail = (!search || `email mail imap smtp mailbox ${t("email.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && emailConnected !== false));
   const showX = (!search || `${X_CARD_SEARCH} ${t("apps.x.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && xConnected !== false));
   const showGithub = githubShown && (!search || `${GITHUB_CARD_SEARCH} ${t("githubSignIn.pitch")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && githubSignedIn === true));
+  const showGoogle = (!search || `${GOOGLE_CARD_SEARCH} ${t("google.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && googleConnected !== false));
   const showPostiz = (!search || `${POSTIZ_SEARCH} ${t("postiz.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && postizConnected !== false));
   const activeApp = useCallback((slug: string) => hasActiveConnection(status[slug]), [status]);
   const signedOut = useMemo(() => listing === "connected" ? matching.filter((card) => isConnected(card.slug) && !activeApp(card.slug)) : [], [listing, matching, isConnected, activeApp]);
@@ -433,7 +438,7 @@ export function PluginsPanel() {
   const connectedHosted = HOSTED_MCP_APPS.filter((app) => hostedConnected?.[app.id]);
   const ownServers = mcpServers.filter((server) => ownMcpServer(server));
   const ownServerShown = (server: McpServerListing) => matchesCatalogSearch(`${server.name} ${isRemoteMcpListing(server) ? server.url : [server.command, ...server.args].join(" ")}`, search);
-  const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true);
+  const connectedCount = Object.values(status).filter(hasActiveConnection).length + connectedHosted.length + ownServers.filter(mcpServerConnected).length + Number(emailConnected === true) + Number(githubSignedIn === true) + Number(xConnected === true) + Number(postizConnected === true) + Number(googleConnected === true);
   const connectedEmptyCopy = connectedInventoryCopy(inventoryPhase);
   const close = () => dispatch({ type: "togglePlugins", open: false });
   const appName = (slug: string) => cards?.find((card) => card.slug === slug)?.label ?? composioAppName(slug);
@@ -448,13 +453,18 @@ export function PluginsPanel() {
     if (surface !== "apps") dispatch({ type: "togglePlugins", open: true, surface: "apps" });
   };
 
-  const ranked = useMemo(() => rankCategories([...(cards ?? []), POSTIZ_CATALOG_CARD], undefined, POSTIZ_CATALOG_CARD.categories), [cards]);
+  /** Each hosted card with a category, under the catalog's own name for it. */
+  const hostedCategories = useMemo(() => new Map<HostedMcpAppId, string>(HOSTED_MCP_APPS.flatMap((app) => "category" in app ? [[app.id, catalogCategory(cards ?? [], app.category)] as const] : [])), [cards]);
+  /** The categories an app of OpenMausBot's own lives in, each counted once. */
+  const ownCategories = useMemo(() => [...new Set([...POSTIZ_CATALOG_CARD.categories, ...hostedCategories.values()])], [hostedCategories]);
+  const ranked = useMemo(() => rankCategories([...(cards ?? []), ...ownCategories.map((name) => ({ slug: `own:${name}`, categories: [name] }))], undefined, ownCategories), [cards, ownCategories]);
   const moreCategories = ranked.more;
   const categoryInMore = category !== null && moreCategories.includes(category);
   const inCategoryView = filter === "all" && category !== null && !searching;
   const postizHere = showPostiz && (!inCategoryView || inCategory(POSTIZ_CATALOG_CARD, category));
+  const hostedHere = (id: HostedMcpAppId) => shownHosted.has(id) && (!inCategoryView || hostedCategories.get(id) === category);
   const githubHere = showGithub && (!inCategoryView || inCategory({ slug: "github", categories: GITHUB_CARD_CATEGORIES }, category));
-  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
+  const nativeCardsShown = (!inCategoryView && (shownHosted.size > 0 || showEmail || showX || showGoogle)) || HOSTED_MCP_APPS.some((app) => hostedHere(app.id)) || postizHere || githubHere || (filter === "connected" && ownServers.some((server) => server.enabled && ownServerShown(server)));
   const categoryCards = useMemo(() => inCategoryView ? visible.filter((card) => inCategory(card, category)) : visible, [inCategoryView, visible, category]);
   const sectioned = filter === "all" && !searching && category === null;
   const sections = useMemo(() => sectioned ? catalogSections(visible, activeApp, ranked.inline) : [], [sectioned, visible, activeApp, ranked]);
@@ -748,9 +758,10 @@ export function PluginsPanel() {
                   </>
                 )}
               >
-                <McpServersPanel hostedCards={{ shown: (id) => !inCategoryView && shownHosted.has(id), onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
+                <McpServersPanel hostedCards={{ shown: hostedHere, suggested: suggestedSlot, onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="github" className={githubHere && !githubSectioned ? "contents" : "hidden"}><GithubAppCard refreshKey={cardsRefresh} /></div>
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
+                <div data-native-card="google" className={showGoogle && !inCategoryView ? "contents" : "hidden"}><GoogleCard refreshKey={cardsRefresh} onConnection={setGoogleConnected} onOpenEmail={() => { chooseFilter("all"); setSearch("email"); }} /></div>
                 <div data-native-card="email" className={showEmail && !inCategoryView ? "contents" : "hidden"}><EmailCard refreshKey={cardsRefresh} onConnection={setEmailConnected} /></div>
                 <div data-native-card="postiz" className={postizHere ? "contents" : "hidden"}><PostizCard refreshKey={cardsRefresh} onConnection={setPostizConnected} /></div>
                 {tileWindow.render(renderTile)}
@@ -788,7 +799,9 @@ export function PluginsPanel() {
   );
 
   function renderSuggested() {
-    const shown = suggestions.cards.filter((card) => !isConnected(card.slug));
+    /** The partner's card goes third, its one sign-in shared with its card in the list. */
+    const partner = PARTNER_APP && shownHosted.has(PARTNER_APP.id) && hostedConnected?.[PARTNER_APP.id] !== true ? PARTNER_APP : undefined;
+    const shown = suggestions.cards.filter((card) => !isConnected(card.slug)).slice(0, partner ? SUGGESTED_SECTION_SIZE - 1 : undefined);
     if (!sectioned || shown.length === 0) return null;
     const action = suggestions.pick === "available"
       ? { label: t(picking ? "apps.suggested.picking" : "apps.suggested.show"), onClick: pick }
@@ -797,7 +810,9 @@ export function PluginsPanel() {
         : undefined;
     return (
       <AppsSection id="apps-section-suggested" title={t("apps.section.suggested")} note={suggestions.pick === "picked" ? t("apps.suggested.picked") : undefined} viewAll={action}>
-        {shown.map((card) => renderTile(card))}
+        {shown.slice(0, 2).map((card) => renderTile(card))}
+        {partner && <div ref={setSuggestedSlot} data-suggested-partner={partner.id} className="contents" />}
+        {shown.slice(2).map((card) => renderTile(card))}
       </AppsSection>
     );
   }

@@ -23,6 +23,8 @@ import { callHelperTool, HELPER_TOOL_NAMES } from "./agents-helper-tools.ts";
 import { callWhatChangedTool, WHAT_CHANGED_TOOL } from "./agents-what-changed-tool.ts";
 import { callUsageLimitsTool, USAGE_LIMITS_TOOL } from "./agents-usage-tool.ts";
 import { callThreadPostTool, THREAD_POST_TOOL } from "./agents-thread-post-tool.ts"; import { callListThreadsTool, closedThreadText, LIST_THREADS_TOOL } from "./agents-list-threads-tool.ts"; import { callSetMainThreadTool, SET_MAIN_THREAD_TOOL } from "./agents-main-thread-tool.ts"; import { callRenameThreadTool, RENAME_THREAD_TOOL } from "./agents-thread-title-tool.ts"; import { callWorkflowTool, WORKFLOW_TOOL_NAMES } from "./agents-workflow-tool.ts"; import { callChatFoldersTool, CHAT_FOLDERS_TOOL } from "./agents-chat-folders-tool.ts";
+import { callReactionTool, REACTION_TOOL } from "./agents-reaction-tool.ts";
+import { callRoomPlanTool, ROOM_PLAN_TOOL } from "./agents-room-plan-tool.ts";
 import { callWaitTool, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts"; import { callCheckBackTool, CHECK_BACK_TOOL_NAMES } from "./agents-check-back-tool.ts"; import { BOARD_TOOL_NAMES, callBoardTool } from "./agents-board-tools.ts";
 import { callBurstTool } from "./agents-burst-tool.ts";
 import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
@@ -341,6 +343,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const query = new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID });
     const r = await api(`/api/internal/rooms?${query.toString()}`);
     const rooms = Array.isArray(r.rooms) ? r.rooms.filter(jsonRecord) : [];
+    const elsewhere = typeof r.elsewhere === "string" && r.elsewhere ? `\n\n${r.elsewhere}` : "";
     const unpostable = Array.isArray(r.unpostable) ? r.unpostable.filter(jsonRecord) : [];
     const blocked = unpostable.length
       ? `\n\nRooms you are in but cannot post into (no id — there is nothing to retry; give the user the reason instead):\n${
@@ -348,14 +351,14 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       }`
       : "";
     if (!rooms.length) {
-      return { text: `You are not in any room you can post into. Tell the user what you wanted to share and let them decide where it goes.${blocked}` };
+      return { text: `You are not in any room you can post into on this place. Tell the user what you wanted to share and let them decide where it goes.${blocked}${elsewhere}` };
     }
     const lines = rooms.map((room) => {
       const members = Array.isArray(room.members) ? room.members.map(String).join(", ") : "";
       return `- ${String(room.name)} [id: ${String(room.id)}]${members ? ` — members: ${members}` : ""}`;
     });
     return {
-      text: `Rooms you can post into:\n${lines.join("\n")}\n\nUse post_to_room with one of these ids. A post adds one message to the room; it does not start anyone's turn, so nobody replies to it automatically.${blocked}`,
+      text: `Rooms you can post into:\n${lines.join("\n")}\n\nUse post_to_room with one of these ids. A post adds one message to the room; it does not start anyone's turn, so nobody replies to it automatically.${blocked}${elsewhere}`,
     };
   }
   if (name === "post_to_room") {
@@ -374,6 +377,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `Posted in ${r.roomName ?? "the room"}${r.attachedVoiceNote ? " with the voice note attached" : ""}. Nobody's turn was started, so expect no reply — tell the user it is posted.`,
     };
   }
+  if (name === REACTION_TOOL) return callReactionTool(args, context);
+  if (name === ROOM_PLAN_TOOL) return callRoomPlanTool(args, context);
   if (name === THREAD_POST_TOOL) return callThreadPostTool(args, context);
   if (name === RENAME_THREAD_TOOL) return callRenameThreadTool(args, context);
   if (name === SET_MAIN_THREAD_TOOL) return callSetMainThreadTool(args, context); if (name === CHAT_FOLDERS_TOOL) return callChatFoldersTool(args, context);
@@ -398,7 +403,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (name === LIST_THREADS_TOOL) return callListThreadsTool(args, context);
   if (name === "close_thread") {
     const threadId = String(args.thread_id ?? "").trim() || THREAD_ID;
-    const r = await api(`/api/internal/threads/${encodeURIComponent(threadId)}/close`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID }) });
+    const r = await api(`/api/internal/threads/${encodeURIComponent(threadId)}/close`, { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, ...(args.archive === undefined ? {} : { archive: args.archive }) }) });
     if (r.error) return { text: `Couldn't close that thread: ${String(r.error)}`, isError: true };
     return { text: closedThreadText(r) };
   }
@@ -656,21 +661,50 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (typeof args.notifications === "boolean") changes.notifications = args.notifications;
     if (typeof args.speakReplies === "boolean") changes.speakReplies = args.speakReplies;
     if (typeof args.browserProfile === "string") changes.browserProfile = args.browserProfile.trim();
-    if (!Object.keys(changes).length) {
-      return { text: "propose_profile needs at least one of name, title, description, soul, cwd, notifications, speakReplies, or browserProfile.", isError: true };
+    const picture = typeof args.picture === "string" ? args.picture.trim() : undefined;
+    if (!Object.keys(changes).length && picture === undefined) {
+      return { text: "propose_profile needs at least one of name, title, description, soul, cwd, notifications, speakReplies, browserProfile, or picture.", isError: true };
     }
     const forBotId = String(args.for_bot_id ?? "").trim();
-    const r = await api("/api/internal/profile-requests", {
-      method: "POST",
-      body: JSON.stringify({
-        fromBotId: BOT_ID,
-        fromThreadId: THREAD_ID,
-        changes,
-        reason: args.reason,
-        forBotId: forBotId || undefined,
-      }),
-    });
-    return confirmationResult(r, "the profile change", "profile");
+    let profile: ToolCallResult | undefined;
+    if (Object.keys(changes).length) {
+      const r = await api("/api/internal/profile-requests", {
+        method: "POST",
+        body: JSON.stringify({
+          fromBotId: BOT_ID,
+          fromThreadId: THREAD_ID,
+          changes,
+          reason: args.reason,
+          forBotId: forBotId || undefined,
+        }),
+      });
+      profile = confirmationResult(r, "the profile change", "profile");
+      if (picture === undefined || profile.isError) return profile;
+      if (r.state !== "applied") return { text: `${profile.text}\n\nThe picture was not changed, because the profile change waits for that card. After it is confirmed, call propose_profile again with only picture.` };
+    } else if (forBotId && forBotId !== BOT_ID) {
+      const check = await apiResponse("/api/internal/profile-requests", {
+        method: "POST",
+        body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, forBotId, changes: {}, reason: args.reason ?? "", targetCheck: true }),
+      });
+      if (!check.ok) return { text: String(check.body.error ?? `Another bot's picture was not changed (HTTP ${check.status}).`), isError: true };
+    }
+    // The picture goes through the Bot picture setting, so its file checks and Undo card are the ones Settings uses.
+    let set: Awaited<ReturnType<typeof apiResponse>>;
+    try {
+      set = await apiResponse("/api/internal/app-settings", {
+        method: "POST",
+        body: JSON.stringify({ action: "set", id: "bots.picture", value: JSON.stringify({ botId: forBotId || BOT_ID, path: picture }) }),
+      });
+    } catch (error) {
+      if (!profile) throw error;
+      return { text: `${profile.text}\n\nThe picture change could not be confirmed: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+    }
+    if (!set.ok) {
+      const refusal = String(set.body.error ?? `The picture was not changed (HTTP ${set.status}).`);
+      return { text: profile ? `${profile.text}\n\nOnly the picture was not changed: ${refusal}` : refusal, isError: true };
+    }
+    const pictureText = String(set.body.text ?? "");
+    return { text: profile ? `${profile.text}\n\n${pictureText}` : pictureText };
   }
   if (name === "propose_model") {
     const raw = args.model_selection;
@@ -798,8 +832,8 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   }
   if (member === "session_read") {
     if (args.scope === "threads" && typeof args.thread_id === "string") return { text: threadReadText(await api(`/api/internal/session-search?${new URLSearchParams({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, scope: "threads", threadId: args.thread_id.trim(), ...(typeof args.message_id === "string" && args.message_id.trim() ? { before: args.message_id.trim() } : {}), ...(typeof args.limit === "number" && Number.isFinite(args.limit) ? { limit: String(Math.trunc(args.limit)) } : {}) }).toString()}`)) };
-    const threadId = String(args.thread_id ?? "").trim();
-    const messageId = String(args.message_id ?? "").trim();
+    const threadId = typeof args.thread_id === "string" ? args.thread_id.trim() : "";
+    const messageId = typeof args.message_id === "string" ? args.message_id.trim() : "";
     if (!threadId || !messageId) {
       return { text: "Reading a message needs both thread_id and message_id, copied from a session_search hit.", isError: true };
     }

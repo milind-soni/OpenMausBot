@@ -1,0 +1,39 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+// What arrives while nothing listens is kept, in order, for the next listener. Each listener stops only itself: React
+// can end an earlier subscription after a newer one began, which must not leave the page deaf.
+const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready"];
+const waiting = [];
+const listeners = new Set();
+for (const channel of CHANNELS) {
+  ipcRenderer.on(channel, (_event, value) => {
+    const message = { kind: channel.slice("point-card:".length), value };
+    if (listeners.size) for (const listener of listeners) listener(message);
+    else waiting.push(message);
+  });
+}
+
+// The input's own mic: its words while it listens, and why it stopped.
+for (const [channel, kind] of [["speech:transcript", "dictation"], ["speech:end", "dictation-end"]]) {
+  ipcRenderer.on(channel, (_event, value) => { for (const listener of listeners) listener({ kind, value }); });
+}
+
+const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+/** The Show and tell input's bridge (src/point.tsx): captures and their pictures in, and what the input asks of the app. */
+contextBridge.exposeInMainWorld("pointCard", {
+  listen: (callback) => {
+    const listener = (message) => callback(message);
+    listeners.add(listener);
+    for (const message of waiting.splice(0)) listener(message);
+    return () => { listeners.delete(listener); };
+  },
+  close: () => ipcRenderer.send("point-card:close"),
+  size: (width, height) => ipcRenderer.send("point-card:size", { width: number(width), height: number(height) }),
+  mode: (chat, busy) => ipcRenderer.send("point-card:mode", { chat: chat === true, busy: busy === true }),
+  drag: (dx, dy) => ipcRenderer.send("point-card:drag", { dx: number(dx), dy: number(dy) }),
+  look: (accent, dark, bot) => ipcRenderer.send("point-card:look", { accent: String(accent), dark: dark === true, bot: String(bot) }),
+  allowScreen: () => ipcRenderer.send("point-card:allow-screen"),
+  dictate: (on) => ipcRenderer.send("point-card:dictate", on === true),
+  openInApp: (botId, threadId) => ipcRenderer.send("point-card:open-in-app", { botId: String(botId), threadId: String(threadId) }),
+});

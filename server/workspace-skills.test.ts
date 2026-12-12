@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { parseSkillMd } from "../shared/skill-md.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
 import { zipFolder } from "./share-zip.ts";
 import { deviceIdsForBot, listSkillDevices } from "./workspace-skills-devices.ts";
@@ -13,6 +14,7 @@ import {
   deleteWorkspaceSkill,
   deleteWorkspaceSkillFile,
   duplicateWorkspaceSkill,
+  installWorkspaceSkillFolder,
   listWorkspaceSkillsSnapshot,
   readSkillItemFile,
   removeLinkedSkillFolder,
@@ -135,6 +137,40 @@ describe("workspace-skills archive & markdown helpers", () => {
 });
 
 describe("workspace-skills store, scopes, linked folders & computer scanning", () => {
+  it("keeps colliding imports readable when the suffix lands beside a hyphen", () => {
+    const dataDir = makeTempDir("omb-ws-import-");
+    const stem = "a".repeat(61);
+    const name = `${stem}-ab`;
+    const install = (body: string) => installWorkspaceSkillFolder({
+      source: "Local folder",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: `---\nname: ${name}\ndescription: Demo\n---\n${body}` }],
+      renameOnCollision: true,
+      dataDir,
+    });
+
+    expect(install("Original")).toMatchObject({ name });
+    expect(install("Second")).toMatchObject({ name: `${stem}-2` });
+    expect(install("Third")).toMatchObject({ name: `${stem}-3` });
+    for (const [key, body] of [[name, "Original"], [`${stem}-2`, "Second"], [`${stem}-3`, "Third"]] as const) {
+      const text = readWorkspaceSkillForBot({ id: "b" }, key, dataDir);
+      expect(parseSkillMd(text!)).toMatchObject({ name: key, body });
+    }
+  });
+
+  it("makes room for the copy suffix when duplicating a long skill name", () => {
+    const dataDir = makeTempDir("omb-ws-copy-");
+    const stem = "b".repeat(58);
+    const name = `${stem}-abcd`;
+    expect(createWorkspaceSkill({ name, dataDir })).toMatchObject({ name });
+    const first = `${stem}-copy`;
+    const second = `${stem.slice(0, 57)}-copy-2`;
+    expect(duplicateWorkspaceSkill(name, undefined, dataDir)).toMatchObject({ name: first });
+    expect(duplicateWorkspaceSkill(name, undefined, dataDir)).toMatchObject({ name: second });
+    expect(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir).map((s) => s.name))
+      .toEqual([name, first, second].sort());
+  });
+
   it("creates, edits, duplicates, renames, scopes, and resolves skills across bots and departments", () => {
     const dataDir = makeTempDir("omb-ws-skills-");
     const created = createWorkspaceSkill({

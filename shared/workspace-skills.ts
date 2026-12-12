@@ -55,6 +55,36 @@ export interface WorkspaceSkillItem {
   importedAt: string;
   usageCount?: number;
   lastUsedAt?: number;
+  /** The plugin this skill came in with; skills of one plugin share its name. */
+  plugin?: { name: string; version?: string };
+}
+
+/** A part of a plugin that is found but not added: bots cannot use it yet. */
+export interface PluginNotAdded {
+  kind: "commands" | "agents" | "hooks" | "mcpServers";
+  names: string[];
+}
+
+/** What a plugin folder or archive holds, shown before any of it is added. */
+export interface PluginReview {
+  name: string;
+  version?: string;
+  description: string;
+  /** Hash of every file reviewed: adding refuses anything else. */
+  digest: string;
+  /** A plugin with this name was added before. */
+  installed: boolean;
+  skills: Array<{
+    name: string;
+    description: string;
+    scripts: number;
+    warnings: string[];
+    /** It calls files of the plugin outside its own folder, which are not added. */
+    needsPluginFiles?: true;
+    /** Why this one cannot be added. */
+    error?: string;
+  }>;
+  notAdded: PluginNotAdded[];
 }
 
 export interface ComputerSkillLocation {
