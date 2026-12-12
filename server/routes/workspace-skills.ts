@@ -150,7 +150,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
           return true;
         }
         const commands = pluginCommands(plugin, taken).filter((command) => !command.error);
-        installAll([...pluginSkills(plugin), ...commands].map((skill) => ({
+        installAll([...commands, ...pluginSkills(plugin)].map((skill) => ({
           files: skill.files,
           source: version ? `${name} ${version}` : name,
           sourceKind: "local",

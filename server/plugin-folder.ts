@@ -154,15 +154,20 @@ export function pluginCommands(upload: PluginUpload, taken: ReadonlySet<string> 
     return "error" in prepared ? [] : [prepared.parsed.name];
   }));
   const seen = new Set<string>();
-  return markdownFiles(withoutPluginFiles(upload.files), "commands", upload.manifest.commands).map((file): PluginCommand => {
+  const files = markdownFiles(withoutPluginFiles(upload.files), "commands", upload.manifest.commands)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  return files.map((file): PluginCommand => {
     const name = commandName(file.path);
-    const text = skillFileText(file.content) ?? "";
+    const read = skillFileText(file.content);
+    const text = read ?? "";
     const { fields, body } = readSkillFrontmatter(text) ?? { fields: {}, body: text };
     const firstLine = body.split("\n").find((line) => line.trim())?.replace(/^#+\s*/, "").trim();
     const description = (fields.description || firstLine || `Runs /${name}.`).slice(0, DESCRIPTION_MAX);
     const error = !isSkillName(name) ? `${file.path} has no name that can be a /command.`
       : BUILT_IN_SLASH_COMMANDS.includes(name) ? `/${name} is already a command of the app.`
-      : skillNames.has(name) || seen.has(name) ? `/${name} is also the name of a skill in this plugin.`
+      : read === null ? `${file.path} can't be read as text.`
+      : skillNames.has(name) ? `/${name} is also the name of a skill in this plugin.`
+      : seen.has(name) ? `/${name} is also the name of another command in this plugin.`
       : taken.has(name) ? `A skill called ${name} is already added.`
       : undefined;
     seen.add(name);
@@ -199,7 +204,7 @@ export function reviewPlugin(upload: PluginUpload, installed: boolean, taken: Re
     digest,
     installed,
     skills: pluginSkills(upload).map(({ files: own, label }) => reviewSkill(own, label)),
-    commands: pluginCommands(upload, taken).map(({ files: own, label, error }) => ({ ...reviewSkill(own, label), ...(error ? { error } : {}) })),
+    commands: pluginCommands(upload, taken).map(({ files: own, name, error }) => ({ ...reviewSkill(own, name), ...(error ? { error } : {}) })),
     notAdded: parts
       .map((part) => ({ ...part, names: [...new Set(part.names)].sort().slice(0, NAMES_SHOWN) }))
       .filter((part) => part.names.length > 0),

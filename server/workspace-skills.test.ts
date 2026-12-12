@@ -22,6 +22,7 @@ import {
   readWorkspaceSkillForBot,
   toggleWorkspaceSkillForBot,
   updateWorkspaceSkill,
+  workspaceSkillListingsForBot,
   workspaceSkillsForBot,
   writeWorkspaceSkillFile,
 } from "./workspace-skills.ts";
@@ -156,6 +157,18 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
       const text = readWorkspaceSkillForBot({ id: "b" }, key, dataDir);
       expect(parseSkillMd(text!)).toMatchObject({ name: key, body });
     }
+  });
+
+  it("marks a skill whose SKILL.md says disable-model-invocation, so the model is never offered it", () => {
+    const dataDir = makeTempDir("omb-ws-manual-");
+    const md = (name: string, extra = "") => `---\nname: ${name}\ndescription: Demo\n${extra}---\nbody\n`;
+    for (const [name, extra] of [["ship", "disable-model-invocation: true\n"], ["tidy", ""]]) {
+      installWorkspaceSkillFolder({ source: "Local folder", sourceKind: "local", files: [{ path: "SKILL.md", content: md(name, extra) }], autoEnableClean: true, dataDir });
+    }
+
+    const flags = (skills: { name: string; disableModelInvocation?: true }[]) => skills.map((s) => [s.name, s.disableModelInvocation]);
+    expect(flags(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
+    expect(flags(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
   });
 
   it("makes room for the copy suffix when duplicating a long skill name", () => {
