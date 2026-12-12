@@ -290,8 +290,10 @@ describe("control-omb ui drives the real renderer", () => {
     // A model with reasoning levels keeps the menu open after the pick, so its level can be set next.
     expect(await ui("eval", info.ui, "--js", "String(Boolean(document.querySelector('[data-model-picker-content]')))"))
       .toMatchObject({ result: "true" });
+    // A pick goes back to the menu's first page; "Use Pepper's model" is on the Model row's list.
+    await ui("eval", info.ui, "--js", "document.querySelector('[data-simple-go=\"model\"]')?.click(); true");
     const followBot = "(() => { const row = document.querySelector('[data-follow-bot-model]'); row?.click(); return String(Boolean(row)); })()";
-    expect(await ui("eval", info.ui, "--js", followBot)).toMatchObject({ result: "true" });
+    await expect.poll(async () => (await ui("eval", info.ui, "--js", followBot)).result, { timeout: 10_000 }).toBe("true");
     await expect.poll(threadModel, { timeout: 10_000 }).toBe(originalModel);
     expect((await savedBot()).modelSelection.model).toBe(originalModel);
     expect((await savedBot()).newThreadModel).toBeUndefined();
