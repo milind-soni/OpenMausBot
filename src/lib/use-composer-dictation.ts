@@ -59,7 +59,7 @@ export function useComposerDictation({ draftId, text, onText }: {
     }, () => {});
     // The desktop numbers a local model's session; a line from another session is an older one's, heard late.
     let micSession: number | null = null;
-    const ours = (line: { session?: unknown }) => typeof line.session !== "number"
+    const ours = (line: object) => !("session" in line) || typeof line.session !== "number"
       || (micSession === null ? line.session > retiredSession : line.session === micSession);
     const offTranscript = bridge.onSpeechTranscript((line) => {
       if (!active || draft.current.id !== draftId || !ours(line)) return;
