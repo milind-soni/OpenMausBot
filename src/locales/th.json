@@ -13051,5 +13051,6 @@
   "app.liveHeld.tooManyFiles": "หน้านี้หยุดอัปเดตแล้ว เพราะโฟลเดอร์มีไฟล์มากเกินไป",
   "app.liveHeld.noIndex": "หน้านี้หยุดอัปเดตแล้ว เพราะโฟลเดอร์ไม่มี index.html",
   "app.liveHeld.missing": "หน้านี้หยุดอัปเดตแล้ว เพราะโฟลเดอร์ถูกย้ายหรือลบ",
-  "app.liveHeld.told": "ขอให้ {bot} แก้ไขแล้ว"
+  "app.liveHeld.told": "ขอให้ {bot} แก้ไขแล้ว",
+  "cloudCopy.settings.group": "คัดลอกไปยัง My Cloud"
 }

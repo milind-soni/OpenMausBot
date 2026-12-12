@@ -1,0 +1,341 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { NAMED_MAX, countCopy, createCloudCopy, onHereOffThere, parseCopyState } from "./cloud-copy.mjs";
+import { installOneHome } from "./one-home-main.mjs";
+
+const CLOUD = "https://omb-u-1.fly.dev";
+const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
+const stored = (value = null) => ({ read: () => value, write(next) { value = structuredClone(next); }, get value() { return value; } });
+const mine = (extra = {}) => ({ origin: CLOUD, account: "acct-1", ready: true, ended: false, moves: false, verified: true, ...extra });
+const okReport = (automations = []) => ({ ok: true, gaps: {}, chats: [], attachments: [], secrets: [], names: {}, owners: {}, automations });
+const sent = (extra = {}) => ({ result: { failed: [], notes: [], ...extra } });
+
+/** A copy over a send that answers from `passes` and `checks` in turn (the last one again once they run out). */
+function setup({ store = stored(), cloud = mine(), blocked = false, frozen = false, bots = 2, asks = true, passes = [sent()], checks = [okReport()], onStep = () => {} } = {}) {
+  const calls = [], changes = [];
+  const world = { cloud, blocked, frozen, bots, asks, clock: 1_000 };
+  const next = (queue) => (queue.length > 1 ? queue.shift() : queue[0]);
+  const copy = createCloudCopy({
+    store,
+    send: {
+      copy: async () => { calls.push("copy"); await onStep("copy", world); const answer = next(passes); if (answer instanceof Error) throw answer; return answer; },
+      checkCopy: async () => { calls.push("check"); await onStep("check", world); const answer = next(checks); if (answer instanceof Error) throw answer; return answer; },
+      snapshot: () => ({ running: null }),
+    },
+    cloud: () => world.cloud, blocked: () => world.blocked, frozen: async () => world.frozen, bots: async () => world.bots, asks: () => world.asks,
+    release: async () => { calls.push("release"); }, onChange: () => changes.push(copy?.view()?.phase ?? null), now: () => ++world.clock,
+  });
+  return { copy, calls, changes, store, world };
+}
+
+test("the offer comes up for someone with a ready Cloud and bots here, whatever the Admin says about moves, and only until it is answered", async () => {
+  for (const moves of [false, true]) {
+    const { copy } = setup({ cloud: mine({ moves }) });
+    assert.equal(copy.view(), null, "nothing before it looked");
+    await copy.look();
+    assert.deepEqual(copy.view(), { phase: "offer" }, `moves: ${moves}`);
+    assert.deepEqual(copy.state(), { available: true, running: false, last: null });
+  }
+  for (const [why, world] of Object.entries({
+    "no Cloud": { cloud: null }, "a Cloud still starting": { cloud: mine({ ready: false }) }, "a Cloud that ended": { cloud: mine({ ended: true }) },
+    "a sign-in the Admin did not confirm": { cloud: mine({ verified: false }) }, "a move's journal": { blocked: true }, "a frozen computer": { frozen: true },
+    "no bots": { bots: 0 }, "several accounts here": { asks: false },
+  })) {
+    const { copy } = setup(world);
+    await copy.look();
+    assert.equal(copy.view(), null, why);
+  }
+});
+
+test("\"Not now\" is a no that is kept: the offer never comes back for that account, across restarts, and the button still copies", async () => {
+  const store = stored();
+  const first = setup({ store });
+  await first.copy.look();
+  first.copy.decline();
+  assert.equal(first.copy.view(), null);
+  assert.deepEqual(store.value.asked, { "acct-1": "no" });
+  assert.deepEqual(first.calls, [], "a no copies nothing");
+
+  const relaunched = setup({ store });
+  await relaunched.copy.look();
+  await relaunched.copy.look();
+  assert.equal(relaunched.copy.view(), null, "not asked again after a restart");
+  assert.equal(relaunched.copy.state().available, true, "Settings still has the button");
+  await relaunched.copy.start();
+  assert.deepEqual(relaunched.calls, ["copy", "check", "release"]);
+  assert.deepEqual(store.value.asked, { "acct-1": "copy" });
+
+  const other = setup({ store, cloud: mine({ account: "acct-2" }) });
+  await other.copy.look();
+  assert.deepEqual(other.copy.view(), { phase: "offer" }, "another account is asked for itself");
+});
+
+test("a copy is one pass and one check; its outcome names the automations on here and off there and the sign-ins that stayed, until its line is closed", async () => {
+  const automations = [
+    { key: "routine:r1", name: "Morning brief", on: true, there: false }, { key: "webhook:w1", name: "Deploy hook", on: true, there: false },
+    { key: "routine:r2", name: "Weekly tidy", on: false, there: false }, { key: "call:c1", name: "Standup call", on: true, there: true },
+    { key: "app-event:e1", name: "New email", on: true, there: null },
+  ];
+  const { copy, calls, changes, store } = setup({ passes: [sent({ notes: [{ kind: "sign-in", connection: "linear" }, { kind: "theirs", item: "Nova" }, { kind: "chats", conversations: 1 }], files: { sent: 4, kept: 2 } })],
+    checks: [{ ...okReport(automations), secrets: { equal: [], differs: [], missing: [], theirs: ["key:openrouter", "mcp:docs"] } }] });
+  await copy.look();
+  const running = copy.start();
+  assert.equal(copy.start(), running, "a second press is the same copy");
+  assert.equal(copy.view().phase, "copying");
+  assert.deepEqual(store.value.started, { account: "acct-1", at: 1_001 });
+  await running;
+  assert.deepEqual(calls, ["copy", "check", "release"]);
+  assert.deepEqual(copy.view(), { phase: "done", at: 1_002, wereOn: ["Morning brief", "Deploy hook"], wereOnMore: 0, signIns: ["linear"], theirs: ["Nova", "openrouter", "docs"], filesKept: 2, left: [] });
+  assert.equal(store.value.started, null);
+  assert.ok(changes.includes("copying") && changes.at(-1) === "done", changes.join(","));
+  assert.deepEqual(Object.keys(store.value).sort(), ["asked", "last", "started", "v"], "its own file holds nothing of a move");
+  copy.seen();
+  assert.equal(copy.view(), null, "closed, the line is gone");
+  assert.deepEqual(copy.state().last?.wereOn, ["Morning brief", "Deploy hook"], "and Settings still says it");
+  assert.equal(copy.state().last.account, undefined);
+});
+
+test("a check that finds something missing gets one more pass and check, never a loop; what is still missing is named and the copy still ends", async () => {
+  const short = { ...okReport(), ok: false, gaps: { missing: ["bot:juno"], differing: [], memory: [], journal: [], learned: [], teams: [], rooms: [], conversations: [], files: [], runs: [], connections: [] }, names: { juno: "Juno" } };
+  const healed = setup({ checks: [short, okReport()] });
+  await healed.copy.start();
+  assert.deepEqual(healed.calls, ["copy", "check", "copy", "check", "release"]);
+  assert.deepEqual(healed.copy.view().left, []);
+
+  const twice = setup({ passes: [sent({ notes: [{ kind: "theirs", item: "Nova" }, { kind: "sign-in", connection: "linear" }], files: { sent: 1, kept: 2 } }), sent({ notes: [{ kind: "sign-in", connection: "linear" }], files: { sent: 0, kept: 1 } })], checks: [short, okReport()] });
+  await twice.copy.start();
+  assert.deepEqual([twice.copy.view().theirs, twice.copy.view().filesKept, twice.copy.view().signIns], [["Nova"], 3, ["linear"]], "what My Cloud kept is counted over both passes, each name once");
+
+  const stuck = setup({ passes: [sent({ failed: [{ key: "bot:juno", kind: "bot", label: "Juno", error: "My Cloud said: no room" }] })], checks: [short] });
+  await stuck.copy.start();
+  assert.deepEqual(stuck.calls, ["copy", "check", "copy", "check", "release"], "twice, then it stops");
+  const done = stuck.copy.view();
+  assert.equal(done.phase, "done");
+  assert.deepEqual(done.left[0], { label: "Juno", error: "My Cloud said: no room" });
+});
+
+test("a copy that fails says why, leaves its answer and what it sent, and the next press runs it again", async () => {
+  const { copy, calls, store } = setup({ passes: [new Error("My Cloud did not answer."), sent()] });
+  await copy.look();
+  await copy.start();
+  assert.deepEqual(calls, ["copy", "release"]);
+  assert.deepEqual(copy.view(), { phase: "failed", at: 1_002, error: "My Cloud did not answer." });
+  assert.equal(store.value.started, null);
+  assert.deepEqual(store.value.asked, { "acct-1": "copy" });
+  await copy.look();
+  assert.equal(copy.view().phase, "failed", "the offer does not come back over it");
+  await copy.start();
+  assert.equal(copy.view().phase, "done");
+});
+
+test("a copy the app closed on is said as stopped at the next launch, and nothing resumes by itself", async () => {
+  const store = stored({ v: 1, asked: { "acct-1": "copy" }, started: { account: "acct-1", at: 5 }, last: null });
+  const { copy, calls } = setup({ store });
+  await copy.look();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(copy.view(), { phase: "failed", at: 1_001, error: "The app closed before the copy finished. Copy again to send the rest." });
+  assert.equal(store.value.started, null);
+});
+
+test("a copy goes only to the Cloud the person said yes for: it stops when another account's Cloud is there, and never starts over a move or a frozen computer", async () => {
+  const switched = setup({ onStep: (step, world) => { if (step === "copy") world.cloud = mine({ account: "acct-2", origin: "https://omb-u-2.fly.dev" }); } });
+  await switched.copy.start();
+  assert.deepEqual(switched.calls, ["copy", "release"], "no check, no second pass, on the other Cloud");
+  assert.deepEqual(switched.store.value.last, { account: "acct-1", at: 1_002, ok: false, error: "Another account signed in, so the copy stopped." });
+  assert.equal(switched.copy.view(), null, "the other account sees nothing of it");
+
+  const overtaken = setup({ onStep: (step, world) => { if (step === "copy") world.blocked = true; } });
+  await overtaken.copy.start();
+  assert.deepEqual(overtaken.calls, ["copy", "release"], "a move that began meanwhile stops the copy before its next step");
+  assert.equal(overtaken.copy.state().last.ok, false);
+
+  const moving = setup({ blocked: true });
+  assert.throws(() => moving.copy.start(), { message: "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again." });
+  assert.equal(moving.copy.state().available, false);
+  assert.equal(moving.store.value, null, "nothing written");
+
+  const frozen = setup({ frozen: true });
+  await frozen.copy.start();
+  assert.deepEqual(frozen.calls, ["release"], "nothing is sent from a frozen computer");
+  assert.equal(frozen.copy.view().phase, "failed");
+});
+
+test("what the copy keeps is read back to its known shape, and at most 50 automations are kept by name", async () => {
+  assert.deepEqual(parseCopyState(null), { v: 1, asked: {}, started: null, last: null });
+  assert.deepEqual(parseCopyState({ asked: { "acct-1": "no", "acct 2": "no", "acct-3": "maybe" }, started: { account: "acct-1" }, last: { account: "acct-1", at: 3, ok: true, wereOn: ["A", 5, " "], left: [{ label: "L", error: "E", more: 1 }, "x"] } }),
+    { v: 1, asked: { "acct-1": "no" }, started: null, last: { account: "acct-1", at: 3, ok: true, wereOn: ["A"], wereOnMore: 0, signIns: [], theirs: [], filesKept: 0, left: [{ label: "L", error: "E" }] } });
+  assert.deepEqual(onHereOffThere([{ name: "A", on: true, there: false }, { name: "B", on: true, there: true }, { name: "C", on: false, there: false }, { name: "", on: true, there: false }, null]), ["A"]);
+  const many = Array.from({ length: NAMED_MAX + 7 }, (_, i) => ({ key: `routine:r${i}`, name: `Routine ${i}`, on: true, there: false }));
+  const { copy } = setup({ checks: [okReport(many)] });
+  await copy.start();
+  assert.equal(copy.view().wereOn.length, NAMED_MAX);
+  assert.equal(copy.view().wereOnMore, 7);
+});
+
+test("the offer's one line counts what a copy would carry now, and says nothing when this computer can't", async () => {
+  const make = (counts) => createCloudCopy({ store: stored(), send: { copy: async () => sent(), checkCopy: async () => okReport() }, cloud: () => mine(), blocked: () => false, frozen: async () => false, bots: async () => 1, counts });
+  assert.deepEqual(await make(async () => ({ bots: 3, chats: 41, automations: 5, more: "x" })).preview(), { bots: 3, chats: 41, automations: 5 });
+  assert.equal(await make(async () => { throw new Error("no answer"); }).preview(), null);
+  assert.equal(await make(undefined).preview(), null);
+});
+
+test("the count leaves out what a copy leaves: a bot switched off under \"Also on My Cloud\" or removed there, with its chats and automations", () => {
+  const items = [{ key: "bot:ember", kind: "bot" }, { key: "bot:juno", kind: "bot" }, { key: "bot:gone", kind: "bot" }, { key: "skill:ember:notes", kind: "skill", bot: "ember" },
+    { key: "routine:r1", kind: "routine", bot: "ember" }, { key: "routine:r2", kind: "routine", bot: "juno" }, { key: "webhook:w1", kind: "webhook", bot: "ember" },
+    { key: "call:c1", kind: "call", bot: "gone" }, { key: "app-event:a1", kind: "app-event", bot: "ember" }, { key: "setting:profile", kind: "setting" }, null, { kind: "bot" }];
+  const chats = [{ threadId: "t1", bot: "ember" }, { threadId: "t2", bot: "juno" }, { threadId: "t3", bot: "gone" }, { threadId: "t4" }, "x", { threadId: "t5", bot: "never-used" }];
+  assert.deepEqual(countCopy(items, chats), { bots: 3, chats: 4, automations: 5 });
+  assert.deepEqual(countCopy(items, chats, { off: { "bot:juno": "you", "bot:gone": "removed", "webhook:w1": "you" } }), { bots: 1, chats: 2, automations: 2 },
+    "an off bot's chats and automations stay with it, an automation switched off by itself stays too, and so does the chat of a bot that is not going");
+  assert.deepEqual(countCopy(null, undefined), { bots: 0, chats: 0, automations: 0 });
+  // A later copy brings what is new: a bot and an automation My Cloud is not known to hold, and a chat with rows since it last went.
+  const heads = [{ threadId: "t1", bot: "ember", last: 4, lastId: "m4" }, { threadId: "t2", bot: "juno", last: 2, lastId: "m2" }, { threadId: "t3", bot: "gone", last: 1, lastId: "m1" }, { threadId: "t6", bot: "ember", last: 1, lastId: "n1" }];
+  assert.deepEqual(countCopy(items, heads, { sent: ["bot:ember", "bot:juno", "routine:r1", "webhook:w1", "skill:ember:notes"],
+    chats: { t1: { after: 4, id: "m4" }, t2: { after: 1, id: "m1" }, t3: "removed" } }), { bots: 1, chats: 2, automations: 3 }, "t1 went whole, t3 was removed there; t2 has a new row and t6 never went");
+});
+
+test("in the app: the copy is there with moves off, only on this computer's page, and never for a computer with a move's journal in any phase", async () => {
+  const handlers = new Map();
+  let state = null, kept = null;
+  const account = { id: "acct-1", email: "person@example.test" };
+  const machine = { status: "ready", origin: CLOUD, moves: false };
+  const main = installOneHome({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => null,
+    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => "/nonexistent/cloud-send.json", window: () => null,
+    localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
+    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+    account: () => (state ? { state: () => state } : null),
+    journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => kept, write: (value) => { kept = value; } },
+    keep: { read: () => null, write: () => {} },
+  });
+  const ask = (channel, page, ...args) => handlers.get(channel)({ page }, ...args);
+  try {
+    for (const channel of ["cloud-copy:state", "cloud-copy:start", "cloud-copy:preview", "cloud-copy:decline", "cloud-copy:seen"]) {
+      for (const page of [null, "cloud"]) assert.throws(() => ask(channel, page), /only available/u, `${channel} from ${page}`);
+    }
+    assert.deepEqual(ask("cloud-copy:state", "local"), { available: false, running: false, last: null }, "signed out");
+    state = { status: "connected", account, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine };
+    assert.deepEqual(ask("cloud-copy:state", "local"), { available: true, running: false, last: null }, "a Cloud the move does not apply to");
+    for (const phase of ["copy", "wait", "freeze", "final", "check", "switch", "done", "keeping", "home-again", "back"]) {
+      kept = { v: 1, phase, cloud: { origin: CLOUD, account: "acct-1" } };
+      assert.equal(ask("cloud-copy:state", "local").available, false, phase);
+      assert.throws(() => ask("cloud-copy:start", "local"), { message: "This computer's bots can't be copied to My Cloud right now. Check that My Cloud is ready, then try again." }, phase);
+      await main.copy.look();
+      assert.equal(main.copy.view(), null, `no offer in ${phase}`);
+    }
+    assert.equal(kept.phase, "back", "the journal is never written by a copy");
+
+    // A move the Admin paused before its switch froze nothing and switched nothing: that computer never moved, and copies.
+    kept = { v: 1, phase: "copy", paused: true, cloud: { origin: CLOUD, account: "acct-1" } };
+    assert.equal(ask("cloud-copy:state", "local").available, true, "paused before anything froze");
+    await main.copy.look();
+    assert.deepEqual(main.copy.view(), { phase: "offer" });
+    kept = { v: 1, phase: "copy", paused: true, thaw: true, cloud: { origin: CLOUD, account: "acct-1" } };
+    assert.equal(ask("cloud-copy:state", "local").available, false, "its freeze is not lifted yet");
+    assert.equal(main.copy.view(), null, "and the offer is gone with it");
+    kept = { v: 1, phase: "copy", cloud: { origin: CLOUD, account: "acct-1" } };
+    assert.equal(ask("cloud-copy:state", "local").available, false, "going on again, the move holds this computer");
+    for (const phase of ["wait", "freeze", "final", "check", "switch", "done"]) {
+      kept = { v: 1, phase, paused: true, cloud: { origin: CLOUD, account: "acct-1" } };
+      assert.equal(ask("cloud-copy:state", "local").available, false, `${phase} is never a paused move`);
+    }
+    // Paused after it froze this computer: the pause lifted the freeze and went back to "copy", but the move ran its
+    // final pass, so it holds.
+    kept = { v: 1, phase: "copy", paused: true, frozenAt: 5_000, startedAt: 4_000, cloud: { origin: CLOUD, account: "acct-1" } };
+    assert.equal(ask("cloud-copy:state", "local").available, false, "paused after its final pass");
+    assert.throws(() => ask("cloud-copy:start", "local"), /can't be copied to My Cloud right now/u);
+    await main.copy.look();
+    assert.equal(main.copy.view(), null, "and no offer");
+  } finally { main.close(); }
+});
+
+test("in the app: a paused move that sent anything holds this computer; one paused before its first pass does not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "copy-paused-"));
+  const file = join(dir, "cloud-send.json");
+  let home = { origin: CLOUD };
+  const stateOf = (sendState, journal) => {
+    if (sendState) writeFileSync(file, JSON.stringify(sendState)); else rmSync(file, { force: true });
+    const handlers = new Map();
+    const main = installOneHome({
+      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => home,
+      cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => file, window: () => null,
+      localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
+      localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+      account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine: { status: "ready", origin: CLOUD, moves: false } }) }),
+      journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => journal, write: () => {} }, keep: { read: () => null, write: () => {} },
+    });
+    try { return handlers.get("cloud-copy:state")({ page: "local" }); } finally { main.close(); }
+  };
+  const available = (sendState, journal) => stateOf(sendState, journal).available;
+  const paused = { v: 1, phase: "copy", paused: true, startedAt: 4_000, cloud: { origin: CLOUD, account: "acct-1" } };
+  try {
+    assert.equal(available(null, paused), true, "paused before any pass");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 3_000 } } }, paused), true, "an earlier move's pass is not this move's");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused), false, "this move planned a pass: what differed is settled as My Cloud's");
+    assert.equal(available({ v: 1, clouds: { "https://omb-u-2.fly.dev": { moved: 4_500 } } }, paused), true, "another Cloud's record says nothing of this one");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, null), true, "with no journal there is no move to hold it");
+    // Settings is told when what holds the copy is a move that waits, which has no line of its own.
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused).held, true, "a paused move that sent");
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, { ...paused, frozenAt: 5_000 }).held, true, "a move paused after it froze");
+    assert.equal(stateOf(null, paused).held, undefined, "a paused move that never sent holds nothing");
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, { ...paused, paused: undefined }).held, undefined, "a move going on says so in its own line");
+    assert.equal(stateOf({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, null).held, undefined, "and with the journal gone nothing is held");
+    // A record kept before the send wrote `moved`: a move's last whole pass, or the switches only a move records, say one ran.
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_200, reason: "move", result: {} } } } }, paused), false, "an older record whose last whole pass was the move's");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_800, reason: "button", result: {} }, on: { "routine:r1": true } } } }, paused), false, "an older record with a move's switches");
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { whole: { at: 4_800, reason: "button", result: {} }, sent: { "bot:ember": { soul: ["a", "a"] } } } } }, paused), true, "a send by the button is not a move");
+    // The journal names its Cloud: the record is read for that one, whatever the window's home is just now.
+    home = null;
+    assert.equal(available({ v: 1, clouds: { [CLOUD]: { moved: 4_500 } } }, paused), false, "read by the journal's Cloud");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("with one bot and moves on the old move starts by itself, and the offer never comes up beside it", async () => {
+  const handlers = new Map(), said = [];
+  let kept = null;
+  const state = { status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine: { status: "ready", origin: CLOUD, moves: true } };
+  const main = installOneHome({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => null,
+    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => "/nonexistent/cloud-send.json",
+    window: () => ({ isDestroyed: () => false, webContents: { on: () => {}, send: (channel, value) => { if (channel === "cloud-send:notice-changed") said.push(value?.copy?.phase ?? null); }, get mainFrame() { return { url: "http://127.0.0.1:4100/" }; } } }),
+    localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
+    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+    account: () => ({ state: () => state }),
+    journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => kept, write: (value) => { kept = value; } },
+    keep: { read: () => null, write: () => {} }, chooses: true,
+  });
+  try {
+    const seen = () => { said.push(handlers.get("cloud-send:notice")({ page: "local" })?.copy?.phase ?? null); };
+    const kicked = main.kick();
+    for (let turn = 0; turn < 50; turn++) { seen(); await new Promise((resolve) => setImmediate(resolve)); }
+    await kicked;
+    await main.copy.look();
+    seen();
+    assert.equal(kept?.phase, "copy", "the move began");
+    assert.ok(!said.includes("offer"), `the offer never showed: ${said.join(", ")}`);
+    assert.equal(handlers.get("cloud-copy:state")({ page: "local" }).available, false);
+  } finally { main.close(); }
+});
+
+test("the offer goes when a move's journal appears while it is being decided, or after it came up", async () => {
+  const racing = setup({ onStep: () => {} });
+  const bots = racing.world.bots;
+  Object.defineProperty(racing.world, "bots", { get() { racing.world.blocked = true; return bots; } });
+  await racing.copy.look();
+  assert.equal(racing.copy.view(), null, "a move began while this computer was asked for its bots");
+
+  const later = setup();
+  await later.copy.look();
+  assert.deepEqual(later.copy.view(), { phase: "offer" });
+  later.world.blocked = true;
+  assert.equal(later.copy.view(), null, "the move's own line says what happens now");
+
+  const starts = createCloudCopy({ store: stored(), send: { copy: async () => sent(), checkCopy: async () => okReport() }, cloud: () => mine({ moves: true }), blocked: () => false, moveStarts: async () => true, frozen: async () => false, bots: async () => 1 });
+  await starts.look();
+  assert.equal(starts.view(), null, "the move is about to start by itself");
+  assert.equal(starts.state().available, true, "the button is there until it has");
+});

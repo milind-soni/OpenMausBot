@@ -25,13 +25,22 @@ export function installCloudSend(deps: {
   botMove?: () => { view(): unknown; seen(): unknown } | null;
   /** The one session every pass of the move uses (move-session.mjs). */
   moveSession?: { open(target: CloudTarget): Promise<CloudSendSession> };
+  /** The copy of this computer's bots to My Cloud (cloud-copy.mjs), whose line this computer's page shows, and the one
+   * session its passes and checks use. */
+  copy?: () => { view(): unknown } | null;
+  copySession?: { open(target: CloudTarget): Promise<CloudSendSession> } | null;
 }): {
   receive(proc: unknown, message: unknown): boolean;
   /** This computer's server's private port, asked as a send asks it: another move's sends share it. */
   handoff(what: { kind: string; [key: string]: unknown }): Promise<any>;
   move(options?: { final?: boolean; scope?: string; files?: boolean }): Promise<CloudSendOutcome>;
   check(options?: { scope?: string; stopped?(): boolean }): Promise<CloudMoveCheck>;
+  /** A copy of everything to My Cloud, which changes nothing on this computer, and its check. */
+  copyPass(): Promise<CloudSendOutcome>;
+  copyCheck(options?: { stopped?(): boolean }): Promise<CloudMoveCheck>;
   switches(): Record<string, boolean>;
+  forCopy(): { off: Record<string, "you" | "removed">; sent: string[]; chats: Record<string, unknown>; moved: number };
+  movedAt(origin?: string | null): number;
   snapshot(): CloudSendSnapshot;
   publish(): void;
 };

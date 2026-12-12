@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
 import { choosable, createBotMove } from "./bot-move-main.mjs";
+import { countCopy, createCloudCopy } from "./cloud-copy.mjs";
 import { createLinkHandover } from "./mcp-link-handover.mjs";
 import { createMoveLease } from "./move-lease.mjs";
 import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
@@ -18,16 +19,18 @@ import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
 import { uploadInParts } from "./backup-upload-parts.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
-import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
+import { awayIn, createOneHome, moveHolds, parseJournal, underWay } from "./one-home.mjs";
 import { heldInProfile, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
 import { myCloudOf } from "./cloud-list.mjs";
 import { teamPlan } from "./cloud-team-plan.mjs";
 import { installTeamMove } from "./team-move-main.mjs";
+import { parseTeamMoves } from "./team-move.mjs";
 import { installPlaceMove } from "./place-move-main.mjs";
 import { patience } from "./patient-fetch.mjs";
 import nativeText from "./native-text.cjs";
 
 const MOVE_LABEL = "Move to My Cloud";
+const COPY_LABEL = "Copy to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
 const ONE_BOT_LABEL = "Move one bot";
@@ -166,10 +169,13 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const watched = new WeakSet();
   let teamMove = null;
   let botMove = null;
+  let copy = null;
   // One owner session for the whole move, every pass and check and the switch: each new one is one of the Admin's codes.
   const moveSession = createMoveSession({ open: (target) => openOwnerSession(target, fetchImpl, { label: MOVE_LABEL, background: false }) });
+  // The copy's own session, for its passes and checks: the move's is signed out whenever no move is under way.
+  const copySession = createMoveSession({ open: (target) => openOwnerSession(target, fetchImpl, { label: COPY_LABEL, background: false }) });
   const send = installCloudSend({ ...sendDeps, t, local: (route, init) => localRequest(route, { method: init?.method ?? "GET", signal: AbortSignal.timeout(init?.timeoutMs ?? 30_000) }),
-    move: () => (home?.view() === null && other()?.view() ? other() : home), teamMove: () => teamMove, botMove: () => botMove, moveSession });
+    move: () => (home?.view() === null && other()?.view() ? other() : home), teamMove: () => teamMove, botMove: () => botMove, moveSession, copy: () => copy, copySession });
   teamMove = installTeamMove({ t, ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, pageOrigin: sendDeps.pageOrigin, confirmMove: sendDeps.confirmMove, home: sendDeps.home, account: () => account(), fetch: fetchImpl, openTeam,
     file: () => join(dirname(journalFile()), "team-move-send.json"), journalFile: () => join(dirname(journalFile()), "team-moves.json"), ...(teamJournal ? { journal: teamJournal } : {}),
     onChange: () => send.publish(), log });
@@ -267,7 +273,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const choice = jsonFile(() => join(dirname(journalFile()), "one-home-choice.json"));
   const botsHere = async () => choosable((await local.json("/api/bots?messages=0"))?.bots);
   const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && cloud.moves && !cloud.ended); };
-  botMove = createBotMove({ journal: jsonFile(() => join(dirname(journalFile()), "bot-moves.json")), local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
+  const botMoves = jsonFile(() => join(dirname(journalFile()), "bot-moves.json"));
+  botMove = createBotMove({ journal: botMoves, local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
     lease: createMoveLease({ session: () => moveSession.open(target()), holder: installation, log, label: async () => String((await local.json("/api/cloud-connections").catch(() => null))?.computer?.label ?? "") }) });
   // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
   // switch. A bot coming back from My Cloud, or carried to or from it, has an owner session of its own there, kept for the
@@ -337,6 +344,40 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     stays: () => (dataDir ? movedBotsProfile({ dataDir: dataDir(), running: clean?.profile() ?? null, remembered: lastPlace.read()?.profile ?? null }) : null),
     heldInProfile: () => Boolean(dataDir) && heldInProfile({ dataDir: dataDir() }),
     onChange: () => { send.publish(); report.changed(); void moveLink(); },
+  });
+
+  // Copy my bots to My Cloud (cloud-copy.mjs): whatever the Admin says about moves, and never for a computer a move's
+  // journal holds (one-home.mjs moveHolds: any but a move the Admin paused before anything froze or switched), with a
+  // bot that moved or is moving, or with another folder's server running.
+  /** A move of this journal planned a pass, to its Cloud or to the one the send goes to now: what the send recorded since is a move's, settled parts included. */
+  const movedSince = (held) => { const at = held ? Math.max(send.movedAt(held.cloud?.origin), send.movedAt()) : 0; return at > 0 && at >= (Number(held.startedAt) || 0); };
+  copy = createCloudCopy({
+    store: jsonFile(() => join(dirname(journalFile()), "cloud-copy.json")),
+    send: { copy: () => send.copyPass(), checkCopy: (options) => send.copyCheck(options), snapshot: () => send.snapshot() },
+    cloud: () => oneHomeCloud(account()?.state()),
+    // A paused move that planned a pass recorded what both sides held otherwise as settled (cloud-send-parts.mjs
+    // settleDiffering): a copy would read those parts as unchanged on My Cloud and write over them at this computer's
+    // next change. The journal does not say whether a pass ran, so the send is asked when a move last planned.
+    // A paused move shows no line of its own (one-home.mjs view), so Settings says why the button is off, where the
+    // switch its sentence names is on the page.
+    held: () => { const moving = journal.read(); return moving?.paused === true && (moveHolds(moving) || movedSince(moving)) && keepState().shown; },
+    blocked: () => moveHolds(journal.read()) || movedSince(journal.read()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
+    // The one-time move starts by itself (one-home.mjs run) when the Admin lets this account move, the bots are not kept
+    // here, and there is nothing to choose: its line comes then, so the offer does not.
+    moveStarts: async () => {
+      const cloud = oneHomeCloud(account()?.state());
+      if (!cloud?.ready || !cloud.moves || cloud.ended || !cloud.origin || home.keeps()) return false;
+      return !(chooses && choice.read()?.answered !== true && (await botsHere()).length > 1);
+    },
+    frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
+    bots: async () => (await botsHere()).length,
+    counts: async () => {
+      const [items, chats] = await Promise.all([local.json("/api/cloud-send?move=1"), local.json("/api/cloud-send/chats")]);
+      return countCopy(items?.items, chats?.conversations, send.forCopy());
+    },
+    asks: () => accountsHere() <= 1 && !home.keeps(),
+    release: () => copySession.end(),
+    onChange: () => send.publish(), log, t,
   });
 
   /** The switch "Keep this computer's bots on this computer": `shown` only to someone with a Cloud of their own the move
@@ -412,6 +453,11 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     void home.keep(false).catch((error) => log(`one home: ${error?.message ?? error}`));
     return botMoveState();
   }));
+  sendDeps.ipcMain.handle("cloud-copy:state", localPage("cloud-copy:state", () => copy.state()));
+  sendDeps.ipcMain.handle("cloud-copy:start", localPage("cloud-copy:start", () => { void copy.start(); return copy.state(); }));
+  sendDeps.ipcMain.handle("cloud-copy:preview", localPage("cloud-copy:preview", () => copy.preview()));
+  sendDeps.ipcMain.handle("cloud-copy:decline", localPage("cloud-copy:decline", () => { copy.decline(); return copy.state(); }));
+  sendDeps.ipcMain.handle("cloud-copy:seen", localPage("cloud-copy:seen", () => { copy.seen(); return copy.state(); }));
   sendDeps.ipcMain.handle("cloud-send:bot-move-retry", localPage("cloud-send:bot-move-retry", () => { void botMove.retry(); return botMove.view(); }));
   sendDeps.ipcMain.handle("cloud-send:open-my-cloud", localPage("cloud-send:open-my-cloud", () => { openHome?.(); }));
 
@@ -436,6 +482,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       const cloud = oneHomeCloud(account()?.state());
       if (cloud?.ended) void botMove.back(cloud.account);
       void moveLink();
+      void copy.look().catch((error) => log(`cloud copy: ${error?.message ?? error}`));
       return home.kick();
     },
     /** Home is My Cloud: this computer's own server is frozen for good. */
@@ -443,7 +490,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     view: () => home.view(),
     /** The MCP link's handover, settled (tests). */
     link: moveLink,
-    close: () => { link.close(); teamMove.close(); botMove.close(); placeMove.close(); home.close(); report.close(); void moveSession.end(); void backSession.end(); },
+    close: () => { link.close(); teamMove.close(); botMove.close(); placeMove.close(); home.close(); copy.close(); report.close(); void moveSession.end(); void backSession.end(); void copySession.end(); },
+    /** Copy my bots to My Cloud (cloud-copy.mjs). */
+    copy,
     /** A bot moving from My Cloud into a team (team-move-main.mjs). */
     teamMove,
     placeMove,

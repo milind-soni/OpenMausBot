@@ -89,14 +89,18 @@ export function parseSendSummary(value) {
  * Cloud has nothing for it ("-"). Any other difference is My Cloud's to keep ("differs") unless the person chooses
  * this computer's (`force`). An item sent before and gone from My Cloud was removed there: it is never brought back,
  * and its switch turns off. `off[key]`: the "Also on My Cloud" switch, off ("you") or off after a removal ("removed").
+ * `theirs[key]`: the parts a copy left as My Cloud's own (settleDiffering); each stays My Cloud's, whatever changes here
+ * after, until both sides hold the same or the person chooses this computer's. `made`: the bots a send made on My Cloud
+ * whose fields are not all recorded yet; the ones not recorded go whatever My Cloud's defaults are. `held`: the ids of
+ * bots My Cloud holds though its summary leaves them out (cloud-send.mjs `unlisted`).
  *
  * @returns {{ rows: Array<{ key: string, kind: string, label: string, detail?: string, id?: string, bot?: string,
  *   state: "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off", parts?: string[], differs?: string[] }>,
  *   cloudOnly: Array<{ key: string, kind: string, label: string, detail?: string, bot?: string }>,
  *   baseline: Record<string, Record<string, [string, string]>>, removed: string[] }}
  */
-export function planSend({ local, cloud, sent = {}, off = {}, force = [] }) {
-  const forced = new Set(force);
+export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs: left = {}, made = [], held = [] }) {
+  const forced = new Set(force), fresh = new Set(made), unlisted = new Set(held);
   const there = new Map((cloud?.items ?? []).map((item) => [item.key, item]));
   const here = new Set();
   const rows = [], baseline = {}, removed = [];
@@ -114,7 +118,9 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [] }) {
     }
     const theirs = there.get(item.key), last = record(sent[item.key]) ? sent[item.key] : null;
     if (!theirs) {
-      if (last && !(parent && parent.state === "only-here")) {
+      // My Cloud holds the bot and leaves it out of its list (one nobody used there): not removed, and not made again.
+      if (item.kind === "bot" && unlisted.has(item.id)) settled({ ...base, state: "on-both" });
+      else if (last && !(parent && parent.state === "only-here")) {
         removed.push(item.key);
         settled({ ...base, state: "removed" });
       } else settled({ ...base, state: "only-here" });
@@ -123,13 +129,15 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [] }) {
     const parts = [], differs = [];
     // What the other side kept of a bot coming back to it (server/cloud-send.ts `returning`) is older than this side's.
     const returning = theirs.returning === true;
+    const own = new Set(Array.isArray(left[item.key]) ? left[item.key] : []);
     for (const [part, mine] of Object.entries(item.parts)) {
       const cloudHash = theirs.parts[part] ?? EMPTY;
       const pair = Array.isArray(last?.[part]) ? last[part] : null;
       if (mine === cloudHash || (!returning && !pair && !CONTENT_COMPARED.has(item.kind) && cloudHash !== EMPTY)) {
         if (!pair || pair[0] !== mine || pair[1] !== cloudHash) (baseline[item.key] ??= {})[part] = [mine, cloudHash];
-      } else if (!returning && pair && mine === pair[0]) continue;
-      else if (returning || (pair && cloudHash === pair[1]) || (cloudHash === EMPTY && mine !== EMPTY) || forced.has(item.key)) parts.push(part);
+      } else if (!returning && own.has(part) && !forced.has(item.key)) differs.push(part);
+      else if (!returning && pair && mine === pair[0]) continue;
+      else if (returning || (pair && cloudHash === pair[1]) || (cloudHash === EMPTY && mine !== EMPTY) || forced.has(item.key) || (fresh.has(item.key) && !pair)) parts.push(part);
       else differs.push(part);
     }
     settled({ ...base, state: parts.length ? "to-update" : differs.length ? "differs" : "on-both",
@@ -138,6 +146,120 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [] }) {
   const cloudOnly = (cloud?.items ?? []).filter((item) => !here.has(item.key))
     .map((item) => ({ key: item.key, kind: item.kind, label: item.label, ...(item.detail ? { detail: item.detail } : {}), ...(item.bot ? { bot: item.bot } : {}) }));
   return { rows, cloudOnly, baseline, removed };
+}
+
+/** A plan that carries everything has nobody to ask, so a part both sides hold otherwise is My Cloud's (§2.2).
+ *
+ * A move happens once: it records each such part as settled (`kept.sent`), so its check (manifestGaps) agrees with the
+ * plan instead of calling the part missing on every pass.
+ *
+ * A copy runs again and again, so it settles nothing: a settled part would read as "unchanged on My Cloud" to the next
+ * copy, which would then send this computer's next change over My Cloud's own. It keeps the parts by name instead
+ * (`kept.theirs`, rewritten by every copy's plan), which planSend and the copy's check both read. A kind written whole
+ * (`writtenWhole`: a skill, 1Password) goes entirely or not at all, so while one part is My Cloud's own none of it goes. */
+/** The kinds a send writes part by part (PATCH with only those fields); every other kind is written whole. */
+const BY_PART = new Set(["bot", "setting"]);
+/** A kind a copy sends all of or none of. A routine is settled part by part where it is sent (cloud-send-kinds.mjs routineDefinition). */
+export const writtenWhole = (kind) => !BY_PART.has(kind) && kind !== "routine";
+/** A part My Cloud only ever adds to, by id: sending it writes over nothing. */
+const addsOnly = (kind, part) => kind === "routine" && part === "runs";
+
+/**
+ * THE COPY RULE. A copy writes over a part My Cloud holds only when the record proves that what My Cloud holds there
+ * is this computer's: `kept.proof[key][part]` is My Cloud's hash of the part as it was right after this computer wrote
+ * it, or when both sides were seen holding the same. Only `prove` and `agree` below write it; nothing that merely
+ * compares, settles or assumes does. So a copy never trusts `kept.sent` by itself: a pair a move settled, a pair taken
+ * as "the same" on first contact for a kind whose two sides cannot be compared, a part My Cloud emptied, and a part
+ * changed on My Cloud beside the one being sent all lack proof, and all stay My Cloud's.
+ *
+ * Without proof a part goes in one case only: the bot is one a send of this computer made and that field was never
+ * recorded (`kept.created`, a send cut short between making the bot and filling it): My Cloud holds what the bot was
+ * made with. An empty part is no exception: emptied on My Cloud, it is My Cloud's.
+ *
+ * This is the one place a copy's rows pass before anything is written (settleDiffering calls it first): what it holds
+ * back becomes `differs`, so it is kept by name in `kept.theirs` and named in the result like any other part left as
+ * My Cloud's. A kind written whole goes only when every part of it passes.
+ */
+export function guardCopy(planned, kept, here, there) {
+  for (const row of planned.rows) {
+    const item = here.get(row.key), on = there.get(row.key);
+    if (!row.parts?.length || !item || !on) continue;
+    const proof = kept.proof?.[row.key] ?? {}, left = new Set(kept.theirs?.[row.key] ?? []), pairs = kept.sent?.[row.key] ?? {};
+    const free = (part) => {
+      const cloudHash = on.parts[part] ?? EMPTY;
+      if (addsOnly(row.kind, part) || item.parts[part] === cloudHash) return true;
+      if (left.has(part)) return false;
+      if (proof[part] !== undefined) return proof[part] === cloudHash;
+      return kept.created?.[row.key] === true && !pairs[part];
+    };
+    const stays = (BY_PART.has(row.kind) ? row.parts : Object.keys(item.parts)).filter((part) => !free(part));
+    if (!stays.length) continue;
+    row.differs = [...new Set([...(row.differs ?? []), ...stays])];
+    row.parts = row.parts.filter((part) => !stays.includes(part));
+    // What is left of a kind written whole waits with it (not kept as My Cloud's: it goes once the rest is the same).
+    if (writtenWhole(row.kind) && row.parts.length) { row.waits = row.parts; row.parts = []; }
+    else if (row.kind === "routine") row.parts = row.parts.filter((part) => addsOnly(row.kind, part));
+    if (!row.parts.length) { delete row.parts; row.state = "differs"; }
+  }
+}
+
+/** Both sides hold the same in these parts now: that is proof, whoever wrote them. And whatever both sides hold is
+ * known to be on My Cloud from here on, so that gone from there later it reads as removed there, never as new. */
+export function agree(kept, mine, theirs) {
+  const there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
+  let changed = false;
+  for (const item of mine?.items ?? []) {
+    const on = there.get(item.key);
+    if (on && !kept.sent[item.key]) { kept.sent[item.key] = {}; changed = true; }
+    for (const [part, hash] of Object.entries(on ? item.parts : {})) {
+      if (hash !== (on.parts[part] ?? EMPTY) || kept.proof?.[item.key]?.[part] === hash) continue;
+      ((kept.proof ??= {})[item.key] ??= {})[part] = hash;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** A send wrote these parts of an item (`recorded`) and My Cloud answered with what it holds now (`theirs`): proof for
+ * what was written. Of a kind written part by part, only the parts its row planned were; a new item and a kind written
+ * whole were written entirely. */
+export function prove(kept, row, mine, theirs, recorded) {
+  const proof = ((kept.proof ??= {})[mine.key] ??= {});
+  const all = !row || row.state === "only-here" || !BY_PART.has(mine.kind);
+  for (const part of recorded) {
+    const cloudHash = theirs.parts[part] ?? EMPTY;
+    if (all || row.parts?.includes(part) || mine.parts[part] === cloudHash) proof[part] = cloudHash;
+  }
+}
+
+export function settleDiffering(planned, kept, mine, theirs, copy) {
+  const here = new Map((mine?.items ?? []).map((item) => [item.key, item])), there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
+  const own = {};
+  let changed = false;
+  if (copy) guardCopy(planned, kept, here, there);
+  for (const row of planned.rows) {
+    // A routine's runs are history My Cloud adds by id and never drops: when they are all that differs, it goes.
+    if (row.kind === "routine" && row.differs?.includes("runs") && !row.differs.includes("def")) {
+      row.differs = row.differs.filter((part) => part !== "runs");
+      row.parts = [...(row.parts ?? []), "runs"];
+      row.state = "to-update";
+      if (!row.differs.length) delete row.differs;
+    }
+    if (copy && row.differs?.length) own[row.key] = [...row.differs];
+    if (row.waits) { row.differs = [...(row.differs ?? []), ...row.waits]; delete row.waits; }
+    // Held back for this copy only: the parts changed only here go once the others are the same on both sides.
+    if (copy && row.differs && row.parts && writtenWhole(row.kind)) {
+      row.differs = [...row.differs, ...row.parts];
+      delete row.parts;
+      row.state = "differs";
+    }
+    for (const part of copy ? [] : row.differs ?? []) {
+      kept.sent[row.key] = { ...kept.sent[row.key], [part]: [here.get(row.key).parts[part], there.get(row.key)?.parts[part] ?? EMPTY] };
+      changed = true;
+    }
+  }
+  if (copy && JSON.stringify(kept.theirs ?? {}) !== JSON.stringify(own)) { kept.theirs = own; changed = true; }
+  return changed;
 }
 
 /** What waits to go: rows a send would carry. A skill of a bot that goes whole goes with it. */

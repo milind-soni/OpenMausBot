@@ -2686,6 +2686,7 @@
   "app.liveHeld.noIndex": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش index.html ندارد.",
   "app.liveHeld.missing": "این صفحه دیگر به‌روز نمی‌شود: پوشه‌اش جابه‌جا یا حذف شده است.",
   "app.liveHeld.told": "از {bot} خواسته شد آن را درست کند.",
+  "cloudCopy.settings.group": "کپی به My Cloud",
   "chat.plan.title": "برنامهٔ {name}",
   "chat.plan.steps": "{done} از {total} مرحله",
   "chat.plan.stepsCompleted": "{done} از {total} مرحله انجام شد",

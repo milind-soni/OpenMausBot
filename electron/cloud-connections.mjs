@@ -153,6 +153,7 @@ export async function adoptComposioId(target, { local, here, there, managedApps 
  * releaseConnections). One connection failing never stops the others.
  *
  * With `signIns: false`, a sign-in that refreshes itself stays here for a later pass (`later`), and the rest goes.
+ * With `keepTheirs`, a key or MCP server My Cloud already has is left as it is there, whatever this computer's says.
  *
  * Returns { moved, runsHere, kept, missing, failed, release, later, held }: what My Cloud has now; what went marked as
  * running here (`needs`: a program My Cloud lacks; `off`: it was switched off here too); what My Cloud kept of its own (its own sign-in, its own connected
@@ -160,13 +161,14 @@ export async function adoptComposioId(target, { local, here, there, managedApps 
  * it); the sign-ins My Cloud took that this computer still holds; the sign-ins left for a later pass; and the keys a
  * trial's Cloud keeps unused while its Claude credit lasts.
  */
-export async function sendConnections(collected, target, { local, release = true, signIns = true, waitMs = ENGINE_WAIT_MS, onProgress = () => {}, t = nativeText.englishText.t } = {}) {
+export async function sendConnections(collected, target, { local, release = true, signIns = true, keepTheirs = false, waitMs = ENGINE_WAIT_MS, onProgress = () => {}, t = nativeText.englishText.t } = {}) {
   const answer = await target.call("GET", "/api/cloud-connections").catch(() => null);
   if (answer?.status === 404) throw new ConnectionMoveError("outdated", "My Cloud needs an update before it can take this computer's apps and keys. It updates by itself.");
   let cloud = answer?.ok ? parseConnections(answer.body) : null;
   if (!cloud) throw new ConnectionMoveError("unreachable", "My Cloud did not answer. Try again in a moment.");
   const result = { moved: [], runsHere: [], kept: [], missing: [], failed: [], release: [], later: [], held: [] };
   const done = (item) => result.moved.push({ id: item.id, label: item.label });
+  const theirs = (item) => keepTheirs && cloud.connections.some((held) => held.id === item.id);
 
   /** A sign-in to My Cloud; one that refreshes itself (`digest`) is then let go of here. My Cloud keeps one of its own. */
   async function moveSignIn(item, signIn, digest) {
@@ -180,6 +182,7 @@ export async function sendConnections(collected, target, { local, release = true
 
   const steps = {
     async key(item) {
+      if (theirs(item)) return true;
       const { connection } = await secrets(local, item);
       if (!record(connection.config)) throw new ConnectionMoveError("local", `${item.label} could not be read on this computer.`);
       const holding = await target.call("PUT", "/api/cloud-connections/held-keys", { for: item.for ?? [] }).catch(() => null);
@@ -190,6 +193,7 @@ export async function sendConnections(collected, target, { local, release = true
       return holding?.ok && holding.body?.held === true;
     },
     async mcp(item) {
+      if (theirs(item)) return void (item.signIn && result.later.push({ id: item.id, label: item.label }));
       const { connection, digest } = await secrets(local, item);
       const { name, server, signIn, keys } = record(connection.mcp) ? connection.mcp : {};
       if (typeof name !== "string" || !record(server)) throw new ConnectionMoveError("local", `${item.label} could not be read on this computer.`);

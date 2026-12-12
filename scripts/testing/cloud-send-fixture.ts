@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLoginHandoffClient, type ConnectionAsk } from "../../electron/cloud-logins.mjs";
-import { createCloudSend, type CloudMoveCheck, type CloudSendOutcome, type CloudSendSnapshot } from "../../electron/cloud-send.mjs";
+import { createCloudSend, type CloudCopyState, type CloudCopyView, type CloudMoveCheck, type CloudSendOutcome, type CloudSendSnapshot } from "../../electron/cloud-send.mjs";
 import { openOwnerSession } from "../../electron/cloud-send-main.mjs";
 import { BACKGROUND_HEADERS } from "../../electron/cloud-power.mjs";
 import { installOneHome } from "../../electron/one-home-main.mjs";
@@ -64,6 +64,8 @@ export interface CloudSendFixture {
   move(options?: { final?: boolean }): Promise<CloudSendOutcome>;
   /** The move's check of what arrived, through main's own wiring. */
   check(): Promise<CloudMoveCheck>;
+  /** Copy my bots to My Cloud (cloud-copy.mjs), as main runs it in the app that is open now. */
+  copy: { look(): Promise<void>; start(): Promise<void>; view(): CloudCopyView | null; state(): CloudCopyState; decline(): void; seen(): void };
   /** The labels of the sessions each send made, and whether each counted as someone using My Cloud. */
   sessions: Array<{ label: string; background: boolean }>;
   /** Each request main sent My Cloud's chats route: the rows of each conversation it carried. */
@@ -675,6 +677,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     olderCompare: () => older().compare(),
     move: (options) => main.move(options),
     check: () => main.check(),
+    copy: { look: () => main.copy.look(), start: () => main.copy.start(), view: () => main.copy.view(), state: () => main.copy.state(), decline: () => main.copy.decline(), seen: () => main.copy.seen() },
     sessions,
     chatRequests,
     team: teamFixture,

@@ -109,6 +109,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-lending.e2e.test.ts",
       "server/cloud-lent-mcp.e2e.test.ts",
       "server/cloud-personal-slack.e2e.test.ts",
+      "server/cloud-copy.e2e.test.ts",
       "server/cloud-send-all-bots.e2e.test.ts",
       "server/cloud-send-kinds.e2e.test.ts",
       "server/cloud-send-move.e2e.test.ts",

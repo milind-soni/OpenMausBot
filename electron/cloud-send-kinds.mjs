@@ -86,7 +86,7 @@ const parseFiles = (value) => list(value?.files).filter((file) => record(file) &
  *   localJson(route: string): Promise<any>,
  *   localBytes(route: string): Promise<Uint8Array | null>,
  *   localSend(method: string, route: string): Promise<{ ok: boolean, status: number }>,
- *   entry(origin: string): { files: Record<string, string>, on: Record<string, boolean> },
+ *   entry(origin: string): { files: Record<string, string>, on: Record<string, boolean>, brought?: Record<string, true> },
  *   persist(): void,
  *   progress(value: { done: number, total: number } | null): void,
  *   space?: { disk(): unknown, grow(sizeGb: number): Promise<unknown> },
@@ -111,31 +111,43 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
   }
 
   /** One item only a move carries, as this computer holds it; an automation's switch here is kept (`on`) for the switch
-   * that turns on there what was on here; an app event this computer then lets go of, so only My Cloud collects it. */
+   * that turns on there what was on here; an app event this computer then lets go of, so only My Cloud collects it. A
+   * copy (`ctx.copy`) lets go of nothing: this computer goes on collecting its app events. */
   async function sendKind(ctx, row) {
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`);
     if (!record(held) || !("record" in held)) throw Object.assign(new Error("It could not be read on this computer."), { code: "local" });
     const sent = row.kind === "routine" && ctx.ownMove ? await routineDefinition(ctx, row, held) : held.record;
+    // My Cloud's own definition, sent back to it: nothing of this computer's was written there (cloud-send.mjs remember).
+    if (sent !== held.record) (ctx.theirsBack ??= new Set()).add(row.key);
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: row.key, dataDir: held.dataDir, record: sent, ...(Array.isArray(held.runs) ? { runs: held.runs } : {}) });
     if (!answer.ok) throw Object.assign(new Error(refusal(answer, "My Cloud could not take it.")), answer.status === 400 || answer.status === 403 || answer.body?.final === true ? { final: true } : {});
-    if (AUTOMATIONS.has(row.kind) && record(held.record)) {
+    // Only a move's switch step reads these: a copy switches nothing on, and leaves none for a later move to act on.
+    if (AUTOMATIONS.has(row.kind) && record(held.record) && !ctx.copy) {
       entry(ctx.origin).on[row.key] = row.kind === "call" ? held.record.nextRunAt !== null && held.record.nextRunAt !== undefined : held.record.enabled === true;
       persist();
     }
-    if (row.kind === "app-event") {
+    if (row.kind === "app-event" && !ctx.copy) {
       const released = await localSend("DELETE", `/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`).catch(() => null);
       if (!released?.ok) throw new Error("My Cloud has this app event, but this computer could not stop collecting it yet. It tries again next time.");
     }
   }
 
-  /** A bot's fields only a move carries, for these parts: one absent here is cleared there. */
-  async function sendBotFields(ctx, botId, parts) {
-    const names = parts.flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
-    if (!names.length) return {};
+  /** A bot's fields only a move carries, for these parts: one absent here is cleared there. A copy (`ctx.copy`) does not
+   * send the Chief's fields: My Cloud acts only on the fields that are present (server/cloud-send-kinds.ts), so which
+   * bot is its Chief, and what that Chief manages, stay as the person has them there. One case differs, and My Cloud
+   * decides it (`first`, to a Cloud that says it knows the rule, `ctx.copyChief`): this computer's own MausBot arriving
+   * for the first time takes the role from the bot My Cloud made for itself, when that bot is its Chief and nobody ever
+   * used it. An older Cloud is sent no Chief field at all. */
+  async function sendBotFields(ctx, botId, parts, first = false) {
+    if (!parts.some((part) => MOVE_BOT_PARTS[part] && !(ctx.copy && part === "chief"))) return {};
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(`bot:${botId}`)}`);
+    const crown = ctx.copy && first && ctx.copyChief === true && record(held?.record) && Boolean(held.record.defaultBot);
+    // Offered the role, the bot's MausBot mark goes beside the Chief's fields: My Cloud decides by it. Nothing else is added to what was planned.
+    const names = [...new Set([...parts.filter((part) => !(ctx.copy && part === "chief")), ...(crown ? ["chief", "helper"] : [])])].flatMap((part) => MOVE_BOT_PARTS[part] ?? []);
     const fields = Object.fromEntries(names.map((name) => [name, record(held?.record) && held.record[name] !== undefined ? held.record[name] : null]));
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: `bot:${botId}`, dataDir: held?.dataDir ?? "-", record: fields,
-      ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}), ...(record(held?.record) && held.record.defaultBot ? { sourceDefault: true } : {}) });
+      ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}), ...(record(held?.record) && held.record.defaultBot ? { sourceDefault: true } : {}),
+      ...(ctx.copy ? { copy: true, ...(crown ? { first: true, bringing: Object.keys(entry(ctx.origin).brought ?? {}).map((key) => key.slice("bot:".length)) } : {}) } : {}) });
     return answer.ok ? {} : Object.fromEntries(parts.filter((part) => MOVE_BOT_PARTS[part]).map((part) => [part, refusal(answer, "My Cloud refused this setting.")]));
   }
 
@@ -271,5 +283,20 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     }
   }
 
-  return { sendKind, sendBotFields, moveMemory, moveSettings, moveFiles };
+  /** A copy's own, once its bots are on My Cloud: a note for each thing that is different there and was left as it is
+   * (the three-way rule kept My Cloud's), and My Cloud told which bots this copy brought (`bots`: the ones it lacked
+   * before this pass) and which it had already (`seen`, for which it only notes the time when it knows them as this
+   * computer's; server/cloud-send-lineage.ts). A Cloud too old to keep that loses nothing else. */
+  async function copied(ctx, bots) {
+    for (const row of ctx.planned.values()) if (row.differs?.length) ctx.result.notes.push({ kind: "theirs", item: row.label });
+    if (!ctx.from?.environmentId || !bots.length) return;
+    // A bot an earlier pass of a copy made there, cut short before My Cloud was told, is still one this copy brought.
+    const kept = entry(ctx.origin);
+    const had = (bot) => ctx.cloudItems.has(`bot:${bot.id}`) && kept.brought?.[`bot:${bot.id}`] !== true;
+    const told = await ctx.session.call("POST", "/api/cloud-send/copied", { v: 1, from: { environmentId: ctx.from.environmentId, label: ctx.from.label ?? "" },
+      bots: bots.filter((bot) => !had(bot)).map((bot) => bot.id), seen: bots.filter(had).map((bot) => bot.id) }).catch(() => null);
+    if (told?.ok && Object.keys(kept.brought ?? {}).length) { kept.brought = {}; persist(); }
+  }
+
+  return { sendKind, sendBotFields, moveMemory, moveSettings, moveFiles, copied };
 }

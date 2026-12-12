@@ -7544,5 +7544,6 @@
   "app.liveHeld.tooManyFiles": "Esta página dejó de actualizarse: su carpeta tiene demasiados archivos.",
   "app.liveHeld.noIndex": "Esta página dejó de actualizarse: su carpeta no tiene index.html.",
   "app.liveHeld.missing": "Esta página dejó de actualizarse: su carpeta se movió o se eliminó.",
-  "app.liveHeld.told": "Se le pidió a {bot} que lo arregle."
+  "app.liveHeld.told": "Se le pidió a {bot} que lo arregle.",
+  "cloudCopy.settings.group": "Copiar a My Cloud"
 }

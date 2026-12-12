@@ -152,11 +152,12 @@ export function keptDefaultBot(store: Pick<Store, "bots" | "messagesFor">, arriv
 /** A move brought this place's MausBot from another computer. When nobody used the MausBot this place had, the arriving
  * one becomes the one MausBot here, and the one this place had becomes an ordinary bot (retireUnusedStarter archives it).
  * When this place's own MausBot was used, it stays the MausBot, and the arriving one becomes an ordinary bot that can be
- * deleted, named for the computer it came from so the two are told apart. */
-export function takeArrivingDefaultBot(store: Pick<Store, "bots" | "patchBot" | "messagesFor">, id: string, computer?: string): void {
+ * deleted, named for the computer it came from so the two are told apart. `stays`: a copy that does not make the arriving
+ * one this place's Chief leaves this place's MausBot what it is, used or not. */
+export function takeArrivingDefaultBot(store: Pick<Store, "bots" | "patchBot" | "messagesFor">, id: string, computer?: string, stays = false): void {
   const arriving = store.bots.find((bot) => bot.id === id);
   if (!arriving) return;
-  const kept = keptDefaultBot(store, id);
+  const kept = keptDefaultBot(store, id) ?? (stays ? store.bots.find((bot) => bot.id !== id && bot.defaultBot && !defaultBotPerson(bot) && !bot.hidden) : undefined);
   if (kept) {
     const from = computer?.trim() || "another computer";
     const plain = [DEFAULT_BOT_NAME, kept.name].map((name) => name.trim().toLowerCase()).includes(arriving.name.trim().toLowerCase());
@@ -167,6 +168,21 @@ export function takeArrivingDefaultBot(store: Pick<Store, "bots" | "patchBot" | 
     if (bot.id !== id && bot.defaultBot && !defaultBotPerson(bot)) store.patchBot(bot.id, { defaultBot: undefined, sidebarHidden: undefined });
   }
   if (!arriving.defaultBot || defaultBotPerson(arriving)) store.patchBot(id, { defaultBot: {} });
+}
+
+/** The bot this place made for itself (by id, from the ledger), while it is this place's only Chief, still shown, still
+ * under the name it was made with, and nobody has used it: the one Chief a copy may take the role from, and only where
+ * nothing else was done here either (server/cloud-send-kinds.ts placeUntouched). */
+export function unusedStarterChief(store: Pick<Store, "bot" | "bots" | "messagesFor">, dataDir: string): BotRecord | undefined {
+  const own = ledger(dataDir)[""];
+  const seed = own ? store.bot(own) : null;
+  if (!seed || !seed.chiefOfStaff || seed.hidden || seed.name !== DEFAULT_BOT_NAME || usedBot(store, seed)) return undefined;
+  return store.bots.some((bot) => bot.id !== seed.id && bot.chiefOfStaff) ? undefined : seed;
+}
+
+/** Someone wrote to this bot, in its chat or in one of its other conversations. */
+export function spokenTo(store: Pick<Store, "messagesFor">, bot: BotRecord): boolean {
+  return [bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)].some((threadId) => store.messagesFor(threadId).some((message) => message.role === "user"));
 }
 
 /** After a bot arrives by a move: the MausBot this place made for itself (by id, from the ledger), once it is neither

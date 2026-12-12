@@ -5425,6 +5425,7 @@
   "app.liveHeld.noIndex": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner hat keine index.html.",
   "app.liveHeld.missing": "Diese Seite wird nicht mehr aktualisiert: Ihr Ordner wurde verschoben oder gelöscht.",
   "app.liveHeld.told": "{bot} wurde gebeten, das zu beheben.",
+  "cloudCopy.settings.group": "Auf My Cloud kopieren",
   "together.inPlace.liveThere": "Live auf der Seite von My Cloud ansehen",
   "together.inPlace.liveThereAt": "Live auf der Seite von {place} ansehen",
   "together.inPlace.ownComputer": "Eigener Computer von {place}"

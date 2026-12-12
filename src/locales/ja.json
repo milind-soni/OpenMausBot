@@ -13515,5 +13515,6 @@
   "app.liveHeld.tooManyFiles": "このページは更新されなくなりました。フォルダのファイルが多すぎます。",
   "app.liveHeld.noIndex": "このページは更新されなくなりました。フォルダに index.html がありません。",
   "app.liveHeld.missing": "このページは更新されなくなりました。フォルダが移動または削除されました。",
-  "app.liveHeld.told": "{bot} に修正を頼みました。"
+  "app.liveHeld.told": "{bot} に修正を頼みました。",
+  "cloudCopy.settings.group": "My Cloud にコピー"
 }

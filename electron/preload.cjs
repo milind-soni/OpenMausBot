@@ -729,6 +729,12 @@ const bridge = {
       ? ipcRenderer.invoke("cloud-send:move-everything") : Promise.reject(new Error("Choose which bots move.")),
     botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"),
     openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
+    // This computer's page only (main refuses any other): Copy my bots to My Cloud, its offer and its outcome.
+    copyState: () => ipcRenderer.invoke("cloud-copy:state"),
+    copyStart: () => ipcRenderer.invoke("cloud-copy:start"),
+    copyPreview: () => ipcRenderer.invoke("cloud-copy:preview"),
+    copyDecline: () => ipcRenderer.invoke("cloud-copy:decline"),
+    copySeen: () => ipcRenderer.invoke("cloud-copy:seen"),
     // Settings → MausBot Cloud, Advanced: "Keep this computer's bots on this computer".
     keepHere: () => ipcRenderer.invoke("one-home:keep"),
     setKeepHere: on => isLocalPage || navigator.userActivation?.isActive === true
