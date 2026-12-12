@@ -222,6 +222,38 @@ rooms:
     expect(bots.find((bot) => bot.name === "Marcus Lee")?.id).toBe(marcus.id);
     expect((await cli(["team", "apply", next, "--check"])).code).toBe(0);
 
+    const withRoutine = join(dir, "launch-room-routine.yaml");
+    writeFileSync(withRoutine, `${readFileSync(next, "utf8")}routines:
+  - name: Weekly debrief
+    bot: Room Lead
+    schedule: { type: cron, expression: "45 8 * * 3", timeZone: Europe/Madrid }
+    prompt: Review launch feedback.
+`);
+    const appliedRoutine = await cli(["team", "apply", withRoutine]);
+    expect(appliedRoutine.code, appliedRoutine.stderr).toBe(0);
+    expect(appliedRoutine.stdout).toContain('routine "Weekly debrief" for "Room Lead": create (45 8 * * 3 Europe/Madrid, paused)');
+    expect((await cli(["team", "apply", withRoutine, "--check"])).code).toBe(0);
+
+    const exportedWithRoutine = join(dir, "exported-routine", "team.yaml");
+    mkdirSync(join(dir, "exported-routine"), { recursive: true });
+    const exp2 = await cli(["team", "export", "--team", "Launch Room", "--out", exportedWithRoutine, "--json"]);
+    expect(exp2.code, exp2.stderr).toBe(0);
+    expect(json(exp2)).toMatchObject({ ok: true, routines: 1 });
+    const check2 = await cli(["team", "apply", exportedWithRoutine, "--check"]);
+    expect(check2.code, `${check2.stdout}\n${check2.stderr}`).toBe(0);
+    expect(check2.stdout.trim()).toBe("No changes.");
+
+    const silentOnRoutines = await cli(["team", "apply", next, "--prune", "--check"]);
+    expect(silentOnRoutines.code, `${silentOnRoutines.stdout}\n${silentOnRoutines.stderr}`).toBe(0);
+    expect(silentOnRoutines.stdout).not.toContain("Weekly debrief");
+
+    const noRoutines = join(dir, "launch-room-no-routines.yaml");
+    writeFileSync(noRoutines, `${readFileSync(next, "utf8")}routines: []\n`);
+    const prunedRoutine = await cli(["team", "apply", noRoutines, "--prune"]);
+    expect(prunedRoutine.code, prunedRoutine.stderr).toBe(0);
+    expect(prunedRoutine.stdout).toContain('routine "Weekly debrief" for "Room Lead": delete (not in file)');
+    expect((await cli(["team", "apply", next, "--check"])).code).toBe(0);
+
     const before = JSON.stringify(await botsNow());
     const native = join(dir, "native.yaml");
     writeFileSync(native, readFileSync(next, "utf8").replace('tools: { deny: ["mcp:mail:*"] }', 'tools: { deny: ["native:Bash"] }'));
