@@ -17,7 +17,7 @@ function assignment(id: string, patch: Partial<Assignment> = {}): Assignment {
 }
 
 function read(rows: Assignment[], readable: (assignment: Assignment) => boolean = () => true) {
-  return recentlySettledFor({ job: () => ({ scopes: ["root"], rows }) }, "parent-chat", "parent",
+  return recentlySettledFor({ requestedFrom: () => rows }, "parent-chat", "parent",
     (botId) => botId === "helper" ? "Helper" : undefined, readable, NOW);
 }
 
@@ -53,9 +53,9 @@ describe("recently settled assignments", () => {
       assignment("boundary", { finishedAt: NOW - 7 * 24 * 60 * 60 * 1000 }),
     ];
     const before = structuredClone(rows);
-    const job = vi.fn(() => ({ scopes: ["root"], rows }));
-    const settled = recentlySettledFor({ job }, "parent-chat", "parent", () => undefined, () => true, NOW);
-    expect(job).toHaveBeenCalledExactlyOnceWith("parent-chat", NOW - 7 * 24 * 60 * 60 * 1000, "parent");
+    const requestedFrom = vi.fn(() => rows);
+    const settled = recentlySettledFor({ requestedFrom }, "parent-chat", "parent", () => undefined, () => true, NOW);
+    expect(requestedFrom).toHaveBeenCalledExactlyOnceWith("parent-chat", NOW - 7 * 24 * 60 * 60 * 1000);
     expect(settled.map((row) => row.id)).toEqual(["done", "failed", "cancelled", "boundary"]);
     expect(settled[1]).toMatchObject({ status: "failed", outcome: "provider_error", botName: "helper" });
     expect(settled[2]).toMatchObject({ status: "cancelled", outcome: "stopped" });

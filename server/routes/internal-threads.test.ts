@@ -24,7 +24,7 @@ const tasks: Record<string, TaskRecord[]> = {
 async function listThreads(from: BotRecord) {
   const route = createInternalThreadRoutes({
     store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => tasks[id] ?? [] } as never,
-    coordinator: { job: () => ({ scopes: [], rows: [] }), awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+    coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
       threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(["t-ops-new"]), queued: new Map([["t-ops-new", new Map([[ops.id, handoff]])]]) }) },
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
@@ -64,7 +64,7 @@ describe("a conversation made ahead of a blank chat's first message", () => {
     const route = createInternalThreadRoutes({
       store: { bot: (id: string) => (id === lead.id ? { ...lead, projects: [{ id: "p-1", name: "Work" }] } : undefined), bots: [lead], tasks: (id: string) => (id === lead.id ? [ahead, filed] : []),
         taskByThread: (_bot: string, threadId: string) => [ahead, filed].find((one) => one.threadId === threadId), patchBot: () => null } as never,
-      coordinator: { job: () => ({ scopes: [], rows: [] }), awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+      coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, shownIn: () => () => true, prepared: (threadId) => threadId === "t-ahead",
       mainThreadTasks: () => [ahead, filed], threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => body,
@@ -93,7 +93,7 @@ describe("list_threads past the first 100", () => {
     const many = Array.from({ length: 130 }, (_, index) => ({ ...task(`t-${index}`, `Event ${index}`), createdAt: index }));
     const route = createInternalThreadRoutes({
       store: { bot: () => undefined, bots: [lead], tasks: (id: string) => id === lead.id ? many : [] } as never,
-      coordinator: { job: () => ({ scopes: [], rows: [] }), awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
+      coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: (_botId, threadId) => busy(threadId), queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
@@ -185,6 +185,38 @@ describe("list_threads with the real runtime store", () => {
       expect(body?.recentlySettled).toEqual([expect.objectContaining({ id: child.id, botName: ops.name, status: "completed", resultPreview: "Export verified." })]);
       expect(body?.recentlySettled[0]).not.toHaveProperty("result");
       expect(runtime.all()).toEqual(before);
+    } finally {
+      coordinator.close();
+    }
+  });
+
+  it("keeps a child that settled inside the window after its parent finished outside it", async () => {
+    const { coordinator, runtime } = memoryCoordinator();
+    try {
+      const now = Date.now();
+      const day = 24 * 60 * 60 * 1000;
+      const root: Assignment = {
+        id: "root", rootId: "root", depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
+        assignee: { botId: lead.id, destination: { kind: "standing_thread", threadId: "t-own" } },
+        mode: "work", reply: "resume", brief: "", status: "completed", level: "ask", levelSource: "own",
+        executions: 1, restarts: 0, createdAt: now - 10 * day, lastActivityAt: now - 10 * day, finishedAt: now - 10 * day, result: "", rework: false, version: 1,
+      };
+      const late: Assignment = {
+        ...root, id: "late", parentId: root.id, depth: 1, reply: "none",
+        requester: { kind: "bot_turn", botId: lead.id, threadId: "t-own" },
+        assignee: { botId: ops.id, destination: { kind: "work_thread", threadId: "t-result" } },
+        createdAt: now - 9 * day, lastActivityAt: now - 2 * day, finishedAt: now - 2 * day, result: "Export verified.",
+      };
+      for (const row of [root, late]) runtime.insert(row, { kind: "enqueued", at: row.createdAt });
+      const route = createInternalThreadRoutes({
+        store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: () => [task("t-own", "Own")] } as never,
+        coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+        threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+      });
+      let body: { recentlySettled: unknown[] } | undefined;
+      await route({ res: {}, url: new URL("http://x/api/internal/threads"), path: "/api/internal/threads", method: "GET",
+        json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
+      expect(body?.recentlySettled).toEqual([expect.objectContaining({ id: "late", botName: ops.name, status: "completed", resultPreview: "Export verified." })]);
     } finally {
       coordinator.close();
     }
@@ -498,7 +530,7 @@ describe("list_threads on a bot with many threads (server/routes/internal-thread
   async function list(deps: { shown(id: string): boolean; shownIn?(): (id: string) => boolean }) {
     const route = createInternalThreadRoutes({
       store: { bot: () => lead, bots: [lead], tasks: () => many } as never,
-      coordinator: { job: () => ({ scopes: [], rows: [] }), awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
+      coordinator: { requestedFrom: () => [], awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
       from: lead, fromThreadId: "t-own", ownsThread: () => true, mainThreadTasks: () => [], ...deps,
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
     });

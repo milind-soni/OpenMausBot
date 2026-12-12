@@ -12,14 +12,14 @@ function resultPreview(result: string): string | undefined {
 }
 
 export function recentlySettledFor(
-  coordinator: Pick<Coordinator, "job">,
+  coordinator: Pick<Coordinator, "requestedFrom">,
   threadId: string,
   botId: string,
   botName: (botId: string) => string | undefined,
   readable: (assignment: Assignment) => boolean,
   now = Date.now(),
 ) {
-  return coordinator.job(threadId, now - WINDOW_MS, botId).rows
+  return coordinator.requestedFrom(threadId, now - WINDOW_MS)
     .filter((assignment) => assignment.parentId !== undefined && assignment.requester.botId === botId
       && assignment.requester.threadId === threadId && assignment.finishedAt !== undefined
       && assignment.finishedAt >= now - WINDOW_MS && TERMINAL.includes(assignment.status) && readable(assignment))
