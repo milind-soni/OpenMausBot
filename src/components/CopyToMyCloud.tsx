@@ -87,7 +87,8 @@ export function CloudCopySettings({ bridge }: { bridge: CloudCopyBridge | undefi
             {!state.running && last?.ok && copyResultLines(last).map((line) => <span key={line} className="block" dir="auto" data-cloud-copy-result="">{line}</span>)}
             {!state.running && last && !last.ok && <span role="alert" className="block text-danger">{last.error ? t("cloudCopy.line.failed", { error: last.error }) : t("cloudCopy.line.failedPlain")}</span>}
           </>}>
-          <button type="button" className="ui-button" data-cloud-copy-start="" disabled={!state.available || state.running} onClick={() => setAsking(true)}>{t("cloudCopy.settings.button")}</button>
+          {/* Off only with a reason beside it (copying, or held with its sentence); with none, the row keeps the last outcome and no button. */}
+          {(state.available || state.running || state.held) && <button type="button" className="ui-button" data-cloud-copy-start="" disabled={!state.available || state.running} onClick={() => setAsking(true)}>{t("cloudCopy.settings.button")}</button>}
         </SettingRow>
       </div>
     </SettingsRows>

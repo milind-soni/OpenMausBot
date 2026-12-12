@@ -172,9 +172,10 @@ const addsOnly = (kind, part) => kind === "routine" && part === "runs";
  * as "the same" on first contact for a kind whose two sides cannot be compared, a part My Cloud emptied, and a part
  * changed on My Cloud beside the one being sent all lack proof, and all stay My Cloud's.
  *
- * Without proof a part goes in one case only: the bot is one a send of this computer made and that field was never
- * recorded (`kept.created`, a send cut short between making the bot and filling it): My Cloud holds what the bot was
- * made with. An empty part is no exception: emptied on My Cloud, it is My Cloud's.
+ * Without proof no part goes, not even of a bot a send of this computer made and never finished filling (`kept.created`):
+ * right after making a bot a send reads it back from My Cloud and proves what it was made with (cloud-send.mjs addBot),
+ * so a field changed there since is My Cloud's. A Cloud that cannot answer that read gives no proof, and the fields
+ * that did not arrive are left and named. An empty part is no exception: emptied on My Cloud, it is My Cloud's.
  *
  * This is the one place a copy's rows pass before anything is written (settleDiffering calls it first): what it holds
  * back becomes `differs`, so it is kept by name in `kept.theirs` and named in the result like any other part left as
@@ -184,13 +185,11 @@ export function guardCopy(planned, kept, here, there) {
   for (const row of planned.rows) {
     const item = here.get(row.key), on = there.get(row.key);
     if (!row.parts?.length || !item || !on) continue;
-    const proof = kept.proof?.[row.key] ?? {}, left = new Set(kept.theirs?.[row.key] ?? []), pairs = kept.sent?.[row.key] ?? {};
+    const proof = kept.proof?.[row.key] ?? {}, left = new Set(kept.theirs?.[row.key] ?? []);
     const free = (part) => {
       const cloudHash = on.parts[part] ?? EMPTY;
       if (addsOnly(row.kind, part) || item.parts[part] === cloudHash) return true;
-      if (left.has(part)) return false;
-      if (proof[part] !== undefined) return proof[part] === cloudHash;
-      return kept.created?.[row.key] === true && !pairs[part];
+      return !left.has(part) && proof[part] !== undefined && proof[part] === cloudHash;
     };
     const stays = (BY_PART.has(row.kind) ? row.parts : Object.keys(item.parts)).filter((part) => !free(part));
     if (!stays.length) continue;
@@ -201,6 +200,36 @@ export function guardCopy(planned, kept, here, there) {
     else if (row.kind === "routine") row.parts = row.parts.filter((part) => addsOnly(row.kind, part));
     if (!row.parts.length) { delete row.parts; row.state = "differs"; }
   }
+}
+
+/** A copy leaves this thing as My Cloud's own and names it: none of it goes, in this pass or while the plan says so. */
+export function holdRow(row, kept, parts) {
+  row.differs = [...new Set([...(row.differs ?? []), ...(row.parts ?? []), ...parts])];
+  delete row.parts;
+  row.state = "differs";
+  (kept.theirs ??= {})[row.key] = [...row.differs];
+}
+
+/** A login's account as My Cloud's own save matches it (server/vault-store.ts sameAccount): its site and username,
+ * whatever host it may be kept to. */
+const accountOf = (item) => `${item.key.slice(0, item.key.indexOf("|"))}|${String(item.detail ?? "").toLowerCase()}`;
+
+/** My Cloud saves a login over any login it holds of the same account, also one kept to a host and so listed under
+ * another key. In a copy a login goes only while My Cloud holds no other login of its account: otherwise it is My
+ * Cloud's own, left and named. True when something was held. */
+export function holdSameAccount(planned, kept, mine, theirs) {
+  const here = new Map((mine?.items ?? []).map((item) => [item.key, item]));
+  const accounts = new Map();
+  for (const item of theirs?.items ?? []) if (item.kind === "login") accounts.set(accountOf(item), [...(accounts.get(accountOf(item)) ?? []), item.key]);
+  let held = false;
+  for (const row of planned.rows) {
+    const item = here.get(row.key);
+    if (row.kind !== "login" || !item || (row.state !== "only-here" && row.state !== "to-update")) continue;
+    if (!(accounts.get(accountOf(item)) ?? []).some((key) => key !== row.key)) continue;
+    holdRow(row, kept, Object.keys(item.parts));
+    held = true;
+  }
+  return held;
 }
 
 /** Both sides hold the same in these parts now: that is proof, whoever wrote them. And whatever both sides hold is
@@ -222,7 +251,7 @@ export function agree(kept, mine, theirs) {
 
 /** A send wrote these parts of an item (`recorded`) and My Cloud answered with what it holds now (`theirs`): proof for
  * what was written. Of a kind written part by part, only the parts its row planned were; a new item and a kind written
- * whole were written entirely. */
+ * whole were written entirely. A bot a send just made (`row` null) is proved as My Cloud made it, before it is filled. */
 export function prove(kept, row, mine, theirs, recorded) {
   const proof = ((kept.proof ??= {})[mine.key] ??= {});
   const all = !row || row.state === "only-here" || !BY_PART.has(mine.kind);

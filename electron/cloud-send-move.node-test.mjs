@@ -36,6 +36,8 @@ function sides({ here = [], bots = {}, there = [], connections = [], secrets = {
         return reply(200, summary([...cloud.values()].filter((item) => item.key === key || (item.kind === "skill" && key === itemKey.bot(item.bot)))));
       }
       if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return reply(200, summary([...cloud.values()]));
+      // What a copy asks before it sends something it takes for new: My Cloud holds none of it.
+      if (method === "GET" && route.startsWith("/api/cloud-send/kind?key=") && !cloud.has(decodeURIComponent(route.slice("/api/cloud-send/kind?key=".length)))) return reply(404, { error: "not here" });
       if (method === "GET" && route === "/api/cloud-send/files") return reply(200, { v: 1, files: [], space: { freeBytes: 1e12, volumeBytes: 1e12 } });
       if (method === "GET" && route === "/api/cloud-send/chats") return reply(200, { v: 1, conversations: [] });
       if (route === "/api/cloud-connections") return reply(200, { computer: { environmentId: "env-cloud", label: "My Cloud" }, connections: [], engines: ["claude"], commands: ["node"] });
@@ -947,8 +949,12 @@ test("a copy offers the Chief's role only with this computer's own MausBot arriv
   }, "a Cloud that would make it Chief whatever it holds is sent no Chief field");
   assert.deepEqual(await run({ there: [bot("maus", { soul: "s", chief: "c0", pinned: "p0" })] }), { "bot:ember": { chief: false, manages: false, copy: true, first: undefined } },
     "already on My Cloud, the MausBot is not arriving: nothing of the Chief's goes, whatever differs");
-  assert.deepEqual((await run({ there: [bot("maus", { soul: "starter", chief: "c0", pinned: "p0" })], kept: { sent: { "bot:maus": {} }, created: { "bot:maus": true }, brought: { "bot:maus": true } } }))["bot:maus"],
+  // Read back right after it was made (cloud-send.mjs madeAs): what My Cloud made it with is proof, so its fields go.
+  const made = { soul: "starter", chief: "c0", pinned: "p0" };
+  assert.deepEqual((await run({ there: [bot("maus", made)], kept: { sent: { "bot:maus": {} }, created: { "bot:maus": true }, brought: { "bot:maus": true }, proof: { "bot:maus": made } } }))["bot:maus"],
     { chief: true, manages: true, copy: true, first: true, bringing: ["maus"] }, "made by a copy that was cut short before its fields went, it is still arriving");
+  assert.deepEqual(await run({ there: [bot("maus", made)], kept: { sent: { "bot:maus": {} }, created: { "bot:maus": true }, brought: { "bot:maus": true } } }), { "bot:ember": { chief: false, manages: false, copy: true, first: undefined } },
+    "cut short before it was read back, nothing proves what it holds: none of its fields goes");
   assert.deepEqual((await run({ reason: "move" }))["bot:maus"], { chief: true, manages: true, copy: undefined, first: undefined }, "a move is not marked a copy");
 });
 

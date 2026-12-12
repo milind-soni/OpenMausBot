@@ -15,7 +15,7 @@
 // redeemed at that Cloud alone, signed out after, as Copy does. A secret reaches main only over the server's private
 // port (server/login-handoff.ts) and goes only to that session.
 import { createHash } from "node:crypto";
-import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, itemKey, parseSendSummary, pendingRows, agree, planSend, prove, resultKey, settleDiffering } from "./cloud-send-parts.mjs";
+import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, holdSameAccount, itemKey, parseSendSummary, pendingRows, agree, planSend, prove, resultKey, settleDiffering } from "./cloud-send-parts.mjs";
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { botsOnCloud } from "./cloud-logins.mjs";
@@ -176,7 +176,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   function safeRead(source) { try { return source.read(); } catch { return null; } }
   function persist() { try { store.write(saved); } catch {} }
   const entry = (origin) => (saved.clouds[origin] ??= { sent: {}, proof: {}, theirs: {}, off: {}, dismissed: "", last: null, whole: null, arrived: countsOf(null), chats: {}, created: {}, creating: {}, brought: {}, release: [], files: {}, on: {},
-    verified: {}, stamped: {} });
+    verified: {}, stamped: {}, settings: {} });
   /** What a move ignores of what the person kept here: everything goes but what was removed on My Cloud. */
   const removedOnly = (off) => Object.fromEntries(Object.entries(off).filter(([, why]) => why === "removed"));
   const connectionLocal = { json: (route) => localJson(route), handoff: (what) => handoff(what) };
@@ -378,6 +378,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       }
       settleCreating(origin, theirs);
       const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy });
+      if (job.copy && holdSameAccount(planned, entry(origin), mine, theirs)) persist();
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
         .filter((row) => row.kind !== "app-event" || job.final || job.copy);
@@ -388,7 +389,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
+        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -650,6 +651,14 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     persist();
   }
 
+  /** A bot this send just made, read back before it is filled: what My Cloud made it with is proof (cloud-send-parts.mjs
+   * guardCopy), so a field that does not arrive now and is changed there later stays My Cloud's. A Cloud that does not
+   * answer for a bot nobody used gives none: such a field is then left and named, never written blind. */
+  async function madeAs(ctx, key) {
+    const answer = await ctx.session.call("GET", scoped(`/api/cloud-send?item=${encodeURIComponent(key)}${ctx.move ? "&move=1" : ""}`)).catch(() => null);
+    const made = answer?.ok ? parseSendSummary(answer.body)?.items.find((item) => item.key === key) : null;
+    if (made) { prove(entry(ctx.origin), null, made, made, Object.keys(made.parts)); persist(); }
+  }
   const done = (ctx, key, parts = null, keepCreated = false) => { ctx.sentKeys.add(key); if (parts) ctx.sentParts[key] = parts; if (keepCreated) ctx.keepCreated.add(key); };
   /** A bot this send made on My Cloud: its fields go whatever My Cloud's defaults are, until they are recorded, and it
    * counts as sent before, so one removed there before then stays removed. */
@@ -678,7 +687,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   }
 
   async function sendRow(ctx, row) {
-    if (MOVE_KINDS.includes(row.kind)) { await kinds.sendKind(ctx, row); ctx.result.moved++; return done(ctx, row.key); }
+    if (MOVE_KINDS.includes(row.kind)) { if (await kinds.sendKind(ctx, row) === false) return; ctx.result.moved++; return done(ctx, row.key); }
     if (row.kind === "bot") return row.state === "only-here" ? addBot(ctx, row) : updateBot(ctx, row);
     if (row.kind === "skill") return sendSkill(ctx, row);
     if (row.kind === "setting") return sendSetting(ctx, row);
@@ -743,6 +752,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     if (!created.ok) throw refusedError("refused", created, "My Cloud could not add this bot.");
     ctx.cloudBots.add(bot.id);
     markCreated(ctx, row.key);
+    await madeAs(ctx, row.key);
     const parts = Object.keys(BOT_PARTS).filter((part) => part !== "name" && (part !== "model" || modelKept));
     const retry = new Set(), refused = await patchBot(ctx, bot, parts, retry);
     if (ctx.move) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, Object.keys(MOVE_BOT_PARTS), true));

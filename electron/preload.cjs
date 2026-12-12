@@ -713,9 +713,9 @@ const bridge = {
       ? ipcRenderer.invoke("cloud-send:team-retry") : Promise.reject(new Error("Choose Try again to move.")),
     openTeam: teamId => ipcRenderer.invoke("cloud-send:team-open", String(teamId)),
     // A team's own page: its person's bots on My Cloud, and one moved in once they agree in main's own confirm.
-    teamBring: () => ipcRenderer.invoke("cloud-send:team-bring"), teamBringStatus: () => ipcRenderer.invoke("cloud-send:team-bring-status"),
+    teamBring: () => ipcRenderer.invoke("cloud-send:team-bring"),
     teamBringMove: botId => navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("cloud-send:team-bring-move", String(botId)) : Promise.reject(new Error("Choose Move to move the bot.")),
+      ? ipcRenderer.invoke("cloud-send:team-bring-move", String(botId)) : Promise.reject(new Error("Choose Move to move the bot.")), teamBringStatus: () => ipcRenderer.invoke("cloud-send:team-bring-status"),
     // Which of this computer's bots move to My Cloud: asked on either page, and only from the person's click on My Cloud's.
     botMoveState: () => ipcRenderer.invoke("cloud-send:bot-move-state"),
     botChoices: () => ipcRenderer.invoke("cloud-send:bot-choices"),

@@ -57,7 +57,8 @@ export function parseConnections(value) {
       ...(typeof item.installationId === "string" && INSTALLATION.test(item.installationId) ? { installationId: item.installationId } : {}),
     }));
   return { computer: { environmentId, label: label.trim().slice(0, 120) }, connections, engines: strings(value.engines, ENGINE, 200), commands: strings(value.commands, LAUNCHER, 40),
-    ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}) };
+    ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}),
+    ...(strings(value.heldKeys, /^key:[\w-]{1,40}$/u, 50).length ? { heldKeys: strings(value.heldKeys, /^key:[\w-]{1,40}$/u, 50) } : {}) };
 }
 
 /** This computer's connections, by name only, and the computer they are on. */
@@ -168,7 +169,8 @@ export async function sendConnections(collected, target, { local, release = true
   if (!cloud) throw new ConnectionMoveError("unreachable", "My Cloud did not answer. Try again in a moment.");
   const result = { moved: [], runsHere: [], kept: [], missing: [], failed: [], release: [], later: [], held: [] };
   const done = (item) => result.moved.push({ id: item.id, label: item.label });
-  const theirs = (item) => keepTheirs && cloud.connections.some((held) => held.id === item.id);
+  // A key My Cloud holds and does not list (its model address stays there) is its own too (`heldKeys`).
+  const theirs = (item) => keepTheirs && (cloud.connections.some((held) => held.id === item.id) || cloud.heldKeys?.includes(item.id) === true);
 
   /** A sign-in to My Cloud; one that refreshes itself (`digest`) is then let go of here. My Cloud keeps one of its own. */
   async function moveSignIn(item, signIn, digest) {

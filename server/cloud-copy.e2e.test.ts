@@ -56,8 +56,8 @@ function homeStores() {
 }
 /** Every file under this computer's data folder, hashed: its settings and keys, bots, chats, logins, sign-ins, memory
  * and files. Left out is only what its own running server writes by itself whether or not anything is copied
- * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, the record of its own store checks, the engines it started and started ahead (engine-records.ts, engine prestart), database journals and logs); the app events' store is read as in homeStores. */
-const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|registry-history\.json|engine-launches\.json|engine-runs\/.*|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
+ * (`OWN_UPKEEP`: memory upkeep's queue, which engines it last found, the record of its own store checks, the engines it started and started ahead (engine-records.ts, engine prestart), the engine registry's database, which it rewrites with no copy running, database journals and logs); the app events' store is read as in homeStores. */
+const OWN_UPKEEP = /(?:^|\/)(?:memory-capture-pending\.json|providers\/engine-status\.json|registry-history\.json|registry\.db|engine-launches\.json|engine-runs\/.*|[^/]+\.(?:db-wal|db-shm|log|tmp)|logs\/.*)$/u;
 function homeFolder() {
   const out: Record<string, string> = {};
   const walk = (folder: string, under: string) => {

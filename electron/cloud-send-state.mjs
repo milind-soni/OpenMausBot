@@ -36,8 +36,8 @@ function seedProof(entry) {
  * about (`creating`), the bots a copy made there that My Cloud has not yet kept as this computer's (`brought`), the sign-ins My Cloud took that this computer still holds
  * (`release`), the bot files a move put there (`files`, path to sha256), when a move last planned (`moved`), whether each automation a move carried was
  * on here (`on`), the conversations a move's check found whole (`verified`: this computer's newest row and row count
- * then, and how many rows My Cloud's manifest said it had), and those whose earlier rows My Cloud made its owner's
- * (`stamped`). */
+ * then, and how many rows My Cloud's manifest said it had), those whose earlier rows My Cloud made its owner's
+ * (`stamped`), and the conversation settings a copy sent or found there (`settings`, by conversation). */
 export function parseSendState(value) {
   const clouds = {};
   if (record(value?.clouds)) {
@@ -63,6 +63,8 @@ export function parseSendState(value) {
         on: record(entry.on) ? Object.fromEntries(Object.entries(entry.on).filter(([key, on]) => /^(?:routine|call|webhook|app-event):[\w-]{1,128}$/u.test(key) && typeof on === "boolean")) : {},
         verified: record(entry.verified) ? Object.fromEntries(Object.entries(entry.verified).filter(([threadId, seen]) => /^[\w-]{1,200}$/u.test(threadId) && record(seen)
           && typeof seen.newest === "string" && Number.isSafeInteger(seen.rows) && Number.isSafeInteger(seen.there))) : {},
+        settings: record(entry.settings) ? Object.fromEntries(Object.entries(entry.settings).filter(([threadId, keys]) => /^[\w-]{1,200}$/u.test(threadId) && Array.isArray(keys)
+          && keys.every((key) => typeof key === "string" && key.length <= 60)).map(([threadId, keys]) => [threadId, keys.slice(0, 50)])) : {},
         stamped: record(entry.stamped) ? Object.fromEntries(Object.entries(entry.stamped).filter(([threadId, on]) => /^[\w-]{1,200}$/u.test(threadId) && on === true)) : {},
       };
     }

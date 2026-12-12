@@ -106,8 +106,9 @@ export function unused(bot: BotRecord, skills: number, greetingOnly: (threadId: 
  * skills, its routines and the library skills it uses, never anything of the person's own. `bots`: a move of only these of
  * this computer's bots, which a calendar call stays out of: it runs where it was set up. `leaving`: this server is the one
  * bots move away from, so one that lives elsewhere now is not carried again. A bot coming back here is listed, marked
- * `returning`, with its skills and automations. */
-export function cloudSendSummary(sources: CloudSendSources, { move = false, bot: only, bots: chosen, leaving = false }: { move?: boolean; bot?: string; bots?: ReadonlySet<string>; leaving?: boolean } = {}): CloudSendSummary {
+ * `returning`, with its skills and automations. `keep`: a bot asked about by its id, listed even when nobody used it (a
+ * send reads back a bot it just made). */
+export function cloudSendSummary(sources: CloudSendSources, { move = false, bot: only, bots: chosen, leaving = false, keep }: { move?: boolean; bot?: string; bots?: ReadonlySet<string>; leaving?: boolean; keep?: string } = {}): CloudSendSummary {
   const items: CloudSendItem[] = [];
   const carried = new Set<string>(), returning = new Set<string>();
   const brought = sources.brought?.() ?? new Set<string>();
@@ -116,7 +117,7 @@ export function cloudSendSummary(sources: CloudSendSources, { move = false, bot:
     if ((only !== undefined && bot.id !== only) || (chosen && !chosen.has(bot.id)) || (leaving && bot.movedTo?.state === "moved")) continue;
     const back = (bot.movedTo as { back?: true } | undefined)?.back === true;
     const skills = sources.skills(bot);
-    if (only === undefined && !back && !brought.has(bot.id) && unused(bot, skills.length, sources.greetingOnly, sources.inRoom, move ? sources.automated : undefined)) continue;
+    if (only === undefined && !back && !brought.has(bot.id) && bot.id !== keep && unused(bot, skills.length, sources.greetingOnly, sources.inRoom, move ? sources.automated : undefined)) continue;
     carried.add(bot.id);
     if (back) returning.add(bot.id);
     const parts: Record<string, string> = { ...botParts(bot, sources.picture), ...(move && sources.move ? sources.move.botParts(bot) : {}) };

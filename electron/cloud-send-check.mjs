@@ -138,7 +138,9 @@ export function roomsRemovedThere(here, there, chats) {
  * a learned fact, a journal row, a bot file, a routine's finished run or a conversation's own setting it lacks. A part
  * counts as carried when it is equal on both sides, or when, since it last went (`sent`: what each side held then, as
  * cloud-send.mjs keeps it), this computer did not change it or My Cloud did (then My Cloud's is kept).
- * In a copy's check (`copy`), a part the copy left as My Cloud's own (`theirs`) is not missing either.
+ * In a copy's check (`copy`), a part the copy left as My Cloud's own (`theirs`) is not missing either, nor a thing it left
+ * whole because My Cloud holds its own under another key or leaves it out of its list (a login of the same account, an
+ * automation My Cloud already holds).
  * Left out: what was removed on My Cloud (`removed`, by key, `room:<id>` or conversation id), what this computer never
  * sends (`skip`), and a room no bot of which goes, with its conversations (roomsThatGo).
  */
@@ -155,7 +157,7 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
     carried.add(item.key);
     if (item.kind === "bot") bots.add(item.id);
     const on = theirs.get(item.key);
-    if (!on) { gaps.items.push({ key: item.key, kind: item.kind, label: item.label }); continue; }
+    if (!on) { if (!(copy && own[item.key]?.length)) gaps.items.push({ key: item.key, kind: item.kind, label: item.label }); continue; }
     // Logins and 1Password are compared by their secrets' fingerprints, never by when they changed.
     if (item.kind === "login" || item.kind === "1password" || item.kind === "secret") continue;
     const differs = Object.entries(item.parts ?? {}).filter(([part, hash]) => {
@@ -421,7 +423,8 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   step("attachments", 0, names.length);
   const attachments = await missingAttachments(session, names, { patience, onProgress: (done, total) => step("attachments", done, total) });
   step("credentials");
-  const secrets = handoff ? await patience.run(() => checkSecrets({ handoff, session, skip: new Set([...removed, ...refused]) }), { counts: false }) : { equal: [], differs: [], missing: [] };
+  // A login a copy left as My Cloud's own (another of its account is there) is not missing.
+  const secrets = handoff ? await patience.run(() => checkSecrets({ handoff, session, skip: new Set([...removed, ...refused, ...(copy ? Object.keys(kept.theirs ?? {}) : [])]) }), { counts: false }) : { equal: [], differs: [], missing: [] };
   // A copy leaves a key or app My Cloud already has as it is there, so one that differs is My Cloud's own, not a gap.
   if (copy) Object.assign(secrets, { theirs: secrets.differs, differs: [] });
   const ok = checkPassed({ gaps, chats, attachments, secrets });

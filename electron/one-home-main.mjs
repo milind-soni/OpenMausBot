@@ -351,6 +351,13 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // bot that moved or is moving, or with another folder's server running.
   /** A move of this journal planned a pass, to its Cloud or to the one the send goes to now: what the send recorded since is a move's, settled parts included. */
   const movedSince = (held) => { const at = held ? Math.max(send.movedAt(held.cloud?.origin), send.movedAt()) : 0; return at > 0 && at >= (Number(held.startedAt) || 0); };
+  /** The journal as it bears on a copy to the account signed in now. A move another account started and the Admin paused
+   * holds nothing here a copy to this account's Cloud reads: the copy never reads that Cloud's record, and the pause lifted
+   * any freeze. So it does not hold this copy back, and nothing is said of it. */
+  const copyJournal = () => {
+    const moving = journal.read(), cloud = oneHomeCloud(account()?.state());
+    return moving?.paused === true && cloud?.account && moving.cloud?.account && moving.cloud.account !== cloud.account ? null : moving;
+  };
   copy = createCloudCopy({
     store: jsonFile(() => join(dirname(journalFile()), "cloud-copy.json")),
     send: { copy: () => send.copyPass(), checkCopy: (options) => send.copyCheck(options), snapshot: () => send.snapshot() },
@@ -360,8 +367,8 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     // next change. The journal does not say whether a pass ran, so the send is asked when a move last planned.
     // A paused move shows no line of its own (one-home.mjs view), so Settings says why the button is off, where the
     // switch its sentence names is on the page.
-    held: () => { const moving = journal.read(); return moving?.paused === true && (moveHolds(moving) || movedSince(moving)) && keepState().shown; },
-    blocked: () => moveHolds(journal.read()) || movedSince(journal.read()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
+    held: () => { const moving = copyJournal(); return moving?.paused === true && (moveHolds(moving) || movedSince(moving)) && keepState().shown; },
+    blocked: () => moveHolds(copyJournal()) || movedSince(copyJournal()) || parseTeamMoves(botMoves.read()).moves.length > 0 || placeMove.moving().length > 0 || Boolean(other()?.active()) || clean?.ownCopy() === false,
     // The one-time move starts by itself (one-home.mjs run) when the Admin lets this account move, the bots are not kept
     // here, and there is nothing to choose: its line comes then, so the offer does not.
     moveStarts: async () => {
