@@ -44,44 +44,39 @@ function ModelControl({ model, act }: { model: VoiceModelView; act: (action: Voi
     : <button type="button" className="ui-button" data-voice-install={model.id} aria-label={t("settings.voice.installAria", { name })} onClick={() => act("install", model.id)}>{t("settings.voice.install")}</button>;
 }
 
-/** Show and tell's voice, under its switch and only where it shows: the local models that hear what is said while
- * pointing, and every mic once one is in use. Simple shows the one in use, or Install for the default; Advanced lists
- * them all, with which one every mic hears with. Nothing downloads until Install is pressed. */
-export function ShowAndTellVoice({ advanced = false }: { advanced?: boolean }) {
+/** The local models that hear every mic in the app, and what is said while pointing with Show and tell. Simple shows
+ * the one in use, or Install for the default; Advanced lists them all, with which one every mic hears with. Nothing
+ * downloads until Install is pressed. */
+export function LocalVoiceModels({ advanced = false }: { advanced?: boolean }) {
   const bridge = window.ogb?.pointAndAsk;
-  const [on, setOn] = useState(false);
   const [state, setState] = useState<VoiceState | null>(null);
   const read = useCallback(() => bridge?.voice?.("state").then(setState, () => {}), [bridge]);
-  useEffect(() => {
-    let live = true;
-    void bridge?.state().then((point) => { if (live && point.available && point.enabled) { setOn(true); void read(); } }).catch(() => {});
-    return () => { live = false; };
-  }, [bridge, read]);
+  useEffect(() => { void read(); }, [read]);
   const installing = state?.models.some((model) => model.installing) ?? false;
   useEffect(() => {
     if (!installing) return;
     const timer = setInterval(() => void read(), POLL_MS);
     return () => clearInterval(timer);
   }, [installing, read]);
-  if (!bridge?.voice || !on || !state || state.available === null) return null;
+  if (!bridge?.voice || !state) return null;
   const act = (action: VoiceAction, id?: string | null) => void bridge.voice?.(action, id).then((next) => next && setState(next), () => {});
 
   if (!state.available) {
-    return <SettingRow title={t("settings.voice.title")} subtitle={t("settings.voice.unavailable")}>{null}</SettingRow>;
+    return <SettingRow title={t("settings.voice.models")} subtitle={t("settings.voice.unavailable")}>{null}</SettingRow>;
   }
   const inUse = state.models.find((model) => model.id === state.inUse);
   const installed = state.models.filter((model) => model.installed);
   if (!advanced) {
     const shown = inUse ?? state.models.find((model) => model.installing) ?? state.models.find((model) => model.id === DEFAULT_ID)!;
     return (
-      <SettingRow title={t("settings.voice.title")} subtitle={inUse ? t("settings.voice.inUseLine", { name: voiceModelName(inUse.id) }) : t("settings.voice.offLine")}>
+      <SettingRow title={t("settings.voice.models")} subtitle={inUse ? t("settings.voice.inUseLine", { name: voiceModelName(inUse.id) }) : t("settings.voice.offLine")}>
         {inUse ? <span className="text-[13px] text-ink-secondary">{voiceModelName(inUse.id)}</span> : <ModelControl model={shown} act={act} />}
       </SettingRow>
     );
   }
   return (
     <>
-      <SettingRow title={t("settings.voice.title")} subtitle={t("settings.voice.chooseLine")}>
+      <SettingRow title={t("settings.voice.engine")} subtitle={t("settings.voice.chooseLine")}>
         <Select size="sm" className="w-full max-w-[200px]" data-voice-in-use="" aria-label={t("settings.voice.inUseAria")} value={state.inUse ?? SYSTEM}
           onChange={(event) => act("use", event.target.value === SYSTEM ? null : event.target.value)}>
           <option value={SYSTEM}>{t("settings.voice.system")}</option>

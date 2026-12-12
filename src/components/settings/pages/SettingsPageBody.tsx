@@ -48,6 +48,7 @@ const LAZY_PAGES: Partial<Record<SettingsPageId, LazyPage>> = {
   plan: lazyPage(() => import("./AccountPages").then((m) => m.PlanPage)),
   app: lazyPage(() => import("./AppPages").then((m) => m.AppPage)),
   general: lazyPage(() => import("./AppPages").then((m) => m.GeneralPage)),
+  voice: lazyPage(() => import("./VoicePage").then((m) => m.VoicePage)),
   appearance: lazyPage(() => import("./AppPages").then((m) => m.AppearancePage)),
   privacy: lazyPage(() => import("./AppPages").then((m) => m.PrivacyPage)),
   features: lazyPage(() => import("./FeaturesPage").then((m) => m.FeaturesPage)),
