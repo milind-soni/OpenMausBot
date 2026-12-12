@@ -6,6 +6,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 export function createInternalRoomPlanRoutes(deps: {
   group(threadId: string): GroupRecord | null | undefined;
   plans: RoomPlanStore;
+  handoffWritten(threadId: string, botId: string): void;
 }) {
   return async ({ method, path, req, res, json, readBody, bot, threadId, requireActive }: {
     method: string;
@@ -25,6 +26,8 @@ export function createInternalRoomPlanRoutes(deps: {
     if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "room_plan needs a JSON object." });
     requireActive();
     const result = await deps.plans.call(group.id, { id: bot.id, name: bot.name }, body as Record<string, unknown>);
+    const action = (body as Record<string, unknown>).action;
+    if (result.status === 200 && result.body.kind === "handoff" && (action === "write" || action === "append")) deps.handoffWritten(threadId, bot.id);
     return json(res, result.status, result.body);
   };
 }

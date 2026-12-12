@@ -49,6 +49,18 @@ describe("room context", () => {
     expect(rooms.takeReset("room", "pixel", undefined)).toBeNull();
   });
 
+  it("writes a requested plan handoff on the existing session before allowing the reset", () => {
+    const rooms = new RoomContextTracker({ idleMs: IDLE_MS });
+    rooms.record("room", "scout", { tokens: 40_000, window: 200_000 }, undefined);
+    rooms.request("room", "scout");
+    expect(rooms.planHandoffNeeded("room", "scout")).toBe(true);
+    expect(rooms.takeReset("room", "scout", { autoCompact: false }, true)).toBeNull();
+    rooms.record("room", "scout", { tokens: 41_000, window: 200_000 }, undefined);
+    rooms.planHandoffWritten("room", "scout");
+    expect(rooms.planHandoffNeeded("room", "scout")).toBe(false);
+    expect(rooms.takeReset("room", "scout", { autoCompact: false }, true)).toEqual({ reason: "requested", percent: 21 });
+  });
+
   it("drops other members' readings when a turn takes their engine's warm process", () => {
     const rooms = new RoomContextTracker({ idleMs: IDLE_MS });
     rooms.dispatched("room", "editor1", "claude");

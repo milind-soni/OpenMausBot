@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 
 import type { BotRecord, GroupRecord } from "../store.ts";
-import type { RoomPlanStore } from "../room-plan-store.ts";
+import type { RoomPlanResult, RoomPlanStore } from "../room-plan-store.ts";
 import { createInternalRoomPlanRoutes } from "./room-plan.ts";
 import { PASS } from "./table.ts";
 
@@ -10,8 +10,9 @@ const bot = { id: "bot-1", name: "Atlas" } as BotRecord;
 const group = { id: "room-1", dm: false, memberIds: ["bot-1"] } as GroupRecord;
 
 function setup(groupValue: GroupRecord | null = group) {
-  const call = vi.fn(async () => ({ status: 200, body: { ok: true } }));
-  const route = createInternalRoomPlanRoutes({ group: () => groupValue, plans: { call } as unknown as RoomPlanStore });
+  const call = vi.fn(async (): Promise<RoomPlanResult> => ({ status: 200, body: { ok: true } }));
+  const handoffWritten = vi.fn();
+  const route = createInternalRoomPlanRoutes({ group: () => groupValue, plans: { call } as unknown as RoomPlanStore, handoffWritten });
   const requireActive = vi.fn();
   const invoke = async (body: Record<string, unknown> = { action: "list" }) => {
     const sent: { status?: number; body?: unknown } = {};
@@ -22,7 +23,7 @@ function setup(groupValue: GroupRecord | null = group) {
     });
     return { result, sent };
   };
-  return { call, requireActive, invoke };
+  return { call, handoffWritten, requireActive, invoke };
 }
 
 describe("the internal room plan route", () => {
@@ -42,9 +43,20 @@ describe("the internal room plan route", () => {
     }
   });
 
+  it("marks a requested compaction handoff only after a successful handoff write", async () => {
+    const f = setup();
+    f.call.mockResolvedValueOnce({ status: 200, body: { ok: true, kind: "handoff" } });
+    await f.invoke({ action: "write", slug: "handoff", kind: "handoff", title: "Handoff", content: "Where I stopped" });
+    expect(f.handoffWritten).toHaveBeenCalledWith("thread-1", "bot-1");
+    f.handoffWritten.mockClear();
+    f.call.mockResolvedValueOnce({ status: 200, body: { ok: true, kind: "handoff" } });
+    await f.invoke({ action: "read", slug: "handoff" });
+    expect(f.handoffWritten).not.toHaveBeenCalled();
+  });
+
   it("leaves other routes alone", async () => {
     const f = setup();
-    const route = createInternalRoomPlanRoutes({ group: () => group, plans: { call: f.call } as unknown as RoomPlanStore });
+    const route = createInternalRoomPlanRoutes({ group: () => group, plans: { call: f.call } as unknown as RoomPlanStore, handoffWritten: f.handoffWritten });
     expect(await route({ method: "GET", path: "/api/internal/room-plan", req: {} as IncomingMessage, res: {} as ServerResponse,
       readBody: async () => ({}), bot, threadId: "thread-1", requireActive: f.requireActive, json: vi.fn() as never })).toBe(PASS);
   });

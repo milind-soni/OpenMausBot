@@ -47,4 +47,13 @@ describe("room_plan", () => {
     expect(await callTool("room_plan", { action: "delete", slug: "goal" }, fixture.value)).toMatchObject({ isError: true });
     expect(fixture.calls).toEqual([]);
   });
+
+  it("rejects a non-string summary but preserves explicit clearing", async () => {
+    const invalid = context({});
+    expect(await callTool("room_plan", { action: "summary", summary: 123, base_revision: "r1" }, invalid.value)).toMatchObject({ isError: true });
+    expect(invalid.calls).toEqual([]);
+    const clearing = context({ summary: "", summary_revision: "r2" });
+    expect(await callTool("room_plan", { action: "summary", summary: "", base_revision: "r1" }, clearing.value)).not.toMatchObject({ isError: true });
+    expect(clearing.calls[0]?.body).toMatchObject({ action: "summary", summary: "" });
+  });
 });

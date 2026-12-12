@@ -9,6 +9,9 @@ export async function callRoomPlanTool(args: Json, context: ToolCallContext): Pr
   if (!["list", "read", "write", "append", "summary"].includes(action)) {
     return { text: "room_plan action must be list, read, write, append or summary.", isError: true };
   }
+  if (action === "summary" && typeof args.summary !== "string") {
+    return { text: "room_plan summary needs a string summary.", isError: true };
+  }
   const { ok, body } = await context.client.apiResponse("/api/internal/room-plan", {
     method: "POST",
     body: JSON.stringify({ ...args, action }),
