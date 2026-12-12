@@ -35,10 +35,6 @@ export interface LocalAppRecord {
 
 export const localAppsFile = (dataDir: string) => join(dataDir, "local-apps.json");
 
-function readRecords(file: string): LocalAppRecord[] {
-  return readFile(file) ?? [];
-}
-
 /** null when the file is there but isn't one this build reads. */
 function readFile(file: string): LocalAppRecord[] | null {
   let text: string;
@@ -58,9 +54,13 @@ function readFile(file: string): LocalAppRecord[] | null {
   }
 }
 
-/** Every document a saved app keeps, read from its file: the app-docs sweep keeps them however the chat changed. */
+/** Every document a saved app keeps, read from its file: the app-docs sweep keeps them however the chat changed.
+ * Throws when the file is there but unreadable: the sweep then skips this pass instead of treating every saved app's
+ * documents as unused. */
 export function localAppDocRefs(dataDir: string): string[] {
-  return readRecords(localAppsFile(dataDir)).flatMap((app) => app.versions.map((version) => version.doc));
+  const records = readFile(localAppsFile(dataDir));
+  if (records === null) throw new Error("local-apps.json can't be read; its documents can't be listed");
+  return records.flatMap((app) => app.versions.map((version) => version.doc));
 }
 
 /** The chat's documents and the saved apps' together: what the app-docs sweep must keep. */
