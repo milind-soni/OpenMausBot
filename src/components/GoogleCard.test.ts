@@ -299,4 +299,10 @@ describe("the Google card", () => {
     await mount({ ...statusOf(["drive"], ["drive"], { source: "built-in" }), problem: "agent-app" });
     expect(host.querySelector('[role="alert"]')!.textContent).toBe("Google turned down MausBot’s Google app. That’s a problem on our side: try again later, or use your own Google app.");
   });
+
+  it("says MausBot's Google app isn't available right now, and offers the person's own", async () => {
+    await mount({ ...statusOf([], [], { source: "none" }), builtInUnavailable: true });
+    expect(host.querySelector("[data-google-built-in-unavailable]")!.textContent).toBe("MausBot's Google app isn't available right now.");
+    expect(host.querySelector("[data-google-own-app]")).toBeTruthy();
+  });
 });
