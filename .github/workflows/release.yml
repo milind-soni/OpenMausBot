@@ -257,6 +257,9 @@ jobs:
             speech="$res/OpenMausBot Speech.app/Contents/MacOS/speech-helper"
             lipo -archs "$speech" | grep -q "x86_64" || { echo "::error::$speech lacks x86_64"; exit 1; }
             lipo -archs "$speech" | grep -q "arm64" || { echo "::error::$speech lacks arm64"; exit 1; }
+            pointer="$res/OpenMausBot Pointer.app/Contents/MacOS/pointer-helper"
+            lipo -archs "$pointer" | grep -q "x86_64" || { echo "::error::$pointer lacks x86_64"; exit 1; }
+            lipo -archs "$pointer" | grep -q "arm64" || { echo "::error::$pointer lacks arm64"; exit 1; }
             # every other native payload carries only this app's own CPU slice
             expected_arch=x86_64
             case "$app" in *mac-arm64*) expected_arch=arm64 ;; esac
