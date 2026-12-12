@@ -126,7 +126,7 @@ export function takeSetupRequest(store: SetupRequestStore, turn: SetupTurn): Mes
   // Someone else in a shared place: their line runs as typed and the presser's request keeps waiting.
   if (waiting.by && linePersonKey(line) !== waiting.by) return null;
   store.patchTask(botId, threadId, { setupRequest: undefined });
-  // A command typed instead (/learn, a skill, or /setup itself) runs as typed; so does any line once the bot has been
+  // A command typed instead (a skill, or /setup itself) runs as typed; so does any line once the bot has been
   // given instructions some other way.
   const bot = store.bot(botId);
   if (command(line) || !bot || !blankBot(bot)) return null;

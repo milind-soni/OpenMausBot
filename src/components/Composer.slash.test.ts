@@ -26,8 +26,8 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/use-slash-skills", () => ({
-  useSlashSkills: (_botId: string | undefined, _threadId: string, active: boolean) =>
-    active ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
+  useSlashSkills: (botIds: readonly string[] | undefined, _threadId: string, active: boolean) =>
+    active && botIds?.length ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 const sideApi = vi.hoisted(() => vi.fn());
@@ -92,7 +92,7 @@ describe("the / menu in the composer", () => {
 
   it("offers the built-in commands and skills at the start of a message", () => {
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork", "/btw", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
   });
 
   it("opens the current conversation's context reading without sending a message", () => {
@@ -148,7 +148,7 @@ describe("the / menu in the composer", () => {
   it("leaves the conversation commands out of a blank New thread", () => {
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, tasks: [] } })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork", "/btw", "/fork-release", "/standup"]);
   });
 
   it("submits a complete /fork as a fork action instead of a message", () => {
@@ -168,7 +168,7 @@ describe("the / menu in the composer", () => {
     const blankDraft = `bot:${bot.id}:${blank}`;
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, threadId: blank } })));
     fill("/", 1, blankDraft);
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork-release", "/standup"]);
     const input = fill("/fork", 5, blankDraft);
     press(input, "Escape");
     expect(options()).toEqual([]);
@@ -268,7 +268,7 @@ describe("the / menu in the composer", () => {
     const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
     flushSync(() => root.render(createElement(Composer, { bot: started })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork", "/btw", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
     const input = fill("/new");
     press(input, "Enter");
     expect(dispatch).toHaveBeenCalledWith({ type: "newTask", botId: bot.id });
@@ -350,6 +350,18 @@ describe("the / menu in the composer", () => {
     const again = fill("/new ship the notes", "/new ship the notes".length, roomDraft);
     press(again, "Enter");
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", groupId: room.id, text: "/new ship the notes" }));
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("offers the room's shared skills in a room", () => {
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    fill("/", 1, roomDraft);
+    expect(labels()).toEqual(expect.arrayContaining(["/fork-release", "/standup"]));
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 

@@ -75,7 +75,7 @@ export function createRoutineScripts(deps: RoutineScriptsDeps): Pick<RoutineChec
       }
       const outcome = await runScript({
         code: script.code, ...(script.args === undefined ? {} : { args: script.args }), uses: script.uses, state: routine.scriptRun?.state ?? null,
-        now: at, runs: routine.scriptRun?.runs ?? 0, tools: deps.tools(routine), ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
+        now: at, runs: routine.scriptRun?.runs ?? 0, tools: deps.tools(routine), owner: routine.botId, ...(deps.timeoutMs ? { timeoutMs: deps.timeoutMs } : {}),
       });
       return scriptResult(routine, outcome, context.hold, now());
     },

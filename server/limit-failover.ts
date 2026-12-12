@@ -76,11 +76,18 @@ const UNKNOWN_RESET_WAIT_MS = 60 * 60_000;
 /** How far a failover's reset and the refusal that caused it can differ and still be the same hold. */
 const HOLD_MATCH_MS = 60_000;
 
+/** When a conversation moved off its engine tries that engine again at the latest. */
+const waitUntil = (row: LimitFailover): number => row.why === "signed-out" || row.meter ? row.at : row.resetsAt ?? row.at + UNKNOWN_RESET_WAIT_MS;
+
 export interface LimitFailoverDeps {
   file: string;
   now?: () => number;
   /** Until when this engine refuses work; null when it should be working. */
   blockedUntil: (engine: string, model?: string) => number | null;
+  /** Usage read at or after `since` shows this engine has room again and nothing holds it (the usage widget's reading). */
+  roomSince?: (engine: string, model: string | undefined, since: number) => boolean;
+  /** A conversation still waits on a remembered limit: read usage again soon (rate-limited), so a reset done early counts. */
+  recheck?: () => void;
   /** This engine refused a turn because it is signed out, and has not been signed in again since. */
   signedOut?: (engine: string) => boolean;
   /** The thread's model now, or null when the thread is gone. */
@@ -123,8 +130,9 @@ export class LimitFailovers {
     this.save();
   }
 
-  /** Before a turn: a thread on a backup goes back to its own engine once that engine's limit has reset, or it is
-   * signed in again, with one line saying so. A thread someone moved to another model since is left alone. */
+  /** Before a turn: a thread on a backup goes back to its own engine once that engine's limit has reset (its reset time
+   * passed, or its usage read since the move shows room, as after a reset used early), or it is signed in again, with one
+   * line saying so. A thread someone moved to another model since is left alone. */
   restore(botId: string, threadId: string): boolean {
     const row = this.rows.find((candidate) => candidate.threadId === threadId && candidate.botId === botId);
     if (!row) return false;
@@ -132,8 +140,11 @@ export class LimitFailovers {
     const current = this.deps.threadModel(botId, threadId);
     if (!current || !sameModelSelection(current, row.to)) return this.forget(threadId);
     const blocked = this.deps.blockedUntil(row.from.instanceId, row.from.model) !== null;
-    const waitUntil = row.why === "signed-out" ? row.at : row.meter ? row.at : row.resetsAt ?? row.at + UNKNOWN_RESET_WAIT_MS;
-    if (waitUntil > now || blocked) return false;
+    const waiting = waitUntil(row) > now && !(row.why !== "signed-out" && this.deps.roomSince?.(row.from.instanceId, row.from.model, row.at));
+    if (waiting || blocked) {
+      if (row.why !== "signed-out") this.deps.recheck?.();
+      return false;
+    }
     if (row.why === "signed-out" && this.deps.signedOut?.(row.from.instanceId)) return false;
     if (!this.deps.switchBack(row)) return false;
     this.forget(threadId);
@@ -141,14 +152,15 @@ export class LimitFailovers {
     return true;
   }
 
-  /** Fresh usage showed `engine`'s limit over before the reset it named: the conversations waiting on that same
-   * reset go back at their next turn instead. Returns how many rows were shortened. */
+  /** `engine`'s hold ended before the reset it named (fresh usage showed room, a turn on it worked, Try again now): the
+   * conversations waiting on that same reset, or on the hour a refusal naming none holds it, go back at their next turn
+   * instead. Returns how many rows were shortened. */
   recoverHold(engine: string, heldUntil: number): number {
     const now = this.deps.now?.() ?? Date.now();
     let changed = 0;
     this.rows = this.rows.map((row) => {
-      if (row.from.instanceId !== engine || row.why === "signed-out" || row.meter || row.resetsAt === null) return row;
-      if (Math.abs(row.resetsAt - heldUntil) > HOLD_MATCH_MS) return row;
+      if (row.from.instanceId !== engine || row.why === "signed-out" || row.meter) return row;
+      if (Math.abs(waitUntil(row) - heldUntil) > HOLD_MATCH_MS || waitUntil(row) <= now) return row;
       changed++;
       return { ...row, resetsAt: now };
     });
@@ -163,6 +175,12 @@ export class LimitFailovers {
       this.save();
     }
     return false;
+  }
+
+  /** Some conversation waits on a limit's reset that has not come yet: its engine's usage is worth reading meanwhile. */
+  waiting(): boolean {
+    const now = this.deps.now?.() ?? Date.now();
+    return this.rows.some((row) => row.why !== "signed-out" && !row.meter && waitUntil(row) > now);
   }
 
   list(): LimitFailover[] {

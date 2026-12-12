@@ -81,6 +81,18 @@ test("a server's circle offers Make my home only once it said it is this person'
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(moving.own.offers(garage), false, "this computer's bots are on their way to My Cloud");
   moving.own.close();
+
+  const back = { v: 1, phase: "back", kept: true, cloud: { origin: "https://omb-u-1.fly.dev", account: "acct" } };
+  const home = install({ answers: { [garage.origin]: { own: true } }, cloudJournal: back });
+  home.own.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(home.own.offers(garage), true, "this computer's bots home here, as any bring-home leaves them");
+  home.own.close();
+  const profile = install({ answers: { [garage.origin]: { own: true } }, cloudJournal: { ...back, profile: "default" } });
+  profile.own.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(profile.own.offers(garage), false, "never while they are home in a profile, whose frozen copy is no copy to move from");
+  profile.own.close();
 });
 
 test("starting asks the server once more, and keeps this computer's bots here when it isn't theirs alone, isn't signed in or is too old", async () => {

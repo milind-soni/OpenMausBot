@@ -51,6 +51,9 @@ async function ready() { fixture.api.mockResolvedValueOnce({ busy: false }); ren
 const open = (which: "export" | "import") => { render().nodes.find((node) => (node.props as Record<string, unknown>)[`data-backup-${which}`] === "")!.props.onClick!(); };
 const formOf = (id: string) => render().nodes.find((node) => node.type === "form" && (node.props as { id?: string }).id === id)!;
 
+/** The server's answer to the one part a small file is. */
+const whole = (file: File) => ({ received: file.size, total: file.size, complete: true });
+
 describe("Settings full backups", () => {
   it("shows two rows, each opening a dialog with its file input or password fields, the details behind Learn more, and a validated summary with warnings", async () => {
     await ready();
@@ -158,17 +161,21 @@ describe("Settings full backups", () => {
     expect(session.size).toBe(0);
   });
 
-  it("uploads a raw file, validates it, and requires exact REPLACE with the staged ID", async () => {
+  it("uploads the file in parts, validates it by a job, and requires exact REPLACE with the staged ID", async () => {
     await ready();
     const file = new File(["encrypted fixture"], "fixture.ombbackup");
     open("import");
     render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [file] } });
     let view = render();
     change(view.nodes.filter((node) => node.props.type === "password")[0], "correct horse battery");
-    fixture.api.mockResolvedValueOnce({ id: "upload-id" }).mockResolvedValueOnce({ id: "stage-id", summary });
+    fixture.api.mockResolvedValueOnce(whole(file)).mockResolvedValueOnce({ state: "ready", id: "stage-id", summary });
     submit(formOf("backup-import")); await flush();
-    expect(fixture.api.mock.calls[1]).toEqual(["/api/workspace-backup/upload", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file }]);
-    expect(JSON.parse(fixture.api.mock.calls[2][1].body)).toEqual({ id: "upload-id", password: "correct horse battery" });
+    const [part, sent] = fixture.api.mock.calls[1];
+    const uploadId = /^\/api\/workspace-backup\/uploads\/([a-f0-9-]{36})\?offset=0&total=17$/.exec(part)?.[1];
+    expect(uploadId).toBeTruthy();
+    expect([sent.method, sent.headers, sent.body.size, await sent.body.text()]).toEqual(["PUT", { "content-type": "application/octet-stream" }, 17, "encrypted fixture"]);
+    expect(fixture.api.mock.calls[2][0]).toMatch(/^\/api\/workspace-backup\/preview-jobs\/[a-f0-9-]{36}$/);
+    expect(JSON.parse(fixture.api.mock.calls[2][1].body)).toEqual({ id: uploadId, password: "correct horse battery" });
     view = render();
     const replace = () => render().nodes.find((node) => node.type === "button" && node.props.children === "Replace installation")!;
     expect(replace().props.disabled).toBe(true);
@@ -187,10 +194,28 @@ describe("Settings full backups", () => {
     open("import");
     render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [new File(["archive"], "file.ombbackup")] } });
     change(render().nodes.filter((node) => node.props.type === "password")[0], "wrong password");
-    fixture.api.mockResolvedValueOnce({ id: "upload" }).mockRejectedValueOnce(new Error("Wrong password"));
+    fixture.api.mockResolvedValueOnce(whole(new File(["archive"], "file.ombbackup"))).mockResolvedValueOnce({ state: "failed", error: "Wrong password" });
     submit(formOf("backup-import")); await flush();
     const html = render().html;
     expect(html).toContain('role="alert"'); expect(html).toContain("Wrong password"); expect(html).not.toContain("Replace installation");
+  });
+
+  it("says an answer that came without words as a sentence, never a bare status, and not under the other dialog", async () => {
+    await ready();
+    open("import");
+    render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [new File(["archive"], "file.ombbackup")] } });
+    change(render().nodes.filter((node) => node.props.type === "password")[0], "correct horse battery");
+    // What `api` makes of a status with no JSON behind it (a proxy's or the server's own time limit).
+    fixture.api.mockRejectedValueOnce(Object.assign(new Error("413 "), { status: 413, body: {} }));
+    submit(formOf("backup-import")); await flush();
+    let html = render().html;
+    expect(html).toMatch(/role="alert"[^>]*>The server did not finish this request \(error 413\)\. Check the connection and try again\.</);
+    expect(html).not.toContain(">413 <");
+    render().nodes.find((node) => node.type === "button" && node.props.children === "Cancel")!.props.onClick!();
+    open("export");
+    html = render().html;
+    expect(html).toContain('id="backup-export"');
+    expect(html).not.toContain('role="alert"');
   });
 
   it("reuploads the selected file if its upload or validated stage expires", async () => {
@@ -200,18 +225,37 @@ describe("Settings full backups", () => {
     render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [file] } });
     const validate = async () => { change(render().nodes.filter((node) => node.props.type === "password")[0], "correct horse battery"); submit(formOf("backup-import")); await flush(); };
     const expired = Object.assign(new Error("Backup expired; upload again"), { status: 404 });
-    fixture.api.mockResolvedValueOnce({ id: "upload-old" }).mockRejectedValueOnce(expired);
+    fixture.api.mockResolvedValueOnce(whole(file)).mockRejectedValueOnce(expired);
     await validate();
-    fixture.api.mockResolvedValueOnce({ id: "upload-new" }).mockResolvedValueOnce({ id: "stage-old", summary });
+    fixture.api.mockResolvedValueOnce(whole(file)).mockResolvedValueOnce({ state: "ready", id: "stage-old", summary });
     await validate();
     change(render().nodes.find((node) => node.type === "input" && !node.props.type)!, "REPLACE");
     fixture.api.mockRejectedValueOnce(expired);
     render().nodes.find((node) => node.type === "button" && node.props.children === "Replace installation")!.props.onClick!(); await flush();
     expect(render().html).not.toContain("Validated backup");
-    fixture.api.mockResolvedValueOnce({ id: "upload-final" }).mockResolvedValueOnce({ id: "stage-final", summary });
+    fixture.api.mockResolvedValueOnce(whole(file)).mockResolvedValueOnce({ state: "ready", id: "stage-final", summary });
     await validate();
-    expect(fixture.api.mock.calls.filter(([path]) => path.endsWith("/upload"))).toHaveLength(3);
+    expect(fixture.api.mock.calls.filter(([path]) => path.includes("/uploads/"))).toHaveLength(3);
     expect(render().html).toContain("Validated backup");
+  });
+
+  it("tells the server to keep nothing of an upload whose dialog is closed before it was opened", async () => {
+    await ready();
+    const file = new File(["archive"], "file.ombbackup");
+    open("import");
+    render().nodes.find((node) => node.props.type === "file")!.props.onChange!({ target: { files: [file] } });
+    change(render().nodes.filter((node) => node.props.type === "password")[0], "not the password 12");
+    // Whole at the server, and its check failed on the password: held there for another try.
+    fixture.api.mockResolvedValueOnce(whole(file)).mockResolvedValueOnce({ state: "failed", error: "The backup password is incorrect." });
+    submit(formOf("backup-import")); await flush();
+    const cancelled = () => fixture.api.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([path]) => path as string);
+    expect(cancelled()).toEqual([]);
+    const sent = (fixture.api.mock.calls.find(([, init]) => init?.method === "PUT")![0] as string).split("?")[0];
+    render().nodes.find((node) => node.type === "button" && node.props.children === "Cancel")!.props.onClick!();
+    expect(cancelled()).toEqual([sent]);
+    // Once, however the dialog is closed after.
+    render().nodes.find((node) => node.type === "button" && node.props.children === "Cancel")?.props.onClick?.();
+    expect(cancelled()).toEqual([sent]);
   });
 
   it("does not restore client state before restart, then replaces only the initiating browser's allowlist", async () => {

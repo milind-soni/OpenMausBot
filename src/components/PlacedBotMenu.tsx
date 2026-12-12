@@ -1,20 +1,17 @@
-// A My Cloud bot's row in this computer's one list: its ⋯ menu (and right-click) offers My Cloud's own page at that bot,
-// the way every click opened it before bots opened in place (src/lib/place-chat.ts). Nothing on that menu changes
-// anything here: the bot's settings, files and everything else not in its conversation stay on its own page.
+// A My Cloud bot's row in this computer's one list: its ⋯ menu (and right-click) offers My Cloud's own page at that bot
+// (src/lib/place-chat.ts). Nothing on that menu changes anything here; the bot's own panel opens in place.
 // PlaceChatKeeper lets the bot open in place go once the person chooses anything else. A bot on a server of the
 // person's own has the same menu, panel and model pill, with that server's name where My Cloud's would be. With moves
 // between places on, a bot that moved there from this computer also has "Move to ›" with this computer, and Try again
 // or Cancel while it comes (MoveTo.tsx): main moves only a bot this computer keeps a line for.
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ExternalLink, MoreHorizontal, X } from "lucide-react";
+import { ExternalLink, MoreHorizontal } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { closePlaceBot, isPlaceId, noteChosen, openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { isPlacedBot, type PlacedBot } from "@/lib/place-rows";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { useAdvancedMode } from "@/lib/interface-mode";
-import { sidePanelCls } from "./bot-panel/side-panel";
+import { useStoreSelector } from "@/state/store-select";
 import type { Bot } from "@/state/store";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
 import { livesOnKey } from "@/lib/place-move";
@@ -102,26 +99,6 @@ export function PlaceChatKeeper() {
     if (was && was !== chosen) closePlaceBot(was);
   }, [chosen]);
   return null;
-}
-
-/** The side panel of a My Cloud bot open in place: its settings, files, computer and everything else not in its
- * conversation are on My Cloud's own page, which this opens at that bot. Said once, plainly, where its panel would be. */
-export function PlacedBotPanel({ bot, overlay = false }: { bot: Bot; overlay?: boolean }) {
-  const dispatch = useStoreDispatch(), simple = !useAdvancedMode();
-  const close = () => { dispatch({ type: "toggleSettings", open: false }); dispatch({ type: "toggleComputer", open: false }); };
-  return <aside role="dialog" aria-labelledby="placed-bot-title" data-placed-panel="" className={sidePanelCls(overlay, simple ? "bot" : "advanced")}>
-    <div className="flex shrink-0 items-center justify-between px-4 py-3">
-      <span id="placed-bot-title" className="truncate text-[15px] font-semibold text-ink">{bot.name}</span>
-      <button type="button" onClick={close} aria-label={t("botSettings.simple.close")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink"><X size={18} className="pointer-events-none" /></button>
-    </div>
-    <div className="flex flex-col gap-3 px-4 pb-4 text-[13px] leading-[18px] text-ink-secondary">
-      <p>{placedWords(bot.id, "panel", bot.name)}</p>
-      <button type="button" onClick={() => { close(); openPlacedBotThere(bot.id); }}
-        className="flex h-9 items-center justify-center gap-2 self-start rounded-full bg-raised px-3.5 text-[13px] font-medium text-ink hover:bg-raised-hover">
-        <ExternalLink size={14} aria-hidden="true" />{placedWords(bot.id, "openThere")}
-      </button>
-    </div>
-  </aside>;
 }
 
 export { PlacedModelPill } from "./PlacedModelPill";

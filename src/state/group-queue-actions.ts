@@ -43,7 +43,11 @@ export function steerGroupQueued(
           send.dispatch({ type: "consumePendingQueued", threadId: body.threadId, queueId });
         }
       } else if (body?.queued === true && !action.quiet) {
-        send.notice({ type: "notice", notice: body.blockedBy === "images" ? { kind: "steer-images", botName: null, threadId: body.threadId } : { kind: "note", botName: null, text: t("composer.queued.roomSteerHeld"), threadId: body.threadId } });
+        const key = body.blockedBy === "addressee" ? "composer.queued.roomSteerAddressee"
+          : body.blockedBy === "speaker" ? "composer.queued.roomSteerSpeaker"
+            : body.blockedBy === "engine" ? "composer.queued.roomSteerEngine"
+              : body.blockedBy === "turn" ? "composer.queued.roomSteerTurn" : "composer.queued.roomSteerHeld";
+        send.notice({ type: "notice", notice: body.blockedBy === "images" ? { kind: "steer-images", botName: null, threadId: body.threadId } : { kind: "note", botName: null, text: t(key), threadId: body.threadId } });
       }
       action.onSettled?.();
     })
