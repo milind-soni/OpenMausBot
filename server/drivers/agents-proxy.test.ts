@@ -1359,6 +1359,34 @@ describe("agents-proxy MCP surface", () => {
     assignmentStatusResponse = DONE_ASSIGNMENT;
   });
 
+  it("assignment_status and list_threads retain a settled result after nothing is outstanding", async () => {
+    const recentlySettled = [{ id: "asg-done", botId: "bot-helper", botName: "Helper", status: "completed", finishedAt: 1_700_000_000_000, resultPreview: "Export verified." }];
+    assignmentStatusResponse = { outstanding: [], recentlySettled };
+    threadsList = { threads: [], recentlySettled };
+    try {
+      const status = (await callTool("assignment_status", {})).result.content[0].text;
+      expect(status).toContain("Nothing outstanding: no assignment of this conversation is still open.");
+      expect(status).toContain("Recently settled assignments (1):");
+      expect(status).toContain("- asg-done → @Helper: completed, finished 2023-11-14T22:13:20.000Z — Export verified.");
+      expect(status).toContain("Use assignment_status with an id for the full result.");
+      const threads = (await callTool("list_threads", {})).result.content[0].text;
+      expect(threads).not.toContain("No threads yet");
+      expect(threads).toContain("Recently settled assignments (1):");
+      expect(threads).toContain("Export verified.");
+      threadsList = { threads: [], total: 101, page: 3, pageSize: 100, recentlySettled };
+      const emptyPage = (await callTool("list_threads", { page: 3 })).result.content[0].text;
+      expect(emptyPage).toContain("No threads on page 3");
+      expect(emptyPage).toContain("Export verified.");
+      assignmentStatusResponse = { outstanding: [{ id: "asg-open", botId: "bot-helper", botName: "Helper", status: "running" }], recentlySettled };
+      const mixed = (await callTool("assignment_status", {})).result.content[0].text;
+      expect(mixed).toContain("Outstanding assignments of this conversation (1)");
+      expect(mixed).toContain("Export verified.");
+    } finally {
+      assignmentStatusResponse = DONE_ASSIGNMENT;
+      threadsList = { threads: [] };
+    }
+  });
+
   it("assignment_status and list_threads say why a queued handoff has not started, with its handoff id", async () => {
     const waiting = "waiting for a free thread slot: Ops is already running 3 of 3 threads at once";
     assignmentStatusResponse = { outstanding: [{ id: "asg-q", botId: "bot-ops", botName: "Ops", status: "queued", waiting }] };
