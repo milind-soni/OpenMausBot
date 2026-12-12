@@ -203,17 +203,21 @@ describe("the panel's tabs", () => {
 });
 
 describe("the panel's top", () => {
-  it("has a round back chevron that closes the panel at its top-left, then a round Bot settings gear, then one round ⋯ menu that finds, shares the bot as a template or copies or downloads the conversation", async () => {
+  it("has a round Bot settings gear, then one round ⋯ menu that finds, shares the bot as a template or copies or downloads the conversation, then a round × at the row's end that closes the panel", async () => {
     render(null);
     await settle();
     const top = [...host.querySelectorAll("button")].slice(0, 3);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Bot settings", "More"]);
-    expect(top[0]!.hasAttribute("data-panel-close")).toBe(true);
-    expect(top[0]!.querySelector("svg")!.getAttribute("class")).toContain("rtl:-scale-x-100");
-    expect(top[1]).toBe(gear());
-    expect(top[1]!.getAttribute("title")).toBe("Bot settings");
-    expect(top[1]!.className).toContain("rounded-full");
-    expect(top[2]).toBe(moreButton());
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Bot settings", "More", "Close settings"]);
+    expect(top[0]).toBe(gear());
+    expect(top[0]!.getAttribute("title")).toBe("Bot settings");
+    expect(top[0]!.className).toContain("rounded-full");
+    expect(top[1]).toBe(moreButton());
+    expect(top[2]!.hasAttribute("data-panel-close")).toBe(true);
+    expect(top[2]!.getAttribute("title")).toBe("Close settings");
+    expect(top[2]!.className).toContain("rounded-full");
+    expect(top[2]!.className, "pushed to the row's end").toContain("ms-auto");
+    expect(top[2]!.querySelector("svg")!.getAttribute("class")).toContain("lucide-x");
+    expect(host.querySelector(".lucide-chevron-left"), "no back chevron on the first page").toBeNull();
     for (const button of top) expect(button.querySelector("span, svg")).not.toBeNull();
     click(moreButton());
     const keys = menuKeys();
@@ -221,18 +225,20 @@ describe("the panel's top", () => {
     expect(keys).not.toContain("bot-settings");
     expect(keys.slice(-3)).toEqual(["publish", "copy", "download"]);
     press(moreButton(), "Escape");
-    click(top[0]!);
+    click(top[2]!);
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("adds the round Share button that opens who has access between Close and the ⋯ menu on a team", async () => {
+  it("adds the round Share button that opens who has access after the ⋯ menu on a team, with × still last", async () => {
     fixture.config = { team: { name: "Acme" } };
     render(null);
     await settle();
     const top = [...host.querySelectorAll("button")].slice(0, 4);
-    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Close settings", "Bot settings", "Share", "More"]);
+    expect(top.map((button) => button.getAttribute("aria-label") ?? button.getAttribute("title"))).toEqual(["Bot settings", "More", "Share", "Close settings"]);
+    expect(top[1]).toBe(moreButton());
     expect(top[2]!.hasAttribute("data-share-bot-button")).toBe(true);
-    expect(top[3]).toBe(moreButton());
+    expect(top[3]!.hasAttribute("data-panel-close")).toBe(true);
+    expect(top[3]!.className).toContain("ms-auto");
   });
 
   it("opens Bot settings from the header's gear on any tab, hides the gear on that page, with Back to Activity", async () => {

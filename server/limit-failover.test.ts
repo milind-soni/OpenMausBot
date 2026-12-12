@@ -51,7 +51,8 @@ describe("LimitFailovers", () => {
   afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
   const from = { instanceId: "claude", model: "claude-sonnet-5" };
   const to = { instanceId: "codex", model: "gpt-fake-default" };
-  function fixture(options: { blocked?: number | null; current?: typeof from | null; allowed?: boolean; signedOut?: () => boolean } = {}) {
+  function fixture(options: { blocked?: number | null; current?: typeof from | null; allowed?: boolean; signedOut?: () => boolean;
+    roomSince?: (engine: string, model: string | undefined, since: number) => boolean; recheck?: () => void } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "omb-limit-failovers-"));
     dirs.push(dir);
     let now = NOW;
@@ -60,7 +61,7 @@ describe("LimitFailovers", () => {
     const switched: LimitFailover[] = [];
     const deps = {
       file: join(dir, "limit-failovers.json"), now: () => now,
-      blockedUntil: () => state.blocked, threadModel: () => state.current, signedOut: options.signedOut,
+      blockedUntil: () => state.blocked, threadModel: () => state.current, signedOut: options.signedOut, roomSince: options.roomSince, recheck: options.recheck,
       switchBack: (failover: LimitFailover) => { if (options.allowed === false) return false; switched.push(failover); state.current = failover.from; return true; },
       note: (_threadId: string, line: string) => notes.push(line), engineName: (engine: string) => engine === "claude" ? "Claude" : engine,
     };
@@ -167,5 +168,51 @@ describe("LimitFailovers", () => {
     expect(f.failovers.list().find((row) => row.threadId === "b")?.resetsAt).toBe(NOW + 2 * HOUR);
     expect(f.failovers.list().find((row) => row.threadId === "c")?.resetsAt).toBeNull();
     expect(f.failovers.list().find((row) => row.threadId === "d")?.resetsAt).toBe(NOW + 23 * HOUR);
+  });
+  it("goes back long before the reset it was told once usage read since the move shows room, and asks for a fresh read while it waits", () => {
+    let room = false;
+    const asked: Array<[string, string | undefined, number]> = [];
+    let rechecks = 0;
+    const f = fixture({ roomSince: (engine, model, since) => { asked.push([engine, model, since]); return room; }, recheck: () => { rechecks++; } });
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + 3 * HOUR, at: NOW });
+    f.at(NOW + 10 * 60_000);
+    expect(f.failovers.restore("scout", "t"), "usage still shows the limit").toBe(false);
+    expect(rechecks, "a waiting conversation asks for usage to be read again").toBe(1);
+    expect(asked).toEqual([["claude", "claude-sonnet-5", NOW]]);
+    room = true;
+    expect(f.failovers.restore("scout", "t")).toBe(true);
+    expect(f.switched).toEqual([expect.objectContaining({ from, to })]);
+    expect(f.notes).toEqual(["Claude's limit has reset, so this conversation is back on Claude."]);
+  });
+
+  it("never goes back on usage alone while the engine is still held, or for a sign-out", () => {
+    const held = fixture({ blocked: NOW + 3 * HOUR, roomSince: () => true });
+    held.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: NOW + 3 * HOUR, at: NOW });
+    held.at(NOW + 10 * 60_000);
+    expect(held.failovers.restore("scout", "t")).toBe(false);
+    const out = fixture({ signedOut: () => true, roomSince: () => true });
+    out.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: null, at: NOW, why: "signed-out" });
+    out.at(NOW + 10 * 60_000);
+    expect(out.failovers.restore("scout", "t")).toBe(false);
+  });
+
+  it("shortens a failover with no known reset when the hour its engine was held for ends early", () => {
+    const f = fixture();
+    f.failovers.record({ botId: "scout", threadId: "t", from, to, resetsAt: null, at: NOW });
+    f.at(NOW + 10 * 60_000);
+    expect(f.failovers.recoverHold("claude", NOW + HOUR + 2_000)).toBe(1);
+    expect(f.failovers.restore("scout", "t")).toBe(true);
+  });
+
+  it("says a conversation waits on a reset only until that reset, never for a sign-out or the meter alone", () => {
+    const f = fixture();
+    expect(f.failovers.waiting()).toBe(false);
+    f.failovers.record({ botId: "a", threadId: "a", from, to, resetsAt: null, at: NOW, why: "signed-out" });
+    f.failovers.record({ botId: "b", threadId: "b", from, to, resetsAt: NOW + 2 * HOUR, at: NOW, meter: true });
+    expect(f.failovers.waiting()).toBe(false);
+    f.failovers.record({ botId: "c", threadId: "c", from, to, resetsAt: NOW + 2 * HOUR, at: NOW });
+    expect(f.failovers.waiting()).toBe(true);
+    f.at(NOW + 2 * HOUR + 1);
+    expect(f.failovers.waiting()).toBe(false);
   });
 });

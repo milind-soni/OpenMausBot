@@ -1,6 +1,13 @@
 export declare const CHROME_RAIL_WIDTH: number;
 export declare const CHROME_RAIL_PATH: string;
 export declare const RAIL_OFFER_GRACE_MS: number;
+export declare const TABS_ROOM_CSS: string;
+export declare const TABS_ROOM_MAX_HEIGHT: number;
+/** Where the places sit as tabs in the top bar of the page beside the rail: from its left, how wide and how tall. The page
+ * says it in its own pixels; the rail's page hears it in the window's points. */
+export interface TabsRoom { x: number; width: number; height: number }
+/** A room a page asked for, in the window's points at its zoom, if it is a thin strip along the window's top. */
+export declare function readTabsRoom(value: unknown, zoom?: number): TabsRoom | null;
 export type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about";
 export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
@@ -18,7 +25,13 @@ export declare function readLook(value: unknown): RailLook | null;
  * own page's, on this app's pages only. Each is absent on an older app. */
 export interface ChromeRailBridge {
   state?(): Promise<ChromeRailState>;
-  drawsFrame?(drawn?: boolean): Promise<void>;
+  /** `height`: the top bar's, for the traffic lights; an older page's 28px bar when not said. */
+  drawsFrame?(drawn?: boolean, height?: number): Promise<void>;
+  /** The page beside the rail: the room it leaves in its top bar for the places' tabs, measured again as it moves; null
+   * while it leaves none (no frame drawn), and the rail stands at the window's left edge. */
+  tabs?(room: TabsRoom | null): Promise<void>;
+  /** The rail's own page: where it sits as tabs in the top bar of the page beside it; null at the window's left edge. */
+  onTabs?(callback: (room: TabsRoom | null) => void): () => void;
   /** From the person's click. */
   setHidden?(hidden: boolean): Promise<ChromeRailState>;
   onState?(callback: (state: ChromeRailState) => void): () => void;
@@ -52,6 +65,7 @@ export interface ChromeRail {
   shown(): boolean;
   framed(): boolean;
   expanded(): boolean;
+  tabs(): TabsRoom | null;
   /** The skin of the page beside the rail, worn by the rail's page now and each time it loads, unless that page's
    * document told its whole look. */
   wearSkin(skin: string): void;
@@ -64,6 +78,7 @@ export declare function createChromeRail(deps: {
   args: () => string[];
   url: () => string;
   wanted: () => boolean;
+  several?: () => boolean;
   prefs?: () => { railHidden(): boolean; setRailHidden(hidden: boolean): void; windowFrame?(): boolean } | null;
   changed?: () => void;
   log?: (line: string) => void;

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
 import "./server-line-packs.ts";
 import { serverLine } from "./server-lines.ts";
@@ -22,6 +23,7 @@ let child: ChildProcess;
 let home: string;
 let fakeClaudeDump = "";
 let mentionerDump = "";
+let holdRelease = "";
 let stderr = "";
 const OUTSIDE_BOT = "Outside Bot";
 
@@ -180,6 +182,7 @@ beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "omb-post-to-room-"));
   fakeClaudeDump = join(home, "fake-claude-dump.json");
   mentionerDump = join(home, "mentioner-dump.json");
+  holdRelease = join(home, "hold-release");
   mkdirSync(join(home, ".openmausbot"), { recursive: true });
   writeFileSync(
     join(home, ".openmausbot", "config.json"),
@@ -193,6 +196,12 @@ beforeAll(async () => {
             FAKE_CLAUDE_DUMP: mentionerDump,
             FAKE_CLAUDE_REPLIES: JSON.stringify([`@${OUTSIDE_BOT} what do you think?`]),
           },
+          config: { cli: FAKE_CLAUDE_CLI },
+        },
+        holding: {
+          driver: "claudeAgent",
+          displayName: "Holding fixture",
+          environment: { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: holdRelease },
           config: { cli: FAKE_CLAUDE_CLI },
         },
       },
@@ -209,11 +218,12 @@ beforeAll(async () => {
       OMB_WEBHOOK_PORT: String(WEBHOOK_PORT),
       FAKE_CLAUDE_DUMP: fakeClaudeDump,
       OMB_TEST_INTERNAL_CAPABILITY_KEY: TEST_CAPABILITY_KEY,
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr?.on("data", (chunk) => (stderr += String(chunk)));
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + hostTimeout(20_000);
   for (;;) {
     try {
       if ((await fetch(`${BASE}/api/health`)).ok) break;
@@ -223,7 +233,7 @@ beforeAll(async () => {
     await new Promise((wake) => setTimeout(wake, 150));
   }
 
-}, 60_000);
+}, hostTimeout(60_000));
 
 afterAll(async () => {
   await waitForExit(child, { signal: "SIGTERM" });
@@ -250,7 +260,7 @@ describe("room messages through the local API", () => {
     const typed = (await messagesOf(room.threadId)).find((m) => m.role === "user" && m.text === "typed in the room");
     expect(typed).toBeTruthy();
     expect((typed as { via?: string }).via).toBeUndefined();
-  }, 40_000);
+  }, hostTimeout(40_000));
 });
 
 describe("peer comms from a room turn", () => {
@@ -294,7 +304,7 @@ describe("peer comms from a room turn", () => {
     expect(pairChannel).toBeUndefined();
 
     await api("POST", `/api/groups/${room.id}/interrupt`);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("refuses a conversation the sender does not belong to", async () => {
     const outsider = await makeBot("Outsider", "Room comms");
@@ -322,7 +332,7 @@ describe("peer comms from a room turn", () => {
     expect(throughPeerTask.status).toBe(403);
     expect(str(throughPeerTask.body.error)).toMatch(/does not belong to sender|your own conversation|no longer exists/);
     expect((await messagesOf(helper.threadId)).some((m) => m.role === "user")).toBe(false);
-  }, 40_000);
+  }, hostTimeout(40_000));
 });
 
 describe("a room turn and the teammates outside the room", () => {
@@ -365,7 +375,7 @@ describe("a room turn and the teammates outside the room", () => {
     expect((await messagesOf(elsewhere.threadId)).some((message) => message.role === "user")).toBe(false);
 
     await api("POST", `/api/groups/${room.id}/interrupt`, {});
-  }, 40_000);
+  }, hostTimeout(40_000));
 });
 
 describe("list_rooms discovery", () => {
@@ -388,7 +398,7 @@ describe("list_rooms discovery", () => {
 
     const listedRoom = rooms.find((room) => str(field(room as Record<string, unknown>, "id")) === mine.id);
     expect(field(listedRoom as Record<string, unknown>, "members")).toEqual(["Scout", "Scout Mate"]);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("lists no bot-to-bot channel after a consultation, and refuses a caller with no claim on the conversation", async () => {
     const a = await makeBot("Pair A", "Discovery");
@@ -414,7 +424,18 @@ describe("list_rooms discovery", () => {
 
     const borrowed = await internal("GET", `/api/internal/rooms?fromBotId=${a.id}&fromThreadId=${b.threadId}`);
     expect(borrowed.status).toBe(403);
-  }, 40_000);
+  }, hostTimeout(40_000));
+
+  it("explains that rooms on the person's other places are not synced here", async () => {
+    const scout = await makeBot("Remote room scout", "Discovery");
+    await api("PUT", "/api/places/elsewhere", { v: 1, self: { name: "Garage server", kind: "server" }, places: [{ name: "Work laptop", kind: "computer", bots: ["Scout"] }] });
+    const listed = await internal("GET", `/api/internal/rooms?fromBotId=${scout.id}&fromThreadId=${scout.threadId}`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.rooms).toEqual([]);
+    expect(listed.body.elsewhere).toContain("Work laptop");
+    expect(listed.body.elsewhere).toContain("not synced");
+    await api("PUT", "/api/places/elsewhere", { v: 1, self: { name: "Garage server", kind: "server" }, places: [] });
+  }, hostTimeout(40_000));
 });
 
 describe("post_to_room", () => {
@@ -461,7 +482,7 @@ describe("post_to_room", () => {
     const roomNow = groups.find((group) => group.id === room.id);
     expect(roomNow?.tasks?.find((task) => task.threadId === room.threadId)?.unread, "the post left the room's thread read").toBe(true);
     expect(roomNow?.unread).toBe(true);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("opens a new current thread when the person archived the room's current one, so the post stays visible", async () => {
     const poster = await makeBot("Desk Poster", "Archived room");
@@ -492,7 +513,7 @@ describe("post_to_room", () => {
     const later = await roomNow();
     expect(later?.threadId).toBe(after?.threadId);
     expect(later?.tasks).toHaveLength(2);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("writes the poster's receipt in the language set for this place", async () => {
     const poster = await makeBot("Herold", "Posting");
@@ -508,7 +529,7 @@ describe("post_to_room", () => {
     } finally {
       await api("PATCH", "/api/config", { language: "en" });
     }
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("refuses a source conversation the sender has no claim on", async () => {
     const sender = await makeBot("Thread Borrower", "Borrowing");
@@ -540,7 +561,7 @@ describe("post_to_room", () => {
     expect(fromAnotherRoom.status).toBe(403);
     expect(await messagesOf(room.threadId)).toHaveLength(0);
     expect(await messagesOf(elsewhere.threadId)).toHaveLength(0);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("refuses a room the sender is not a member of, whatever id it sends", async () => {
     const outsider = await makeBot("Post Outsider", "Posting");
@@ -552,7 +573,7 @@ describe("post_to_room", () => {
     expect(refused.status).toBe(403);
     expect(str(refused.body.error)).toContain("not a member");
     expect(await messagesOf(closed.threadId)).toHaveLength(0);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("posts into a room whose members are in other departments, with or without a Chief that manages them", async () => {
     const inside = await makeBot("Section Inside", "Section A");
@@ -564,7 +585,7 @@ describe("post_to_room", () => {
     const posted = await post(inside.id, inside.threadId, mixed.id, "hello other section");
     expect(posted.status, JSON.stringify(posted.body)).toBe(201);
     expect((await messagesOf(mixed.threadId)).some((m) => m.text === "hello other section" && m.from?.botId === inside.id)).toBe(true);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it.each(["Coordinators", ""])("allows a section bot to post to and list a room holding its supervising coordinator in section %j", async (section) => {
     const member = await makeBot("Build Member", "Build");
@@ -580,7 +601,7 @@ describe("post_to_room", () => {
     expect(posted.status, JSON.stringify(posted.body)).toBe(201);
     const roomMessages = await messagesOf(room.threadId);
     expect(roomMessages.some((m) => m.text === "ready for review" && m.from?.botId === member.id)).toBe(true);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("refuses the room the sender is already speaking in", async () => {
     const a = await makeBot("Channel A", "Posting");
@@ -590,7 +611,7 @@ describe("post_to_room", () => {
     const intoOwnRoom = await post(a.id, room.threadId, room.id, "hello again");
     expect(intoOwnRoom.status).toBe(409);
     expect(str(intoOwnRoom.body.error)).toContain("already speaking");
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("stops the room at its third bot post and sends the model to the user", async () => {
     const one = await makeBot("Budget One", "Budget");
@@ -605,7 +626,51 @@ describe("post_to_room", () => {
     expect(str(third.body.error)).toMatch(/ask the user/i);
     expect(str(third.body.error)).toMatch(/do not retry/i);
     expect(await messagesOf(room.threadId)).toHaveLength(2);
-  }, 40_000);
+  }, hostTimeout(40_000));
+
+  it("takes every scheduled report unanswered, but still limits runs that did not start on their schedule", async () => {
+    const reporters = await Promise.all(["One", "Two", "Three"].map((name) => makeBot(`Report ${name}`, "Reports", "holding")));
+    const manual = await makeBot("Report Manual", "Reports", "holding");
+    const chatty = await makeBot("Report Chatty", "Reports");
+    const room = await makeRoom("Report room", [...reporters, manual, chatty].map((bot) => bot.id), "Reports");
+    const routineFor = async (botId: string, at: number): Promise<string> => {
+      const created = await api("POST", "/api/routines", { name: "Overnight report", prompt: "Report.", botId, schedule: { type: "once", at } });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      return str(field(created.body, "routine", "id"));
+    };
+    const runningThread = async (routineId: string): Promise<string> => {
+      let threadId = "";
+      await expect.poll(async () => {
+        const runs = (await api("GET", "/api/routines")).body.runs;
+        const run = Array.isArray(runs) ? runs.find((one) => field(one as Record<string, unknown>, "routineId") === routineId) as Record<string, unknown> | undefined : undefined;
+        threadId = str(run?.threadId);
+        return threadId ? run?.status : undefined;
+      }, { timeout: hostTimeout(20_000) }).toBe("running");
+      return threadId;
+    };
+
+    try {
+      const manualRoutine = await routineFor(manual.id, Date.now() + 86_400_000);
+      expect((await api("POST", `/api/routines/${manualRoutine}/run`)).status).toBeLessThan(300);
+      const manualThread = await runningThread(manualRoutine);
+      const scheduled = await Promise.all(reporters.map(async (bot) => routineFor(bot.id, Date.now() + 1_000)));
+      for (const [i, bot] of reporters.entries()) {
+        const posted = await post(bot.id, await runningThread(scheduled[i]), room.id, `overnight report ${i}`);
+        expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+      }
+      expect((await post(chatty.id, chatty.threadId, room.id, "first reply")).status).toBe(201);
+      expect((await post(manual.id, manualThread, room.id, "run by hand")).status).toBe(201);
+      expect((await post(chatty.id, chatty.threadId, room.id, "second reply")).status).toBe(429);
+      expect((await post(manual.id, manualThread, room.id, "run by hand again")).status).toBe(429);
+      expect(await messagesOf(room.threadId)).toHaveLength(5);
+    } finally {
+      writeFileSync(holdRelease, "");
+    }
+    await expect.poll(async () => {
+      const { bots } = (await api("GET", "/api/bots?messages=0")).body;
+      return Array.isArray(bots) && bots.length > 0 && bots.every((bot) => !field(bot as Record<string, unknown>, "busy"));
+    }, { timeout: hostTimeout(10_000) }).toBe(true);
+  }, hostTimeout(60_000));
 
   it("re-arms the room's ceiling once the person writes in it", async () => {
     const one = await makeBot("Answered One", "Answered");
@@ -621,7 +686,7 @@ describe("post_to_room", () => {
     const reopened = await post(one.id, one.threadId, room.id, "third");
     expect(reopened.status, JSON.stringify(reopened.body)).toBe(201);
     expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(3);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("counts the person who asked for the post, in the bot's own conversation, as present", async () => {
     const asked = await makeBot("Asked One", "Asked");
@@ -647,7 +712,7 @@ describe("post_to_room", () => {
     expect(stillShut.status).toBe(429);
     expect(str(stillShut.body.error)).toMatch(/re-opens it/i);
     expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(3);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("shuts the room on a three-bot ring, which no per-sender limit would see", async () => {
     const a = await makeBot("Ring A", "Ring");
@@ -669,7 +734,7 @@ describe("post_to_room", () => {
     expect(afterwards.status).toBe(429);
     expect(str(afterwards.body.error)).toMatch(/closed/i);
     expect((await messagesOf(room.threadId)).filter((message) => message.role === "bot")).toHaveLength(3);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("refuses an identical repost without spending the room's budget", async () => {
     const bot = await makeBot("Repeater", "Repeats");
@@ -682,7 +747,7 @@ describe("post_to_room", () => {
     expect(str(again.body.error)).toMatch(/already posted that exact message/i);
     expect(str(again.body.error)).toMatch(/do not post it again/i);
     expect(await messagesOf(room.threadId)).toHaveLength(1);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("marks a post from an unattended bot, and leaves an attended one unmarked", async () => {
     const attended = await makeBot("Attended Poster", "Unattended");
@@ -749,7 +814,7 @@ describe("provenance on a peer-authored room message", () => {
 
     rmSync(fakeClaudeDump, { force: true });
     expect(await personSays(room.id, "anything to add?")).toBe(202);
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + hostTimeout(20_000);
     while (!existsSync(fakeClaudeDump)) {
       if (Date.now() > deadline) throw new Error(`the reader never took a turn. stderr:\n${stderr}`);
       await new Promise((wake) => setTimeout(wake, 100));
@@ -787,7 +852,7 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
     expect(await startTurn(poster.id, poster.threadId)).toBe(token);
     const next = await post(token, "post four");
     expect(next.status, JSON.stringify(next.body)).toBe(201);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("refuses to read an assignment's status in the turn that handed it out, and answers in the next", async () => {
     const from = await makeBot("Turn Delegator", "Turn delegations");
@@ -809,7 +874,7 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
     expect(later.status, JSON.stringify(later.body)).toBe(200);
     expect(field(later.body, "assignment", "id")).toBe(requestId);
     expect(field(later.body, "assignment", "botId")).toBe(to.id);
-  }, 40_000);
+  }, hostTimeout(40_000));
 
   it("tells a same-turn one-way (reply: none) hand-off that nothing comes back", async () => {
     // Made with their department at creation: the case above may still be resuming its delegator, and the local API
@@ -835,5 +900,5 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
     expect(str(early.body.error)).toContain(`Assignment ${requestId} was handed out during this turn`);
     expect(str(early.body.error)).toContain("nothing comes back from it");
     expect(str(early.body.error)).not.toContain("resumes you");
-  }, 40_000);
+  }, hostTimeout(40_000));
 });

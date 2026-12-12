@@ -160,6 +160,32 @@ describe("classifyError", () => {
     });
   });
 
+  it("classes a local provider's no-model-loaded refusal as an unknown model, not a malformed request", () => {
+    const text = "upstream HTTP 400: No models loaded. Please load a model in the developer page or use the 'lms load' command.";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: false, reason: "unknown_model" });
+    }
+  });
+
+  it("classes a multiline no-model-loaded refusal as an unknown model", () => {
+    const text = "upstream HTTP 400: Error:\nNo models loaded. Load a model and try again.";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: false, reason: "unknown_model" });
+    }
+  });
+
+  it("keeps a transient no-model provider response retryable", () => {
+    const text = "upstream HTTP 503: No models loaded, warming up";
+    for (const error of [new Error(text), { text }, { exitCode: 1, stderr: text }]) {
+      expect(classifyError(error)).toEqual({ transient: true, reason: "server_error" });
+    }
+  });
+
+  it("classifies repeated HTTP 400 text without rescanning it quadratically", () => {
+    const text = "HTTP 400 ".repeat(30_000);
+    expect(classifyError({ text })).toEqual({ transient: false, reason: "invalid_request" });
+  });
+
   it("treats a bare nonzero CLI exit as terminal", () => {
     expect(classifyError({ exitCode: 3 })).toEqual({ transient: false, reason: "terminal_exit" });
   });

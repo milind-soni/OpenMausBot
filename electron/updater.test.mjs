@@ -16,10 +16,16 @@ const CLOUD = "https://home-7f3k2.fly.dev";
 const OTHER = "https://bots.example.test";
 const OWN = "https://omb-c-a.fly.dev";
 
-const fixture = vi.hoisted(() => ({ autoUpdater: null, handlers: new Map(), home: "" }));
+const fixture = vi.hoisted(() => ({
+  autoUpdater: null, handlers: new Map(), home: "", appListeners: new Map(), powerListeners: new Map(), battery: false,
+  blocker: { start: vi.fn(() => 1), stop: vi.fn() },
+}));
 
 vi.mock("electron", () => ({
-  app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn() },
+  app: { isPackaged: true, getPath: () => fixture.home, getVersion: () => "1.0.0", hide: vi.fn(),
+    on: (event, listener) => fixture.appListeners.set(event, listener) },
+  powerMonitor: { on: (event, listener) => fixture.powerListeners.set(event, listener), isOnBatteryPower: () => fixture.battery },
+  powerSaveBlocker: fixture.blocker,
   clipboard: { writeText: vi.fn() },
   ipcMain: { handle: (name, handler) => fixture.handlers.set(name, handler) },
 }));
@@ -124,6 +130,11 @@ const settle = async () => {
 beforeEach(() => {
   fixture.home = mkdtempSync(join(tmpdir(), "omb-updater-home-"));
   localOriginModule.setLocalOrigin(LOCAL);
+  fixture.appListeners.clear();
+  fixture.powerListeners.clear();
+  fixture.blocker.start.mockClear();
+  fixture.blocker.stop.mockClear();
+  fixture.battery = false;
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -397,6 +408,74 @@ it("downloads an update by itself: the first check after launch starts it, and n
   const statuses = local.webContents.send.mock.calls.map(([, state]) => state.status);
   expect(statuses).not.toContain("available");
   expect(statuses.at(-1)).toBe("downloaded");
+});
+
+
+it("releases a stalled download's wake lock after an hour and releases a fresh one on quit", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS);
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  const fresh = await load(() => true);
+  fresh.autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fresh.updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  fixture.appListeners.get("before-quit")();
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("lets the computer sleep while an update downloads on battery, and holds it awake once plugged in", async () => {
+  const { updater, autoUpdater } = await load(() => true);
+  autoUpdater.downloadUpdate = vi.fn(() => new Promise(() => {}));
+  fixture.battery = true;
+  updater.startUpdater();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(autoUpdater.downloadUpdate).toHaveBeenCalled();
+  expect(fixture.blocker.start).not.toHaveBeenCalled();
+
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledExactlyOnceWith("prevent-app-suspension");
+
+  fixture.battery = true;
+  fixture.powerListeners.get("on-battery")();
+  expect(fixture.blocker.stop).toHaveBeenCalledExactlyOnceWith(1);
+  autoUpdater.emit("download-progress", { percent: 60 });
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2);
+  fixture.battery = false;
+  fixture.powerListeners.get("on-ac")();
+  expect(fixture.blocker.start).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(updater.DOWNLOAD_WAKE_LOCK_MAX_MS / 2 + 15_000);
+  expect(fixture.blocker.stop).toHaveBeenCalledTimes(2);
+});
+
+it("checks quietly after resume and respects the automatic updates switch", async () => {
+  const { updater, autoUpdater, handlers } = await load(() => true);
+  let automatic = true;
+  updater.startUpdater(null, { autoUpdates: () => automatic });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(handlers.get("update:get-state")({})).toMatchObject({ status: "downloaded" });
+  autoUpdater.checkForUpdates = vi.fn(async () => { throw new Error("net::ERR_INTERNET_DISCONNECTED"); });
+  fixture.powerListeners.get("resume")();
+  await vi.advanceTimersByTimeAsync(updater.RESUME_UPDATE_CHECK_DELAY_MS);
+  expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(process.platform === "darwin" ? 0 : 1);
+  expect(handlers.get("update:get-state")({})).toMatchObject({ status: "downloaded", version: "2.0.0" });
+
+  automatic = false;
+  autoUpdater.checkForUpdates.mockClear();
+  fixture.powerListeners.get("resume")();
+  await vi.advanceTimersByTimeAsync(updater.RESUME_UPDATE_CHECK_DELAY_MS);
+  expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
 });
 
 it("My Cloud's page reads and drives the update channels, and another server's page is refused", async () => {

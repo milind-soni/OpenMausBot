@@ -22,6 +22,7 @@ import { Layer, useIsTopLayer } from "./Layer";
 import { SwatchRadios } from "./SwatchRadios";
 import { AddFormLendSwitch } from "./LendComputerSwitch";
 import { SETTINGS_INPUT } from "./SettingsPrimitives";
+import { useTailscalePeers } from "./devices/use-tailscale-peers";
 
 /** The buy and new-organization flows load when the sheet first shows one. */
 export const AddCloudFlow = lazyScreen("AddCloudFlow", async () => (await import("./cloud-buy/AddCloudFlow")).AddCloudFlow);
@@ -65,14 +66,16 @@ const TRANSPORT_KEY = { https: "connect.found.https", tailscale: "connect.found.
 /** Connect to another computer: a link, or an address with the pairing code typed apart (a code pasted alone is moved to its
  * field). Main looks the address up as the person types and connects only to the server it found, opening that server's
  * own /pair page with the code. `connect`: a server of theirs that signed in with their account, not connected yet. */
-export function OwnServerLink({ onBack, onConnected, connect = null, start = null, inline = false, aside = null, expect = null }: { onBack: (() => void) | null; onConnected: () => void; connect?: { name: string } | null;
+export function OwnServerLink({ onBack, onConnected, connect = null, start = null, inline = false, aside = null, expect = null, excludeAddresses = [] }: { onBack: (() => void) | null; onConnected: () => void; connect?: { name: string } | null;
   start?: { address: string; locked: boolean; title: string } | null;
   /** In a page that gives it its own heading (Settings → Devices): no sheet padding, heading or other-computer hint. */
   inline?: boolean;
   /** Beside Connect: the page's own way out (Cancel). */
   aside?: ReactNode;
   /** The server this form pairs again: a link that finds another one is said to, before Connect. */
-  expect?: string | null }) {
+  expect?: string | null;
+  /** Addresses already saved on this computer, left out of discovered Tailscale peers. */
+  excludeAddresses?: readonly string[] }) {
   const [address, setAddress] = useState(start?.address ?? "");
   const [code, setCode] = useState("");
   const [movedCode, setMovedCode] = useState(false);
@@ -83,23 +86,10 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [failureKind, setFailureKind] = useState<string | null>(null);
-  const [peers, setPeers] = useState<Array<{ id: string; hostName: string; address: string }>>([]);
   const codeField = useRef<HTMLInputElement>(null);
   const workspaces = window.ogb?.workspaces;
   const canProbe = typeof workspaces?.probe === "function";
-  useEffect(() => {
-    if (start?.locked || typeof workspaces?.tailscalePeers !== "function") return;
-    let current = true;
-    void workspaces.tailscalePeers().then((result) => {
-      if (!current || !result?.peers?.length) return;
-      const list = result.peers
-        .filter((peer) => peer.online && peer.os !== "ios" && peer.os !== "android" && (peer.dnsName || peer.addresses[0]))
-        .slice(0, 8)
-        .map((peer) => ({ id: peer.id, hostName: peer.hostName, address: peer.dnsName ?? peer.addresses[0]! }));
-      setPeers(list);
-    }).catch(() => {});
-    return () => { current = false; };
-  }, [start?.locked, workspaces]);
+  const { peers } = useTailscalePeers({ enabled: !start?.locked, excludeAddresses });
   const parsed = parseServerInput(address, code);
   const linkHasCode = parsed.ok && !code.trim() && (parsed.code !== null || parsed.credential !== null);
   const codeAsked = movedCode || (address.trim() !== "" && !linkHasCode && !(parsed.ok === false && parsed.problem === "codeOnly"));
@@ -168,9 +158,19 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
       <span className="text-[12px] text-ink-secondary">{t("connect.tailscalePeersLabel")}</span>
       <div className="flex flex-wrap gap-1.5">{peers.map((peer) => {
         const selected = address.trim().toLowerCase() === peer.address.toLowerCase();
-        return <button key={peer.id} type="button" data-tailscale-peer={peer.address} disabled={busy} onClick={() => typeAddress(peer.address, false)}
-          className={cn("rounded-md border px-2.5 py-1 text-[12px] transition", selected ? "border-accent/60 bg-accent/10 text-ink" : "border-hairline/40 bg-inset text-ink-secondary hover:border-hairline/70 hover:text-ink")}>
-          {peer.hostName}
+        return <button key={peer.id} type="button" data-tailscale-peer={peer.address} data-tailscale-peer-ready={peer.found ? "" : undefined} disabled={busy}
+          onClick={() => {
+            typeAddress(peer.address, false);
+            if (peer.found) {
+              setProbe(peer.found);
+              window.setTimeout(() => codeField.current?.focus(), 0);
+            }
+          }}
+          className={cn("inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors duration-[120ms] motion-reduce:transition-none",
+            selected ? "border-accent/60 bg-accent/10 text-ink" : "border-hairline/40 bg-inset text-ink-secondary hover:border-hairline/70 hover:text-ink")}>
+          {peer.found && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />}
+          <span>{peer.found?.label ?? peer.hostName}</span>
+          {peer.probing && <Loader2 size={11} aria-hidden="true" className="shrink-0 motion-safe:animate-spin text-ink-tertiary" />}
         </button>;
       })}</div>
     </div>}

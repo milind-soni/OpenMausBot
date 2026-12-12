@@ -87,6 +87,20 @@ describe("ApprovalCard: the card that lifts a lock on the lent computer", () => 
     expect(actions).toContain(">Not now</button>");
     expect(actions).not.toContain("Always allow");
   });
+  const panel = (message: Message) => renderToStaticMarkup(createElement(StoreProvider, null,
+    createElement(PendingApprovalPanel, { pending: pendingApprovals([message])[0]!, count: 1, index: 0, botName: "Postmeister" })));
+  it("says why changed notes need a look, above the change, with a way to read more", () => {
+    const markup = panel(lift());
+    const why = "Notes steer what a bot does later, and someone else&#x27;s words may have got into these. Check them before you let it use your computer.";
+    expect(markup).toContain(why);
+    expect(markup.indexOf(why)).toBeLessThan(markup.indexOf("MEMORY.md"));
+    expect(markup).toContain(">Learn more</button>");
+  });
+  it("says nothing about notes on a card that is only about who wrote in the conversation", () => {
+    const markup = panel(lift({ subtitle: "A bot opened this conversation with work for this bot.", lendingLift: { requestMessageId: "m1", outside: true, botOpened: true } }));
+    expect(markup).not.toContain("Notes steer");
+    expect(markup).not.toContain("Learn more");
+  });
   it("settles like any other card", () => {
     expect(renderToStaticMarkup(createElement(ApprovalCard, { message: lift({ answered: "allow" }) }))).toContain("Allowed");
     expect(pendingApprovals([lift({ answered: "allow" })])).toEqual([]);
@@ -116,6 +130,33 @@ describe("ApprovalCard routine proposals", () => {
     expect(markup).toContain("Expired");
     expect(markup).not.toContain("Waiting for your confirmation");
     expect(pendingApprovals([message])).toEqual([]);
+  });
+
+  it("waits for the person on a bot's routine script card, with Confirm and Cancel in the pending answers", () => {
+    const script = { code: "return;", sha256: "a".repeat(64), uses: ["fetch"] };
+    const message: Message = {
+      id: "routine-script-card",
+      role: "bot",
+      kind: "options",
+      at: 1,
+      card: {
+        title: "Confirm routine",
+        subtitle: "Every 5 minutes\n\nScript code:\nreturn;",
+        options: ["Confirm", "Cancel"],
+        requestId: "routine-request",
+        tool: "schedule_routine",
+        routineRequest: { ...routineRequest, operation: { ...createRoutineOperation, routine: { ...createRoutineOperation.routine, script } } },
+      },
+    };
+    const markup = renderToStaticMarkup(createElement(ApprovalCard, { message }));
+    expect(markup).toContain("Script code:");
+    expect(markup).not.toContain("Expired");
+    expect(markup).toContain("Waiting for your confirmation");
+    expect(pendingApprovals([message])).toMatchObject([{ requestId: "routine-request", tool: "schedule_routine" }]);
+    const update: Message = { ...message, card: { ...message.card!, tool: "manage_routine", routineRequest: { ...routineRequest, operation: { action: "update", routineId: "r1", expectedUpdatedAt: 1, changes: { script } } } } };
+    expect(pendingApprovals([update])).toHaveLength(1);
+    const rename: Message = { ...message, card: { ...message.card!, tool: "manage_routine", routineRequest: { ...routineRequest, operation: { action: "update", routineId: "r1", expectedUpdatedAt: 1, changes: { name: "x" } } } } };
+    expect(pendingApprovals([rename]), "any other routine card left open has expired").toEqual([]);
   });
 
   it("records the exact routine action after confirmation", () => {

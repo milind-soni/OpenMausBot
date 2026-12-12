@@ -68,8 +68,8 @@ export interface AppSettingsDeps {
   entries: readonly SettingEntry[];
   /** Non-null when the turn is the owner's own (phones.turnOwner); null on a Team Cloud or hosted workspace. */
   turnOwner(turn: Turn): string | null;
-  /** Why turnOwner is null (phones.turnOwnerRefusal), for the refusal's words only; turnOwner stays the guard. */
-  ownerRefusal?(turn: Turn): TurnOwnerRefusal | null;
+  /** Why turnOwner is null (phones.turnOwnerRefusalWords), for the refusal's words only; turnOwner stays the guard. */
+  ownerRefusal?(turn: Turn): TurnOwnerRefusal | "chat-only-device" | null;
   guestDriven(threadId: string): boolean;
   /** The turn answers a routine, webhook or other automation, owner-written ones included: no lasting move onto this computer. */
   automated?(turn: Turn): boolean;
@@ -310,7 +310,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
   };
 }
 
-type NotOwners = TurnOwnerRefusal | "guest" | "unknown";
+type NotOwners = TurnOwnerRefusal | "chat-only-device" | "guest" | "unknown";
 
 /** Why a turn is not the owner's own, and what the person can do instead, in words the bot can pass on. `perBot`: the
  * setting is kept per bot, so the person changes it on each bot they want it for. */
@@ -324,6 +324,7 @@ export function whyNotOwners(why: NotOwners, where: string, perBot = false): str
     case "service": return `This server is set up as a shared or hosted server, so bots never change its settings. ${themselves}`;
     case "guest": return `A guest writes in this conversation, so it is not the owner's own. ${themselves}`;
     case "someone-else": return `Someone else wrote or answered in this conversation, or a bot opened it, so asking again here won't work. ${themselves} ${fresh}`;
+    case "chat-only-device": return `A device signed in here with chat and approvals only (such as a phone paired with \`openmausbot pair --phone\`) wrote or answered in this conversation, and such a device counts as someone else, so asking again here won't work. ${themselves} If it is the owner's own phone, they can pair it again with full access in Settings → Devices on the computer running this server, then ask again in a new conversation with this bot.`;
     case "not-owner": return `This turn was started by someone other than the owner, or by a routine, webhook or app the owner didn't write. ${themselves} ${fresh}`;
     case "memory-changed":
     case "memory-changed-here": return `This bot's memory was changed in a conversation the owner didn't write. ${themselves} Or, in this bot's settings, they open Memory, check what changed, tap Mark reviewed and ask again.`;

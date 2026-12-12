@@ -128,6 +128,19 @@ describe("the device list", () => {
     expect(devices[4]).toMatchObject({ kind: "phone" });
   });
 
+  it("shows a copy of MausBot's sessions as one device with one Remove", () => {
+    const installation = "mbx_" + "A".repeat(22);
+    const sessions = [
+      { id: "m1", label: "MausBot (Chrome)", scopes: ["admin", "client"], lastSeenAt: NOW - 86_400_000, installation },
+      { id: "laptop", label: "Chrome on Mac", scopes: ["admin"], lastSeenAt: NOW },
+      { id: "m2", label: "MausBot (Chrome)", scopes: ["admin", "client"], lastSeenAt: NOW - 1_000, installation },
+    ];
+    const devices = build({ sessions: { current: null, sessions } });
+    expect(devices.map((device) => device.id)).toEqual(["here", `mausbot:${installation}`, "session:laptop"]);
+    expect(devices[1]).toMatchObject({ name: "MausBot (Chrome)", status: "online", sources: [{ type: "session", id: "m1" }, { type: "session", id: "m2" }] });
+    expect(devices[1]!.actions).toEqual([{ type: "remove", source: { type: "session", id: "m1" } }]);
+  });
+
   it("leaves out this browser, script tokens and, on a Cloud, chat-only sessions", () => {
     const sessions = [
       { id: "me", label: "Chrome on Mac", scopes: ["admin"], lastSeenAt: NOW },

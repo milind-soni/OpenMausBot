@@ -90,6 +90,7 @@ const CHIEF_SKILLS_TARGET = " A Chief of Staff may switch teammates' skills in o
 const TEAMWORK_TOOLS = ["list_room_targets", "coordinate_bots", "assignment_status", "list_bots", "list_rooms", "list_threads", "close_thread", "start_thread", "post_to_room"];
 const MAUSBOT_TOOLS = ["list_unread_notifications", "mark_notifications_read"];
 const BOARD_TOOLS = ["board_add", "board_list", "board_update"];
+const ROOM_ONLY_TOOLS = ["room_plan"];
 /** MausBot's tools may make its list at most this much longer than the same Chief's without them. */
 const MAUSBOT_ADDS = 0.02;
 const RESEARCH_TOOLS = ["x_search", "research_search", "research_endpoint", "research_call"];
@@ -100,42 +101,42 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 64029,
-  "voice": 65016,
+  "default": 64079,
+  "voice": 66391,
   "shared": 66294,
-  "shared+voice": 67281,
-  "skills": 67544,
+  "shared+voice": 68656,
+  "skills": 69246,
   "skills+voice": 69954,
-  "skills+shared": 69809,
+  "skills+shared": 71511,
   "skills+shared+voice": 72219,
-  "non-chief": 55481,
-  "voice+non-chief": 56482,
-  "shared+non-chief": 57746,
-  "shared+voice+non-chief": 58747,
-  "skills+non-chief": 59558,
-  "skills+voice+non-chief": 60234,
+  "non-chief": 56629,
+  "voice+non-chief": 57857,
+  "shared+non-chief": 58930,
+  "shared+voice+non-chief": 60122,
+  "skills+non-chief": 60868,
+  "skills+voice+non-chief": 61552,
   "skills+shared+non-chief": 62055,
-  "skills+shared+voice+non-chief": 62499,
+  "skills+shared+voice+non-chief": 63817,
   "skills+shared+voice+cloud-home": 71975,
-  "skills+shared+voice+non-chief+cloud-home": 62255,
-  "default+legacy-switches": 64029,
-  "default+mausbot": 64680,
+  "skills+shared+voice+non-chief+cloud-home": 63573,
+  "default+legacy-switches": 64079,
+  "default+mausbot": 64730,
   "skills+shared+voice+mausbot": 72870,
   "skills+shared+voice+x": 76058,
   "skills+shared+voice+x+team": 76058,
-  "default+no-computer-pick": 62817,
-  "default+room": 58210,
-  "non-chief+room": 49662,
-  "skills+shared+voice+x+team+images": 77461,
-  "default+images": 66106,
-  "skills+shared+voice+x+team+images+hosting": 79385,
+  "default+no-computer-pick": 62867,
+  "default+room": 60642,
+  "non-chief+room": 52108,
+  "skills+shared+voice+x+team+images": 79440,
+  "default+images": 67481,
+  "skills+shared+voice+x+team+images+hosting": 81364,
   "default+hosting": 65953,
   "default+tools-off": 59400,
-  "skills+shared+voice+x+team+board": 77585,
-  "default+room+board": 59254,
-  "skills+teammates-off": 67156,
+  "skills+shared+voice+x+team+board": 79211,
+  "default+room+board": 62731,
+  "skills+teammates-off": 68858,
   "skills+shared+voice+x+team+images+hosting+video": 81979,
-  "default+video": 65713,
+  "default+video": 67088,
 };
 
 const RPC_PREFIX = '{"jsonrpc":"2.0","id":1,"result":';
@@ -241,6 +242,7 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_MAUSBOT === "1" && MAUSBOT_TOOLS.includes(tool.name)) continue;
         if (profile.env.OMB_TEAMMATE_SKILLS === "0" && tool.name === "skill_manage") continue;
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
+        if (profile.env.OMB_ROOM === "1" && ROOM_ONLY_TOOLS.includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
     }
@@ -422,7 +424,9 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread", "set_main_thread", "chat_folders"].includes(tool)));
+      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread", "set_main_thread", "chat_folders"].includes(tool))
+        .flatMap((tool) => tool === "react" ? [tool, ...ROOM_ONLY_TOOLS] : [tool]);
+      expect(names(`${name}+room`), name).toEqual(expected);
     }
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(name).includes("select_computer"), name).toBe(profile.env.OMB_COMPUTER_SELECTION === "1");

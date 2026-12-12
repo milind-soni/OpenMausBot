@@ -75,7 +75,7 @@ export function isTransientEntityNotFound(text: string, status?: number | null):
     && !PERMANENT_ENDPOINT_NOT_FOUND.test(text);
 }
 
-const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
+const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: TerminalReason }> = [
   {
     pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
     reason: "auth",
@@ -86,6 +86,7 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
   { pattern: /\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
+  { pattern: /\bHTTP 400\b/i, followedBy: /\bno models? loaded\b/i, reason: "unknown_model" },
   { pattern: /\b400\b|\b422\b|\binvalid request\b|\bmalformed\b/i, reason: "invalid_request" },
   { pattern: STATUS_404, reason: "not_found" },
   { pattern: /\bno such thread\b|\bthread gone\b/i, reason: "not_found" },
@@ -214,6 +215,15 @@ function httpStatusVerdict(text: string, provider: { openAi?: boolean }): ErrorC
   return undefined;
 }
 
+function terminalPatternReason(text: string, skip?: RegExp): TerminalReason | undefined {
+  for (const { pattern, followedBy, reason } of TERMINAL_PATTERNS) {
+    if (pattern === skip) continue;
+    const match = pattern.exec(text);
+    if (match && (!followedBy || followedBy.test(text.slice(match.index + match[0].length)))) return reason;
+  }
+  return undefined;
+}
+
 /** A nonzero exit with no error text is terminal (`terminal_exit`): the CLI already reported its own
  * failure. A signal kill (negative code) is never retried. */
 export function classifyError(err: FailureInput, provider: { openAi?: boolean } = {}): ErrorClassification {
@@ -225,10 +235,8 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
   if (isExit && err.exitCode !== null && err.exitCode < 0) return { transient: false, reason: "interrupted" };
   const status = err !== null && "status" in err ? err.status : undefined;
   const transientEntityNotFound = isTransientEntityNotFound(text, status);
-  for (const { pattern, reason } of TERMINAL_PATTERNS) {
-    if (pattern === STATUS_404 && transientEntityNotFound) continue;
-    if (pattern.test(terminalText)) return { transient: false, reason };
-  }
+  const terminalReason = terminalPatternReason(terminalText, transientEntityNotFound ? STATUS_404 : undefined);
+  if (terminalReason) return { transient: false, reason: terminalReason };
   const statusVerdict = httpStatusVerdict(text, provider);
   if (statusVerdict) return statusVerdict;
   if (transientEntityNotFound) return { transient: true, reason: "server_error" };

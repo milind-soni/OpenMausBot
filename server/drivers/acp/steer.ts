@@ -172,7 +172,9 @@ export function acpPromptSteering(running: () => boolean, send: (text: string) =
     swallow: () => false,
     async steer(text) {
       const guidance = text.trim();
-      if (!guidance || answered || !running()) return "refused";
+      // A steered prompt keeps the turn running after the turn's own prompt answered, so another steer can join it
+      // until the last one settles.
+      if (!guidance || !running() || (answered && pending.size === 0)) return "refused";
       steering.steered = true;
       const sent = send(guidance).then(
         (reply) => { steering.replies!.push(reply); },
@@ -183,7 +185,11 @@ export function acpPromptSteering(running: () => boolean, send: (text: string) =
     },
     promptAnswered() {
       answered = true;
-      return pending.size ? Promise.all(pending).then(() => undefined) : null;
+      if (!pending.size) return null;
+      return (async () => {
+        // Steers added while these are awaited extend the turn, so drain until none is left.
+        while (pending.size) await Promise.all(pending);
+      })();
     },
   };
   return steering;
