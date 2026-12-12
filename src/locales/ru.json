@@ -2493,6 +2493,7 @@
   "bot.keepWarm.follow": "Как в настройках ({state})",
   "bot.keepWarm.on": "Вкл",
   "bot.keepWarm.off": "Выкл",
+  "bot.threads.follow": "Как в настройках ({count})",
   "settings.threadCleanup.title": "Очистка журнала событий",
   "settings.threadCleanup.subtitle": "Урезайте журналы, которые ветки накапливают во время работы.",
   "settings.threadCleanup.retention.enable": "Удалять журналы событий завершённых веток через",

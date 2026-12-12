@@ -3513,6 +3513,7 @@
   "bot.keepWarm.follow": "Sama seperti Pengaturan ({state})",
   "bot.keepWarm.on": "Aktif",
   "bot.keepWarm.off": "Nonaktif",
+  "bot.threads.follow": "Sama seperti Pengaturan ({count})",
   "botSettings.checkWork.title": "Periksa sebelum selesai",
   "botSettings.checkWork.help": "Bot atau AI lain memeriksa setiap jawaban yang sudah selesai terhadap permintaan Anda sebelum jawaban itu dianggap selesai: hingga {checks} pemeriksaan dan {fixes} perbaikan per jawaban, masing-masing satu giliran AI penuh.",
   "botSettings.checkWork.checker": "Diperiksa oleh",

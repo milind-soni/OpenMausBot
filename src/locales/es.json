@@ -2290,6 +2290,7 @@
   "bot.keepWarm.follow": "Igual que en Ajustes ({state})",
   "bot.keepWarm.on": "Activado",
   "bot.keepWarm.off": "Desactivado",
+  "bot.threads.follow": "Igual que en Ajustes ({count})",
   "settings.threadCleanup.title": "Limpieza del registro de eventos",
   "settings.threadCleanup.subtitle": "Recorta los registros que acumulan los hilos mientras se ejecutan.",
   "settings.threadCleanup.retention.enable": "Eliminar los registros de eventos de los hilos terminados después de",

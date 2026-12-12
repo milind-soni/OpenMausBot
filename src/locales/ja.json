@@ -3414,6 +3414,7 @@
   "bot.keepWarm.follow": "設定に従う（{state}）",
   "bot.keepWarm.on": "オン",
   "bot.keepWarm.off": "オフ",
+  "bot.threads.follow": "設定に従う（{count}）",
   "botSettings.checkWork.title": "完了前のチェック",
   "botSettings.checkWork.help": "完成した回答ごとに、別のボットまたは AI があなたのリクエストと照らし合わせて確認してから完了とします。1 回答につき確認は最大 {checks} 回、修正は最大 {fixes} 回で、それぞれが AI のターン 1 回分になります。",
   "botSettings.checkWork.checker": "確認者",

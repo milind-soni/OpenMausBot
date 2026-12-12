@@ -3569,6 +3569,7 @@
   "bot.keepWarm.follow": "Same as Settings ({state})",
   "bot.keepWarm.on": "On",
   "bot.keepWarm.off": "Off",
+  "bot.threads.follow": "Same as Settings ({count})",
   "botSettings.checkWork.title": "Check before done",
   "botSettings.checkWork.help": "Another bot or AI checks each finished answer against your request before it counts as done: up to {checks} checks and {fixes} fixes per answer, each a full AI turn.",
   "botSettings.checkWork.checker": "Checked by",

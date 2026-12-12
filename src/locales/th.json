@@ -3343,6 +3343,7 @@
   "bot.keepWarm.follow": "เหมือนกับการตั้งค่า ({state})",
   "bot.keepWarm.on": "เปิด",
   "bot.keepWarm.off": "ปิด",
+  "bot.threads.follow": "เหมือนกับการตั้งค่า ({count})",
   "botSettings.checkWork.title": "ตรวจสอบก่อนทำเสร็จ",
   "botSettings.checkWork.help": "บอทหรือ AI อีกตัวจะตรวจคำตอบแต่ละข้อกับคำขอของคุณก่อนนับว่าเสร็จ โดยตรวจได้สูงสุด {checks} ครั้งและแก้ได้ {fixes} ครั้งต่อคำตอบ แต่ละครั้งใช้ AI เต็มหนึ่งรอบ",
   "botSettings.checkWork.checker": "ตรวจโดย",

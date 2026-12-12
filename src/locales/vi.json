@@ -1990,6 +1990,7 @@
   "bot.keepWarm.follow": "Theo Cài đặt ({state})",
   "bot.keepWarm.on": "Bật",
   "bot.keepWarm.off": "Tắt",
+  "bot.threads.follow": "Theo Cài đặt ({count})",
   "settings.threadCleanup.title": "Dọn dẹp nhật ký sự kiện",
   "settings.threadCleanup.subtitle": "Thu gọn nhật ký mà các luồng tích lũy trong khi chạy.",
   "settings.threadCleanup.retention.enable": "Xóa nhật ký sự kiện của các luồng đã kết thúc sau",

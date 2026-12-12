@@ -1998,6 +1998,7 @@
   "bot.keepWarm.follow": "Ayarlarla aynı ({state})",
   "bot.keepWarm.on": "Açık",
   "bot.keepWarm.off": "Kapalı",
+  "bot.threads.follow": "Ayarlarla aynı ({count})",
   "settings.threadCleanup.title": "Etkinlik günlüğü temizleme",
   "settings.threadCleanup.subtitle": "Konuların çalışırken biriktirdiği günlükleri kırpın.",
   "settings.threadCleanup.retention.enable": "Biten konuların etkinlik günlüklerini şu süreden sonra sil:",

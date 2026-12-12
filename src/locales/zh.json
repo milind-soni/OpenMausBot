@@ -3358,6 +3358,7 @@
   "bot.keepWarm.follow": "与设置一致（{state}）",
   "bot.keepWarm.on": "开启",
   "bot.keepWarm.off": "关闭",
+  "bot.threads.follow": "与设置一致（{count}）",
   "botSettings.checkWork.title": "完成前先检查",
   "botSettings.checkWork.help": "每条完成的回答在算作完成之前，由另一个机器人或 AI 对照你的请求检查：每条回答最多 {checks} 次检查和 {fixes} 次修正，每次都是完整的一轮 AI。",
   "botSettings.checkWork.checker": "检查者",

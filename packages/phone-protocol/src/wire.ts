@@ -341,6 +341,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   toolsOff?: ToolGroup[];
   /** Queue direct-chat messages behind outstanding delegated work. */
   parkDirectMessages?: boolean;
+  /** Its own limit on threads running at once, 1 to 16. Absent: the number in Settings. */
+  maxThreads?: number;
   /** true after an edit/branch-switch rewound the visible conversation. */
   rewound?: boolean;
   pinned?: boolean;
