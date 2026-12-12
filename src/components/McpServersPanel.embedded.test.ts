@@ -67,12 +67,16 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("Your MCP servers inside the Apps pop-up", () => {
   it("says why URL servers are signed out when the app could not read its saved keys", () => {
-    fixture.seeded[SIGN_INS_LOCKED] = true;
+    fixture.seeded[SIGN_INS_LOCKED] = "keys";
     const html = render(false);
     expect(html).toContain("Sign-ins are locked: the app couldn&#x27;t read its saved keys this launch.");
-    expect(html).toContain("Locked: saved keys couldn&#x27;t be read");
+    expect(html).toContain("Locked: saved sign-ins couldn&#x27;t be read");
+    fixture.seeded[SIGN_INS_LOCKED] = "read";
+    const unreadable = render(false);
+    expect(unreadable).toContain("Saved sign-ins couldn&#x27;t be read just now. Restart the app.");
+    expect(unreadable).not.toContain("saved keys");
     delete fixture.seeded[SIGN_INS_LOCKED];
-    expect(render(false)).not.toContain("Locked: saved keys");
+    expect(render(false)).not.toContain("Locked: saved sign-ins");
   });
 
   it("lists each server with Test, Edit and an on/off switch, plus one Add MCP server", () => {

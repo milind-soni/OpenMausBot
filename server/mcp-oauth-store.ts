@@ -1,7 +1,7 @@
 // Kept apart from config.json so a pasted or exported config never carries a token; a token never follows its entry to another URL.
 import { z } from "zod";
 
-import { DESKTOP_SIGN_IN_SEAL, signInBacking, type SignInBacking, type SignInSeal } from "./mcp-oauth-sealed.ts";
+import { DESKTOP_SIGN_IN_SEAL, signInBacking, type SignInBacking, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts";
 
 const tokensSchema = z.object({
   access: z.string().min(1),
@@ -64,9 +64,10 @@ export class McpOAuthStore {
     });
   }
 
-  /** True when no sign-in can be kept this launch (the desktop app could not read its saved keys). */
-  get locked(): boolean {
-    return this.backing.locked;
+  /** Set when no sign-in can be kept now: the desktop app could not read its saved keys, or the sealed sign-ins could
+   * not be read just now. */
+  get lock(): SignInLock | null {
+    return this.backing.lock;
   }
 
   get(name: string, url: string): McpOAuthRecord | undefined {

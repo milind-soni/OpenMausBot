@@ -176,6 +176,59 @@ describe("sealed MCP sign-ins", () => {
     expect(store.get("docs", URL_A)).toEqual(signedIn());
   });
 
+  it("a returning key's own file is put back even when it is the oldest of the copies kept aside", () => {
+    const first = sealedWith();
+    new McpOAuthStore(file, first).put("docs", signedIn());
+    for (let round = 0; round < 3; round += 1) new McpOAuthStore(file, sealedWith()).put("docs", { url: URL_A, state: "needs-sign-in" });
+    expect(readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.sealed.unreadable-"))).toHaveLength(3);
+    const back = new McpOAuthStore(file, first);
+    expect(back.lock).toBeNull();
+    expect(back.get("docs", URL_A)).toEqual(signedIn());
+    expect(readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.sealed.unreadable-"))).toHaveLength(3);
+  });
+
+  it("a read that fails at start locks nothing for good, runs on no stale plain copy, and blames no keys", () => {
+    writeOldFile();
+    const kept = join(dir, "before.json");
+    copyFileSync(file, kept);
+    new McpOAuthStore(file, seal).put("docs", signedIn("at-new", "rt-new"));
+    // The plain copy could not be removed, and the sealed file cannot be read just now.
+    copyFileSync(kept, file);
+    renameSync(sealedFile, `${sealedFile}.kept`);
+    mkdirSync(sealedFile);
+    const store = new McpOAuthStore(file, seal);
+    expect(store.lock).toBe("read");
+    expect(store.get("docs", URL_A)).toBeUndefined();
+    expect(() => store.put("docs", signedIn())).toThrow(/could not be read/);
+    expect(readFileSync(file, "utf8")).toBe(readFileSync(kept, "utf8"));
+    rmSync(sealedFile, { recursive: true });
+    renameSync(`${sealedFile}.kept`, sealedFile);
+    expect(store.get("docs", URL_A)?.tokens?.access).toBe("at-new");
+    expect(store.lock).toBeNull();
+  });
+
+  it("never deletes a plain file that did not parse whole, even after its move-in was recorded", () => {
+    writeFileSync(file, JSON.stringify({ servers: { docs: signedIn(), broken: { url: 7 } } }), { mode: 0o600 });
+    const kept = readFileSync(file, "utf8");
+    new McpOAuthStore(file, seal);
+    // Its set-aside failed last time: the same file is back where it was.
+    for (const name of readdirSync(dir).filter((one) => one.startsWith("mcp-oauth.json.unparsed-"))) rmSync(join(dir, name));
+    writeFileSync(file, kept, { mode: 0o600 });
+    new McpOAuthStore(file, seal);
+    const aside = readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.json.unparsed-"));
+    expect(aside.map((name) => readFileSync(join(dir, name), "utf8"))).toEqual([kept]);
+  });
+
+  it("keeps only the newest few plain files that did not parse", () => {
+    for (let round = 0; round < 5; round += 1) {
+      writeFileSync(file, `{not json ${round}`, { mode: 0o600 });
+      new McpOAuthStore(file, seal).put("docs", { url: URL_A, state: "needs-sign-in" });
+    }
+    const aside = readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.json.unparsed-"));
+    expect(aside).toHaveLength(3);
+    expect(aside.map((name) => readFileSync(join(dir, name), "utf8")).sort()).toEqual(["{not json 2", "{not json 3", "{not json 4"]);
+  });
+
   it("keeps only the newest few sealed files other keys wrote", () => {
     new McpOAuthStore(file, seal).put("docs", signedIn());
     for (let round = 0; round < 5; round += 1) new McpOAuthStore(file, sealedWith()).put("docs", { url: URL_A, state: "needs-sign-in" });
@@ -323,12 +376,12 @@ describe("the desktop server's sign-ins, from its environment", () => {
     const { McpOAuthManager, McpSignInError } = await import("./mcp-oauth.ts");
     const { userErrorFields } = await import("./user-errors.ts");
     const manager = new McpOAuthManager({ file });
-    expect(manager.signInsLocked).toBe(true);
+    expect(manager.signInsLock).toBe("keys");
     const refused = await manager.start("docs", URL_A).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(McpSignInError);
     expect((refused as Error).message).toMatch(/saved keys/);
     expect(userErrorFields(refused)).toEqual({ errorKey: "serverError.mcp.signInsLocked" });
-    expect(new McpOAuthManager({ file: join(dir, "elsewhere", "mcp-oauth.json") }).signInsLocked).toBe(false);
+    expect(new McpOAuthManager({ file: join(dir, "elsewhere", "mcp-oauth.json") }).signInsLock).toBeNull();
   });
 
   it("no process the server starts gets the key, and the credential strip list drops it", async () => {

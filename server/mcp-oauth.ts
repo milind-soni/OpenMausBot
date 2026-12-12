@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, type GoogleSignIn } from "./mcp-oauth-google.ts";
-import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts"; import { MCP_SIGN_INS_LOCKED, MCP_SIGN_INS_LOCKED_KEY, type SignInSeal } from "./mcp-oauth-sealed.ts";
+import { McpOAuthStore, type McpOAuthRecord, type McpOAuthTokens } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
 export type McpSignInPhase = "waiting" | "succeeded" | "failed" | "cancelled" | "expired";
@@ -314,8 +314,8 @@ export class McpOAuthManager {
       : null;
   }
 
-  /** True when no sign-in can be kept this launch: the desktop app could not read its saved keys. */
-  get signInsLocked(): boolean { return this.store.locked; }
+  /** Why no sign-in can be kept now (the desktop app could not read its saved keys, or its sign-ins), or null. */
+  get signInsLock(): SignInLock | null { return this.store.lock; }
 
   authState(name: string, url: string): McpAuthState {
     const service = googleServiceOf(this.google, name, url);
@@ -374,7 +374,8 @@ export class McpOAuthManager {
 
   start(name: string, url: string, wwwAuthenticate?: string | null, owner = "loopback", browser: McpSignInBrowser = { remote: false }): Promise<McpSignInStatus> {
     // Refused before the person goes through the provider's consent: the tokens it issued could not be kept.
-    if (this.store.locked) return Promise.reject(Object.assign(new McpSignInError(MCP_SIGN_INS_LOCKED, 409), { errorKey: MCP_SIGN_INS_LOCKED_KEY }));
+    const lock = this.store.lock;
+    if (lock) return Promise.reject(Object.assign(new McpSignInError(USER_ERROR[SIGN_IN_LOCK_ERROR[lock]], 409), { errorKey: SIGN_IN_LOCK_ERROR[lock] }));
     [name, url] = this.keyOf(name, url);
     const current = this.flows.get(name);
     if (current?.status.phase === "waiting" && !this.isOwnerLive(current.owner)) {
