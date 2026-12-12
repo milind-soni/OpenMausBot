@@ -122,7 +122,8 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`);
     if (!record(held) || !("record" in held)) throw Object.assign(new Error("It could not be read on this computer."), { code: "local" });
     const absent = ctx.copy && row.state === "only-here";
-    const theirs = (parts) => { holdRow(row, entry(ctx.origin), parts); persist(); return false; };
+    // Held after the copy's notes were taken (an automation goes last): named here.
+    const theirs = (parts) => { holdRow(row, entry(ctx.origin), parts); persist(); if (ctx.noted) ctx.result.notes.push({ kind: "theirs", item: row.label }); return false; };
     if (absent) {
       const there = await ctx.session.call("GET", `/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`);
       if (there.ok && record(there.body) && "record" in there.body) return theirs(Object.keys(ctx.localItems.get(row.key)?.parts ?? {}));
@@ -150,7 +151,7 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
    * bot is its Chief, and what that Chief manages, stay as the person has them there. One case differs, and My Cloud
    * decides it (`first`, to a Cloud that says it knows the rule, `ctx.copyChief`): this computer's own MausBot arriving
    * for the first time takes the role from the bot My Cloud made for itself, when that bot is its Chief and nobody ever
-   * used it. An older Cloud is sent no Chief field at all. */
+   * used it, and nothing else of the person's was there before this copy (`owned`). An older Cloud is sent no Chief field at all. */
   async function sendBotFields(ctx, botId, parts, first = false) {
     if (!parts.some((part) => MOVE_BOT_PARTS[part] && !(ctx.copy && part === "chief"))) return {};
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(`bot:${botId}`)}`);
@@ -160,7 +161,7 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const fields = Object.fromEntries(names.map((name) => [name, record(held?.record) && held.record[name] !== undefined ? held.record[name] : null]));
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: `bot:${botId}`, dataDir: held?.dataDir ?? "-", record: fields,
       ...(typeof held?.computer === "string" && held.computer ? { computer: held.computer } : {}), ...(record(held?.record) && held.record.defaultBot ? { sourceDefault: true } : {}),
-      ...(ctx.copy ? { copy: true, ...(crown ? { first: true, bringing: Object.keys(entry(ctx.origin).brought ?? {}).map((key) => key.slice("bot:".length)) } : {}) } : {}) });
+      ...(ctx.copy ? { copy: true, ...(crown ? { first: true, bringing: Object.keys(entry(ctx.origin).brought ?? {}).map((key) => key.slice("bot:".length)), ...(ctx.owned ? { owned: true } : {}) } : {}) } : {}) });
     return answer.ok ? {} : Object.fromEntries(parts.filter((part) => MOVE_BOT_PARTS[part]).map((part) => [part, refusal(answer, "My Cloud refused this setting.")]));
   }
 
@@ -316,6 +317,7 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
    * computer's; server/cloud-send-lineage.ts). A Cloud too old to keep that loses nothing else. */
   async function copied(ctx, bots) {
     for (const row of ctx.planned.values()) if (row.differs?.length) ctx.result.notes.push({ kind: "theirs", item: row.label });
+    ctx.noted = true;
     if (!ctx.from?.environmentId || !bots.length) return;
     // A bot an earlier pass of a copy made there, cut short before My Cloud was told, is still one this copy brought.
     // One My Cloud held before this pass, listed or not (`held`: one nobody used there), it had already.

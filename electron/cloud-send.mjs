@@ -38,6 +38,11 @@ const ITEM_KEY = /^[\w-]{1,128}:[\w-]{1,128}$/u;
 /** Whole sends, which carry the chats too; a send of some items (Use this computer's, one login) never does. */
 const CHAT_REASONS = new Set(["button", "my-cloud", "menu", "move", "copy"]);
 const OUTDATED_FOR_MOVE = "My Cloud is updating. Your bots move there by themselves when it's done.";
+/** What only the person puts on My Cloud, besides bots and automations: a login, a secret, 1Password, a skill. */
+const OWN_KINDS = new Set(["login", "secret", "1password", "skill", "library-skill", "imported-skill"]);
+/** My Cloud has a key, an MCP server, a mailbox or connected apps of its own; unknown counts as yes. */
+const ownConnections = (session) => session.call("GET", "/api/cloud-connections").then((answer) => !answer.ok || !Array.isArray(answer.body?.connections)
+  || answer.body.connections.length > 0 || (Array.isArray(answer.body?.heldKeys) && answer.body.heldKeys.length > 0), () => true);
 const OUTDATED = "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -340,7 +345,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     if (withChats) kept.whole = outcome;
     kept.arrived = addCounts(kept.arrived, sentCounts(result));
     persist();
-    view = { cloud: "ready", plan: plan(origin, mine, latest), local: mine, theirs: latest, chats: await chatsLeft(origin, latest) };
+    // A pass whose closing summary was not read plans nothing on the one from before it: what it sent would read as removed there.
+    if (!latest.stale) view = { cloud: "ready", plan: plan(origin, mine, latest), local: mine, theirs: latest, chats: await chatsLeft(origin, latest) };
     return outcome;
   }
 
@@ -369,9 +375,11 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const asked = (route) => session.call("GET", route).then((answer) => (answer.ok ? answer.body : null));
       const summaryNow = async () => { const now = parseSendSummary((await session.call("GET", summaryRoute)).body); return now ? unlisted(origin, mine, now, asked) : null; };
       await unlisted(origin, mine, theirs, asked);
-      let computer = team ? { label: team.label } : null, takes = null;
+      let computer = team ? { label: team.label } : null, takes = null, owned = false;
       if (move) {
         takes = await assertTakesMove(session, outdated);
+        // Anything of the person's own on My Cloud before this copy sent a thing keeps its Chief (cloud-send-kinds.mjs sendBotFields).
+        if (job.copy && Number(takes?.copyChief) >= 1) owned = theirs.items.some((item) => OWN_KINDS.has(item.kind)) || await ownConnections(session);
         // A bot moving into a team carries nothing of the person's: their apps and keys stay.
         // A sign-in that refreshes itself stays with the bots that stay: only one place can hold it.
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
@@ -389,7 +397,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const localItems = new Map(mine.items.map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
-        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
+        sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), owned, move, copy: job.copy, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
       const order = { "library-skill": 0, "imported-skill": 0, bot: 1, skill: 2, setting: 3, login: 4, secret: 4, "1password": 5 };
       const automations = new Set(AUTOMATION_KINDS);
       const goRow = async (row) => {
@@ -412,7 +420,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       }
       const after = await summaryNow();
       if (after) remember(origin, ctx, after);
-      const latest = after ?? theirs;
+      const latest = after ?? { ...theirs, stale: true };
       if (withChats && latest.chats) {
         job.chats = true;
         progress = null;
@@ -429,7 +437,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         for (const row of last) await goRow(row);
         // The pass's closing plan reads My Cloud as it is now: read before the automations went, it would take each one
         // just carried for one removed there.
-        if (last.length) return await summaryNow() ?? latest;
+        if (last.length) return await summaryNow() ?? { ...latest, stale: true };
       }
       return latest;
     } finally {
