@@ -149,12 +149,15 @@ let stopCaptures: (() => void) | null = null;
 
 const chipElement = (id: string) => (typeof document === "undefined" ? null : document.querySelector(`[data-pick-id="${CSS.escape(id)}"]`));
 
-/** Whether the person can see this chip now: the page shows and the chip has a place on it. */
+/** Whether the person can see this chip now: the page shows, the chip has a place on it, and nothing (a sheet, Settings,
+ * a first-run screen) lies over it. */
 function chipShown(id: string): boolean {
   const element = chipElement(id);
   if (!element || document.visibilityState !== "visible") return false;
   const box = element.getBoundingClientRect();
-  return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < window.innerHeight && box.left < window.innerWidth;
+  if (!(box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < window.innerHeight && box.left < window.innerWidth)) return false;
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return Boolean(top && (top === element || element.contains(top)));
 }
 
 /** Whether a single bot's message box that can be seen took the capture as a chip. A chip nobody would see is taken

@@ -16,6 +16,7 @@ const HIDDEN = { ...SHOWN, width: 0, height: 0, right: 10, bottom: 10 } as DOMRe
 let hear: Parameters<PointCapturesBridge>[0] | null;
 let offered: File[];
 let box: DOMRect;
+let covered: boolean;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -39,6 +40,8 @@ beforeEach(() => {
   offered = [];
   box = SHOWN;
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => box);
+  covered = false;
+  document.elementFromPoint = (() => (covered ? document.body : document.querySelector("[data-pick-id]"))) as typeof document.elementFromPoint;
   const bridge: PointCapturesBridge = (callback) => { hear = callback; return () => { hear = null; }; };
   (window as unknown as { ogb: unknown }).ogb = { pointCaptures: bridge };
   host = document.createElement("div");
@@ -74,6 +77,13 @@ describe("Show and tell captures in the app's own message box", () => {
     box = HIDDEN;
     expect(await answer(capture(8))).toBe(false);
     expect(browserPicksFor("t-2")).toEqual([]);
+  });
+
+  it("says no when something lies over the message box, as Settings or a first-run screen does", async () => {
+    await show(bot("t-7"));
+    covered = true;
+    expect(await answer(capture(12))).toBe(false);
+    expect(browserPicksFor("t-7")).toEqual([]);
   });
 
   it("never takes a capture into a room's message box", async () => {

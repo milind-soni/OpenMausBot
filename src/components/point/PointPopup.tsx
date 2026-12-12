@@ -52,7 +52,6 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const [thread, setThread] = useState<PointThread | null>(null);
   const [talk, setTalk] = useState<{ lines: PointLine[]; reply: PointReply }>({ lines: [], reply: IDLE });
   const { lines, reply } = talk;
-  const setReply = (next: PointReply) => setTalk((now) => ({ ...now, reply: next }));
   const [sending, setSending] = useState(false);
   const [access, setAccess] = useState({ screenRecording: true, asked: false });
   const [menu, setMenu] = useState(false);
