@@ -12941,7 +12941,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -89440,7 +89442,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -96460,7 +96464,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -104678,7 +104684,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -112948,7 +112956,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -135381,7 +135391,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
