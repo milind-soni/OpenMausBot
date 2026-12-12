@@ -119,8 +119,11 @@ export function claudeCanUseTool(asks: ClaudeAsks): CanUseTool {
     if (toolName === ASK_USER_QUESTION_TOOL) return answerNativeQuestions(asks, input, options.signal, options.toolUseID);
     const answer = await asks.ask("permission", toolName, input, options.signal, options.toolUseID);
     if (answer.behavior === "allow") {
-      // "Always" hands the CLI's own suggested rules back, so Claude, not OpenMausBot, remembers the allow.
-      const updatedPermissions: PermissionUpdate[] | undefined = answer.always && options.suggestions?.length ? options.suggestions : undefined;
+      // "Allow for this session" allows the whole tool for the session, next to the CLI's own suggestions, which can be
+      // narrower (one command prefix) or missing. Claude, not OpenMausBot, remembers the allow.
+      const updatedPermissions: PermissionUpdate[] | undefined = answer.always
+        ? [...(options.suggestions ?? []), { type: "addRules", rules: [{ toolName }], behavior: "allow", destination: "session" }]
+        : undefined;
       return { behavior: "allow", updatedInput: input, ...(updatedPermissions ? { updatedPermissions } : {}) };
     }
     return { behavior: "deny", message: (answer.message || "Denied from OpenMausBot") + (answer.source === "user" ? REFUSED_NEXT_STEP : "") };
