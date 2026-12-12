@@ -552,12 +552,14 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   }
 
   function renderHostedCard(app: HostedApp) {
-    const server = servers?.find((listed) => hostedOf(listed) === app);
+    const server = servers?.find((listed) => hostedOf(listed) === app && hostedConnections([listed])[app.id])
+      ?? servers?.find((listed) => hostedOf(listed) === app);
+    const signing = servers?.find((listed) => listed.name === signingIn && hostedOf(listed) === app);
     const connected = Boolean(connections?.[app.id]);
     const result = server && probe[server.name];
     const failed = error || (cardFailure?.id === app.id ? cardFailure.message : null) || (result && !result.ok ? result.error : null);
     const pending = busy !== null || signingIn !== null;
-    const mine = busy === `hosted:${app.id}` || (server !== undefined && (signingIn === server.name || busy === `signout:${server.name}`));
+    const mine = busy === `hosted:${app.id}` || signing !== undefined || (server !== undefined && busy === `signout:${server.name}`);
     return <div data-app-tile={app.id} className="flex min-w-0 flex-col rounded-xl px-2 py-2 transition-colors hover:bg-raised/40">
       <div className="flex items-center gap-3">
         <HostedMcpIcon app={app} />
@@ -568,7 +570,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
           </div>
           <p className="truncate text-[13px] leading-[18px] text-ink-secondary" title={t(app.description)}>{t(app.description)}</p>
         </div>
-        {server && signingIn === server.name ? <button type="button" onClick={() => signInAbort.current?.abort()} className="inline-flex h-7 shrink-0 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink">{t("mcp.auth.cancel")}</button> :
+        {signing ? <button type="button" onClick={() => signInAbort.current?.abort()} className="inline-flex h-7 shrink-0 items-center rounded-full bg-control/80 px-3 text-[13px] font-medium leading-5 text-ink">{t("mcp.auth.cancel")}</button> :
           <button type="button" aria-label={t(connected ? "hostedMcp.disconnect" : "hostedMcp.connect", { service: app.label })}
             disabled={pending || (servers !== null && !connected && (Boolean(server?.managedBy) || (restricted && !policy?.mcp.allowlist.length) || ("key" in app && !keys[app.id]?.trim())))}
             onClick={() => void (servers === null ? load() : connected && server ? signOut(server, app) : connectHosted(app))}
@@ -589,7 +591,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
         </button>
       </div>}
       {failed && <p role="alert" className="mt-1.5 text-[12px] text-danger">{typeof failed === "string" ? failed : t(failed.key, failed.params)}</p>}
-      {server && renderSignIn(server)}
+      {signing && renderSignIn(signing)}
       <details className="mt-1 text-[12px] text-ink-secondary">
         <summary className="cursor-pointer">{t("hostedMcp.access")}</summary>
         <p className="mt-2 leading-relaxed">{t(app.notice)}</p>
