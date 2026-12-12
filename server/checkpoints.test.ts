@@ -539,8 +539,11 @@ describe("prime", () => {
     writeFileSync(stale, "leftover");
     writeFileSync(fresh, "in progress");
     writeFileSync(real, "kept pack");
-    const old = new Date(Date.now() - 11 * 60 * 1000);
-    utimesSync(stale, old, old);
+    // Both fixtures get explicit stamps: the dead temp a threshold above the sweep's cut, the live one a minute below
+    // it, so a slow runner between here and the sweep cannot push either side across the line.
+    const stamped = Date.now();
+    utimesSync(stale, new Date(stamped - 11 * 60 * 1000), new Date(stamped - 11 * 60 * 1000));
+    utimesSync(fresh, new Date(stamped - 60 * 1000), new Date(stamped - 60 * 1000));
     writeFileSync(join(cwd, "a.txt"), "next");
     const turn = await snapshot(bot, cwd, "after the leftover");
     expect(existsSync(stale)).toBe(false);

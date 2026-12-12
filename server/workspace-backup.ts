@@ -14,15 +14,17 @@ import { readBackupBytes } from "./workspace-backup-io.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
-import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
+import { archiveCheckpointsEntry, caseVariantCheckpointsEntry, EXCLUDED, hostPreservesCase, INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRegistryCopy, threadRowsFile, LINK_STATE_FILES, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRegistryCopy, threadRowsFile, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind } from "../shared/workspace-backup.ts";
 
 export type { WorkspaceBackupSummary, WorkspaceBackupPrivateMetadata } from "../shared/workspace-backup.ts";
+// Re-exported for the thread-rows test, which toggles entries in place.
+export { EXCLUDED };
 export const MAX_WORKSPACE_BACKUP_BYTES = 50 * 1024 ** 3; // one AES-256-GCM stream (~64 GiB max per IV) encrypts the whole archive
 export const MAX_WORKSPACE_BACKUP_FILES = 100_000;
 export const MAX_WORKSPACE_BACKUP_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_BYTES + 256 * 1024 ** 2;
@@ -32,39 +34,6 @@ const HEADER_BYTES = MAGIC.length + 16 + 12;
 const TAG_BYTES = 16;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const WAITS_FILE = "waits.json";
-export const EXCLUDED = new Set([ // exported so a test can add a name that a later release excludes
-  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
-  ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
-  "team-computers.json", ...LINK_STATE_FILES, // this place's links to the person's other places (workspace-backup-policy.ts linkStateFile)
-  // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
-  "team-slack-messages.json",
-  "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
-  "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
-  "decider-log",
-  "cloud-owner.json", "cloud-limits.json", // this Cloud's owner, and the limits its Admin set for it (host/cloud-turn-cap.ts)
-  "sync",
-  // "Also use my Claude Code skills": a link to the person's own ~/.claude/skills, made again on each turn.
-  "claude-user-skills",
-  // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
-  "box",
-  // This machine's own, made again as it is used: the processes its servers started (engine-records.ts), stopped by its next start, the port it bound (listen-url.ts), engines started ahead (engine-prestart-saved.ts, prepared-threads.ts) and cached tool lists (mcp-list-cache.ts).
-  "engine-runs", "listen-url.json", "engine-launches.json", "prepared-threads.json", "mcp-lists",
-  // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
-  // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
-  ".removing", "orphan-sweep.json", "idle-reclaim.json",
-  // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
-  // folder, which no admin reads.
-  "engine-homes",
-  WAITS_FILE,
-  // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
-  // one that wrote it, it would stop that server on every start; the destination keeps its own.
-  "data-format.json",
-  // The doctor's copies of what it repaired, and the version it last ran for (doctor/backup.ts, doctor/start.ts): this
-  // folder's own history, and copies of files a backup already holds.
-  "doctor-backups", "doctor-state.json",
-  // A Cloud server's database copies for its own backup of the volume (cloud-backup-stage.ts), removed when it is packed.
-  "backup-stage",
-]);
 const EXCLUSION_NOTES = [
   "Device pairing, server identity, live leases and runtime files (existing destination identities are preserved).",
   "Saved credentials, provider and MCP connections, managed provider login homes and browser login profiles are not transferred. Destination connections are preserved; reconnect on a new device.",
@@ -73,6 +42,7 @@ const EXCLUSION_NOTES = [
   "External project folders, CLI login homes, browser session homes, OS keychains, companion devices and other servers.",
   "VM/container disk layers and remote cloud data; durable files inside this workspace are included.",
   "Waits bots set up: they end within a week, so ask the bot again after restoring.",
+  "Per-turn rewind checkpoints (they can be taken again after restoring).",
 ];
 const RESTORE_WARNING = "Restoring pauses routines, webhooks and calendar calls, ends every wait, and does not resume pending delegations, queued chat messages or queued runs. Definitions and historical receipts are retained; review before enabling them again.";
 
@@ -110,8 +80,12 @@ function excluded(name: string): boolean {
 }
 function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+  const forbidden = !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
     (path !== folded && ["config.json", "webhooks.json"].includes(folded)));
+  // Every guard above folds case, as it always has. A top-level `Checkpoints` folder on a file system that keeps the
+  // names apart is the user's own data, not the protected `checkpoints`: it stays exportable there, and still counts
+  // as the protected folder wherever the names would collide.
+  return forbidden && !(hostPreservesCase() && caseVariantCheckpointsEntry(path));
 }
 function preserved(name: string): boolean {
   // An existing WAL/SHM belongs to the old database, and existing waits to the old chats: neither may accompany restored ones.
@@ -120,6 +94,10 @@ function preserved(name: string): boolean {
 }
 function keptInPlace(name: string): boolean {
   return preserved(name) || name.toLowerCase() === "sessions.json.open";
+}
+/** A top-level `checkpoints` entry exactly as the journals and archives written before the exclusion spell it. */
+function legacyCheckpointsName(name: string): boolean {
+  return name.toLowerCase() === "checkpoints";
 }
 function folder(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -495,10 +473,16 @@ function validateManifest(value: unknown): Manifest {
   let bytes = 0;
   let files = 0;
   for (const raw of value.entries) {
-    if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) || forbiddenArchivePath(raw.path) ||
+    if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) ||
       Object.keys(raw).some((key) => !["path", "type", "size", "mode", "sha256"].includes(key)) ||
       !["file", "directory"].includes(String(raw.type)) || !Number.isSafeInteger(raw.size) || (raw.size as number) < 0 ||
       ![0o600, 0o700].includes(raw.mode as number) || names.has(raw.path.toLowerCase())) throw new Error("Unsafe or duplicate workspace backup entry.");
+    // Legacy archives may still list `checkpoints` history: read, never installed. A case-variant `Checkpoints` rides
+    // where the file system keeps the names apart, and stops with a word where folding it would merge the two.
+    if (forbiddenArchivePath(raw.path) && !archiveCheckpointsEntry(raw.path)) {
+      if (!hostPreservesCase() && caseVariantCheckpointsEntry(raw.path)) throw new Error("This archive carries a Checkpoints folder that this file system cannot keep apart from checkpoints; restore stopped.");
+      throw new Error("Unsafe or duplicate workspace backup entry.");
+    }
     names.set(raw.path.toLowerCase(), String(raw.type));
     if (raw.type === "file") {
       if (typeof raw.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(raw.sha256)) throw new Error("A backup file has no valid checksum.");
@@ -689,7 +673,9 @@ function readJournal(path: string): RestoreJournal {
   const raw = privateJson(path);
   if (!record(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || !["applying", "committed", "rolled-back"].includes(String(raw.phase))) throw new Error("Invalid restore recovery journal. Original data was preserved; recovery needs attention.");
   for (const key of ["existing", "incoming"] as const) {
-    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
+    // A journal written before `checkpoints` joined EXCLUDED may record a top-level `checkpoints` entry: it was ordinary
+    // data then, so it stays readable now, and rollback can still move it out of the safety copy.
+    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name) || legacyCheckpointsName(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
   }
   return raw as unknown as RestoreJournal;
 }
@@ -726,7 +712,10 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path));
+  // A case-variant `Checkpoints` folder rides only where the file system keeps it apart from `checkpoints`; merged, a
+  // restore would quietly rewrite the destination's checkpoint history, so it stops with a word instead.
+  if (manifest.entries.some((entry) => caseVariantCheckpointsEntry(entry.path)) && !hostPreservesCase()) throw new Error("This archive carries a Checkpoints folder that this file system cannot keep apart from checkpoints; restore stopped.");
+  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path) && !archiveCheckpointsEntry(entry.path));
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
     const destination = join(prepared, entry.path);
@@ -962,7 +951,9 @@ export function applyPendingWorkspaceRestore(dataDir: string): WorkspaceRestoreR
   };
   // Names are checked before any move is recorded; a restored root never traverses an archive-controlled directory.
   for (const name of [...journal.existing, ...journal.incoming]) {
-    if (!validRelative(name) || name.includes("/") || preserved(name)) throw new Error("Unsafe workspace restore target.");
+    // A legacy journal's `checkpoints` entry was ordinary data when it was written, and a case-variant `Checkpoints`
+    // rides where the file system keeps the names apart; every other preserved name stays refused.
+    if (!validRelative(name) || name.includes("/") || (preserved(name) && !(legacyCheckpointsName(name) || (hostPreservesCase() && caseVariantCheckpointsEntry(name))))) throw new Error("Unsafe workspace restore target.");
   }
   writeJson(join(safetyCopyPath, "manifest.json"), { id: pending.id, createdAt: new Date().toISOString(), originalEntries: journal.existing });
   if (existsSync(join(root, "last-restore.json"))) writeJson(join(safetyCopyPath, "previous-restore.json"), privateJson(join(root, "last-restore.json")));

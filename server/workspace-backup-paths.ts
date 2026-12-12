@@ -1,12 +1,51 @@
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { escapeAttribute, splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
+import { LINK_STATE_FILES } from "./workspace-backup-policy.ts";
 import type { WorkspaceLeftBehind } from "../shared/workspace-backup.ts";
 
 const PATH_KEYS = new Set(["cwd", "pinnedCwd", "workspace", "configDir", "profileDirectory", "agentDir", "dataDir", "home", "cli", "path", "filePath", "localPath"]);
 const FOLDER_KEYS = new Set(["cwd", "pinnedCwd"]);
 const FILE_KEYS = new Set(["path", "filePath", "localPath"]);
 const MAX_LEFT_BEHIND = 20;
+/** Top-level workspace entries a backup never carries. */
+export const EXCLUDED = new Set([ // exported so a test can add a name that a later release excludes
+  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
+  // Per-turn rewind snapshots (checkpoints.ts): shadow-git history, not user data; taken again after restore.
+  "checkpoints",
+  ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
+  "team-computers.json", ...LINK_STATE_FILES, // this place's links to the person's other places (workspace-backup-policy.ts linkStateFile)
+  // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
+  "team-slack-messages.json",
+  "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
+  "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
+  "decider-log",
+  "cloud-owner.json", "cloud-limits.json", // this Cloud's owner, and the limits its Admin set for it (host/cloud-turn-cap.ts)
+  "sync",
+  // "Also use my Claude Code skills": a link to the person's own ~/.claude/skills, made again on each turn.
+  "claude-user-skills",
+  // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
+  "box",
+  // This machine's own, made again as it is used: the processes its servers started (engine-records.ts), stopped by its next start, the port it bound (listen-url.ts), engines started ahead (engine-prestart-saved.ts, prepared-threads.ts) and cached tool lists (mcp-list-cache.ts).
+  "engine-runs", "listen-url.json", "engine-launches.json", "prepared-threads.json", "mcp-lists",
+  // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
+  // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
+  ".removing", "orphan-sweep.json", "idle-reclaim.json",
+  // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
+  // folder, which no admin reads.
+  "engine-homes",
+  "waits.json",
+  // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
+  // one that wrote it, it would stop that server on every start; the destination keeps its own.
+  "data-format.json",
+  // The doctor's copies of what it repaired, and the version it last ran for (doctor/backup.ts, doctor/start.ts): this
+  // folder's own history, and copies of files a backup already holds.
+  "doctor-backups", "doctor-state.json",
+  // A Cloud server's database copies for its own backup of the volume (cloud-backup-stage.ts), removed when it is packed.
+  "backup-stage",
+]);
 /** Standing instructions and memory, which name paths in prose. */
 export const INSTRUCTION_FILE = /^(?:bots\/[^/]+\/SOUL\.md|workspaces\/[^/]+\/(?:MEMORY\.md|memory\/.+\.md))$/;
 const WINDOWS_ROOT = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/;
@@ -117,6 +156,33 @@ export function restorePaths(source: string, destination: string, validSuffix: (
     message,
     leftBehind: (): WorkspaceLeftBehind | null => left.size || bots.size ? { bots: bots.size, paths: [...left.values()] } : null,
   };
+}
+
+/** A top-level `checkpoints/` entry inside an archive. Checkpoints stopped being backed up in the version that added
+ * them to EXCLUDED, but archives and recovery journals written before that change still record them: they must stay
+ * readable, only skipped when restoring (they can be taken again, and a destination `checkpoints` stays in place).
+ * Exactly the lowercase name: a case-variant top-level folder is the user's own data, never checkpoint history. */
+export function archiveCheckpointsEntry(path: string): boolean {
+  return path === "checkpoints" || path.startsWith("checkpoints/");
+}
+/** A top-level entry that is `checkpoints` only by case (`Checkpoints`): on a file system that keeps the names apart it
+ * is ordinary user data and must be carried like any other folder, never dropped for looking like checkpoint history. */
+export function caseVariantCheckpointsEntry(path: string): boolean {
+  const top = path.split("/")[0]!;
+  return top.toLowerCase() === "checkpoints" && top !== "checkpoints";
+}
+let preservesCase: boolean | null = null;
+/** Whether this host's file system keeps file names apart by case (checked once, by writing a probe file and asking
+ * for its all-lowercase name). Where it does not, `Checkpoints` and `checkpoints` are one folder, and a restore that
+ * carried both would silently merge user data into the checkpoint history it must not touch. */
+export function hostPreservesCase(): boolean {
+  if (preservesCase === null) {
+    const probe = mkdtempSync(join(tmpdir(), "omb-case-"));
+    closeSync(openSync(join(probe, "CaseProbe"), "w"));
+    preservesCase = !existsSync(join(probe, "caseprobe"));
+    rmSync(probe, { recursive: true, force: true });
+  }
+  return preservesCase;
 }
 
 const USER_HOMES = [/^\/Users\/[^/]+$/, /^\/home\/[^/]+$/, /^[A-Za-z]:\\Users\\[^\\]+$/i];

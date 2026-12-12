@@ -85,7 +85,7 @@ describe("teamSlackPhase", () => {
 describe("the record of Slack messages", () => {
   it("is left out of a workspace export, by the name it is saved under", () => {
     expect(TEAM_SLACK_FILE).toBe("team-slack-messages.json");
-    expect(readFileSync(new URL("./workspace-backup.ts", import.meta.url), "utf8")).toContain(`"${TEAM_SLACK_FILE}",`);
+    expect(readFileSync(new URL("./workspace-backup-paths.ts", import.meta.url), "utf8")).toContain(`"${TEAM_SLACK_FILE}",`);
   });
 
   const record = (fields: Partial<TeamSlackRecord> = {}): TeamSlackRecord => ({ id: ID, person: "p_0123456789abcdefghijkl", botId: "bot_1", botName: "Quotes", threadId: "t_1", audience: "team", at: 1_000, state: "running", ...fields });
