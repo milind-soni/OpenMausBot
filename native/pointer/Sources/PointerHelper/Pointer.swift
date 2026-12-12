@@ -35,8 +35,10 @@ final class Pointer {
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
     init(ownerPid: pid_t, capturable: Bool, simulated: Bool) {
-        hits = HitTester(skipped: [getpid(), ownerPid])
-        capturer = Capturer(skipped: [getpid(), ownerPid])
+        // The app's own windows can be pointed at and pictured like any other; its input and this helper's overlay are
+        // kept out of pictures by their sharing type, except in the development switch that leaves them capturable.
+        hits = HitTester(skipped: [getpid()])
+        capturer = Capturer(skipped: capturable ? [getpid(), ownerPid] : [getpid()])
         overlay = Overlay(capturable: capturable)
         self.simulated = simulated
     }

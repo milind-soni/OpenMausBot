@@ -4,7 +4,7 @@
 import { composeMessage, type ImageAttachment } from "./composer-attachments";
 import { readLastConversation } from "./last-conversation";
 import { randomUuid } from "./random-uuid";
-import { screenPickTitle, type ScreenPick } from "../../shared/screen-pick";
+import { sameScreenPick, screenPickTitle, type ScreenPick } from "../../shared/screen-pick";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import { api } from "@/state/api";
 
@@ -60,9 +60,12 @@ export interface PointCapture {
   missing?: "no-access" | "failed";
 }
 
-/** Captures in the order they were made, one per id, at most as many as one message may point at. */
+/** Captures in the order they were made, at most as many as one message may point at. The same thing pointed at
+ * again takes the earlier chip's place, with the newer picture. */
 export function addCapture(list: readonly PointCapture[], next: PointCapture): PointCapture[] {
   if (list.some((each) => each.id === next.id)) return list.map((each) => (each.id === next.id ? { ...each, ...next } : each));
+  const same = list.findIndex((each) => sameScreenPick(each.pick, next.pick));
+  if (same >= 0) return list.map((each, index) => (index === same ? next : each));
   return list.length >= POINT_LIMITS.perMessage ? [...list] : [...list, next];
 }
 

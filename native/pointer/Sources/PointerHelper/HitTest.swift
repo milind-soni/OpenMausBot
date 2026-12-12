@@ -17,7 +17,7 @@ final class HitTester: @unchecked Sendable {
     private var scheduled = false
     private var lastRun: Double = 0
 
-    /// `skipped`: processes whose windows are never pointed at: this helper and the app that started it.
+    /// `skipped`: processes whose windows are never pointed at: this helper.
     init(skipped: Set<pid_t>) {
         self.skipped = skipped
     }

@@ -6,6 +6,7 @@ import { hasDraftComposer, offerDraftFiles } from "./drafts";
 import { pictureName } from "./point-chat";
 import { randomUuid } from "./random-uuid";
 import type { PointCaptureView, PointPictureView } from "../../shared/point-and-ask";
+import { sameScreenPick } from "../../shared/screen-pick";
 
 interface Target {
   draftId: string;
@@ -22,6 +23,8 @@ let stop: (() => void) | null = null;
 export function takeCapture(view: PointCaptureView): boolean {
   const target = [...targets].reverse().find((each) => hasDraftComposer(each.draftId));
   if (!target) return false;
+  // The same thing pointed at again is in the message already.
+  if (browserPicksFor(target.threadId).some((each) => each.kind === "screen" && sameScreenPick(each, view.pick))) return true;
   const name = pictureName({ id: view.id, app: `${view.app ?? ""}-${randomUuid().slice(0, 6)}` });
   const chip = addBrowserPick(target.threadId, { ...view.pick, picture: name });
   if (!chip) return false;

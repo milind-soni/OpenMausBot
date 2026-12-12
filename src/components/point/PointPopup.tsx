@@ -9,7 +9,7 @@ import { t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useColorUserBubbles } from "@/lib/user-bubble-preference";
-import { addCapture, openPointThread, pointBot, pointFrame, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointLine, type PointReply, type PointThread } from "@/lib/point-chat";
+import { addCapture, openPointThread, POINT_BOT_KEY, pointBot, pointFrame, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointLine, type PointReply, type PointThread } from "@/lib/point-chat";
 import { api } from "@/state/api";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { MausColor } from "@/lib/mascot";
@@ -66,6 +66,13 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     }, () => {});
   }, []);
 
+  // Show and tell in the app's window names the bot a point asks; the next point asks it.
+  useEffect(() => {
+    const heard = (event: StorageEvent) => { if (event.key === POINT_BOT_KEY) setBot((current) => pointBot(bots) ?? current); };
+    window.addEventListener("storage", heard);
+    return () => window.removeEventListener("storage", heard);
+  }, [bots]);
+
   const reset = useCallback(() => {
     setCaptures((list) => { for (const each of list) if (each.picture) URL.revokeObjectURL(each.picture.url); return []; });
     setWords("");
@@ -75,7 +82,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setMenu(false);
     setHint(false);
     setApp(null);
-  }, []);
+    setBot((current) => pointBot(bots) ?? current);
+  }, [bots]);
 
   useEffect(() => bridge.listen((message: PointCardMessage) => {
     switch (message.kind) {

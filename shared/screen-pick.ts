@@ -69,6 +69,21 @@ export function screenPickWords(element: ScreenElement | undefined): string {
   return found.replace(/[\p{Cc}\s]+/gu, " ").trim();
 }
 
+const SAME_SPOT = 8;
+
+const sameRect = (a: ScreenRect | undefined, b: ScreenRect | undefined) =>
+  a === b || Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+
+/** Two picks of the same thing, which a message carries once: the same kind of mark on the same element (a trail's
+ * start too) in the same app, or a spot held within a few points of another where no element was found. */
+export function sameScreenPick(a: ScreenPick, b: ScreenPick): boolean {
+  if (a.what !== b.what || a.app?.name !== b.app?.name || a.app?.bundleId !== b.app?.bundleId) return false;
+  if (a.element && b.element) {
+    return a.element.role === b.element.role && sameRect(a.element.rect, b.element.rect) && sameRect(a.startElement?.rect, b.startElement?.rect);
+  }
+  return a.what === "spot" && !a.element && !b.element && Math.hypot(a.point.x - b.point.x, a.point.y - b.point.y) <= SAME_SPOT;
+}
+
 /** A new conversation's title for a pick: "App: element", "App", or "". At most `limit` characters. */
 export function screenPickTitle(pick: Pick<ScreenPick, "app" | "element">, limit = 60): string {
   const app = (pick.app?.name ?? "").replace(/[\p{Cc}\s]+/gu, " ").trim();

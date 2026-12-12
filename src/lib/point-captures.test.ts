@@ -57,6 +57,13 @@ describe("usePointCaptureIntake", () => {
     expect(sent?.pointed).toEqual([{ ...PICK, picture: chip!.picture }]);
   });
 
+  it("takes the same thing pointed at again as the chip already there", async () => {
+    await act(async () => { root.render(createElement(Box, { threadId: "t-4" })); });
+    expect(hear!({ kind: "capture", value: { id: 9, pick: PICK, app: "Notes", icon: null } })).toBe(true);
+    expect(hear!({ kind: "capture", value: { id: 10, pick: { ...PICK, point: { x: 141, y: 213 } }, app: "Notes", icon: null } })).toBe(true);
+    expect(browserPicksFor("t-4")).toHaveLength(1);
+  });
+
   it("listens only while a message box shows", async () => {
     await act(async () => { root.render(createElement(Box, { threadId: "t-2" })); });
     expect(hear).not.toBeNull();
