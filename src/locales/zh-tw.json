@@ -11428,7 +11428,7 @@
   "cloudSend.move.queuedAny": "等待另一台電腦完成移至 My Cloud，你的機器人隨後就會開始移動。",
   "cloudSend.choose.title": "將機器人移至 My Cloud",
   "cloudSend.choose.line": "選擇要移動的機器人。其餘機器人將留在這台電腦上繼續運作。",
-  "cloudSend.dataStays": "機器人在 「資料」 中載入的資料表不會移動：它們會留在這台電腦上，移動後的機器人將無法開啟。若選擇「全部移動」，這些資料表與本機副本將在移動 30 天後（且 My Cloud 已付費的情況下）刪除。",
+  "cloudSend.dataStays": "機器人在 「資料」 中載入的資料表不會移動：它們會留在這台電腦上，移動後的機器人將無法開啟。",
   "cloudSend.choose.everything": "全部移動",
   "cloudSend.choose.moveSome": "移動 {count} 個機器人",
   "cloudSend.choose.moveOne": "移動 1 個機器人",

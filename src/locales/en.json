@@ -1712,7 +1712,7 @@
   "cloudSend.move.queuedAny": "Waiting for your other computer to finish moving to My Cloud. Your bots move right after.",
   "cloudSend.choose.title": "Move your bots to My Cloud",
   "cloudSend.choose.line": "Choose which bots move. The others stay on this computer and keep working here.",
-  "cloudSend.dataStays": "Tables your bots loaded in Data don't move: they stay on this computer, where moved bots can't open them, and Move everything deletes them with this computer's copy 30 days after the move, once My Cloud is paid for.",
+  "cloudSend.dataStays": "Tables your bots loaded in Data don't move: they stay on this computer, where moved bots can't open them.",
   "cloudSend.choose.everything": "Move everything",
   "cloudSend.choose.moveSome": "Move {count} bots",
   "cloudSend.choose.moveOne": "Move 1 bot",
