@@ -83,7 +83,7 @@ export function fakeRelay(origin: () => string, app: { clientId: string; clientS
     const signed = presented && machine === FAKE_CLOUD.machineId && /^[A-Za-z0-9_-]{16,128}$/.test(nonce)
       && presented === signatureOf(label, FAKE_CLOUD.secret, machine, timestamp, nonce, body)
       && Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300 && !nonces.has(nonce);
-    if (!signed) { relay.refused += 1; return [401, { error: "invalid_client" }]; }
+    if (!signed) { relay.refused += 1; return [401, { error: "cloud_signature_invalid" }]; }
     nonces.add(nonce);
     if (!relay.ready || !app) return [503, { error: "not_set_up" }];
     if (relay.cloud === "team") return [403, { error: "not_eligible" }];
@@ -142,7 +142,7 @@ export function fakeRelay(origin: () => string, app: { clientId: string; clientS
       const form = new URLSearchParams(text);
       relay.tokenRequests.push(form);
       if (form.has("client_secret")) return json(res, 400, { error: "invalid_request" }), true;
-      if (form.has("client_id") && form.get("client_id") !== app!.clientId) return json(res, 400, { error: "invalid_client" }), true;
+      if (form.has("client_id") && form.get("client_id") !== app!.clientId) return json(res, 400, { error: "invalid_request" }), true;
       if (relay.failToken) {
         const { status, error, retryAfter } = relay.failToken;
         return json(res, status, { error }, retryAfter ? { "retry-after": retryAfter } : {}), true;

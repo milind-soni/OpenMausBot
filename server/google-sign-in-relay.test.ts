@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES } from "../shared/google-mcp.ts";
 import { BOX_ENV_NEVER_PREFIXES } from "./bot-box/env.ts";
 import { createGoogleConnection } from "./google-connection.ts";
-import { cloudRelayAccess, createBuiltInGoogleSource, GOOGLE_SIGN_IN_LABELS, parseRelayConfig, RELAY_CONFIG_FRESH_MS } from "./google-sign-in-relay.ts";
+import { cloudRelayAccess, createBuiltInGoogleSource, GOOGLE_SIGN_IN_LABELS, parseRelayConfig, RELAY_CONFIG_FRESH_MS, relayRefusal } from "./google-sign-in-relay.ts";
 import { createMcpConfig } from "./host/mcp-config.ts";
 import type { TeamConnectionsHost } from "./host/team-connections-host.ts";
 import { McpOAuthManager, type McpSignInStatus } from "./mcp-oauth.ts";
@@ -289,7 +289,7 @@ describe("signing in on a personal Cloud with MausBot's own Google app", () => {
     await setup({ builtIn: BUILT_IN, expiresIn: 60 });
     await connect(["calendar"]);
     const url = service("calendar").url;
-    for (const [status, error] of [[401, "cloud_signature_invalid"], [401, "invalid_client"], [503, "temporarily_unavailable"], [402, "subscription_inactive"], [403, "wrong_cloud"], [403, "not_eligible"], [429, "slow_down"], [502, "temporarily_unavailable"]] as const) {
+    for (const [status, error] of [[401, "cloud_signature_invalid"], [503, "temporarily_unavailable"], [402, "subscription_inactive"], [403, "not_eligible"], [429, "slow_down"], [502, "temporarily_unavailable"]] as const) {
       google.relay.failToken = { status, error };
       const fresh = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn, clients: clientsOf(() => cfg.mcpServers) });
       others.push(fresh);
@@ -305,12 +305,21 @@ describe("signing in on a personal Cloud with MausBot's own Google app", () => {
     google.relay.failToken = null;
     await waiting.accessToken("google-calendar", url);
     expect(google.relay.tokenRequests).toHaveLength(asked);
-    // Google's own invalid_grant, passed through: the grant has ended.
+    // A sign-in another Cloud received: no retry can use it here, so it ends, and connecting again is the way back.
+    google.relay.failToken = { status: 403, error: "wrong_cloud" };
+    const elsewhere = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn, clients: clientsOf(() => cfg.mcpServers) });
+    others.push(elsewhere);
+    expect(await elsewhere.tokenRefused("google-calendar", url)).toBe("ended");
+    expect(elsewhere.authState("google-calendar", url)).toBe("needs-sign-in");
+    expect(relayRefusal(403, "wrong_cloud", "token")).toBe("This Google sign-in was made on another Cloud. Connect Google again here.");
+  });
+
+  it("ends a built-in sign-in on Google's own invalid_grant, passed through", async () => {
+    await setup({ builtIn: BUILT_IN, expiresIn: 60 });
+    await connect(["calendar"]);
     google.relay.failToken = { status: 400, error: "invalid_grant" };
-    const ended = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn, clients: clientsOf(() => cfg.mcpServers) });
-    others.push(ended);
-    expect(await ended.tokenRefused("google-calendar", url)).toBe("ended");
-    expect(ended.authState("google-calendar", url)).toBe("needs-sign-in");
+    expect(await manager.tokenRefused("google-calendar", service("calendar").url)).toBe("ended");
+    expect(manager.authState("google-calendar", service("calendar").url)).toBe("needs-sign-in");
   });
 
   it("names an unapproved grant at the exchange, and revokes at Google directly", async () => {

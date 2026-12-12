@@ -128,7 +128,8 @@ async function boundedJson(response: Response): Promise<Record<string, unknown>>
 }
 
 /** Answers that mean this Cloud can't use the relay at all now: not set up, a Team Cloud, a plan whose services aren't on. A
- * signature the relay didn't accept (a clock off for a moment) or a Cloud that isn't ready yet keeps the last good copy. */
+ * signature the relay didn't accept (401 cloud_signature_invalid: a clock off for a moment) or a Cloud that isn't ready yet
+ * (503 temporarily_unavailable) keeps the last good copy. */
 const UNAVAILABLE = new Set(["not_set_up", "not_eligible", "subscription_inactive"]);
 
 export interface BuiltInGoogleSource {
@@ -262,7 +263,8 @@ export function relayRefusal(status: number, error: unknown, stage: "start" | "t
   if (error === "subscription_inactive" || status === 402) return "The Cloud's plan doesn't include MausBot's Google app right now. Use your own Google app instead.";
   if (error === "not_eligible") return "MausBot's Google app isn't available on a Team Cloud. Use your own Google app instead.";
   if (status === 429 || error === "slow_down") return "MausBot's sign-in service is busy. Wait a minute and try again.";
-  if (error === "invalid_client" || error === "cloud_signature_invalid" || error === "wrong_cloud" || error === "not_set_up" || error === "browser_request_refused") return "MausBot's Google app isn't available right now. Use your own Google app instead.";
+  if (error === "wrong_cloud") return "This Google sign-in was made on another Cloud. Connect Google again here.";
+  if (error === "cloud_signature_invalid" || error === "not_set_up" || error === "browser_request_refused") return "MausBot's Google app isn't available right now. Use your own Google app instead.";
   // At the exchange: Google's answer named a scope the app was never offered (one granted to it earlier stays granted).
   if (error === "invalid_scope" && stage === "token") return "This sign-in included something MausBot's Google app isn't approved for. Remove MausBot at myaccount.google.com/permissions, then connect again.";
   if (error === "invalid_scope") return "MausBot's Google app doesn't offer one of the services that are on. Turn it off, or use your own Google app.";

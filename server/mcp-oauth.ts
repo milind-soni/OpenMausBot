@@ -547,8 +547,9 @@ export class McpOAuthManager {
     if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
     const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
     if (!next) {
-      // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant: the relay's refusals are about this Cloud.
-      const dead = isRelayRecord(record) ? answer.body.error === "invalid_grant" : (answer.status === 400 || answer.status === 401)
+      // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant, and the relay's wrong_cloud (a sign-in
+      // another Cloud received, which no retry can use here). Its other refusals are about this Cloud for now.
+      const dead = isRelayRecord(record) ? answer.body.error === "invalid_grant" || answer.body.error === "wrong_cloud" : (answer.status === 400 || answer.status === 401)
         && (answer.body.error === "invalid_grant" || answer.body.error === "invalid_client");
       // The server answered without a token (busy, rate-limited, down for a moment): it issued nothing, so the token is
       // still good and the next attempt may present it.
