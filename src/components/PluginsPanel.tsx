@@ -754,7 +754,7 @@ export function PluginsPanel() {
                 <McpServersPanel hostedCards={{ shown: (id) => !inCategoryView && shownHosted.has(id), onConnections: setHostedConnected, onServers: setMcpServers, ...(filter === "connected" ? { ownServers: { shown: ownServerShown, manage: () => chooseFilter("mcp") } } : {}) }} refreshKey={cardsRefresh} />
                 <div data-native-card="github" className={githubHere && !githubSectioned ? "contents" : "hidden"}><GithubAppCard refreshKey={cardsRefresh} /></div>
                 <div data-native-card="x" className={showX && !inCategoryView ? "contents" : "hidden"}><XCard refreshKey={cardsRefresh} onConnection={setXConnected} /></div>
-                <div data-native-card="google" className={showGoogle && !inCategoryView ? "contents" : "hidden"}><GoogleCard refreshKey={cardsRefresh} onConnection={setGoogleConnected} /></div>
+                <div data-native-card="google" className={showGoogle && !inCategoryView ? "contents" : "hidden"}><GoogleCard refreshKey={cardsRefresh} onConnection={setGoogleConnected} onOpenEmail={() => { chooseFilter("all"); setSearch("email"); }} /></div>
                 <div data-native-card="email" className={showEmail && !inCategoryView ? "contents" : "hidden"}><EmailCard refreshKey={cardsRefresh} onConnection={setEmailConnected} /></div>
                 <div data-native-card="postiz" className={postizHere ? "contents" : "hidden"}><PostizCard refreshKey={cardsRefresh} onConnection={setPostizConnected} /></div>
                 {tileWindow.render(renderTile)}
