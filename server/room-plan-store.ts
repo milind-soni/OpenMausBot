@@ -41,6 +41,7 @@ export type RoomPlanResult = { status: number; body: Record<string, unknown> };
 const emptyManifest = (): Manifest => ({ version: 1, summary: "", summary_revision: "", pages: [] });
 const validSlug = (slug: string) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(slug);
 const text = (value: unknown) => typeof value === "string" ? value : "";
+const characters = (value: string) => [...value].length;
 const byteClip = (value: string, limit: number) => {
   if (limit <= 0) return "";
   if (Buffer.byteLength(value) <= limit) return value;
@@ -59,6 +60,7 @@ export function createRoomPlanStore(deps: {
 }) {
   const queues = new Map<string, Promise<unknown>>();
   const pendingRemovals = new Set<string>();
+  const pendingDiscards = new Set<string>();
   const root = (groupId: string) => join(deps.dataDir, "room-plans", encodeURIComponent(groupId));
   const manifestPath = (groupId: string) => join(root(groupId), "manifest.json");
   const pagePath = (groupId: string, slug: string, revision: string) => join(root(groupId), "pages", `${slug}.${revision}.md`);
@@ -66,6 +68,10 @@ export function createRoomPlanStore(deps: {
     const path = manifestPath(groupId);
     return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) as Manifest : emptyManifest();
   };
+  const discardFile = (path: string) => {
+    try { rmSync(path, { force: true }); pendingDiscards.delete(path); } catch { pendingDiscards.add(path); }
+  };
+  const retryDiscards = () => { for (const path of pendingDiscards) discardFile(path); };
   const retryRemovals = () => {
     for (const groupId of pendingRemovals) {
       try { rmSync(root(groupId), { recursive: true, force: true }); pendingRemovals.delete(groupId); } catch {}
@@ -75,6 +81,7 @@ export function createRoomPlanStore(deps: {
   const publicPage = (page: RoomPlanPage) => ({ ...page, updated_by: { ...page.updated_by } });
   const snapshot = (groupId: string) => {
     retryRemovals();
+    retryDiscards();
     const manifest = readManifest(groupId);
     return {
       summary: manifest.summary,
@@ -91,11 +98,17 @@ export function createRoomPlanStore(deps: {
     mkdirSync(join(root(groupId), "pages"), { recursive: true, mode: 0o700 });
     writeFileAtomic(pagePath(groupId, slug, revision), value, { mode: 0o600 });
   };
-  const discardPage = (groupId: string, page: RoomPlanPage) => { try { rmSync(pagePath(groupId, page.slug, page.revision), { force: true }); } catch {} };
+  const discardPage = (groupId: string, slug: string, revision: string) => discardFile(pagePath(groupId, slug, revision));
+  const discardUnpublished = (groupId: string, slug: string, revision: string) => {
+    try { if (!readManifest(groupId).pages.some((page) => page.slug === slug && page.revision === revision)) discardPage(groupId, slug, revision); } catch {}
+  };
+  const commit = (groupId: string, manifest: Manifest, slug: string, revision: string) => {
+    try { saveManifest(groupId, manifest); } catch (error) { discardUnpublished(groupId, slug, revision); throw error; }
+  };
   const stamp = (actor: Actor) => ({ updated_at: new Date((deps.now ?? Date.now)()).toISOString(), updated_by: { bot_id: actor.id, name: actor.name } });
   const conflict = (page: RoomPlanPage, value: string): RoomPlanResult => ({
     status: 409,
-    body: { error: "This page changed after you read it. Merge your changes into the returned content and retry with current_revision.", conflict: true,
+    body: { error: "This page changed after you read it. Merge your changes into the returned content and retry with base_revision set to the returned current_revision.", conflict: true,
       current_revision: page.revision, content: value, updated_by: { ...page.updated_by } },
   });
   const execute = (groupId: string, actor: Actor, input: Record<string, unknown>): RoomPlanResult => {
@@ -104,7 +117,7 @@ export function createRoomPlanStore(deps: {
     if (action === "list") return { status: 200, body: snapshot(groupId) };
     if (action === "summary") {
       const summary = deps.redact(text(input.summary), actor.id).trim();
-      if (summary.length > SUMMARY_LIMIT) return { status: 400, body: { error: `summary must be at most ${SUMMARY_LIMIT} characters.` } };
+      if (characters(summary) > SUMMARY_LIMIT) return { status: 400, body: { error: `summary must be at most ${SUMMARY_LIMIT} characters.` } };
       const base = text(input.base_revision);
       if (base !== manifest.summary_revision) return { status: 409, body: { error: "The summary changed after you read it.", conflict: true,
         current_revision: manifest.summary_revision, summary: manifest.summary, ...(manifest.summary_updated_by ? { updated_by: manifest.summary_updated_by } : {}) } };
@@ -116,6 +129,7 @@ export function createRoomPlanStore(deps: {
     }
     const slug = text(input.slug).trim();
     if (!validSlug(slug)) return { status: 400, body: { error: "slug must be 1-64 lowercase letters, digits or hyphens and start with a letter or digit." } };
+    if (deps.redact(slug, actor.id) !== slug) return { status: 400, body: { error: "slug must not contain a secret; name the page something else." } };
     const page = manifest.pages.find((candidate) => candidate.slug === slug);
     if (action === "read") {
       if (!page) return { status: 404, body: { error: `No plan page named ${slug}.` } };
@@ -132,15 +146,15 @@ export function createRoomPlanStore(deps: {
       const revision = randomUUID(), previous = { ...page };
       savePage(groupId, slug, revision, next);
       Object.assign(page, { revision, bytes: Buffer.byteLength(next), ...stamp(actor) });
-      saveManifest(groupId, manifest);
-      discardPage(groupId, previous);
+      commit(groupId, manifest, slug, revision);
+      discardPage(groupId, slug, previous.revision);
       return { status: 200, body: { ...publicPage(page), content: next } };
     }
     if (action !== "write") return { status: 400, body: { error: "room_plan action must be list, read, write, append or summary." } };
     const value = deps.redact(text(input.content), actor.id).trim();
     const title = deps.redact(text(input.title), actor.id).trim();
     const kind = input.kind === undefined ? "plan" : text(input.kind);
-    if (!title || title.length > 120) return { status: 400, body: { error: "title must be 1-120 characters." } };
+    if (!title || characters(title) > 120) return { status: 400, body: { error: "title must be 1-120 characters." } };
     if (kind !== "plan" && kind !== "handoff") return { status: 400, body: { error: "kind must be plan or handoff." } };
     if (!value) return { status: 400, body: { error: "write needs content." } };
     const limit = kind === "handoff" ? HANDOFF_LIMIT : PAGE_LIMIT;
@@ -153,30 +167,42 @@ export function createRoomPlanStore(deps: {
       const revision = randomUUID(), previous = { ...page };
       savePage(groupId, slug, revision, value);
       Object.assign(page, { title, revision, bytes: Buffer.byteLength(value), ...stamp(actor) });
-      saveManifest(groupId, manifest);
-      discardPage(groupId, previous);
+      commit(groupId, manifest, slug, revision);
+      discardPage(groupId, slug, previous.revision);
       return { status: 200, body: { ...publicPage(page), content: value } };
     }
     if (base) return conflict({ slug, title, kind, revision: "", bytes: 0, ...stamp(actor) }, "");
-    if (manifest.pages.length >= MAX_PAGES) return { status: 409, body: { error: `A group can have at most ${MAX_PAGES} plan pages.` } };
+    const full = manifest.pages.length >= MAX_PAGES;
+    if (full && kind !== "handoff") return { status: 409, body: { error: `A group can have at most ${MAX_PAGES} plan pages.` } };
     const continuesFrom = text(input.continues_from).trim();
     const previous = continuesFrom ? manifest.pages.find((candidate) => candidate.slug === continuesFrom) : undefined;
     if (continuesFrom && !previous) return { status: 404, body: { error: `No plan page named ${continuesFrom}.` } };
     if (previous?.continued_by) return { status: 409, body: { error: `${continuesFrom} already continues into ${previous.continued_by}.` } };
+    const evicted = full ? manifest.pages.filter((candidate) => candidate.kind === "handoff" && candidate.slug !== continuesFrom)
+      .reduce<RoomPlanPage | undefined>((oldest, candidate) => !oldest || candidate.updated_at < oldest.updated_at ? candidate : oldest, undefined) : undefined;
     const created: RoomPlanPage = { slug, title, kind, revision: randomUUID(), bytes: Buffer.byteLength(value), ...stamp(actor),
       ...(previous ? { continues_from: previous.slug } : {}) };
     savePage(groupId, slug, created.revision, value);
     if (previous) previous.continued_by = slug;
+    if (evicted) {
+      manifest.pages.splice(manifest.pages.indexOf(evicted), 1);
+      for (const page of manifest.pages) {
+        if (page.continues_from === evicted.slug) delete page.continues_from;
+        if (page.continued_by === evicted.slug) delete page.continued_by;
+      }
+    }
     manifest.pages.push(created);
-    saveManifest(groupId, manifest);
+    commit(groupId, manifest, slug, created.revision);
+    if (evicted) discardPage(groupId, evicted.slug, evicted.revision);
     return { status: 200, body: { ...publicPage(created), content: value } };
   };
   return {
     snapshot,
     call(groupId: string, actor: Actor, input: Record<string, unknown>): Promise<RoomPlanResult> {
       retryRemovals();
+      retryDiscards();
       const previous = queues.get(groupId) ?? Promise.resolve();
-      const next = previous.then(() => execute(groupId, actor, input));
+      const next = previous.catch(() => {}).then(() => execute(groupId, actor, input));
       queues.set(groupId, next);
       void next.finally(() => { if (queues.get(groupId) === next) queues.delete(groupId); }).catch(() => {});
       return next;

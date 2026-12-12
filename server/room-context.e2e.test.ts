@@ -23,6 +23,7 @@ it("shows a bot's room context, compacts on request, and compacts before a turn 
         action: "write", slug: "editor-handoff", kind: "handoff", title: "Editor handoff", content: "The outro still needs tightening.",
       } }] },
       { reply: "Edited." }, { reply: "Edited." },
+      { reply: "Edited.", expectContextIncludes: ["kind=handoff"] }, { reply: "Edited." },
     ] } }));
     const room = (await control("new-channel", "--name", "Edit bay", "--members", bot.id) as { channel: Pick<WireGroup, "id"> & { activeTaskId: string } }).channel;
     const read = async () => ((await (await fetch(url + "/api/bots?messages=0")).json()) as { groups: WireGroup[] })
@@ -67,6 +68,16 @@ it("shows a bot's room context, compacts on request, and compacts before a turn 
     await send("Export it.");
     expect((await chips()).at(-1)).toMatch(/^Editor's context was \d+% full: compacted/);
     expect(turns()[4]!.pid).not.toBe(turns()[3]!.pid);
+
+    const again = await post(`/api/groups/${room.id}/members/${bot.id}/compact`);
+    expect(again.status).toBe(202);
+    const compacted = (await chips()).length;
+    await send("One more pass.");
+    expect(await chips()).toHaveLength(compacted);
+    expect(turns()[5]!.pid).toBe(turns()[4]!.pid);
+    await send("And one more.");
+    expect((await chips()).at(-1)).toMatch(/^compacted Editor's context \(\d+% full\)/);
+    expect(turns()[6]!.pid).not.toBe(turns()[5]!.pid);
   } finally { await fixture.close(); }
 }, 90_000);
 

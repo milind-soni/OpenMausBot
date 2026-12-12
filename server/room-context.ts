@@ -14,7 +14,7 @@ export function roomCompactTokens(window: number, settings: { autoCompact?: bool
   return value < 1 ? Math.floor(window * value) : Math.floor(value);
 }
 
-type Measured = RoomMemberContext & { instanceId?: string; at: number; planHandoffWritten?: boolean };
+type Measured = RoomMemberContext & { instanceId?: string; at: number; planHandoffWritten?: boolean; planHandoffOffered?: boolean };
 
 export type RoomContextClock = {
   idleMs?: number;
@@ -51,6 +51,7 @@ export class RoomContextTracker {
       window: contextWindowFor(model, catalog, reading?.window),
       ...(previous?.compactRequested ? { compactRequested: true as const } : {}),
       ...(previous?.planHandoffWritten ? { planHandoffWritten: true } : {}),
+      ...(previous?.planHandoffOffered ? { planHandoffOffered: true } : {}),
       ...(instanceId ? { instanceId } : {}),
       at: this.now(),
     };
@@ -117,7 +118,10 @@ export class RoomContextTracker {
     const limit = roomCompactTokens(current.window, settings);
     const reason = current.compactRequested ? "requested" : limit !== null && current.tokens >= limit ? "threshold" : null;
     if (!reason) return null;
-    if (reason === "requested" && waitForPlanHandoff && !current.planHandoffWritten) return null;
+    if (reason === "requested" && waitForPlanHandoff && !current.planHandoffWritten && !current.planHandoffOffered) {
+      current.planHandoffOffered = true;
+      return null;
+    }
     members.delete(botId);
     if (!members.size) this.threads.delete(threadId);
     return { reason, percent };

@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +85,33 @@ describe("room plan pages", () => {
     expect((await store.call("room", actor, { action: "summary", summary: "x".repeat(601), base_revision: created.body.summary_revision })).status).toBe(400);
   });
 
+  it("counts the title and summary bounds in code points, as the tool schema does", async () => {
+    const { store } = setup();
+    expect((await store.call("room", actor, { action: "write", slug: "emoji", title: "🙂".repeat(120), content: "Plan" })).status).toBe(200);
+    expect((await store.call("room", actor, { action: "write", slug: "too-long", title: "🙂".repeat(121), content: "Plan" })).status).toBe(400);
+    const created = await store.call("room", actor, { action: "summary", summary: "🙂".repeat(600), base_revision: "" });
+    expect(created.status).toBe(200);
+    expect((await store.call("room", actor, { action: "summary", summary: "🙂".repeat(601), base_revision: created.body.summary_revision })).status).toBe(400);
+  });
+
+  it("refuses a slug that redaction would change and keeps it off disk", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "room-plan-store-"));
+    dirs.push(dir);
+    const store = createRoomPlanStore({ dataDir: dir, now: () => 1_700_000_000_000, redact: (value) => value.replaceAll("hunter2", "[redacted]") });
+    expect(await store.call("room", actor, { action: "write", slug: "hunter2-notes", title: "Notes", content: "Plan" })).toMatchObject({ status: 400 });
+    expect(await store.call("room", actor, { action: "read", slug: "hunter2-notes" })).toMatchObject({ status: 400 });
+    expect(store.snapshot("room")).toMatchObject({ summary: "", pages: [] });
+    expect(existsSync(join(dir, "room-plans", "room"))).toBe(false);
+  });
+
+  it("names base_revision in the conflict recovery instruction", async () => {
+    const { store } = setup();
+    const created = await store.call("room", actor, { action: "write", slug: "goal", title: "Goal", content: "Original" });
+    const stale = await store.call("room", other, { action: "write", slug: "goal", title: "Goal", content: "Stale", base_revision: "not-the-revision" });
+    expect(stale).toMatchObject({ status: 409, body: { conflict: true, current_revision: created.body.revision } });
+    expect(String(stale.body.error)).toContain("base_revision");
+  });
+
   it("bounds the prompt, includes handoff guidance and removes a deleted group's files", async () => {
     const { store, dir } = setup();
     for (let index = 0; index < 24; index += 1) await store.call("room", actor, { action: "write", slug: `page-${index}`, title: `A long page title ${index}`, content: "Plan" });
@@ -109,8 +136,10 @@ describe("room plan pages", () => {
   });
 
   it("keeps the old content and revision visible when the manifest commit fails", async () => {
-    const { store } = setup();
+    const { store, dir } = setup();
     const created = await store.call("room", actor, { action: "write", slug: "goal", title: "Goal", content: "Original" });
+    const pages = join(dir, "room-plans", "room", "pages");
+    const published = readdirSync(pages);
     const writeFileAtomic = atomic.writeFileAtomic;
     const failing = vi.spyOn(atomic, "writeFileAtomic").mockImplementation((path, data, options) => {
       if (path.endsWith("manifest.json")) throw new Error("fixture manifest failure");
@@ -121,9 +150,61 @@ describe("room plan pages", () => {
       expect(await store.call("room", actor, { action: "read", slug: "goal" })).toMatchObject({ status: 200, body: { revision: created.body.revision, content: "Original" } });
       await expect(store.call("room", actor, { action: "append", slug: "goal", content: "New" })).rejects.toThrow("fixture manifest failure");
       expect(await store.call("room", actor, { action: "read", slug: "goal" })).toMatchObject({ status: 200, body: { revision: created.body.revision, content: "Original" } });
+      await expect(store.call("room", actor, { action: "write", slug: "fresh", title: "Fresh", content: "New" })).rejects.toThrow("fixture manifest failure");
     } finally {
       failing.mockRestore();
     }
+    expect(readdirSync(pages)).toEqual(published);
+  });
+
+  it("runs a read queued behind a failed write", async () => {
+    const { store } = setup();
+    const created = await store.call("room", actor, { action: "write", slug: "goal", title: "Goal", content: "Original" });
+    const writeFileAtomic = atomic.writeFileAtomic;
+    const failing = vi.spyOn(atomic, "writeFileAtomic").mockImplementation((path, data, options) => {
+      if (path.endsWith("manifest.json")) throw new Error("fixture manifest failure");
+      writeFileAtomic(path, data, options);
+    });
+    try {
+      const write = store.call("room", actor, { action: "write", slug: "goal", title: "Goal", content: "New", base_revision: created.body.revision });
+      const read = store.call("room", other, { action: "read", slug: "goal" }).then((value) => value, (error: unknown) => error);
+      await expect(write).rejects.toThrow("fixture manifest failure");
+      expect(await read).toMatchObject({ status: 200, body: { revision: created.body.revision, content: "Original" } });
+    } finally {
+      failing.mockRestore();
+    }
+  });
+
+  it("keeps a revision the committed manifest references when the manifest write fails after its rename", async () => {
+    const { store } = setup();
+    const created = await store.call("room", actor, { action: "write", slug: "goal", title: "Goal", content: "Original" });
+    const writeFileAtomic = atomic.writeFileAtomic;
+    const failing = vi.spyOn(atomic, "writeFileAtomic").mockImplementation((path, data, options) => {
+      if (!path.endsWith("manifest.json")) return writeFileAtomic(path, data, options);
+      writeFileAtomic(path, data, options);
+      throw new Error("fixture failure after the rename");
+    });
+    try {
+      await expect(store.call("room", actor, { action: "write", slug: "goal", title: "Goal", content: "New", base_revision: created.body.revision })).rejects.toThrow("fixture failure after the rename");
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await store.call("room", actor, { action: "read", slug: "goal" })).toMatchObject({ status: 200, body: { content: "New" } });
+  });
+
+  it("keeps a handoff writable when the room is full", async () => {
+    const { store, dir } = setup();
+    for (let index = 0; index < 24; index += 1) await store.call("room", actor, { action: "write", slug: `page-${index}`, title: `Page ${index}`, content: "Plan" });
+    const first = await store.call("room", actor, { action: "write", slug: "handoff-1", kind: "handoff", title: "Handoff 1", content: "Where I got to" });
+    expect(first).toMatchObject({ status: 200, body: { slug: "handoff-1", kind: "handoff" } });
+    const second = await store.call("room", other, { action: "write", slug: "handoff-2", kind: "handoff", title: "Handoff 2", content: "Where I got to next" });
+    expect(second).toMatchObject({ status: 200, body: { slug: "handoff-2", kind: "handoff" } });
+    const pages = store.snapshot("room").pages;
+    expect(pages).toHaveLength(25);
+    expect(pages.filter((page) => page.kind === "handoff").map((page) => page.slug)).toEqual(["handoff-2"]);
+    expect((await store.call("room", actor, { action: "read", slug: "handoff-1" })).status).toBe(404);
+    expect(existsSync(join(dir, "room-plans", "room", "pages", `handoff-1.${String(first.body.revision)}.md`))).toBe(false);
+    expect((await store.call("room", actor, { action: "write", slug: "overflow", title: "Overflow", content: "No" })).status).toBe(409);
   });
 
   it("retries a failed group cleanup on a later store pass", async () => {

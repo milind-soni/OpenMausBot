@@ -61,6 +61,15 @@ describe("room context", () => {
     expect(rooms.takeReset("room", "scout", { autoCompact: false }, true)).toEqual({ reason: "requested", percent: 21 });
   });
 
+  it("stops deferring a requested reset after one handoff opportunity", () => {
+    const rooms = new RoomContextTracker({ idleMs: IDLE_MS });
+    rooms.record("room", "scout", { tokens: 190_000, window: 200_000 }, undefined);
+    rooms.request("room", "scout");
+    expect(rooms.takeReset("room", "scout", undefined, true)).toBeNull();
+    rooms.record("room", "scout", { tokens: 190_000, window: 200_000 }, undefined);
+    expect(rooms.takeReset("room", "scout", undefined, true)).toEqual({ reason: "requested", percent: 95 });
+  });
+
   it("drops other members' readings when a turn takes their engine's warm process", () => {
     const rooms = new RoomContextTracker({ idleMs: IDLE_MS });
     rooms.dispatched("room", "editor1", "claude");
