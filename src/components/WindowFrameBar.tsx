@@ -12,6 +12,7 @@ import { captionChrome, useDesktopCapabilities, windowFrameable, windowFramed } 
 import { FrameBarPinnedPages } from "./FrameBarPinnedPages";
 import { NotificationBell } from "./NotificationsPanel";
 import { UpdateIndicator } from "./UpdateIndicator";
+import { ViewHistoryButtons } from "./ViewHistoryButtons";
 import { WindowPlaceTitle } from "./WindowPlaceTitle";
 
 /** A button in the frame's top bar: small, quiet, the bar's height and no more. */
@@ -25,8 +26,8 @@ const barHeight = (tabs: boolean) => (tabs ? 40 : 28);
  * buttons on Windows (WindowCaptionButtons, drawn over its right end). After them, the room for the places' tabs, which
  * the window's rail draws there (electron/chrome-rail.mjs) while there are two places or more; the place on screen is
  * named in its middle otherwise. On an older app, which has no tabs, the rail's button follows the traffic lights
- * instead, unless `railInSidebar`: Simple's sidebar is on screen with its corner, which holds it. An update while one
- * waits (unless `sidebarUpdate`: Simple's sidebar is on screen and shows it), the Notifications bell (when
+ * instead, unless `railInSidebar`: Simple's sidebar is on screen with its corner, which holds it. Back and Forward, an
+ * update while one waits (unless `sidebarUpdate`: Simple's sidebar is on screen and shows it), the Notifications bell (when
  * `notifications`: the tray is on here) and the app's settings close the right end.
  * The whole bar drags the window. It reaches under the window's rail (the page starts --rail-beside in), so its middle
  * is the window's middle. */
@@ -58,6 +59,7 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
       </div>
       {tabsShown ? <span aria-hidden="true" /> : <WindowPlaceTitle />}
       <div data-frame-bar-end className={cn("flex items-center justify-end gap-0.5", mac ? "pr-2" : "pr-[140px]")}>
+        <ViewHistoryButtons button={FRAME_BAR_BUTTON} iconSize={15} />
         {!sidebarUpdate && <UpdateIndicator bar={FRAME_BAR_BUTTON} />}
         {notifications && <NotificationBell bar={FRAME_BAR_BUTTON} />}
         <button
