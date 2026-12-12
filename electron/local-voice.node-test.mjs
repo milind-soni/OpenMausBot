@@ -36,7 +36,7 @@ test("a mic with a model in use shows the system's live words, then the model's 
     const { owner, options } = h.started[0];
     assert.equal(options.recordOnly, undefined, "the system recognizer runs beside the recording");
     assert.equal(options.onDeviceOnly, true, "but only on this Mac");
-    assert.match(options.record, /omb-point-4242-voice-.*\/voice-1\.pcm$/);
+    assert.match(options.record, /omb-point-4242-voice-.*[\\/]voice-1\.pcm$/);
     assert.deepEqual(h.sent[0], { type: "voice-load", engine: "parakeet", model: "parakeet-v3", folder: "/models/parakeet-v3" });
     owner.transcript({ partial: true, text: "helo wrld" });
     h.voice.finish(h.win);
