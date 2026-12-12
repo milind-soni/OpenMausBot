@@ -408,6 +408,13 @@ jobs:
       - name: Verify Send to My Cloud's login handoff over the real utility port
         # Forks dist-server/index.js, built by the packaged server step.
         run: pnpm exec electron scripts/smoke-login-handoff.cjs
+      - name: Cache the Pointer helper's Swift packages and build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/pointer/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/pointer/Package.resolved') }}
       - name: Point and ask helper (Swift tests and the universal build)
         run: swift test --package-path native/pointer && pnpm build:pointer
 

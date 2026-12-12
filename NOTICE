@@ -147,3 +147,16 @@ https://www.npmjs.com/package/@cursor/sdk, Copyright Anysphere, Inc. It is
 proprietary software, not open source, used under Cursor's Terms of Service,
 https://cursor.com/terms-of-service. The desktop app ships it unmodified with
 its platform package; it is not covered by this project's license.
+
+The Pointer helper (native/pointer) links WhisperKit, Copyright 2024 Argmax,
+Inc., used under the MIT License (third_party/whisperkit/LICENSE), with
+portions derived from swift-transformers, Copyright 2022 Hugging Face SAS, used
+under the Apache License, Version 2.0 (third_party/whisperkit/NOTICES), and
+FluidAudio, Copyright FluidInference, used under the Apache License, Version
+2.0 (third_party/fluidaudio/LICENSE), with its fastcluster code under the
+BSD 2-Clause License (third_party/fluidaudio/fastcluster-LICENSE.md). No speech
+model ships with the app: on request it downloads OpenAI's Whisper models as
+converted to Core ML by Argmax (MIT License) with OpenAI's tokenizer files
+(Apache License, Version 2.0), and NVIDIA's Parakeet TDT 0.6B v3 as converted
+to Core ML by FluidInference, used under the Creative Commons Attribution 4.0
+International License and credited to NVIDIA where Settings lists it.

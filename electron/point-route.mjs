@@ -12,6 +12,12 @@ export const POINT_TAKEN_WAIT_MS = 400;
 export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMain = () => {}, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, wait = POINT_TAKEN_WAIT_MS }) {
   const routes = new Map();
   const heard = new WeakSet();
+  /** Where each recent capture went, for the words heard after it: "card", or the window that took it. */
+  const went = new Map();
+  const sent = (id, where) => {
+    went.set(id, where);
+    for (const old of [...went.keys()].slice(0, -32)) went.delete(old);
+  };
 
   const local = (win) => {
     let url = "";
@@ -41,9 +47,20 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
     });
   }
 
+  /** What was said during a capture follows it to where it went, once that is known. */
+  function words(view) {
+    const route = routes.get(view.id);
+    if (route?.state === "asking") { route.words = view; return; }
+    const where = went.get(view.id);
+    if (where === "card") toCard.words?.(view);
+    else if (where && !where.isDestroyed?.() && local(where)) where.webContents.send("point:main", "words", view);
+  }
+
   function decide(id, route, taken, why) {
     clearTimer(route.timer);
     route.state = taken ? "main" : "card";
+    sent(id, taken ? route.win : "card");
+    if (route.words) words(route.words);
     log(`point capture ${id}: ${taken ? "the app's window" : "the input"} (${why})`);
     if (taken) onMain(id);
     else toCard.capture(route.event, route.view);
@@ -62,12 +79,14 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
     capture(event, view) {
       if (cardOpen()) {
         log(`point capture ${view.id}: the input (it is open)`);
+        sent(view.id, "card");
         toCard.capture(event, view);
         return;
       }
       const front = frontWindow();
       if (!front.win) {
         log(`point capture ${view.id}: the input (${front.why})`);
+        sent(view.id, "card");
         toCard.capture(event, view);
         return;
       }
@@ -83,9 +102,11 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
       else if (route.state === "asking") route.picture = view;
       else deliver(view.id, route, view);
     },
+    words,
     clear() {
       for (const route of routes.values()) clearTimer(route.timer);
       routes.clear();
+      went.clear();
     },
   };
 }

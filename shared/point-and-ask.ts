@@ -7,10 +7,37 @@ export interface PointAndAskState {
   accessibility: boolean;
 }
 
+/** One local speech model as Settings lists it (electron/voice-models.mjs). */
+export interface VoiceModelView {
+  id: "whisper-base" | "whisper-small" | "whisper-medium" | "whisper-large" | "parakeet-v3";
+  engine: "whisper" | "parakeet";
+  /** The download, in bytes. */
+  bytes: number;
+  /** "many": Whisper's ~99 languages; "european": Parakeet's 25. */
+  languages: "many" | "european";
+  licence: string;
+  installed: boolean;
+  installing?: { done: number; total: number };
+  error?: string;
+}
+
+export interface VoiceState {
+  /** This Mac can run a local model (Apple Silicon); null until Show and tell's helper has said. */
+  available: boolean | null;
+  /** The model every mic hears with; null for the system's own recognizer. */
+  inUse: VoiceModelView["id"] | null;
+  models: VoiceModelView[];
+}
+
+export type VoiceAction = "state" | "install" | "cancel" | "remove" | "use";
+
 /** `window.ogb.pointAndAsk` on this Mac app's own page. */
 export interface PointAndAskBridge {
   state(): Promise<PointAndAskState>;
   set(enabled: boolean): Promise<PointAndAskState>;
+  /** Show and tell's local voice models; null when Show and tell is not running here. `use` with no id: the system's
+   * recognizer. */
+  voice?(action: VoiceAction, id?: string | null): Promise<VoiceState | null>;
 }
 
 /** A capture as the input is told of it (electron/point-main.mjs): its number, the pick a send carries, and its app. */
@@ -27,15 +54,27 @@ export type PointPictureView =
   | { id: number; bytes: Uint8Array; width: number; height: number }
   | { id: number; error: "no-access" | "failed"; asked?: boolean };
 
+/** What was said while a capture was made, by the capture's number. */
+export interface PointWordsView {
+  id: number;
+  said: import("./screen-pick").ScreenSaid;
+}
+
 export type PointCardMessage =
   | { kind: "capture"; value: PointCaptureView }
+  | { kind: "words"; value: PointWordsView }
+  /** The input's own mic: the words so far (`partial`), or the last ones. */
+  | { kind: "dictation"; value: { text?: string; partial?: boolean } }
+  | { kind: "dictation-end"; value: { code?: number; reason?: string } }
+  /** The first use's speech model is downloading: how far, or null once it is in or gone. */
+  | { kind: "voice-ready"; value: { percent: number | null } }
   | { kind: "picture"; value: PointPictureView }
   | { kind: "access"; value: { screenRecording: boolean; asked: boolean } }
   /** The input closed: the next capture starts afresh. */
   | { kind: "reset"; value: undefined };
 
 /** What `window.ogb.pointCaptures` hears: a capture, its picture, or `drop` for a capture the input took after all. */
-export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "picture" }> | { kind: "drop"; value: { id: number } };
+export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "picture" | "words" }> | { kind: "drop"; value: { id: number } };
 
 /** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture and picture while this app's
  * window is in front, and answers true only once a single bot's message box that can be seen took a capture as a chip;
@@ -54,5 +93,7 @@ export interface PointCardBridge {
   /** The pointer's look: the accent as "#rrggbb", light or dark, and the bot's name beside it. */
   look(accent: string, dark: boolean, bot: string): void;
   allowScreen(): void;
+  /** The input's mic on or off: it hears with the model in use, else the system's recognizer. */
+  dictate(on: boolean): void;
   openInApp(botId: string, threadId: string): void;
 }

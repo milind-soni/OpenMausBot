@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 // What arrives while nothing listens is kept, in order, for the next listener. Each listener stops only itself: React
 // can end an earlier subscription after a newer one began, which must not leave the page deaf.
-const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset"];
+const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready"];
 const waiting = [];
 const listeners = new Set();
 for (const channel of CHANNELS) {
@@ -11,6 +11,11 @@ for (const channel of CHANNELS) {
     if (listeners.size) for (const listener of listeners) listener(message);
     else waiting.push(message);
   });
+}
+
+// The input's own mic: its words while it listens, and why it stopped.
+for (const [channel, kind] of [["speech:transcript", "dictation"], ["speech:end", "dictation-end"]]) {
+  ipcRenderer.on(channel, (_event, value) => { for (const listener of listeners) listener({ kind, value }); });
 }
 
 const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
@@ -29,5 +34,6 @@ contextBridge.exposeInMainWorld("pointCard", {
   drag: (dx, dy) => ipcRenderer.send("point-card:drag", { dx: number(dx), dy: number(dy) }),
   look: (accent, dark, bot) => ipcRenderer.send("point-card:look", { accent: String(accent), dark: dark === true, bot: String(bot) }),
   allowScreen: () => ipcRenderer.send("point-card:allow-screen"),
+  dictate: (on) => ipcRenderer.send("point-card:dictate", on === true),
   openInApp: (botId, threadId) => ipcRenderer.send("point-card:open-in-app", { botId: String(botId), threadId: String(threadId) }),
 });

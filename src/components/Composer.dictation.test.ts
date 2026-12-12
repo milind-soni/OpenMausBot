@@ -40,7 +40,7 @@ const bot: Bot = {
   modelSelection: { instanceId: "fake", model: "fake" },
 };
 const draftId = `bot:${bot.id}:${bot.threadId}`;
-type Transcript = { partial?: boolean; text?: string; error?: string };
+type Transcript = { partial?: boolean; text?: string; error?: string; session?: number };
 
 describe("native dictation in the real composer", () => {
   let root: Root;
@@ -127,6 +127,19 @@ describe("native dictation in the real composer", () => {
     press();
     expect(speechStart).toHaveBeenCalledTimes(2);
     expect(button(t("composer.dictation.stop"))).not.toBeNull();
+  });
+
+  it("drops a local model's late words from an earlier mic session once the next one has started", async () => {
+    const press = () => flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", bubbles: true, cancelable: true, ...(isMacPlatform() ? { metaKey: true } : { ctrlKey: true }) })));
+    press();
+    speechStart.mockResolvedValueOnce(7);
+    press();
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync(() => transcript({ text: "words from the stopped session", partial: false, session: 6 } as Transcript));
+    expect(input().value).toBe("");
+    flushSync(() => transcript({ text: "this session's words", partial: true, session: 7 } as Transcript));
+    expect(input().value).toBe("this session's words");
   });
 
   it("ignores the repeats of a held dictation shortcut", () => {

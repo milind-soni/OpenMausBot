@@ -1,7 +1,7 @@
 // Electron's side of the Pointer helper's stdin/stdout protocol (native/pointer/Sources/PointerCore/Wire.swift): one
 // JSON object per line, points and rects in global display points from the top left of the main display.
 
-export const POINTER_PROTOCOL = 2;
+export const POINTER_PROTOCOL = 3;
 const TEXT_LIMIT = 200;
 const LINE_LIMIT = 64 * 1024;
 const PATH_LIMIT = 64;
@@ -101,6 +101,11 @@ export function parsePointerLine(line) {
       return { type: value.type };
     case "log":
       return text(value.message) ? { type: "log", message: text(value.message) } : null;
+    case "voice":
+    case "trail":
+    case "voice-model":
+    case "transcript":
+      return voiceEvent(value);
     default:
       return null;
   }
@@ -128,4 +133,42 @@ export function screenPick(event) {
     ...(event.element ? { element: localElement(event.element, display) } : {}),
     ...(event.startElement ? { startElement: localElement(event.startElement, display) } : {}),
   };
+}
+
+/** shared/screen-pick.ts SCREEN_PICK_LIMITS: what a send may carry (point-protocol.test.mjs keeps them equal). */
+export const SAID_LIMITS = Object.freeze({ said: 4_000, saidWords: 600, word: 64, marks: 8 });
+const KINDS = new Set(["source", "destination", "target", "reference"]);
+const whole = (value) => Number.isInteger(value) && value >= -600_000 && value <= 600_000;
+const word = (value) => (typeof value === "string" && value.length > 0 && value.length <= SAID_LIMITS.word ? value : null);
+
+/** What a local model heard: its text, each word `[text, startMs, endMs, path point or null]` on the trail's clock,
+ * and the pointing words `[word, kind, from point, to point]`. */
+export function said(value) {
+  if (!record(value) || typeof value.text !== "string" || !value.text.trim()) return null;
+  const words = Array.isArray(value.words) ? value.words.slice(0, SAID_LIMITS.saidWords).filter((each) => Array.isArray(each) && each.length === 4
+    && word(each[0]) && whole(each[1]) && whole(each[2]) && (each[3] === null || (Number.isInteger(each[3]) && each[3] >= 0 && each[3] < PATH_LIMIT))) : [];
+  const marks = Array.isArray(value.marks) ? value.marks.slice(0, SAID_LIMITS.marks).filter((each) => Array.isArray(each) && each.length === 4
+    && word(each[0]) && KINDS.has(each[1]) && [each[2], each[3]].every((at) => Number.isInteger(at) && at >= 0 && at < PATH_LIMIT)) : [];
+  return { text: Array.from(value.text.trim()).slice(0, SAID_LIMITS.said).join(""), words, marks };
+}
+
+function voiceEvent(value) {
+  switch (value.type) {
+    case "voice":
+      return { type: "voice", available: value.available === true };
+    case "trail":
+      return finite(value.at) && finite(value.startedAt) ? { type: "trail", at: value.at, startedAt: value.startedAt } : null;
+    case "voice-model":
+      return text(value.model) && ["loading", "ready", "failed"].includes(value.state)
+        ? { type: "voice-model", model: text(value.model), state: value.state, ...(finite(value.ms) ? { ms: value.ms } : {}) } : null;
+    case "transcript": {
+      if (!Number.isInteger(value.job) || value.job <= 0) return null;
+      if (typeof value.error === "string") return { type: "transcript", job: value.job, error: value.error.slice(0, 40) };
+      if (value.text === "") return { type: "transcript", job: value.job, text: "", words: [], marks: [] };
+      const heard = said(value);
+      return heard ? { type: "transcript", job: value.job, ...heard } : null;
+    }
+    default:
+      return null;
+  }
 }

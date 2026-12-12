@@ -19,7 +19,8 @@ public struct TrailRecorder: Sendable {
     public private(set) var raw: [Sample] = []
     public private(set) var drawn: [CGPoint] = []
     public private(set) var isTrail = false
-    private var startedAt: Double = 0
+    /// When the hold began, in seconds on the host clock (CACurrentMediaTime).
+    public private(set) var startedAt: Double = 0
     private var filter = OneEuroPointFilter(minCutoff: 1.0, beta: 0.007, dCutoff: 1.0)
 
     public init() {}
