@@ -11224,6 +11224,8 @@
   "serverError.mcp.addressAsText": "Kirim alamat server MCP sebagai teks.",
   "serverError.mcp.addressChanged": "Alamat server MCP berubah. Muat ulang server dan coba lagi.",
   "serverError.attachment.alreadyInMessage": "File ini sudah ada di pesan, jadi tidak dihapus.",
+  "serverError.attachment.storageFull": "penyimpanan lampiran penuh (batas {limit})",
+  "serverError.attachment.storageFullClear": "penyimpanan lampiran penuh (batas {limit}). Hapus lampiran lama di Pengaturan → Data → Penyimpanan (tampil di Mode lanjutan; tombolnya ada di bagian bawah Pengaturan).",
   "routines.server.backupSignedOut": "Memulai lagi dengan AI cadangan: AI bot ini sudah keluar",
   "routines.server.busyTooLong": "Tidak dijalankan: bot sibuk lebih dari {minutes} menit",
   "routines.server.overLimit": "Dihentikan: eksekusi ini berjalan melebihi batas {hours} jam",

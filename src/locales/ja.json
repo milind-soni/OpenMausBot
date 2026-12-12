@@ -10994,6 +10994,8 @@
   "serverError.mcp.addressAsText": "MCP サーバーのアドレスはテキストで送信してください。",
   "serverError.mcp.addressChanged": "MCP サーバーのアドレスが変わりました。サーバーを再読み込みして、もう一度お試しください。",
   "serverError.attachment.alreadyInMessage": "このファイルはすでにメッセージに含まれているため、削除されずに残ります。",
+  "serverError.attachment.storageFull": "添付ファイルの保存領域がいっぱいです（上限 {limit}）",
+  "serverError.attachment.storageFullClear": "添付ファイルの保存領域がいっぱいです（上限 {limit}）。設定 → データ → ストレージ で古い添付ファイルを削除してください（詳細モードでのみ表示されます。切り替えは設定の一番下にあります）。",
   "routines.server.backupSignedOut": "予備の AI で再開しています：このボットの AI はサインアウトしています",
   "routines.server.busyTooLong": "実行されませんでした：ボットが {minutes} 分以上作業中でした",
   "routines.server.overLimit": "停止しました：この実行は {hours} 時間の上限を超えました",
