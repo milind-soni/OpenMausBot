@@ -8313,7 +8313,7 @@
   "cloudSend.move.queuedAny": "Esperando seu outro computador terminar de ir para o Cloud. Seus bots vão logo depois.",
   "cloudSend.choose.title": "Levar seus bots para o Cloud",
   "cloudSend.choose.line": "Escolha quais bots vão. Os outros ficam neste computador e continuam funcionando aqui.",
-  "cloudSend.dataStays": "As tabelas que seus bots carregaram em Dados não são transferidas: ficam neste computador, onde os bots transferidos não conseguem abri-las, e Levar tudo as apaga junto com a cópia deste computador 30 dias após a transferência, depois que o My Cloud for pago.",
+  "cloudSend.dataStays": "As tabelas que seus bots carregaram em Dados não são transferidas: ficam neste computador, onde os bots transferidos não conseguem abri-las.",
   "cloudSend.choose.everything": "Levar tudo",
   "cloudSend.choose.moveSome": "Levar {count} bots",
   "cloudSend.choose.moveOne": "Levar 1 bot",
