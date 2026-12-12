@@ -1,3 +1,4 @@
+import path from "node:path";
 import nativeText from "./native-text.cjs";
 import { developmentPointerHelper } from "./build-pointer-helper.mjs";
 import { createPointAndAsk, pointerHelperPath, pointerSupported, POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
@@ -17,7 +18,7 @@ export { isTalkPanel } from "./talk-panel.mjs";
  * link in the person's browser, `systemPreferences` is Electron's.
  */
 export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
-  privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null }) {
+  privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
   const callPresence = createCallPresence();
   let point = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
@@ -34,13 +35,13 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     // The app's language setting picks what Windows listens for; a page never names it.
     const { language: _page, ...asked } = options ?? {};
     const chosen = language();
-    speech.start(win, chosen ? { ...asked, language: chosen } : asked);
+    (point?.voice ?? speech).start(win, chosen ? { ...asked, language: chosen } : asked);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
-    if (nativeSpeech) speech.stop(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (point?.voice ?? speech).stop(BrowserWindow.fromWebContents(event.sender));
   }));
   ipcMain.handle("speech:finish", localOnly("speech:finish", (event) => {
-    if (nativeSpeech) speech.finish(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (point?.voice ?? speech).finish(BrowserWindow.fromWebContents(event.sender));
   }));
   ipcMain.handle("talk-shortcut:state", localOnly("talk-shortcut:state", () => shortcut?.state() ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => shortcut?.set({
@@ -49,6 +50,7 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
   }) ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("point-and-ask:state", localOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("point-and-ask:set", localOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
+  ipcMain.handle("point-voice", localOnly("point-voice", (_event, ask) => point?.voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
   }));
@@ -70,7 +72,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
             available: () => !remote() && !away(),
             helperPath: pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper }),
             isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
-            openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal });
+            openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
+            modelsDir: userData && path.join(userData, "models"), speech, voiceInUse: () => callPresence.active() });
           point.start();
         } catch (error) {
           point = null;

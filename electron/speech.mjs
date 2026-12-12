@@ -58,7 +58,8 @@ function speechTarget(target) {
       transcript: (line) => target.transcript(line),
       end: (info) => target.end(info),
       replaced: () => target.replaced(),
-      whenGone: () => () => {},
+      whenGone: (listener) => target.whenGone?.(listener) ?? (() => {}),
+      recording: (line) => target.recording?.(line),
     };
   const send = (channel, body) => {
     if (!target.isDestroyed()) target.webContents.send(channel, body);
@@ -94,6 +95,12 @@ function speechLines(speechSession, sink) {
         const parsed = JSON.parse(line);
         if (typeof parsed.error === "string") reportedError = parsed.error;
         if (parsed.partial === false && typeof parsed.text === "string") completed = true;
+        // A recording for a local model: its first sample's time, then the file once it is closed.
+        if (parsed.recording === true || typeof parsed.recorded === "string") {
+          if (parsed.recorded) completed = true;
+          if (child === speechSession) sink.recording?.(parsed);
+          return;
+        }
         // A stopped or replaced helper can flush one last chunk: never into the session that replaced it.
         if (child === speechSession) sink.transcript(transcript(parsed));
       } catch {
@@ -187,6 +194,24 @@ function startWindowsSpeech(sink, endpointMs, language) {
   proc.on("error", () => ended(() => sink.end({ code: 1, reason: "helper-start-failed" })));
 }
 
+/** What macOS says about the Speech helper's microphone ("authorized", "denied", "restricted", "undetermined"), asked
+ * without any dialog; null where it cannot be read. Through LaunchServices like a session, so it is the helper's own
+ * answer, not this app's. */
+export function speechMicStatus() {
+  if (process.platform !== "darwin") return Promise.resolve(null);
+  try { ensureBuilt(); } catch { return Promise.resolve(null); }
+  const dir = mkdtempSync(path.join(app.getPath("temp"), "openmausbot-speech-"));
+  const out = path.join(dir, "stdout.ndjson");
+  return new Promise((resolve) => {
+    execFile("/usr/bin/open", ["-n", "-g", "-W", "-o", out, BUNDLE, "--args", "--mic-status"], { timeout: 10_000 }, () => {
+      let status = null;
+      try { status = JSON.parse(readFileSync(out, "utf8").trim().split("\n").pop() || "{}").mic ?? null; } catch {}
+      rmSync(dir, { recursive: true, force: true });
+      resolve(status);
+    });
+  });
+}
+
 export function speechBusy() {
   return child !== null;
 }
@@ -209,6 +234,7 @@ export function startSpeech(target, options = {}) {
     return;
   }
   const args = endpointMs ? ["--endpoint-ms", String(endpointMs)] : [];
+  if (typeof options?.record === "string" && path.isAbsolute(options.record)) args.push("--record", options.record, ...(options.recordOnly ? ["--record-only"] : []));
   const release = [...new Set(Array.isArray(options?.finishOnRelease) ? options.finishOnRelease : [])]
     .filter((name) => RELEASE_MODIFIERS.includes(name));
   if (release.length) args.push("--finish-on-release", release.join(","));

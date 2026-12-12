@@ -11,6 +11,8 @@ import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
+import { createPointVoice } from "./point-voice.mjs";
+import { createVoiceModels } from "./voice-models.mjs";
 
 export const POINT_PAGE = "/point";
 /** While this computer's server is still coming up; after these the flag is read again only on a switch or home change. */
@@ -94,7 +96,7 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir() }) {
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), modelsDir = null, speech = null, voiceInUse = () => false }) {
   let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
@@ -125,6 +127,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       } else if (channel === "point-card:allow-screen") {
         askedScreen = true;
         helper.send("ask-screen-access");
+      } else if (channel === "point-card:dictate") {
+        const win = card.window();
+        if (win && voice) (value === true ? voice.start(win, {}) : voice.finish(win));
       } else if (channel === "point-card:open-in-app") {
         if (ID.test(value?.botId ?? "") && ID.test(value?.threadId ?? "")) openLink(`openmausbot://thread/${encodeURIComponent(value.threadId)}?bot=${encodeURIComponent(value.botId)}`);
       }
@@ -132,8 +137,12 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   });
   const route = createPointRoute({
     BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
-    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view) },
+    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
+  const voice = modelsDir && speech ? createPointVoice({
+    models: createVoiceModels({ dir: modelsDir, log }), helper: { send: (type, fields) => helper.send(type, fields) }, speech, voiceInUse, log, setTimer, clearTimer,
+    folder: pictureDir, onWords: (id, said) => route.words({ id, said }),
+  }) : null;
   const helper = createPointerHelper({
     spawn, binary: helperPath, ownerPid, log, args: devArgs,
     onStart: () => {
@@ -149,6 +158,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       card.prepare();
     },
     onEvent: event => {
+      if (voice?.event(event)) return;
       switch (event.type) {
         case "ready":
           accessibility = event.accessibility;
@@ -170,6 +180,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "capture": {
           const id = ++captures;
           numbers.set(event.id, id);
+          voice?.captured(event, id);
           route.capture(event, { id, pick: screenPick(event), app: event.app?.name ?? null, icon: event.icon ?? null });
           break;
         }
@@ -183,6 +194,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         }
         case "escape":
           card.close();
+          break;
+        case "cancel":
+          voice?.cancelled();
           break;
         case "allow":
           openAccessibility();
@@ -214,6 +228,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     } else {
       card.close();
       helper.stop();
+      voice?.helperStopped();
       route.clear();
       dropPictures();
     }
@@ -278,11 +293,14 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     refresh: reread,
     /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
     cancel: () => void helper.send("cancel"),
+    /** The local voice: Settings' models, and the app's mics through the model in use. */
+    voice,
     close() {
       closed = true;
       if (flagTimer) clearTimer(flagTimer);
       if (accessWatch) clearTimer(accessWatch);
       flagTimer = accessWatch = null;
+      voice?.close();
       helper.stop();
       route.clear();
       card.destroy();

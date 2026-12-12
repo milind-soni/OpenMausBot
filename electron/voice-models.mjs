@@ -199,6 +199,8 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
     dir,
     state,
     installed: (id) => Boolean(voiceModel(id) && installed(voiceModel(id))),
+    /** Whether the person, or a first use, has ever installed, chosen or deleted a model here. */
+    chosen: () => existsSync(settingsFile()),
     /** The model in use and its folder, if one is installed. */
     inUse() {
       const { inUse } = state();
