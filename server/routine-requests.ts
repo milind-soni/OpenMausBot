@@ -18,7 +18,7 @@ import {
   storedSnapshotSchema, storedUndoSchema, TIME, type ParsedRoutineProposal, type RoutineToolChangesInput, type RoutineToolDefinitionInput,
   type RoutineToolScheduleInput,
 } from "./routine-request-schemas.ts";
-import { runsOnce } from "../shared/limit-reset.ts";
+import { runsOnce } from "../shared/limit-reset.ts"; import { keepsOneConversationByDefault } from "./routine-input.ts";
 import { limitResetOccurrence, noFutureResumeMessage } from "./routine-schedules.ts"; import { heldRoutineOf, routineOf, routineWhereOf } from "./routine-list.ts";
 import {
   intervalHasRestrictions,
@@ -373,7 +373,7 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
     runOn: runOn(input.runOn),
     durationMinutes: duration(input.durationMinutes),
     ...(timeoutMinutes == null ? {} : { timeoutMinutes }),
-    ...(input.continuity === true ? { continuity: true } : {}), ...(input.sameConversation === true ? { sameConversation: true } : {}),
+    ...(input.continuity === true ? { continuity: true } : {}), ...((input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { sameConversation: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true ? { runOnStartup: true } : {}),
     ...(input.script ? { script: requestScript(input.script) } : {}),
@@ -710,7 +710,7 @@ function inputFromDefinition(definition: RoutineRequestDefinition, botId: string
     schedule: asSchedule(definition.schedule, now),
     durationMinutes: definition.durationMinutes,
     ...(definition.timeoutMinutes === undefined ? {} : { timeoutMinutes: definition.timeoutMinutes }),
-    ...(definition.continuity ? { continuity: true } : {}), ...(definition.sameConversation ? { sameConversation: true } : {}),
+    ...(definition.continuity ? { continuity: true } : {}), sameConversation: definition.sameConversation === true,
     ...(definition.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(definition.runOnStartup ? { runOnStartup: true } : {}),
     ...(definition.script ? { script: definition.script } : {}),
@@ -879,9 +879,9 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
   }
 }
 
-function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestSnapshot | undefined {
+function routineSnapshot(routine: Routine, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
   const name = redactSecretsInText(routine.name), instructions = redactSecretsInText(routine.prompt);
-  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt)) return undefined;
+  if (!enabledOnly && (routine.attachments?.length || routine.script || name !== routine.name || instructions !== routine.prompt || (deleting && redactSecretsInText(routine.pushLine ?? "") !== (routine.pushLine ?? "")))) return undefined;
   const snapshot: RoutineRequestSnapshot = {
     name: enabledOnly ? name.slice(0, 80) : name,
     instructions: enabledOnly ? instructions.slice(0, 20_000) : instructions,
@@ -891,7 +891,7 @@ function routineSnapshot(routine: Routine, enabledOnly = false): RoutineRequestS
     ...(enabledOnly || routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     ...(!enabledOnly && routine.continuity ? { continuity: true } : {}), ...(!enabledOnly && routine.sameConversation ? { sameConversation: true } : {}),
     ...(!enabledOnly && routine.overlap === "queue" ? { overlap: "queue" as const } : {}),
-    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}),
+    ...(!enabledOnly && routine.runOnStartup ? { runOnStartup: true } : {}), ...(deleting && routine.pushLine ? { pushLine: routine.pushLine } : {}),
     enabled: routine.enabled,
     ...(!enabledOnly && routine.target === "room-goal" ? { target: "room-goal" as const } : {}),
     ...(!enabledOnly && routine.groupId ? { groupId: routine.groupId } : {}),
@@ -995,7 +995,7 @@ export class RoutineRequestService {
       throw new RoutineRequestError("The requesting turn ended before this proposal could be saved", 401);
     }
     const before = automatic && operation.action !== "create" && operation.action !== "run_now"
-      ? this.snapshotOf(operation.routineId, owner, operation.action === "pause" || operation.action === "resume")
+      ? this.snapshotOf(operation.routineId, owner, operation.action === "pause" || operation.action === "resume", operation.action === "delete")
       : undefined;
     if (automatic) {
       messageInput.card.options = [];
@@ -1033,9 +1033,9 @@ export class RoutineRequestService {
     throw new RoutineRequestError(result.state === "invalid" ? result.error : "The routine change could not be applied", result.state === "invalid" ? result.status : 409);
   }
 
-  private snapshotOf(routineId: string, owner: string, enabledOnly = false): RoutineRequestSnapshot | undefined {
+  private snapshotOf(routineId: string, owner: string, enabledOnly = false, deleting = false): RoutineRequestSnapshot | undefined {
     const routine = ownedRoutine(this.routines, routineId, owner);
-    return routine ? routineSnapshot(routine, enabledOnly) : undefined;
+    return routine ? routineSnapshot(routine, enabledOnly, deleting) : undefined;
   }
 
   private recordAutoApplied(
@@ -1129,9 +1129,9 @@ export class RoutineRequestService {
             schedule: asSchedule(before.schedule, now),
             durationMinutes: before.durationMinutes,
             ...(before.timeoutMinutes === undefined ? {} : { timeoutMinutes: before.timeoutMinutes }),
-            ...(before.continuity ? { continuity: true } : {}), ...(before.sameConversation ? { sameConversation: true } : {}),
+            ...(before.continuity ? { continuity: true } : {}), sameConversation: before.sameConversation === true,
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
-            ...(before.runOnStartup ? { runOnStartup: true } : {}),
+            ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
           }).id;
           break;

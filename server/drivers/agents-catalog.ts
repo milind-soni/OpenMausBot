@@ -110,7 +110,7 @@ const TRIGGER_FIELDS_SCHEMA = {
   },
   timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Schedules: optional limit on a run, 5 to 240." },
   clear_timeout: { type: "boolean", description: "Update: true removes the limit." },
-  same_conversation: { type: "boolean", description: "app_event, webhook or schedule: each run continues the last run's conversation." },
+  same_conversation: { type: "boolean", description: "app_event, webhook or schedule: each run continues the last run's conversation. Default: true for repeating schedules, else false." },
   continuity: { type: "boolean", description: "Schedules: each run gets the last run's report." },
   overlap: { type: "string", enum: ["skip", "queue"], description: "Schedules: while a run works, skip (default) or queue one." },
   run_on_startup: { type: "boolean", description: "Repeating schedules: also run when OpenMausBot starts." },
@@ -257,11 +257,14 @@ const TOOL_DEFINITIONS = [
   {
     name: "close_thread",
     description:
-      "Mark a thread you opened (or one of your own) as finished once you have read its result: it leaves the person's default sidebar list (still under all threads, with a note saying you closed it) and list_threads reports it as closed. Nothing is deleted — deleting stays the person's decision — and a thread that is still running cannot be closed; wait for it or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If a close is refused, do not retry it.",
+      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { thread_id: { type: "string", description: "The thread id from list_threads or start_thread." } },
+      properties: {
+        thread_id: { type: "string", description: "The thread id from list_threads or start_thread." },
+        archive: { type: "boolean", description: "Also archive it, even if closed. Not rooms or pinned." },
+      },
     },
   },
   RENAME_THREAD_TOOL_DEFINITION,

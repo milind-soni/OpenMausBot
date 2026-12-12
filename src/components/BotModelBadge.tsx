@@ -67,6 +67,23 @@ export function BotModelBadge({ bot, instances, avatarSize }: {
   );
 }
 
+/** A conversation's own model, when it runs on another one than its bot. */
+export function threadOwnModel(thread: Partial<Pick<Bot, "modelSelection">>, bot: Pick<Bot, "modelSelection">, instances: InstanceInfo[]): BotModel | null {
+  if (!thread.modelSelection) return null;
+  const own = botModel({ modelSelection: thread.modelSelection }, instances);
+  const base = botModel(bot, instances);
+  return own && (own.instance.instanceId !== base?.instance.instanceId || own.label !== base.label) ? own : null;
+}
+
+export function ThreadModelMark({ model }: { model: BotModel }) {
+  const description = botModelDescription(model);
+  return (
+    <span data-thread-model="" role="img" aria-label={description} title={description} className="flex shrink-0">
+      <InstanceProviderMark instance={botModelMark(model)} size={12} subtle />
+    </span>
+  );
+}
+
 /** Simple mode's faded engine mark, which the row shows on hover, keyboard focus and touch screens. It has no title of its own, so hovering it still shows the row's tooltip with the model and its connection. */
 export function BotEngineMark({ bot, instances, className }: { bot: Pick<Bot, "modelSelection">; instances: InstanceInfo[]; className?: string }) {
   const model = botModel(bot, instances);

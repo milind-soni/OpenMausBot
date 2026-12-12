@@ -318,7 +318,7 @@ async function codexSetup(fakeEnv: NodeJS.ProcessEnv) {
     const cursor = () => task().resumeCursors.codex as string;
     const longConversation = async () => {
       for (const text of ["FIRST historical request", "SECOND keep recent", "THIRD correction"]) await send(text);
-      await expect.poll(() => task().usage?.context).toMatchObject({ tokens: 270_000, window: 272_000 });
+      await expect.poll(() => task().usage?.context).toMatchObject({ tokens: 270_003, window: 272_000 });
       await expect.poll(() => cursor()).toMatch(/^codex-thread-/);
       expect(await folds()).toHaveLength(0);
     };
@@ -377,7 +377,7 @@ const sameThreadAfterCompaction = async (f: Awaited<ReturnType<typeof codexSetup
   expect(next.text).not.toContain("FIRST");
   expect(await f.folds()).toHaveLength(0);
   expect(f.cursor()).toBe(session);
-  await expect.poll(() => f.task().usage.context).toMatchObject({ tokens: 40_000 });
+  await expect.poll(() => f.task().usage.context).toMatchObject({ tokens: 40_003 });
 };
 
 const foldedToNewThread = async (f: Awaited<ReturnType<typeof codexSetup>>, oldSession: string, requests = 0) => {
@@ -493,7 +493,7 @@ it("writes nothing, and folds nothing, when the effort the thread holds was set 
   expect(f.calls("thread/compact/start")).toHaveLength(1);
   expect(await f.engineRows()).toHaveLength(0);
   expect(await f.folds()).toHaveLength(0);
-  expect(f.task().usage.context).toMatchObject({ tokens: 270_000 });
+  expect(f.task().usage.context).toMatchObject({ tokens: 270_003 });
   expect(f.cursor()).toBe(session);
   await expect.poll(() => f.usageRows().length).toBe(4);
 }), 90_000);

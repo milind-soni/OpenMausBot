@@ -53,6 +53,9 @@ export interface WaitRecord {
   /** Security invariant: harness-set only, from the records of the turn that set it (wait-host.ts waitSetBy). Absent, on an
    * older record or a turn that proved nothing, its follow-up counts as an outside event's run. */
   setBy?: WaitSetBy;
+  /** Security invariant: harness-set only. The turn that set it could use the person's lent computer on a server of
+   * their own (index.ts checkBackLends), so its follow-up may too (routine-lending.ts). */
+  lends?: true;
   createdAt: number; expiresAt: number; nextCheckAt: number; errors: number; cardMessageId?: string;
   /** Decided and saved first; posted once its chat is free. */
   ending?: WaitNotice;
@@ -66,6 +69,8 @@ export interface NewWait {
   stillAllowed?: () => string | null;
   /** Read once, as the wait is stored, so what reached the chat during the checks `create` awaits counts. Never saved as given. */
   setBy?: () => WaitSetBy | undefined;
+  /** Read once, as the wait is stored: the turn could use the person's lent computer on a server of their own. */
+  lends?: () => boolean;
 }
 export type CreateWaitResult =
   | { state: "created"; wait: WaitRecord; note?: string }
@@ -104,6 +109,7 @@ const recordSchema = z.object({
   followUp: z.string().optional(),
   assignmentId: z.string().optional(),
   setBy: z.enum(["owner", "person"]).optional().catch(undefined),
+  lends: z.literal(true).optional().catch(undefined),
   createdAt: z.number(),
   expiresAt: z.number(),
   nextCheckAt: z.number(),
@@ -217,7 +223,7 @@ export class WaitManager {
     const crowded = this.limitRefusal(input);
     if (crowded) return crowded;
     const now = this.now();
-    const setBy = input.setBy?.();
+    const setBy = input.setBy?.(), lends = input.lends?.() === true;
     const wait: WaitRecord = {
       id: randomUUID(),
       botId: input.botId,
@@ -227,6 +233,7 @@ export class WaitManager {
       ...(input.followUp ? { followUp: input.followUp } : {}),
       ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
       ...(setBy ? { setBy } : {}),
+      ...(lends ? { lends: true as const } : {}),
       createdAt: now,
       expiresAt: now + (input.hours ?? WAIT_HOURS.default) * 3_600_000,
       nextCheckAt: now + interval(condition.kind, 0),

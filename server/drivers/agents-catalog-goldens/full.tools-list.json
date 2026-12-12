@@ -333,7 +333,7 @@
     },
     {
       "name": "close_thread",
-      "description": "Mark a thread you opened (or one of your own) as finished once you have read its result: it leaves the person's default sidebar list (still under all threads, with a note saying you closed it) and list_threads reports it as closed. Nothing is deleted — deleting stays the person's decision — and a thread that is still running cannot be closed; wait for it or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If a close is refused, do not retry it.",
+      "description": "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -341,6 +341,10 @@
           "thread_id": {
             "type": "string",
             "description": "The thread id from list_threads or start_thread."
+          },
+          "archive": {
+            "type": "boolean",
+            "description": "Also archive it, even if closed. Not rooms or pinned."
           }
         }
       }
@@ -2188,7 +2192,7 @@
           },
           "same_conversation": {
             "type": "boolean",
-            "description": "app_event, webhook or schedule: each run continues the last run's conversation."
+            "description": "app_event, webhook or schedule: each run continues the last run's conversation. Default: true for repeating schedules, else false."
           },
           "continuity": {
             "type": "boolean",

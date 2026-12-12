@@ -37,7 +37,7 @@ async function make(body: unknown = {}): Promise<Response> {
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
   // Each side's New bot defaults say whose they are: the server's alone must reach its new bot.
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true }, newBotDefaults: { profile: { title: "This computer's default", soul: "This computer's own words." }, memory: {}, skills: [], routines: [] } })).status).toBe(200);
+  expect((await fx.local("PATCH", "/api/config", { newBotDefaults: { profile: { title: "This computer's default", soul: "This computer's own words." }, memory: {}, skills: [], routines: [] } })).status).toBe(200);
   mini = await fx.addServer("Mac mini");
   expect((await mini.as("PATCH", "/api/config", { newBotDefaults: { profile: { title: "The mini's default" }, memory: {}, skills: [], routines: [] } })).status).toBe(200);
   expect((await mini.as("POST", "/api/bots", { name: "Ada" })).status).toBe(201);
