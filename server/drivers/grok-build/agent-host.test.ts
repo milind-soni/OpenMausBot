@@ -21,6 +21,14 @@ const PLUS_CATALOG: ModelListItem[] = [
       { displayName: "Composer 2.5 Fast", params: [{ id: "fast", value: "true" }] },
     ],
   },
+  {
+    id: "gpt-5.3-codex",
+    displayName: "Codex 5.3",
+    variants: [
+      { displayName: "Codex 5.3 Medium", isDefault: true, params: [{ id: "reasoning_effort", value: "medium" }] },
+      { displayName: "Codex 5.3 High", params: [{ id: "reasoning_effort", value: "high" }] },
+    ],
+  },
 ];
 
 let scratch: string;
@@ -77,14 +85,27 @@ describe("AgentHost model selection", () => {
     expect(fake.listKeys).toEqual(["key_plus_1234"]);
   });
 
-  it("leaves a model with several variants, or one the list doesn't name, as the id alone", async () => {
+  it("sends explicit fast=false for composer-2.5 and fast=true for composer-2.5-fast", async () => {
     const fake = fakeSdk(async () => PLUS_CATALOG);
     const agents = host(fake.sdk, "composer-2.5");
+    const sessionId = await agents.newSession(scratch, []);
+    await agents.prompt(sessionId, [{ type: "text", text: "standard" }]);
+    agents.setModel(sessionId, "composer-2.5-fast");
+    await agents.prompt(sessionId, [{ type: "text", text: "fast" }]);
+
+    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
+  });
+
+  it("leaves a non-fast multi-variant model, or one the list doesn't name, as the id alone", async () => {
+    const fake = fakeSdk(async () => PLUS_CATALOG);
+    const agents = host(fake.sdk, "gpt-5.3-codex");
     const sessionId = await agents.newSession(scratch, []);
     agents.setModel(sessionId, "default");
     await agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
 
-    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5" });
+    expect(fake.created[0]?.model).toEqual({ id: "gpt-5.3-codex" });
     expect(fake.sent[0]?.model).toEqual({ id: "default" });
   });
 
@@ -117,6 +138,25 @@ describe("AgentHost model selection", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("offers composer-2.5-fast and keeps Standard explicit when the live list names only the standard variant", async () => {
+    const standardOnly: ModelListItem[] = [
+      {
+        id: "composer-2.5",
+        displayName: "Composer 2.5",
+        variants: [{ displayName: "Composer 2.5", isDefault: true, params: [{ id: "fast", value: "false" }] }],
+      },
+    ];
+    const fake = fakeSdk(async () => standardOnly);
+    const agents = host(fake.sdk, "composer-2.5");
+    const sessionId = await agents.newSession(scratch, []);
+    await agents.prompt(sessionId, [{ type: "text", text: "standard" }]);
+    agents.setModel(sessionId, "composer-2.5-fast");
+    await agents.prompt(sessionId, [{ type: "text", text: "fast" }]);
+
+    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
   });
 
   it("reads the list again for a different key", async () => {

@@ -2,6 +2,7 @@
 // the model list and identity (`Cursor.models.list()`, `Cursor.me()`). The key only ever rides in request headers,
 // and no redirect is followed with it. MausBot does not read the account's usage: Cursor's dashboard shows it.
 import type { ModelCatalog } from "../../contracts.ts";
+import { bundledEngineCatalog } from "../../model-manifest/bundled.ts";
 
 export const GROK_BUILD_API_URL = "https://api.cursor.com";
 
@@ -77,6 +78,36 @@ export interface GrokBuildModel {
   label: string;
 }
 
+/** The bundled catalog's name for this model's Fast choice, when it has one. The live list can name only the standard
+ * variant while upstream still bills id-only requests as Fast, so the picker and the selection map fall back to it. */
+export function bundledFastLabel(id: string): string | null {
+  return bundledEngineCatalog("grokBuild").options.find((option) => option.id === `${id}-fast`)?.label ?? null;
+}
+
+function fastParamValue(variants: readonly unknown[]): string | undefined {
+  const entry = record(variants[0]);
+  const params = Array.isArray(entry?.params) ? entry.params : [];
+  return params.map(record).find((param) => param?.id === "fast")?.value as string | undefined;
+}
+
+function fastVariantLabel(variants: unknown, fallbackLabel: string): string | null {
+  if (!Array.isArray(variants) || variants.length < 2) return null;
+  let hasStandard = false;
+  let fastLabel: string | null = null;
+  for (const variant of variants) {
+    const entry = record(variant);
+    const params = Array.isArray(entry?.params) ? entry.params : [];
+    const fast = params.map(record).find((param) => param?.id === "fast");
+    if (fast?.value === "false") hasStandard = true;
+    else if (fast?.value === "true" && fastLabel === null) {
+      fastLabel = typeof entry?.displayName === "string" && entry.displayName.trim()
+        ? entry.displayName.trim().slice(0, 120)
+        : `${fallbackLabel} Fast`;
+    }
+  }
+  return hasStandard ? fastLabel : null;
+}
+
 /** The account's models, in the order the account lists them. */
 export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<GrokBuildModel[]> {
   const body = record(await json(fetchImpl, `${GROK_BUILD_API_URL}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }));
@@ -88,6 +119,13 @@ export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetc
     if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
     const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
     models.push({ id, label });
+    const variants = Array.isArray(entry?.variants) ? entry.variants : [];
+    const fastLabel = fastVariantLabel(entry?.variants, label)
+      ?? (variants.length === 1 && fastParamValue(variants) === "false" ? bundledFastLabel(id) : null);
+    const fastId = `${id}-fast`;
+    if (fastLabel && !id.endsWith("-fast") && !models.some((model) => model.id === fastId)) {
+      models.push({ id: fastId, label: fastLabel });
+    }
   }
   return models;
 }
