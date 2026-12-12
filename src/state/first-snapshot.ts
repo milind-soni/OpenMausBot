@@ -18,19 +18,28 @@ export const firstChatSnapshotPath = () => chatSnapshotPath([readLastConversatio
 
 type Body = Record<string, unknown>;
 let started: { path: string; body: Promise<Body | null> } | null = null;
+const FIRST_SNAPSHOT_TIMEOUT_MS = 5_000;
 
 /** Asks for the first snapshot while the app's scripts are still loading. An answer that isn't a 200 with a JSON object
  * is dropped, and the store reads the snapshot again itself. */
 export function startFirstSnapshot(): void {
   const path = firstChatSnapshotPath();
-  const body = serverFetch(path, { headers: { "content-type": "application/json" } })
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, FIRST_SNAPSHOT_TIMEOUT_MS);
+  });
+  const response = serverFetch(path, { headers: { "content-type": "application/json" }, signal: controller.signal })
     .then(async (res) => {
       if (!res.ok) return null;
       const parsed: unknown = await res.json();
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Body : null;
     })
     .catch(() => null);
-  started = { path, body };
+  started = { path, body: Promise.race([response, timeout]).finally(() => clearTimeout(timer)) };
 }
 
 /** The live events cursor of the started snapshot, once it lands: null when none was started, it failed, or the server
