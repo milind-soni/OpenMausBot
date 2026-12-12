@@ -1,6 +1,8 @@
 // Electron's side of the Pointer helper's stdin/stdout protocol (native/pointer/Sources/PointerCore/Wire.swift): one
 // JSON object per line, points and rects in global display points from the top left of the main display.
 
+import { isAbsolute } from "node:path";
+
 export const POINTER_PROTOCOL = 2;
 const TEXT_LIMIT = 200;
 const LINE_LIMIT = 64 * 1024;
@@ -65,7 +67,7 @@ function capture(value) {
 function picture(value) {
   if (!Number.isInteger(value.id)) return null;
   if (value.error === "no-access" || value.error === "failed") return { type: "picture", id: value.id, error: value.error };
-  if (typeof value.file !== "string" || !value.file.startsWith("/") || !Number.isInteger(value.width) || !Number.isInteger(value.height)) return null;
+  if (typeof value.file !== "string" || !isAbsolute(value.file) || !Number.isInteger(value.width) || !Number.isInteger(value.height)) return null;
   return { type: "picture", id: value.id, file: value.file, width: value.width, height: value.height };
 }
 
