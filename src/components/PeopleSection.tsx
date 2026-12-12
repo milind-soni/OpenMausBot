@@ -12,7 +12,7 @@ import type { SessionState } from "../lib/session";
 import { readSharedSessionState } from "../lib/shared-session";
 import { canPairDevices } from "./ServerPairingCard";
 import { normalizeAccessEntry, withEntry, withoutEntry, type SignInLists } from "./SignInAccessCard";
-import { Card } from "./SettingsPrimitives";
+import { Card, SETTINGS_INPUT } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { serverFetch } from "@/lib/relay-server";
 
@@ -102,38 +102,40 @@ export function PeopleTable({ people, busy, onRole, onRemove, onLink, readOnly =
   readOnly?: boolean;
 }) {
   if (people.length === 0) return <p className="text-[13px] text-ink-secondary">{t(readOnly ? "people.portal.empty" : "people.empty")}</p>;
-  const columns = "grid grid-cols-[1fr_auto_auto_auto_auto] items-center gap-x-4";
+  const columns = "col-span-full grid grid-cols-subgrid items-center gap-y-2";
   return (
-    <div className="flex flex-col">
-      <div className={cn(columns, "border-b border-hairline/40 pb-2 text-[12px] font-medium uppercase tracking-wide text-ink-secondary")}>
+    <div className="@container/people min-w-0">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 @min-[560px]/people:grid-cols-[minmax(0,1fr)_auto_auto_auto_auto]">
+      <div className={cn(columns, "hidden border-b border-hairline/40 pb-2 text-[12px] font-medium text-ink-secondary @min-[560px]/people:grid")}>
         <span>{t("people.colPerson")}</span>
-        <span>{t("people.colRole")}</span>
-        <span className="text-right">{t("people.colLastSeen")}</span>
-        <span className="text-right">{t("people.colMonth")}</span>
+        <span className="text-end">{t("people.colRole")}</span>
+        <span className="text-end">{t("people.colLastSeen")}</span>
+        <span className="text-end">{t("people.colMonth")}</span>
         <span />
       </div>
       {people.map((person) => (
         <div key={person.entry} className={cn(columns, "border-b border-hairline/20 py-2 text-[13px]")}>
           <span className="min-w-0">
-            <span className="block truncate text-ink">{person.isDomain ? t("people.everyoneAt", { domain: person.entry.slice(1) }) : person.entry}</span>
+            <span title={person.entry} dir="auto" className="block truncate text-ink">{person.isDomain ? t("people.everyoneAt", { domain: person.entry.slice(1) }) : person.entry}</span>
             {person.devices > 0 && <span className="block text-[12px] text-ink-secondary">{t("people.devices", { count: String(person.devices) })}</span>}
           </span>
-          <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", person.role === "admin" ? "bg-accent/15 text-accent" : "bg-control text-ink-secondary")}>
+          <span className={cn("justify-self-end rounded-full px-2 py-0.5 text-[11px] font-medium", person.role === "admin" ? "bg-accent/15 text-accent" : "bg-control text-ink-secondary")}>
             {person.role === "admin" ? t("people.roleAdmin") : t("people.roleMember")}
           </span>
-          <span className="text-right tabular-nums text-ink-secondary">{person.isDomain ? "—" : lastSeenLabel(person.lastSeenAt)}</span>
-          <span className="text-right tabular-nums text-ink" title={t("people.turns", { turns: String(person.turns) })}>
-            {hasFiniteCost(person.costUsd) ? `${person.estimated ? "~" : ""}${formatUsd(person.costUsd)}` : "—"}
+          <span className="text-start tabular-nums text-ink-secondary @min-[560px]/people:text-end"><span className="@min-[560px]/people:hidden">{t("people.colLastSeen")}: </span>{person.isDomain ? "—" : lastSeenLabel(person.lastSeenAt)}</span>
+          <span className="text-end tabular-nums text-ink" title={t("people.turns", { turns: String(person.turns) })}>
+            <span className="text-ink-secondary @min-[560px]/people:hidden">{t("people.colMonth")}: </span>{hasFiniteCost(person.costUsd) ? `${person.estimated ? "~" : ""}${formatUsd(person.costUsd)}` : "—"}
           </span>
-          {readOnly ? <span /> : <span className="flex items-center justify-end gap-2 text-[12px]">
-            <button type="button" disabled={busy} onClick={() => onLink(person)} aria-label={t("people.link")} title={t("people.link")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><Link2 size={13} /></button>
-            <button type="button" disabled={busy} onClick={() => onRole(person, person.role === "admin" ? "member" : "admin")} className="text-ink-secondary hover:text-ink disabled:opacity-50">
+          {readOnly ? <span /> : <span className="col-span-2 flex flex-wrap items-center justify-end gap-2 text-[12px] @min-[560px]/people:col-span-1">
+            <button type="button" disabled={busy} onClick={() => onLink(person)} aria-label={t("people.link")} title={t("people.link")} className="ui-icon-button size-8 shrink-0 rounded-md text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><Link2 size={13} /></button>
+            <button type="button" disabled={busy} onClick={() => onRole(person, person.role === "admin" ? "member" : "admin")} className="min-h-8 touch:min-h-10 rounded-md px-1 text-ink-secondary hover:bg-control hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50">
               {person.role === "admin" ? t("people.makeMember") : t("people.makeAdmin")}
             </button>
-            <button type="button" disabled={busy} onClick={() => onRemove(person)} className="text-danger hover:underline disabled:opacity-50">{t("people.remove")}</button>
+            <button type="button" disabled={busy} onClick={() => onRemove(person)} className="min-h-8 touch:min-h-10 rounded-md px-1 text-danger hover:underline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50">{t("people.remove")}</button>
           </span>}
         </div>
       ))}
+      </div>
     </div>
   );
 }
@@ -266,30 +268,41 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
   if (!canPairDevices(session)) return null;
   const portal = membership?.authority === "portal" ? <PortalPeople peopleUrl={membership.peopleUrl} people={people} /> : null;
   const content = (
-    <>
-      {emailOffered === false && (!simple || tried) && <p className="mb-3 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] text-ink-secondary">{t(membership?.pairingCodes === false ? "people.portalSignIn" : "people.notHosted")}</p>}
-      <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); void invite(); }}>
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={t("remote.signInAccess.placeholder")}
-          aria-label={t("people.inviteEmail")}
-          disabled={busy}
-          className="min-w-[16rem] flex-1 rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none disabled:opacity-50"
-        />
-        <Select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label={t("people.colRole")} disabled={busy}>
-          <option value="member">{t("people.roleMember")}</option>
-          <option value="admin">{t("people.roleAdmin")}</option>
-        </Select>
-        <button type="submit" disabled={busy || !draft.trim()} className="ui-button ui-button-primary">
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}{t("people.invite")}
-        </button>
-        <button type="button" onClick={() => void load()} disabled={loading || busy} aria-label={t("people.refresh")} title={t("people.refresh")} className="rounded-md p-1.5 text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><RefreshCw size={13} className={cn(loading && "animate-spin")} /></button>
+    <div className="flex min-w-0 flex-col gap-3">
+      {emailOffered === false && (!simple || tried) && <p className="rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] text-ink-secondary">{t(membership?.pairingCodes === false ? "people.portalSignIn" : "people.notHosted")}</p>}
+      <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void invite(); }}>
+        <label className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1 text-[12px] leading-4 text-ink-secondary">
+          {t("people.inviteEmail")}
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={t("remote.signInAccess.placeholder")}
+            aria-label={t("people.inviteEmail")}
+            disabled={busy}
+            autoCapitalize="none"
+            spellCheck={false}
+            dir="auto"
+            className={cn(SETTINGS_INPUT, "h-7 touch:min-h-10 min-w-0 w-full disabled:opacity-50")}
+          />
+        </label>
+        <label className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1 text-[12px] leading-4 text-ink-secondary">
+          {t("people.colRole")}
+          <Select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label={t("people.colRole")} disabled={busy}>
+            <option value="member">{t("people.roleMember")}</option>
+            <option value="admin">{t("people.roleAdmin")}</option>
+          </Select>
+        </label>
+        <div className="ms-auto flex shrink-0 items-center gap-2">
+          <button type="submit" disabled={busy || !draft.trim()} className="ui-button ui-button-primary">
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}{t("people.invite")}
+          </button>
+          <button type="button" onClick={() => void load()} disabled={loading || busy} aria-label={t("people.refresh")} title={t("people.refresh")} className="ui-icon-button size-7 shrink-0 rounded-md text-ink-secondary hover:bg-control hover:text-ink disabled:opacity-50"><RefreshCw size={13} className={cn(loading && "animate-spin")} /></button>
+        </div>
       </form>
-      <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{t("people.inviteHint")}</p>
+      <p className="text-[12px] leading-relaxed text-ink-secondary">{t("people.inviteHint")}</p>
       {link && <CopyLink link={link} />}
-      {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
-      <div className="mt-4">
+      {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
+      <div className="min-w-0">
         <PeopleTable
           people={people}
           busy={busy}
@@ -298,8 +311,8 @@ export function PeopleSection({ simple = false, startOpen = false }: { simple?: 
           onLink={(person) => setLink(inviteLink(base, person.entry))}
         />
       </div>
-      {!simple && <p className="mt-3 text-[12px] leading-relaxed text-ink-secondary">{t("people.note")}</p>}
-    </>
+      {!simple && <p className="text-[12px] leading-relaxed text-ink-secondary">{t("people.note")}</p>}
+    </div>
   );
   if (simple) {
     return (

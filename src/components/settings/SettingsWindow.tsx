@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, X } from "lucide-react";
+import { imeComposing } from "@/lib/send-key";
+import { opensPopupNow } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { glassPopupFrameStyle, glassPopupTopInset, GLASS_POPUP_GUTTER } from "@/lib/glass-popup";
@@ -123,7 +125,7 @@ export function SettingsWindow() {
     if (search?.checkVisibility()) search.focus({ preventScroll: true });
     else dialog?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (!isTop() || !dialog) return;
+      if (!isTop() || !dialog || imeComposing(event)) return;
       if (event.defaultPrevented || [...dialog.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')].some((child) => child.getClientRects().length)) return;
       const field = dialog.querySelector<HTMLInputElement>("[data-settings-search]");
       const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement
@@ -134,9 +136,12 @@ export function SettingsWindow() {
         field.select();
         return;
       }
-      if (event.key === "Escape") { event.preventDefault(); close(); return; }
+      if (event.key === "Escape") {
+        if (opensPopupNow(event.target)) return;
+        event.preventDefault(); close(); return;
+      }
       if (event.key !== "Tab") return;
-      const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.checkVisibility());
+      const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && !element.closest("[hidden], [inert]") && element.checkVisibility());
       if (focusable.length === 0) { event.preventDefault(); dialog.focus(); return; }
       const first = focusable[0]!, last = focusable[focusable.length - 1]!;
       if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
@@ -157,7 +162,7 @@ export function SettingsWindow() {
   const backLabel = !narrow || backFits(backFull) ? backFull : backFits(t("rail.back")) ? t("rail.back") : null;
   const closeButton = (
     <button type="button" onClick={close} aria-label={t("settings.close")} title={`${t("settings.close")} (${shortcutLabel("close-panel")})`}
-      className={cn("ui-icon-button z-20 size-8 shrink-0 cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute right-3 top-3")}>
+      className={cn("ui-icon-button z-20 size-8 shrink-0 cursor-pointer rounded-full text-ink-secondary hover:bg-menu-hover hover:text-ink", !narrow && "absolute end-3 top-3")}>
       <X size={16} aria-hidden="true" />
     </button>
   );
@@ -179,7 +184,7 @@ export function SettingsWindow() {
                     <>
                       <button type="button" data-settings-back="" aria-label={backLabel === null ? sub?.back ?? t("settings.backTo") : undefined} title={backLabel === backFull ? undefined : backFull}
                         onClick={() => { if (sub) { sub.onBack(); return; } setNarrowPage(false); setQuery(""); }}
-                        className={cn("flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-full text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink", backLabel === null ? "w-8 justify-center" : "pl-1 pr-2")}>
+                        className={cn("flex h-8 touch:h-10 touch:min-w-10 shrink-0 cursor-pointer items-center gap-0.5 rounded-full text-[13px] font-medium leading-5 text-ink-secondary hover:bg-menu-hover hover:text-ink", backLabel === null ? "w-8 justify-center" : "ps-1 pe-2")}>
                         <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />{backLabel}
                       </button>
                       <h2 className={cn("pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 truncate text-center text-[16px] font-semibold leading-[22px] text-ink",
@@ -199,7 +204,7 @@ export function SettingsWindow() {
                 <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                   {!narrow && closeButton}
                   <div ref={scrollRef} data-settings-scroll data-settings-content=""
-                    className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", narrow ? "pb-12" : "pb-12 pl-8 pr-16")}>
+                    className={cn("settings-scroll min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", narrow ? "pb-12" : "pb-12 ps-8 pe-16")}>
                     <div className={cn("flex max-w-[640px] flex-col", narrow && "max-w-none")}>
                       <SettingsPageHeader page={page} ctx={ctx} place={place} narrow={narrow} missing={missing} peek={!ctx.advanced && !page.when(ctx) && !anchor} sub={sub} action={headerAction} />
                       <div key={target.page} data-settings-page-body={target.page} className={cn("flex flex-col gap-6", narrow && "px-4")}>

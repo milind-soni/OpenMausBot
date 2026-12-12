@@ -28,7 +28,7 @@ export function DataPage() {
 export function PeoplePage() {
   const { ctx } = useSettingsShell();
   return <>
-    {!ctx.desktop && !ctx.cloud && <SettingsGroup label={t("settings.people.members")} block="members"><PeopleSection /></SettingsGroup>}
+    {!ctx.desktop && !ctx.cloud && <SettingsGroup block="members"><PeopleSection /></SettingsGroup>}
     {ctx.team && <SettingsGroup label={t("settings.section.botAccess")} block="bot-access"
       footnote={!ctx.desktop ? t("settings.people.activityIn") : undefined}><AccessOverview /></SettingsGroup>}
   </>;

@@ -46,13 +46,13 @@ it("disables old matches during a new search and ignores replies from an older q
     .mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }))
     .mockResolvedValueOnce({ hits: [hit("latest")] });
   await type("first");
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+  await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(1)); });
   expect(next().disabled).toBe(false);
   await type("old query");
   expect(next().disabled).toBe(true);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+  await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(2)); });
   await type("latest");
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+  await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(3)); });
   await act(async () => reply({ hits: [hit("stale")] }));
   expect(fixture.land.mock.calls.map(([result]) => (result as SearchHit).messageId)).toEqual(["first", "latest"]);
   expect(next().disabled).toBe(false);
@@ -61,13 +61,13 @@ it("disables old matches during a new search and ignores replies from an older q
 it("keeps the query after failure and retries in place", async () => {
   fixture.api.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ hits: [hit("recovered")] });
   await type("match");
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+  await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(1)); });
   expect(host.textContent).toContain("Search didn't work");
   expect(host.textContent).not.toContain("No results");
   expect(next().disabled).toBe(true);
   const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
   await act(async () => retry.click());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+  await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(2)); });
   expect(host.querySelector("input")!.value).toBe("match");
   expect(host.textContent).not.toContain("Search didn't work");
   expect(next().disabled).toBe(false);

@@ -138,7 +138,7 @@ export function SettingRow({
             {quiet && <div data-settings-reason="" className="mt-1 text-[12px] leading-4 text-ink-secondary">{inert}</div>}
           </div>
           {children != null && children !== false && (
-            <div data-settings-control="" className={cn("ms-auto flex shrink-0 items-center gap-2 self-center", CONTROL_FIT, quiet && "pointer-events-none opacity-40")} {...(quiet ? { inert: true } : {})}>{children}</div>
+            <div data-settings-control="" className={cn("ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2 self-center", CONTROL_FIT, quiet && "pointer-events-none opacity-40")} {...(quiet ? { inert: true } : {})}>{children}</div>
           )}
         </div>
       </div>
@@ -183,7 +183,7 @@ export function SettingsGroup({ label, block, actions, footnote, description, ch
               card follows 8 below (§6.4's section description: the one place a section says more than its title). */}
           <div className="flex min-h-7 items-center justify-between gap-3">
             {label && <h3 id={labelId} className="min-w-0 text-[13px] font-medium leading-[18px] text-ink">{label}</h3>}
-            {actions && <div data-settings-actions="" className="ms-auto flex shrink-0 items-center gap-2">{actions}</div>}
+            {actions && <div data-settings-actions="" className="ms-auto flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
           </div>
           {description && <p className="text-[13px] leading-[18px] text-ink-secondary">{description}</p>}
         </div>
@@ -204,7 +204,7 @@ export function SettingsRows({ children, icons = false, selectWidth }: { childre
 /** The last line of a card holding a small form (a backup model, a key): its status on the left, Save on the right. */
 export function SettingsFormFoot({ status, children }: { status?: ReactNode; children: ReactNode }) {
   return (
-    <div data-settings-form-foot="" className="flex min-h-11 items-center justify-end gap-3 px-4 py-2">
+    <div data-settings-form-foot="" className="flex min-h-11 flex-wrap items-center justify-end gap-3 px-4 py-2">
       {status && <div className="me-auto min-w-0 text-[12px] leading-4 text-ink-secondary">{status}</div>}
       {children}
     </div>
@@ -231,11 +231,11 @@ export function SettingsLinkRow({ title, subtitle, value, badge, leading, extern
         <span className="text-[14px] leading-5 text-ink">{title}</span>
         {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
       </span>
-      <span className="ms-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
+      <span className="ms-3 flex min-w-0 max-w-[50%] shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
         {badge}
-        {value}
-        {external ? <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />
-          : <ChevronRight size={14} aria-hidden="true" className="-me-1 text-ink-tertiary rtl:-scale-x-100" />}
+        {typeof value === "string" ? <span className="truncate" title={value}>{value}</span> : value}
+        {external ? <ArrowUpRight size={12} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+          : <ChevronRight size={14} aria-hidden="true" className="-me-1 shrink-0 text-ink-tertiary rtl:-scale-x-100" />}
       </span>
     </button>
   );
@@ -262,9 +262,9 @@ export function SettingsFoldRow({ id, title, subtitle, value, leading, open, onT
           <span className="text-[14px] leading-5 text-ink">{title}</span>
           {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
         </span>
-        <span className="ms-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
-          {value}
-          <ChevronRight size={14} aria-hidden="true" className={cn("-me-1 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none rtl:-scale-x-100", open && "rotate-90")} />
+        <span className="ms-3 flex min-w-0 max-w-[50%] shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
+          {typeof value === "string" ? <span className="truncate" title={value}>{value}</span> : value}
+          <ChevronRight size={14} aria-hidden="true" className={cn("-me-1 shrink-0 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none rtl:-scale-x-100", open && "rotate-90")} />
         </span>
       </button>
     </div>

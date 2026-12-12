@@ -2042,6 +2042,23 @@ body {
     max-width: none;
   }
 }
+@media (hover: none), (pointer: coarse) {
+  [data-settings-look] :is(.ui-button, .ui-icon-button, .settings-quiet, [data-look="select"], [data-settings-segmented] > button) {
+    min-height: 40px;
+  }
+  [data-settings-look] .ui-icon-button { min-width: 40px; }
+  [data-settings-look] [data-settings-segmented] { height: 44px; }
+  [data-settings-look] [data-switch]::before {
+    content: "";
+    position: absolute;
+    inset: -12px -6px;
+  }
+}
+[data-settings-rows][data-settings-icons]:dir(rtl) > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents),
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents:nth-child(n + 2 of :where(:not([hidden]))) > :first-child,
+[data-settings-rows][data-settings-icons]:dir(rtl) > .contents > :nth-child(n + 2 of :where(:not([hidden]))):not(.contents) {
+  background-position: right 60px top 0;
+}
 /* Narrow Midnight remaps the app's surfaces for the phone layout; Settings keeps the desktop sheet and card colours. */
 @media (max-width: 767.98px) {
   :root[data-skin="midnight"] [data-settings-look] {
