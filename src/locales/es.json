@@ -55,6 +55,8 @@
   "hostedMcp.setupFailed": "No se pudo añadir {service}. Actualiza e inténtalo de nuevo.",
   "hostedMcp.testFailed": "Sesión iniciada, pero no se pudieron cargar las herramientas de {service}: {reason} Vuelve a conectar para reintentarlo.",
   "hostedMcp.loadingTools": "Sesión iniciada. Cargando las herramientas de {service}…",
+  "hostedMcp.partner": "Socio",
+  "hostedMcp.signUp": "¿No tienes cuenta? Regístrate",
   "postiz.description": "Redacta, programa y publica posts en redes sociales con Postiz.",
   "postiz.connect": "Conectar Postiz",
   "postiz.reconnect": "Volver a conectar Postiz",

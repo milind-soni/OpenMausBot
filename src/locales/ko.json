@@ -76,6 +76,8 @@
   "hostedMcp.setupFailed": "{service}을 추가하지 못했어요. 새로고침한 뒤 다시 시도하세요.",
   "hostedMcp.testFailed": "로그인은 됐지만 {service} 도구를 불러오지 못했어요: {reason} 다시 연결해 재시도하세요.",
   "hostedMcp.loadingTools": "로그인했어요. {service} 도구를 불러오는 중…",
+  "hostedMcp.partner": "파트너",
+  "hostedMcp.signUp": "계정이 없나요? 가입하기",
   "postiz.description": "Postiz로 소셜 게시물을 작성하고 예약하고 발행해요.",
   "postiz.connect": "Postiz 연결",
   "postiz.reconnect": "Postiz 다시 연결",
