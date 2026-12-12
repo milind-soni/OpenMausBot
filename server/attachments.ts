@@ -14,8 +14,8 @@ import { link, open, readFile, stat, unlink } from "node:fs/promises";
 import type { ReadStream } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
-import { placePath } from "./app-settings/places.ts";
 import { DATA_DIR } from "./config.ts";
+import { userErrorThrown } from "./user-errors.ts";
 import { dropKeptOriginals, dropOrphanKeptOriginals, keepUploadedOriginal, keptOriginalsBytes } from "./attachment-originals.ts";
 import { boxUploadsDir } from "./bot-box/plan.ts";
 
@@ -334,9 +334,9 @@ class AttachmentReservation {
       available = ATTACHMENTS_MAX_BYTES - committedBytes() - reservedAttachmentBytes;
     }
     if (available < required) {
-      throw statusError(
-        507,
-        `attachments storage is full (${formatStoreLimit(ATTACHMENTS_MAX_BYTES)} limit)${clearOffered ? `. Clear old attachments in ${placePath("storage")}.` : ""}`,
+      throw Object.assign(
+        userErrorThrown(clearOffered ? "serverError.attachment.storageFullClear" : "serverError.attachment.storageFull", { limit: formatStoreLimit(ATTACHMENTS_MAX_BYTES) }),
+        { status: 507 },
       );
     }
     const granted = Math.min(preferred, available);

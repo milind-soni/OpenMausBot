@@ -55,6 +55,8 @@
   "hostedMcp.setupFailed": "Не удалось добавить {service}. Обновите и попробуйте снова.",
   "hostedMcp.testFailed": "Выполнен вход, но не удалось загрузить инструменты {service}: {reason} Подключитесь ещё раз, чтобы повторить попытку.",
   "hostedMcp.loadingTools": "Выполнен вход. Загружаем инструменты {service}…",
+  "hostedMcp.partner": "Партнёр",
+  "hostedMcp.signUp": "Нет аккаунта? Зарегистрируйтесь",
   "postiz.description": "Готовьте черновики, планируйте и публикуйте посты в соцсетях через Postiz.",
   "postiz.connect": "Подключить Postiz",
   "postiz.reconnect": "Переподключить Postiz",

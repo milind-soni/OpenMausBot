@@ -20,6 +20,14 @@ export function rankCategories(cards: readonly CatalogCard[], inline = INLINE_CA
   return { inline: shown, more: ranked.filter((name) => !shown.includes(name)) };
 }
 
+/** The catalog's own name for a category a card of OpenMausBot's own asks for by its first word ("marketing" finds
+ * "Marketing" or "marketing automation"), or the word itself when the catalog has none. */
+export function catalogCategory(cards: readonly CatalogCard[], word: string): string {
+  const names = [...new Set(cards.flatMap((card) => card.categories ?? []))];
+  const wanted = word.toLowerCase();
+  return names.find((name) => name.toLowerCase() === wanted) ?? names.find((name) => name.toLowerCase().startsWith(`${wanted} `)) ?? word;
+}
+
 export function inCategory(card: CatalogCard, category: string | null): boolean {
   return category === null || (card.categories ?? []).includes(category);
 }

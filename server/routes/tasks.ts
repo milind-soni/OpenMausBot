@@ -216,6 +216,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       if (body.prepare === true && !deps.prepared?.allowed()) return json(res, 200, { prepared: null });
       if (body.select !== undefined && typeof body.select !== "boolean") return json(res, 400, { error: "select must be a boolean" });
+      if (body.quiet !== undefined && body.quiet !== true) return json(res, 400, { error: "quiet must be true when given" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       // Choosing where its file tools run takes the same authority as editing the bot's folder.
@@ -268,6 +269,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
         (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);

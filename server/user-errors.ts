@@ -34,6 +34,9 @@ export const USER_ERROR = {
   "serverError.email.unavailable": "the sign-in service could not be reached ({detail}); try again in a moment",
   "serverError.email.notSetUp": "email sign-in is not set up on this server; use a pairing code",
   "serverError.signIn.tooMany": "too many failed sign-in attempts from your address; try again in {seconds}s",
+  "serverError.mcp.signInsLocked":
+    "Sign-ins are locked because the app couldn't read its saved keys this launch. Restart the app. If this keeps happening, use Reset saved keys and sign in again.",
+  "serverError.mcp.signInsUnreadable": "Saved sign-ins couldn't be read just now, so this sign-in can't be saved. Restart the app and try again.",
   "serverError.cloud.personal": "My Cloud is personal: only your own devices can connect.",
   "serverError.seats.full": "This server's plan has {seats} seats, and {used} people can already sign in. Add seats from your MausBot account, then invite again.",
   "serverError.model.botBusy": "the bot is working — stop it before changing models",
@@ -262,6 +265,9 @@ export const USER_ERROR = {
   "serverError.mcp.addressAsText": "Send the MCP server address as text.",
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",
   "serverError.attachment.alreadyInMessage": "This file is already in a message, so it stays.",
+  "serverError.attachment.storageFull": "attachments storage is full ({limit} limit)",
+  "serverError.attachment.storageFullClear":
+    "attachments storage is full ({limit} limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).",
   "serverError.engine.signedOut": "{name} is signed out.",
   "serverError.engine.ownSignIn": "{name} runs on each person's own Claude subscription here. Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API key.",
   "serverError.engine.ownSignInShared": "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.",

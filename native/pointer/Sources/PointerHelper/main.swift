@@ -13,9 +13,19 @@ if arguments.contains("--probe") {
 }
 #endif
 
+// Development builds only: `--dev-capturable` leaves the overlay in screenshots, to check its look, and
+// `--dev-simulated` takes holds over stdin instead of watching the keys. A release build has neither.
+#if DEBUG
+let capturable = arguments.contains("--dev-capturable")
+let simulated = arguments.contains("--dev-simulated")
+#else
+let capturable = false
+let simulated = false
+#endif
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let pointer = Pointer(ownerPid: argument(after: "--owner-pid").flatMap { Int32($0) } ?? getppid())
+let pointer = Pointer(ownerPid: argument(after: "--owner-pid").flatMap { Int32($0) } ?? getppid(), capturable: capturable, simulated: simulated)
 Pipe.listen { pointer.command($0) }
 pointer.start()
 app.run()

@@ -1,4 +1,5 @@
 import { intlLocale, t } from "@/lib/i18n";
+import { serverErrorText } from "@/lib/server-error";
 import { intakeFiles, TURN_IMAGE_MAX_BYTES, TURN_IMAGE_MAX_COUNT, type AttachProblem, type DroppedFile } from "@/lib/composer-attachments";
 
 function numberText(value: number, fractionDigits = 0): string {
@@ -24,7 +25,7 @@ function problemText(problem: AttachProblem): string {
     case "image-limit":
       return t(problem.names.length === 1 ? "attach.imagesLeftOutOne" : "attach.imagesLeftOutMany", { count: TURN_IMAGE_MAX_COUNT, megabytes: TURN_IMAGE_MAX_BYTES / (1024 * 1024), names: problem.names.join(", ") });
     case "upload-failed":
-      return t("attach.uploadFailed", { name: problem.name, reason: problem.reason });
+      return t("attach.uploadFailed", { name: problem.name, reason: serverErrorText(problem, problem.reason) });
   }
 }
 

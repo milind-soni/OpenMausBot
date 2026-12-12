@@ -25,14 +25,4 @@ public enum PointGeometry {
         guard !shared.isNull else { return true }
         return shared.width * shared.height > genericShare * window.width * window.height
     }
-
-    /// Where the app chip sits: just above the outline's left edge, below it where the display has no room above,
-    /// and always inside the display. Top-left coordinates.
-    public static func chipOrigin(outline: CGRect, chip: CGSize, display: CGRect, gap: CGFloat = 6) -> CGPoint {
-        var y = outline.minY - gap - chip.height
-        if y < display.minY { y = outline.maxY + gap }
-        if y + chip.height > display.maxY { y = max(display.minY, outline.minY + gap) }
-        let x = min(max(outline.minX, display.minX + gap), display.maxX - chip.width - gap)
-        return CGPoint(x: x, y: y)
-    }
 }
