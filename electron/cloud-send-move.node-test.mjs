@@ -596,6 +596,37 @@ test("a routine changed on both sides keeps My Cloud's definition in a copy, eve
   assert.deepEqual(sentRecords.map((record) => record.name), ["This computer's"], "a move still takes the one changed last");
 });
 
+test("a routine whose definition a move left as My Cloud's is not this computer's to write over in a later copy", async () => {
+  const routine = { key: "routine:r1", kind: "routine", label: "Morning brief", id: "r1", bot: "ember", parts: { def: "here-new", runs: "x" } };
+  const sentRecords = [];
+  const s = sides({ here: [bot("ember", { soul: "s" }), routine], there: [bot("ember", { soul: "s" }), { ...routine, parts: { def: "there-new", runs: "-" } }], bots: { ember: { soul: "s" } },
+    onCall: (method, route, body) => {
+      // My Cloud's was changed last.
+      if (method === "GET" && route.startsWith("/api/cloud-send/kind?key=")) return reply(200, { v: 1, record: { id: "r1", name: "My Cloud's" }, changedAt: 300 });
+      if (method === "PUT" && route === "/api/cloud-send/kind") { sentRecords.push(body.record); return reply(200, { v: 1, ok: true }); }
+      return null;
+    } });
+  let def = "here-new";
+  const local = s.deps.local;
+  s.deps.local = async (route, init) => {
+    if (route.startsWith("/api/cloud-send/kind?key=")) return json({ v: 1, dataDir: "/desk/.openmausbot", record: { id: "r1", name: "This computer's", enabled: true }, runs: [], changedAt: 200 });
+    if (route === "/api/cloud-send?move=1") return json(summary([bot("ember", { soul: "s" }), { ...routine, parts: { def, runs: "x" } }]));
+    return local(route, init);
+  };
+  s.deps.store = stored({ v: 1, clouds: { [CLOUD]: { sent: { "routine:r1": { def: ["old", "old"], runs: ["-", "-"] } } } } });
+  await createCloudSend(s.deps).send({ reason: "move" });
+  assert.deepEqual(sentRecords.map((record) => record.name), ["My Cloud's"], "the move sends My Cloud's own definition back with this computer's runs");
+  assert.notEqual(s.deps.store.value.clouds[CLOUD].proof["routine:r1"]?.def, "there-new", "which is no proof that what My Cloud holds is this computer's");
+
+  // The move's journal is gone; the routine is changed here again and copied.
+  sentRecords.length = 0;
+  def = "here-newer";
+  const outcome = await createCloudSend(s.deps).send({ reason: "copy" });
+  assert.deepEqual(outcome.result.failed, []);
+  assert.ok(sentRecords.every((record) => record.name !== "This computer's"), `My Cloud's definition stays: ${JSON.stringify(sentRecords)}`);
+  assert.deepEqual(outcome.result.notes.filter((note) => note.kind === "theirs"), [{ kind: "theirs", item: "Morning brief" }]);
+});
+
 /** Both sides' manifests for a copy's check, from what each side's summary holds now. */
 function checkable(s, here, secrets = {}) {
   const manifest = (items) => ({ v: 1, appVersion: "0.1.140", items, memory: [], journal: [], learned: [], forgotten: [], teams: [], rooms: [], connections: [], conversations: [], attachments: [], files: [], runs: [], automations: [] });

@@ -164,6 +164,10 @@ write it and nothing else does (`electron/cloud-send-parts.mjs`):
 - `prove`: a send wrote the part, and My Cloud answered with what it holds now.
 - `agree`: a plan found both sides holding the same in that part.
 
+A write is proof only of what this computer put there. A move that keeps My Cloud's definition of a routine sends
+that definition back to My Cloud with this computer's runs; that write proves nothing about the definition
+(`electron/cloud-send.mjs` `remember`).
+
 One function reads it, `guardCopy`, and it is the first thing a copy's plan passes through (`settleDiffering`), before
 any row can be written. A part without proof, or whose proof is not what My Cloud holds now, is taken out of the row
 and kept by name (`theirs`), like any part changed there. A kind that is sent whole (a skill, a login, a secret,
@@ -222,7 +226,9 @@ runs random sequences of edits on both sides, emptied parts, removals, looks, se
 the move's journal gone (what the keep switch leaves). The model has no hold at all: a copy may follow a move at any
 point. After every step it asserts that no copy replaced a part My Cloud's side owned, that nothing My Cloud holds is
 marked removed, that a move still carried everything only this computer changed, and that every write was one it can
-account for. 300 seeds run in CI; `OMB_INVARIANT_SEEDS=1-4000` runs more.
+account for. A second run has only a bot and its routine, with moves as likely as copies. 300 seeds of each run in
+CI; `OMB_INVARIANT_SEEDS=1-4000` runs more. The model holds a bot, a setting, a webhook, a routine (definition and
+runs), a library skill and a login. It does not hold a bot's own skill, a secret, 1Password, memory, chats or files.
 
 ### A bot My Cloud holds is never "removed"
 

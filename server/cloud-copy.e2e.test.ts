@@ -386,10 +386,16 @@ it("a move that stopped before its switch holds the copy and says so; once its j
     expect(await soulThere()).toBe("Nova, as My Cloud has it.");
     expect(fx.copy.state(), "the move sent: the copy waits, and Settings is told why").toMatchObject({ available: false, held: true });
     expect(() => fx.call("cloud-copy:start", "local")).toThrow("This computer's bots can't be copied to My Cloud right now.");
+    // The way out the sentence names: "Keep this computer's bots on this computer", turned on as the page turns it on.
+    expect(await fx.call<{ shown: boolean }>("one-home:keep", "local")).toMatchObject({ shown: true, on: false });
+    await fx.call("one-home:keep-set", "local", true);
+    await fx.oneHome.kick();
+    await expect.poll(() => JSON.parse(readFileSync(fx.journalFile, "utf8")), { timeout: 30_000, interval: 100 }).toBeNull();
   } finally { rmSync(fx.journalFile, { force: true }); }
-  // "Keep this computer's bots on this computer" clears a move that never switched: the copy is there again.
-  expect(fx.copy.state().available).toBe(true);
+  expect(await fx.call<{ on: boolean }>("one-home:keep", "local")).toMatchObject({ on: true });
+  expect(fx.copy.state(), "with the switch on and the move's journal gone, the button works").toMatchObject({ available: true });
   expect(fx.copy.state().held).toBeUndefined();
+  expect(moveFiles().filter((name) => name !== "one-home-keep.json" && name !== "one-home.json"), "nothing else of a move is left").toEqual([]);
   expect((await local("PATCH", `/api/bots/${nova.id}`, { soul: "Nova, changed here again." })).status).toBe(200);
   const done = await copyNow();
   expect(done, fx.logs()).toMatchObject({ phase: "done", left: [] });

@@ -618,7 +618,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const own = ctx.copy ? ctx.planned.get(key)?.differs ?? [] : [];
       const recorded = (ctx.sentParts[key] ?? Object.keys(mine.parts)).filter((part) => !own.includes(part));
       for (const part of recorded) kept.sent[key][part] = [mine.parts[part], theirs.parts[part] ?? EMPTY];
-      prove(kept, ctx.planned.get(key), mine, theirs, recorded);
+      prove(kept, ctx.planned.get(key), mine, theirs, ctx.theirsBack?.has(key) ? recorded.filter((part) => part !== "def") : recorded);
       if (!ctx.keepCreated.has(key)) delete kept.created[key];
       ctx.recorded.add(key);
     }

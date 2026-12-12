@@ -117,6 +117,8 @@ export function createMoveKinds({ localJson, localBytes, localSend, entry, persi
     const held = await localJson(`/api/cloud-send/kind?key=${encodeURIComponent(row.key)}`);
     if (!record(held) || !("record" in held)) throw Object.assign(new Error("It could not be read on this computer."), { code: "local" });
     const sent = row.kind === "routine" && ctx.ownMove ? await routineDefinition(ctx, row, held) : held.record;
+    // My Cloud's own definition, sent back to it: nothing of this computer's was written there (cloud-send.mjs remember).
+    if (sent !== held.record) (ctx.theirsBack ??= new Set()).add(row.key);
     const answer = await ctx.session.call("PUT", "/api/cloud-send/kind", { v: 1, key: row.key, dataDir: held.dataDir, record: sent, ...(Array.isArray(held.runs) ? { runs: held.runs } : {}) });
     if (!answer.ok) throw Object.assign(new Error(refusal(answer, "My Cloud could not take it.")), answer.status === 400 || answer.status === 403 || answer.body?.final === true ? { final: true } : {});
     // Only a move's switch step reads these: a copy switches nothing on, and leaves none for a later move to act on.

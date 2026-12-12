@@ -31,8 +31,12 @@ function random(seed) {
 }
 
 /** What each kind is made of here. A login's two sides cannot be compared: each side has its own hash of it. */
-const PARTS = { bot: ["soul", "title", "description"], setting: ["name", "email", "about"], webhook: ["def"], "library-skill": ["text", "state"], login: ["saved"] };
-const MOVE_ONLY = new Set(["webhook", "library-skill"]);
+/** A routine's runs are history: each side has its own, and My Cloud only ever adds this computer's to its own. */
+const PARTS = { bot: ["soul", "title", "description"], setting: ["name", "email", "about"], webhook: ["def"], routine: ["def", "runs"], "library-skill": ["text", "state"], login: ["saved"] };
+const MOVE_ONLY = new Set(["webhook", "routine", "library-skill"]);
+const OF_EMBER = new Set(["webhook", "routine"]);
+const history = (key, part) => kindOf(key) === "routine" && part === "runs";
+const union = (a, b) => [...new Set([...a.split(" "), ...b.split(" ")].filter(Boolean))].sort().join(" ");
 const kindOf = (key) => key.split(":")[0];
 const hashHere = (key, text) => (text === "" ? EMPTY : `${kindOf(key) === "login" ? "l" : "h"}${text}`);
 const hashThere = (key, text) => (text === "" ? EMPTY : `${kindOf(key) === "login" ? "c" : "h"}${text}`);
@@ -45,19 +49,23 @@ const idOf = (key) => (kindOf(key) === "login" ? "login-1" : key.slice(key.index
  * looked. Absent: My Cloud's own from the start. A part is My Cloud's own whenever it holds anything else.
  * `unlisted`: bots My Cloud holds and leaves out of its summary.
  */
-function world(seed, { preset = null } = {}) {
+function world(seed, { preset = null, only = null } = {}) {
   const rng = random(seed);
   const here = new Map(), cloud = new Map(), owner = new Map(), known = new Set(), deleted = new Set(), unlisted = new Set();
   const steps = [], faults = [];
   let mode = null, edits = 0;
+  /** When each side last changed a routine's definition: a move takes the one changed last. */
+  const changed = { here: new Map(), cloud: new Map() };
   const fault = (text) => faults.push(text);
-  const item = (side, hash) => (key) => ({ key, kind: kindOf(key), label: label(key), id: idOf(key), ...(kindOf(key) === "webhook" ? { bot: "ember" } : {}),
+  const item = (side, hash) => (key) => ({ key, kind: kindOf(key), label: label(key), id: idOf(key), ...(OF_EMBER.has(kindOf(key)) ? { bot: "ember" } : {}),
     ...(kindOf(key) === "login" ? { detail: "ops" } : {}), parts: Object.fromEntries(Object.entries(side.get(key)).map(([part, text]) => [part, hash(key, text)])) });
   const summary = (side, hash, { move, only = null }) => ({ v: 1, appVersion: "0.1.200", chats: 1,
     items: [...side.keys()].filter((key) => (move || !MOVE_ONLY.has(kindOf(key))) && (!only || key === only) && !(side === cloud && unlisted.has(key))).map(item(side, hash)) });
-  /** The send looked at both sides: what they hold alike is agreed, whoever wrote it. */
-  const looked = () => {
+  /** The send looked at both sides: what they hold alike is agreed, whoever wrote it. A look that does not ask for the
+   * move's kinds sees none of them. */
+  const looked = (move) => {
     for (const [key, parts] of cloud) {
+      if (!move && MOVE_ONLY.has(kindOf(key))) continue;
       known.add(key);
       if (kindOf(key) === "login" || !here.has(key) || unlisted.has(key)) continue;
       for (const [part, text] of Object.entries(parts)) if (here.get(key)[part] === text) owner.get(key)[part] = text;
@@ -69,9 +77,13 @@ function world(seed, { preset = null } = {}) {
     if (!parts) return fault(`${how} wrote ${key}, which My Cloud does not hold`);
     for (const [part, text] of Object.entries(values)) {
       if (!(part in parts)) continue;
+      if (history(key, part)) { parts[part] = union(parts[part], text); continue; }
+      // My Cloud's own, sent back to it as it is (a routine's definition in a move), is still My Cloud's own.
+      if (parts[part] === text && here.get(key)?.[part] !== text) continue;
       if (mode === "copy" && owner.get(key)[part] !== parts[part] && parts[part] !== text) fault(`a copy wrote over My Cloud's own ${key} ${part}: "${parts[part]}" became "${text}" (${how})`);
       parts[part] = text;
       owner.get(key)[part] = text;
+      if (kindOf(key) === "routine") changed.cloud.set(key, changed.here.get(key) ?? 0);
     }
   };
   const make = (key, how) => {
@@ -88,12 +100,14 @@ function world(seed, { preset = null } = {}) {
       const listed = /^\/api\/cloud-send(?:\?(.*))?$/u.exec(route);
       if (method === "GET" && listed) {
         const query = new URLSearchParams(listed[1] ?? "");
-        if (!query.has("item")) looked();
+        if (!query.has("item")) looked(query.get("move") === "1");
         const only = query.get("item");
         const all = summary(cloud, hashThere, { move: query.get("move") === "1" });
         return reply(200, only ? { ...all, items: all.items.filter((entry) => entry.key === only) } : all);
       }
       if (method === "GET" && route === "/api/bots?messages=0") return reply(200, { bots: [...cloud.keys()].filter((key) => kindOf(key) === "bot").map((key) => ({ id: idOf(key) })) });
+      const asked = /^\/api\/cloud-send\/kind\?key=(.+)$/u.exec(route);
+      if (method === "GET" && asked) { const key = decodeURIComponent(asked[1]); return cloud.has(key) ? reply(200, { v: 1, record: { ...cloud.get(key) }, changedAt: changed.cloud.get(key) ?? 0 }) : reply(404, {}); }
       if (method === "GET" && route === "/api/cloud-send/files") return reply(200, { v: 1, files: [], space: { freeBytes: 1e12, volumeBytes: 1e12 } });
       if (method === "GET" && route.startsWith("/api/cloud-send/chats")) return reply(200, { v: 1, conversations: [] });
       if (route === "/api/cloud-connections") return reply(200, { computer: { environmentId: "env-cloud", label: "My Cloud" }, connections: [], engines: ["claude"], commands: ["node"] });
@@ -131,7 +145,7 @@ function world(seed, { preset = null } = {}) {
       if (route === "/api/cloud-send" || route === "/api/cloud-send?move=1") return json(summary(here, hashHere, { move: route.endsWith("move=1") }));
       if (route === "/api/bots?messages=0") return json({ bots: [...here.keys()].filter((key) => kindOf(key) === "bot").map((key) => ({ id: idOf(key), threadId: `t-${idOf(key)}`, name: idOf(key), ...here.get(key) })) });
       if (route === "/api/config") { const profile = here.get("setting:profile") ?? {}; return json({ profile: { name: profile.name ?? "", email: profile.email ?? "", aboutMe: profile.about ?? "" } }); }
-      if (route.startsWith("/api/cloud-send/kind?key=")) { const key = decodeURIComponent(route.slice("/api/cloud-send/kind?key=".length)); return json({ v: 1, dataDir: "/desk/.openmausbot", record: key.startsWith("bot:") ? {} : { ...here.get(key) } }); }
+      if (route.startsWith("/api/cloud-send/kind?key=")) { const key = decodeURIComponent(route.slice("/api/cloud-send/kind?key=".length)); return json({ v: 1, dataDir: "/desk/.openmausbot", record: key.startsWith("bot:") ? {} : { ...here.get(key) }, ...(kindOf(key) === "routine" ? { runs: [], changedAt: changed.here.get(key) ?? 0 } : {}) }); }
       if (route.startsWith("/api/cloud-send/memory?bot=")) return json({ v: 1, files: [], journal: [] });
       if (route === "/api/cloud-send/memory") return json({ v: 1, about: { learned: [], removed: [] }, teams: [] });
       if (route === "/api/cloud-send/files") return json({ v: 1, files: [] });
@@ -151,20 +165,23 @@ function world(seed, { preset = null } = {}) {
 
   const text = () => `v${++edits}`;
   const add = (side, key, values) => { side.set(key, { ...Object.fromEntries(PARTS[kindOf(key)].map((part) => [part, ""])), ...values }); if (side === cloud) owner.set(key, {}); };
-  const pool = ["bot:ember", "bot:juno", "bot:kit", "setting:profile", "webhook:w1", "library-skill:notes", "login:crm.example|ops"];
+  const pool = only ?? ["bot:ember", "bot:juno", "bot:kit", "setting:profile", "webhook:w1", "routine:r1", "library-skill:notes", "login:crm.example|ops"];
+  /** One side changes a part: history grows, anything else is replaced. */
+  const edit = (side, key, name) => { const parts = side.get(key); parts[name] = history(key, name) ? union(parts[name], text()) : text(); if (kindOf(key) === "routine" && name === "def") changed[side === here ? "here" : "cloud"].set(key, ++edits); };
   const part = (key) => rng.pick(PARTS[kindOf(key)]);
   const on = (side) => [...side.keys()];
 
   const ops = {
-    "edit here": () => { const key = rng.pick(on(here)); const name = part(key); here.get(key)[name] = text(); return `${key} ${name}`; },
+    "edit here": () => { const key = rng.pick(on(here)); const name = part(key); edit(here, key, name); return `${key} ${name}`; },
     "add here": () => { const free = pool.filter((key) => !here.has(key)); if (!free.length) return null; const key = rng.pick(free); add(here, key, { [PARTS[kindOf(key)][0]]: text() }); return key; },
-    "edit on My Cloud": () => { if (!cloud.size) return null; const key = rng.pick(on(cloud)); const name = part(key); cloud.get(key)[name] = text(); return `${key} ${name}`; },
-    "empty on My Cloud": () => { const full = on(cloud).filter((key) => kindOf(key) !== "login"); if (!full.length) return null; const key = rng.pick(full); const name = part(key); if (cloud.get(key)[name] === "") return null; cloud.get(key)[name] = ""; return `${key} ${name}`; },
+    "edit on My Cloud": () => { if (!cloud.size) return null; const key = rng.pick(on(cloud)); const name = part(key); edit(cloud, key, name); return `${key} ${name}`; },
+    "empty on My Cloud": () => { const full = on(cloud).filter((key) => kindOf(key) !== "login"); if (!full.length) return null; const key = rng.pick(full); const name = part(key); if (cloud.get(key)[name] === "" || history(key, name)) return null; cloud.get(key)[name] = ""; if (kindOf(key) === "routine") changed.cloud.set(key, ++edits); return `${key} ${name}`; },
     "made the same on My Cloud": () => { const both = on(cloud).filter((key) => here.has(key) && kindOf(key) !== "login"); if (!both.length) return null; const key = rng.pick(both); const name = part(key);
-      cloud.get(key)[name] = here.get(key)[name]; return `${key} ${name}`; },
+      if (history(key, name)) return null;
+      cloud.get(key)[name] = here.get(key)[name]; if (kindOf(key) === "routine") changed.cloud.set(key, ++edits); return `${key} ${name}`; },
     "removed on My Cloud": () => { const key = rng.pick(on(cloud).filter((entry) => entry !== "setting:profile")); if (!key) return null;
-      // A bot's webhook goes with it.
-      for (const gone of key === "bot:ember" ? [key, "webhook:w1"] : [key]) if (cloud.delete(gone)) { owner.delete(gone); unlisted.delete(gone); deleted.add(gone); }
+      // A bot's automations go with it.
+      for (const gone of key === "bot:ember" ? [key, "webhook:w1", "routine:r1"] : [key]) if (cloud.delete(gone)) { owner.delete(gone); unlisted.delete(gone); deleted.add(gone); }
       return key; },
     "My Cloud stops or starts listing a bot": () => { const bots = on(cloud).filter((key) => kindOf(key) === "bot"); if (!bots.length) return null; const key = rng.pick(bots); if (!unlisted.delete(key)) unlisted.add(key); return key; },
     look: async () => { await send.compare(); return ""; },
@@ -173,8 +190,8 @@ function world(seed, { preset = null } = {}) {
     move: async () => {
       mode = "move";
       // What a move must carry: a part only this computer changed, of something My Cloud lists.
-      const owed = [...cloud.keys()].filter((key) => here.has(key) && !unlisted.has(key) && ["bot", "setting", "webhook"].includes(kindOf(key)))
-        .flatMap((key) => Object.keys(cloud.get(key)).filter((name) => owner.get(key)[name] === cloud.get(key)[name]).map((name) => [key, name]));
+      const owed = [...cloud.keys()].filter((key) => here.has(key) && !unlisted.has(key) && ["bot", "setting", "webhook", "routine"].includes(kindOf(key)))
+        .flatMap((key) => Object.keys(cloud.get(key)).filter((name) => !history(key, name) && owner.get(key)[name] === cloud.get(key)[name]).map((name) => [key, name]));
       const outcome = await send.send({ reason: "move" });
       if (!outcome.result.failed.length) for (const [key, name] of owed) {
         if (cloud.has(key) && cloud.get(key)[name] !== here.get(key)[name]) fault(`a move left ${key} ${name} behind: My Cloud holds "${cloud.get(key)[name]}", this computer "${here.get(key)[name]}"`);
@@ -208,6 +225,7 @@ function populate(w) {
   }
   w.add(w.here, "bot:juno", { soul: "h-soul" });
   w.add(w.here, "webhook:w1", { def: "h-def" });
+  w.add(w.here, "routine:r1", { def: "h-def", runs: "r1" });
 }
 
 const [from, to] = (process.env.OMB_INVARIANT_SEEDS ?? "1-300").split("-").map(Number);
@@ -234,6 +252,18 @@ test("the same, from a record a move of an older build left: parts it settled as
     // What that record saw the same on both sides was agreed then.
     for (const [key, name] of [["bot:ember", "title"], ["bot:ember", "description"], ["setting:profile", "email"], ["setting:profile", "about"]]) w.owner.get(key)[name] = w.cloud.get(key)[name];
     for (let n = 0; n < 25; n++) await w.step(w.rng.pick(w.bag));
+  }
+});
+
+test(`a bot and its routine alone, with moves as likely as copies (seeds ${from} to ${to})`, async () => {
+  // A move takes the routine's definition changed last, and sends My Cloud's own back to it with this computer's runs:
+  // that write is no leave for a later copy.
+  const bag = Object.entries({ "edit here": 4, "edit on My Cloud": 4, look: 1, copy: 3, move: 3, "app restarted, the move's journal gone": 1 }).flatMap(([name, weight]) => Array(weight).fill(name));
+  for (let seed = from; seed <= to; seed++) {
+    const w = world(seed, { only: ["bot:ember", "routine:r1"] });
+    for (const side of [w.here, w.cloud]) { w.add(side, "bot:ember", { soul: "a", title: "a", description: "a" }); w.add(side, "routine:r1", { def: "a", runs: "r1" }); }
+    await w.step("look");
+    for (let n = 0; n < 30; n++) await w.step(w.rng.pick(bag));
   }
 });
 
