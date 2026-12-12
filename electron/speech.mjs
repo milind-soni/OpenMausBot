@@ -203,12 +203,16 @@ export function speechMicStatus() {
   const dir = mkdtempSync(path.join(app.getPath("temp"), "openmausbot-speech-"));
   const out = path.join(dir, "stdout.ndjson");
   return new Promise((resolve) => {
-    execFile("/usr/bin/open", ["-n", "-g", "-W", "-o", out, BUNDLE, "--args", "--mic-status"], { timeout: 10_000 }, () => {
+    // macOS 26: `open -W` can return before a helper this quick has written ("Unable to block on application").
+    const read = (tries) => {
       let status = null;
       try { status = JSON.parse(readFileSync(out, "utf8").trim().split("\n").pop() || "{}").mic ?? null; } catch {}
-      rmSync(dir, { recursive: true, force: true });
-      resolve(status);
-    });
+      if (status || tries <= 0) {
+        rmSync(dir, { recursive: true, force: true });
+        resolve(status);
+      } else setTimeout(() => read(tries - 1), 50);
+    };
+    execFile("/usr/bin/open", ["-n", "-g", "-W", "-o", out, BUNDLE, "--args", "--mic-status"], { timeout: 10_000 }, () => read(40));
   });
 }
 
