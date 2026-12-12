@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { Worker } from "node:worker_threads";
 import { describe, expect, it, vi } from "vitest";
 
@@ -262,13 +263,50 @@ describe("what a run may reach", () => {
       .toMatchObject({ ok: false, error: expect.stringContaining(`at most ${SCRIPT_CALLS_PER_RUN} tool calls`) });
   });
 
+  it("lets go of a memory check that fails because the run ended or its thread exited, and says nothing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A fresh copy of the runner: its say-once mark is the module's own, and an earlier test may have used it.
+    vi.resetModules();
+    const { watchMemory } = await import("./routine-script-runner.ts");
+    const warnings = () => warn.mock.calls.filter(([line]) => String(line).includes("can't be measured here"));
+    try {
+      // A check is still going when the run is stopped (as a run stopped for memory is), or when its thread exits.
+      for (const end of ["stopped", "exited"] as const) {
+        let fail!: (error: Error) => void;
+        let asked!: () => void;
+        const checked = new Promise<void>((resolve) => { asked = resolve; });
+        const worker = Object.assign(new EventEmitter(), {
+          getHeapStatistics: () => { asked(); return new Promise<never>((_, reject) => { fail = reject; }); },
+        }) as unknown as Worker;
+        const stop = watchMemory(worker, () => {});
+        await checked;
+        if (end === "stopped") stop();
+        else worker.emit("exit", 1);
+        fail(new Error("Worker instance not running"));
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        stop();
+      }
+      expect(warnings()).toEqual([]);
+      // The say-once mark is still unused: a runtime that really can't measure is still told about.
+      watchMemory(Object.assign(new EventEmitter(), { getHeapStatistics: undefined }) as unknown as Worker, () => {})();
+      expect(warnings()).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("measures the process's growth where the runtime can't measure one thread, and says so once", async () => {
+    vi.resetModules();
+    const { runScript: runFresh } = await import("./routine-script-runner.ts");
     const own = Object.getOwnPropertyDescriptor(Worker.prototype, "getHeapStatistics");
     Object.defineProperty(Worker.prototype, "getHeapStatistics", { value: undefined, configurable: true, writable: true });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       for (let i = 0; i < 2; i++) {
-        expect(await run("const kept = []; while (true) kept.push(new Uint8Array(4 * 1024 * 1024).fill(1));", { timeoutMs: 20_000 }))
+        expect(await runFresh({
+          code: "const kept = []; while (true) kept.push(new Uint8Array(4 * 1024 * 1024).fill(1));",
+          uses: [], state: null, now: 1_000, runs: 0, tools: tools(), timeoutMs: 20_000,
+        }))
           .toEqual({ ok: false, error: `The script used more than the ${SCRIPT_MEMORY_MB} MB of memory a routine script may use.` });
       }
       expect(warn.mock.calls.filter(([line]) => String(line).includes("can't be measured here"))).toHaveLength(1);

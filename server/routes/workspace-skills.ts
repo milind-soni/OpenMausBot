@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AppConfig } from "../config.ts";
+import { pluginSkills, readPluginUpload, reviewPlugin, withoutPluginFiles } from "../plugin-folder.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { SKILL_FOLDER_LIMITS, type SkillFolderFile } from "../skill-folder.ts";
 import { removeSkill, setSkillEnabled } from "../skills.ts";
@@ -11,19 +12,22 @@ import {
   addLinkedSkillFolder,
   copyExternalSkillToWorkspace,
   createWorkspaceSkill,
+  deletePlugin,
   deleteWorkspaceSkill,
   deleteWorkspaceSkillFile,
   duplicateWorkspaceSkill,
   installWorkspaceSkillFolder,
+  isPluginInstalled,
   listWorkspaceSkillsSnapshot,
   readSkillItemFile,
   removeLinkedSkillFolder,
+  togglePluginForBot,
   updateLinkedSkillFolder,
   updateLinkedSkillOverride,
   updateWorkspaceSkill,
   writeWorkspaceSkillFile,
 } from "../workspace-skills.ts";
-import { ensureSkillFrontmatter, extractSkillArchive, splitUploadedSkillFiles } from "../workspace-skills-archive.ts";
+import { ensureSkillFrontmatter, readSkillArchive, splitSkillArchive, splitUploadedSkillFiles } from "../workspace-skills-archive.ts";
 import { githubAudience } from "./github-sign-in.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -36,12 +40,19 @@ const scopeSchema = z.object({
 
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
 const UPLOAD_BODY_MAX = base64Length(SKILL_FOLDER_LIMITS.bytes * 2) + 512 * 1024;
+const SKILL_NAME_UNREADABLE = "That skill name is not valid percent-encoding.";
+/** A path segment's own value, or null when it is not valid percent-encoding: url.pathname keeps the escapes. */
+function segmentName(segment: string): string | null {
+  try { return decodeURIComponent(segment); } catch { return null; }
+}
 
 const uploadedFileSchema = z.object({
   path: z.string().min(1).max(SKILL_FOLDER_LIMITS.depth * 256),
   base64: z.string().max(base64Length(SKILL_FOLDER_LIMITS.fileBytes)),
   executable: z.boolean().optional(),
 });
+
+const PLUGIN_CHANGED = "The plugin changed after you reviewed it. Review it again.";
 
 export interface WorkspaceSkillsRouteDeps {
   store: Pick<Store, "bots" | "bot">;
@@ -87,54 +98,79 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         archiveBase64: z.string().max(base64Length(SKILL_FOLDER_LIMITS.bytes * 2)).optional(),
         files: z.array(uploadedFileSchema).max(SKILL_FOLDER_LIMITS.files * 4).optional(),
         scope: scopeSchema.optional(),
+        /** The digest of the plugin review the person accepted. */
+        pluginDigest: z.string().max(64).optional(),
       }).safeParse(await readBody(req, UPLOAD_BODY_MAX));
       if (!parsed.success) return json(res, 400, { error: "Invalid import payload." });
 
-      const { source, text, filename, archiveBase64, files, scope } = parsed.data;
+      const { source, text, filename, archiveBase64, files, scope, pluginDigest } = parsed.data;
+
+      const installAll = (
+        skills: readonly (Pick<Parameters<typeof installWorkspaceSkillFolder>[0], "files" | "source" | "sourceKind" | "plugin"> & { label?: string })[],
+        noneMessage: string,
+      ) => {
+        const installed = [];
+        const errors: string[] = [];
+        for (const { label, ...skill } of skills) {
+          const result = installWorkspaceSkillFolder({ ...skill, scope, autoEnableClean: true, renameOnCollision: true, dataDir });
+          if ("error" in result) errors.push(label ? `${label}: ${result.error}` : result.error);
+          else installed.push(result);
+        }
+        if (!installed.length) return json(res, 422, { error: errors.join("; ") || noneMessage });
+        return json(res, 201, { skills: installed, errors });
+      };
+
+      // Nothing of a plugin is stored until a person accepted its review, and then only the files they reviewed.
+      const answerPlugin = (entries: readonly SkillFolderFile[]): boolean => {
+        const plugin = readPluginUpload(entries);
+        if (!plugin) {
+          if (pluginDigest === undefined) return false;
+          json(res, 409, { error: PLUGIN_CHANGED });
+          return true;
+        }
+        if ("error" in plugin) {
+          json(res, 422, { error: plugin.error });
+          return true;
+        }
+        const { name, version } = plugin.manifest;
+        const alreadyAdded = isPluginInstalled(name, dataDir);
+        if (pluginDigest === undefined) {
+          // An app from before plugins shows only `errors`.
+          json(res, 200, { skills: [], errors: ["This is a plugin. Review it before adding it."], plugin: reviewPlugin(plugin, alreadyAdded) });
+          return true;
+        }
+        if (pluginDigest !== plugin.digest) {
+          json(res, 409, { error: PLUGIN_CHANGED });
+          return true;
+        }
+        if (alreadyAdded) {
+          json(res, 409, { error: "This plugin is already added. Remove it first." });
+          return true;
+        }
+        installAll(pluginSkills(plugin).map((skill) => ({
+          files: skill.files,
+          source: version ? `${name} ${version}` : name,
+          sourceKind: "local",
+          plugin: { name, ...(version ? { version } : {}) },
+          label: skill.label,
+        })), "This plugin has no skills to add.");
+        return true;
+      };
 
       if (source?.trim()) {
         const fetched = await fetchSkillFromSource(source.trim(), fetch, undefined, () => skillImportToken(githubAudience(auth, team)));
         if ("error" in fetched) return json(res, 422, { error: fetched.error });
-        const installed = [];
-        const errors: string[] = [];
-        for (const skill of fetched.skills) {
-          const result = installWorkspaceSkillFolder({
-            source: skill.source,
-            sourceKind: "github",
-            files: skill.files,
-            scope,
-            autoEnableClean: true,
-            renameOnCollision: true,
-            dataDir,
-          });
-          if ("error" in result) errors.push(result.error);
-          else installed.push(result);
-        }
-        if (!installed.length) return json(res, 422, { error: errors.join("; ") || "No skills could be imported." });
-        return json(res, 201, { skills: installed, errors });
+        return installAll(fetched.skills.map((skill) => ({ files: skill.files, source: skill.source, sourceKind: "github" })), "No skills could be imported.");
       }
 
       if (archiveBase64) {
         const bytes = Buffer.from(archiveBase64, "base64");
-        const extracted = extractSkillArchive(bytes, filename);
+        const entries = readSkillArchive(bytes, filename);
+        if ("error" in entries) return json(res, 422, { error: entries.error });
+        if (answerPlugin(entries)) return;
+        const extracted = splitSkillArchive(withoutPluginFiles(entries), filename);
         if ("error" in extracted) return json(res, 422, { error: extracted.error });
-        const installed = [];
-        const errors: string[] = [];
-        for (const bundle of extracted) {
-          const result = installWorkspaceSkillFolder({
-            source: filename || "Archive",
-            sourceKind: "local",
-            files: bundle.files,
-            scope,
-            autoEnableClean: true,
-            renameOnCollision: true,
-            dataDir,
-          });
-          if ("error" in result) errors.push(result.error);
-          else installed.push(result);
-        }
-        if (!installed.length) return json(res, 422, { error: errors.join("; ") || "No skills found in archive." });
-        return json(res, 201, { skills: installed, errors });
+        return installAll(extracted.map((bundle) => ({ files: bundle.files, source: filename || "Archive", sourceKind: "local" })), "No skills found in archive.");
       }
 
       if (files?.length) {
@@ -147,25 +183,10 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
             executable: entry.executable === true,
           });
         }
-        const split = splitUploadedSkillFiles(folderEntries);
+        if (answerPlugin(folderEntries)) return;
+        const split = splitUploadedSkillFiles(withoutPluginFiles(folderEntries));
         if ("error" in split) return json(res, 422, { error: split.error });
-        const installed = [];
-        const errors: string[] = [];
-        for (const bundle of split) {
-          const result = installWorkspaceSkillFolder({
-            source: "Local folder",
-            sourceKind: "local",
-            files: bundle.files,
-            scope,
-            autoEnableClean: true,
-            renameOnCollision: true,
-            dataDir,
-          });
-          if ("error" in result) errors.push(result.error);
-          else installed.push(result);
-        }
-        if (!installed.length) return json(res, 422, { error: errors.join("; ") || "No valid skills found." });
-        return json(res, 201, { skills: installed, errors });
+        return installAll(split.map((bundle) => ({ files: bundle.files, source: "Local folder", sourceKind: "local" })), "No valid skills found.");
       }
 
       if (text?.trim()) {
@@ -216,7 +237,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     let m = path.match(/^\/api\/workspace-skills\/linked-folders\/([^/]+)$/);
     if (m) {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "PATCH") {
         const parsed = z.object({
           scope: scopeSchema.optional(),
@@ -234,9 +256,26 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
       }
     }
 
+    m = path.match(/^\/api\/workspace-skills\/plugins\/([^/]+)$/);
+    if (m) {
+      const name = decodeURIComponent(m[1]!);
+      if (method === "PATCH") {
+        const parsed = z.object({ botId: z.string().min(1), enabled: z.boolean() }).safeParse(await readBody(req));
+        if (!parsed.success) return json(res, 400, { error: "Invalid plugin update." });
+        if (!store.bot(parsed.data.botId)) return json(res, 404, { error: "No such bot." });
+        if (!togglePluginForBot(name, parsed.data.botId, parsed.data.enabled, dataDir)) return json(res, 404, { error: "No such plugin." });
+        return json(res, 200, { ok: true });
+      }
+      if (method === "DELETE") {
+        if (!deletePlugin(name, dataDir)) return json(res, 404, { error: "No such plugin." });
+        return json(res, 200, { ok: true });
+      }
+    }
+
     m = path.match(/^\/api\/workspace-skills\/item\/([^/]+)\/file$/);
     if (m) {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "GET") {
         const filePath = url.searchParams.get("path") || "SKILL.md";
         const content = readSkillItemFile(id, filePath, { dataDir });
@@ -265,7 +304,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     m = path.match(/^\/api\/workspace-skills\/item\/([^/]+)\/duplicate$/);
     if (m && method === "POST") {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       const parsed = z.object({ scope: scopeSchema.optional() }).safeParse(await readBody(req).catch(() => ({})));
       const targetScope = parsed.success ? parsed.data.scope : undefined;
       if (id.startsWith("ws:")) {
@@ -280,7 +320,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     m = path.match(/^\/api\/workspace-skills\/item\/([^/]+)$/);
     if (m) {
-      const id = decodeURIComponent(m[1]!);
+      const id = segmentName(m[1]!);
+      if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "PATCH") {
         const parsed = z.object({
           scope: scopeSchema.optional(),

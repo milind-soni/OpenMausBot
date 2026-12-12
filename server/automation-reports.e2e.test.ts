@@ -55,7 +55,7 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   const runs = async () => (await api("GET", "/api/routines")).runs as any[];
   const run = async (id: string) => (await runs()).find((candidate) => candidate.id === id);
   const routine = async (name: string) => (await api("POST", "/api/routines", {
-    name, prompt: `Do the ${name} check.`, botId: bot.id, enabled: false,
+    name, prompt: `Do the ${name} check.`, botId: bot.id, enabled: false, sameConversation: false,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
   }, 201)).routine.id as string;
   const runNow = async (routineId: string) => (await api("POST", `/api/routines/${routineId}/run`, undefined, 201)).run.id as string;
@@ -141,14 +141,14 @@ it("reports each run into the main chat as the bot's own line, writes nothing fo
 it("marks the notice of a run its schedule started as a scheduled report", async () => {
   const s = await server();
   s.script([{ key: "due", match: ["Do the Morning digest check."], reply: "Two new orders overnight." }]);
-  const { routine } = await s.api("POST", "/api/routines", { name: "Morning digest", prompt: "Do the Morning digest check.", botId: s.bot.id, schedule: { type: "once", at: Date.now() + 1_000 } }, 201);
+  const { routine } = await s.api("POST", "/api/routines", { name: "Morning digest", prompt: "Do the Morning digest check.", botId: s.bot.id, pushLine: "Morning digest is ready", schedule: { type: "once", at: Date.now() + 1_000 } }, 201);
   await expect.poll(async () => (await s.runs()).find((candidate) => candidate.routineId === routine.id)?.id, { timeout: 30_000 }).toEqual(expect.any(String));
   const id = (await s.runs()).find((candidate) => candidate.routineId === routine.id).id as string;
   await s.settled(id);
   await s.reported(id, "posted");
   expect(await s.run(id)).toMatchObject({ triggerSource: "schedule" });
   await expect.poll(() => s.notified().some((notification) => notification.kind === "done"), { timeout: 10_000 }).toBe(true);
-  expect(s.notified().filter((notification) => notification.kind === "done")).toEqual([expect.objectContaining({ threadId: s.main, body: "Morning digest: Two new orders overnight.", routine: true })]);
+  expect(s.notified().filter((notification) => notification.kind === "done")).toEqual([expect.objectContaining({ threadId: s.main, body: "Morning digest: Two new orders overnight.", routine: true, pushLine: "Morning digest is ready" })]);
 }, 120_000);
 
 it("opens a file a run linked in its report from the chat it reported to", async () => {

@@ -132,6 +132,12 @@ describe("desktop notifications", () => {
     expect(notices[0]?.options?.body).toBe("Facture reçue — voir");
   });
 
+  it("keeps literal backticks and markup in a notification's code span", () => {
+    const { notices } = installNotification("granted");
+    showNotification({ ...frame, body: "Use ``**value** ` [name](target)`` now" }, vi.fn());
+    expect(notices[0]?.options?.body).toBe("Use **value** ` [name](target) now");
+  });
+
   it("still alerts a focused app when another task is visible", () => {
     const { notices } = installNotification("granted", true);
 

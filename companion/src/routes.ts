@@ -174,6 +174,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/skills\/[\w-]+$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/skill-template$/ },
+  // Read-only: a few requests a bot's new chat offers, written from what the bot is.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/quick-actions$/ },
   // The bot's Data, read-only: the sheet and tables, a page of rows (a POST
   // only for its body), a chart card's picture. Running SQL stays on the host.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/data$/ },
@@ -234,6 +236,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
+  // Dashboards on the phone: the apps the person saved and the sites their bots put online, read only.
+  // The server lists only what this viewer may see; renaming, pinning, deleting and taking down stay on the computer.
+  { method: "GET", path: /^\/api\/local-apps$/ },
+  { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
+  { method: "GET", path: /^\/api\/published-apps$/ },
   MESSAGE_FILE_ROUTE,
   { method: "POST", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/reactions$/ },
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/export$/ },

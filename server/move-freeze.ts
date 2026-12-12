@@ -3,7 +3,7 @@
 // move's own with one sentence. Nothing in the workspace is edited, so lifting the marker leaves this computer exactly
 // as it was. A Cloud that ended, started only so its owner can take their things home (OMB_CLOUD_EXPORT_ONLY=1), runs
 // frozen the same way and is never lifted.
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AppTriggerManager } from "./app-triggers.ts";
@@ -34,12 +34,6 @@ export const ENDED_REFUSAL = "My Cloud has ended. It is open only so you can tak
  * own exact exemption in refuses().) */
 const STILL_CHANGES = /^\/api\/(?:move\/|cloud-send\/|auth\/|workspace-backup\/|cloud\/|sync\/|shared-computers\/)/u;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
-/** What a frozen copy keeps once its workspace is deleted: the marker, this server's identity, Files, downloaded tools
- * and caches, and its own runtime files. Everything else, credentials included, is the person's workspace. */
-const DEVICE_STATE = new Set(["moved.json", "environment-id", "sync", "tools", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime",
-  ".openmausbot-server-child", "openmausbot-server.lease", "engine-runs"]);
-const kept = (name: string) => DEVICE_STATE.has(name) || name.startsWith("openmausbot-server.lease.");
-
 export type MoveFreeze = ReturnType<typeof createMoveFreeze>;
 
 /** This computer's automations, for a copy that lifts its freeze while another computer is the person's home. */
@@ -124,13 +118,6 @@ export function createMoveFreeze({ dataDir, exportOnly = false }: { dataDir: str
       movedTo = cloud;
       place = named;
       each("stop");
-    },
-    /** Deletes this computer's copy of the workspace, credentials included, once the move is long done; only a computer
-     * frozen by a move ever does. The server starts again after, frozen and empty. */
-    forget(): boolean {
-      if (exportOnly || !existsSync(file)) return false;
-      for (const name of readdirSync(dataDir)) if (!kept(name)) rmSync(join(dataDir, name), { recursive: true, force: true });
-      return true;
     },
     /** False for a server that may never be lifted: a Cloud that ended. */
     lifts: () => !exportOnly,

@@ -10,12 +10,13 @@ import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
+import { readBackupBytes } from "./workspace-backup-io.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRegistryCopy, threadRowsFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRegistryCopy, threadRowsFile, LINK_STATE_FILES, linkStateFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
@@ -34,7 +35,7 @@ const WAITS_FILE = "waits.json";
 export const EXCLUDED = new Set([ // exported so a test can add a name that a later release excludes
   ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
   ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
-  "team-computers.json",
+  "team-computers.json", ...LINK_STATE_FILES, // this place's links to the person's other places (workspace-backup-policy.ts linkStateFile)
   // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
   "team-slack-messages.json",
   "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
@@ -109,7 +110,7 @@ function excluded(name: string): boolean {
 }
 function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+  return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
     (path !== folded && ["config.json", "webhooks.json"].includes(folded)));
 }
 function preserved(name: string): boolean {
@@ -283,15 +284,14 @@ function databaseCounts(path: string): { threads: number; messages: number } {
   } finally { db.close(); }
 }
 
-/** The existing maintenance gate owns exclusivity until this worker has exited.
+/** The existing maintenance gate owns exclusivity until this worker has exited; `signal` stops the worker, and the export fails.
  * Keep synchronous file validation/fsync intact, but off the request thread. */
-export async function createWorkspaceBackup(dataDir: string, options: CreateWorkspaceBackupOptions): Promise<CreatedWorkspaceBackup> {
+export async function createWorkspaceBackup(dataDir: string, options: CreateWorkspaceBackupOptions, signal?: AbortSignal): Promise<CreatedWorkspaceBackup> {
   flushLaterSaves();
   const source = new URL("./workspace-backup.worker.ts", import.meta.url);
   // Assign ownership before the worker can create staging, even if it crashes before reporting back.
   const jobId = randomUUID();
-  let worker: Worker | undefined;
-  let completed = false;
+  let worker: Worker | undefined, completed = false; const stop = () => void worker?.terminate();
   try {
     worker = new Worker(existsSync(source) ? source : new URL("./workspace-backup.worker.js", import.meta.url), {
       workerData: { dataDir, options, jobId }, execArgv: [],
@@ -303,13 +303,13 @@ export async function createWorkspaceBackup(dataDir: string, options: CreateWork
         else if (reply.error) reject(Object.assign(new Error(reply.error), userErrorFields(reply)));
         else failed();
       });
-      worker!.once("error", failed);
-      worker!.once("exit", failed);
+      worker!.once("error", failed); worker!.once("exit", failed);
+      if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
     });
     completed = true;
     return result;
   } finally {
-    await worker?.terminate();
+    signal?.removeEventListener("abort", stop); await worker?.terminate();
     if (!completed && entryExists(join(dataDir, ".backups", jobId))) removeWorkspaceBackupJob(dataDir, jobId);
   }
 }
@@ -462,7 +462,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
     const tar = await import("tar");
     await pipeline(tar.c({ cwd: snapshot, portable: true, strict: true }, ["manifest.json", "data"]), cipher, createWriteStream(path, { flags: "a", mode: 0o600 }));
     const fd = openSync(path, "a");
-    try { writeSync(fd, cipher.getAuthTag()); fsyncSync(fd); } finally { closeSync(fd); }
+    try { writeFileSync(fd, cipher.getAuthTag()); fsyncSync(fd); } finally { closeSync(fd); }
     rmSync(snapshot, { recursive: true, force: true });
     return { id: job.id, path, summary };
   } catch (error) {
@@ -525,8 +525,8 @@ async function decryptArchive(inputPath: string, plaintext: string, password: st
     if (!stat.isFile() || stat.size < HEADER_BYTES + TAG_BYTES || stat.size > MAX_WORKSPACE_BACKUP_UPLOAD_BYTES) throw new Error("Invalid or oversized workspace backup file.");
     const header = Buffer.alloc(HEADER_BYTES);
     const tag = Buffer.alloc(TAG_BYTES);
-    if (readSync(fd, header, 0, header.length, 0) !== header.length || !header.subarray(0, MAGIC.length).equals(MAGIC) ||
-      readSync(fd, tag, 0, tag.length, stat.size - TAG_BYTES) !== tag.length) throw new Error("This is not a supported encrypted workspace backup.");
+    if (!readBackupBytes(fd, header, 0) || !header.subarray(0, MAGIC.length).equals(MAGIC) ||
+      !readBackupBytes(fd, tag, stat.size - TAG_BYTES)) throw new Error("This is not a supported encrypted workspace backup.");
     key = await passwordKey(password, header.subarray(MAGIC.length, MAGIC.length + 16));
     const decipher = createDecipheriv("aes-256-gcm", key, header.subarray(MAGIC.length + 16));
     decipher.setAAD(header);
@@ -689,7 +689,7 @@ function readJournal(path: string): RestoreJournal {
   const raw = privateJson(path);
   if (!record(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || !["applying", "committed", "rolled-back"].includes(String(raw.phase))) throw new Error("Invalid restore recovery journal. Original data was preserved; recovery needs attention.");
   for (const key of ["existing", "incoming"] as const) {
-    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
+    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
   }
   return raw as unknown as RestoreJournal;
 }
@@ -726,7 +726,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path));
+  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path));
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
     const destination = join(prepared, entry.path);

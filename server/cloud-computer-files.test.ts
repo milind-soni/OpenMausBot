@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openedFiles = vi.hoisted(() => [] as { path: string; handle: import("node:fs/promises").FileHandle }[]);
+const downloadWrites = vi.hoisted(() => ({ maxBytes: Infinity, stopAfter: Infinity }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
   return {
@@ -15,6 +16,14 @@ vi.mock("node:fs/promises", async (original) => {
     open: async (...args: Parameters<typeof real.open>) => {
       const handle = await real.open(...args);
       openedFiles.push({ path: String(args[0]), handle });
+      if (String(args[0]).endsWith(".part")) {
+        const write = handle.write.bind(handle);
+        let calls = 0;
+        handle.write = (async (buffer: Uint8Array, offset = 0, length = buffer.byteLength, position: number | null = null) => {
+          if (calls++ >= downloadWrites.stopAfter) return { bytesWritten: 0, buffer };
+          return write(buffer, offset, Math.min(length, downloadWrites.maxBytes), position);
+        }) as typeof handle.write;
+      }
       return handle;
     },
   };
@@ -152,6 +161,7 @@ beforeEach(() => {
   expireLinks = false;
   rejectUpload = false;
   openedFiles.length = 0;
+  Object.assign(downloadWrites, { maxBytes: Infinity, stopAfter: Infinity });
   mintAnswer = duringDownload = midDownload = onFirstUploadChunk = stall = undefined;
   root = mkdtempSync(join(tmpdir(), "omb-computer-files-"));
   folder = join(root, "folder");
@@ -179,6 +189,33 @@ const sandboxCalls = () => calls.filter(call => call.path.startsWith("/sandbox/"
 const boatCalls = () => calls.filter(call => !call.path.startsWith("/sandbox/"));
 
 describe("copy_from_computer", () => {
+  it.each([1, 7, 101])("finishes short writes of at most %s bytes before replacing the destination", async (maxBytes) => {
+    downloadWrites.maxBytes = maxBytes;
+    const bytes = Buffer.from("copied 🐭 rows\n".repeat(40));
+    disk.set("/tmp/report.csv", { bytes });
+    writeFileSync(join(folder, "report.csv"), "the previous report");
+    expect(await from("/tmp/report.csv")).toEqual({ path: "report.csv", bytes: bytes.length });
+    expect(readFileSync(join(folder, "report.csv"))).toEqual(bytes);
+    expect(leftovers()).toEqual([]);
+    expect(openedFiles.every(({ handle }) => handle.fd === -1)).toBe(true);
+  });
+
+  it.each([0, 1])("keeps the destination intact when a download write stalls after %s calls", async (stopAfter) => {
+    Object.assign(downloadWrites, { maxBytes: 7, stopAfter });
+    const bytes = Buffer.from("complete replacement contents");
+    disk.set("/tmp/report.csv", { bytes });
+    const target = join(folder, "report.csv");
+    writeFileSync(target, "the previous report");
+    expect(await from("/tmp/report.csv")).toEqual({ error: expect.stringContaining("nothing was saved") });
+    expect(readFileSync(target, "utf8")).toBe("the previous report");
+    expect(leftovers()).toEqual([]);
+    expect(openedFiles.every(({ handle }) => handle.fd === -1)).toBe(true);
+
+    downloadWrites.stopAfter = Infinity;
+    expect(await from("/tmp/report.csv")).toEqual({ path: "report.csv", bytes: bytes.length });
+    expect(readFileSync(target)).toEqual(bytes);
+  });
+
   it("mints a short-lived link on the own key, then fetches it without that key", async () => {
     disk.set("/home/user/out/result.json", { bytes: Buffer.from('{"rows":3}') });
     await expect(from("/home/user/out/result.json")).resolves.toEqual({ path: "result.json", bytes: 10 });

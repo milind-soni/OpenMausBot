@@ -61,7 +61,7 @@ export interface InternalMcpDeps {
   policyRefusal(name: string, server: StoredMcpServer): string | undefined;
   /** A team that uses only the servers its admins add: no server is added from a chat, whoever asks. */
   addRefusal?(): string | undefined;
-  signOut(name: string, url: string): Promise<void>;
+  signOut(name: string, url: string): Promise<unknown>;
   /** The person this turn acts for, testing their own connection to a personal server. */
   testAs(name: string, url: string): { oauth: McpOAuthManager; key?: { header: string; value: string } } | null;
   /** `server`: the name the redeemed keys are for. A ref kept in the Vault comes back as a `vault:<id>` pointer, never its value. */

@@ -45,7 +45,7 @@ function harness({ cloudInvites = true, serverDials = true, serverAnswersAs = SE
   return { the, asked, make, server, mine, look };
 }
 
-test("with the flags off, or not known yet, and nothing brokered, nothing is asked anywhere", async () => {
+test("with the switch off, or not known yet, and nothing brokered, nothing is asked anywhere", async () => {
   const { asked, make, look } = harness();
   const links = make();
   await look(links, { on: false });
