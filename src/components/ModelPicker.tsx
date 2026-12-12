@@ -808,16 +808,11 @@ export function ModelPicker({
                             {isGlmInstance(railInstance) && !official.length ? t("apiInstances.glmNoModels") : t("model.noMatch", { query: query.trim() })}
                           </div>
                         )}
-                        {!query && !showAll && official.length > compactOfficial.length && (
-                          <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                            <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: official.length })}</span>
-                            <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
-                          </button>
-                        )}
-                        {!query && showAll && official.length > COMPACT_MODEL_COUNT && (
-                          <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                            <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span>
-                            <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
+                        {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
+                        {!query && official.length > compactOfficial.length && (
+                          <button type="button" data-menu-row onClick={() => setShowAll(!showAll)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                            <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: official.length })}</span>
+                            {showAll ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
                           </button>
                         )}
                       </>

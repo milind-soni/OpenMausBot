@@ -207,14 +207,11 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
             {listed.map((option) => <ModelRow key={option.id} option={option} current={option.id === currentId} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />)}
             {listed.length === 0 && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
-            {!query && !showAll && options.length > suggested.length && (
-              <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: options.length })}</span><ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
-              </button>
-            )}
-            {!query && showAll && options.length > COMPACT_MODEL_COUNT && (
-              <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span><ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
+            {/* One button for both ways, so it keeps the keyboard focus when pressed. */}
+            {!query && options.length > suggested.length && (
+              <button type="button" data-menu-row onClick={() => setShowAll(!showAll)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
+                <span className="min-w-0 flex-1 truncate">{showAll ? t("model.showSuggested") : t("model.showAll", { count: options.length })}</span>
+                {showAll ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" /> : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
               </button>
             )}
           </div>

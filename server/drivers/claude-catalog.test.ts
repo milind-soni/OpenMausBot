@@ -18,8 +18,8 @@ describe("readClaudeModelCatalog", () => {
     expect(readClaudeModelCatalog({ HOME: join(tmpdir(), "omb-claude-missing-home") })).toEqual(STATIC_CLAUDE_MODELS);
     expect(STATIC_CLAUDE_MODELS.options).toEqual(expect.arrayContaining([
       { id: "claude-fable-5-2", label: "Claude Fable 5.2", contextWindow: 1_000_000 },
-      { id: "claude-fable-5-1", label: "Claude Fable 5.1" },
-      { id: "claude-fable-5", label: "Claude Fable 5" },
+      { id: "claude-fable-5-1", label: "Claude Fable 5.1", older: true },
+      { id: "claude-fable-5", label: "Claude Fable 5", older: true },
     ]));
     const ids = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
     expect(STATIC_CLAUDE_MODELS.options[ids.indexOf("claude-opus-5-5")]).toEqual({
@@ -53,8 +53,8 @@ describe("readClaudeModelCatalog", () => {
     const ids = STATIC_CLAUDE_MODELS.options.map((option) => option.id);
     const older = ["claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-4-6"];
     expect(ids.slice(-older.length)).toEqual(older);
-    expect(STATIC_CLAUDE_MODELS.options.find((option) => option.id === "claude-opus-4-8")).toEqual({ id: "claude-opus-4-8", label: "Claude Opus 4.8" });
-    expect(STATIC_CLAUDE_MODELS.options.find((option) => option.id === "claude-sonnet-4-6")).toEqual({ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" });
+    expect(STATIC_CLAUDE_MODELS.options.find((option) => option.id === "claude-opus-4-8")).toEqual({ id: "claude-opus-4-8", label: "Claude Opus 4.8", older: true });
+    expect(STATIC_CLAUDE_MODELS.options.find((option) => option.id === "claude-sonnet-4-6")).toEqual({ id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", older: true });
   });
 
   it("lists ANTHROPIC_MODEL from the instance environment when settings are missing", () => {
