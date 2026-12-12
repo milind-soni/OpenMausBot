@@ -774,6 +774,31 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     expect(preferredOpenCodeModel([], null)).toBe("");
   });
 
+  it("keeps price metadata on the list that stands in when both probes fail", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-standin-prices-"));
+    const costs = JSON.stringify({
+      "opencode/big-pickle": { input: 0, output: 0 },
+      "anthropic/claude-sonnet-5": { input: 3, output: 15 },
+    });
+    try {
+      const priced = await discoverOpenCodeModels({
+        ...process.env, HOME: scratch,
+        FAKE_ACP_MODELS: "anthropic/claude-sonnet-5,opencode/big-pickle",
+        FAKE_ACP_MODEL_COSTS: costs,
+      }, FAKE_CLI);
+      expect(priced.default).toBe("opencode/big-pickle");
+      const stoodIn = await discoverOpenCodeModels({ ...process.env, HOME: scratch }, FAKE_CLI);
+      expect(stoodIn).not.toBe(priced);
+      expect(preferredOpenCodeModel(
+        ["anthropic/claude-sonnet-5", "opencode/big-pickle"],
+        "anthropic/claude-sonnet-5",
+        stoodIn,
+      )).toBe("opencode/big-pickle");
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
   it("builds the catalog from ACP and adds OpenCode 1's metadata", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-discover-"));
     try {
@@ -828,8 +853,20 @@ describe("OpenCode catalog discovery from the ACP session", () => {
       expect(full.options.some((option) => option.id === "opencode-go/minimax-m3")).toBe(true);
       // OpenCode 2's shared service can answer before its catalog refetch has reached Go: the partial read keeps the
       // earlier Go models instead of hiding the provider.
-      const partial = await discoverOpenCodeModels({ ...goEnv, FAKE_ACP_MODELS: "opencode/big-pickle" }, FAKE_CLI);
+      const partial = await discoverOpenCodeModels({
+        ...goEnv,
+        FAKE_ACP_MODELS: "opencode/big-pickle",
+        FAKE_ACP_MODEL_COSTS: JSON.stringify({
+          "opencode/big-pickle": { input: 0, output: 0 },
+          "anthropic/claude-sonnet-5": { input: 3, output: 15 },
+        }),
+      }, FAKE_CLI);
       expect(partial.options.map((option) => option.id)).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
+      expect(preferredOpenCodeModel(
+        ["anthropic/claude-sonnet-5", "opencode/big-pickle"],
+        "anthropic/claude-sonnet-5",
+        partial,
+      )).toBe("opencode/big-pickle");
       // Saved for the next start as unconfirmed, so that start reads the catalog again.
       const cacheId = `opencode-go-hold-${process.pid}`;
       try {

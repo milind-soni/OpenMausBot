@@ -26,7 +26,7 @@ import {
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
-import { unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
+import { carryModelReadMarks, modelReadFailed, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
@@ -271,6 +271,8 @@ function withHeldGoModels(
   if (!held.length) return catalog;
   // The startup cache asks about the very object it is handed, so the merged copy is the one marked.
   const merged = { ...catalog, options: [...catalog.options, ...held] };
+  const prices = catalogPrices.get(catalog);
+  if (prices) catalogPrices.set(merged, prices);
   unconfirmedModelCatalog(merged);
   return merged;
 }
@@ -312,8 +314,14 @@ export async function discoverOpenCodeModels(
     catalog = pricedCatalog(metadata.options, metadata);
   }
   if (!catalog) {
+    // Neither probe answered: the earlier list stands in, marked so a caller waiting on an edit reads again later.
     const previous = lastSuccessfulCatalog.get(cli);
-    return previous ? { ...previous } : NO_MODELS;
+    const stoodIn = previous ? { ...previous } : { ...NO_MODELS };
+    const prices = previous && catalogPrices.get(previous);
+    if (prices) catalogPrices.set(stoodIn, prices);
+    modelReadFailed(stoodIn);
+    unconfirmedModelCatalog(stoodIn);
+    return stoodIn;
   }
   const previous = lastSuccessfulCatalog.get(cli);
   if (previous) catalog = withHeldGoModels(catalog, previous, environment);
@@ -396,6 +404,14 @@ function withholdProviderKeysWhenManaged(
 function opencodeConfigDir(env: Record<string, string | undefined>): string {
   const home = env.HOME || env.USERPROFILE || homedir();
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
+}
+
+function openCodeConfigMtimeMs(env: Record<string, string | undefined>): number | undefined {
+  try {
+    return statSync(join(opencodeConfigDir(env), "opencode.json")).mtimeMs;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Upsert an openai-compatible provider so OpenCode can select host/model. */
@@ -788,13 +804,7 @@ const support = (
     promptUnreachedModel: openCodePromptUnreachedModel,
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog),
     describeAccountError: describeOpenCodeAccountError,
-    modelConfigMtimeMs: (env) => {
-      try {
-        return statSync(join(opencodeConfigDir(env), "opencode.json")).mtimeMs;
-      } catch {
-        return undefined;
-      }
-    },
+    modelConfigMtimeMs: openCodeConfigMtimeMs,
     resolveModels: async (environment, config, instanceId, fresh, allowEnv) => {
       priceCatalog = undefined;
       generation++;
@@ -804,7 +814,9 @@ const support = (
         await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now });
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
-        return mergeLocalInject(catalog, environment);
+        const merged = await mergeLocalInject(catalog, environment);
+        carryModelReadMarks(catalog, merged);
+        return merged;
       } finally {
         generation++;
         priceCatalog = catalog;
@@ -901,7 +913,10 @@ export function createOpenCodeDriver(
       const instance = await createAcpDriver(support(discover, ownAccess, schedule)).create(input);
       const dispose = instance.dispose.bind(instance);
       instance.dispose = async () => { disposed = true; await dispose(); };
-      keepOpenCodeModelsFresh(instance, input.instanceId, schedule);
+      instance.prepareModelList = keepOpenCodeModelsFresh(instance, input.instanceId, {
+        ...schedule,
+        configMtimeMs: () => openCodeConfigMtimeMs({ ...process.env, ...input.environment }),
+      });
       const read = instance.snapshot.bind(instance);
       instance.snapshot = async () => {
         const snapshot = await read();
