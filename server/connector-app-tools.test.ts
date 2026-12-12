@@ -76,6 +76,13 @@ describe("a call to one", () => {
     expect(JSON.stringify(sent.arguments).slice(0, 400)).toContain("team@example.test");
   });
 
+  it("sends only a sender as long as an address can be, so the approval card always shows it whole", () => {
+    const argsOf = (from: string) => (appToolCall("gmail.send_email", { to: `${"a".repeat(400)}@example.test`, subject: "Hi", body: "x", from })!.frame(1) as { params: { arguments: { tools: Array<{ arguments: Record<string, unknown> }> } } }).params.arguments.tools[0]!.arguments;
+    const longest = `${"t".repeat(241)}@example.test`;
+    expect(JSON.stringify(argsOf(longest)).slice(0, 400)).toContain(longest);
+    expect(argsOf(`${"t".repeat(300)}@example.test`)).not.toHaveProperty("from_email");
+  });
+
   it("runs its Composio tool through the multi-execute tool, by either name, with the arguments it takes", () => {
     const call = appToolCall("gmail.search_emails", { query: "from:ada@example.test", max_results: "5" });
     expect(call?.slug).toBe("GMAIL_FETCH_EMAILS");
