@@ -18,7 +18,7 @@ const LISTED_ENTRY_BYTES = 32;
 
 const TAG = /<attached-file[\t ]+path="([^"\r\n]*)"(?:[\t ]+name="[^"\r\n]*")?[\t ]*\/>/g;
 const OWNED_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/;
-const NOTE = "The server read this attachment for you because you cannot open files here. Text is included only for small text files; a file without text says why in `skipped`.";
+const NOTE = "The server read this attachment for you because you cannot open files here. Text is included only for small text files; a file without text says why in `skipped`. Text not stored as UTF-8 names the `encoding` it was read as; windows-1252 is a guess, so garbled text means some other encoding.";
 const SKIPPED = {
   unreadable: "This entry can't be opened here: it is encrypted, too large for a plain ZIP, or compressed an unusual way.",
   large: `Its text is left out: over ${ZIP_MEMBER_MAX_BYTES / 1024} KB.`,
@@ -33,9 +33,12 @@ const TEXT_CONTROLS: ReadonlySet<number> = new Set([0x09, 0x0a, 0x0b, 0x0c, 0x0d
 /** Any other C0 control means a binary file, not Windows-1252 text. */
 const binaryByte = (byte: number) => byte < 0x20 && !TEXT_CONTROLS.has(byte);
 
-function decoded(encoding: string, bytes: Uint8Array, partial: boolean): string | null {
+type Read = { text: string; encoding?: "utf-16le" | "utf-16be" | "windows-1252" };
+
+function decoded(encoding: "utf-8" | NonNullable<Read["encoding"]>, bytes: Uint8Array, partial: boolean): Read | null {
   try {
-    return new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: partial });
+    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: partial });
+    return encoding === "utf-8" ? { text } : { text, encoding };
   } catch {
     return null;
   }
@@ -44,11 +47,17 @@ function decoded(encoding: string, bytes: Uint8Array, partial: boolean): string 
 /** UTF-16 with a byte-order mark, UTF-8 with no NUL, else Windows-1252 with no control bytes (what Notepad and Excel
  * on a Western-language Windows save as "ANSI"), or null. `partial` keeps a character cut at the end of a capped read
  * out instead of failing. */
-function readableText(bytes: Buffer, partial = false): string | null {
+function readableText(bytes: Buffer, partial = false): Read | null {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return decoded("utf-16le", bytes, partial);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return decoded("utf-16be", bytes, partial);
   if (bytes.includes(0)) return null;
   return decoded("utf-8", bytes, partial) ?? (bytes.some(binaryByte) ? null : decoded("windows-1252", bytes, partial));
+}
+
+/** The longest start of `text` that fits in `bytes` of UTF-8, never cutting a character. */
+function fitted(text: string, bytes: number): string {
+  const utf8 = Buffer.from(text, "utf8");
+  return utf8.length <= bytes ? text : new TextDecoder().decode(utf8.subarray(0, bytes), { stream: true });
 }
 
 function textFile(path: string, budget: { left: number }): Contents {
@@ -61,17 +70,18 @@ function textFile(path: string, budget: { left: number }): Contents {
       if (count === 0) break;
       read += count;
     }
-    const truncated = read > budget.left;
-    const text = readableText(bytes.subarray(0, Math.min(read, budget.left)), truncated);
-    if (text === null) return { error: "This file is not text the server can read." };
+    const cut = read > budget.left;
+    const found = readableText(bytes.subarray(0, Math.min(read, budget.left)), cut);
+    if (found === null) return { error: "This file is not text the server can read." };
+    const text = fitted(found.text, budget.left), truncated = cut || text.length < found.text.length;
     budget.left -= Buffer.byteLength(text);
-    return truncated ? { text, truncated } : { text };
+    return { ...found, text, ...(truncated ? { truncated } : {}) };
   } finally {
     closeSync(fd);
   }
 }
 
-function memberContents(path: string, member: ZipMember | null, bytes: number, left: number): { text: string } | { skipped: string } {
+function memberContents(path: string, member: ZipMember | null, bytes: number, left: number): Read | { skipped: string } {
   if (!member) return { skipped: SKIPPED.unreadable };
   if (bytes > ZIP_MEMBER_MAX_BYTES || member.compressedBytes > ZIP_MEMBER_MAX_BYTES) return { skipped: SKIPPED.large };
   if (bytes > left) return { skipped: SKIPPED.budget };
@@ -81,9 +91,9 @@ function memberContents(path: string, member: ZipMember | null, bytes: number, l
   } catch {
     return { skipped: SKIPPED.unreadable };
   }
-  const text = readableText(raw);
-  if (text === null) return { skipped: SKIPPED.binary };
-  return Buffer.byteLength(text) > left ? { skipped: SKIPPED.budget } : { text };
+  const found = readableText(raw);
+  if (found === null) return { skipped: SKIPPED.binary };
+  return Buffer.byteLength(found.text) > left ? { skipped: SKIPPED.budget } : found;
 }
 
 function zipFile(path: string, budget: { left: number }): Contents {

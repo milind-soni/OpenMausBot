@@ -104,9 +104,22 @@ describe("withAttachmentContents", () => {
       { name: "testes/teste4.txt", data: words },
     ]);
     const [contents] = envelopes(run(tag(ZIP)));
-    expect(contents.files.map((file: { text?: string }) => file.text)).toEqual([words, words, words, words]);
+    expect(contents.files.map(({ text, encoding }: { text?: string; encoding?: string }) => [text, encoding])).toEqual([
+      [words, "windows-1252"], [words, "utf-16le"], [words, "utf-16be"], [words, undefined],
+    ]);
     writeFileSync(join(uploads, "11111111-2222-4333-8444-555555555555.txt"), Buffer.from(words, "latin1"));
-    expect(envelopes(run(tag("11111111-2222-4333-8444-555555555555.txt")))[0].text).toBe(words);
+    expect(envelopes(run(tag("11111111-2222-4333-8444-555555555555.txt")))[0]).toEqual(expect.objectContaining({ text: words, encoding: "windows-1252" }));
+  });
+
+  it("keeps Windows-1252 text inside the budget once it grows into UTF-8", () => {
+    writeFileSync(join(uploads, "11111111-2222-4333-8444-555555555555.txt"), Buffer.alloc(64 * 1024, 0xe9));
+    zip([{ name: "late.txt", data: "LATE" }]);
+    const [txt, late] = envelopes(run(`${tag("11111111-2222-4333-8444-555555555555.txt")}\n${tag(ZIP)}`));
+    expect(late.files).toEqual([{ path: "late.txt", bytes: 4, text: "LATE" }]);
+    expect(txt.truncated).toBe(true);
+    expect(txt.text).toMatch(/^é+$/);
+    const zipSpent = Buffer.byteLength("late.txt") + 32 + Buffer.byteLength("LATE");
+    expect(Buffer.byteLength(txt.text)).toBe(64 * 1024 - zipSpent - ((64 * 1024 - zipSpent) % 2));
   });
 
   it("says a member's text was left out when the message's budget is spent", () => {
