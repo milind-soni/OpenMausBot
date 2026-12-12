@@ -61,6 +61,15 @@ export class SseFrames {
     if (value?.trim() === "[DONE]") this.flush(frames);
     this.lines.push(line);
     this.held += line.length + 1;
+    if (this.held > this.maxChars) throw new ChatProtocolError("provider stream frame exceeded the size limit");
+    // A provider's `error:` line (llama.cpp) is read when it arrives, not when a blank line follows it.
+    if (line.startsWith("error:")) {
+      this.lines.pop();
+      this.flush(frames);
+      frames.push(line);
+      this.reset();
+      return;
+    }
     if (value === undefined) return;
     this.data.push(value);
     const joined = this.data.join("\n").trim();

@@ -63,3 +63,14 @@ it("takes data lines one at a time when they do not join into one JSON value", (
   expect(atEnd.push('data: {"cut\ndata: {"n":2')).toEqual([]);
   expect(atEnd.end()).toEqual(['data: {"cut', 'data: {"n":2']);
 });
+
+it("gives out an error line at once on a stream left open", () => {
+  const frames = new SseFrames(1_000);
+  expect(frames.push('error: {"code":429,"message":"busy"}\n')).toEqual(['error: {"code":429,"message":"busy"}']);
+  expect(frames.tail).toBe("");
+});
+
+it("refuses an event over the limit even when its last line completes it in the same read", () => {
+  const frames = new SseFrames(20);
+  expect(() => frames.push(`data: {"text":"${"x".repeat(40)}"}\n`)).toThrow("provider stream frame exceeded the size limit");
+});
