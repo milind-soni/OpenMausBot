@@ -83,6 +83,15 @@ const type = (value: string) => {
   });
 };
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+/** This Mac app's own Point and ask bridge, as the Settings switch uses it. */
+function pointBridge(start: { available: boolean; enabled: boolean }) {
+  let now = { ...start, accessibility: true };
+  const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
+  vi.stubGlobal("ogb", { pointAndAsk: bridge });
+  return bridge;
+}
+const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+
 function openPlus() {
   click(plus());
   expect(popover()).not.toBeNull();
@@ -151,6 +160,19 @@ describe("the Advanced composer in a bot chat", () => {
     expect(keys()).toEqual(["attach", "goal", "place", "approval", "call:turns", "call:live"]);
     expect(item("approval")!.textContent).toContain("Before Atlas acts");
     expect(item("place")!.textContent).toContain("Works on");
+  });
+
+  it("holds Show and tell after Work until done on this Mac's own app; choosing it keeps Point and ask on and shows the gesture", async () => {
+    const bridge = pointBridge({ available: true, enabled: true });
+    render({ bot });
+    await settle();
+    openPlus();
+    expect(keys()).toEqual(["attach", "goal", "show-and-tell", "place", "approval", "call:turns", "call:live"]);
+    click(item("show-and-tell"));
+    await settle();
+    expect(bridge.set).not.toHaveBeenCalled();
+    expect(localStorage.getItem("openmausbot.pointBot.v1")).toBe(bot.id);
+    expect(container.querySelector("[data-show-and-tell-hint]")?.textContent).toBe("Hold ⌃⌥ and point at anything");
   });
 
   it("attaches through the file picker", () => {

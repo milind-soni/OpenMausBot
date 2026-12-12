@@ -3463,6 +3463,8 @@
   "devs.report.fixedComing": "Bug report · Fixed in {version}, coming in your next update",
   "devs.report.fixed": "Bug report · Fixed in {version}",
   "devs.report.tryAgain": "Fixed in {version}. Want to try again?",
+  "composer.showAndTell": "Show and tell",
+  "composer.showAndTell.hint": "Hold ⌃⌥ and point at anything",
   "composer.attachFiles": "Attach files",
   "composer.goal.aria": "Finish together",
   "composer.goal.soloAria": "Work until done",
