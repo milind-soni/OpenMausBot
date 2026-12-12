@@ -2,7 +2,7 @@
 // pointer shows beside yours, and a trail follows it as it moves; let go and the capture lands as a chip in a small
 // input there, to ask about.
 import { spawn as spawnProcess } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -42,6 +42,31 @@ export function takePicture(file, dir, { read = readFileSync, real = realpathSyn
   }
 }
 
+const PICTURE_FOLDER = /^omb-point-(\d+)-/;
+
+/** Whether a process is running (one this user may not signal is). */
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+/** Picture folders an earlier run left behind (it crashed or was killed before it could remove its own): each is named
+ * for the app process that made it, and only those whose process is gone are removed. */
+export function sweepPictureFolders(tmpdir, { alive = running, list = readdirSync, remove = rmSync, own = process.pid } = {}) {
+  let names = [];
+  try { names = list(tmpdir); } catch { return; }
+  for (const name of names) {
+    const pid = Number(PICTURE_FOLDER.exec(name)?.[1]);
+    if (pid && pid !== own && !alive(pid)) {
+      try { remove(path.join(tmpdir, name), { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
 export const POINT_AND_ASK_UNAVAILABLE = Object.freeze({ available: false, enabled: false, accessibility: false });
 
 /** The helper is built for macOS 14 and later. `version`: Electron's process.getSystemVersion(), such as "14.6.1". */
@@ -65,23 +90,30 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
 /**
  * `available()`: this computer's own app, at home here. `request(route, init)`: this computer's server, as its owner.
  * `origin()`: the origin the app's own page loads from. `isTrusted()`: whether macOS lets this app use Accessibility.
- * `openAccessibility()`: its pane in System Settings.
+ * `openAccessibility()` and `openScreenRecording()`: their panes in System Settings. `openExternal(url)`: a web link from a
+ * reply, in the person's browser.
  */
-export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
+export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
   t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir() }) {
   let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
-  let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null;
+  let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
+  /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
+  const numbers = new Map();
   const devArgs = pointerDevArgs(env, packaged);
 
-  /** A folder only this user reads, made when the helper first starts and removed when Point and ask stops. */
-  const pictureDir = () => (pictures ??= mkdtempSync(path.join(tmpdir, "omb-point-")));
+  /** A folder only this user reads, made when the helper first starts and removed when Show and tell stops. */
+  const pictureDir = () => {
+    if (!swept) { swept = true; sweepPictureFolders(tmpdir, { own: ownerPid }); }
+    return (pictures ??= mkdtempSync(path.join(tmpdir, `omb-point-${ownerPid}-`)));
+  };
   const dropPictures = () => {
     if (pictures) rmSync(pictures, { recursive: true, force: true });
     pictures = null;
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal,
+    onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {
         look = {
@@ -99,7 +131,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     },
   });
   const route = createPointRoute({
-    BrowserWindow, origin, setTimer, clearTimer, cardOpen: () => card.isOpen(),
+    BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
     toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view) },
   });
   const helper = createPointerHelper({
@@ -107,6 +139,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     onStart: () => {
       helper.send("strings", { needsAccess: t("native.point.needsAccess"), allow: t("native.point.allow") });
       helper.send("look", look);
+      numbers.clear();
+      if (cardWindow) helper.send("exclude", { windows: [cardWindow] });
       try {
         helper.send("pictures", { directory: pictureDir() });
       } catch (error) {
@@ -128,15 +162,23 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "screen-access":
           screenRecording = event.screenRecording;
           card.send("point-card:access", { screenRecording, asked: true });
+          // macOS asks only once: after a no, its pane in System Settings is the only way to grant it.
+          if (!screenRecording) openScreenRecording();
           // A running helper may not see a new grant: a fresh one does.
           if (screenRecording) helper.restart();
           break;
-        case "capture":
-          route.capture(event, { id: event.id, pick: screenPick(event), app: event.app?.name ?? null, icon: event.icon ?? null });
+        case "capture": {
+          const id = ++captures;
+          numbers.set(event.id, id);
+          route.capture(event, { id, pick: screenPick(event), app: event.app?.name ?? null, icon: event.icon ?? null });
           break;
+        }
         case "picture": {
+          const id = numbers.get(event.id);
+          numbers.delete(event.id);
           const bytes = event.file && pictures ? takePicture(event.file, pictures) : null;
-          route.picture(bytes ? { id: event.id, bytes, width: event.width, height: event.height } : { id: event.id, error: event.error ?? "failed", asked: askedScreen });
+          if (id === undefined) break;
+          route.picture(bytes ? { id, bytes, width: event.width, height: event.height } : { id, error: event.error ?? "failed", asked: askedScreen });
           break;
         }
         case "escape":

@@ -50,13 +50,24 @@ export function cardBounds(anchor, displays, size = POINT_CARD, side = null) {
 }
 
 /**
- * The Point and ask input and its little chat: a panel that takes typing without bringing this app forward
+ * The Show and tell input and its little chat: a panel that takes typing without bringing this app forward
  * (Electron/macOS: a "panel" window is an NSPanel that does not activate its app, so focus() makes it key and leaves the
  * front app in front). It loads `url()` in the default session, the one the app's own page uses, and is kept out of
  * screenshots unless `capturable` (development only). `takesFocus`: false only for simulated holds in development, so a
  * check never takes the keys from whoever is typing. `onMessage(channel, value)`: the page's other messages.
+ * `onWindow(id)`: the window's number, each time one is made, to leave it out of pictures. `openExternal(url)`: a reply's
+ * web link.
  */
-export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, capturable = false, takesFocus = true, log = () => {} }) {
+const webLink = (link) => {
+  try {
+    const parsed = new URL(link);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+};
+
+export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, capturable = false, takesFocus = true, log = () => {} }) {
   let win = null, loaded = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false;
   const outbox = [];
@@ -122,8 +133,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     target.setAlwaysOnTop(true, "screen-saver");
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
     target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-    target.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    target.webContents.on("will-navigate", event => event.preventDefault());
+    // A web link in a reply opens in the person's browser; the page itself never goes anywhere.
+    target.webContents.setWindowOpenHandler(({ url: link }) => { if (webLink(link)) openExternal(link); return { action: "deny" }; });
+    target.webContents.on("will-navigate", (event, link) => { event.preventDefault(); if (webLink(link)) openExternal(link); });
     target.webContents.on("did-finish-load", () => {
       if (win !== target) return;
       loaded = true;
@@ -171,6 +183,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
       if (win === target) win = null;
     });
     target.loadURL(url()).catch(error => log(`point input did not load: ${error?.message ?? error}`));
+    // Electron: a window's media source id is "window:<CGWindowID>:0"; the helper leaves that window out of pictures.
+    const id = Number(String(target.getMediaSourceId?.() ?? "").split(":")[1]);
+    if (Number.isInteger(id) && id > 0) onWindow(id);
     return target;
   }
 

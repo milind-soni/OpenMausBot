@@ -2,11 +2,13 @@
 // the page's own picks.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Attachment } from "./composer-attachments";
-import { draftAttachmentNames, useDraftFileOffers } from "./drafts";
+import { draftAttachmentNames, hasDraftComposer, offerDraftFiles, useDraftFileOffers } from "./drafts";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
-import type { ScreenPick } from "../../shared/screen-pick";
+import type { PointCaptureView, PointMainMessage, PointPictureView } from "../../shared/point-and-ask";
+import { sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import { pictureName } from "./point-chat";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
 
@@ -79,9 +81,11 @@ export function picturesForSend<A extends Attachment>(threadId: string, attachme
 }
 
 /** The message box's side of a pick's picture: it takes the picture as if the person picked it, unless the pick's chip
- * was removed while the picture was on its way, and tells the pick which pictures it took. */
+ * was removed while the picture was on its way, and tells the pick which pictures it took. A single bot's message box
+ * also takes Show and tell's captures while it shows. */
 export function usePickPictureIntake(draftId: string, threadId: string,
   intake: (files: File[], keep: (attachment: Attachment) => boolean) => Promise<Attachment[]>): void {
+  usePointCaptureIntake(draftId, threadId);
   const latest = useRef(intake);
   useEffect(() => { latest.current = intake; });
   useDraftFileOffers(draftId, useCallback(async (files: File[]) => {
@@ -130,4 +134,82 @@ export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ ki
     fits,
     restore: () => { if (!fits()) return; points?.restore(); browser?.restore(); },
   };
+}
+
+interface CaptureTarget {
+  draftId: string;
+  threadId: string;
+}
+
+/** Single bots' message boxes mounted now, the latest last. */
+const captureTargets: CaptureTarget[] = [];
+/** A taken capture's chip, by the capture's number, until its picture arrives or the input takes it after all. */
+const takenCaptures = new Map<number, { target: CaptureTarget; chip: string; name: string }>();
+let stopCaptures: (() => void) | null = null;
+
+const chipElement = (id: string) => (typeof document === "undefined" ? null : document.querySelector(`[data-pick-id="${CSS.escape(id)}"]`));
+
+/** Whether the person can see this chip now: the page shows and the chip has a place on it. */
+function chipShown(id: string): boolean {
+  const element = chipElement(id);
+  if (!element || document.visibilityState !== "visible") return false;
+  const box = element.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < window.innerHeight && box.left < window.innerWidth;
+}
+
+/** Whether a single bot's message box that can be seen took the capture as a chip. A chip nobody would see is taken
+ * back, so the capture goes to the input instead and never vanishes. */
+export async function takeCapture(view: PointCaptureView): Promise<boolean> {
+  const target = [...captureTargets].reverse().find((each) => hasDraftComposer(each.draftId));
+  if (!target) return false;
+  const same = browserPicksFor(target.threadId).find((each) => each.kind === "screen" && sameScreenPick(each, view.pick));
+  if (same) return chipShown(same.id);
+  const name = pictureName({ id: view.id, app: `${view.app ?? ""}-${randomUuid().slice(0, 6)}` });
+  const chip = addBrowserPick(target.threadId, { ...view.pick, picture: name });
+  if (!chip) return false;
+  // The chip is drawn on the next render.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  if (!chipShown(chip.id)) {
+    removeBrowserPick(target.threadId, chip.id);
+    return false;
+  }
+  takenCaptures.set(view.id, { target, chip: chip.id, name });
+  return true;
+}
+
+/** The picture of a taken capture joins the message while its chip is there. A capture with no picture keeps its chip
+ * alone: a send names only the pictures the message carries. */
+export async function takeCapturePicture(picture: PointPictureView): Promise<void> {
+  const taken = takenCaptures.get(picture.id);
+  takenCaptures.delete(picture.id);
+  if (!taken || !("bytes" in picture) || !browserPicksFor(taken.target.threadId).some((each) => each.id === taken.chip)) return;
+  await offerDraftFiles(taken.target.draftId, [new File([new Uint8Array(picture.bytes)], taken.name, { type: "image/jpeg" })]);
+}
+
+function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
+  if (message.kind === "capture") return takeCapture(message.value);
+  if (message.kind === "picture") void takeCapturePicture(message.value);
+  else {
+    const taken = takenCaptures.get(message.value.id);
+    takenCaptures.delete(message.value.id);
+    if (taken) removeBrowserPick(taken.target.threadId, taken.chip);
+  }
+  return false;
+}
+
+/** A single bot's message box takes captures while it is mounted; a room's never does (its drafts are `group:`). */
+export function usePointCaptureIntake(draftId: string, threadId: string): void {
+  useEffect(() => {
+    const bridge = typeof window === "undefined" ? undefined : window.ogb?.pointCaptures;
+    if (!bridge || !threadId || !draftId.startsWith("bot:")) return;
+    const target = { draftId, threadId };
+    captureTargets.push(target);
+    stopCaptures ??= bridge(heardCapture);
+    return () => {
+      captureTargets.splice(captureTargets.indexOf(target), 1);
+      if (captureTargets.length) return;
+      stopCaptures?.();
+      stopCaptures = null;
+    };
+  }, [draftId, threadId]);
 }

@@ -34,9 +34,13 @@ export type PointCardMessage =
   /** The input closed: the next capture starts afresh. */
   | { kind: "reset"; value: undefined };
 
-/** `window.ogb.pointCaptures`: the callback hears each capture and picture while this app's window is in front, and
- * returns true when the open conversation's message box took a capture; one it did not take goes to the input. */
-export type PointCapturesBridge = (callback: (message: Extract<PointCardMessage, { kind: "capture" | "picture" }>) => boolean) => () => void;
+/** What `window.ogb.pointCaptures` hears: a capture, its picture, or `drop` for a capture the input took after all. */
+export type PointMainMessage = Extract<PointCardMessage, { kind: "capture" | "picture" }> | { kind: "drop"; value: { id: number } };
+
+/** `window.ogb.pointCaptures` (this app's own page only): the callback hears each capture and picture while this app's
+ * window is in front, and answers true only once a single bot's message box that can be seen took a capture as a chip;
+ * any other answer, or none in time, sends the capture to the input. */
+export type PointCapturesBridge = (callback: (message: PointMainMessage) => boolean | Promise<boolean>) => () => void;
 
 /** `window.pointCard`, the input page's own bridge (electron/point-preload.cjs). */
 export interface PointCardBridge {

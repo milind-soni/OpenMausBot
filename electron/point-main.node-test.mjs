@@ -4,7 +4,7 @@ import test from "node:test";
 import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createPointAndAsk, pointerDevArgs, pointerSupported, takePicture } from "./point-main.mjs";
+import { createPointAndAsk, pointerDevArgs, pointerSupported, sweepPictureFolders, takePicture } from "./point-main.mjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { captureAnchor, cardBounds, displayFor, POINT_CARD } from "./point-panels.mjs";
 import { parsePointerLine, pointerCommand, screenPick } from "./point-protocol.mjs";
@@ -219,7 +219,7 @@ test("a helper that cannot be found or built is asked for again later", async ()
 });
 
 function harness({ flag = true, available = true, trusted = false } = {}) {
-  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
+  const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
   h.spawned = spawned;
@@ -229,7 +229,7 @@ function harness({ flag = true, available = true, trusted = false } = {}) {
     constructor(options) {
       Object.assign(this, { options, destroyed: false, visible: false, bounds: null, focused: 0, protectedContent: false, shown: 0 });
       this.events = new EventEmitter();
-      this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler() {} });
+      this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler: handler => { this.webContents.windowOpen = handler; } });
       h.windows.push(this);
     }
     on(...args) { this.events.on(...args); }
@@ -246,6 +246,7 @@ function harness({ flag = true, available = true, trusted = false } = {}) {
     loadURL(url) { this.url = url; return Promise.resolve(); }
     isDestroyed() { return this.destroyed; }
     destroy() { this.destroyed = true; }
+    getMediaSourceId() { return "window:4821:0"; }
   }
   h.point = createPointAndAsk({
     BrowserWindow: FakeBrowserWindow,
@@ -265,6 +266,8 @@ function harness({ flag = true, available = true, trusted = false } = {}) {
     setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: () => 0,
     t: key => `t:${key}`,
     openLink: link => h.links.push(link),
+    openExternal: link => h.external.push(link),
+    openScreenRecording: () => { h.screenPane += 1; },
     tmpdir: h.tmp, env: {}, packaged: true,
   });
   h.helper = () => spawned.at(-1)?.proc;
@@ -384,6 +387,7 @@ test("a capture lands in the input under it in the app's own session; more captu
   assert.equal(pictureChannel, "point-card:picture");
   assert.equal(String(picture.bytes), "jpeg");
   assert.equal(existsSync(path.join(dir, "screen-1-9.jpg")), false);
+  h.helper().say({ ...CAPTURE, id: 2 });
   h.helper().say({ type: "picture", id: 2, file: "/etc/passwd", width: 1, height: 1 });
   assert.deepEqual(card.webContents.sent.at(-1), ["point-card:picture", { id: 2, error: "failed", asked: false }]);
 
@@ -482,6 +486,90 @@ test("with the app's own window in front, its message box takes the capture and 
   h.helper().say({ ...CAPTURE, id: 5 });
   assert.equal(sent.filter(([, kind]) => kind === "capture").length, 3, "a remote page is never told");
   h.point.close();
+});
+
+test("every capture says where it went and why; one the window cannot show, or takes too late, still reaches the input", async () => {
+  const h = harness();
+  h.point.start();
+  await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  const sent = [];
+  const main = { isDestroyed: () => false, webContents: Object.assign(new EventEmitter(), { getURL: () => "http://127.0.0.1:8799/", send: (...message) => sent.push(message) }) };
+
+  h.helper().say(CAPTURE);
+  assert.equal(card.visible, true, "with no app window in front the input opens");
+  assert.ok(h.logs.includes("point capture 1: the input (no app window in front)"));
+  card.webContents.emit("ipc-message", {}, "point-card:close");
+
+  h.front = main;
+  h.helper().say({ ...CAPTURE, id: 2 });
+  main.webContents.emit("ipc-message", {}, "point:taken", 2, false);
+  assert.equal(card.visible, true, "a window with no single bot's message box showing sends it to the input");
+  assert.ok(h.logs.includes("point capture 2: the input (the window has no single bot's message box showing)"));
+  card.webContents.emit("ipc-message", {}, "point-card:close");
+
+  h.helper().say({ ...CAPTURE, id: 3 });
+  h.clock.timers.find(timer => timer.ms === 400).run();
+  assert.equal(card.visible, true);
+  assert.ok(h.logs.includes("point capture 3: the input (no answer in 400 ms)"));
+  main.webContents.emit("ipc-message", {}, "point:taken", 3, true);
+  assert.deepEqual(sent.at(-1), ["point:main", "drop", { id: 3 }], "a chip the window added too late is taken back");
+  card.webContents.emit("ipc-message", {}, "point-card:close");
+
+  h.helper().say({ ...CAPTURE, id: 4 });
+  const cleared = h.helper().written.filter(text => text.includes('"clear"')).length;
+  main.webContents.emit("ipc-message", {}, "point:taken", 4, true);
+  assert.ok(h.logs.includes("point capture 4: the app's window (the window's message box took it)"));
+  assert.equal(h.helper().written.filter(text => text.includes('"clear"')).length, cleared + 1, "the helper knows no input is open");
+  main.webContents.getURL = () => "https://cloud.example.com/";
+  const dir = JSON.parse(h.helper().written.find(text => text.includes('"pictures"'))).directory;
+  writeFileSync(path.join(dir, "screen-4-1.jpg"), "jpeg");
+  const before = sent.length;
+  h.helper().say({ type: "picture", id: 4, file: path.join(dir, "screen-4-1.jpg"), width: 10, height: 10 });
+  assert.equal(sent.length, before, "a window that went to another page since is not sent the picture");
+  assert.equal(h.logs.some(text => /Notes|Groceries|Save/.test(text)), false, "the lines say nothing of what was pointed at");
+  h.point.close();
+});
+
+test("captures keep counting across helper restarts; the input's window is left out of pictures; Screen Recording's pane opens after a no; reply links open in the browser", async () => {
+  const h = harness();
+  h.point.start();
+  await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  assert.ok(h.helper().written.some(text => text === '{"windows":[4821],"type":"exclude"}\n'));
+  h.helper().say(CAPTURE);
+  assert.equal(card.webContents.sent.at(-1)[1].id, 1);
+  const first = h.helper();
+  h.helper().say({ type: "screen-access", screenRecording: false });
+  assert.equal(h.screenPane, 1, "macOS said no: its pane is the only way left");
+  h.helper().say({ type: "screen-access", screenRecording: true });
+  await settle();
+  assert.notEqual(h.helper(), first);
+  assert.ok(h.helper().written.some(text => text.includes('"exclude"')), "a new helper is told again");
+  h.helper().say(CAPTURE);
+  assert.equal(card.webContents.sent.at(-1)[1].id, 2, "the new helper's first capture is not the first one again");
+
+  const open = card.webContents.windowOpen({ url: "https://example.com/a" });
+  assert.deepEqual(open, { action: "deny" });
+  card.webContents.windowOpen({ url: "javascript:alert(1)" });
+  let prevented = false;
+  card.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, "http://example.org/b");
+  assert.equal(prevented, true);
+  assert.deepEqual(h.external, ["https://example.com/a", "http://example.org/b"]);
+  h.point.close();
+});
+
+test("only picture folders whose app has gone are swept", () => {
+  const removed = [];
+  sweepPictureFolders("/tmp", {
+    list: () => ["omb-point-100-abc", "omb-point-200-def", "omb-point-300-ghi", "omb-point-xyz", "other"],
+    alive: pid => pid === 200,
+    remove: target => removed.push(target),
+    own: 300,
+  });
+  assert.deepEqual(removed, [path.join("/tmp", "omb-point-100-abc")]);
 });
 
 test("an input page that fails to load is dropped, and the next capture makes a new one", async () => {

@@ -72,7 +72,7 @@ export function PointedChips({ threadId, onPictureRemoved }: {
             if (removed?.picture) onPictureRemoved?.(removed.picture);
           };
           return (
-            <span key={pick.id} data-browser-pick-chip={pick.what} title={`${where}${pick.note ? `\n${pick.note}` : ""}`} className={CHIP}>
+            <span key={pick.id} data-browser-pick-chip={pick.what} data-pick-id={pick.id} title={`${where}${pick.note ? `\n${pick.note}` : ""}`} className={CHIP}>
               <Icon size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
               {noteButton(pick.id, label, chips.length + index + 1, detail, pick.note)}
               <button type="button" onClick={remove} aria-label={t("chat.preview.removePoint", { label })} className={REMOVE}>
