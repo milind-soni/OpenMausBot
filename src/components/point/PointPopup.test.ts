@@ -1,0 +1,130 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
+import type { ScreenPick } from "../../../shared/screen-pick";
+import { setLocale } from "@/lib/i18n";
+
+const calls = vi.hoisted(() => ({ list: [] as Array<{ path: string; init?: { method?: string; body?: unknown } }>, answer: null as null | ((path: string, init?: { method?: string }) => Promise<unknown>) }));
+vi.mock("@/state/api", () => ({
+  api: (path: string, init?: { method?: string; body?: unknown }) => {
+    calls.list.push({ path, init });
+    return calls.answer!(path, init);
+  },
+}));
+
+const { PointPopup } = await import("./PointPopup");
+
+const PICK: ScreenPick = { kind: "screen", what: "spot", app: { name: "Notes" }, display: { width: 1440, height: 900 }, point: { x: 10, y: 10 } };
+const BOTS = { bots: [{ id: "scout", name: "Scout", tasks: [] }] };
+
+let hear: ((message: PointCardMessage) => void) | null;
+let host: HTMLDivElement;
+let root: Root;
+
+class FakeEvents {
+  static made: FakeEvents[] = [];
+  onmessage: ((event: { data: string }) => void) | null = null;
+  closed = false;
+  private opened: Array<() => void> = [];
+  constructor() { FakeEvents.made.push(this); setTimeout(() => { for (const run of this.opened) run(); }, 0); }
+  addEventListener(name: string, run: () => void) { if (name === "open") this.opened.push(run); }
+  close() { this.closed = true; }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
+const say = async (message: PointCardMessage) => { await act(async () => { hear!(message); }); await settle(); };
+const capture = (id: number) => say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } });
+const posts = (path: string) => calls.list.filter((call) => call.init?.method === "POST" && call.path.includes(path));
+
+async function type(words: string) {
+  const field = host.querySelector<HTMLTextAreaElement>("[data-point-field]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+const send = async () => { await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-send]")!.click(); }); await settle(); };
+
+beforeEach(() => {
+  setLocale("en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("EventSource", FakeEvents);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
+  FakeEvents.made = [];
+  calls.list = [];
+  calls.answer = (path) => Promise.resolve(path.startsWith("/api/bots?") ? BOTS : {});
+  hear = null;
+  localStorage.clear();
+  const bridge: PointCardBridge = {
+    listen: (callback) => { hear = callback; return () => { hear = null; }; },
+    close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(),
+  };
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  return act(async () => { root.render(createElement(PointPopup, { bridge })); });
+});
+afterEach(async () => {
+  await act(async () => { root.unmount(); });
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("the Show and tell input", () => {
+  it("drops everything a send still brings back once the input was closed, so the next capture starts afresh", async () => {
+    const made = deferred<unknown>();
+    calls.answer = (path) => (path.startsWith("/api/bots?") ? Promise.resolve(BOTS) : path.endsWith("/tasks") ? made.promise : Promise.resolve({}));
+    await settle();
+    await capture(1);
+    await type("what is this?");
+    await send();
+    await say({ kind: "reset", value: undefined });
+    made.resolve({ task: { threadId: "t-1" } });
+    await settle();
+    expect(posts("/messages")).toEqual([]);
+    expect(host.querySelector("[data-point-popup]")!.getAttribute("data-mode")).toBe("input");
+    expect(host.querySelectorAll("[data-point-chip]")).toHaveLength(0);
+    await capture(2);
+    expect([...host.querySelectorAll("[data-point-chip]")].map((chip) => chip.getAttribute("data-point-chip"))).toEqual(["2"]);
+    expect(host.querySelector("[data-point-popup]")!.getAttribute("data-mode")).toBe("input");
+  });
+
+  it("asks in the bot's one quiet conversation, listening before it sends; a failed send says so once and is not shown twice on retry", async () => {
+    let fail = true;
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-2" } });
+      if (path.endsWith("/messages")) return fail ? Promise.reject(new Error("down")) : Promise.resolve({});
+      return Promise.resolve({});
+    };
+    await settle();
+    await capture(1);
+    await type("what is this?");
+    await send();
+    expect(JSON.parse(String(posts("/tasks")[0]!.init!.body))).toMatchObject({ select: false, quiet: true, title: "Show and tell" });
+    expect(FakeEvents.made).toHaveLength(1);
+    expect(host.textContent).toContain("Couldn't send. Try again.");
+    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(0);
+    fail = false;
+    await send();
+    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
+    expect(posts("/tasks")).toHaveLength(1);
+  });
+
+  it("says in one line when this server has no bot to ask", async () => {
+    calls.answer = (path) => (path.startsWith("/api/bots?") ? Promise.resolve({ bots: [] }) : Promise.resolve({}));
+    await settle();
+    await capture(1);
+    expect(host.querySelector("[data-point-no-bot]")?.textContent).toBe("There is no bot here to ask yet.");
+  });
+});

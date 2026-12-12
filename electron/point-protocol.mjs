@@ -1,13 +1,15 @@
 // Electron's side of the Pointer helper's stdin/stdout protocol (native/pointer/Sources/PointerCore/Wire.swift): one
 // JSON object per line, points and rects in global display points from the top left of the main display.
 
-export const POINTER_PROTOCOL = 1;
+export const POINTER_PROTOCOL = 2;
 const TEXT_LIMIT = 200;
 const LINE_LIMIT = 64 * 1024;
+const PATH_LIMIT = 64;
+const ICON = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+const ICON_LIMIT = 48 * 1024;
 const REASONS = new Set(["key", "escape", "modifier"]);
-const SOURCES = new Set(["accessibility", "pointer"]);
 const SECURE = "AXSecureTextField";
-/** Fields whose value is what the person typed: a label never shows it. */
+/** Fields whose value is what the person typed: never shown, never sent (shared/screen-pick.ts TYPED_ROLES). */
 const TYPED_ROLES = new Set(["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", SECURE]);
 
 const finite = value => typeof value === "number" && Number.isFinite(value);
@@ -33,9 +35,38 @@ function element(value) {
   if (!box) return null;
   const described = { rect: box };
   for (const key of ["role", "subrole", "title", "description", "value"]) if (text(value[key])) described[key] = text(value[key]);
-  // Security: a password field's value is dropped even if a helper sent one.
-  if (described.role === SECURE || described.subrole === SECURE) delete described.value;
+  // Security: what was typed in a field, or a password, is dropped even if a helper sent it.
+  if (TYPED_ROLES.has(described.role) || TYPED_ROLES.has(described.subrole)) delete described.value;
   return described;
+}
+
+function path(value) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > PATH_LIMIT) return null;
+  const points = value.map(each => (Array.isArray(each) && each.length === 3 && each.every(finite) && Number.isInteger(each[2]) && each[2] >= 0 ? [each[0], each[1], each[2]] : null));
+  return points.every(Boolean) ? points : null;
+}
+
+function capture(value) {
+  const at = point(value.point), display = rect(value.display);
+  if (!Number.isInteger(value.id) || !at || !display || (value.what !== "spot" && value.what !== "trail")) return null;
+  const trail = value.what === "trail" ? path(value.path) : null;
+  if (value.what === "trail" && !trail) return null;
+  return {
+    type: "capture", id: value.id, what: value.what, point: at, display,
+    ...(trail ? { path: trail } : {}),
+    ...(app(value.app) ? { app: app(value.app) } : {}),
+    ...(element(value.element) ? { element: element(value.element) } : {}),
+    ...(element(value.startElement) ? { startElement: element(value.startElement) } : {}),
+    ...(text(value.windowTitle) ? { windowTitle: text(value.windowTitle) } : {}),
+    ...(typeof value.icon === "string" && value.icon.length <= ICON_LIMIT && ICON.test(value.icon) ? { icon: value.icon } : {}),
+  };
+}
+
+function picture(value) {
+  if (!Number.isInteger(value.id)) return null;
+  if (value.error === "no-access" || value.error === "failed") return { type: "picture", id: value.id, error: value.error };
+  if (typeof value.file !== "string" || !value.file.startsWith("/") || !Number.isInteger(value.width) || !Number.isInteger(value.height)) return null;
+  return { type: "picture", id: value.id, file: value.file, width: value.width, height: value.height };
 }
 
 /** One line from the helper as an event, or null when it is not one this side knows. */
@@ -53,19 +84,15 @@ export function parsePointerLine(line) {
       return value.protocol === POINTER_PROTOCOL ? { type: "ready", accessibility: value.accessibility === true, screenRecording: value.screenRecording === true } : null;
     case "access":
       return { type: "access", accessibility: value.accessibility === true };
+    case "screen-access":
+      return { type: "screen-access", screenRecording: value.screenRecording === true };
     case "hold":
     case "needs-access":
       return point(value.point) ? { type: value.type, point: point(value.point) } : null;
-    case "point": {
-      const at = point(value.point), box = rect(value.rect);
-      if (!at || !box || !SOURCES.has(value.source)) return null;
-      return {
-        type: "point", point: at, rect: box, source: value.source,
-        ...(app(value.app) ? { app: app(value.app) } : {}),
-        ...(element(value.element) ? { element: element(value.element) } : {}),
-        ...(text(value.windowTitle) ? { windowTitle: text(value.windowTitle) } : {}),
-      };
-    }
+    case "capture":
+      return capture(value);
+    case "picture":
+      return picture(value);
     case "cancel":
       return REASONS.has(value.reason) ? { type: "cancel", reason: value.reason } : null;
     case "escape":
@@ -84,12 +111,21 @@ export function pointerCommand(type, fields = {}) {
   return `${JSON.stringify({ ...fields, type })}\n`;
 }
 
-/** What the input names the pointed thing by: its title, else its description, else its value unless it is typed text,
- * else nothing. */
-export function pointedLabel(event) {
-  const shown = event?.element ?? {};
-  const typed = TYPED_ROLES.has(shown.role) || TYPED_ROLES.has(shown.subrole);
-  const found = shown.title ?? shown.description ?? (typed ? undefined : shown.value) ?? "";
-  const line = String(found).replace(/[\p{Cc}\s]+/gu, " ").trim();
-  return line.length > 40 ? `${line.slice(0, 39)}…` : line;
+const local = (rect, display) => ({ ...rect, x: rect.x - display.x, y: rect.y - display.y });
+const localElement = (found, display) => (found ? { ...found, rect: local(found.rect, display) } : undefined);
+
+/** A capture as the `screen` pointed item a send carries (shared/screen-pick.ts): places counted from the top left of
+ * its display. The picture's name is added once it is attached. */
+export function screenPick(event) {
+  const { display } = event;
+  return {
+    kind: "screen", what: event.what,
+    ...(event.app ? { app: { name: event.app.name, ...(event.app.bundleId ? { bundleId: event.app.bundleId } : {}) } } : {}),
+    ...(event.windowTitle ? { windowTitle: event.windowTitle } : {}),
+    display: { width: display.width, height: display.height },
+    point: { x: event.point.x - display.x, y: event.point.y - display.y },
+    ...(event.path ? { path: event.path.map(([x, y, ms]) => [x - display.x, y - display.y, ms]) } : {}),
+    ...(event.element ? { element: localElement(event.element, display) } : {}),
+    ...(event.startElement ? { startElement: localElement(event.startElement, display) } : {}),
+  };
 }
