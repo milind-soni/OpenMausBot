@@ -171,6 +171,18 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     expect(flags(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
   });
 
+  it("marks a linked skill manual-only when its SKILL.md has only that line in its frontmatter", () => {
+    const dataDir = makeTempDir("omb-ws-manual-linked-");
+    const externalDir = makeTempDir("omb-ext-manual-");
+    mkdirSync(join(externalDir, "ship"));
+    writeFileSync(join(externalDir, "ship", "SKILL.md"), "---\ndisable-model-invocation: true\n---\nShip the release.\n");
+    expect("error" in addLinkedSkillFolder(externalDir, { allBots: true, departments: [], bots: [] }, dataDir)).toBe(false);
+
+    const ship = (skills: { name: string; disableModelInvocation?: true }[]) => skills.find((s) => s.name === "ship");
+    expect(ship(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir))).toMatchObject({ disableModelInvocation: true });
+    expect(ship(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toMatchObject({ disableModelInvocation: true });
+  });
+
   it("makes room for the copy suffix when duplicating a long skill name", () => {
     const dataDir = makeTempDir("omb-ws-copy-");
     const stem = "b".repeat(58);

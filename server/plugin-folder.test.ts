@@ -367,6 +367,15 @@ describe("a plugin's commands", () => {
     }
   });
 
+  it("keep a command's body as written, an indented first line included", async () => {
+    const body = asFiles(PLUGIN);
+    body.files.push({ path: "release-kit/commands/steps.md", base64: Buffer.from("\n    echo release\n    echo next\n").toString("base64") });
+    const { plugin } = await send("/import", "POST", body);
+    await send("/import", "POST", { ...body, pluginDigest: plugin!.digest });
+
+    expect(skillMd("steps")).toContain("---\n    echo release\n    echo next\n");
+  });
+
   it("leave out a command that can't be read as text, instead of adding it blank", async () => {
     const body = asFiles(PLUGIN);
     body.files.push({ path: "release-kit/commands/wide.md", base64: Buffer.from("\uFEFFShip it", "utf16le").toString("base64") });

@@ -171,7 +171,7 @@ export function pluginCommands(upload: PluginUpload, taken: ReadonlySet<string> 
       : taken.has(name) ? `A skill called ${name} is already added.`
       : undefined;
     seen.add(name);
-    const skillMd = `---\nname: ${name}\ndescription: ${yamlFrontmatterValue(description)}\ndisable-model-invocation: true\n---\n${body.trim()}\n`;
+    const skillMd = `---\nname: ${name}\ndescription: ${yamlFrontmatterValue(description)}\ndisable-model-invocation: true\n---\n${body.replace(/^\s*\n/, "").trimEnd()}\n`;
     return { name, label: `/${name}`, files: [{ path: "SKILL.md", content: skillMd }], ...(error ? { error } : {}) };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }

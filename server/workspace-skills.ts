@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -804,8 +804,11 @@ export interface WorkspaceSkillBot {
 }
 
 /** `disable-model-invocation: true` in the skill's SKILL.md: only a person runs it, as `/name`. */
-const modelOff = (file: string): { disableModelInvocation?: true } =>
-  disableModelInvocationFromSkillMd(readFileNoFollow(file)?.toString("utf8") ?? null) ? { disableModelInvocation: true } : {};
+// Read on its own, not through parseSkillMd: a linked SKILL.md may leave out the name and description the scanner fills in.
+const modelOff = (file: string): { disableModelInvocation?: true } => {
+  const text = readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8");
+  return text && isTruthyFrontmatterFlag(readSkillFrontmatter(text)?.fields["disable-model-invocation"]) ? { disableModelInvocation: true } : {};
+};
 
 export function workspaceSkillsForBot(
   bot: WorkspaceSkillBot,
