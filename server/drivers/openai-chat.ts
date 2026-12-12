@@ -375,14 +375,16 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         readLoop: for (;;) {
           const { done, value } = await reader.read();
           if (done) {
-            const line = (frames.tail + decoder.decode()).trim();
-            const finished = line ? consumeDataLine(line, true) : false;
+            let finished = frames.push(decoder.decode()).some((frame) => consumeDataLine(frame));
+            const rest = frames.tail.trim();
+            const held = frames.end();
+            finished ||= held.some((frame, index) => consumeDataLine(frame.trim(), index === held.length - 1));
             // MiniMax's api.minimax.io/v1 closes the connection after the
             // finish_reason chunk and never sends `[DONE]`.
             if (finished || finishReason) break;
             if (!sawChoice) {
               let body: CompletionJson | undefined;
-              try { body = JSON.parse(line) as CompletionJson; } catch { body = undefined; }
+              try { body = JSON.parse(rest) as CompletionJson; } catch { body = undefined; }
               const bodyError = body ? completionError(body, "completion error") : null;
               if (bodyError) throw bodyError;
             }

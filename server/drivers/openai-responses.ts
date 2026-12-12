@@ -272,9 +272,10 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
     while (!ended) {
       const { done: closed, value } = await reader.read();
       if (closed) {
-        // Keep accepting a complete final data line when the provider omits only the blank separator.
-        const tail = frames.tail + decoder.decode();
-        if (tail.endsWith("\n") && consumeFrame(tail)) break;
+        ended = frames.push(decoder.decode()).some((frame) => consumeFrame(frame));
+        // Keep accepting a complete final event when the provider omits only the blank separator.
+        if (!ended && frames.tail.endsWith("\n")) ended = frames.end().some((frame) => consumeFrame(frame));
+        if (ended) break;
         throw new ChatProtocolError("Stream ended before completion");
       }
       handlers.onBytes();

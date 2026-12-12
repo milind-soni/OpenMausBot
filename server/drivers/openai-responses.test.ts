@@ -242,6 +242,29 @@ describe("a model that refuses tools over Chat Completions, at OpenAI's address"
     expect(textOf(seen, "assistant_text")).toBe("Done.");
   });
 
+  it("reads single-newline Responses data lines on a stream the provider leaves open", async () => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      const frames = [created, textDelta("Hello "), textDelta("there."), done(messageItem("Hello there.")), completed()];
+      response.write(frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n`).join(""));
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: true, usage: { input: 40, output: 12, cachedInput: 8 } });
+    expect(textOf(seen, "assistant_text")).toBe("Hello there.");
+  });
+
+  it("still refuses a malformed Responses data line in a single-newline stream", async () => {
+    const f = await fixture((call, response) => {
+      if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`data: ${JSON.stringify(created)}\ndata: not json\ndata: ${JSON.stringify(completed())}\n`);
+    });
+    const { end, events: seen } = await f.turn();
+    expect(end).toMatchObject({ ok: false });
+    expect(failureOf(seen)).not.toBe("");
+  });
+
   it.each(["\n", "\r\n", "\r"])("reads multiline Responses SSE events with %j line endings", async (newline) => {
     const f = await fixture((call, response) => {
       if (call.path.endsWith("/chat/completions")) return reject(response, 400, refusalOf(MODEL));

@@ -14,7 +14,7 @@ const SSE_BODY = (text: string) =>
     `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}`,
     "data: [DONE]",
     "",
-  ].join("\n\n");
+  ].join("\n");
 
 const sseResponse = (body: string) =>
   new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });

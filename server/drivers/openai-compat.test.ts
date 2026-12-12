@@ -568,9 +568,9 @@ describe("OpenAICompatDriver", () => {
         const url = String(input);
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n' +
-            'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}\n\n' +
-            "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hello"}}]}\n' +
+            'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}\n' +
+            "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -601,9 +601,9 @@ describe("OpenAICompatDriver", () => {
           return new Response(JSON.stringify({ data: [] }), { status: 200 });
         }
         return new Response(
-          'data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}\n\n' +
-            'data: {"choices":[{"delta":{"content":"answer"}}]}\n\n' +
-            "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"reasoning_content":"thinking"}}]}\n' +
+            'data: {"choices":[{"delta":{"content":"answer"}}]}\n' +
+            "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -664,10 +664,10 @@ describe("OpenAICompatDriver", () => {
           return new Response(JSON.stringify({ data: [] }), { status: 200 });
         }
         return new Response(
-          'data: {"choices":[{"delta":{"reasoning_content":"thinking through the problem"}}]}\n\n' +
-            'data: {"choices":[{"delta":{"content":""}}]}\n\n' +
-            'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}\n\n' +
-            "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"reasoning_content":"thinking through the problem"}}]}\n' +
+            'data: {"choices":[{"delta":{"content":""}}]}\n' +
+            'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}\n' +
+            "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -738,7 +738,7 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -776,7 +776,7 @@ describe("OpenAICompatDriver", () => {
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sent.push(JSON.parse(String(init?.body)));
-        return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+        return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n", { status: 200, headers: { "content-type": "text/event-stream" } });
       }),
     );
     const turn = async (url: string, model: string) => {
@@ -814,8 +814,8 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' +
-            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n' +
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -848,8 +848,8 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n' +
-            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"ok"}}]}\n' +
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -895,7 +895,7 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -959,7 +959,7 @@ describe("OpenAICompatDriver", () => {
           if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
           bodies.push(JSON.parse(String(init?.body)));
           return new Response(
-            'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n",
+            'data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n",
             { status: 200, headers: { "content-type": "text/event-stream" } },
           );
         }),
@@ -1133,7 +1133,7 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -1170,7 +1170,7 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -1207,7 +1207,7 @@ describe("OpenAICompatDriver", () => {
         if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
         sentBody = JSON.parse(String(init?.body));
         return new Response(
-          'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' + "data: [DONE]\n\n",
+          'data: {"choices":[{"delta":{"content":"hi"}}]}\n' + "data: [DONE]\n",
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
       }),
@@ -1356,7 +1356,7 @@ describe("OpenAICompatDriver", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       if (String(input).endsWith("/models")) return new Response(JSON.stringify({ data: [] }));
       sentBody = JSON.parse(String(init?.body));
-      return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n');
+      return new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\ndata: [DONE]\n');
     }));
     const inst = await OpenAICompatDriver.create({
       instanceId: "test-no-provider", displayName: "No provider", enabled: true,
