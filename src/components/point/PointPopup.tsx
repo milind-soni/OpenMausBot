@@ -63,7 +63,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const stream = useRef<{ source: EventSource; threadId: string; ready: Promise<void> } | null>(null);
   useEffect(() => { openThread.current = thread; }, [thread]);
   const colorMine = useColorUserBubbles();
-  const chat = Boolean(thread);
+  // The chat opens with the person's own line, before the conversation is known.
+  const chat = Boolean(thread) || talk.lines.length > 0;
 
   const loadBots = useCallback(() => {
     void api<{ bots?: PointBot[] }>("/api/bots?messages=0", { timeoutMs: 8_000 }).then((listing) => {
@@ -177,14 +178,14 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     const lineId = `sent-${sendId}`;
     setSending(true);
     setMenu(false);
+    setTalk((now) => ({ lines: [...now.lines, { id: lineId, role: "user", text: said, app: sent[0]?.app ?? app, icon: sent[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
+    setWords("");
+    setCaptures([]);
     try {
       const where = thread ?? await pointThreadFor(bot, sendId);
       if (live()) await listen(where.threadId);
       if (!live()) return;
       setThread(where);
-      setTalk((now) => ({ lines: [...now.lines, { id: lineId, role: "user", text: said, app: sent[0]?.app ?? app, icon: sent[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
-      setWords("");
-      setCaptures([]);
       rememberPointBot(bot.id);
       await sendPoint(where, said, sent, sendId);
       for (const each of sent) if (each.picture) URL.revokeObjectURL(each.picture.url);

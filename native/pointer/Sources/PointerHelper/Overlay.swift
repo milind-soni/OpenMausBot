@@ -41,6 +41,7 @@ final class Overlay {
         for panel in panels {
             panel.setLook(look)
             panel.orderFrontRegardless()
+            panel.prewarm()
         }
     }
 }
@@ -148,6 +149,21 @@ final class OverlayPanel: NSPanel {
         pillText.frame = CGRect(x: 8, y: (Self.pillHeight - 15) / 2, width: textWidth, height: 15)
         pill.opacity = shown && !name.isEmpty ? 1 : 0
         CATransaction.commit()
+    }
+
+    /// The first trail a panel draws sets up its blur on the GPU; one drawn almost transparent when the panel is made
+    /// keeps that from costing the first real hold a frame.
+    func prewarm() {
+        let sample = [CGPoint(x: 40, y: 40), CGPoint(x: 90, y: 70), CGPoint(x: 140, y: 50)]
+        canvas.alphaValue = 0.01
+        glow.show(sample)
+        trail.show(sample)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.pointer.opacity == 0 else { return }
+            self.glow.show([])
+            self.trail.show([])
+            self.canvas.alphaValue = 1
+        }
     }
 
     func fade() {

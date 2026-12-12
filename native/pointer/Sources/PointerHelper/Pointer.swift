@@ -153,6 +153,8 @@ final class Pointer {
                     self.startTarget = found
                 }
                 overlay.draw(pointer: point, trail: [])
+                // Committed now rather than at the end of this turn of the run loop: the pointer makes the next frame.
+                CATransaction.flush()
                 Pipe.send(.hold(point))
             case .moved(let point):
                 guard holding else { continue }
