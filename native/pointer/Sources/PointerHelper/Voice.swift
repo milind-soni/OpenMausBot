@@ -2,34 +2,24 @@ import Foundation
 import PointerCore
 import PointerVoice
 
-/// Local speech to text: one model loaded at a time, kept loaded for a while after its last use, recordings heard one
-/// after another, and the words of a trail's recording tied to that trail.
+/// Local speech to text (the helper started with `--voice-only`): one model loaded at a time, kept loaded for a while
+/// after its last use, recordings heard one after another, and the words of a trail's recording tied to that trail.
 @MainActor
 final class Voice {
     /// A model unused this long is let go, to give its memory back.
     private static let idleSeconds = 600.0
-    private static let remembered = 16
 
     private var engine: SpeechEngine?
     private var loaded: VoiceModelRef?
     private var loading: (ref: VoiceModelRef, task: Task<SpeechEngine, Error>)?
     private var queue: Task<Void, Never>?
     private var idle: DispatchWorkItem?
-    private var trails: [Int: (startedAt: Double, path: [TrailRecorder.Sample])] = [:]
 
     nonisolated init() {}
 
     /// The helper's own calls come on the main thread.
     nonisolated func start() {
         Pipe.send(.voice(.available(SpeechEngines.supported)))
-    }
-
-    /// A capture's hold start (host seconds) and its sent path, for the recording made while it was drawn.
-    nonisolated func remember(capture id: Int, startedAt: Double, path: [TrailRecorder.Sample]) {
-        MainActor.assumeIsolated {
-            trails[id] = (startedAt, path)
-            for old in trails.keys.sorted().dropLast(Self.remembered) { trails[old] = nil }
-        }
     }
 
     nonisolated func command(_ command: VoiceCommand) {
@@ -43,16 +33,16 @@ final class Voice {
             Task { _ = try? await self.engine(for: ref) }
         case .unload:
             unload()
-        case .transcribe(let job, let file, let start, let capture, let ref):
+        case .transcribe(let job, let file, let start, let trail, let ref):
             let previous = queue
             queue = Task {
                 await previous?.value
-                await self.transcribe(job: job, file: file, start: start, capture: capture, ref: ref)
+                await self.transcribe(job: job, file: file, start: start, trail: trail, ref: ref)
             }
         }
     }
 
-    private func transcribe(job: Int, file: String, start: Double, capture: Int?, ref: VoiceModelRef) async {
+    private func transcribe(job: Int, file: String, start: Double, trail: VoiceTrail?, ref: VoiceModelRef) async {
         guard SpeechEngines.supported else {
             Pipe.send(.voice(.transcriptFailed(job: job, reason: "unsupported")))
             return
@@ -62,7 +52,6 @@ final class Voice {
             let samples = try PcmAudio.read(URL(fileURLWithPath: file))
             let began = Date()
             let heard = SpeechGate.anySpeech(samples) ? SpeechGate.kept(try await engine.hear(samples), samples: samples) : Heard(text: "", words: [])
-            let trail = capture.flatMap { trails[$0] }
             let offset = trail.map { Int(((start - $0.startedAt) * 1000).rounded()) } ?? 0
             let spoken = TrailWords.align(heard, audioOffsetMs: offset, path: trail?.path ?? [])
             Pipe.send(.voice(.transcript(job: job, spoken, ms: Int(Date().timeIntervalSince(began) * 1000))))

@@ -11,8 +11,7 @@ import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
-import { createPointVoice, fileRecorder } from "./point-voice.mjs";
-import { createVoiceModels } from "./voice-models.mjs";
+import { createPointVoice } from "./point-voice.mjs";
 
 export const POINT_PAGE = "/point";
 /** While this computer's server is still coming up; after these the flag is read again only on a switch or home change. */
@@ -96,7 +95,7 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), modelsDir = null, speech = null, voiceInUse = () => false }) {
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false }) {
   let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
@@ -129,7 +128,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         helper.send("ask-screen-access");
       } else if (channel === "point-card:dictate") {
         const win = card.window();
-        if (win && voice) (value === true ? voice.start(win, {}) : voice.finish(win));
+        if (win && localVoice) (value === true ? localVoice.start(win, {}) : localVoice.finish(win));
       } else if (channel === "point-card:open-in-app") {
         if (ID.test(value?.botId ?? "") && ID.test(value?.threadId ?? "")) openLink(`openmausbot://thread/${encodeURIComponent(value.threadId)}?bot=${encodeURIComponent(value.botId)}`);
       }
@@ -139,11 +138,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
     toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
-  const voice = modelsDir && speech ? createPointVoice({
-    models: createVoiceModels({ dir: modelsDir, log }), helper: { send: (type, fields) => helper.send(type, fields) }, voiceInUse, log, setTimer, clearTimer,
-    speech: devArgs.includes("--dev-simulated") && env.OMB_POINT_VOICE_FILE ? fileRecorder(env.OMB_POINT_VOICE_FILE, speech) : speech,
-    folder: pictureDir, onWords: (id, said) => route.words({ id, said }),
-  }) : null;
+  const voice = localVoice && speech
+    ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }) })
+    : null;
   const helper = createPointerHelper({
     spawn, binary: helperPath, ownerPid, log, args: devArgs,
     onStart: () => {
@@ -229,7 +226,6 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     } else {
       card.close();
       helper.stop();
-      voice?.helperStopped();
       route.clear();
       dropPictures();
     }
@@ -294,8 +290,6 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     refresh: reread,
     /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
     cancel: () => void helper.send("cancel"),
-    /** The local voice: Settings' models, and the app's mics through the model in use. */
-    voice,
     close() {
       closed = true;
       if (flagTimer) clearTimer(flagTimer);

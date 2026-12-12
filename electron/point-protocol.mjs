@@ -158,7 +158,7 @@ function voiceEvent(value) {
     case "voice":
       return { type: "voice", available: value.available === true };
     case "trail":
-      return finite(value.at) ? { type: "trail", at: value.at } : null;
+      return finite(value.at) && finite(value.startedAt) ? { type: "trail", at: value.at, startedAt: value.startedAt } : null;
     case "voice-model":
       return text(value.model) && ["loading", "ready", "failed"].includes(value.state)
         ? { type: "voice-model", model: text(value.model), state: value.state, ...(finite(value.ms) ? { ms: value.ms } : {}) } : null;

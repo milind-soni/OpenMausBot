@@ -120,13 +120,19 @@ final class VoiceWireTests: XCTestCase {
         XCTAssertTrue(words[1][3] is NSNull)
         XCTAssertEqual((line["marks"] as? [[Any]])?.first?[1] as? String, "target")
         XCTAssertEqual(try decoded(.voice(.transcriptFailed(job: 4, reason: "failed")))["error"] as? String, "failed")
-        XCTAssertEqual(try decoded(.voice(.trail(at: 12.5)))["at"] as? Double, 12.5)
+        XCTAssertEqual(try decoded(.voice(.trail(at: 12.5, startedAt: 12.25)))["startedAt"] as? Double, 12.25)
     }
 
     func testTranscribeTakesOnlyAbsolutePathsAndKnownEngines() {
-        let good = #"{"type":"transcribe","job":2,"file":"/tmp/a.pcm","start":10.5,"capture":4,"engine":"whisper","model":"whisper-base","folder":"/models/whisper-base"}"#
-        XCTAssertEqual(PointerCommand.parse(good), .voice(.transcribe(job: 2, file: "/tmp/a.pcm", start: 10.5, capture: 4,
+        let good = #"{"type":"transcribe","job":2,"file":"/tmp/a.pcm","start":10.5,"startedAt":10.1,"path":[[1,2,0],[30,4,250]],"engine":"whisper","model":"whisper-base","folder":"/models/whisper-base"}"#
+        let trail = VoiceTrail(startedAt: 10.1, path: [.init(point: CGPoint(x: 1, y: 2), ms: 0), .init(point: CGPoint(x: 30, y: 4), ms: 250)])
+        XCTAssertEqual(PointerCommand.parse(good), .voice(.transcribe(job: 2, file: "/tmp/a.pcm", start: 10.5, trail: trail,
                                                                        model: VoiceModelRef(engine: .whisper, id: "whisper-base", folder: "/models/whisper-base"))))
+        if case .voice(.transcribe(_, _, _, let none, _)) = PointerCommand.parse(good.replacingOccurrences(of: #""path":[[1,2,0],[30,4,250]],"#, with: "")) {
+            XCTAssertNil(none, "a dictation has no trail")
+        } else {
+            XCTFail("a transcribe without a trail is still one")
+        }
         XCTAssertNil(PointerCommand.parse(good.replacingOccurrences(of: "/tmp/a.pcm", with: "a.pcm")))
         XCTAssertNil(PointerCommand.parse(good.replacingOccurrences(of: "/models/whisper-base", with: "/models/../etc")))
         XCTAssertNil(PointerCommand.parse(good.replacingOccurrences(of: "\"whisper\"", with: "\"other\"")))

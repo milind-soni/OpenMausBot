@@ -421,7 +421,7 @@ const bridge = {
   ...(process.platform === "darwin" ? { pointAndAsk: {
     state: () => ipcRenderer.invoke("point-and-ask:state"),
     set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
-    voice: (action, id) => ipcRenderer.invoke("point-voice", { action: String(action), id: typeof id === "string" ? id : null }),
+    voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }),
   } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {

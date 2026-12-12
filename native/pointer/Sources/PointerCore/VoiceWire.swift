@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The local speech engine's part of the helper's protocol (Wire.swift). Times on the host clock are seconds, as
@@ -5,8 +6,8 @@ import Foundation
 public enum VoiceEvent: Equatable, Sendable {
     /// Whether this helper can run a local model here (Apple Silicon).
     case available(Bool)
-    /// A hold became a trail: the mic may open now.
-    case trail(at: Double)
+    /// A hold became a trail: the mic may open now. `startedAt`: when the hold began, the clock its path counts from.
+    case trail(at: Double, startedAt: Double)
     case model(id: String, state: ModelState)
     case transcript(job: Int, SpokenTrail, ms: Int)
     case transcriptFailed(job: Int, reason: String)
@@ -21,8 +22,8 @@ public enum VoiceEvent: Equatable, Sendable {
         switch self {
         case .available(let available):
             return ["type": "voice", "available": available]
-        case .trail(let at):
-            return ["type": "trail", "at": at]
+        case .trail(let at, let startedAt):
+            return ["type": "trail", "at": at, "startedAt": startedAt]
         case .model(let id, .loading):
             return ["type": "voice-model", "model": id, "state": "loading"]
         case .model(let id, .ready(let ms)):
@@ -48,12 +49,18 @@ public struct VoiceModelRef: Equatable, Sendable {
     public var folder: String
 }
 
+/// The trail a recording was made over: when its hold began (host seconds) and its sent path.
+public struct VoiceTrail: Equatable, Sendable {
+    public var startedAt: Double
+    public var path: [TrailRecorder.Sample]
+}
+
 public enum VoiceCommand: Equatable, Sendable {
     /// Load the model now, ahead of the audio it will hear.
     case load(VoiceModelRef)
-    /// Hear a recording (PcmAudio) with the model. `start`: the host time of its first sample. `capture`: the
-    /// capture whose trail it goes with, if any.
-    case transcribe(job: Int, file: String, start: Double, capture: Int?, model: VoiceModelRef)
+    /// Hear a recording (PcmAudio) with the model. `start`: the host time of its first sample. `trail`: the trail it
+    /// was made over, if any, whose points its words are tied to.
+    case transcribe(job: Int, file: String, start: Double, trail: VoiceTrail?, model: VoiceModelRef)
     case unload
 
     static func path(_ value: Any?) -> String? {
@@ -69,6 +76,17 @@ public enum VoiceCommand: Equatable, Sendable {
         return VoiceModelRef(engine: engine, id: id, folder: folder)
     }
 
+    /// `startedAt` and `path` as `[[x, y, ms]]`, at most the sent limit of points.
+    static func trail(_ object: [String: Any]) -> VoiceTrail? {
+        guard let startedAt = (object["startedAt"] as? NSNumber)?.doubleValue, startedAt.isFinite,
+              let list = object["path"] as? [[NSNumber]], list.count >= 2, list.count <= TrailRecorder.sentLimit else { return nil }
+        let path = list.compactMap { each -> TrailRecorder.Sample? in
+            guard each.count == 3 else { return nil }
+            return TrailRecorder.Sample(point: CGPoint(x: each[0].doubleValue, y: each[1].doubleValue), ms: each[2].intValue)
+        }
+        return path.count == list.count ? VoiceTrail(startedAt: startedAt, path: path) : nil
+    }
+
     public static func parse(_ type: String, _ object: [String: Any]) -> VoiceCommand? {
         switch type {
         case "voice-load":
@@ -78,8 +96,7 @@ public enum VoiceCommand: Equatable, Sendable {
         case "transcribe":
             guard let job = (object["job"] as? NSNumber)?.intValue, job > 0, let file = path(object["file"]),
                   let start = (object["start"] as? NSNumber)?.doubleValue, start.isFinite, let model = model(object) else { return nil }
-            let capture = (object["capture"] as? NSNumber)?.intValue
-            return .transcribe(job: job, file: file, start: start, capture: capture, model: model)
+            return .transcribe(job: job, file: file, start: start, trail: trail(object), model: model)
         default:
             return nil
         }

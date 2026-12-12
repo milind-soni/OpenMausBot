@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createLocalVoice } from "./local-voice.mjs";
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function harness({ installed = true, supported = true, up = true } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "local-voice-"));
+  const sent = [], started = [], stopped = [], finished = [], life = [];
+  let running = up;
+  const inUse = installed ? { id: "parakeet-v3", engine: "parakeet", folder: "/models/parakeet-v3" } : null;
+  const models = { inUse: () => inUse, chosen: () => true, state: () => ({ inUse: inUse?.id ?? null, models: [] }), close() {}, install: async () => true, use() {}, remove() {}, cancel() {} };
+  const helper = {
+    start: () => life.push("start"), stop: () => { life.push("stop"); running = false; },
+    send: (type, fields) => { if (!running) return false; sent.push({ type, ...fields }); return true; },
+  };
+  const speech = { start: (owner, options) => started.push({ owner, options }), stop: (owner) => stopped.push(owner), finish: (owner) => finished.push(owner), busy: () => false };
+  const voice = createLocalVoice({ models, helper, speech, supported: () => supported, tmpdir: dir, setTimer: (run, ms) => setTimeout(run, ms).unref(), pid: 4242 });
+  const win = Object.assign(new EventEmitter(), {
+    webContents: Object.assign(new EventEmitter(), { sent: [], send(channel, body) { this.sent.push([channel, body]); } }),
+    isDestroyed: () => false,
+  });
+  return { dir, voice, sent, started, stopped, finished, life, win, upNow: () => { running = true; voice.helperStarted(); }, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test("a mic with a model in use shows the system's live words, then the model's at the end, and deletes the audio", async () => {
+  const h = harness();
+  try {
+    h.voice.start(h.win, {});
+    assert.equal(h.started.length, 1);
+    const { owner, options } = h.started[0];
+    assert.equal(options.recordOnly, undefined, "the system recognizer runs beside the recording");
+    assert.match(options.record, /omb-point-4242-voice-.*\/voice-1\.pcm$/);
+    assert.deepEqual(h.sent[0], { type: "voice-load", engine: "parakeet", model: "parakeet-v3", folder: "/models/parakeet-v3" });
+    owner.transcript({ partial: true, text: "helo wrld" });
+    h.voice.finish(h.win);
+    assert.deepEqual(h.finished, [owner]);
+    writeFileSync(options.record, Buffer.alloc(16));
+    owner.recording({ recorded: options.record, start: 5, seconds: 1.5 });
+    owner.end({ code: 0, reason: "completed" });
+    await tick();
+    const ask = h.sent.find((each) => each.type === "transcribe");
+    assert.equal(ask.path, undefined, "a dictation has no trail");
+    h.voice.event({ type: "transcript", job: ask.job, text: "Hello world.", words: [], marks: [] });
+    await tick();
+    assert.deepEqual(h.win.webContents.sent, [
+      ["speech:transcript", { partial: true, text: "helo wrld" }],
+      ["speech:transcript", { partial: false, text: "Hello world.", local: true }],
+      ["speech:end", { code: 0, reason: "completed" }],
+    ]);
+    assert.equal(existsSync(options.record), false);
+  } finally {
+    h.done();
+  }
+});
+
+test("with no local model in use, or on an Intel Mac, a mic is the system recognizer's alone, exactly as before", () => {
+  for (const options of [{ installed: false }, { supported: false }]) {
+    const h = harness(options);
+    try {
+      h.voice.start(h.win, { endpointMs: 800 });
+      assert.deepEqual(h.started, [{ owner: h.win, options: { endpointMs: 800 } }]);
+      h.voice.stop(h.win);
+      assert.deepEqual(h.stopped, [h.win]);
+      assert.deepEqual(h.life, [], "the voice helper is never started");
+    } finally {
+      h.done();
+    }
+  }
+});
+
+test("the voice helper starts only when there is something to hear, and takes what waited once it is up", async () => {
+  const h = harness({ up: false });
+  try {
+    assert.deepEqual(h.life, []);
+    const file = join(h.dir, "rec.pcm");
+    writeFileSync(file, Buffer.alloc(16));
+    const heard = h.voice.hear(file, 1, { startedAt: 0.5, path: [[1, 1, 0], [2, 2, 10]] });
+    assert.deepEqual(h.life, ["start"]);
+    assert.deepEqual(h.sent, []);
+    h.upNow();
+    assert.equal(h.sent[0].type, "transcribe");
+    assert.equal(h.sent[0].startedAt, 0.5);
+    h.voice.event({ type: "transcript", job: h.sent[0].job, error: "failed" });
+    assert.equal(await heard, null);
+    assert.equal(existsSync(file), false);
+  } finally {
+    h.done();
+  }
+});
+
+test("Settings says an Intel Mac cannot run a local model, and changes nothing there", () => {
+  const h = harness({ supported: false });
+  try {
+    assert.equal(h.voice.state().available, false);
+    h.voice.act("install", "whisper-base");
+    assert.deepEqual(h.life, []);
+  } finally {
+    h.done();
+  }
+});
