@@ -5,14 +5,15 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, createChromeRail, readLook } from "./chrome-rail.mjs";
-import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_ROOM_CSS, TABS_ROOM_MAX_HEIGHT, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
+import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
 
 /** The app's window: its page (what it is told, and the rail's state once it asked) and the views laid over it. */
 function appWindow() {
-  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], focused: 0, destroyed: false,
+  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], css: [], focused: 0, destroyed: false,
+    insertCSS(css) { this.css.push(css); return Promise.resolve("key"); },
     send(channel, value) { if (channel === "rail:beside") this.told.push(value); if (channel === "rail:state") this.states.push(value); if (channel === "rail:act") this.acts.push(value); },
     focus() { this.focused++; }, isDestroyed() { return this.destroyed; } });
   const children = [];
@@ -48,12 +49,14 @@ function world({ wanted = true, hidden = false, frame = true, openComputer = nul
   const ask = (channel, ...values) => handlers.get(channel)({ sender: page, senderFrame: page.mainFrame }, ...values);
   /** A page says something without waiting for an answer: the page beside the rail unless another is named. */
   const say = (channel, value, from = { sender: page, senderFrame: page.mainFrame }) => listeners.get(channel)(from, value);
-  return { rail, win, page, children, made, state, handlers, ask, say, settle: () => new Promise((resolve) => setImmediate(resolve)) };
+  /** The rail stands beside the window, whose page draws no top bar of its own for the tabs: they are at its left edge. */
+  const attach = (into = win) => { rail.attach(into); handlers.get("rail:tabs")({ sender: into.webContents, senderFrame: into.webContents.mainFrame }, null); };
+  return { rail, win, page, children, made, state, handlers, ask, say, attach, settle: () => new Promise((resolve) => setImmediate(resolve)) };
 }
 
 test("two places or more: the rail's own page in a view at the window's left edge, and the page beside it moves over", async () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   await w.settle();
   assert.equal(w.made.length, 1);
   const [view] = w.made;
@@ -73,7 +76,7 @@ test("two places or more: the rail's own page in a view at the window's left edg
 test("a sheet of the rail's covers the whole window until it closes; only the rail's page may ask", async () => {
   const w = world();
   const handlers = w.handlers;
-  w.rail.attach(w.win);
+  w.attach();
   const [view] = w.made;
   const fromRail = { sender: view.webContents, senderFrame: view.webContents.mainFrame };
   handlers.get("rail:expand")(fromRail, true);
@@ -88,9 +91,19 @@ test("a sheet of the rail's covers the whole window until it closes; only the ra
   assert.equal(w.rail.owns({ sender: w.page, senderFrame: w.page.mainFrame }), false, "a place's page is never the rail");
 });
 
+test("every document beside the rail has its tabs' room taken out of the window's drag, an older Cloud's page too", () => {
+  const w = world();
+  w.attach();
+  w.page.emit("dom-ready");
+  w.page.emit("did-navigate");
+  w.page.emit("dom-ready");
+  assert.deepEqual(w.page.css, [TABS_ROOM_CSS, TABS_ROOM_CSS], "once for each document");
+  assert.match(TABS_ROOM_CSS, /\[data-window-drag\] \[data-frame-tabs-room\]\s*\{\s*-webkit-app-region:\s*no-drag/);
+});
+
 test("each new document beside the rail is told again; with fewer than two places the rail goes and the page has the window", async () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   w.page.emit("dom-ready");
   assert.deepEqual(w.page.told, [CHROME_RAIL_WIDTH, CHROME_RAIL_WIDTH], "the next server's page moves over too");
   w.state.wanted = false;
@@ -109,7 +122,7 @@ test("each new document beside the rail is told again; with fewer than two place
 
 test("the rail's page stays this app's rail: no other page, no new window; the window closing closes it", async () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   const contents = w.made[0].webContents;
   for (const [target, kept] of [[RAIL, true], ["https://evil.example.test/", false], ["http://127.0.0.1:8799/", false]]) {
     let prevented = false;
@@ -124,13 +137,13 @@ test("the rail's page stays this app's rail: no other page, no new window; the w
 
 test("nothing to show: no view is made at all", () => {
   const w = world({ wanted: false });
-  w.rail.attach(w.win);
+  w.attach();
   assert.deepEqual([w.made.length, w.children.length, w.page.told.length], [0, 0, 0]);
 });
 
 test("the page beside the rail offers the button: hiding gives the page the whole window, and this desktop keeps the choice", () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   const [view] = w.made;
   assert.deepEqual(w.ask("rail:offer"), { available: true, hidden: false }, "whether there is a rail to hide, never its places");
   assert.deepEqual(w.ask("rail:hide", true), { available: true, hidden: true });
@@ -146,7 +159,7 @@ test("the page beside the rail offers the button: hiding gives the page the whol
 
 test("only the page beside the rail, in its main frame, offers the button: never the rail's own page, a frame inside the page or another window", () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   const [view] = w.made, other = appWindow().page;
   for (const event of [{ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { sender: w.page, senderFrame: { id: "an-iframe" } },
     { sender: other, senderFrame: other.mainFrame }, {}]) {
@@ -158,7 +171,7 @@ test("only the page beside the rail, in its main frame, offers the button: never
 
 test("the rail's foot: only the rail's own page asks the page beside to open one of a fixed few things; only that page sets the news dot", () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   const [view] = w.made, other = appWindow().page;
   const fromRail = (channel, ...values) => w.handlers.get(channel)({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, ...values);
   for (const event of [{ sender: w.page, senderFrame: w.page.mainFrame }, { sender: view.webContents, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }, {}]) {
@@ -189,7 +202,7 @@ test("the rail's foot: only the rail's own page asks the page beside to open one
 test("Switch to This computer: only the page beside the rail may ask, and main gets a settings page's plain name or nothing", () => {
   const opened = [];
   const w = world({ openComputer: (page) => { opened.push(page); } });
-  w.rail.attach(w.win);
+  w.attach();
   const [view] = w.made, other = appWindow().page;
   for (const event of [{ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { sender: w.page, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }]) {
     assert.throws(() => w.handlers.get("rail:open-computer")(event, "phone"), /only available to the page beside the window's rail/);
@@ -199,14 +212,14 @@ test("Switch to This computer: only the page beside the rail may ask, and main g
   w.ask("rail:open-computer", 7);
   assert.deepEqual(opened, ["phone", "", ""]);
   const bare = world();
-  bare.rail.attach(bare.win);
+  bare.attach();
   assert.throws(() => bare.ask("rail:open-computer", "phone"), /not available/, "without main's way there, nothing opens");
 });
 
 test("after the page moves on, a hidden rail waits a few seconds for the new page's button: this app's page keeps it hidden, an older one gets it back", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const w = world({ hidden: true });
-  w.rail.attach(w.win);
+  w.attach();
   assert.deepEqual([w.rail.shown(), w.made.length], [false, 0], "hidden while the window's first page loads");
   w.page.emit("did-navigate");
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
@@ -228,7 +241,7 @@ test("after the page moves on, a hidden rail waits a few seconds for the new pag
 
 test("a rail's page that loads after the page beside said its skin still wears it", () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   w.rail.refresh();
   const looks = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:look").map(([, value]) => value);
   w.made[0].webContents.emit("did-finish-load");
@@ -241,7 +254,7 @@ test("a rail's page that loads after the page beside said its skin still wears i
 
 test("the rail wears the whole look the page beside tells, theme and all, until that page's next document", () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   w.rail.refresh();
   const looks = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:look").map(([, value]) => value);
   const themed = { skin: "midnight", paint: { "--color-frame": "#101418", "--color-ink": "rgb(236 238 240)", "--font-sans": "\"Inter\", sans-serif" } };
@@ -258,7 +271,7 @@ test("the rail wears the whole look the page beside tells, theme and all, until 
   assert.deepEqual(looks().at(-1), { skin: "lagoon", paint: {} }, "an older release's document tells its skin alone");
   w.win.emit("closed");
   const again = appWindow();
-  w.rail.attach(again.win);
+  w.attach(again.win);
   w.rail.refresh();
   w.made[1].webContents.emit("did-finish-load");
   assert.deepEqual(w.made[1].webContents.sent.filter(([channel]) => channel === "rail:look"), [], "a window opened again hears its own page's look, not the last window's");
@@ -280,12 +293,13 @@ test("a look carries a known skin and only what a theme may paint, by a theme fi
 test("the traffic lights sit in the frame's top bar beside a page that draws it, and go back where an older release left room for them", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   const framed = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:framed").map(([, value]) => value);
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
-  w.ask("rail:draws-frame");
+  w.ask("rail:draws-frame", true, 40);
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
-  assert.deepEqual([w.rail.framed(), w.win.lights, framed()], [true, [], []], "this app's page draws the frame in time: the window stays as it opened");
+  assert.deepEqual([w.rail.framed(), w.win.lights, framed()], [true, [], []], "this app's page draws its 40px bar in time: the window stays as it opened");
+  assert.deepEqual(TRAFFIC_LIGHTS.framed, { x: 12, y: 13 }, "the lights centred in that bar");
   w.page.emit("did-navigate");
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
   assert.equal(w.rail.framed(), true, "still time for the next page");
@@ -296,7 +310,9 @@ test("the traffic lights sit in the frame's top bar beside a page that draws it,
   assert.deepEqual(framed(), [false, false], "the rail's page, loaded again, hears it too");
   w.page.emit("did-navigate");
   w.ask("rail:draws-frame");
-  assert.deepEqual([w.rail.framed(), w.win.lights.at(-1), framed().at(-1)], [true, TRAFFIC_LIGHTS.framed, true], "the next page draws it: back in the bar at once");
+  assert.deepEqual([w.rail.framed(), w.win.lights.at(-1), framed().at(-1)], [true, lightsInBar(28), true], "an older page draws its 28px bar: the lights centred in that one, at once");
+  w.ask("rail:draws-frame", true, 40);
+  assert.deepEqual(w.win.lights.at(-1), TRAFFIC_LIGHTS.framed, "and in this release's bar again for the next one of this release");
   const [view] = w.made;
   for (const event of [{ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { sender: w.page, senderFrame: { id: "an-iframe" } }, {}]) {
     assert.throws(() => w.handlers.get("rail:draws-frame")(event), /only available to the page beside the window's rail/);
@@ -306,14 +322,14 @@ test("the traffic lights sit in the frame's top bar beside a page that draws it,
 test("a page with the frame turned off says it draws none: the traffic lights go back at once, and the window opens that way next time", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const w = world();
-  w.rail.attach(w.win);
-  w.ask("rail:draws-frame", true);
+  w.attach();
+  w.ask("rail:draws-frame", true, 40);
   w.ask("rail:draws-frame", false);
   assert.deepEqual([w.rail.framed(), w.win.lights], [false, [TRAFFIC_LIGHTS.unframed]], "no grace to wait out: the page said so");
-  w.ask("rail:draws-frame", true);
+  w.ask("rail:draws-frame", true, 40);
   assert.deepEqual([w.rail.framed(), w.win.lights.at(-1)], [true, TRAFFIC_LIGHTS.framed], "and back in the bar when it is turned on again");
   const off = world({ frame: false });
-  off.rail.attach(off.win);
+  off.attach();
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
   assert.deepEqual([off.rail.framed(), off.win.lights], [false, []], "a window made with the frame off opened its lights where they stay (windowChromeOptions)");
 });
@@ -321,7 +337,7 @@ test("a page with the frame turned off says it draws none: the traffic lights go
 test("a page that stops responding, crashes or gives way to an error page gets the rail back", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const w = world({ hidden: true });
-  w.rail.attach(w.win);
+  w.attach();
   w.ask("rail:offer");
   w.page.emit("unresponsive");
   assert.equal(w.rail.shown(), true, "a hung page can't bring it back");
@@ -348,17 +364,26 @@ test("main's own wiring: the choice is this desktop's, and the pages hear the ra
   assert.ok(start >= 0 && end > start, "main makes the window's rail");
   const { made, createView } = viewMaker();
   const kept = { hidden: false }, signals = [], handlers = new Map();
+  let listed = [{ id: "local" }, { id: "home" }];
   const context = vm.createContext({ createChromeRail, CHROME_RAIL_PATH, WebContentsView: function WebContentsView(options) { return createView(options); },
     path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
     app: { isPackaged: true, getVersion: () => "0.1.133" }, desktopRemoteAccess: null, rendererOrigin: () => "http://127.0.0.1:8799", serverReady: true,
-    railList: () => [{ id: "local" }, { id: "home" }], desktopPrefs: { railHidden: () => kept.hidden, setRailHidden: (hidden) => { kept.hidden = hidden; } },
+    railList: () => listed, desktopPrefs: { railHidden: () => kept.hidden, setRailHidden: (hidden) => { kept.hidden = hidden; } },
     rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on: () => {} }, placesTogether: { railCovered: () => false } });
   const chromeRail = vm.runInContext(`${main.slice(start, end)}chromeRail.install(ipcMain); chromeRail`, context);
   const { win, page } = appWindow();
   chromeRail.attach(win);
+  const beside = { sender: page, senderFrame: page.mainFrame };
+  handlers.get("rail:tabs")(beside, { x: 80, width: 400, height: 40 });
   assert.deepEqual(made.map((view) => view.webContents.loaded), [["http://127.0.0.1:8799/rail"]]);
-  handlers.get("rail:hide")({ sender: page, senderFrame: page.mainFrame }, true);
-  assert.deepEqual([kept.hidden, chromeRail.shown(), signals], [true, false, ["changed", "changed"]]);
+  assert.deepEqual([chromeRail.shown(), made[0].bounds], [true, { x: 80, y: 0, width: 400, height: 40 }], "two places: tabs in the page's top bar");
+  listed = [{ id: "local" }];
+  chromeRail.refresh();
+  assert.equal(chromeRail.shown(), false, "one place: a plain top bar");
+  listed = [{ id: "local" }, { id: "home" }];
+  handlers.get("rail:tabs")(beside, null);
+  handlers.get("rail:hide")(beside, true);
+  assert.deepEqual([kept.hidden, chromeRail.shown(), signals], [true, false, ["changed", "changed", "changed", "changed"]]);
 });
 
 /** The app's preload in a page of the window, with what the room needs of the page: its document, size and zoom. */
@@ -419,7 +444,7 @@ test("the rail's own page keeps its size at any zoom of this app's page (Chromiu
 
 test("every page beside the rail, from any server, gets the button's bridge, learns only whether there is a rail to hide, and says when it draws the frame; the rail's own channels stay this app's", async () => {
   const remote = pageWithPreload("https://bots.example.test", "/", (channel) => (channel === "rail:offer" ? { available: "yes", hidden: 1, places: [{ id: "home" }] } : { available: true, hidden: true }));
-  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook"]);
+  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "tabs", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook"]);
   /** A value made in the page's own context, as this one sees it. */
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(await remote.bridge.rail.state()), { available: false, hidden: false }, "two plain answers, nothing else main might send");
@@ -440,7 +465,7 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   remote.hear("rail:state", { available: true, hidden: true });
   assert.deepEqual(plain(heard), [{ available: true, hidden: false }]);
   const local = pageWithPreload("http://127.0.0.1:8799", "/");
-  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook", "act", "onUnread", "expand", "onLook", "onSkin", "onFramed"]);
+  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "tabs", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook", "act", "onUnread", "expand", "onTabs", "onLook", "onSkin", "onFramed"]);
   const framed = [];
   const unheard = local.bridge.rail.onFramed((value) => framed.push(value));
   local.hear("rail:framed", false);
@@ -482,7 +507,7 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
 
 test("the accounts sheet holds the rail's page up, even for someone who hid the rail or has one place, and letting go puts things back", () => {
   const w = world({ wanted: false, hidden: true });
-  w.rail.attach(w.win);
+  w.attach();
   assert.equal(w.rail.shown(), false);
   w.rail.holdOpen(true);
   assert.equal(w.rail.shown(), true);
@@ -499,7 +524,7 @@ test("the accounts sheet holds the rail's page up, even for someone who hid the 
 
 test("the rail's page that couldn't load (this app's server was restarting) loads again at the next refresh, so it isn't left a blank strip", () => {
   const w = world();
-  w.rail.attach(w.win);
+  w.attach();
   const contents = w.made[0].webContents, loads = () => contents.loaded.length;
   assert.equal(loads(), 1);
   w.rail.refresh();
@@ -523,4 +548,94 @@ test("the rail's page that couldn't load (this app's server was restarting) load
   contents.emit("did-finish-load");
   w.rail.refresh();
   assert.equal(loads(), 3, "and the load that worked stays");
+});
+
+test("in a window whose page draws its top bar, two places or more are tabs in the room it leaves there, until its next document has had its few seconds", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world({ hidden: true });
+  w.rail.attach(w.win);
+  assert.equal(w.rail.shown(), false, "the first document has its few seconds to say where its tabs go");
+  assert.deepEqual(w.ask("rail:offer"), { available: false, hidden: true }, "and no button to hide them meanwhile");
+  w.win.webContents.getZoomFactor = () => 1.25;
+  w.ask("rail:tabs", { x: 80, width: 400, height: 40 });
+  const [view] = w.made, tabs = () => view.webContents.sent.filter(([channel]) => channel === "rail:tabs").map(([, room]) => room);
+  assert.equal(w.rail.shown(), true, "the person hid the rail at the edge; tabs have no button that hides them");
+  assert.deepEqual(view.bounds, { x: 100, y: 0, width: 500, height: 50 }, "the room in the window's points, at the page's zoom");
+  assert.deepEqual(tabs().at(-1), { x: 100, width: 500, height: 50 }, "the rail's page hears where it sits");
+  assert.equal(w.page.told.at(-1), 0, "the page beside keeps its whole width");
+  assert.deepEqual(w.ask("rail:offer"), { available: false, hidden: true }, "and still no button to hide them");
+  w.win.size = [400, 900];
+  w.win.emit("resize");
+  assert.deepEqual(view.bounds, { x: 100, y: 0, width: 300, height: 50 }, "never past the window's edge");
+  w.rail.expand(true);
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 400, height: 900 }, "a sheet still covers the window");
+  w.rail.expand(false);
+  w.state.wanted = true;
+  w.page.emit("did-navigate");
+  assert.deepEqual(view.bounds, { x: 100, y: 0, width: 300, height: 50 }, "the next document: the tabs stay where they were");
+  const changes = w.state.changes;
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.equal(w.state.changes, changes + 1, "the page beside hears its tabs went: its bar names the place again");
+  assert.deepEqual([tabs().at(-1), w.rail.tabs(), w.rail.shown()], [null, null, true], "an older page never says: the rail back at the edge, as beside any page with no button to hide it");
+  w.ask("rail:tabs", { x: 80, width: 400, height: 40 });
+  w.ask("rail:draws-frame", false);
+  assert.deepEqual([w.rail.tabs(), w.rail.shown(), w.page.told.at(-1)], [null, true, CHROME_RAIL_WIDTH], "the frame turned off: no top bar, so the rail at the edge at once");
+  assert.throws(() => w.handlers.get("rail:tabs")({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { x: 0, width: 10, height: 20 }), /only available to the page beside/);
+  w.win.emit("closed");
+});
+
+test("tabs only for two places or more: one place has a plain top bar", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let several = false;
+  const { win, page } = appWindow(), { made, createView } = viewMaker(), handlers = new Map();
+  const rail = createChromeRail({ createView, preload: "/app/preload.cjs", args: () => [], url: () => RAIL, wanted: () => true, several: () => several });
+  rail.install({ handle: (channel, handler) => handlers.set(channel, handler), on: () => {} });
+  rail.attach(win);
+  handlers.get("rail:tabs")({ sender: page, senderFrame: page.mainFrame }, { x: 80, width: 400, height: 40 });
+  assert.deepEqual([rail.shown(), made.length], [false, 0], "one place: nothing over the bar");
+  several = true;
+  rail.refresh();
+  assert.deepEqual([rail.shown(), made[0].bounds], [true, { x: 80, y: 0, width: 400, height: 40 }], "a second place: the tabs");
+  handlers.get("rail:tabs")({ sender: page, senderFrame: page.mainFrame }, null);
+  assert.deepEqual([rail.shown(), made[0].bounds, page.told.at(-1)], [true, { x: 0, y: 0, width: CHROME_RAIL_WIDTH, height: 900 }, CHROME_RAIL_WIDTH], "no room: the rail at the edge");
+  win.emit("closed");
+});
+
+test("an older page first in the window never says where tabs go: no rail for its few seconds, then the rail at the edge", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.rail.attach(w.win);
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+  assert.deepEqual([w.rail.shown(), w.made.length], [false, 0], "nothing yet, so this release's page never sees the rail at the edge first");
+  t.mock.timers.tick(1);
+  assert.deepEqual([w.rail.shown(), w.made[0].bounds, w.page.told.at(-1)], [true, { x: 0, y: 0, width: CHROME_RAIL_WIDTH, height: 900 }, CHROME_RAIL_WIDTH]);
+  const off = world({ frame: false });
+  off.rail.attach(off.win);
+  assert.equal(off.rail.shown(), true, "a window made with the frame off has no top bar: the rail at the edge at once");
+});
+
+test("a room for the tabs is a thin strip along the window's top, whatever a page sends", () => {
+  assert.deepEqual(readTabsRoom({ x: 80, width: 400, height: 40 }), { x: 80, width: 400, height: 40 });
+  assert.deepEqual(readTabsRoom({ x: 80.4, width: 400, height: 40, y: 600 }, 2), { x: 161, width: 800, height: 80 }, "at the page's zoom; it never says how far down");
+  for (const room of [{ x: 0, width: 400, height: TABS_ROOM_MAX_HEIGHT + 1 }, { x: -1, width: 10, height: 20 }, { x: 0, width: 0, height: 20 }, { x: "0", width: 10, height: 20 },
+    { x: 0, width: Infinity, height: 20 }, { x: 0, width: 10 }, "top", null]) {
+    assert.equal(readTabsRoom(room), null, `never a cover for the page: ${JSON.stringify(room)}`);
+  }
+});
+
+test("the page beside says its top bar's height and its tabs' room in plain numbers; the rail's page hears where its tabs are, even said before it listened", async () => {
+  const remote = pageWithPreload("https://bots.example.test", "/");
+  await remote.bridge.rail.drawsFrame(true, 40);
+  await remote.bridge.rail.tabs({ x: 80, width: 400, height: 40, toString: () => "x" });
+  await remote.bridge.rail.tabs("top");
+  assert.deepEqual(JSON.parse(JSON.stringify(remote.invoked)), [["rail:draws-frame", true, 40], ["rail:tabs", { x: 80, width: 400, height: 40 }], ["rail:tabs", null]]);
+  assert.equal(remote.bridge.rail.onTabs, undefined, "only this app's own pages hear where the tabs are");
+  const rail = pageWithPreload("http://127.0.0.1:8799", "/rail");
+  rail.hear("rail:tabs", { x: 100, width: 500, height: 50 });
+  const heard = [];
+  const stop = rail.bridge.rail.onTabs((room) => heard.push(room));
+  rail.hear("rail:tabs", null);
+  stop();
+  rail.hear("rail:tabs", { x: 1, width: 2, height: 3 });
+  assert.deepEqual(JSON.parse(JSON.stringify(heard)), [{ x: 100, width: 500, height: 50 }, null]);
 });

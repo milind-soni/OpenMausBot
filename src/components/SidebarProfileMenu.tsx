@@ -43,6 +43,8 @@ import { usageBridge } from "./CloudUsageMeter";
 import { useCloudPlanSnapshot } from "./CloudTrialNotice";
 import type { WorkspacePlace } from "./DesktopWorkspaceSwitcher";
 import { railShown, usePlaces } from "@/lib/places";
+import { railTabsSupported } from "@/lib/chrome-rail";
+import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useAutomationsNeedYou } from "./SidebarFooterNav";
 import { useCloudFilesReady } from "@/lib/cloud-files";
@@ -627,10 +629,11 @@ export function usePlanEntry(session: SessionState | null): PlanEntry | null {
 }
 
 /** Whether the window rail's foot holds Plan & billing, Announcements and Help, so the account menu leaves them out. Not
- * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), and not on an app too old for
- * the foot, beside which a newer Cloud's page keeps them. */
-export function railFootBeside(besideRail: boolean, circle: boolean): boolean {
-  return besideRail && !circle && typeof window.ogb?.rail?.onAct === "function";
+ * without a rail (a browser, or one the person hid), not on a phone's avatar (`circle`), not while the places are tabs in
+ * the window's top bar (`tabs`), which have no foot, and not on an app too old for the foot, beside which a newer Cloud's
+ * page keeps them. */
+export function railFootBeside(besideRail: boolean, circle: boolean, tabs = false): boolean {
+  return besideRail && !circle && !tabs && typeof window.ogb?.rail?.onAct === "function";
 }
 
 /** `circle` is the phone's round avatar button at the top of the bot list. */
@@ -661,7 +664,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const name = profileLabel(profile);
   const remote = window.ogb?.remoteClient?.active === true;
   const besideRail = railShown(usePlaces());
-  const sidebarShortcuts = railFootBeside(besideRail, circle);
+  const sidebarShortcuts = railFootBeside(besideRail, circle, windowFramed(useDesktopCapabilities().capabilities) && railTabsSupported());
   const filesReady = useCloudFilesReady();
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });

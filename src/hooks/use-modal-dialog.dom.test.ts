@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { useModalDialog } from "./use-modal-dialog";
+import { opensPopupNow, useModalDialog } from "./use-modal-dialog";
 
 function Dialog() {
   const ref = useRef<HTMLDivElement>(null);
@@ -32,6 +32,24 @@ const tab = (shiftKey = false) => {
   return event;
 };
 const named = (text: string) => [...document.querySelectorAll<HTMLElement>("button, a")].find((element) => element.textContent === text)!;
+
+describe("opensPopupNow", () => {
+  it("counts an open Select menu, and an option inside it, as the popup that owns Escape", () => {
+    const menu = document.createElement("div");
+    menu.setAttribute("data-select-menu", "");
+    const option = document.createElement("div");
+    menu.append(option);
+    expect(opensPopupNow(option)).toBe(true);
+    expect(opensPopupNow(document.createElement("div"))).toBe(false);
+
+    const trigger = document.createElement("button");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "true");
+    expect(opensPopupNow(trigger)).toBe(true);
+    trigger.setAttribute("aria-expanded", "false");
+    expect(opensPopupNow(trigger)).toBe(false);
+  });
+});
 
 describe("modal dialog focus trap", () => {
   it("reaches transcript links and skips hidden, inert and untabbable controls", () => {
