@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import PointerCore
 import QuartzCore
 
@@ -49,6 +50,8 @@ final class OverlayPanel: NSPanel {
     private static let pillHeight: CGFloat = 20
     private static let pillFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
 
+    private let canvas = FlippedView()
+    private let glow: TrailView
     private let trail: TrailView
     private let pointer = CAShapeLayer()
     private let pill = CALayer()
@@ -58,7 +61,8 @@ final class OverlayPanel: NSPanel {
 
     init(screen: NSScreen, capturable: Bool) {
         display = Screens.frame(of: screen)
-        trail = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        glow = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size), part: .glow)
+        trail = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size), part: .line)
         super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.assistiveTechHighWindow)))
         isOpaque = false
@@ -72,8 +76,16 @@ final class OverlayPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         setFrame(screen.frame, display: false)
 
+        canvas.frame = NSRect(origin: .zero, size: screen.frame.size)
+        canvas.wantsLayer = true
+        // The glow is blurred as it is drawn, on the GPU, under the sharp line.
+        glow.wantsLayer = true
+        glow.layerUsesCoreImageFilters = true
+        glow.layer?.filters = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: TrailPainter.liveBlur]).map { [$0] }
         trail.wantsLayer = true
-        contentView = trail
+        canvas.addSubview(glow)
+        canvas.addSubview(trail)
+        contentView = canvas
         let scale = screen.backingScaleFactor
         pointer.path = Self.pointerPath(size: Self.pointerSize)
         // The panel's view is flipped, so its layers count from the top left; the glyph's path counts from the bottom.
@@ -118,7 +130,9 @@ final class OverlayPanel: NSPanel {
     func draw(pointer at: CGPoint, trail points: [CGPoint]) {
         let local = CGPoint(x: at.x - display.minX, y: at.y - display.minY)
         let shown = display.insetBy(dx: -40, dy: -40).contains(at)
-        trail.show(points.map { CGPoint(x: $0.x - display.minX, y: $0.y - display.minY) })
+        let drawn = points.map { CGPoint(x: $0.x - display.minX, y: $0.y - display.minY) }
+        glow.show(drawn)
+        trail.show(drawn)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let tip = CGPoint(x: local.x + Self.pointerOffset.x, y: local.y + Self.pointerOffset.y)
@@ -140,8 +154,9 @@ final class OverlayPanel: NSPanel {
         CATransaction.setAnimationDuration(quick ? 0 : 0.22)
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.pointer.opacity == 0 else { return }
+            self.glow.show([])
             self.trail.show([])
-            self.trail.alphaValue = 1
+            self.canvas.alphaValue = 1
             self.orderOut(nil)
         }
         pointer.opacity = 0
@@ -149,7 +164,7 @@ final class OverlayPanel: NSPanel {
         CATransaction.commit()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = quick ? 0 : 0.35
-            trail.animator().alphaValue = 0
+            canvas.animator().alphaValue = 0
         }
     }
 
@@ -175,11 +190,23 @@ final class OverlayPanel: NSPanel {
     }
 }
 
-/// The live trail: a soft wide glow under a narrower line, both fading in from where the pointer started, and a dot
-/// there. Top-left coordinates.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// One part of the live trail, the soft wide glow or the narrower line over it with the dot where it began, both
+/// fading in from there. Top-left coordinates.
 final class TrailView: NSView {
+    private let part: TrailPainter.Part
     private var points: [CGPoint] = []
-    private var dirty: CGRect = .null
+
+    init(frame: NSRect, part: TrailPainter.Part) {
+        self.part = part
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
 
@@ -199,7 +226,7 @@ final class TrailView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard points.count > 1, let context = NSGraphicsContext.current?.cgContext else { return }
-        TrailPainter.paint(points, in: context, style: .live)
+        TrailPainter.paint(points, in: context, style: .live, part: part)
     }
 }
 
@@ -221,12 +248,25 @@ enum TrailPainter {
         }
     }
 
-    static func paint(_ points: [CGPoint], in context: CGContext, style: Style) {
+    /// glow: the wide band alone, for a view that blurs it; line: the line and its dot; all: both, the glow's blur
+    /// stood in for by the wide line a few times, each a little narrower (a picture has no layer to blur).
+    enum Part { case glow, line, all }
+
+    static let liveBlur: CGFloat = 10
+
+    static func paint(_ points: [CGPoint], in context: CGContext, style: Style, part: Part = .all) {
         let segments = TrailInk.segments(points)
         guard !segments.isEmpty else { return }
-        // A soft glow: the wide line a few times, each a little narrower, stands in for a blur.
-        for (index, factor) in [1.0, 0.8, 0.62].enumerated() {
-            stroke(segments, in: context, width: style.glowWidth * CGFloat(factor), opacity: style.glowOpacity * (index == 0 ? 0.45 : 0.3), bands: style.glowBands)
+        switch part {
+        case .glow:
+            stroke(segments, in: context, width: style.glowWidth, opacity: style.glowOpacity, bands: style.glowBands)
+            return
+        case .all:
+            for (index, factor) in [1.0, 0.8, 0.62].enumerated() {
+                stroke(segments, in: context, width: style.glowWidth * CGFloat(factor), opacity: style.glowOpacity * (index == 0 ? 0.45 : 0.3), bands: style.glowBands)
+            }
+        case .line:
+            break
         }
         stroke(segments, in: context, width: style.lineWidth, opacity: style.lineOpacity, bands: style.lineBands)
         if let first = points.first {
