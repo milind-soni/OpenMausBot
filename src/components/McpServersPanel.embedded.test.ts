@@ -53,6 +53,7 @@ function render(embedded: boolean, cards = false, hideHosted = false) {
 /** useState order in McpServersPanel: the server whose sign-in is open, then its flow. */
 const SIGNING_IN = 6;
 const SIGN_IN_FLOW = 7;
+const SIGN_INS_LOCKED = 16;
 
 beforeEach(() => {
   vi.stubGlobal("window", {});
@@ -65,6 +66,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Your MCP servers inside the Apps pop-up", () => {
+  it("says why URL servers are signed out when the app could not read its saved keys", () => {
+    fixture.seeded[SIGN_INS_LOCKED] = true;
+    const html = render(false);
+    expect(html).toContain("Sign-ins are locked: the app couldn&#x27;t read its saved keys this launch.");
+    expect(html).toContain("Locked: saved keys couldn&#x27;t be read");
+    delete fixture.seeded[SIGN_INS_LOCKED];
+    expect(render(false)).not.toContain("Locked: saved keys");
+  });
+
   it("lists each server with Test, Edit and an on/off switch, plus one Add MCP server", () => {
     const html = render(true);
     expect(html).toContain("Your MCP servers");

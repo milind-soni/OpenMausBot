@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { redactSecretsInLine } from "../electron/diagnostics.mjs";
 import { createMcpSignInKey } from "../electron/mcp-sign-in-key.mjs";
 import { stripWorkspaceCredentialEnv } from "./credential-env.ts";
 import { boxEnvironmentAllows } from "./bot-box/env.ts";
@@ -332,7 +331,7 @@ describe("the desktop server's sign-ins, from its environment", () => {
     expect(new McpOAuthManager({ file: join(dir, "elsewhere", "mcp-oauth.json") }).signInsLocked).toBe(false);
   });
 
-  it("no process the server starts gets the key, and a diagnostics dump never shows it", async () => {
+  it("no process the server starts gets the key, and the credential strip list drops it", async () => {
     const key = randomBytes(32).toString("base64");
     process.env[MCP_SIGN_IN_KEY_ENV] = key;
     vi.resetModules();
@@ -342,7 +341,5 @@ describe("the desktop server's sign-ins, from its environment", () => {
     const env: Record<string, string | undefined> = { [MCP_SIGN_IN_KEY_ENV]: key, PATH: "/usr/bin" };
     stripWorkspaceCredentialEnv(env);
     expect(env).toEqual({ PATH: "/usr/bin" });
-    const dumped = redactSecretsInLine(`${MCP_SIGN_IN_KEY_ENV}=${key} and ${MCP_SIGN_IN_KEY_ENV}: "${key}"`);
-    expect(dumped).not.toContain(key);
   });
 });

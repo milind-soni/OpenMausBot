@@ -126,7 +126,6 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const botName = (id: string) => bots?.find((bot) => bot.id === id)?.name ?? id;
   const restricted = Boolean(policy && !policy.mcp.allowCustom);
   const [servers, setServers] = useState<McpServerListing[] | null>(null);
-  const [signInsLocked, setSignInsLocked] = useState(false);
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | McpMessage | null>(null);
@@ -147,6 +146,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
   const [cardFailure, setCardFailure] = useState<{ id: HostedMcpAppId; message: string } | null>(null);
   const [keys, setKeys] = useState<Partial<Record<HostedMcpAppId, string>>>({});
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [signInsLocked, setSignInsLocked] = useState(false);
   const loadGeneration = useRef(0);
   const mounted = useRef(true);
   const hostedOf = (server: McpServerListing) => isRemoteMcpListing(server) ? hostedMcpApp(server) : undefined;
