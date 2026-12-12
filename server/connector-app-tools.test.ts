@@ -71,8 +71,8 @@ describe("a call to one", () => {
     expect(plain.arguments).not.toHaveProperty("from_email");
   });
 
-  it("names the sender before the body, so an approval card that shows only the start of the arguments still shows it", () => {
-    const sent = (appToolCall("gmail.send_email", { to: "ada@example.test", subject: "Hi", body: "x".repeat(500), from: "team@example.test" })!.frame(1) as { params: { arguments: { tools: Array<{ arguments: Record<string, unknown> }> } } }).params.arguments.tools[0]!;
+  it("names the sender first, so an approval card that shows only the start of the arguments still shows it", () => {
+    const sent = (appToolCall("gmail.send_email", { to: `${"a".repeat(400)}@example.test`, subject: "Hi", body: "x".repeat(500), from: "team@example.test" })!.frame(1) as { params: { arguments: { tools: Array<{ arguments: Record<string, unknown> }> } } }).params.arguments.tools[0]!;
     expect(JSON.stringify(sent.arguments).slice(0, 400)).toContain("team@example.test");
   });
 
