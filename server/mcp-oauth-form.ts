@@ -13,15 +13,54 @@ export interface ClientAuth {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_TOKEN_RESPONSE_BYTES = 256 * 1024;
 
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */
 const formEncoded = (value: string) => new URLSearchParams({ v: value }).toString().slice(2);
+
+async function readBoundedJson(response: Response): Promise<Record<string, unknown>> {
+  try {
+    const lengthHeader = response.headers.get("content-length");
+    const declared = lengthHeader === null ? NaN : Number(lengthHeader);
+    if (Number.isFinite(declared) && declared > MAX_TOKEN_RESPONSE_BYTES) {
+      await response.body?.cancel().catch(() => {});
+      return {};
+    }
+    const reader = response.body?.getReader();
+    let raw: string;
+    if (!reader) {
+      raw = await response.text();
+      if (Buffer.byteLength(raw, "utf8") > MAX_TOKEN_RESPONSE_BYTES) return {};
+    } else {
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          size += value.byteLength;
+          if (size > MAX_TOKEN_RESPONSE_BYTES) return {};
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      raw = Buffer.concat(chunks).toString("utf8");
+    }
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
 
 /** `retryAfter`: the answer's Retry-After, for a server that asked to wait. */
 export async function postForm(
   url: string,
   form: Record<string, string>,
   client?: ClientAuth,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<{ status: number; body: Record<string, unknown>; retryAfter: string | null }> {
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
   const fields = { ...form };
@@ -31,19 +70,14 @@ export async function postForm(
     fields.client_id = client.id;
     if (client.method === "client_secret_post" && client.secret) fields.client_secret = client.secret;
   }
-  const response = await fetch(url, {
+  const response = await fetchImpl(url, {
     method: "POST",
     headers,
     body: new URLSearchParams(fields).toString(),
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  let body: Record<string, unknown> = {};
-  try {
-    const parsed: unknown = await response.json();
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
-  } catch {
-  }
+  const body = await readBoundedJson(response);
   return { status: response.status, body, retryAfter: response.headers.get("retry-after") };
 }
 
