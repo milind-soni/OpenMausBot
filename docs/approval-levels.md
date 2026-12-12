@@ -25,9 +25,8 @@ read-only.
 counts by its own path in the upload store (or the conversation's own read-only
 copy on a Cloud), never the whole store and never another conversation's
 upload. Looking inside an attached zip also never asks: `unzip -l`, `unzip -p`,
-`unzip -t`, `unzip -Z`, `zipinfo`, `tar -tf` and `tar -xOf`, which list it or
-write a member to the output. Extracting it to disk, or changing it, still
-asks.
+`unzip -t`, `unzip -Z` and `zipinfo`, which list it or write a member to the
+output. Extracting it to disk, or changing it, still asks.
 
 Every bot and conversation starts at **Full access**, the default T3 Code uses
 too: each engine runs in its own most permissive mode, and a real question or

@@ -69,34 +69,27 @@ export function readOnlyPaths(command: string): string[] | null {
 }
 
 /** Unzip and zipinfo listing an archive, or writing a member to the output: never extracting to disk, never a
- * second archive or an option after the archive (unzip's -d and -x come there). */
+ * second archive or an option after the archive (unzip's -d and -x come there). No tar: GNU tar opens an archive
+ * named host:path on another machine. */
 const ARCHIVE_LOOKS: Record<string, { flags: RegExp; mode?: RegExp }> = {
   unzip: { flags: /^-(?:[lvtpq]+|Z[12lmsht]*)$/, mode: /[lvtpZ]/ },
   zipinfo: { flags: /^-[12lsmhtTvz]+$/ },
 };
-/** tar listing an archive (t) or writing members to the output (xO), bsdtar's reading of a zip included. */
-const TAR_LOOK = /^-?(?:t|tv|vt|xO|Ox|xvO|vxO)f$/;
 
 /** The archive a command only looks inside, as a one-path list, or null when it might write or do anything else. */
 export function archiveReadPaths(command: string): string[] | null {
   const parts = words(command);
   if (!parts) return null;
   const [name, ...rest] = parts;
-  let at = 0;
-  if (name === "tar") {
-    if (!TAR_LOOK.test(rest[0] ?? "")) return null;
-    at = 1;
-  } else {
-    const look = ARCHIVE_LOOKS[name!];
-    if (!look) return null;
-    let modes = "";
-    while (at < rest.length && rest[at]!.startsWith("-")) {
-      if (!look.flags.test(rest[at]!)) return null;
-      modes += rest[at]!.slice(1);
-      at += 1;
-    }
-    if (look.mode && (modes.match(new RegExp(look.mode.source, "g"))?.length ?? 0) !== 1) return null;
+  const look = ARCHIVE_LOOKS[name!];
+  if (!look) return null;
+  let at = 0, modes = "";
+  while (at < rest.length && rest[at]!.startsWith("-")) {
+    if (!look.flags.test(rest[at]!)) return null;
+    modes += rest[at]!.slice(1);
+    at += 1;
   }
+  if (look.mode && (modes.match(new RegExp(look.mode.source, "g"))?.length ?? 0) !== 1) return null;
   const archive = rest[at];
   if (!archive || archive === "-" || archive.startsWith("-")) return null;
   // What follows are member names matched inside the archive, never paths on disk.
@@ -115,6 +108,8 @@ export function carriedUploads(paths: readonly string[], store: string, copies: 
   const found = new Set<string>();
   if (!storeDir) return found;
   for (const path of paths) {
+    // realpath folds "a/missing/../b" to "a/b" without looking, so a path with a dot segment is never taken.
+    if (!isAbsolute(path) || path.split(/[\\/]/).some((part) => part === "." || part === "..")) continue;
     const name = basename(path), stored = real(path);
     if (!STORED_NAME.test(name) || !stored || stored !== join(storeDir, name) || !isFile(stored)) continue;
     found.add(stored);

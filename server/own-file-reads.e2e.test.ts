@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer } from "../scripts/control-omb.ts";
@@ -87,7 +87,8 @@ it.skipIf(process.platform === "win32")("answers a bot's plain reads of its own 
       ["Read", { file_path: join(dataDir, "config.json") }],
       ["Read", { file_path: elsewhere }],
       ["Bash", { command: `unzip -p ${elsewhere} a.txt` }],
-      ["Read", { file_path: join(tests, "..", "..", "config.json") }],
+      ["Read", { file_path: `${tests}/../${basename(elsewhere)}` }],
+      ["Bash", { command: `unzip -l ${tests}/../${basename(elsewhere)}` }],
       ["Bash", { command: `unzip -o ${tests}` }],
       ["Write", { file_path: tests, content: "replaced" }],
     ] as const) {
