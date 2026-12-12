@@ -73,18 +73,27 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * order, each opened the way its tab opens it. `where(id)`: what stands beside a place's name (a saved server's address),
  * null for none. A divider stands between two accounts' places, as on the tabs.
  * @param {Array<{ id: string, name: string, kind: string, opens: boolean, active?: true, named?: true, group?: string }>} places
- * @param {{ where: (id: string) => string | null, onSwitch: (id: string) => void, t: (key: string) => string }} how
+ * @param {{ where: (id: string) => string | null, onSwitch: (id: string) => void, t: (key: string) => string, after?: object[] | null }} how
+ *   `after`: rows that follow This computer's own (the workspaces saved by folder), first when it isn't listed.
  */
-export function placeRows(places, { where, onSwitch, t }) {
+export function placeRows(places, { where, onSwitch, t, after = null }) {
   const rows = places.filter((place) => place.opens);
+  const thisComputer = after ? rows.findLastIndex((place) => place.kind === "computer" && !place.account) : -1;
   return rows.flatMap((place, at) => {
     const name = place.kind === "computer" && !place.named ? t("place.local") : place.name, beside = where(place.id);
     return [
       ...(at > 0 && place.group !== rows[at - 1].group ? [{ type: "separator" }] : []),
       { label: beside === null ? name : `${name} — ${beside}`, type: "radio", checked: place.active === true, click: () => onSwitch(place.id) },
+      ...(at === thisComputer ? after : []),
     ];
   });
 }
+
+/** The places' rows with the workspaces saved by folder after This computer's, or first when it isn't listed. */
+const serverRows = (places, folders, how) => {
+  const listed = places.some((place) => place.opens && place.kind === "computer" && !place.account);
+  return [...(listed || !folders.length ? [] : folders), ...placeRows(places, { ...how, after: listed && folders.length ? folders : null })];
+};
 
 /**
  * @param {object} input
@@ -110,6 +119,10 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const saved = (id) => environments.find((e) => e.id === id) ?? null;
+  // A workspace saved by its folder (an older setup's): the tabs don't list it, the Server list still does.
+  const folders = () => environments.filter((e) => e.kind === "local").map((e) => ({
+    label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id),
+  }));
   const others = !home ? []
     : places ? placeRows(places.filter((place) => saved(place.id)?.origin !== home.origin), { where: (id) => (saved(id)?.origin ? new URL(saved(id).origin).host : null), onSwitch, t })
     : environments.filter((e) => e.origin !== home.origin && e.kind !== "local").map((e) => ({ label: `${e.name} — ${new URL(e.origin).host}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id) }));
@@ -128,7 +141,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const server = home ? homeServer : {
     label: t("native.menu.server"),
     submenu: [
-      ...(places ? placeRows(places.filter((place) => localPlace || place.kind !== "computer" || Boolean(place.named)), { where: (id) => (!saved(id) ? null : Object.hasOwn(sublabels, id) ? sublabels[id] : whereItLives(saved(id))), onSwitch, t }) : [
+      ...(places ? serverRows(places.filter((place) => localPlace || place.kind !== "computer" || Boolean(place.named)), folders(), { where: (id) => (!saved(id) ? null : Object.hasOwn(sublabels, id) ? sublabels[id] : whereItLives(saved(id))), onSwitch, t }) : [
         ...(localPlace ? [{ label: t("place.local"), type: "radio", checked: !active, click: () => onSwitch("local") }] : []),
         ...environments.map((e) => ({
           label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`,

@@ -8,6 +8,7 @@ vi.mock("electron", () => ({
 import { readFileSync } from "node:fs";
 import nativeText from "./native-text.cjs";
 import { buildApplicationMenu } from "./menu.mjs";
+import { placeRowsKey } from "./server-menu-places.mjs";
 
 describe("buildApplicationMenu", () => {
   const originalPlatform = process.platform;
@@ -68,6 +69,36 @@ describe("buildApplicationMenu", () => {
     expect(onSwitch.mock.calls).toEqual([["profile:work"], ["pending:c-new"]]);
     const noLocal = build("darwin", { environments: saved, activeId: "vps", places, localPlace: false }).find(entry => entry.label === "Server").submenu;
     expect(noLocal[0].label, "This computer is left out where it is no place of its own; a workspace of its own stays").toBe("Work");
+  });
+
+  it("a workspace saved by its folder, which the tabs don't list, stays on the Server list after This computer's, checked while it is on screen", () => {
+    const onSwitch = vi.fn();
+    const saved = [{ id: "second", kind: "local", name: "Second", dataDir: "/tmp/x" }, { id: "studio", name: "Studio", origin: "https://studio.example.test" }];
+    const places = [
+      { id: "local", name: "This computer", kind: "computer", opens: true },
+      { id: "profile:work", name: "Work", kind: "computer", named: true, opens: true },
+      { id: "studio", name: "Studio", kind: "cloud", opens: true },
+    ];
+    const rows = (input) => build("darwin", input).find(entry => entry.label === "Server").submenu.filter(entry => entry.type === "radio").map(entry => `${entry.label}${entry.checked ? " ✓" : ""}`);
+    expect(rows({ environments: saved, activeId: "second", places, onSwitch })).toEqual(["This computer", "Work", "Second — /tmp/x ✓", "Studio — studio.example.test"]);
+    const items = build("darwin", { environments: saved, activeId: "second", places, onSwitch }).find(entry => entry.label === "Server").submenu;
+    items.find(entry => entry.label?.startsWith("Second")).click();
+    expect(onSwitch).toHaveBeenCalledWith("second");
+    expect(rows({ environments: saved, activeId: "studio", places: places.map(place => (place.id === "studio" ? { ...place, active: true } : place)) })).toEqual(["This computer", "Work", "Second — /tmp/x", "Studio — studio.example.test ✓"]);
+    expect(rows({ environments: saved, activeId: "second", places: places.slice(2), localPlace: false }), "first when This computer isn't listed").toEqual(["Second — /tmp/x ✓", "Studio — studio.example.test"]);
+    expect(rows({ environments: [saved[1]], activeId: "local", places: places.map(place => (place.id === "local" ? { ...place, active: true } : place)) })).toEqual(["This computer ✓", "Work", "Studio — studio.example.test"]);
+  });
+
+  it("the Server list is built again only when a row it shows changes: not for a Cloud's setup progress, a switch under way or a place it doesn't list", () => {
+    const places = [{ id: "local", name: "This computer", kind: "computer", opens: true, active: true }, { id: "pending:c1", name: "New", kind: "cloud", opens: true, progress: 0.2 }, { id: "signed-in:s", name: "Mini", kind: "server", opens: false }];
+    const key = placeRowsKey(places);
+    expect(placeRowsKey(places.map(place => (place.progress === undefined ? place : { ...place, progress: 0.6, settling: "Ada" }))), "progress").toBe(key);
+    expect(placeRowsKey(places.map(place => (place.opens ? place : { ...place, offline: true }))), "a place the list doesn't show").toBe(key);
+    expect(placeRowsKey(places.map(place => (place.id === "local" ? { ...place, attention: true } : place))), "a dot the list doesn't show").toBe(key);
+    expect(placeRowsKey(places.map(place => ({ ...place, active: place.id === "pending:c1" || undefined }))), "another place on screen").not.toBe(key);
+    expect(placeRowsKey(places.map(place => (place.id === "pending:c1" ? { ...place, name: "Renamed" } : place))), "a new name").not.toBe(key);
+    expect(placeRowsKey(places.slice(0, 1)), "a place gone").not.toBe(key);
+    expect(placeRowsKey([...places, { id: "other", name: "Theirs", kind: "cloud", opens: true, group: "acct-2" }]), "a place come").not.toBe(key);
   });
 
   it("once My Cloud is home, the Server list is the window's other places, with Back to My Cloud for home", () => {

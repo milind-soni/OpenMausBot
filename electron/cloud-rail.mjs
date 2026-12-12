@@ -175,7 +175,7 @@ const CHOICES = Object.freeze(["cloud", "link", "address"]);
  * `openProfile(id)`: the window shows that workspace of this computer's own (local-profiles.mjs `open`). `local`: those
  * workspaces' ＋, names, colours and removal (local-profiles.mjs), and the end of a switch still waiting when another place opens.
  * `ask(id, run)`: a circle's click, listed at once, `run` told when a newer one came (place-switch.mjs); `switching()`: the place it opens, or null.
- * `listChanged()`: what the rail lists changed, for the menu bar's Server list, which shows the same places.
+ * `listChanged(list)`: what the rail lists changed (`list`, as it lists it now), for the menu bar's Server list, which shows the same places.
  */
 export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, acts = lists, beside = () => false, tabs = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, rename = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, listChanged = () => {}, t = nativeText.englishText.t }) {
   let sheetOpen = false, sent = "";
@@ -334,10 +334,11 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, act
     /** The places, the sign-in or the rail beside the page changed: the rail's page and the page beside it read them
      * again (a signal only, never the list). */
     changed() {
-      const key = JSON.stringify([places(), choices(), account()?.state().adding ?? null, account()?.state().addCloud ?? null, beside(), tabs(), switching()]);
+      const list = places();
+      const key = JSON.stringify([list, choices(), account()?.state().adding ?? null, account()?.state().addCloud ?? null, beside(), tabs(), switching()]);
       if (key === sent) return;
       sent = key;
-      try { listChanged(); } catch {}
+      try { listChanged(list); } catch {}
       for (const target of targets()) if (target && !target.isDestroyed()) target.send("workspaces:changed");
     },
   };

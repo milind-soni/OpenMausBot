@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, LogOut, Plus, UserRound, X } from "lucide-react";
-import type { AccountsView, AccountSwitchResult, RailOpenResult } from "../../electron/cloud-account.mjs";
+import type { AccountsSheetRequest, AccountsView, AccountSwitchResult, RailOpenResult } from "../../electron/cloud-account.mjs";
 import { cn } from "@/lib/cn";
 import { blockedProblem, type CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
@@ -204,18 +204,23 @@ export function AccountsSheet({ onClose, adding = null, note: given = null }: { 
   </div></Layer>;
 }
 
-/** The sheet as the rail's page keeps it: asked for by main, from the person's click on the page beside the rail. */
-export function useAccountsSheet(): { open: boolean; close: () => void } {
+/** The sheet as the rail's page keeps it: asked for by main, from the person's click on the page beside the rail, or on
+ * the menu bar's Server list, which opens it as a tab's click would: on an account's sign-in (`adding`), or saying why a
+ * switch didn't go through (`note`). `asked` counts the asks, so each opens the sheet afresh. */
+export function useAccountsSheet(): { open: boolean; adding: string | null; note: string | null; asked: number; close: () => void } {
   const bridge = window.ogb?.accounts;
-  const [open, setOpen] = useState(false);
+  const [sheet, setSheet] = useState<{ adding: string | null; note: string | null; asked: number } | null>(null);
   useEffect(() => {
     if (!bridge) return;
-    void bridge.sheetPending().then((pending) => { if (pending) setOpen(true); }).catch(() => {});
-    return bridge.onOpenSheet(() => setOpen(true));
+    const show = (request: AccountsSheetRequest) => setSheet((was) => ({ adding: typeof request.adding === "string" ? request.adding : null,
+      note: request.outcome ? switchNote({ outcome: request.outcome }) : null, asked: (was?.asked ?? 0) + 1 }));
+    void bridge.sheetPending().then((pending) => { if (pending) show(typeof pending === "object" ? pending : {}); }).catch(() => {});
+    return bridge.onOpenSheet((request) => show(request ?? {}));
   }, [bridge]);
+  const open = sheet !== null;
   useEffect(() => { if (open) void window.ogb?.rail?.expand?.(true)?.catch(() => {}); }, [open]);
-  return { open, close: () => {
-    setOpen(false);
+  return { open, adding: sheet?.adding ?? null, note: sheet?.note ?? null, asked: sheet?.asked ?? 0, close: () => {
+    setSheet(null);
     void window.ogb?.rail?.expand?.(false)?.catch(() => {});
     void bridge?.sheetClosed().catch(() => {});
   } };

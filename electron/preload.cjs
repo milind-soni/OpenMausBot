@@ -821,7 +821,7 @@ const bridge = {
       return () => ipcRenderer.removeListener("accounts:changed", handler);
     },
     onOpenSheet: cb => {
-      const handler = () => cb();
+      const handler = (_event, request) => cb(request && typeof request === "object" ? request : {});
       ipcRenderer.on("accounts:open-sheet", handler);
       return () => ipcRenderer.removeListener("accounts:open-sheet", handler);
     },
