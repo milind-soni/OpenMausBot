@@ -13,7 +13,7 @@ import type { McpServerSpec } from "../contracts.ts";
 import type { McpServerApp } from "../mcp-server-app.ts";
 import { serverLine } from "../server-lines.ts";
 import { botBox, type BoxBroker } from "./box.ts";
-import { brokerUrl } from "./broker.ts";
+import { brokerUrl, type BrokerGrant } from "./broker.ts";
 
 export interface BrokerTurn { botId: string; threadId: string }
 
@@ -68,12 +68,12 @@ export function brokerRemoteMcp(
   // A turn starting on this conversation keeps its earlier grants alive (a long-lived engine process reuses them).
   broker.touchThread(turn.threadId);
   const out: Record<string, McpServerSpec> = {};
-  const grants: Record<string, { upstream: string; headers: Record<string, string>; mcpServer: string; mcpApp?: McpServerApp }> = {};
+  const grants: Record<string, BrokerGrant> = {};
   const brokered: string[] = [];
   for (const [name, server] of Object.entries(custom)) {
     if (!("url" in server) || typeof server.url !== "string" || !NAME.test(name)) { out[name] = server; continue; }
     const app = Object.values(server.headers ?? {}).some((value) => value !== "") ? null : appFor?.(name, server.url);
-    grants[mcpGrantName(name)] = { upstream: server.url, headers: { ...server.headers }, mcpServer: name, ...(app ? { mcpApp: app } : {}) };
+    grants[mcpGrantName(name)] = { upstream: server.url, headers: { ...server.headers }, mcpServer: name, ...(app ? { mcpApp: app } : {}), ...(server.type === "sse" ? { mcpSse: true as const } : {}) };
     brokered.push(name);
   }
   const key = conversation(turn);
