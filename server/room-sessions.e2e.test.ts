@@ -202,16 +202,22 @@ it("sends a member's next turn only the new lines, in the same session, and star
   expect(f.launches(editor.id)).toHaveLength(1);
   const original = f.sessionOf(f.launches(editor.id)[0]);
 
-  // Compact now: the next turn starts a fresh session with the room's recent
-  // messages, under the usual chip, exactly as with the setting off.
+  // Compact now gives the next turn one opportunity to write its handoff.
+  // Without a handoff write, the turn after that starts a fresh session.
   await expect.poll(async () => (await f.read(bay)).memberContext?.[editor.id]?.tokens, { timeout: 10_000 }).toBe(20_000);
   expect((await f.api("POST", `/api/groups/${bay.id}/members/${editor.id}/compact`, {})).status).toBe(202);
   f.replies(editor.id, "Outro tightened. FOXTROT_2");
   await f.send(bay, "@Editor Tighten the outro. ECHO_2");
   const third = f.turns(editor.id)[2];
-  expect(f.text(third)).not.toContain(NOTE);
-  for (const sentinel of ["ALPHA_2", "BRAVO_2", "CHARLIE_2", "DELTA_2", "ECHO_2"]) expect(count(f.text(third), sentinel), sentinel).toBe(1);
-  expect(third!.pid).not.toBe(second!.pid);
+  expect(f.text(third)).toBe(delta("Editor", digest("Editor", "Middle trimmed."), `${PERSON}: "@Editor Tighten the outro. ECHO_2"`));
+  expect(third!.pid).toBe(second!.pid);
+  expect(f.launches(editor.id)).toHaveLength(1);
+
+  await f.send(bay, "@Editor Finish the outro. FINISH_2");
+  const fourth = f.turns(editor.id)[3];
+  expect(f.text(fourth)).not.toContain(NOTE);
+  for (const sentinel of ["ALPHA_2", "BRAVO_2", "CHARLIE_2", "DELTA_2", "ECHO_2", "FOXTROT_2", "FINISH_2"]) expect(count(f.text(fourth), sentinel), sentinel).toBe(1);
+  expect(fourth!.pid).not.toBe(third!.pid);
   expect(f.launches(editor.id)).toHaveLength(2);
   const fresh = f.launches(editor.id)[1]!;
   expect(fresh.resume).toBeNull();
@@ -222,9 +228,9 @@ it("sends a member's next turn only the new lines, in the same session, and star
   // And the turn after that is a delta against the fresh session.
   f.replies(editor.id, "Exported. HOTEL_2");
   await f.send(bay, "@Editor Export it. GOLF_2");
-  const fourth = f.turns(editor.id)[3];
-  expect(f.text(fourth)).toBe(delta("Editor", digest("Editor", "Outro tightened."), `${PERSON}: "@Editor Export it. GOLF_2"`));
-  expect(fourth!.pid).toBe(third!.pid);
+  const fifth = f.turns(editor.id)[4];
+  expect(f.text(fifth)).toBe(delta("Editor", digest("Editor", "Outro tightened."), `${PERSON}: "@Editor Export it. GOLF_2"`));
+  expect(fifth!.pid).toBe(fourth!.pid);
   expect(f.launches(editor.id)).toHaveLength(2);
 }), hostTimeout(90_000));
 
