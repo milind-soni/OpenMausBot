@@ -33,6 +33,8 @@ export interface FakeRelayState {
   /** The next token requests get this answer instead of Google's. */
   failToken: { status: number; error: string; retryAfter?: string } | null;
   starts: Array<Record<string, unknown>>;
+  /** Browser-only headers the start and token routes saw: the relay refuses requests that carry them. */
+  browserHeaders: string[];
   tokenRequests: URLSearchParams[];
   configAsks: number;
 }
@@ -84,6 +86,7 @@ export function fakeRelay(origin: () => string, app: { clientId: string; clientS
       return true;
     }
     if (!ready) return json(res, 503, { error: "not_set_up" }), true;
+    for (const header of ["origin", "sec-fetch-site"]) if (req.method === "POST" && req.headers[header] !== undefined) relay.browserHeaders.push(header);
     if (url.pathname === "/api/google-sign-in/start" && req.method === "POST") {
       const body = JSON.parse(await read(req)) as { services?: string[]; returnTo?: string; state?: string; codeChallenge?: string; loginHint?: string; consent?: boolean };
       relay.starts.push(body);

@@ -74,7 +74,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
   const grants = new Map<string, Grant>();
   const fake: Pick<FakeGoogle, "authorizations" | "tokenRequests" | "counts" | "calls" | "options" | "account" | "endGrant" | "relay"> = {
     authorizations: [], tokenRequests: [], counts: { token: 0, refresh: 0, revoke: 0 }, calls: [], options, account: "ada@example.com",
-    relay: { ready: true, down: false, services: { ...RELAY_SERVICES }, failToken: null, starts: [], tokenRequests: [], configAsks: 0 },
+    relay: { ready: true, down: false, services: { ...RELAY_SERVICES }, failToken: null, starts: [], browserHeaders: [], tokenRequests: [], configAsks: 0 },
     endGrant(clientId: string, account = fake.account) { const grant = grants.get(`${clientId} ${account}`); if (grant) grant.alive = false; },
   };
   let origin = "";

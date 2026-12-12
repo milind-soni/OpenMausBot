@@ -208,11 +208,13 @@ export class RelayError extends Error {
   }
 }
 
-/** The relay's own refusals, in words for the person. */
-export function relayRefusal(status: number, error: unknown): string {
+/** The relay's own refusals, in words for the person. `stage`: its start, or the code exchange after Google's consent. */
+export function relayRefusal(status: number, error: unknown, stage: "start" | "token" = "start"): string {
   if (status === 429 || error === "slow_down") return "MausBot's sign-in service is busy. Wait a minute and try again.";
-  if (status === 503 || error === "not_set_up") return "MausBot's Google app isn't available right now. Use your own Google app instead.";
-  if (error === "invalid_scope") return "MausBot's Google app can't accept this sign-in: it doesn't offer one of the services that are on, or your Google account still allows it something it no longer offers. Turn that service off, or remove MausBot at myaccount.google.com/permissions and connect again.";
+  if (error === "not_set_up") return "MausBot's Google app isn't available right now. Use your own Google app instead.";
+  // At the exchange: Google's answer named a scope the app was never offered (one granted to it earlier stays granted).
+  if (error === "invalid_scope" && stage === "token") return "This sign-in included something MausBot's Google app isn't approved for. Remove MausBot at myaccount.google.com/permissions, then connect again.";
+  if (error === "invalid_scope") return "MausBot's Google app doesn't offer one of the services that are on. Turn it off, or use your own Google app.";
   if (error === "cloud_return_off") return "MausBot's sign-in service can't return to this Cloud. Start again: the sign-in will give you an address to paste back.";
   if (status >= 500) return "MausBot's sign-in service can't reach Google right now. Try again in a minute.";
   return "MausBot's sign-in service turned down this sign-in. Start again.";

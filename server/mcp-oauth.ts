@@ -890,7 +890,7 @@ export class McpOAuthManager {
       const kept = google?.kept;
       const issued = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, kept) : null;
       const tokens = issued && flow.name === GOOGLE_ACCOUNT_KEY ? { ...issued, scope: googleGranted(answer.body.scope, kept?.scope, flow.scopes ?? []) } : issued;
-      if (!tokens) return isRelayEndpoint(flow.meta.tokenEndpoint) ? relayRefusal(answer.status, answer.body.error) : "The server did not accept this sign-in. Start again.";
+      if (!tokens) return isRelayEndpoint(flow.meta.tokenEndpoint) ? relayRefusal(answer.status, answer.body.error, "token") : "The server did not accept this sign-in. Start again.";
       // Ended while the code was being spent: hand the tokens back rather than resurrect a sign-in. Never the sign-in this
       // one was adding to: Google would end that grant as well.
       if (!this.isOwnerLive(flow.owner)) this.finish(flow, "cancelled", "Your session ended. Start again.");

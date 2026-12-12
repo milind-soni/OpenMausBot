@@ -186,6 +186,8 @@ describe("signing in with MausBot's own Google app", () => {
     // The secret is never in the app: not in what it stores, nor in anything it sent.
     expect(readFileSync(join(dir, "mcp-oauth.json"), "utf8")).not.toContain(BUILT_IN.clientSecret);
     expect(JSON.stringify([google.relay.starts, google.relay.tokenRequests.map(String), cfg])).not.toContain(BUILT_IN.clientSecret);
+    // Called from the server, never as a browser: no Origin and no Sec-Fetch-Site, which the relay refuses.
+    expect(google.relay.browserHeaders).toEqual([]);
   });
 
   it("adds a service with only that service, the account as a hint, and no consent asked again", async () => {
@@ -244,6 +246,37 @@ describe("signing in with MausBot's own Google app", () => {
     await expect(manager.start("google-drive", service("drive").url)).rejects.toThrow(/doesn't offer one of the services/);
     google.relay.down = true;
     await expect(manager.start("google-drive", service("drive").url)).rejects.toThrow(/can't be reached right now/);
+  });
+
+  it("keeps the sign-in through a relay that can't serve for a moment, and names an unapproved grant at the exchange", async () => {
+    await setup({ builtIn: BUILT_IN, expiresIn: 60 });
+    await connect(["calendar"]);
+    const url = service("calendar").url;
+    google.relay.failToken = { status: 503, error: "temporarily_unavailable" };
+    const second = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn, clients: clientsOf(() => cfg.mcpServers) });
+    others.push(second);
+    await second.accessToken("google-calendar", url);
+    expect(second.authState("google-calendar", url)).toBe("signed-in");
+    // The exchange refused for a scope never offered: no tokens, and what to do.
+    google.relay.failToken = { status: 400, error: "invalid_scope" };
+    expect((await connection.choose(["calendar", "tasks"], undefined)).ok).toBe(true);
+    const started = await manager.start("google-tasks", service("tasks").url);
+    await fetch(started.authorizationUrl!, { redirect: "follow" });
+    const done = await settled(manager, "google-tasks", started);
+    expect(done).toMatchObject({ phase: "failed", message: expect.stringMatching(/^This sign-in included something MausBot's Google app isn't approved for\. Remove MausBot at myaccount\.google\.com\/permissions/) });
+    expect(manager.authState("google-calendar", url)).toBe("signed-in");
+  });
+
+  it("is told to paste back when the relay won't return to a Cloud", async () => {
+    await setup();
+    google.relay.cloudReturn = true;
+    const cloudSignIn = { ...signIn, builtIn: createBuiltInGoogleSource({ origin: google.origin, file: null, known }) };
+    await cloudSignIn.builtIn.fresh();
+    google.relay.cloudReturn = false;
+    const cloud = new McpOAuthManager({ file: join(dir, "cloud.json"), google: cloudSignIn, clients: clientsOf(() => cfg.mcpServers) });
+    others.push(cloud);
+    expect((await connection.choose(["tasks"], undefined)).ok).toBe(true);
+    await expect(cloud.start("google-tasks", service("tasks").url, undefined, "s", { remote: true, origin: "https://ada.cloud.example" })).rejects.toThrow(/give you an address to paste back/);
   });
 
   it("never sends the person's own app through the relay", async () => {
