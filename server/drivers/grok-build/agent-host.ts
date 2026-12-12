@@ -2,6 +2,7 @@
 // session id, so a later process resumes it by that id.
 import type { AgentOptions, McpServerConfig, ModelListItem, ModelParameterValue, ModelSelection, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates, type AcpUpdate } from "./acp-updates.ts";
+import { bundledFastLabel } from "./account.ts";
 import { createIsolatedAgentStore, isCorruptCheckpointError, prepareResumeStore, type GrokBuildStore } from "./agent-store.ts";
 
 /** The parts of `@cursor/sdk` the bridge uses; tests hand in a fake with the same shapes. */
@@ -86,13 +87,24 @@ export function catalogModelSelections(models: readonly ModelListItem[]): Map<st
   const selections = new Map<string, ModelSelection>();
   for (const model of models) {
     const variants = model.variants ?? [];
+    const standardVariants = variants.filter((variant) => fastParamValue(variant.params) === "false");
+    const fastVariants = variants.filter((variant) => fastParamValue(variant.params) === "true");
+    // A list naming only Standard: upstream still bills an id-only request as Fast, so keep the explicit `fast=false`
+    // for Standard and offer `<id>-fast` when the bundled catalog knows that choice.
+    const standardOnly = standardVariants.length > 0 && fastVariants.length === 0;
+    if (standardOnly) {
+      const standard = standardVariants.find((variant) => variant.isDefault) ?? standardVariants[0]!;
+      selections.set(model.id, { id: model.id, params: standard.params });
+      if (!model.id.endsWith("-fast") && bundledFastLabel(model.id) !== null && !selections.has(`${model.id}-fast`)) {
+        selections.set(`${model.id}-fast`, { id: model.id, params: [{ id: "fast", value: "true" }] });
+      }
+      continue;
+    }
     if (variants.length === 1) {
       const params = variants[0]!.params;
       if (params?.length) selections.set(model.id, { id: model.id, params });
       continue;
     }
-    const standardVariants = variants.filter((variant) => fastParamValue(variant.params) === "false");
-    const fastVariants = variants.filter((variant) => fastParamValue(variant.params) === "true");
     if (standardVariants.length && fastVariants.length) {
       const standard = standardVariants.find((variant) => variant.isDefault) ?? standardVariants[0]!;
       const otherStandard = standard.params.filter((param) => param.id !== "fast");
@@ -173,6 +185,9 @@ export class AgentHost {
     const entry = this.modelSelections;
     const selections = await entry.read;
     if (!selections && this.modelSelections === entry) this.modelSelections = null;
+    // No catalog (a failed or timed-out list) leaves the id alone for this call only, and the next call reads again.
+    // A Standard pick is then billed as Fast by upstream, which is the pre-change behavior and no worse: failing the
+    // session instead would break every turn whenever the model list is briefly unreachable.
     return selections?.get(id) ?? { id };
   }
 

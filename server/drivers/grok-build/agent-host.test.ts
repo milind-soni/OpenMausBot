@@ -140,6 +140,25 @@ describe("AgentHost model selection", () => {
     }
   });
 
+  it("offers composer-2.5-fast and keeps Standard explicit when the live list names only the standard variant", async () => {
+    const standardOnly: ModelListItem[] = [
+      {
+        id: "composer-2.5",
+        displayName: "Composer 2.5",
+        variants: [{ displayName: "Composer 2.5", isDefault: true, params: [{ id: "fast", value: "false" }] }],
+      },
+    ];
+    const fake = fakeSdk(async () => standardOnly);
+    const agents = host(fake.sdk, "composer-2.5");
+    const sessionId = await agents.newSession(scratch, []);
+    await agents.prompt(sessionId, [{ type: "text", text: "standard" }]);
+    agents.setModel(sessionId, "composer-2.5-fast");
+    await agents.prompt(sessionId, [{ type: "text", text: "fast" }]);
+
+    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
+  });
+
   it("reads the list again for a different key", async () => {
     const fake = fakeSdk(async () => PLUS_CATALOG);
     const agents = host(fake.sdk, "grok-4.7");
