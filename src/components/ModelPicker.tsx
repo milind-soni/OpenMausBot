@@ -214,7 +214,7 @@ export function ModelPicker({
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
   const usedInstances = useStoreSelector(usedInstanceIds, sameIds);
   const [open, setOpen] = useState(false);
-  const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu("ai") : setOpen(false)) });
+  const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
   const locked = lockedWhileBusy(state, bot, contained, threadId);
   const motion = useMenuMotion(open && !locked);
   const [railId, setRailId] = useState<string | null>(null);
@@ -415,14 +415,14 @@ export function ModelPicker({
     resetList();
   };
 
-  const openMenu = (start: SimplePage = "main") => { // Switch AI opens Simple's menu on its page of AIs: another AI is what the person came for.
+  const openMenu = () => {
     if (locked) return;
     if (active && isClaudeAccount(active)) lastClaudeIdRef.current = active.instanceId;
     if (active && signInFamily(active) === "openai") lastOpenaiIdRef.current = active.instanceId;
     const initial = pickerInstances.find((instance) => instance.instanceId === selection.instanceId) ?? pickerInstances[0];
     setRailId(initial?.instanceId ?? null);
     setFullView(false);
-    setPage(start);
+    setPage("main");
     setExpanded(new Set());
     setPlacement(null);
     openFor(initial);

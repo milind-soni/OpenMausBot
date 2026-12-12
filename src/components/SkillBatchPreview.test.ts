@@ -18,7 +18,7 @@ describe("SkillBatchPreview", () => {
       })),
     };
     const html = renderToStaticMarkup(createElement(StoreProvider, null, createElement(SkillBatchPreview, { batch, threadId: "thread", interactive: true })));
-    for (const label of ["Applied", "Denied", "Failed", "Waiting for your confirmation below"]) expect(html).toContain(label);
+    for (const label of ["Applied", "Declined", "Failed", "Waiting for your confirmation below"]) expect(html).toContain(label);
     expect(html.match(/>Deny</g)).toHaveLength(1);
     expect(html.match(/>Confirm</g)).toHaveLength(1);
     expect(html).toContain('data-status="failed"');

@@ -73,7 +73,7 @@ export function usePastLimitNotice(tool: NonNullable<Message["tool"]>, messageAt
 }
 
 export function useEngineUsage(engine: string | undefined): EngineLimit | undefined {
-  const limit = useEngineLimits().find((candidate) => candidate.engine === engine);
+  const limit = useEngineLimits(engine !== undefined).find((candidate) => candidate.engine === engine);
   return reportsUsage(limit) ? limit : undefined;
 }
 

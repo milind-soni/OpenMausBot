@@ -31,6 +31,7 @@ const { PlaceMovesSettled } = await import("./MoveTo");
 const { resetPlacesTogetherForTest } = await import("@/lib/places-together");
 const { resetPlaceRowsForTest } = await import("@/lib/place-rows");
 const { resetPlaceListForTest } = await import("@/lib/place-list");
+const { closeEdges, setEdgePin } = await import("@/lib/edge-pull");
 
 const MINI = { key: "s0a1b2c3d", name: "Mac mini" };
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -75,6 +76,10 @@ async function openMenu(botId = "scout") {
   await flush();
 }
 const click = async (element: HTMLElement | null) => { expect(element).toBeTruthy(); await act(async () => element!.click()); await flush(); };
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

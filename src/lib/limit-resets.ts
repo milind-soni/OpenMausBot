@@ -50,10 +50,12 @@ export async function releaseLimit(engine: string): Promise<void> {
 /** When the server last read the engines' usage; 0 before any read. */
 export const limitsCheckedAt = () => report?.checkedAt ?? 0;
 
-/** Every engine's limit, kept fresh while something on screen shows it. */
-export function useEngineLimits(): EngineLimit[] {
+/** Every engine's limit, kept fresh while something on screen shows it. `enabled` false reads nothing: another place's
+ * engine is never this computer's to ask about. */
+export function useEngineLimits(enabled = true): EngineLimit[] {
   const [engines, setEngines] = useState<EngineLimit[]>(() => report?.engines ?? []);
   useEffect(() => {
+    if (!enabled) return;
     const listener = (next: EngineLimitsReport) => setEngines(next.engines);
     listeners.add(listener);
     if (report) setEngines(report.engines);
@@ -82,7 +84,7 @@ export function useEngineLimits(): EngineLimit[] {
         }
       }
     };
-  }, []);
+  }, [enabled]);
   return engines;
 }
 
