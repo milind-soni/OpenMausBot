@@ -21,6 +21,7 @@ import type { AppConfig } from "./config.ts";
 import { removeUserConnections } from "./composio-project.ts";
 import { keepSessionWith } from "./composio-session.ts";
 import { McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase } from "./mcp-oauth.ts";
+import { PLAIN_SIGN_INS } from "./mcp-oauth-sealed.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
 export type ConnectionScope = "team" | "person";
@@ -396,7 +397,8 @@ export class PeopleConnections {
     if (!manager) {
       this.ensureDir();
       manager = new McpOAuthManager({
-        file: join(this.dir, "mcp-oauth", `${person}.json`), clients: this.options.clients, isOwnerLive: this.options.isOwnerLive,
+        // Plain, as on any Cloud: the team code finds, lists and removes a member's sign-ins by their .json file.
+        file: join(this.dir, "mcp-oauth", `${person}.json`), seal: PLAIN_SIGN_INS, clients: this.options.clients, isOwnerLive: this.options.isOwnerLive,
         onSettled: (name: string, phase: McpSignInPhase, owner: string) => {
           if (phase === "succeeded") this.options.onChanged?.(person, "mcp", name);
           this.options.onSettled?.(name, phase, owner);

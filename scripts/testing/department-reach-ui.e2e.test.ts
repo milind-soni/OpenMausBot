@@ -182,7 +182,7 @@ async function openApp(token: string, session = "r0") {
     await app.until(DIALOG);
     const checked = () => app!.evaluate<string[]>(`${RADIOS}.filter((radio) => radio.getAttribute('aria-checked') === 'true').map((radio) => radio.dataset.departmentReach)`);
     expect(await app.evaluate<string[]>(`${RADIOS}.map((radio) => radio.dataset.departmentReach + ':' + radio.querySelector('.font-medium').textContent.trim())`))
-      .toEqual(["open:All bots", "chiefs:Only through Chiefs", "closed:Not at all"]);
+      .toEqual(["open:All bots", "chiefs:Only through Chiefs", "closed:Not at all", "coordinator:Chief coordinates"]);
     expect(await checked()).toEqual(["chiefs"]);
     expect(await app.evaluate<number>(`${DIALOG}.querySelectorAll('[role="switch"]').length`)).toBe(0);
     expect(await app.evaluate<string[]>(`[...${DIALOG}.querySelectorAll('button')].map((button) => button.textContent.trim())`)).not.toContain("Save");
@@ -247,7 +247,7 @@ async function openApp(token: string, session = "r0") {
     await app.until(`${DIALOG}?.querySelector('[data-department-floor]')`);
     expect(await app.evaluate<string>(`${DIALOG}.querySelector('[data-department-floor]').textContent`)).toBe("Your admin portal turns off choices looser than Not at all.");
     expect(await app.evaluate<string[]>(`${RADIOS}.map((radio) => radio.dataset.departmentReach + (radio.getAttribute('aria-checked') === 'true' ? '*' : '') + (radio.disabled ? '(off)' : ''))`))
-      .toEqual(["open(off)", "chiefs(off)", "closed*"]);
+      .toEqual(["open(off)", "chiefs(off)", "closed*", "coordinator"]);
     await app.pictures("05-departments-dialog-floor");
   }, hostTimeout(240_000));
 });
