@@ -128,7 +128,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         helper.send("ask-screen-access");
       } else if (channel === "point-card:dictate") {
         const win = card.window();
-        if (win && localVoice) (value === true ? localVoice.start(win, {}) : localVoice.finish(win));
+        if (win && localVoice && value === true) localVoice.start(win, {});
+        else if (win && localVoice) localVoice.finish(win);
       } else if (channel === "point-card:open-in-app") {
         if (ID.test(value?.botId ?? "") && ID.test(value?.threadId ?? "")) openLink(`openmausbot://thread/${encodeURIComponent(value.threadId)}?bot=${encodeURIComponent(value.botId)}`);
       }

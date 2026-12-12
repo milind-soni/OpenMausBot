@@ -113,7 +113,7 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     /** The helper stopped: whatever it was hearing is given up. */
     helperStopped() {
       queued.length = 0;
-      for (const done of [...waiting.values()]) done(null);
+      for (const done of waiting.values()) done(null);
     },
     /** One of the app's mics (`win`: the page asking) with the model in use: the system's live words while speaking,
      * then the model's at the end. False when no local model is in use, for the system's recognizer alone. */
@@ -174,7 +174,7 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     close() {
       closed = true;
       if (idle) clearTimer(idle);
-      for (const done of [...waiting.values()]) done(null);
+      for (const done of waiting.values()) done(null);
       models.close();
       helper.stop();
       if (folder) rmSync(folder, { recursive: true, force: true });
