@@ -158,7 +158,7 @@ export function fakeComposio() {
   ];
   const instances = new Map<string, FakeInstance>();
   const calls: FakeCall[] = [];
-  const failures: Array<{ match: (call: FakeCall) => boolean; status: number }> = [];
+  const failures: Array<{ match: (call: FakeCall) => boolean; status: number; message: string }> = [];
   let next = 1;
   /** Whether a Session's answer says if it has the sandbox. Off by default: the broker must not depend on it. */
   let echoSandbox = false;
@@ -176,8 +176,8 @@ export function fakeComposio() {
     calls.push(call);
     const failure = failures.findIndex((candidate) => candidate.match(call));
     if (failure >= 0) {
-      const [{ status }] = failures.splice(failure, 1);
-      return reply({ error: { message: `injected ${status}` } }, status);
+      const [{ status, message }] = failures.splice(failure, 1);
+      return reply({ error: { message } }, status);
     }
     if (method === "GET" && path === "/connected_accounts") {
       const user = url.searchParams.get("user_ids");
@@ -285,7 +285,7 @@ export function fakeComposio() {
     calls,
     fetchImpl,
     echoSandbox: (on: boolean) => { echoSandbox = on; },
-    fail: (status: number, match: (call: FakeCall) => boolean) => failures.push({ match, status }),
+    fail: (status: number, match: (call: FakeCall) => boolean, message = `injected ${status}`) => failures.push({ match, status, message }),
     callsTo: (prefix: string) => calls.filter((call) => call.path.startsWith(prefix)),
   };
 }

@@ -13,6 +13,7 @@ import { USAGE_LIMITS_TOOL_DEFINITION } from "./agents-usage-tool.ts";
 import { APP_SETTINGS_TOOL_DEFINITION } from "./agents-app-settings-tool.ts";
 import { THREAD_POST_TOOL_DEFINITION } from "./agents-thread-post-tool.ts";
 import { REACTION_TOOL_DEFINITION } from "./agents-reaction-tool.ts";
+import { ROOM_PLAN_TOOL_DEFINITION, ROOM_PLAN_TOOL_NAMES } from "./agents-room-plan-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
 import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts";
 import { SET_MAIN_THREAD_TOOL_DEFINITION } from "./agents-main-thread-tool.ts";
@@ -257,11 +258,14 @@ const TOOL_DEFINITIONS = [
   {
     name: "close_thread",
     description:
-      "Mark a thread you opened (or one of your own) as finished once you have read its result: it leaves the person's default sidebar list (still under all threads, with a note saying you closed it) and list_threads reports it as closed. Nothing is deleted — deleting stays the person's decision — and a thread that is still running cannot be closed; wait for it or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If a close is refused, do not retry it.",
+      "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      properties: { thread_id: { type: "string", description: "The thread id from list_threads or start_thread." } },
+      properties: {
+        thread_id: { type: "string", description: "The thread id from list_threads or start_thread." },
+        archive: { type: "boolean", description: "Also archive it, even if closed. Not rooms or pinned." },
+      },
     },
   },
   RENAME_THREAD_TOOL_DEFINITION,
@@ -360,6 +364,7 @@ const TOOL_DEFINITIONS = [
     },
   },
   REACTION_TOOL_DEFINITION,
+  ROOM_PLAN_TOOL_DEFINITION,
   THREAD_POST_TOOL_DEFINITION,
   {
     name: "create_bot",
@@ -926,7 +931,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
-    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
+    (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.room === true || !ROOM_PLAN_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
     (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name)));

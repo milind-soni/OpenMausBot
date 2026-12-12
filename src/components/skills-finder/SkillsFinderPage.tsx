@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { filterableDepartments } from "@/lib/department-filter";
 import { t } from "@/lib/i18n";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import type { LinkedSkillFolder, WorkspaceSkillItem, WorkspaceSkillsSnapshot } from "../../../shared/workspace-skills";
+import type { LinkedSkillFolder, PluginReview, WorkspaceSkillItem, WorkspaceSkillsSnapshot } from "../../../shared/workspace-skills";
 import { Layer } from "../Layer";
 import { ToolPage } from "../ToolPageShell";
 import {
   addLinkedFolderApi,
   copyExternalSkillApi,
   createWorkspaceSkillApi,
+  deletePluginApi,
   deleteSkillFileApi,
   deleteSkillItemApi,
   duplicateSkillItemApi,
@@ -17,7 +18,9 @@ import {
   importWorkspaceSkillsApi,
   patchSkillItemApi,
   removeLinkedFolderApi,
+  togglePluginApi,
   writeSkillFileApi,
+  type ImportSkillsInput,
 } from "./finder-api";
 import { classifyPastedText, readDropEventPayloads, readFileListPayloads, type DroppedSkillPayload } from "./finder-drop";
 import {
@@ -47,6 +50,7 @@ import { FinderPathBar } from "./FinderPathBar";
 import { FinderQuickPrompt, type QuickPromptKind } from "./FinderQuickPrompt";
 import { FinderSidebar } from "./FinderSidebar";
 import { FinderToolbar } from "./FinderToolbar";
+import { PluginReviewDialog } from "./PluginReviewDialog";
 import { useFinderKeyboard } from "./useFinderKeyboard";
 
 const VIEW_PREF_KEY = "omb-skills-finder-view";
@@ -107,6 +111,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   const [contextMenu, setContextMenu] = useState<FinderMenuState | null>(null);
   const [prompt, setPrompt] = useState<QuickPromptKind | null>(null);
   const [promptError, setPromptError] = useState("");
+  const [pluginReviews, setPluginReviews] = useState<Array<{ review: PluginReview; input: ImportSkillsInput }>>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const filePickerRef = useRef<HTMLInputElement>(null);
@@ -347,6 +352,15 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
     }
   }, [snapshot.skills, refresh, notice]);
 
+  const showAdded = useCallback((added: readonly WorkspaceSkillItem[]) => {
+    if (!added.length) return;
+    setSelectedIds(new Set([added[0]!.id]));
+    setInspectorOpen(true);
+    notice(added.length === 1
+      ? t("skillsFinder.notice.importedOne", { name: added[0]!.name })
+      : t("skillsFinder.notice.importedMany", { count: added.length }));
+  }, [notice]);
+
   const importPayloads = useCallback(async (payloads: readonly DroppedSkillPayload[], target: FinderBaseLocation) => {
     if (!payloads.length) return;
     setBusy(true);
@@ -355,28 +369,72 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
     const added: WorkspaceSkillItem[] = [];
     try {
       for (const payload of payloads) {
-        if (payload.kind === "archive") {
-          const res = await importWorkspaceSkillsApi({ archiveBase64: payload.archiveBase64, filename: payload.filename, scope });
-          added.push(...res.skills);
-        } else {
-          const res = await importWorkspaceSkillsApi({ files: payload.files, scope });
-          added.push(...res.skills);
-        }
+        const input: ImportSkillsInput = payload.kind === "archive"
+          ? { archiveBase64: payload.archiveBase64, filename: payload.filename, scope }
+          : { files: payload.files, scope };
+        const { skills, plugin } = await importWorkspaceSkillsApi(input);
+        if (plugin) setPluginReviews((waiting) => [...waiting, { review: plugin, input }]);
+        added.push(...skills);
       }
       await refresh();
-      if (added.length) {
-        setSelectedIds(new Set([added[0]!.id]));
-        setInspectorOpen(true);
-        notice(added.length === 1
-          ? t("skillsFinder.notice.importedOne", { name: added[0]!.name })
-          : t("skillsFinder.notice.importedMany", { count: added.length }));
-      }
+      showAdded(added);
     } catch (cause) {
       setStatusError(cause instanceof Error ? cause.message : t("skills.error.import"));
     } finally {
       setBusy(false);
     }
-  }, [refresh, notice]);
+  }, [refresh, showAdded]);
+
+  const pluginReview = pluginReviews[0];
+  const closePluginReview = () => {
+    setPromptError("");
+    setPluginReviews((waiting) => waiting.slice(1));
+  };
+
+  const addReviewedPlugin = async () => {
+    if (!pluginReview) return;
+    setBusy(true);
+    setPromptError("");
+    try {
+      const { skills, errors } = await importWorkspaceSkillsApi({ ...pluginReview.input, pluginDigest: pluginReview.review.digest });
+      closePluginReview();
+      await refresh();
+      showAdded(skills);
+      if (errors.length) setStatusError(errors.join("; "));
+    } catch (cause) {
+      setPromptError(cause instanceof Error ? cause.message : t("skills.error.import"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTogglePlugin = async (name: string, enabled: boolean) => {
+    if (!botContextId) return;
+    setBusy(true);
+    try {
+      await togglePluginApi(name, botContextId, enabled);
+      await refresh();
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : t("skills.error.update"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemovePlugin = async (name: string) => {
+    setBusy(true);
+    try {
+      await deletePluginApi(name);
+      if (location.kind === "skill") navigate(location.parent);
+      setSelectedIds(new Set());
+      await refresh();
+      notice(t("skillsFinder.notice.removedOne", { name }));
+    } catch (cause) {
+      setStatusError(cause instanceof Error ? cause.message : t("skills.error.remove"));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleMoveBotToDepartment = useCallback((botId: string, nextDepartment: string) => {
     const bot = visibleBots.find((b) => b.id === botId);
@@ -648,7 +706,7 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
   }, [undoEntry]);
 
   useFinderKeyboard({
-    disabled: Boolean(prompt || renamingId),
+    disabled: Boolean(prompt || renamingId || pluginReview),
     location,
     searchRef,
     selectedIds,
@@ -787,6 +845,8 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
               locationLabel={formatScope(activeSkill)}
               selectedFile={selectedFile}
               botContextId={botContextId}
+              pluginSkills={snapshot.skills.filter((s) => s.plugin && s.plugin.name === activeSkill.plugin?.name)}
+              busy={busy}
               startEditing={startEditingNew}
               onClearStartEditing={() => setStartEditingNew(false)}
               onSelectFile={setSelectedFile}
@@ -810,6 +870,8 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
               onDuplicate={(skill) => void handleDuplicate(skill)}
               onCopyToWorkspace={(skill) => void transferSkills([skill.id], { kind: "all-bots" }, "copy")}
               onRemove={(skill) => void handleRemove([skill])}
+              onTogglePlugin={(name, enabled) => void handleTogglePlugin(name, enabled)}
+              onRemovePlugin={(name) => void handleRemovePlugin(name)}
               onReveal={revealFn ? (diskPath) => { void revealFn(diskPath); } : undefined}
               onClose={() => setInspectorOpen(false)}
             />
@@ -891,6 +953,19 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
             error={promptError}
             onClose={() => setPrompt(null)}
             onSubmit={(val) => void handlePromptSubmit(val)}
+          />
+        </Layer>
+      )}
+
+      {pluginReview && (
+        <Layer modal>
+          <PluginReviewDialog
+            key={pluginReview.review.digest}
+            plugin={pluginReview.review}
+            busy={busy}
+            error={promptError}
+            onClose={closePluginReview}
+            onAdd={() => void addReviewedPlugin()}
           />
         </Layer>
       )}

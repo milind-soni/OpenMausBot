@@ -408,6 +408,8 @@ jobs:
       - name: Verify Send to My Cloud's login handoff over the real utility port
         # Forks dist-server/index.js, built by the packaged server step.
         run: pnpm exec electron scripts/smoke-login-handoff.cjs
+      - name: Point and ask helper (Swift tests and the universal build)
+        run: swift test --package-path native/pointer && pnpm build:pointer
 
   gate:
     # One aggregation, not three queued runners doing the same check.

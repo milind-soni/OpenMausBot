@@ -77,6 +77,38 @@ export interface GrokBuildModel {
   label: string;
 }
 
+export interface ModelParam {
+  id: string;
+  value: string;
+}
+
+function modelParams(variant: unknown): ModelParam[] | null {
+  const list = record(variant)?.params;
+  if (!Array.isArray(list)) return null;
+  const params: ModelParam[] = [];
+  for (const item of list) {
+    const param = record(item);
+    if (typeof param?.id !== "string" || typeof param.value !== "string") return null;
+    params.push({ id: param.id, value: param.value });
+  }
+  return params;
+}
+
+/** A model the account offers both at standard speed and Fast (Composer 2.5): the settings of each. Cursor runs the
+ * model id alone at its default speed, so each speed is listed as its own model, the Fast one under `<id>-fast`. */
+export function speedVariants(variants: unknown): { standard: ModelParam[]; fast: ModelParam[] } | null {
+  if (!Array.isArray(variants)) return null;
+  let standard: ModelParam[] | undefined;
+  let fast: ModelParam[] | undefined;
+  for (const variant of variants) {
+    const params = modelParams(variant);
+    const speed = params?.find((param) => param.id === "fast")?.value;
+    if (speed === "false") standard ??= params!;
+    if (speed === "true") fast ??= params!;
+  }
+  return standard && fast ? { standard, fast } : null;
+}
+
 /** The account's models, in the order the account lists them. */
 export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<GrokBuildModel[]> {
   const body = record(await json(fetchImpl, `${GROK_BUILD_API_URL}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }));
@@ -88,6 +120,7 @@ export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetc
     if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
     const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
     models.push({ id, label });
+    if (speedVariants(entry?.variants) && !items.some((other) => record(other)?.id === `${id}-fast`)) models.push({ id: `${id}-fast`, label: `${label} Fast` });
   }
   return models;
 }
