@@ -2,6 +2,7 @@ export interface RoomPostRecord {
   botId: string;
   text: string;
   at: number;
+  scheduled?: boolean;
 }
 
 export interface RoomPostBudget {
@@ -21,6 +22,8 @@ export interface RoomPostAttempt {
   text: string;
   now: number;
   lastHumanAt?: number;
+  /** From a run its own schedule started: no other bot's post can set it off, so it neither counts toward nor meets the unanswered limit. */
+  scheduled?: boolean;
 }
 
 const SENDER_WINDOW_MS = 60_000;
@@ -49,7 +52,7 @@ function closesRing(senders: string[], candidate: string): boolean {
 
 /** Refusals are never recorded: counting them would let a blocked bot deepen its own block. */
 export function decideRoomPost(budget: RoomPostBudget, attempt: RoomPostAttempt): RoomPostDecision {
-  const { botId, botName, text, now, lastHumanAt } = attempt;
+  const { botId, botName, text, now, lastHumanAt, scheduled } = attempt;
   const posts = budget.posts.filter((post) => now - post.at < RETENTION_MS);
   const tripped = budget.trippedAt !== undefined && now - budget.trippedAt < BREAKER_COOLDOWN_MS
     ? budget.trippedAt
@@ -92,13 +95,13 @@ export function decideRoomPost(budget: RoomPostBudget, attempt: RoomPostAttempt)
     );
   }
   const unanswered = posts.filter(
-    (post) => now - post.at < ESCALATE_WINDOW_MS && (lastHumanAt === undefined || post.at > lastHumanAt),
+    (post) => !post.scheduled && now - post.at < ESCALATE_WINDOW_MS && (lastHumanAt === undefined || post.at > lastHumanAt),
   ).length;
-  if (unanswered >= ESCALATE_MAX) {
+  if (!scheduled && unanswered >= ESCALATE_MAX) {
     return refuse(
       "escalate",
       `This room has already taken ${unanswered} bot posts that nobody has answered, which is as far as bots go without a person. Stop posting and ask the user what they want said in the room — tell them that anything they write in the room themselves re-opens it, and that it also re-opens by itself after a few minutes. Do not retry this call.`,
     );
   }
-  return { allowed: true, budget: { posts: [...posts, { botId, text, at: now }] } };
+  return { allowed: true, budget: { posts: [...posts, { botId, text, at: now, ...(scheduled ? { scheduled } : {}) }] } };
 }

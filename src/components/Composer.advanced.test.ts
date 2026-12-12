@@ -83,6 +83,15 @@ const type = (value: string) => {
   });
 };
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+/** This Mac app's own Show and tell bridge, as the Settings switch uses it. */
+function pointBridge(start: { available: boolean; enabled: boolean }) {
+  let now = { ...start, accessibility: true };
+  const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
+  vi.stubGlobal("ogb", { pointAndAsk: bridge });
+  return bridge;
+}
+const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+
 function openPlus() {
   click(plus());
   expect(popover()).not.toBeNull();
@@ -133,7 +142,7 @@ describe("the Advanced composer in a bot chat", () => {
     expect(tools.querySelector("[data-composer-plus]")).not.toBeNull();
     expect(plus()?.getAttribute("aria-label")).toBe("Add");
     expect(classes("[data-composer-plus]")).toEqual(expect.arrayContaining(["size-8", "text-ink-secondary"]));
-    for (const gone of ["Attach a file", "Teach a task", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
+    for (const gone of ["Attach a file", "Work until done"]) expect(container.querySelector(`button[aria-label="${gone}"]`)).toBeNull();
     expect(container.querySelector('[aria-label$="for Claude"]')).toBeNull();
     expect(container.querySelector('[data-testid="place-chip"]')).toBeNull();
     expect(container.querySelector("[data-goal-chip]")).toBeNull();
@@ -145,12 +154,25 @@ describe("the Advanced composer in a bot chat", () => {
     expect(fixture.call?.fill).toBeUndefined();
   });
 
-  it("holds attach, Work until done, Teach a task, where it works, the approval level and the call mode in the +", () => {
+  it("holds attach, Work until done, where it works, the approval level and the call mode in the +", () => {
     render({ bot });
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach", "place", "approval", "call:turns", "call:live"]);
+    expect(keys()).toEqual(["attach", "goal", "place", "approval", "call:turns", "call:live"]);
     expect(item("approval")!.textContent).toContain("Before Atlas acts");
     expect(item("place")!.textContent).toContain("Works on");
+  });
+
+  it("holds Show and tell after Work until done on this Mac's own app, shown as on while it is, and choosing it then turns it off", async () => {
+    const bridge = pointBridge({ available: true, enabled: true });
+    render({ bot });
+    await settle();
+    openPlus();
+    expect(keys()).toEqual(["attach", "goal", "show-and-tell", "place", "approval", "call:turns", "call:live"]);
+    expect(item("show-and-tell")!.className).toContain("bg-menu-active");
+    click(item("show-and-tell"));
+    await settle();
+    expect(bridge.set).toHaveBeenCalledWith(false);
+    expect(container.querySelector("[data-show-and-tell-hint]")).toBeNull();
   });
 
   it("attaches through the file picker", () => {
@@ -173,24 +195,6 @@ describe("the Advanced composer in a bot chat", () => {
     const called = (fragment: string) => uploads.mock.calls.some(([url]) => String(url).includes(fragment));
     await vi.waitFor(() => expect(called("/api/attachments?uploadId=")).toBe(true));
     expect(called("/api/files?")).toBe(false);
-  });
-
-  it("starts a /learn draft from Teach a task, ahead of anything typed", () => {
-    restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "how I file expenses", attachments: [] });
-    render({ bot });
-    openPlus();
-    click(item("teach"));
-    expect(container.querySelector("textarea")!.value).toBe("/learn how I file expenses");
-  });
-
-  it.each([
-    ["skill authoring is off", () => { fixture.config = { features: { skillAuthoring: false } }; }],
-    ["the engine can't run agents", () => { fixture.agentsMcp = false; }],
-  ])("leaves Teach a task out when %s", (_, setup) => {
-    setup();
-    render({ bot });
-    openPlus();
-    expect(keys()).not.toContain("teach");
   });
 
   it("shows Work until done as a chip only while it is on", () => {
@@ -288,7 +292,7 @@ describe("the Advanced composer in a room", () => {
     expect(container.querySelector("[data-test-model]")).toBeNull();
     expect(fixture.groupCall).toBeNull();
     openPlus();
-    expect(keys()).toEqual(["attach", "goal", "teach"]);
+    expect(keys()).toEqual(["attach", "goal"]);
     expect(item("goal")!.textContent).toBe("Finish together");
     restoreComposerDraft(`group:${room.id}:${room.threadId}`, { text: "hello room", attachments: [] });
     render({ group: room, members: [bot, peer] });
