@@ -117,6 +117,18 @@ describe("retry_thread", () => {
     }));
     expect(result.text).toBe("Dry run complete. Nothing was resumed or changed.");
   });
+
+  it("refuses a dry_run that is not a boolean instead of retrying for real", async () => {
+    const calls: string[] = [];
+    const result = await callTool("retry_thread", { bot_id: "backend", thread_id: "backend-work", dry_run: "true" }, context({
+      client: {
+        api: async (path) => { calls.push(path); return {}; },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    }));
+    expect(result).toEqual({ text: "retry_thread was not run: dry_run must be true or false. Nothing was resumed or changed.", isError: true });
+    expect(calls).toEqual([]);
+  });
 });
 
 describe("create_bot copy_from_bot_id", () => {

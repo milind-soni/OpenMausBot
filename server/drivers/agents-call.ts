@@ -729,6 +729,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const threadId = String(args.thread_id ?? "").trim();
     const note = typeof args.note === "string" ? args.note.trim() : "";
     const dryRun = args.dry_run === true;
+    if (args.dry_run !== undefined && typeof args.dry_run !== "boolean") return { text: "retry_thread was not run: dry_run must be true or false. Nothing was resumed or changed.", isError: true };
     if (!botId || !threadId) return { text: "retry_thread needs bot_id and thread_id — both are in the incident report.", isError: true };
     const r = await api("/api/internal/retry-thread", {
       method: "POST",

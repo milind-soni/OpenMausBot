@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HandoffView } from "../coordinator.ts";
-import { retryThreadPreview, retryThreadPreviewText } from "./retry-preview.ts";
+import { automaticRecoveryBackup, retryThreadPreview, retryThreadPreviewText } from "./retry-preview.ts";
 
 const chief = { id: "chief", name: "Clive", modelSelection: { instanceId: "claude", model: "chief-model" } };
 const bot = { id: "backend", name: "Backend", modelSelection: { instanceId: "claude", model: "bot-model" } };
@@ -18,7 +18,7 @@ function fixture(over: Partial<Parameters<typeof retryThreadPreview>[0]> = {}) {
   };
   const coordinator = { inThread: () => [assignment], node: (id: string) => id === parent.id ? parent : undefined };
   return retryThreadPreview({ chief: chief as never, bot: bot as never, task: task as never, store: store as never, coordinator: coordinator as never,
-    retryRefusal: null, canCoordinate: true, atCapacity: false, groupTurnActive: false, modelFallback: null, failover: null, ...over });
+    retryRefusal: null, hold: null, canCoordinate: true, atCapacity: false, groupTurnActive: false, modelFallback: null, failover: null, automaticRecovery: null, ...over });
 }
 
 describe("retry_thread dry-run preview", () => {
@@ -77,5 +77,52 @@ describe("retry_thread dry-run preview", () => {
     expect(preview.modelPin).toMatchObject({ retryWouldPreservePin: false, fallbackRisk: { reason: "limit-failover", selection: failover.from },
       failover: { from: failover.from, to: failover.to, resetsAt: null, at: 10, why: "signed-out" } });
     expect(retryThreadPreviewText(preview)).toContain("The preview did not restore it or clear the record.");
+  });
+
+  it("reports a paused bot as ineligible, with the words that clear the pause", () => {
+    const hold = "Backend is paused, so it takes no new work. Resume it from its menu in the sidebar.";
+    const preview = fixture({ hold });
+    expect(preview.eligibility).toMatchObject({ eligible: false, refusal: hold });
+    expect(retryThreadPreviewText(preview)).toContain(hold);
+  });
+
+  it("warns that automatic recovery may switch the thread when its own AI cannot start, without switching it", () => {
+    const backup = { instanceId: "codex", model: "backup-model" };
+    const preview = fixture({ automaticRecovery: backup });
+    expect(preview.modelPin).toMatchObject({ selection: task.modelSelection, retryWouldPreservePin: false, automaticRecovery: { selection: backup } });
+    expect(preview.modelPin.fallbackRisk).toBeUndefined();
+    expect(retryThreadPreviewText(preview)).toContain("automatic recovery may switch the thread to codex / backup-model");
+  });
+});
+
+describe("automaticRecoveryBackup", () => {
+  const backup = { instanceId: "codex", model: "backup-model" };
+  const gates = {
+    bot: { modelSelection: bot.modelSelection },
+    current: { modelSelection: bot.modelSelection },
+    backups: [backup],
+    hasCwd: true,
+    queuedSteered: false,
+    enabled: () => true,
+    switchCheck: (candidate: typeof backup) => ({ ok: true as const, selection: candidate }),
+    refused: () => null,
+  };
+
+  it("names the backup a turn that never started could switch to", () => {
+    expect(automaticRecoveryBackup(gates)).toEqual(backup);
+  });
+
+  it("leaves a thread that pins its own model, one without a working folder, and one with steered words waiting alone", () => {
+    expect(automaticRecoveryBackup({ ...gates, current: { modelSelection: { instanceId: "claude", model: "pinned-model", effort: "medium" as const } } })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, hasCwd: false })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, queuedSteered: true })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, current: undefined })).toBeNull();
+  });
+
+  it("skips a backup that is the current model, disabled, refused or unswitchable", () => {
+    expect(automaticRecoveryBackup({ ...gates, backups: [{ ...bot.modelSelection }] })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, enabled: () => false })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, refused: () => "The backup AI is unavailable." })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, switchCheck: () => ({ ok: false as const }) })).toBeNull();
   });
 });

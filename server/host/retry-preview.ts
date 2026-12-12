@@ -7,6 +7,31 @@ import { sameModelSelection } from "../../shared/thread-model.ts";
 
 export type RetryModelFallbackReason = ThreadModelFallback | "limit-failover";
 
+/** The backup a turn that provably never started could switch this thread to, or null when none can take over: the gates
+ * the automatic recovery path applies before it switches (server/index.ts). */
+export function automaticRecoveryBackup(input: {
+  bot: { modelSelection: ModelSelection };
+  current: { modelSelection: ModelSelection } | null | undefined;
+  backups: readonly ModelSelection[];
+  hasCwd: boolean;
+  queuedSteered: boolean;
+  enabled(instanceId: string): boolean;
+  switchCheck(candidate: ModelSelection): { ok: true; selection: ModelSelection } | { ok: false };
+  refused(instanceId: string): string | null | undefined;
+}): ModelSelection | null {
+  const { bot, current } = input;
+  if (!current || input.queuedSteered || !input.hasCwd) return null;
+  if (JSON.stringify(current.modelSelection) !== JSON.stringify(bot.modelSelection)) return null;
+  for (const candidate of input.backups) {
+    if (candidate.instanceId === current.modelSelection.instanceId && candidate.model === current.modelSelection.model) continue;
+    if (!input.enabled(candidate.instanceId)) continue;
+    const checked = input.switchCheck(candidate);
+    if (!checked.ok || input.refused(checked.selection.instanceId)) continue;
+    return structuredClone(checked.selection);
+  }
+  return null;
+}
+
 export interface RetryThreadPreview {
   dryRun: true;
   target: { botId: string; botName: string; threadId: string; taskTitle: string };
@@ -16,6 +41,7 @@ export interface RetryThreadPreview {
     fallback: null;
     retryWouldPreservePin: boolean;
     fallbackRisk?: { reason: RetryModelFallbackReason; selection: ModelSelection };
+    automaticRecovery?: { selection: ModelSelection };
     failover: Pick<LimitFailover, "from" | "to" | "resetsAt" | "at" | "why"> | null;
   };
   linkage: {
@@ -47,11 +73,15 @@ export function retryThreadPreview(input: {
   store: Pick<Store, "bot" | "taskByThread">;
   coordinator: Pick<Coordinator, "inThread" | "node">;
   retryRefusal: string | null;
+  /** The words a paused bot's turn is refused with, or null: a real retry reaches the turn's start and fails on it. */
+  hold: string | null;
   canCoordinate: boolean;
   atCapacity: boolean;
   groupTurnActive: boolean;
   modelFallback: { reason: ThreadModelFallback; selection: ModelSelection } | null;
   failover: LimitFailover | null;
+  /** The backup automatic recovery could switch this thread to when its own AI never starts the turn, or null. */
+  automaticRecovery: ModelSelection | null;
 }): RetryThreadPreview {
   const { chief, bot, task, store, coordinator } = input;
   const assignments = coordinator.inThread(task.threadId);
@@ -66,6 +96,8 @@ export function retryThreadPreview(input: {
   const selection = structuredClone(task.modelSelection ?? bot.modelSelection);
   const failoverRestores = input.failover && sameModelSelection(selection, input.failover.to) ? input.failover : null;
   const fallbackRisk = input.modelFallback ?? (failoverRestores ? { reason: "limit-failover" as const, selection: structuredClone(failoverRestores.from) } : null);
+  const automaticRecovery = input.automaticRecovery ? { selection: structuredClone(input.automaticRecovery) } : null;
+  const refusal = input.retryRefusal ?? input.hold;
   const realRetryEffect = resumesRequester
     ? "A real retry creates a new assignment under the current Chief turn; dispatch records executions on that assignment. The failed assignment's executions and restarts stay unchanged."
     : "A real retry starts a new direct orchestration root in the same conversation. The failed assignment's executions and restarts stay unchanged.";
@@ -76,8 +108,9 @@ export function retryThreadPreview(input: {
       selection,
       source: task.modelSelection ? "thread" : "bot",
       fallback: null,
-      retryWouldPreservePin: fallbackRisk === null,
+      retryWouldPreservePin: fallbackRisk === null && automaticRecovery === null,
       ...(fallbackRisk ? { fallbackRisk } : {}),
+      ...(automaticRecovery ? { automaticRecovery } : {}),
       failover: input.failover ? { from: structuredClone(input.failover.from), to: structuredClone(input.failover.to), resetsAt: input.failover.resetsAt,
         at: input.failover.at, ...(input.failover.why ? { why: input.failover.why } : {}) } : null,
     },
@@ -91,7 +124,7 @@ export function retryThreadPreview(input: {
         botPresent: Boolean(requesterBot), threadPresent: Boolean(requesterThread) } : null,
       recovery: { replacesTask: false, recreatesRequester: false, restoresOriginalAssignment: false },
     },
-    eligibility: { eligible: input.retryRefusal === null, refusal: input.retryRefusal, preflightOnly: true, action },
+    eligibility: { eligible: refusal === null, refusal, preflightOnly: true, action },
     requesterIndependence: {
       supported: true,
       selected: !resumesRequester,
@@ -138,6 +171,7 @@ export function retryThreadPreviewText(preview: RetryThreadPreview): string {
   if (modelPin.fallbackRisk) lines.splice(3, 0, modelPin.fallbackRisk.reason === "limit-failover"
     ? `Model warning: a real turn may restore ${modelPin.fallbackRisk.selection.instanceId} / ${modelPin.fallbackRisk.selection.model} from this thread's recorded limit failover. The preview did not restore it or clear the record.`
     : `Model warning: a real turn currently gives way to ${modelPin.fallbackRisk.selection.instanceId} / ${modelPin.fallbackRisk.selection.model} because the thread pin is ${modelPin.fallbackRisk.reason}. The preview did not apply or save that fallback.`);
-  else if (modelPin.failover) lines.splice(3, 0, "Model note: a stale limit-failover record exists for this thread. A real turn may clear it; the preview left it untouched.");
+  if (modelPin.automaticRecovery) lines.splice(3, 0, `Model warning: if this AI cannot start the turn, automatic recovery may switch the thread to ${modelPin.automaticRecovery.selection.instanceId} / ${modelPin.automaticRecovery.selection.model}. The preview did not switch or save it.`);
+  if (!modelPin.fallbackRisk && modelPin.failover) lines.splice(3, 0, "Model note: a stale limit-failover record exists for this thread. A real turn may clear it; the preview left it untouched.");
   return lines.join("\n");
 }

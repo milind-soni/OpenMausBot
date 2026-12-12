@@ -138,6 +138,7 @@ describe("the session's tool budget over every server", () => {
       const relayed = lists.composio!.map((tool) => tool.name);
       expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
       const share = Number(envOf(planned.find((server) => server.name === "composio")!)[TOOL_LIST_SHARE_ENV]);
+      expect(share, "the share this scenario leaves the relay").toBeGreaterThan(0);
       for (const tool of LISTS.composio!.filter((tool) => !relayed.includes(tool.name))) {
         expect(definitionListBytes(lists.composio!) + toolListFloorBytes([tool]), tool.name).toBeGreaterThan(share);
       }
