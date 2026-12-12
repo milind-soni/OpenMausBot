@@ -87,6 +87,8 @@ export interface GoogleConnectionStatus {
     /** The built-in Google app offers it in part (shared/google-mcp-app.ts): the card says what it can't do. */
     limited?: true;
   }>;
+  /** The services MausBot's own Google app offers, when there is one. */
+  builtInOffers?: GoogleServiceId[];
   /** The Google account signed in, when Google named it. */
   email?: string;
   /** Google refuses every call with this sign-in: its app was not made for an AI agent. */

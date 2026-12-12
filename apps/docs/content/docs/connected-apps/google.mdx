@@ -24,11 +24,12 @@ The Google card is separate from the Gmail and Google Calendar tiles that connec
 If your copy of MausBot has a Google app built in, you can connect without setting up anything in Google Cloud. Google checks every permission an app asks for, so the built-in app asks only for the ones Google has approved for it:
 
 - **Calendar, Tasks and Contacts** work in full.
-- **Drive, Docs, Sheets and Slides** reach only the files the bot made or you opened with it. They can't search the whole of your Drive.
+- **Drive** reaches only the files the bot made.
+- **Docs, Sheets and Slides** can't search your Drive. Give the bot a link to the file, and it can open it.
 - **Chat** can see your spaces and send messages, but can't read message history.
 - **Gmail** isn't offered with the built-in app for now. Use the **Email** card with a Gmail app password (made with 2-step verification on), or set up your own Google app.
 
-If a bot tries something the built-in app can't do, the chat says the service needs your own Google app for it. Your own Google app always asks for each service's full set of permissions.
+Your own Google app always asks for each service's full set of permissions. To switch, choose **Use your own Google app** on the card, and **Use MausBot's Google app** to switch back.
 
 ## Set up your own Google app
 
@@ -36,7 +37,7 @@ To sign in, Google needs an app, called an OAuth client, that you create in your
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a project.
 2. In **APIs & Services → Library**, turn on the MCP API of each service you want, such as **Gmail MCP API**, and the service's own API, such as **Gmail API**. A service whose APIs are off refuses your bots' requests.
-3. In **APIs & Services → OAuth consent screen**, set up the consent screen. Choose the **Personal** user type: only the Google account that created the project can sign in, Google doesn't need to review the app, there's no cap on users, and the sign-in doesn't run out after 7 days. You can't change a Personal app to External or Internal later, so use a project made just for this.
+3. In **APIs & Services → OAuth consent screen**, set up the consent screen. Choose the **Personal** user type: only your own Google account, the one that created the project, can sign in, Google doesn't need to review the app, and the sign-in doesn't run out after 7 days. You can't change a Personal app to External or Internal later, so use a project made just for this.
    If someone else's Google account needs to connect, choose **External** instead and add that account as a test user. While an External app is in testing, Google ends its sign-ins after 7 days.
 4. In **APIs & Services → Credentials**, create an **OAuth client ID** of type **Desktop app**, and tick **Use this client for an AI-powered agent**. Google refuses MCP requests from a client without it. If you forgot, edit the client and tick it there. If Google won't let you change it, create a new client.
    If you make a **Web application** client instead, add the redirect URI the Google card shows under the steps.

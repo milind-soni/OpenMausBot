@@ -54,8 +54,9 @@ function serve() {
       return status;
     }
     if (path === "/api/mcp/google" && method === "PUT") {
-      const app = body.app ? { source: "own" as const, clientId: body.app.clientId } : status!.app;
-      const signedIn = status!.services.filter((service) => service.signedIn).map((service) => service.id);
+      const app = body.app === null ? { source: "built-in" as const } : body.app ? { source: "own" as const, clientId: body.app.clientId } : status!.app;
+      // A new app ends the sign-in, as the server does.
+      const signedIn = body.app !== undefined ? [] : status!.services.filter((service) => service.signedIn).map((service) => service.id);
       status = statusOf(body.services, signedIn, app);
       return status;
     }
@@ -162,7 +163,7 @@ describe("the Google card", () => {
 
   it("says plainly when Google refuses an app not made for an AI agent", async () => {
     check = { ok: false, problem: "agent-app" };
-    await mount(statusOf([], [], { source: "built-in" }));
+    await mount(statusOf([], [], { source: "own", clientId: "own.apps.googleusercontent.com" }));
     await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Gmail"]')!.click());
     await act(async () => button("Connect")!.click());
     await finishSignIn();
@@ -253,7 +254,8 @@ describe("the Google card", () => {
     const row = (id: string) => host.querySelector<HTMLElement>(`[data-google-service="${id}"]`)!;
     expect(row("gmail").querySelector("[data-google-own-app-only]")!.textContent).toBe("Use the Email app with a Gmail app password, or your own Google app.");
     expect(row("gmail").querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
-    expect(row("drive").textContent).toContain("Only files the bot made or you opened with it");
+    expect(row("drive").textContent).toContain("Only files the bot made");
+    expect(row("docs").textContent).toContain("Can’t search your Drive; give the bot a link to the file");
     expect(row("chat").textContent).toContain("Can’t read message history");
     expect(row("calendar").textContent).toBe("Calendar");
     const [email, own] = [...row("gmail").querySelectorAll<HTMLButtonElement>("[data-google-own-app-only] button")];
@@ -262,5 +264,39 @@ describe("the Google card", () => {
     expect(host.querySelector("[data-google-own-app]")).toBeNull();
     await act(async () => own!.click());
     expect(host.querySelector("[data-google-own-app]")).toBeTruthy();
+  });
+
+  it("lets someone who wants only Gmail save their own app from the Gmail row", async () => {
+    const base = statusOf([], [], { source: "built-in" });
+    await mount({ ...base, builtInOffers: ["calendar", "drive"], services: base.services.map((service) => service.id === "gmail" ? { ...service, ownAppOnly: true as const } : service) }, { onOpenEmail: vi.fn() });
+    const own = [...host.querySelectorAll<HTMLButtonElement>('[data-google-service="gmail"] [data-google-own-app-only] button')].at(-1)!;
+    await act(async () => own.click());
+    const gmail = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Gmail"]')!;
+    expect(gmail.disabled).toBe(false);
+    expect(gmail.getAttribute("aria-checked")).toBe("true");
+    type(host.querySelector<HTMLInputElement>('input[aria-label="Client ID"]')!, "own.apps.googleusercontent.com");
+    type(host.querySelector<HTMLInputElement>('input[aria-label="Client secret"]')!, "GOCSPX-secret");
+    await settle();
+    await act(async () => button("Save and connect")!.click());
+    await finishSignIn();
+    expect(calls).toContainEqual(["PUT", "/api/mcp/google", { services: ["gmail"], app: { clientId: "own.apps.googleusercontent.com", clientSecret: "GOCSPX-secret" } }]);
+    expect(calls).toContainEqual(["POST", "/api/mcp/servers/google-gmail/sign-in", undefined]);
+  });
+
+  it("goes back to MausBot's Google app with the services it offers", async () => {
+    await mount({ ...statusOf(["gmail", "drive"], ["gmail", "drive"], { source: "own", clientId: "own.apps.googleusercontent.com" }), builtInOffers: ["calendar", "drive"] });
+    await act(async () => button("Use MausBot’s Google app")!.click());
+    await finishSignIn();
+    expect(calls).toContainEqual(["PUT", "/api/mcp/google", { services: ["drive"], app: null }]);
+    expect(calls).toContainEqual(["POST", "/api/mcp/servers/google-drive/sign-in", undefined]);
+  });
+
+  it("offers no way back without a built-in app, and tells built-in users a refusal is ours to fix", async () => {
+    await mount(statusOf(["drive"], ["drive"], { source: "own", clientId: "own.apps.googleusercontent.com" }));
+    expect(button("Use MausBot’s Google app")).toBeUndefined();
+    await act(async () => root.unmount());
+    host.remove();
+    await mount({ ...statusOf(["drive"], ["drive"], { source: "built-in" }), problem: "agent-app" });
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe("Google turned down MausBot’s Google app. That’s a problem on our side: try again later, or use your own Google app.");
   });
 });

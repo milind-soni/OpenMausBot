@@ -2,7 +2,7 @@
 // worded by an MCP client or by this server's own proxies are recognised. A tool's own error ("thread not found") is that
 // tool's answer rather than the server failing, so it gets no line and its output speaks for itself.
 import { googleService } from "../shared/google-mcp.ts";
-import { GOOGLE_APP_SCOPES } from "../shared/google-mcp-app.ts";
+import { GOOGLE_APP_CLIENT_ID, GOOGLE_APP_SCOPES } from "../shared/google-mcp-app.ts";
 import { serverLine, type ServerLineKey } from "./server-lines.ts";
 
 export type McpFailureKind = "sign-in" | "refused" | "not-found" | "timeout" | "cant-connect";
@@ -74,7 +74,8 @@ export function mcpServerOfTool(tool: string, servers: readonly string[]): strin
 }
 
 /** The `problem` line for a finished step: only a failed step on a configured MCP server whose failure is recognised has one. */
-export function mcpToolProblem(tool: string, ok: boolean | undefined, output: string | undefined, configured: readonly string[] | Readonly<Record<string, unknown>>, language?: string): { problem?: string } {
+export function mcpToolProblem(tool: string, ok: boolean | undefined, output: string | undefined, configured: readonly string[] | Readonly<Record<string, unknown>>, language?: string,
+  builtInClientId: string = GOOGLE_APP_CLIENT_ID): { problem?: string } {
   if (ok !== false || !output) return {};
   const servers = Array.isArray(configured) ? configured : Object.keys(configured);
   const server = mcpServerOfTool(tool, servers);
@@ -84,9 +85,11 @@ export function mcpToolProblem(tool: string, ok: boolean | undefined, output: st
   const entry = Array.isArray(configured) ? undefined : (configured as Record<string, { url?: unknown; oauth?: { clientId?: unknown } } | undefined>)[server];
   const google = entry ? googleService(server, entry.url) : undefined;
   // The built-in Google app asks for part of some services' scopes (shared/google-mcp-app.ts): a call that needs the rest
-  // is refused on its own, and only the person's own app can make it. Not the AI-agent refusal: that one is every call's.
-  if (google && !entry?.oauth?.clientId && (GOOGLE_APP_SCOPES[google.id]?.length ?? 0) < google.scopes.length
-    && (kind === "refused" || INSUFFICIENT_SCOPE.test(output))) {
+  // is refused on its own, and only the person's own app can make it. Only when Google names the missing scope: a bare
+  // 403 may be an API turned off, and the AI-agent refusal is every call's.
+  const clientId = entry?.oauth?.clientId;
+  const builtIn = builtInClientId !== "" && (clientId === undefined || clientId === builtInClientId);
+  if (google && builtIn && (GOOGLE_APP_SCOPES[google.id]?.length ?? 0) < google.scopes.length && INSUFFICIENT_SCOPE.test(output)) {
     return { problem: serverLine(language, "server.mcp.problem.googleScope", { name: google.label }) };
   }
   if (!kind) return {};
