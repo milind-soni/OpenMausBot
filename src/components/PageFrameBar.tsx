@@ -23,7 +23,7 @@ function PageFrameBar() {
   const mac = capabilities.windowChrome === "mac-inset";
   const { dragProps } = captionChrome(capabilities.windowChrome);
   return (
-    <div data-page-frame-bar {...dragProps} className="fixed inset-x-0 top-0 z-30 grid h-10 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center bg-frame">
+    <div data-page-frame-bar {...dragProps} className="fixed left-[var(--rail-beside,0px)] right-0 top-0 z-30 grid h-10 grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center bg-frame">
       {/* The same start as WindowFrameBar's: after the traffic lights on macOS, and half the bar wide. */}
       <div className={cn("flex min-w-0 items-center", mac ? "pl-20" : "pl-2")}>
         <div ref={tabsRoom} data-frame-tabs-room className="h-10 min-w-28 flex-1" />
