@@ -827,6 +827,41 @@ describe("assignment_status", () => {
   });
 });
 
+describe("react", () => {
+  it("requires an explicit idempotent operation and sends only the turn's identity", async () => {
+    const calls: Array<{ path: string; body: unknown }> = [];
+    const ctx = context({
+      client: {
+        api: async (path, init) => {
+          calls.push({ path, body: JSON.parse(String(init?.body)) });
+          return { message: {}, changed: true };
+        },
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    expect(await callTool("react", { message_id: "m1", emoji: "❤️" }, ctx)).toMatchObject({ isError: true });
+    expect(calls).toEqual([]);
+    expect(await callTool("react", { message_id: "m1", emoji: "❤️", on: true }, ctx))
+      .toEqual({ text: "Reaction recorded. It is quiet feedback, not an approval, and no turn was started." });
+    expect(calls).toEqual([{
+      path: "/api/internal/reactions",
+      body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", messageId: "m1", emoji: "❤️", on: true },
+    }]);
+  });
+
+  it("reports removing a different emoji as a no-op and keeps the current state visible", async () => {
+    const ctx = context({
+      client: {
+        api: async () => ({ changed: false, message: { reactions: [{ emoji: "❤️", by: "bot-voice" }, { emoji: "👀", by: "user" }] } }),
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    });
+    const result = await callTool("react", { message_id: "m1", emoji: "🎉", on: false }, ctx);
+    expect(result.text).toContain("Reaction unchanged: no reaction was removed. Your ❤️ reaction remains.");
+    expect(result.text).not.toContain("Reaction removed");
+  });
+});
+
 describe("blank optional arguments", () => {
   it("drops blank session_search ids, so a blank-filled search stays a search", async () => {
     const paths: string[] = [];
@@ -914,5 +949,18 @@ describe("list_bots", () => {
     expect(result.text).toMatch(/^Bots you can reach .*\n- Scout \[id: bot-scout, model: m\]\n\n.*resume you automatically\.\n\nThe person's bots in their other places/su);
     expect((await list({ bots: [], elsewhere })).text).toBe(`No other bots you can reach yet.\n\n${elsewhere}`);
     expect((await list({ bots: [] })).text).toBe("No other bots you can reach yet.");
+  });
+});
+
+describe("list_rooms", () => {
+  const elsewhere = "Rooms on another of the person's places (Work laptop) are not synced or reachable from here.";
+  const list = (answer: Record<string, unknown>) => callTool("list_rooms", {}, context({ client: { api: async () => answer, apiResponse: async () => ({ ok: true, status: 200, body: answer }) } }));
+
+  it("does not turn an empty local list into a claim that a room on another place does not exist", async () => {
+    expect((await list({ rooms: [], elsewhere })).text).toContain("on this place.");
+    expect((await list({ rooms: [], elsewhere })).text).toContain(elsewhere);
+    expect((await list({ rooms: [] })).text).not.toContain("not synced");
+    expect((await list({ rooms: [{ id: "room-1", name: "Local room" }], elsewhere })).text).toContain(`Local room [id: room-1]`);
+    expect((await list({ rooms: [{ id: "room-1", name: "Local room" }], elsewhere })).text).toContain(elsewhere);
   });
 });

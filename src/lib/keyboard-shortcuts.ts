@@ -67,6 +67,18 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         macKeys: ["⌘", "F"],
         winKeys: ["Ctrl", "F"],
       },
+      {
+        id: "toggle-inbox",
+        description: "Open or close the Inbox",
+        macKeys: ["⌘", "⇧", "E"],
+        winKeys: ["Ctrl", "Shift", "E"],
+      },
+      {
+        id: "toggle-notifications",
+        description: "Open or close notifications (when the notification feed is on)",
+        macKeys: ["⌘", "⇧", "Y"],
+        winKeys: ["Ctrl", "Shift", "Y"],
+      },
     ],
   },
   {
@@ -251,6 +263,18 @@ export function isFocusComposerShortcut(
   const target = event.target;
   if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement && (target.isContentEditable || target.closest("dialog, [role=dialog], [role=alertdialog]"))) return false;
   return event.key.toLowerCase() === "l";
+}
+
+/** ⌘⇧E / ⌘⇧Y on macOS, Ctrl+Shift elsewhere. On a layout of another script, the physical key counts. */
+export function panelShortcut(
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing">,
+  isMac: boolean = isMacPlatform(),
+): "inbox" | "notifications" | null {
+  if (event.defaultPrevented || event.isComposing || !event.shiftKey || event.altKey) return null;
+  if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
+  const otherScript = /^[\p{L}\p{M}]$/u.test(event.key) && !/\p{Script=Latin}/u.test(event.key);
+  const key = otherScript ? event.code : `Key${event.key.toUpperCase()}`;
+  return key === "KeyE" ? "inbox" : key === "KeyY" ? "notifications" : null;
 }
 
 export function shouldOpenKeyboardShortcuts(event: KeyboardEvent): boolean {

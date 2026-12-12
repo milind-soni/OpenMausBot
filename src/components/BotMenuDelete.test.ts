@@ -15,17 +15,18 @@ const bot: Bot = {
 };
 
 describe("delete all threads", () => {
-  it("covers every thread except routine runs, with the open thread's running state", () => {
+  it("covers every thread, automation runs too, with the open thread's running state", () => {
     const rows = allThreadRows({ ...bot, busy: true, activity: "working" });
-    expect(rows.map((row) => row.threadId)).toEqual(["open", "pinned"]);
+    expect(rows.map((row) => row.threadId)).toEqual(["open", "pinned", "run"]);
     expect(rows.find((row) => row.threadId === "open")).toMatchObject({ busy: true, activity: "working" });
   });
 
   it("says a new empty conversation starts only when nothing is running, and counts pinned threads", () => {
     const idle = deleteAllThreadsCopy(allThreadRows(bot));
-    expect(idle.title).toBe("Delete all threads (2)?");
-    expect(idle.confirmLabel).toBe("Delete 2");
+    expect(idle.title).toBe("Delete all threads (3)?");
+    expect(idle.confirmLabel).toBe("Delete 3");
     expect(idle.body).toContain("Pinned threads included: 1.");
+    expect(idle.body).toContain("Automation runs included: 1.");
     expect(idle.body).toContain("a new empty conversation will be started");
     const running = deleteAllThreadsCopy(allThreadRows({ ...bot, busy: true, activity: "working" }));
     expect(running.body).not.toContain("a new empty conversation will be started");
@@ -33,13 +34,13 @@ describe("delete all threads", () => {
 
   it("sends every thread, running ones too, and says plainly which were kept", async () => {
     const post = vi.mocked(api);
-    post.mockResolvedValueOnce({ deleted: ["pinned"], refused: [{ threadId: "open", reason: "busy" }], bot: { id: "maus" } });
+    post.mockResolvedValueOnce({ deleted: ["pinned", "run"], refused: [{ threadId: "open", reason: "busy" }], bot: { id: "maus" } });
     const dispatch = vi.fn();
 
     await deleteAllThreads({ ...bot, busy: true, activity: "working" }, dispatch);
 
-    expect(post).toHaveBeenCalledWith("/api/bots/maus/tasks/delete", { method: "POST", body: JSON.stringify({ threadIds: ["open", "pinned"] }) });
-    expect(dispatch).toHaveBeenLastCalledWith({ type: "notice", notice: { kind: "note", botName: null, text: "Deleted: 1. Kept because they are running: 1." } });
+    expect(post).toHaveBeenCalledWith("/api/bots/maus/tasks/delete", { method: "POST", body: JSON.stringify({ threadIds: ["open", "pinned", "run"] }) });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "notice", notice: { kind: "note", botName: null, text: "Deleted: 2. Kept because they are running: 1." } });
   });
 });
 
@@ -52,42 +53,44 @@ describe("delete closed threads", () => {
       { threadId: "done", title: "Finished job", createdAt: 4, closedBy: closer },
       { threadId: "done-pinned", title: "Pinned finished job", createdAt: 3, pinned: true, closedBy: closer },
       { threadId: "done-run", title: "Closed routine run", createdAt: 2, routineRunId: "run-2", closedBy: closer },
+      { threadId: "open-run", title: "Finished routine run", createdAt: 2, routineRunId: "run-3" },
       { threadId: "old", title: "Older finished job", createdAt: 1, archivedAt: 9, closedBy: closer },
     ],
   };
 
-  it("takes only closed threads, never pinned ones or routine runs", () => {
-    expect(closedThreadRows(allThreadRows(closedBot)).map((row) => row.threadId)).toEqual(["done", "old"]);
+  it("takes only closed threads, an automation run among them, and never pinned ones", () => {
+    expect(closedThreadRows(allThreadRows(closedBot)).map((row) => row.threadId)).toEqual(["done", "done-run", "old"]);
   });
 
   it("names the closed threads in the confirm and keeps the other threads", () => {
     const copy = deleteAllThreadsCopy(allThreadRows(closedBot), false, "closed");
-    expect(copy.title).toBe("Delete closed threads (2)?");
-    expect(copy.confirmLabel).toBe("Delete 2");
+    expect(copy.title).toBe("Delete closed threads (3)?");
+    expect(copy.confirmLabel).toBe("Delete 3");
+    expect(copy.body).toContain("Automation runs included: 1.");
     expect(copy.body).not.toContain("Pinned threads included");
     expect(copy.body).not.toContain("a new empty conversation will be started");
-    expect(deleteAllThreadsCopy(allThreadRows(closedBot), true, "closed").title).toBe("Delete closed conversations (2)?");
+    expect(deleteAllThreadsCopy(allThreadRows(closedBot), true, "closed").title).toBe("Delete closed conversations (3)?");
   });
 
   it("sends only the closed threads", async () => {
     const post = vi.mocked(api);
-    post.mockResolvedValueOnce({ deleted: ["done", "old"], refused: [], bot: { id: "maus" } });
+    post.mockResolvedValueOnce({ deleted: ["done", "done-run", "old"], refused: [], bot: { id: "maus" } });
     const dispatch = vi.fn();
 
     await deleteAllThreads(closedBot, dispatch, "closed");
 
-    expect(post).toHaveBeenLastCalledWith("/api/bots/maus/tasks/delete", { method: "POST", body: JSON.stringify({ threadIds: ["done", "old"], scope: "closed" }) });
-    expect(dispatch).toHaveBeenLastCalledWith({ type: "notice", notice: { kind: "note", botName: null, text: "Deleted: 2." } });
+    expect(post).toHaveBeenLastCalledWith("/api/bots/maus/tasks/delete", { method: "POST", body: JSON.stringify({ threadIds: ["done", "done-run", "old"], scope: "closed" }) });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "notice", notice: { kind: "note", botName: null, text: "Deleted: 3." } });
   });
 
   it("keeps an idle closed thread selectable while the bot works in another thread", () => {
     const working = { ...closedBot, busy: true, activity: "working" as const };
-    expect(closedThreadRows(allThreadRows(working)).map((row) => row.threadId)).toEqual(["done", "old"]);
+    expect(closedThreadRows(allThreadRows(working)).map((row) => row.threadId)).toEqual(["done", "done-run", "old"]);
   });
 
   it("still leaves out a closed thread that is itself running", () => {
     const tasks = closedBot.tasks!.map((task) => (task.threadId === "done" ? { ...task, activity: "working" as const } : task));
-    expect(closedThreadRows(allThreadRows({ ...closedBot, tasks })).map((row) => row.threadId)).toEqual(["old"]);
+    expect(closedThreadRows(allThreadRows({ ...closedBot, tasks })).map((row) => row.threadId)).toEqual(["done-run", "old"]);
   });
 
   it("says how many were kept because they were reopened or pinned meanwhile", async () => {

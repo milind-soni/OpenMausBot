@@ -1,7 +1,7 @@
 // `/<skill-name>` runs one of the bot's enabled skills for that turn, and one
 // message can run several. The very start of a turn's text can call one, whoever
 // wrote it; past that, only words a person typed themselves can, and code never
-// does. Like /learn and /setup it is a turn-text rewrite on the server: the
+// does. Like /setup it is a turn-text rewrite on the server: the
 // transcript keeps the raw message, and only the text the engine reads names each
 // skill and its SKILL.md. Shared so the composer menu and the server agree on which
 // names are commands.
@@ -9,7 +9,7 @@ import { isSkillName } from "./skill-md.ts";
 
 /** Commands the app already owns. A skill with one of these names keeps
  * working through the prompt index, but `/name` stays the built-in. */
-export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "learn", "setup", "burst", "btw", "byb", "refine"];
+export const BUILT_IN_SLASH_COMMANDS: readonly string[] = ["goal", "setup", "burst", "btw", "byb", "refine"];
 
 export interface SkillCommand {
   name: string;

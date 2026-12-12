@@ -176,13 +176,31 @@ describe("small rules", () => {
 
   it("truncates long download names at complete Unicode characters", () => {
     const name = safeFileName(`${"a".repeat(252)}🙂.txt`);
-    expect(name).toBe("a".repeat(252));
+    expect(name).toBe(`${"a".repeat(251)}.txt`);
     expect(Buffer.from(name, "utf8").toString("utf8")).toBe(name);
   });
 
-  it("removes trailing dots or spaces introduced by the byte limit", () => {
-    expect(safeFileName(`${"a".repeat(254)}.txt`)).toBe("a".repeat(254));
-    expect(safeFileName(`${"a".repeat(254)} remainder.txt`)).toBe("a".repeat(254));
+  it("reserves space for the extension and removes trailing spaces without one", () => {
+    expect(safeFileName(`${"a".repeat(254)}.txt`)).toBe(`${"a".repeat(251)}.txt`);
+    expect(safeFileName(`${"a".repeat(254)} remainder.txt`)).toBe(`${"a".repeat(251)}.txt`);
+    expect(safeFileName(`${"a".repeat(254)} remainder`)).toBe("a".repeat(254));
+  });
+
+  it.each([".pdf", ".xlsx", ".gz", ".文档"])("retains %s while shortening a Unicode download name", (extension) => {
+    const name = safeFileName(`${"报告🙂".repeat(60)}${extension}`);
+    expect(name.endsWith(extension)).toBe(true);
+    expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+    expect(Buffer.from(name).toString()).toBe(name);
+  });
+
+  it("bounds extensions that cannot fit beside a stem and reserved names exposed by truncation", () => {
+    for (const name of [`report.${"x".repeat(300)}`, `🙂.${"x".repeat(251)}`, `CONmore.${"x".repeat(251)}`]) {
+      const saved = safeFileName(name);
+      expect(Buffer.byteLength(saved)).toBeLessThanOrEqual(255);
+      expect(saved).not.toMatch(/^[.\s]|[.\s]$/);
+      expect(saved).not.toMatch(/^CON\./);
+      expect(Buffer.from(saved).toString()).toBe(saved);
+    }
   });
 
   it("reports addresses without their queries, and names human checks by their frames", () => {

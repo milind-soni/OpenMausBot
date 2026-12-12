@@ -90,6 +90,65 @@ describe("the search index", () => {
     expect(match(db, ftsPhrase("图书"))).toEqual([]);
     db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('integrity-check')");
   });
+
+  describe("updates", () => {
+    const OLD_UPDATE_TRIGGER = `
+      CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, coalesce(old.search_text, old.text));
+        INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, coalesce(new.search_text, new.text));
+      END;`;
+    const changes = (db: DatabaseSync, sql: string, ...args: Array<string | number | null>) => {
+      const before = (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n;
+      db.prepare(sql).run(...args);
+      return (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n - before;
+    };
+    const indexed = () => {
+      const db = new DatabaseSync(":memory:");
+      db.exec("CREATE TABLE messages (id TEXT PRIMARY KEY, text TEXT, json TEXT, search_text TEXT)");
+      ensureSearchIndex(db, SPEC);
+      db.prepare("INSERT INTO messages (id, text, json, search_text) VALUES (?, ?, ?, ?)").run("zh", "周三下午三点要去社区图书馆还书。", "{}", cjkSearchText("周三下午三点要去社区图书馆还书。"));
+      db.prepare("INSERT INTO messages (id, text, json) VALUES (?, ?, ?)").run("en", "Buy milk tomorrow", "{}");
+      return db;
+    };
+
+    it("leaves the index alone when an update does not change the indexed text", () => {
+      const db = indexed();
+      expect(changes(db, "UPDATE messages SET json = ? WHERE id = ?", '{"attachments":[1]}', "en")).toBe(1);
+      expect(changes(db, "UPDATE messages SET text = ?, json = ? WHERE id = ?", "Buy milk tomorrow", '{"a":2}', "en")).toBe(1);
+      expect(changes(db, "UPDATE messages SET search_text = ? WHERE id = ?", cjkSearchText("周三下午三点要去社区图书馆还书。"), "zh")).toBe(1);
+      expect(match(db, '"milk"')).toEqual(["en"]);
+      expect(match(db, ftsPhrase("图书馆"))).toEqual(["zh"]);
+      db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('integrity-check')");
+    });
+
+    it("re-indexes an update that changes the indexed text, or the row's id", () => {
+      const db = indexed();
+      expect(changes(db, "UPDATE messages SET text = ? WHERE id = ?", "Buy bread tomorrow", "en")).toBeGreaterThan(1);
+      expect(match(db, '"milk"')).toEqual([]);
+      expect(match(db, '"bread"')).toEqual(["en"]);
+      expect(changes(db, "UPDATE messages SET search_text = ? WHERE id = ?", cjkSearchText("阳台绿萝每周浇水"), "zh")).toBeGreaterThan(1);
+      expect(match(db, ftsPhrase("图书馆"))).toEqual([]);
+      expect(match(db, ftsPhrase("绿萝"))).toEqual(["zh"]);
+      expect(changes(db, "UPDATE messages SET rowid = 100 WHERE id = ?", "en")).toBeGreaterThan(1);
+      expect(match(db, '"bread"')).toEqual(["en"]);
+      db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('integrity-check')");
+    });
+
+    it("replaces the unconditional update trigger of an older database once, and keeps its index", () => {
+      const db = indexed();
+      db.exec(`DROP TRIGGER messages_fts_au; ${OLD_UPDATE_TRIGGER}`);
+      expect(changes(db, "UPDATE messages SET json = ? WHERE id = ?", '{"a":1}', "en")).toBeGreaterThan(1);
+      ensureSearchIndex(db, SPEC);
+      expect(changes(db, "UPDATE messages SET json = ? WHERE id = ?", '{"a":2}', "en")).toBe(1);
+      const trigger = () => (db.prepare("SELECT sql FROM sqlite_master WHERE name = 'messages_fts_au'").get() as { sql: string }).sql;
+      const upgraded = trigger();
+      ensureSearchIndex(db, SPEC);
+      expect(trigger()).toBe(upgraded);
+      expect(match(db, '"milk"')).toEqual(["en"]);
+      expect(match(db, ftsPhrase("图书馆"))).toEqual(["zh"]);
+      db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('integrity-check')");
+    });
+  });
 });
 
 // Ordinary notes a person's assistant keeps, each asked about later in other words.

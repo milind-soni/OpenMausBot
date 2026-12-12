@@ -117,7 +117,8 @@ describe("a bot's ungrouped threads", () => {
   });
 
   it("bounds a long list while keeping show all, search and bulk selection available", async () => {
-    await mount(crowded);
+    const withHidden: Bot = { ...crowded, tasks: [...crowded.tasks!, { threadId: "filed-old", title: "Filed old", createdAt: 50, projectId: "folder" }] };
+    await mount(withHidden);
     expect(looseRows()).toHaveLength(10);
     expect(looseRows()[0]?.getAttribute("data-sidebar-thread-row")).toBe("loose-12");
     expect(looseRows().slice(1, 3).map((row) => row.getAttribute("data-sidebar-thread-row"))).toEqual(expect.arrayContaining(["loose-0", "loose-1"]));
@@ -137,10 +138,10 @@ describe("a bot's ungrouped threads", () => {
     await click("Show fewer threads");
     expect(looseRows()).toHaveLength(10);
 
-    await render(crowded, "Loose chat");
+    await render(withHidden, "Loose chat");
     expect(looseRows()).toHaveLength(13);
     expect(button("Show 3 more")).toBeUndefined();
-    await render(crowded);
+    await render(withHidden);
     await click("Select threads");
     expect(looseRows()).toHaveLength(13);
     expect(button("Show 3 more")).toBeUndefined();
