@@ -35,6 +35,8 @@ export const parseRoomWorkThread = (threadId: string): { linked: string; groupId
   const found = ROOM_THREAD.exec(threadId);
   return found ? { linked: found[1]!, groupId: found[2]!, threadId: found[3]! } : null;
 };
+/** How many bot-to-bot @mention steps one room message may lead to, in a room here and in a linked room. */
+export const ROOM_MENTION_HOPS = 6;
 /** The root a room turn hangs from carries how many members' answers led to it, so two bots cannot call each other for ever. */
 const ROOM_ROOT = /^link-room-(\d)-/u;
 const roomRoot = (hop: number): string => `link-room-${Math.max(0, Math.min(9, hop))}-${randomUUID()}`;
@@ -298,7 +300,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
         if (store.activePath(at.threadId).length === lines) return true;
         store.markGroupThreadUnread(group.id, at.threadId, true);
         const hop = turn?.hop ?? hopOf(parent?.id ?? child.parentId);
-        if (member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? 3)) {
+        if (member && !member.home?.gone && group.memberIds.includes(member.id) && hop < (deps.maxHops ?? ROOM_MENTION_HOPS)) {
           try { deps.follow?.(group.id, at.threadId, member, said, hop); } catch (error) { deps.log?.(`bot link: the mentions in ${from.name}'s answer were not followed (${String(error)})`); }
         }
         return true;
