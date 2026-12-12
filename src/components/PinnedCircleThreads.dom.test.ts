@@ -19,10 +19,10 @@ const bots = ["Atlas", "Beacon", "Comet"].map((name): Bot => ({
 }));
 let host: HTMLDivElement;
 let root: Root;
-function render(query = "", reveal: BotRowProps["reveal"] = null) {
+function render(query = "", reveal: BotRowProps["reveal"] = null, selectedId?: string) {
   act(() => root.render(createElement(PinnedBotRoster, {
     bots, density: "comfortable", circles: true, listItem: () => null,
-    row: (bot): BotRowProps => ({ bot, selected: false, deleting: false, mascotMotion: null,
+    row: (bot): BotRowProps => ({ bot, selected: bot.id === selectedId, deleting: false, mascotMotion: null,
       reveal: bot.tasks?.some(task => task.threadId === reveal?.threadId) ? reveal : null,
       pendingQueued: initialState.pendingQueued, instances: [], liveCall: null,
       locale: "en", density: "comfortable", query, dispatch: vi.fn(), onMenu: vi.fn() }),
@@ -65,4 +65,13 @@ it("shows one search match, restores the manual choice, and switches rows on rev
   expectOpen("Beacon");
   render("", { threadId: "Comet-1", nonce: 1 });
   expectOpen("Comet");
+});
+
+it("marks the selected circle with the soft row surface, never a hard accent ring", () => {
+  render("", null, "Beacon");
+  const tile = (id: string) => host.querySelector<HTMLButtonElement>(`[data-sidebar-pinned-circle="${id}"]`)!;
+  expect(tile("Beacon").getAttribute("aria-current")).toBe("page");
+  expect(tile("Beacon").className.split(" ")).toContain("bg-raised");
+  expect(tile("Atlas").className.split(" ")).not.toContain("bg-raised");
+  expect(host.querySelector(".ring-2, .ring-accent")).toBeNull();
 });
