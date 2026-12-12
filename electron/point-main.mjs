@@ -81,7 +81,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), log,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log,
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {
         look = {

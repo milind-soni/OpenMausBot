@@ -53,9 +53,10 @@ export function cardBounds(anchor, displays, size = POINT_CARD, side = null) {
  * The Point and ask input and its little chat: a panel that takes typing without bringing this app forward
  * (Electron/macOS: a "panel" window is an NSPanel that does not activate its app, so focus() makes it key and leaves the
  * front app in front). It loads `url()` in the default session, the one the app's own page uses, and is kept out of
- * screenshots unless `capturable` (development only). `onMessage(channel, value)`: the page's other messages.
+ * screenshots unless `capturable` (development only). `takesFocus`: false only for simulated holds in development, so a
+ * check never takes the keys from whoever is typing. `onMessage(channel, value)`: the page's other messages.
  */
-export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, capturable = false, log = () => {} }) {
+export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, capturable = false, takesFocus = true, log = () => {} }) {
   let win = null, loaded = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false;
   const outbox = [];
@@ -82,7 +83,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     if (!live() || !loaded || !shown) return;
     if (!win.isVisible()) {
       win.showInactive();
-      win.focus();
+      if (takesFocus) win.focus();
     }
   }
 
