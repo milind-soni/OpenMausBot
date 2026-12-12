@@ -1,6 +1,8 @@
 import type { Bot, Group } from "@/state/store";
+import { lazy } from "react";
 import { preferredRoomLead } from "@/lib/routine-room";
-import { RoutineEditor } from "./RoutineCalendarPage";
+
+const RoutineEditor = lazy(async () => ({ default: (await import("./RoutineCalendarPage")).RoutineEditor }));
 
 export function RoomMessageSchedule({ group, members, bots, description, onClose, onSaved }: {
   group: Group;
