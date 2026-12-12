@@ -20,6 +20,8 @@ import { closeMessageDb,
   openCardRows,
   logNotification,
   openRescueMessages,
+  openSubagentMessages,
+  OPEN_SUBAGENT_MESSAGES_SQL,
   LATEST_SAID_BY_BOT_SQL,
   latestSaidByBot,
   markNotificationLogRead,
@@ -117,6 +119,33 @@ describe("message-db", () => {
     insertMessage("t1", rescue("over", { over: true }));
     insertMessage("t1", msg("plain", "", { role: "bot", kind: "activity", tool: { name: "notice: something else", ok: true } }));
     expect(openRescueMessages().map((hit) => [hit.threadId, hit.message.id])).toEqual([["t1", "open"]]);
+  });
+
+  it("indexes only running helpers, including upgrades, status changes and deletions", () => {
+    const helper = (id: string, status: "running" | "done" | "failed") => msg(id, "", {
+      role: "bot", kind: "subagent",
+      subagent: { agentId: id, parentItemId: id, description: id, status, startedAt: 1, entries: [] },
+    });
+    insertMessage("t1", helper("running", "running"));
+    insertMessage("t1", helper("done", "done"));
+    insertMessage("t2", helper("failed", "failed"));
+    insertMessage("t2", { ...helper("ordinary", "running"), kind: "text" });
+    insertMessage("t2", msg("missing", "", { kind: "subagent" }));
+    prepared("DROP INDEX messages_open_subagent").run();
+    const before = openSubagentMessages();
+    closeMessageDb();
+    expect(openSubagentMessages()).toEqual(before);
+    expect(before.map(({ threadId, message }) => [threadId, message.id])).toEqual([["t1", "running"]]);
+    const plan = prepared(`EXPLAIN QUERY PLAN ${OPEN_SUBAGENT_MESSAGES_SQL}`).all() as Array<{ detail: string }>;
+    expect(plan.map((row) => row.detail).join("\n")).toContain("USING INDEX messages_open_subagent");
+
+    updateMessage("t1", helper("running", "done"));
+    updateMessage("t2", helper("failed", "running"));
+    expect(openSubagentMessages().map(({ message }) => message.id)).toEqual(["failed"]);
+    deleteThread("t2");
+    expect(openSubagentMessages()).toEqual([]);
+    closeMessageDb();
+    expect(openSubagentMessages()).toEqual([]);
   });
 
   it("imports a legacy JSON thread file exactly once", () => {
