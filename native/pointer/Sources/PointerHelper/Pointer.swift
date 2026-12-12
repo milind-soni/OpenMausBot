@@ -6,9 +6,9 @@ import QuartzCore
 /// Keys in, the drawn pointer and trail out, and a capture at each let-go. It observes only: it never clicks, types or
 /// moves anything.
 final class Pointer {
-    /// While a hold shows, the pointer is read at the display's pace so the drawn one and the trail move smoothly.
-    private static let framesPerSecond = 60.0
     private static let trustCheckSeconds = 3.0
+    /// A capture is sent this long after the keys are let go at the latest: accessibility that answers later is left out.
+    private static let releaseDeadline = 0.1
 
     private var machine = HoldMachine()
     private let overlay: Overlay
@@ -22,11 +22,14 @@ final class Pointer {
     private var strings = PointerStrings()
     private var look = PointerLook()
     private var trail = TrailRecorder()
-    private var dwell: DispatchWorkItem?
     private var accessWatch: Timer?
     private var trustWatch: Timer?
-    private var frames: Timer?
+    private let clock = FrameClock()
     private var lastMove: CGPoint?
+    /// Where the hold began, asked of accessibility once in the background while the hold goes on.
+    private var startTarget: PointTarget?
+    private var startPoint: CGPoint?
+    private var timing = HoldTiming()
     private var holding = false
     private var askedForAccess = false
     private var cardOpen = false
@@ -122,6 +125,7 @@ final class Pointer {
         for output in outputs {
             switch output {
             case .began(let point):
+                timing.began(at: CACurrentMediaTime())
                 guard watching else {
                     guard !askedForAccess else { continue }
                     askedForAccess = true
@@ -138,16 +142,26 @@ final class Pointer {
                 chip.hide()
                 holding = true
                 trail.begin(at: point, time: CACurrentMediaTime())
+                lastMove = point
+                startPoint = point
+                startTarget = nil
+                hits.resolve(point) { [weak self] found in
+                    guard let self, self.startPoint == point else { return }
+                    self.startTarget = found
+                }
+                overlay.draw(pointer: point, trail: [])
                 Pipe.send(.hold(point))
-                moved(to: point)
             case .moved(let point):
                 guard holding else { continue }
+                let wasTrail = trail.isTrail
                 moved(to: point)
+                if !wasTrail, trail.isTrail { timing.trailStarted(at: CACurrentMediaTime()) }
             case .released(let point):
                 guard holding else { continue }
                 holding = false
                 trail.add(point, time: CACurrentMediaTime())
                 overlay.fade()
+                timing.released(at: CACurrentMediaTime())
                 release(at: point)
             case .cancelled(let reason):
                 guard holding else { continue }
@@ -161,7 +175,6 @@ final class Pointer {
             }
         }
         followPointer(watching && !simulated && machine.wantsMoves)
-        scheduleDwell()
     }
 
     private func moved(to point: CGPoint) {
@@ -169,62 +182,127 @@ final class Pointer {
         overlay.draw(pointer: point, trail: trail.isTrail ? trail.drawn : [])
     }
 
-    /// What was pointed at is asked of accessibility where the gesture ended and, for a trail, where it began; then the
-    /// capture goes to Electron and its picture follows.
+    /// What was pointed at where the gesture ended is asked of accessibility, and where a trail began was asked when the
+    /// hold began. The capture goes to Electron within `releaseDeadline` even when accessibility is slow; its picture
+    /// follows.
     private func release(at point: CGPoint) {
         captures += 1
         let id = captures
         let path = trail.simplified()
         let start = path.first?.point
         let display = Screens.display(containing: point)
-        hits.resolve(point) { [weak self] end in
-            guard let self else { return }
-            let finish = { (begin: PointTarget?) in
-                let capture = PointCapture(
-                    id: id, point: point, display: display, path: path,
-                    app: end?.app ?? begin?.app, windowTitle: end?.windowTitle ?? begin?.windowTitle,
-                    element: end?.element, startElement: begin?.element == end?.element ? nil : begin?.element,
-                    icon: (end?.app ?? begin?.app).flatMap { self.icons.dataURL($0.pid) }
-                )
-                self.cardOpen = true
-                Pipe.send(.capture(capture))
-                self.capturer.picture(of: capture, look: self.look) { Pipe.send(.picture(id: id, $0)) }
-            }
-            guard let start, hypot(start.x - point.x, start.y - point.y) > TrailRecorder.threshold else { return finish(nil) }
-            self.hits.resolve(start) { finish($0) }
+        let begin = start.flatMap { hypot($0.x - point.x, $0.y - point.y) > TrailRecorder.threshold ? startTarget : nil }
+        var sent = false
+        let finish = { [weak self] (end: PointTarget?) in
+            guard let self, !sent else { return }
+            sent = true
+            let app = end?.app ?? begin?.app ?? Screens.app(at: point, skipping: getpid())
+            let capture = PointCapture(
+                id: id, point: point, display: display, path: path,
+                app: app, windowTitle: end?.windowTitle ?? begin?.windowTitle,
+                element: end?.element, startElement: begin?.element == end?.element ? nil : begin?.element,
+                icon: app.flatMap { self.icons.dataURL($0.pid) }
+            )
+            self.cardOpen = true
+            Pipe.send(.capture(capture))
+            self.timing.captureSent(at: CACurrentMediaTime())
+            self.capturer.picture(of: capture, look: self.look) { Pipe.send(.picture(id: id, $0)) }
         }
+        hits.resolve(point) { finish($0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseDeadline) { finish(nil) }
     }
 
-    /// The pointer is read only while a hold shows, so no pointer event ever passes through this helper.
+    /// While a hold shows, the pointer is read once per frame of the display it is on, so the drawn pointer and the
+    /// trail keep up with the hand; nothing is read between holds.
     private func followPointer(_ wanted: Bool) {
         guard wanted else {
-            frames?.invalidate()
-            frames = nil
+            clock.stop()
             lastMove = nil
             return
         }
-        guard frames == nil else { return }
-        let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { [weak self] _ in
+        clock.start(on: Screens.screen(containing: Screens.pointer())) { [weak self] target in
             guard let self else { return }
+            self.timing.frame(target: target)
             let point = Screens.pointer()
             guard point != self.lastMove else { return }
             self.lastMove = point
             self.apply(self.machine.handle(.moved(point, at: CACurrentMediaTime())))
         }
-        RunLoop.main.add(timer, forMode: .common)
-        frames = timer
+    }
+}
+
+/// A display link on one screen, at that screen's refresh rate, calling back on the main thread with the time the next
+/// frame shows.
+final class FrameClock: NSObject {
+    private var link: CADisplayLink?
+    private var tick: ((CFTimeInterval) -> Void)?
+
+    func start(on screen: NSScreen?, _ tick: @escaping (CFTimeInterval) -> Void) {
+        self.tick = tick
+        guard link == nil, let screen else { return }
+        let link = screen.displayLink(target: self, selector: #selector(step(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
     }
 
-    private func scheduleDwell() {
-        dwell?.cancel()
-        dwell = nil
-        guard let end = machine.dwellEndsAt else { return }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.apply(self.machine.handle(.tick(at: CACurrentMediaTime())))
-        }
-        dwell = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, end - CACurrentMediaTime()) + 0.001, execute: work)
+    func stop() {
+        link?.invalidate()
+        link = nil
+        tick = nil
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        tick?(link.targetTimestamp)
+    }
+}
+
+/// Development only (`OMB_POINT_TIMING=1` in a debug build): how long a hold takes to show, to draw its trail and to
+/// send its capture, and the slowest frame, as one log line per hold. Times are milliseconds from the key event.
+struct HoldTiming {
+    #if DEBUG
+    private static let on = ProcessInfo.processInfo.environment["OMB_POINT_TIMING"] == "1"
+    #else
+    private static let on = false
+    #endif
+    private var began: CFTimeInterval?
+    private var firstFrame: CFTimeInterval?
+    private var trailAt: CFTimeInterval?
+    private var trailFrame: CFTimeInterval?
+    private var lastFrame: CFTimeInterval?
+    private var slowest: CFTimeInterval = 0
+    private var frames = 0
+    private var releasedAt: CFTimeInterval?
+
+    mutating func began(at time: CFTimeInterval) {
+        guard Self.on else { return }
+        self = HoldTiming()
+        began = time
+    }
+
+    mutating func frame(target: CFTimeInterval) {
+        guard Self.on, began != nil else { return }
+        if firstFrame == nil { firstFrame = target }
+        if trailAt != nil, trailFrame == nil { trailFrame = target }
+        if let lastFrame { slowest = max(slowest, target - lastFrame) }
+        lastFrame = target
+        frames += 1
+    }
+
+    mutating func trailStarted(at time: CFTimeInterval) {
+        guard Self.on, trailAt == nil else { return }
+        trailAt = time
+    }
+
+    mutating func released(at time: CFTimeInterval) {
+        guard Self.on else { return }
+        releasedAt = time
+    }
+
+    mutating func captureSent(at time: CFTimeInterval) {
+        guard Self.on, let began else { return }
+        let ms = { (value: CFTimeInterval?) in value.map { String(format: "%.1f", ($0) * 1000) } ?? "-" }
+        Pipe.send(.log("timing pointer-shows \(ms(firstFrame.map { $0 - began })) trail-shows-after-threshold \(ms(trailFrame.flatMap { frame in trailAt.map { frame - $0 } })) frames \(frames) slowest-frame \(ms(slowest)) release-to-capture \(ms(releasedAt.map { time - $0 }))"))
+        self.began = nil
     }
 }
 
