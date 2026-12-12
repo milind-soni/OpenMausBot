@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,7 +30,7 @@ const noSecretIn = (path: string) => {
 const writeOldFile = () => writeFileSync(file, JSON.stringify({ servers: { docs: signedIn() }, spentRefresh: { docs: "rt-spent" } }, null, 2), { mode: 0o600 });
 
 beforeEach(() => {
-  dir = mkdtempSync("/tmp/ombt.");
+  dir = mkdtempSync(join(tmpdir(), "ombt."));
   file = join(dir, "mcp-oauth.json");
   sealedFile = sealedFileOf(file);
   seal = sealedWith();
@@ -99,7 +100,17 @@ describe("sealed MCP sign-ins", () => {
     expect(upgraded.get("other", URL_B)?.tokens?.access).toBe("at-older");
   });
 
-  it("the plain file wins over the sealed one for the same server", () => {
+  it("a plain record without tokens, written by an older run, never replaces a sealed sign-in", () => {
+    writeOldFile();
+    new McpOAuthStore(file, seal);
+    // An older release probes the server, finds no sign-in, and records that it needs one.
+    new McpOAuthStore(file, PLAIN).put("docs", { url: URL_A, state: "needs-sign-in" });
+    const upgraded = new McpOAuthStore(file, seal);
+    expect(upgraded.get("docs", URL_A)).toEqual(signedIn());
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("the plain file wins over the sealed one for the same server when it holds tokens", () => {
     const store = new McpOAuthStore(file, seal);
     store.put("docs", signedIn("at-sealed", "rt-sealed"));
     writeFileSync(file, JSON.stringify({ servers: { docs: signedIn("at-plain", "rt-plain") } }), { mode: 0o600 });
@@ -128,6 +139,8 @@ describe("sealed MCP sign-ins", () => {
   });
 
   it("a packaged app that could not read its credential store keeps nothing on disk and refuses a new sign-in", () => {
+    new McpOAuthStore(file, seal).put("sealed", { url: URL_B, state: "signed-in", tokens: { access: "at-secret" } });
+    const sealedBefore = readFileSync(sealedFile, "utf8");
     writeOldFile();
     const store = new McpOAuthStore(file, { kind: "locked" });
     expect(store.get("docs", URL_A)).toBeUndefined();
@@ -135,8 +148,16 @@ describe("sealed MCP sign-ins", () => {
     expect(store.get("docs", URL_A)?.state).toBe("needs-sign-in");
     expect(() => store.put("docs", signedIn())).toThrow(/credential store/);
     expect(() => store.markSpentRefresh("docs", "rt")).toThrow(/credential store/);
-    expect(existsSync(sealedFile)).toBe(false);
+    expect(store.get("sealed", URL_B)).toBeUndefined();
+    expect(readFileSync(sealedFile, "utf8")).toBe(sealedBefore);
     expect(JSON.parse(readFileSync(file, "utf8")).servers.docs.tokens.access).toBe("at-secret");
+  });
+
+  it("in a folder never sealed, an unreadable credential store leaves the plain file in use as before", () => {
+    writeOldFile();
+    const store = new McpOAuthStore(file, { kind: "locked" });
+    expect(store.get("docs", URL_A)).toEqual(signedIn());
+    expect(existsSync(sealedFile)).toBe(false);
   });
 
   it("takes the key out of the environment, and a bot's box never gets it", () => {

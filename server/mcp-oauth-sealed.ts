@@ -5,11 +5,12 @@
 //    itself, synchronously, and a spent refresh token is marked on disk before it is sent.
 //  - Anywhere else (from source, a server install, a Cloud, or a Linux desktop without a keyring): mcp-oauth.json,
 //    owner-only (0600), in plain text.
-//  - A packaged app that could not read its credential document this launch (empty OMB_MCP_SIGN_IN_KEY): nothing is
-//    read or written on disk. Sign-ins show signed out and a new one is refused, never kept in plain text.
+//  - A packaged app that could not read its credential document this launch (empty OMB_MCP_SIGN_IN_KEY), in a folder
+//    whose sign-ins are already sealed: nothing is read or written on disk. Sign-ins show signed out and a new one is
+//    refused, never kept in plain text. A folder never sealed keeps using its plain file.
 // Neither file is in a backup, and the key never leaves the credential document.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -130,8 +131,8 @@ function sealedBacking<T extends SignInDocument>(file: string, key: Buffer, pars
   };
 
   // Seal what the plain file holds, read it back, and only then remove the plain file: a crash at any step leaves a
-  // sign-in in one place or both, and the plain file wins when both hold one (only an older or a from-source run can
-  // have written it after a move).
+  // sign-in in one place or both. When both hold one for a server, the plain one wins if it carries tokens (only an
+  // older or a from-source run can have written it after a move); one without tokens never replaces a sealed sign-in.
   const plain = (() => {
     try {
       return readFileSync(file, "utf8");
@@ -147,7 +148,8 @@ function sealedBacking<T extends SignInDocument>(file: string, key: Buffer, pars
       const plainDoc = parse(readJson(file));
       const merged = {
         ...(sealedDoc ?? plainDoc ?? { servers: {}, spentRefresh: {} }),
-        servers: { ...sealedDoc?.servers, ...plainDoc?.servers },
+        servers: { ...sealedDoc?.servers, ...Object.fromEntries(Object.entries(plainDoc?.servers ?? {})
+          .filter(([name, record]) => record.tokens !== undefined || sealedDoc?.servers[name]?.tokens === undefined)) },
         spentRefresh: { ...sealedDoc?.spentRefresh, ...plainDoc?.spentRefresh },
       } as T;
       migrated = digest;
@@ -174,7 +176,8 @@ function sealedBacking<T extends SignInDocument>(file: string, key: Buffer, pars
 
 export function signInBacking<T extends SignInDocument>(file: string, how: SignInSeal, parse: (raw: unknown) => T | null): SignInBacking<T> {
   if (how.kind === "plain") return plainBacking(file, parse);
-  if (how.kind === "locked") return lockedBacking();
+  // Only sign-ins already sealed in this folder wait for the credential store; a plain file stays in use as before.
+  if (how.kind === "locked") return existsSync(sealedFileOf(file)) ? lockedBacking() : plainBacking(file, parse);
   try {
     return sealedBacking(file, how.key, parse);
   } catch (error) {
