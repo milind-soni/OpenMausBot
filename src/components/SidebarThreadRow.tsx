@@ -103,13 +103,13 @@ export const isWorking = (task: Pick<Task, "activity" | "busy">): boolean => tas
 const isWaitingOnTeammate = (task: Pick<Task, "waitingForTeammates">): boolean =>
   task.waitingForTeammates === true;
 
-const demandsAttention = (task: ThreadRowTask, activeId: string) =>
-  task.threadId === activeId || task.activity === "waiting-on-you" || isWorking(task) || isWaitingOnTeammate(task) || Boolean(task.queued) || Boolean(task.unread);
-
 /** A start_thread helper reports back to the conversation that opened it, so its own work never lifts it out of the helper
  * group: only being open, asking the person, or being unread does. */
 const needsPerson = (task: ThreadRowTask, activeId: string) =>
   task.threadId === activeId || task.activity === "waiting-on-you" || Boolean(task.unread);
+
+const demandsAttention = (task: ThreadRowTask, activeId: string) =>
+  needsPerson(task, activeId) || isWorking(task) || isWaitingOnTeammate(task) || Boolean(task.queued);
 
 export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], mainId?: string): { own: T[]; helpers: T[] } {
   if (query.trim()) return { own: tasks, helpers: [] };
