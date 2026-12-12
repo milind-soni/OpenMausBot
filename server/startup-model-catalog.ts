@@ -39,7 +39,7 @@ function variantList(value: unknown): Array<{ id: string; label: string }> | und
       ? [{ id: variant.id, label: variant.label }]
       : [];
   });
-  return variants.length ? variants : undefined;
+  return variants.length || (Array.isArray(value) && value.length === 0) ? variants : undefined;
 }
 
 function catalogFrom(value: unknown): ModelCatalog | null {
@@ -87,6 +87,11 @@ const unconfirmed = new WeakSet<ModelCatalog>();
 /** The engine did not give this list (its CLI timed out, or answered nothing): it is saved, but read again at the next start. */
 export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
+}
+
+/** Whether this exact catalog object was marked as not yet read from its engine. */
+export function isUnconfirmedModelCatalog(catalog: ModelCatalog): boolean {
+  return unconfirmed.has(catalog);
 }
 
 export interface StartupModelCacheEntry {
