@@ -366,6 +366,10 @@ The [DeepSeek speech fixture](deepseek-speech.md) checks the shared DeepSeek
 key, the Stella/Tide choice, WAV synthesis and DeepSeek transcription against an
 offline provider in an isolated server.
 
+The [chat and startup performance checks](chat-performance.md) measure shared
+conversation traversal and indexed helper recovery, with isolated restart, fork
+and composer workflows.
+
 The [persistence responsiveness benchmark](persistence-performance.md) measures
 synthetic message/log bursts and history scans, with isolated chat, visibility
 and packaged-worker checks. It is not a production capacity qualification.

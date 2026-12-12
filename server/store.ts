@@ -46,7 +46,7 @@ import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
 import { buildTask, newTaskIdentity, threadTitleFrom, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
 import { repairLegacyWorkThreads } from "./legacy-work-threads.ts";
 import { createBotFork, createGroupFork } from "./store-forks.ts";
-import { branchLeafFrom } from "../shared/conversation-branch.ts";
+import { branchLeafFrom, branchPath } from "../shared/conversation-branch.ts";
 import { createThreadBotIndex } from "./thread-bot-index.ts";
 import { afterNewLine } from "./room-thread-close.ts";
 import { activeGroupTask, groupTaskByThread, groupTasks, migrateGroupTaskRead, mirrorActiveGroupTask, refreshGroupUnread, setGroupTaskRead, syncGroupReadPatch } from "./group-task-state.ts";
@@ -1088,15 +1088,7 @@ export class Store {
 
   activePath(threadId: string, branchLeafId?: string): Message[] {
     const t = this.thread(threadId);
-    const byId = new Map(t.messages.map((m) => [m.id, m]));
-    const path: Message[] = [];
-    const leafId = branchLeafId ?? t.activeLeafId;
-    let cur = leafId ? byId.get(leafId) : undefined;
-    while (cur) {
-      path.push(cur);
-      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
-    }
-    return path.reverse();
+    return branchPath(t.messages, branchLeafId ?? t.activeLeafId);
   }
 
   markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {

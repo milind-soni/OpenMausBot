@@ -25,6 +25,7 @@ const DB_FILE = () => join(DATA_DIR, "messages.db");
 /** The rows the Today page reads, and among them the failed tool calls. JSON.stringify escapes every quote inside a
  * string value, so a stored row holds the bare text "ok":false only as a real key. */
 const WORK_KINDS = "kind IN ('activity', 'digest', 'options')";
+const OPEN_SUBAGENT = "kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'";
 const CARD_KINDS = "kind IN ('secret', 'signin', 'connector')";
 /** A routine's report that ended on a NEEDS INPUT question (automation-reports.ts): no card, yet it waits on the person. */
 const ROUTINE_ASK = "kind = 'text' AND json_extract(json, '$.automation.needsYou') IS NOT NULL AND json_extract(json, '$.automation.copyOf') IS NULL";
@@ -78,6 +79,7 @@ function open(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS messages_app ON messages(at) WHERE kind = 'app';
     CREATE INDEX IF NOT EXISTS messages_routine_asks ON messages(at) WHERE ${ROUTINE_ASK};
     CREATE INDEX IF NOT EXISTS messages_open_rescue ON messages(at) WHERE kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL;
+    CREATE INDEX IF NOT EXISTS messages_open_subagent ON messages(at) WHERE ${OPEN_SUBAGENT};
     CREATE TABLE IF NOT EXISTS thread_state (
       thread_id TEXT PRIMARY KEY,
       active_leaf_id TEXT
@@ -466,7 +468,11 @@ export function updateMessage(threadId: string, message: Message): void {
 
 /** First-reply rescue rows that never settled or ended: at boot, every one of them belongs to a turn that is gone. */
 export function openRescueMessages(): Array<{ threadId: string; message: Message }> { return openMessagesWhere("kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL"); }
-export function openSubagentMessages(): Array<{ threadId: string; message: Message }> { return openMessagesWhere("kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'"); }
+export const OPEN_SUBAGENT_MESSAGES_SQL = `SELECT thread_id, json FROM messages WHERE ${OPEN_SUBAGENT}`;
+export function openSubagentMessages(): Array<{ threadId: string; message: Message }> {
+  const rows = prepared(OPEN_SUBAGENT_MESSAGES_SQL).all() as Array<{ thread_id: string; json: string }>;
+  return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
+}
 
 function openMessagesWhere(where: string): Array<{ threadId: string; message: Message }> {
   return (prepared(`SELECT thread_id, json FROM messages WHERE ${where}`).all() as Array<{ thread_id: string; json: string }>).map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
