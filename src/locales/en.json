@@ -14085,6 +14085,7 @@
   "skillsFinder.plugin.needsFiles": "Uses other files of the plugin, so it may not work on its own.",
   "skillsFinder.plugin.notAdded": "Not added: bots can't use these yet",
   "skillsFinder.plugin.commands": "Commands",
+  "skillsFinder.plugin.personCommands": "Commands: only a person runs these, as /name",
   "skillsFinder.plugin.agents": "Agents",
   "skillsFinder.plugin.hooks": "Hooks",
   "skillsFinder.plugin.mcpServers": "MCP servers",

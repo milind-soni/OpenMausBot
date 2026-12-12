@@ -3,7 +3,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import type { PluginNotAdded, PluginReview } from "../shared/workspace-skills.ts";
+import { BUILT_IN_SLASH_COMMANDS } from "../shared/skill-command.ts";
+import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, yamlFrontmatterValue } from "../shared/skill-md.ts";
+import type { PluginNotAdded, PluginReview, PluginReviewedSkill } from "../shared/workspace-skills.ts";
 import { isSkillScript, prepareSkillFolder, skillFileText, type SkillFolderFile } from "./skill-folder.ts";
 import { isPluginManifest, PLUGIN_MANIFEST as MANIFEST, splitSkillArchive } from "./workspace-skills-archive.ts";
 
@@ -84,14 +86,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const under = (path: string, folder: string): boolean => folder === "" || path === folder || path.startsWith(`${folder}/`);
 
-/** Markdown parts (commands, agents): the default folder and whatever the manifest names. */
-function markdownNames(files: readonly SkillFolderFile[], folder: string, declared: unknown): string[] {
+/** Markdown parts (commands, agents): the files in the default folder and whatever the manifest names. */
+function markdownFiles(files: readonly SkillFolderFile[], folder: string, declared: unknown): SkillFolderFile[] {
   const places = [folder, ...stringsIn(declared)];
-  const found = files
-    .filter((file) => /\.md$/i.test(file.path) && places.some((place) => under(file.path, place)))
-    .map((file) => file.path.split("/").at(-1)!.replace(/\.md$/i, ""));
-  return isRecord(declared) ? [...found, ...Object.keys(declared)] : found;
+  return files.filter((file) => /\.md$/i.test(file.path) && places.some((place) => under(file.path, place)));
 }
+const baseName = (path: string): string => path.split("/").at(-1)!.replace(/\.md$/i, "");
+/** Parts the manifest holds inline, by name. */
+const inlineNames = (declared: unknown): string[] => (isRecord(declared) ? Object.keys(declared) : []);
+const markdownNames = (files: readonly SkillFolderFile[], folder: string, declared: unknown): string[] =>
+  [...markdownFiles(files, folder, declared).map((file) => baseName(file.path)), ...inlineNames(declared)];
 
 /** JSON parts (hooks, MCP servers): the default file, files the manifest names, and what it holds inline. A part that is
  * there but cannot be read is named by its file, so the review never leaves it out. */
@@ -133,11 +137,62 @@ export function pluginSkills(upload: PluginUpload): PluginSkill[] {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-/** What the person sees before adding: every skill, and every part that is not added yet. */
-export function reviewPlugin(upload: PluginUpload, installed: boolean): PluginReview {
+export interface PluginCommand extends PluginSkill {
+  name: string;
+  /** Why it is left out. */
+  error?: string;
+}
+
+const commandName = (path: string): string =>
+  baseName(path).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-|-$/g, "");
+
+/** A plugin's commands, each as a skill only a person runs, as `/name`: the model never picks one on its own. One that
+ * would not run as its `/name` is left out, with the reason: `taken` holds the names other skills already have. */
+export function pluginCommands(upload: PluginUpload, taken: ReadonlySet<string> = new Set()): PluginCommand[] {
+  const skillNames = new Set(pluginSkills(upload).flatMap(({ files }) => {
+    const prepared = prepareSkillFolder(files);
+    return "error" in prepared ? [] : [prepared.parsed.name];
+  }));
+  const seen = new Set<string>();
+  const files = markdownFiles(withoutPluginFiles(upload.files), "commands", upload.manifest.commands)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  return files.map((file): PluginCommand => {
+    const name = commandName(file.path);
+    const read = skillFileText(file.content);
+    const text = read ?? "";
+    const { fields, body } = readSkillFrontmatter(text) ?? { fields: {}, body: text };
+    const firstLine = body.split("\n").find((line) => line.trim())?.replace(/^#+\s*/, "").trim();
+    const description = (fields.description || firstLine || `Runs /${name}.`).slice(0, DESCRIPTION_MAX);
+    const error = !isSkillName(name) ? `${file.path} has no name that can be a /command.`
+      : BUILT_IN_SLASH_COMMANDS.includes(name) ? `/${name} is already a command of the app.`
+      : read === null ? `${file.path} can't be read as text.`
+      : skillNames.has(name) ? `/${name} is also the name of a skill in this plugin.`
+      : seen.has(name) ? `/${name} is also the name of another command in this plugin.`
+      : taken.has(name) ? `A skill called ${name} is already added.`
+      : undefined;
+    seen.add(name);
+    const skillMd = `---\nname: ${name}\ndescription: ${yamlFrontmatterValue(description)}\ndisable-model-invocation: true\n---\n${body.replace(/^\s*\n/, "").trimEnd()}\n`;
+    return { name, label: `/${name}`, files: [{ path: "SKILL.md", content: skillMd }], ...(error ? { error } : {}) };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function reviewSkill(files: readonly SkillFolderFile[], label: string): PluginReviewedSkill {
+  const prepared = prepareSkillFolder(files);
+  if ("error" in prepared) return { name: label, description: "", scripts: 0, warnings: [], error: prepared.error };
+  return {
+    name: prepared.parsed.name,
+    description: prepared.parsed.description,
+    scripts: prepared.files.filter(isSkillScript).length,
+    warnings: prepared.warnings,
+    ...(files.some((file) => skillFileText(file.content)?.includes("CLAUDE_PLUGIN_ROOT")) ? { needsPluginFiles: true as const } : {}),
+  };
+}
+
+/** What the person sees before adding: every skill and command, and every part that is not added yet. */
+export function reviewPlugin(upload: PluginUpload, installed: boolean, taken: ReadonlySet<string> = new Set()): PluginReview {
   const { manifest, files, digest } = upload;
   const parts: PluginNotAdded[] = [
-    { kind: "commands", names: markdownNames(files, "commands", manifest.commands) },
+    { kind: "commands", names: inlineNames(manifest.commands) },
     { kind: "agents", names: markdownNames(files, "agents", manifest.agents) },
     { kind: "hooks", names: jsonNames(files, "hooks/hooks.json", manifest.hooks, "hooks") },
     { kind: "mcpServers", names: jsonNames(files, ".mcp.json", manifest.mcpServers, "mcpServers") },
@@ -148,17 +203,8 @@ export function reviewPlugin(upload: PluginUpload, installed: boolean): PluginRe
     description: manifest.description ?? "",
     digest,
     installed,
-    skills: pluginSkills(upload).map(({ files: own, label }) => {
-      const prepared = prepareSkillFolder(own);
-      if ("error" in prepared) return { name: label, description: "", scripts: 0, warnings: [], error: prepared.error };
-      return {
-        name: prepared.parsed.name,
-        description: prepared.parsed.description,
-        scripts: prepared.files.filter(isSkillScript).length,
-        warnings: prepared.warnings,
-        ...(own.some((file) => skillFileText(file.content)?.includes("CLAUDE_PLUGIN_ROOT")) ? { needsPluginFiles: true as const } : {}),
-      };
-    }),
+    skills: pluginSkills(upload).map(({ files: own, label }) => reviewSkill(own, label)),
+    commands: pluginCommands(upload, taken).map(({ files: own, name, error }) => ({ ...reviewSkill(own, name), ...(error ? { error } : {}) })),
     notAdded: parts
       .map((part) => ({ ...part, names: [...new Set(part.names)].sort().slice(0, NAMES_SHOWN) }))
       .filter((part) => part.names.length > 0),
