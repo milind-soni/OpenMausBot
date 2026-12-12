@@ -250,7 +250,7 @@ describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
     expect(fromMember.status).toBe(403);
     expect(fromMember.body.error).toMatch(/not "vpsAlias"/);
     expect(fromPhone.status).toBe(403);
-    expect(fromPhone.body.error).toMatch(/not "vpsAlias"/);
+    expect(fromPhone.body.error).toBe("Set on the computer: a bot's \"vpsAlias\".");
     expect(scan).not.toHaveBeenCalled();
     expect(store.bot(bot.id)?.vpsAlias).toBeUndefined();
   });
@@ -916,5 +916,59 @@ describe("PATCH /api/bots/:id This computer vs AI that needs Full access", () =>
     expect(result.status).toBe(400);
     expect(result.body).toMatchObject({ error: expect.stringMatching(/can't use this computer/i) });
     expect(store.bot(bot.id)?.computer).toBeUndefined();
+  });
+});
+
+describe("PATCH /api/bots/:id from the owner's paired phone", () => {
+  const phone = { headers: { "x-openmausbot-companion": "1" } };
+  const engine = (instanceId: string) => ({ instanceId, driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } }) as unknown as ProviderInstance;
+  const setup = () => fixture({ registry: { get: engine }, supportsApprovalMode: () => true } as unknown as Partial<BotPatchRouteDeps>);
+
+  it("changes what the phone's bot settings offer, as on the owner's Cloud", async () => {
+    const { store, bot, patch } = setup();
+
+    expect((await patch(bot.id, { approvalMode: "full" }, phone)).status).toBe(200);
+    expect(store.bot(bot.id)?.approvalMode).toBe("full");
+    expect((await patch(bot.id, { fallback: [{ instanceId: "claude.work", model: "claude-opus-5" }] }, phone)).status).toBe(200);
+    expect(store.bot(bot.id)?.fallback).toEqual([{ instanceId: "claude.work", model: "claude-opus-5" }]);
+    expect((await patch(bot.id, { mcpServers: ["warehouse"] }, phone)).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpServers).toEqual(["warehouse"]);
+    expect((await patch(bot.id, { hidden: true }, phone)).status).toBe(200);
+    expect(store.bot(bot.id)?.hidden).toBe(true);
+  });
+
+  it("still needs the Auto warning confirmed for This computer, and still leaves Custom to the desktop", async () => {
+    const { store, bot, patch } = setup();
+    store.patchBot(bot.id, { computer: "local", approvalMode: "ask" });
+
+    expect((await patch(bot.id, { approvalMode: "auto" }, phone)).status).toBe(400);
+    expect((await patch(bot.id, { approvalMode: "auto", acknowledgeLocalAuto: true }, phone)).status).toBe(200);
+    expect(store.bot(bot.id)?.approvalMode).toBe("auto");
+    expect((await patch(bot.id, { approvalMode: "custom" }, phone)).status).toBe(403);
+  });
+
+  it.each<Record<string, unknown>>([
+    { computer: "local" },
+    { cwd: "/Users/someone" },
+    { toolsOff: ["browser"] },
+    { toolScope: "all" },
+    { reportsTo: "bot_other" },
+    { chiefOfStaff: true },
+    { alwaysAllow: ["Bash(rm -rf /)"] },
+    { approvalMode: "full", computer: "local" },
+  ])("keeps where it runs, its folder, tools and chain of command on the host: %j", async (body) => {
+    const { store, bot, patch } = setup();
+    const refused = await patch(bot.id, body, phone);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toMatch(/^Set on the computer: a bot's ".+"\.$/);
+    expect(store.bot(bot.id)?.approvalMode).not.toBe("full");
+  });
+
+  it("does not widen a member's session that comes through a companion", async () => {
+    const { store, bot, patch } = setup();
+    const member = { kind: "session", via: "bearer", scopes: ["client"], session: { id: "s", label: "Phone", scopes: ["client"] } } as unknown as RequestAuth;
+
+    expect((await patch(bot.id, { approvalMode: "full" }, { ...phone, auth: member })).status).toBe(403);
+    expect(store.bot(bot.id)?.approvalMode).not.toBe("full");
   });
 });

@@ -61,6 +61,7 @@ const departmentPersonSchema = z.object({
 });
 const departmentCoordinationSchema = z.object({
   reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
+  coordinator: z.boolean().optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),

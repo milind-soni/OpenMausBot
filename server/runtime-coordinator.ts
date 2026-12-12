@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { BeginTurnRequest, Coordinator, CoordinatorHost, CoordinatorOptions, HandoffLimit, HandoffOptions, HandoffView, HostTurnResult, LiveHandoffEdge, RoomAddress } from "./coordinator.ts";
-import type { WorkOrigin } from "./peer-provenance.ts";
+import { eventOrigin, OUTSIDE_EVENT, type WorkOrigin } from "./peer-provenance.ts";
 import { composeEnvelope, composeQuestion, composeReport, composeResume, composeRootTurn, continuationLine, envelopeNote } from "./runtime/envelope.ts";
 import { handoffLimits } from "./runtime/handoff-limits.ts";
 import { Runtime } from "./runtime/runtime.ts";
@@ -66,7 +66,7 @@ const kindOf = (groupId: string | undefined, parent: Assignment | undefined): Ha
   groupId !== undefined && parent?.assignee.destination.groupId === groupId ? "assignment" : "work";
 
 function legacyOrigin(origin: Origin): WorkOrigin | undefined {
-  if (origin.kind !== "person") return { kind: "outside" };
+  if (origin.kind !== "person") return origin.source === "webhook" ? OUTSIDE_EVENT : { kind: "outside" };
   return origin.quote ? { kind: "user", request: origin.quote } : undefined;
 }
 
@@ -75,7 +75,7 @@ const hostFirstTurn = (a: Assignment): boolean => !a.parentId && a.status === "r
 function runtimeOrigin(origin: WorkOrigin | undefined, source: RoomAddress): Origin {
   return origin?.kind === "user"
     ? { kind: "person", source: "chat", ref: source.threadId, quote: origin.request }
-    : { kind: "outside", source: "chat", ref: source.threadId };
+    : { kind: "outside", source: eventOrigin(origin) ? "webhook" : "chat", ref: source.threadId };
 }
 
 

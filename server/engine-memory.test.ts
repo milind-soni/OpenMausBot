@@ -282,11 +282,13 @@ describe("who goes first when memory holds several", () => {
     let changes = 0;
     h.memory.useWaits({ text: (threadId, wait) => `${threadId} ${wait.first ? "first" : "again"} ${wait.running} ${wait.ahead}`, began: (threadId, wait) => began.push(`${threadId} ${wait.ahead}`), changed: () => { changes += 1; } });
     const order: string[] = [];
-    void h.memory.admit("handoff", new AbortController().signal, (text) => said.push(text)).then(() => order.push("handoff"));
+    const codes: Array<string | undefined> = [];
+    void h.memory.admit("handoff", new AbortController().signal, (text, code) => { said.push(text); codes.push(code); }).then(() => order.push("handoff"));
     await settle();
     void h.memory.admit("person", new AbortController().signal, (text) => said.push(text)).then(() => order.push("person"));
     await settle();
     expect(said).toEqual(["handoff first 1 0", "person first 1 0"]);
+    expect(codes, "the first line of a wait carries its code, whatever language its words are in").toEqual(["server.memory.wait"]);
     expect(began).toEqual(["handoff 0", "person 0"]);
     expect(h.memory.waiting()).toBe(true);
     expect(changes).toBe(1);
@@ -1068,7 +1070,7 @@ describe("engines that run several threads' sessions", () => {
     expect(fake.sent).toEqual(["t1"]);
     const waiting = admission!("process");
     await settle();
-    expect(seen).toEqual([expect.objectContaining({ type: "runtime.notice", threadId: "t1", message: memoryWaitText(1) })]);
+    expect(seen).toEqual([expect.objectContaining({ type: "runtime.notice", threadId: "t1", message: memoryWaitText(1), text: { key: "server.memory.wait" } })]);
     await decorated.adapter.interruptTurn("t1");
     await expect(waiting).rejects.toBeInstanceOf(TurnNotStartedError);
   });

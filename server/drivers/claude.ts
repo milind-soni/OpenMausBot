@@ -61,7 +61,7 @@ import type { KeepWarmContract } from "./claude-keepwarm.ts"; import { claudeFor
 import { BACKGROUND_CALL_TIMEOUT_MS, backgroundCallOptions, backgroundIsolated } from "./claude-background.ts"; import { CLAUDE_BUNDLED_SKILL_LISTING } from "./claude-bundled-skills.ts"; import { botBox } from "../bot-box/box.ts"; import { withEndpointFolder } from "./claude-endpoint-folder.ts";
 import { permissionLaunchCwd, shellRequest } from "./permission-command.ts"; import { readToolPaths } from "../own-file-reads.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
-import { extractMcpImages, isOwnScreenToolName, ownScreenMounts } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { foldTranscriptImages, imageFoldTarget, transcriptImagesOver } from "./claude-transcript-images.ts";
+import { isOwnScreenToolName, ownScreenMounts } from "../mcp-tool-images.ts"; import { claudeToolDraft } from "./tool-progress.ts"; import { redactSecretsInText } from "../../shared/redact.ts"; import { foldTranscriptImages, imageFoldTarget, transcriptImagesOver } from "./claude-transcript-images.ts"; import { claudeSubagentFrame, createClaudeSubagents, handleClaudeUserFrame } from "./claude-subagents.ts";
 import {
   ASK_USER_QUESTION_TOOL,
   ASK_USER_TOOL,
@@ -1082,6 +1082,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       };
       sessions.set(threadId, session);
 
+      const subagents = createClaudeSubagents((event) => {
+        const eventTurnId = "turnId" in event ? event.turnId : undefined;
+        const { turnId: _turnId, ...rest } = event as typeof event & { turnId?: string };
+        emit({ ...base(threadId, eventTurnId ?? currentTurnId()), ...rest });
+      });
+
       const settle = (
         ok: boolean,
         stopReason: string | null,
@@ -1116,6 +1122,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         else if (session.teamToolsFailed || session.customMcpFailed) closeSession(threadId, session.teamToolsFailed ? "team tools did not connect" : "an MCP server did not connect");
         const cost = turnCostFromRunningTotal(total, session.costTotal ?? null);
         if (total !== null) session.costTotal = total;
+        subagents.settle(t.turnId);
         emit({ ...base(threadId, t.turnId), type: "turn.completed", ok, stopReason, cost, ...(usage ? { usage } : {}), ...(unsent ? { unsent } : {}) });
         if (session.child.exitCode === null && !session.closing) armIdle(threadId);
       };
@@ -1148,7 +1155,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (session.closing || session.spare) return;
         // A replayed input message carries its images again: keep their bytes out of the log.
         appendNative(threadId, { dir: "in", source: "claude.sdk.message", msg: o?.type === "user" && o.isReplay === true && o.message ? diagnosticClaudeUserMessage(o) : o });
-        if (o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type)) return;
+        if (o.parent_tool_use_id && ["assistant", "user", "stream_event", "system", "result"].includes(o.type)) { // a subagent's frame: its own row, never the parent's turn, session, sign-in or refusal
+          if (o.type === "user") handleClaudeUserFrame({ frame: o, pendingSteers: session.turn?.pendingSteers, unshownTools, subagents, ownScreenToolIds, emit: (event) => emit({ ...base(threadId, currentTurnId()), ...event }) });
+          else if (!session.turn?.stopRequested) claudeSubagentFrame(subagents, o);
+          return;
+        }
         authRecovery.frame(threadId, o, session.costTotal);
         if (session.turn) readRefusalFrame(session.turn.refusalRead ??= {}, o, session.costTotal);
         if (session.turn?.continuationSilence && !(o.type === "system" && o.subtype === "init") && !(o.type === "user" && o.isReplay === true)) {
@@ -1160,6 +1171,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
           return;
         }
+        if (claudeSubagentFrame(subagents, o)) return;
         switch (o.type) {
           case "system":
             if (o.subtype === "init") {
@@ -1254,6 +1266,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             for (const b of Array.isArray(msg.content) ? msg.content : []) {
               if (b.type === "tool_use") {
                 emit({ ...base(threadId, currentTurnId()), type: "item.started", itemType: "tool", itemId: b.id, title: b.name, summary: commandSummary(b.input), input: toolDetailPreview(todoChecklist(b.name, b.input) ?? b.input) }); if (isOwnScreenToolName(b.name, ownScreen)) ownScreenToolIds.add(b.id);
+                subagents.start(b);
               }
             }
             if (msg.usage) {
@@ -1271,22 +1284,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             break;
           }
-          case "user": {
-            // --replay-user-messages: a model call took this input message in.
-            if (o.isReplay === true) {
-              if (typeof o.uuid === "string") session.turn?.pendingSteers.delete(o.uuid);
-              break;
-            }
-            for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
-              if (b.type === "tool_result" && !unshownTools.delete(b.tool_use_id)) {
-                emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "tool", itemId: b.tool_use_id, ok: !b.is_error, output: toolDetailPreview(b.content) });
-                for (const img of ownScreenToolIds.delete(b.tool_use_id) ? [] : extractMcpImages(b.content)) {
-                  emit({ ...base(threadId, currentTurnId()), type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true });
-                }
-              }
-            }
+          case "user":
+            handleClaudeUserFrame({ frame: o, pendingSteers: session.turn?.pendingSteers, unshownTools, subagents, ownScreenToolIds, emit: (event) => emit({ ...base(threadId, currentTurnId()), ...event }) });
             break;
-          }
           case "rate_limit_event":
             if (session.turn) session.turn.limit = claudeLimitRefusal(o.rate_limit_info);
             break;

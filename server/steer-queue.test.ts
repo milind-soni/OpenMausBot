@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { saveChatFollowup } from "./message-db.ts";
+import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { killCliTree } from "./procs.ts";
 import {
   cancelSteeredMessage,
@@ -16,6 +16,7 @@ import {
   holdSteeredQueue,
   isSteeredMessageQueued,
   onSteeredQueueChange,
+  queuedPointed,
   queuedThreadPosition,
   queuedSteerSnapshot,
   queuedSteeredMessage,
@@ -238,6 +239,20 @@ describe("steer-queue module", () => {
     expect("via" in store.messages[0]).toBe(false);
     expect(run).toHaveBeenCalledTimes(2);
     expect(run.mock.calls[1][3].via).toBe("call");
+  });
+
+  it("keeps what the person pointed at on the line it drains, after a restart and when a restart cut its dispatch short", () => {
+    const bot = fakeBot("bot-pointed-drain", "thread-pointed-drain", true);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const pointed = [{ appId: "", label: "an area on example.com", picture: "example.com-area-0a1b2c3d.png" }];
+    queueSteeredMessage(bot.id, bot.threadId, "make this green", { pointedRefs: pointed });
+    const [row] = chatFollowups("bot").filter((each) => each.threadId === bot.threadId);
+    expect(queuedPointed(row!.payload)).toEqual({ pointed });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, run);
+    expect(store.messages.find((message) => message.text === "make this green")).toMatchObject({ pointed });
   });
 
   it("keeps a call's id on the line it drains, also after a restart", () => {
@@ -930,6 +945,7 @@ describe("steer-queue e2e (fake ACP fleet)", () => {
     const port = await freePortBlock([0, 1]);
     base = `http://127.0.0.1:${port}`;
     const env: NodeJS.ProcessEnv = {
+      ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
       HOME: home,
       USERPROFILE: home,
       OMB_PORT: String(port),

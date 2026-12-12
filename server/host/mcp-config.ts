@@ -294,8 +294,11 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
           if (renewed) result = await probe({ ...renewed, enabled: target.enabled } as typeof target);
           const refusedAgain = !result.ok && result.auth === "required";
           if (!sentSignIn) oauth.requireSignIn(name, target.url);
-          else if (refusedAgain && renewed) oauth.markNeedsSignIn(name, target.url);
+          // Google refuses a fresh token when its app was not made for an AI agent: signing in again would not help, and
+          // the sign-in serves every Google service, so it stays and the Google card says what to change.
+          else if (refusedAgain && renewed && !oauth.isGoogleService(name, target.url)) oauth.markNeedsSignIn(name, target.url);
         }
+        if (sentSignIn && isRemoteMcpServer(target) && oauth.isGoogleService(name, target.url)) oauth.noteRefused(name, target.url, !result.ok && result.auth === "required");
         return { status: 200, body: result };
       } finally {
         mcpProbesInFlight -= 1;

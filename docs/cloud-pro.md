@@ -2227,6 +2227,9 @@ is on now (either or both). `200 {"ok":true}`; `400 {"error":"invalid_plan"}`
 without one of them, or with a malformed one. The tier is kept across restarts
 (`server/host/cloud-plan-tier.ts`) and counts at once; a home that was never told
 is not Starter. Bot API uses it. The Admin does not send any of this yet.
+The same message may carry `limits`, alone or with the others: the limit on
+turns at once for this Cloud. Its shape, its answer and what an older home does
+with it are in [cloud-turn-cap.md](cloud-turn-cap.md).
 
 ## What the desktop reads from the Admin
 
@@ -2613,6 +2616,86 @@ only.
   nothing for two weeks. A new offer comes at most once a week. Both channels act only on the session's own Cloud, only from
   a click.
 
+### Upgrade prompts: the card in a chat, and the popup that comes back
+
+Two prompts say the same thing as the room card and the one-time MausBot Cloud popup, at the moment it matters and
+more than once. Both are display only: every button opens a flow that already exists (the Add a Cloud dialog, or the
+upgrade's preview and the person's confirmation). Their numbers are the Admin's: the next plan and its price from the
+session's `usage.upgrades`, and what each plan includes from the public catalog (`GET /api/public/config`, which main
+hands a page as `ogb.cloudPlan.plans()`: tier, price and allowances only; `electron/cloud-plan-ipc.mjs` `planSizes`),
+falling back to the memory and disk a room offer names. An allowance with no number, or one the next plan doesn't raise,
+is never worded.
+
+**The card in a chat** (`src/components/UpgradeCard.tsx`, `src/lib/upgrade-card.ts`; rules in `UPGRADE_CARD_RULES`) sits
+over the message box, never as a dialog, when the chat's latest turn met a limit:
+
+| Kind | What the app reads | Funnel source |
+| --- | --- | --- |
+| `wait` | the person's own message still waiting for memory after 60 s: the wait's row, which the server marks with `tool.nameCode` `server.memory.wait` (`shared/room-wait.ts`; a plan's turns at once, `server.planTurns.wait`, has its own line and the bot limit popup), last in the chat, the thread busy and `waitingForRoom` | `upgrade_card_wait` |
+| `memory` | a failed row coded `chat.notice.memoryReclaimed*` | `upgrade_card_memory` |
+| `cpu` | a failed row coded `chat.notice.cloudBusyStart` or `chat.notice.cloudOutOfCpu` | `upgrade_card_cpu` |
+| `hours` | a failed row whose place is `cc-no-hours`, never during a free trial (its hours come with the first payment, on any plan) | `upgrade_card_hours` |
+| `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
+
+It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
+words), **Upgrade to <plan>** and a small ✕. Only on the person's own Cloud's page in the desktop app, with its plan read
+from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats, a
+browser or a phone; never in a free trial that is running (the snapshot's trial not ended, or the usage's trial end
+still ahead; an old end date on a paying account's record is no trial); never on a desktop an organization runs (main
+hands it no catalog: `plans()` answers null once the organization's saved connection has been restored, and also when
+that connection can't be read or needs signing in again) or from an
+app older than the catalog (whose main lets none of these upgrades through); never on the top plan or where the app
+can't move plans (no upgrade button without a plan to name); never over a live call, the welcome or the tour; never
+while the sidebar's room card says the same thing. Nothing shows until the catalog has been read.
+
+At most once in 24 hours per kind on that Cloud, and ✕ hides that kind for seven days, both in elapsed time. The disk
+card's cause is a standing state, so it shows once per billing period, ✕ hides it for that period, it never shows while
+the sidebar has storage on screen (its usage card with the storage meter, or its room card about the disk; folded into
+the icon rail or at a phone's width it shows nothing) or after the person hid the usage card for the period, and two
+chats on screen show it once. A mark dated after now (a clock that was ahead) is read as made now and saved so. The marks are
+kept in the Cloud's workspace record (`onboarding.hintsSeen`: `upc-<kind>-s<epoch ms>` and `upc-<kind>-x<epoch ms>`, one
+of each per kind, replaced, any older than 35 days dropped with the next save, so ten entries at most), so they follow
+the person to every device that opens that Cloud, and beside it in the page's own storage, so a save the server refuses
+still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
+only the Admin), so they have no card.
+
+**The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
+`CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
+
+- **No plan**, on this computer's page: the same popup, with **Don't show again**. First no sooner than the third day
+  of use (from the welcome's end or the oldest conversation), then at most once in 14 full days (elapsed time). Someone
+  who saw the one-time popup of an earlier release waits the full 14 days from the first launch of this one. **Get MausBot Cloud**
+  opens the Add a Cloud dialog with source `cloud_popup`.
+- **A paid plan below the top one**, on the person's own Cloud's page: what the next plan raises (memory and CPUs,
+  cloud desktops at once, cloud desktop hours, storage), its price, **Upgrade to <plan>** (the usual preview and
+  confirmation, source `upgrade_popup`), **Not now** and **Don't show again**. First after a limit was met (a chat's
+  card shown at least a day ago, never one only hidden; the session's `room`; or cloud desktop hours or storage at 80%
+  where the next plan raises them) or seven days after the Cloud's first turn, then at most once in 14 full days. Never
+  on the day of a chat's card (one shown or hidden within 24 hours, or on screen now). Never in a free trial, on a
+  team's Cloud, a branded build, a desktop an organization runs, an app older than the catalog, or the top plan.
+
+It keeps every rule the one-time popup has (never over setup, a first chat, a working or waiting bot, another dialog,
+Settings, a call, a move; only after the window has been quiet for four seconds, a key or a click starting the count
+again; one notice a launch). When it showed and **Don't show again** are kept in the page's workspace record
+(`cloud-popup-s<epoch ms>`, `cloud-popup-off`) and beside it in the page's own storage, so a save the server refuses never
+brings it back at every launch. For someone with no plan that record is this computer's: there is no account to follow.
+
+**Switches.** `announcements/prompts.json` on main (`server/announcements/prompts.ts`, read like the announcement
+cards) names the prompts that are off: `{"off": ["upgrade-cards", "cloud-popup"]}`. The
+server tells its pages through `GET /api/announcements` (`prompts: {upgradeCards, cloudPopup}`); a page shows nothing
+until it has that answer. A page asks at launch and hourly, and an ask that finds the server's copy past its hour
+waits up to three seconds for a new one, so a prompt switched off on main stops at each page's next ask: at once on a
+page just opened, within the hour on one left open. It fails open: a server that can't fetch the file keeps the copy it
+has, and the copy a release ships with has both prompts on. `scripts/check-announcements.mjs` refuses a name no install
+knows and an `updatedAt` in the future. The desktop app's own server has no environment to set: there the file and the
+setting below are the switches. `OMB_UPGRADE_PROMPTS=off` in a server's environment turns both off there, as does
+`OMB_DISABLE_ANNOUNCEMENTS=1`, and Settings → Features → Promotional messages turns them off for a place. With
+`cloud-popup` off the one-time popup stays as it was.
+
+**A declined card.** An upgrade the payment provider declines says "Your payment didn't go through, so your plan hasn't
+changed", and now carries **Open the Plan page** under those words wherever an upgrade is offered (the usage meter, the
+room card, these prompts), which opens the Cloud page's billing as Manage does.
+
 ## Add a Cloud
 
 The one way to buy MausBot Cloud in the app, the same for every way in:
@@ -2716,7 +2799,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

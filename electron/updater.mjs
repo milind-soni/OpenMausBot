@@ -1,6 +1,6 @@
 // macOS auto-update requires a signed app, so this runs only when packaged. electron-updater is vendored
 // because the packaged app ships no node_modules.
-import { app, clipboard, ipcMain } from "electron";
+import { app, clipboard, ipcMain, powerMonitor, powerSaveBlocker } from "electron";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -43,6 +43,72 @@ function applyQuitInstall() {
 }
 /** Where these updaters install without asking anything: Squirrel.Mac, and the per-user NSIS installer run silently. */
 const QUIET_PLATFORMS = new Set(["darwin", "win32"]);
+
+/** Windows Modern Standby can take seconds to hand the LAN back; resume checks wait rather than failing at once. */
+export const RESUME_UPDATE_CHECK_DELAY_MS = 10_000;
+/** A download still running after this long lets the machine sleep again: a stalled transfer must not keep it awake. */
+export const DOWNLOAD_WAKE_LOCK_MAX_MS = 60 * 60 * 1000;
+let suspensionBlocker = null;
+let suspensionTimer = null;
+let suspensionDeadline = null;
+/** The last error ended a running download (sleep, network loss), so resume retries it in the person's view. */
+let downloadInterrupted = false;
+let watchingPowerResume = false;
+let releasingOnQuit = false;
+
+function releaseSuspension() {
+  clearTimeout(suspensionTimer);
+  suspensionTimer = null;
+  if (suspensionBlocker === null) return;
+  const id = suspensionBlocker;
+  suspensionBlocker = null;
+  try { powerSaveBlocker.stop(id); } catch {
+  }
+}
+
+function onBattery() {
+  try { return powerMonitor.isOnBatteryPower() === true; } catch { return false; }
+}
+
+function holdDownloadSuspension(active) {
+  if (!active) suspensionDeadline = null;
+  else suspensionDeadline ??= Date.now() + DOWNLOAD_WAKE_LOCK_MAX_MS;
+  const left = suspensionDeadline === null ? 0 : suspensionDeadline - Date.now();
+  const want = active && left > 0 && !onBattery();
+  if (want === (suspensionBlocker !== null)) return;
+  if (!want) {
+    releaseSuspension();
+    return;
+  }
+  try {
+    const id = powerSaveBlocker.start("prevent-app-suspension");
+    if (typeof id === "number") suspensionBlocker = id;
+  } catch {
+  }
+  if (suspensionBlocker === null) return;
+  suspensionTimer = setTimeout(releaseSuspension, left);
+  suspensionTimer.unref?.();
+}
+
+function watchPowerResume() {
+  if (watchingPowerResume) return;
+  watchingPowerResume = true;
+  powerMonitor.on("resume", () => {
+    // A download the sleep interrupted left a visible, retryable error: the manual flag lets that error be replaced.
+    // With no download in flight a quiet check runs, so a LAN that is still waking shows no error bar.
+    // Installing the finished update still waits for the person or a quiet moment.
+    const timer = setTimeout(whenAutomatic(() => updaterCoordinator?.check(downloadInterrupted || state.status === "downloading")),
+      RESUME_UPDATE_CHECK_DELAY_MS);
+    timer.unref?.();
+  });
+  for (const event of ["on-ac", "on-battery"]) powerMonitor.on(event, () => holdDownloadSuspension(state.status === "downloading"));
+}
+
+function releaseOnQuit() {
+  if (releasingOnQuit) return;
+  releasingOnQuit = true;
+  app.on("before-quit", () => holdDownloadSuspension(false));
+}
 
 function quietRecord() {
   const file = join(app.getPath("userData"), "update-when-quiet.json");
@@ -129,7 +195,10 @@ function relaunchAfterInstall() {
 
 function setState(patch) {
   const { messageCode: _stale, messageKey: _key, messageParams: _params, ...kept } = state;
+  if (patch.status === "error") downloadInterrupted = state.status === "downloading" || downloadInterrupted;
+  else if (patch.status) downloadInterrupted = false;
   state = { ...(Object.hasOwn(patch, "message") ? kept : state), ...patch };
+  holdDownloadSuspension(state.status === "downloading");
   if (quiet && patch.status === "error") { installFailed(quietRecord()); quiet.failed(); }
   for (const listener of stateListeners) {
     try { listener(view()); } catch {}
@@ -262,6 +331,8 @@ export function startUpdater(signals = null, given = null) {
     relaunch: elevated ? relaunchAfterInstall : null,
     nativeStaging: process.platform === "darwin",
   });
+  watchPowerResume();
+  releaseOnQuit();
   if (signals && QUIET_PLATFORMS.has(process.platform)) {
     launched();
     quiet = createQuietInstall({ updater: updaterCoordinator, signals, record: quietRecord(), version: app.getVersion(),

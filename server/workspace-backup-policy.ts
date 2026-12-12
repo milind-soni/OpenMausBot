@@ -53,17 +53,29 @@ export function legacyMailboxCredentialPath(path: string): boolean {
  * and a restore moves the destination's own into its safety copy instead of keeping them beside the restored threads. */
 export const threadRowsFile = (path: string): boolean => {
   const top = path.split("/")[0]!;
-  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
+  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|registry-stop\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
 };
 
-/** A copy the server sets aside of a registry file it would not use (a later stage's unaccepted file or damaged
- * database), by name prefix. */
-export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-)/i.test(name);
+/** This place's links to the person's other places (server/bot-link/): its record of them, the links that ended before
+ * their Cloud heard, the rooms they share, which may run commands here, and files waiting to cross. Each names this
+ * place and its peers by their identities, so it is true only of the folder it was written in: a backup never carries
+ * them (EXCLUDED), and a restore keeps the destination's own. A Cloud's record restored on the computer it links would
+ * name that computer as another place, offline for good. One a backup made before this exclusion carries is read,
+ * never installed, and never refused for it. Named by the top folder entry of a path. */
+export const LINK_STATE_FILES = ["bot-link.json", "bot-link-ended.json", "bot-link-rooms.json", "bot-link-commands.json", "bot-link-files"] as const;
+export const linkStateFile = (path: string): boolean => (LINK_STATE_FILES as readonly string[]).includes(path.split("/")[0]!.toLowerCase());
+
+/** A copy the server sets aside of a registry file it would not use (an unaccepted file, a damaged database), and what
+ * a recovery choice replaced (`….aside-<time>`: the database with its log and shared memory, the generation file, a
+ * registry file; registry-aside.ts), by name prefix. */
+export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-|(?:bots\.json|groups\.json|registry\.db|registry\.generation)\.aside-|(?:bots\.json|groups\.json|registry\.db)\.placing-)/i.test(name);
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
-  if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
+  // aside: a sealed file another key wrote, a plain file that did not parse.
+  if (/^mcp-oauth\.(?:json(?:\.unparsed-\d+)?|sealed(?:\.unreadable-\d+)?)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
   if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.

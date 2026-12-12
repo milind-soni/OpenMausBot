@@ -43,7 +43,13 @@ export function closedThreadText(r: Json): string {
   const thread = `#${String(r.title)}${r.botName ? ` on @${String(r.botName)}` : ""}`;
   if (r.alreadyClosed === true) {
     const by = typeof r.closedBy === "string" && r.closedBy ? ` by @${r.closedBy}` : "";
-    return `${thread} was already closed${by}, so nothing changed. ${r.archived === true ? "It is archived: it is no longer in the person's sidebar." : "It stays in the person's sidebar, idle."}`;
+    if (r.archivedNow === true) return `${thread} was already closed${by}; it is now archived, out of the person's sidebar.`;
+    return `${thread} was already closed${by}, so nothing changed. ${r.archived === true ? "It is archived: it is no longer in the person's sidebar." : `It stays in the person's sidebar, idle.${pinnedKept(r)}`}`;
   }
-  return `Closed ${thread}. ${r.archived === true ? "It was archived already, so it stays out of the person's sidebar, with a note that you closed it." : "It stays in the person's sidebar, idle, with a note that you closed it."}`;
+  if (r.archivedNow === true) return `Closed and archived ${thread}: it is out of the person's sidebar, in its Archived list, with a note that you closed it.`;
+  return `Closed ${thread}. ${r.archived === true ? "It was archived already, so it stays out of the person's sidebar, with a note that you closed it." : `It stays in the person's sidebar, idle, with a note that you closed it.${pinnedKept(r)}`}`;
+}
+
+function pinnedKept(r: Json): string {
+  return r.pinned === true ? " The person pinned it, so it was not archived." : "";
 }

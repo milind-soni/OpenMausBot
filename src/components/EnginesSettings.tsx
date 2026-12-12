@@ -602,6 +602,15 @@ export function AiSignInSettings() {
   </div></AdminOnly>;
 }
 
+/** A Team Cloud member who isn't an admin: only their own Claude subscription sign-in, which only their own chats use. */
+export function OwnSignInSettings() {
+  const own = useStoreSelector((s) => s.instances.filter((instance) => instance.readOnly && instance.ownSignIn), sameFields);
+  if (own.length === 0) return null;
+  return <div data-own-sign-in-settings="" className="flex flex-col gap-3 px-4">
+    {own.map((instance) => <EngineRow key={instance.instanceId} instance={instance} />)}
+  </div>;
+}
+
 export function EnginesSettings({ simple = false, more }: { simple?: boolean; more?: { id: string; open: boolean; onToggle: () => void } }) {
   const state = useStoreSelector((s) => ({ instances: s.instances, policy: s.config?.managedPolicy }), sameFields);
   // Leaving Settings ends the "now uses the copy OpenMausBot installed" lines.

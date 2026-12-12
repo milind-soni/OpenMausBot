@@ -2017,6 +2017,13 @@ body {
   background-size: calc(100% - 76px) 0.5px;
   background-position: 60px 0;
 }
+/* Forced colours drop fills and shadows, so a chosen access level (Off / Read / Read & write) is filled in system colours. */
+@media (forced-colors: active) {
+  [data-scope-level] [aria-pressed="true"] {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
 /* Narrow cards (§6.12): below 480 a select, a segmented control or a wide button (one marked data-settings-drop, such as
    Pair a phone) drops under its text, 8 below the description and at the text's left edge; a select takes the full
    width. Switches and small buttons stay on the right. */
@@ -2584,6 +2591,21 @@ body {
    (its index) inline; the delay is decorative and never blocks input. */
 .stagger > * {
   animation-delay: calc(var(--stagger, 40ms) * var(--i, 0));
+}
+::view-transition-group(*.sidebar-bot) {
+  animation-duration: 0.28s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(*.sidebar-bot),
+::view-transition-new(*.sidebar-bot) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+  animation-duration: 0.2s;
+}
+html[dir="rtl"]::view-transition-old(*.sidebar-bot),
+html[dir="rtl"]::view-transition-new(*.sidebar-bot) {
+  object-position: right top;
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -3853,17 +3875,21 @@ button:disabled.bg-danger {
    chevron or icon overlay would otherwise drag over the field. A modal's
    full-window backdrop is cut out with its dialog, so a press on it over a
    header still closes the dialog instead of moving the window. The
-   full-screen live desktop covers the headers beneath it the same way. */
+   full-screen live desktop covers the headers beneath it the same way. The
+   places' tabs live in another view laid over the top bar's tabs room
+   (electron/chrome-rail.mjs); a drag region of this page under that view
+   takes its clicks, so the room is cut out and the tabs' page draws its own. */
 [data-window-drag] :has(> :is(select, input)),
 [data-window-drag] :is(button, a[href], input, select, textarea, label, summary, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])),
 :is([role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tooltip"]),
 .fixed:has(> :is([role="dialog"], [role="alertdialog"], [aria-modal="true"])),
 [data-browser-transport],
-[data-live-desktop][data-expanded] {
+[data-live-desktop][data-expanded],
+[data-window-drag] [data-frame-tabs-room] {
   -webkit-app-region: no-drag;
 }
 
-/* Simple's sidebar in the window frame: Search and New sit in its top corner
+/* Simple's sidebar in the window frame: the rail's button, Inbox, Search and New sit in its top corner
    (Sidebar's corner row), and the bot tiles rise beside them while their first
    row leaves the corner free (SidebarTileGrid measures it). */
 [data-sidebar-top-row="corner"] + [data-sidebar-tiles][data-beside-corner] {

@@ -8,6 +8,7 @@ import { runsOnce } from "../shared/limit-reset.ts";
 import { intervalHasRestrictions } from "./routine-intervals.ts";
 import { codedLine, type RoutineLineKey } from "./routine-lines.ts";
 import { isOccurrenceRun } from "./routine-occurrences.ts";
+import { codeFirst } from "./routine-check-pacing.ts";
 import { routineRunDefinition } from "./routine-run-definition.ts";
 import { nextOccurrence, type RoutineSchedule } from "./routine-schedules.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
@@ -133,7 +134,7 @@ export function settleRestored(routines: Routine[], runs: RoutineRun[], through:
     changed.push(run);
   }
   for (const routine of routines) {
-    if (!routine.enabled || routine.checks || routine.nextRunAt == null || routine.nextRunAt > through || routine.schedule.type === "limit_reset") continue;
+    if (!routine.enabled || codeFirst(routine) || routine.nextRunAt == null || routine.nextRunAt > through || routine.schedule.type === "limit_reset") continue;
     const first = routine.nextRunAt, { latest, count } = passedOccurrences(routine.schedule, first, through);
     const counted = codedLine("error", "routines.server.restoredMany", { count });
     const row: RoutineRun = {

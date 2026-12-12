@@ -59,11 +59,25 @@ describe("bot setup and tools in the real renderer", () => {
       document.querySelector('[data-chathead-pill]')?.click();
       return false;
     })()`), { timeout: 10_000 }).toBe(true);
-    // Its MCP servers are on Bot settings → Apps it can use.
+    // The panel's ⋯ opens once the panel, a lazy chunk, has painted; other ⋯ buttons on the page share its name. A
+    // setting's pop-up (Apps, say) sits over the panel, so close it first.
+    const openPanelMore = () => expect.poll(() => evaluate(`(() => {
+      const popupClose = document.querySelector('[data-setting-popup] [data-setting-popup-close]');
+      if (popupClose) { popupClose.click(); return false; }
+      const more = document.querySelector('[data-panel-more]')?.closest('button');
+      if (!more) return false;
+      if (more.getAttribute('aria-expanded') !== 'true') more.click();
+      return true;
+    })()`), { timeout: 10_000 }).toBe(true);
+    // Its MCP servers are on Bot settings (the panel's gear) → Apps it can use, a pop-up over the panel.
     const openApps = async () => {
       await openPanel();
-      // The panel is a lazy chunk; its gear opens Bot settings once it has painted.
-      await expect.poll(() => evaluate("(() => { const gear = document.querySelector('[data-panel-gear]'); gear?.click(); return Boolean(gear); })()"), { timeout: 10_000 }).toBe(true);
+      await expect.poll(() => evaluate(`(() => {
+        if (document.querySelector('[data-panel-page-view="settings"]')) return true;
+        const gear = document.querySelector('[data-panel-gear]');
+        if (gear) gear.click();
+        return false;
+      })()`), { timeout: 10_000 }).toBe(true);
       await expect.poll(() => evaluate("Boolean(document.querySelector('[data-panel-page=\"apps\"]'))"), { timeout: 10_000 }).toBe(true);
       await evaluate("document.querySelector('[data-panel-page=\"apps\"]').click(); true");
       await expect.poll(snapshot, { timeout: 10_000 }).toContain("Connect another app");
@@ -118,21 +132,14 @@ describe("bot setup and tools in the real renderer", () => {
     expect(await evaluate("Boolean(document.querySelector('[data-simple-mcp]'))")).toBe(false);
     const settingsPage = () => evaluate("document.querySelector('[data-settings-page][aria-current=\"page\"]')?.getAttribute('data-settings-page') ?? null");
     const searchValue = () => evaluate("document.querySelector('[data-settings-search]')?.value ?? null");
-    // The panel's Usage row shows what this bot has spent and opens Settings on Spending, in Advanced mode.
+    // Usage in the panel's ⋯ shows what this bot has spent and opens Settings on Spending, in Advanced mode.
     const openPanelUsage = async () => {
       await openPanel();
-      // Back out of any page to the panel's tabs, then to Details.
-      await expect.poll(() => evaluate(`(() => {
-        const back = document.querySelector('[data-panel-back]');
-        if (back) { back.click(); return false; }
-        if (document.querySelector('[data-panel-tabpanel="details"]')) return true;
-        [...document.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent.trim() === 'Details')?.click();
-        return false;
-      })()`), { timeout: 10_000 }).toBe(true);
-      const state = await ui("snapshot", "--interactive");
-      const cost = Object.entries(state.refs as Record<string, { role: string; name: string }>)
-        .filter(([, entry]) => entry.role === "button" && entry.name.startsWith("Usage") && entry.name.includes("$0.01"));
-      expect(cost).toHaveLength(1);
+      await openPanelMore();
+      const usageItems = async () => Object.entries((await ui("snapshot", "--interactive")).refs as Record<string, { role: string; name: string }>)
+        .filter(([, entry]) => (entry.role === "menuitem" || entry.role === "button") && entry.name.startsWith("Usage") && entry.name.includes("$0.01"));
+      await expect.poll(async () => (await usageItems()).length, { timeout: 10_000 }).toBe(1);
+      const cost = await usageItems();
       await ui("click", "--ref", `@${cost[0][0]}`);
       await expect.poll(settingsPage, { timeout: 10_000 }).toBe("usage");
     };

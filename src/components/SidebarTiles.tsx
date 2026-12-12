@@ -1,9 +1,13 @@
 import { Crown, Loader2, Phone } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useLiveMedia } from "@/lib/live-call-media";
+import { insertPinnedCircle, PINNED_CIRCLE_DRAG_TYPE, pinnedCircleDropPlace, type PinnedCircleDrop } from "@/lib/pinned-circle-order";
+import { isPlaceId } from "../../shared/place-ids";
+import { BOT_ROW_DRAG_TYPE } from "@/lib/sidebar-bot-drop";
+import { setPinnedCircleOrder } from "@/lib/sidebar-preferences";
 import { stateForBot } from "@/lib/mascot";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api, openBotRow, type Bot } from "@/state/store";
@@ -13,6 +17,7 @@ import { botTooltip } from "./BotModelBadge";
 import { liveBadgeFor } from "./LiveCallPill";
 import { pinnedCircleDragClass, pinnedCircleDragHandlers, usePinnedCircleDrag, type PinnedCircleDragProps } from "./PinnedCircleThreads";
 import { RenameTitle } from "./RenameTitle";
+import { withSidebarMove } from "./sidebar-move";
 import { openBotContextMenu, useVisibleMessages, type BotRowProps } from "./Sidebar";
 import { sidebarBotStatus } from "./SidebarBotActivity";
 import { SIMPLE_ROW_FOCUS } from "./SidebarSimpleTop";
@@ -67,7 +72,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
       aria-label={renaming ? undefined : label}
       aria-current={selected && !renaming ? "page" : undefined}
       aria-busy={deleting || undefined}
-      aria-keyshortcuts={drag ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+      aria-keyshortcuts={drag && (prevId || nextId) ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
       title={tooltip}
       {...reorder}
       onClick={(event: MouseEvent) => { if (!renaming && !(event.target instanceof HTMLInputElement)) open(); }}
@@ -162,15 +167,110 @@ function useBesideCorner(corner: boolean, count: number) {
   return { ref, beside };
 }
 
-export function SidebarTileGrid({ primary, pinned, row, corner = false }: { primary: Bot | null; pinned: Bot[]; row: (bot: Bot) => BotRowProps; corner?: boolean }) {
-  const order = usePinnedCircleDrag(pinned);
-  const besideCorner = useBesideCorner(corner, (primary ? 1 : 0) + order.ranked.length);
-  if (!primary && order.ranked.length === 0) return null;
+const carries = (event: DragEvent<HTMLElement>, type: string) => event.dataTransfer.types.includes(type);
+const leaves = (event: DragEvent<HTMLElement>) => !(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget);
+
+export const DROP_ZONE = "rounded-2xl transition-colors duration-[120ms] ease-out motion-reduce:transition-none";
+
+/** A drop highlight that clears when the zone turns off and when a drag ends anywhere, Escape included. */
+function useDropHighlight<T>(enabled: boolean) {
+  const [over, setOver] = useState<T | null>(null);
+  const shown = over !== null;
+  useEffect(() => {
+    if (!enabled) { setOver(null); return; }
+    if (!shown) return;
+    const clear = () => setOver(null);
+    window.addEventListener("dragend", clear);
+    window.addEventListener("drop", clear);
+    return () => { window.removeEventListener("dragend", clear); window.removeEventListener("drop", clear); };
+  }, [enabled, shown]);
+  return [enabled ? over : null, setOver] as const;
+}
+
+/** Where a row dropped on the grid lands: beside the tile under the pointer, or after the last tile. */
+function rowDropOn(event: DragEvent<HTMLElement>, shown: readonly Bot[]): PinnedCircleDrop | null {
+  const tile = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sidebar-tile]") : null;
+  const id = tile?.getAttribute("data-sidebar-bot-row");
+  if (tile && id) return { id, ...pinnedCircleDropPlace(event.clientX, event.clientY, tile.getBoundingClientRect(), document.documentElement.dir === "rtl") };
+  const last = shown.at(-1);
+  return last ? { id: last.id, place: "after", axis: "x" } : null;
+}
+
+/** A list row dropped on the tiles is pinned where it lands. A bot from another place keeps that place's pins. */
+export function useRowPinDrop({ enabled, saved, shown, lead, dispatch }: {
+  enabled: boolean; saved: readonly string[]; shown: readonly Bot[]; lead: string | undefined; dispatch: BotRowProps["dispatch"];
+}) {
+  const [drop, setDrop] = useDropHighlight<PinnedCircleDrop>(enabled);
+  if (!enabled) return { over: false, drop: null, props: {} };
+  return {
+    over: drop !== null,
+    drop,
+    props: {
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, BOT_ROW_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const next = rowDropOn(event, shown);
+        setDrop((current) => (current && next && current.id === next.id && current.place === next.place && current.axis === next.axis ? current : next));
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => { if (leaves(event)) setDrop(null); },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, BOT_ROW_DRAG_TYPE)) return;
+        event.preventDefault();
+        setDrop(null);
+        const botId = event.dataTransfer.getData(BOT_ROW_DRAG_TYPE);
+        if (!botId || isPlaceId(botId) || shown.some((bot) => bot.id === botId)) return;
+        const at = rowDropOn(event, shown);
+        setPinnedCircleOrder(insertPinnedCircle(saved, shown.map((bot) => bot.id), botId, at?.id ?? null, at?.place ?? "after", lead));
+        withSidebarMove(() => dispatch({ type: "updateBot", botId, patch: { pinned: true } }));
+      },
+    },
+  };
+}
+
+/** A tile dropped on the list below is unpinned. */
+export function useTileUnpinDrop(enabled: boolean, dispatch: BotRowProps["dispatch"]) {
+  const [over, setOver] = useDropHighlight<true>(enabled);
+  if (!enabled) return { enabled, over: false, props: {} };
+  return {
+    enabled,
+    over: over !== null,
+    props: {
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, PINNED_CIRCLE_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setOver(true);
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => { if (leaves(event)) setOver(null); },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, PINNED_CIRCLE_DRAG_TYPE)) return;
+        event.preventDefault();
+        setOver(null);
+        const botId = event.dataTransfer.getData(PINNED_CIRCLE_DRAG_TYPE);
+        if (botId) withSidebarMove(() => dispatch({ type: "updateBot", botId, patch: { pinned: false } }));
+      },
+    },
+  };
+}
+
+export function SidebarTileGrid({ primary, pinned, row, dispatch, pinnable = true, corner = false }: {
+  primary: Bot | null; pinned: Bot[]; row: (bot: Bot) => BotRowProps; dispatch: BotRowProps["dispatch"]; pinnable?: boolean; corner?: boolean;
+}) {
+  const order = usePinnedCircleDrag(primary ? [primary, ...pinned] : pinned, primary?.id, 1);
+  const pin = useRowPinDrop({ enabled: pinnable, saved: order.saved, shown: order.ranked, lead: primary?.id, dispatch });
+  const besideCorner = useBesideCorner(corner, order.ranked.length);
+  if (order.ranked.length === 0) return null;
   return (
-    <div ref={besideCorner.ref} data-sidebar-tiles="" data-beside-corner={besideCorner.beside ? "" : undefined}
-      className="flex max-h-[40vh] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto px-3 pb-4 pt-2.5" {...order.frameProps}>
-      {primary && <SidebarBotTile {...row(primary)} primary />}
-      {order.ranked.map((bot) => <SidebarBotTile key={bot.id} {...row(bot)} {...order.dragProps(bot)} />)}
+    <div ref={besideCorner.ref} data-sidebar-tiles="" data-beside-corner={besideCorner.beside ? "" : undefined} data-pin-drop={pin.over ? "" : undefined}
+      className={cn("flex max-h-[40vh] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto px-3 pb-4 pt-2.5", DROP_ZONE, pin.over && "bg-ink/[0.04]")}
+      onDragOver={(event) => { order.frameProps.onDragOver(event); pin.props.onDragOver?.(event); }}
+      onDragLeave={(event) => { order.frameProps.onDragLeave(event); pin.props.onDragLeave?.(event); }}
+      onDrop={(event) => { order.frameProps.onDrop(event); pin.props.onDrop?.(event); }}>
+      {order.ranked.map((bot) => {
+        const drag = order.dragProps(bot);
+        return <SidebarBotTile key={bot.id} {...row(bot)} primary={bot.id === primary?.id} {...drag} drop={pin.drop?.id === bot.id ? pin.drop : drag.drop} />;
+      })}
       <span role="status" className="sr-only">{order.moved}</span>
     </div>
   );

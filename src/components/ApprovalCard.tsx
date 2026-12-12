@@ -12,7 +12,7 @@ import { niceDate, niceTime, scheduleLabel } from "@/lib/schedule-label";
 import { cronPresetText, cronText } from "@/lib/cron-text";
 import { PROFILE_REQUEST_FIELDS, type ProfileRequestField } from "../../shared/profile-request";
 import { RESERVED_MCP_NAMES } from "../../shared/mcp-name";
-import type { RoutineRequestSchedule } from "../../shared/routine-request";
+import { awaitsScriptApproval, type RoutineRequestSchedule } from "../../shared/routine-request";
 import { isSkillSwitchAction, type SkillShareRecord } from "../../shared/skill-request";
 import { cardAutomation } from "@/lib/automations";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -80,8 +80,9 @@ const PROFILE_FIELD_LABEL: Record<ProfileRequestField, LocaleKey> = {
   speakReplies: "approval.applied.field.speakReplies",
 };
 
-/** A routine card no one answered is from before Triggers v2 applied changes on their own: nothing can confirm it now. */
-const staleRoutineCard = (card: OptionCardData) => Boolean(card.routineRequest && !card.answered);
+/** A routine card no one answered is from before Triggers v2 applied changes on their own: nothing can confirm it now.
+ * A bot's routine script is the exception: it waits on its card for the person. */
+const staleRoutineCard = (card: OptionCardData) => Boolean(card.routineRequest && !card.answered && !awaitsScriptApproval(card.routineRequest));
 
 /** Cards whose server-written title and first option say what approving does. */
 export const titledCard = (card: OptionCardData | undefined) =>

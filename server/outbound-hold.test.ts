@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
 import { createOutboundHold, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { SCRIPT_CANNOT_ASK, scriptThreadId } from "./routine-script-thread.ts";
 import { OutboundRequestService } from "./outbound-requests.ts";
 
 type HoldBot = Parameters<OutboundHold["hold"]>[0]["bot"];
@@ -93,6 +94,16 @@ describe("createOutboundHold", () => {
     const held = setup(bot({ policy: "allow", dailyCap: 2 } as HoldBot["outbound"]));
     for (let sent = 0; sent < 5; sent++) await expect(send(held)).resolves.toEqual({ ok: true, approved: false });
     expect(held.appended).toEqual([]);
+  });
+
+  it("refuses a send that would wait on a card from a routine script's thread, which nobody reads, and posts nothing", async () => {
+    const held = setup(bot({ policy: "ask" }));
+    const answer = await held.hold.hold({ ...held.input, threadId: scriptThreadId("r1"), active: () => true });
+    expect(answer).toEqual({ ok: false, text: SCRIPT_CANNOT_ASK });
+    expect(held.appended).toEqual([]);
+    expect(held.notified).toEqual([]);
+    const allowed = setup(bot({ policy: "allow" }));
+    expect(await allowed.hold.hold({ ...allowed.input, threadId: scriptThreadId("r1"), active: () => true }), "a send that needs no card still goes").toEqual({ ok: true, approved: false });
   });
 
   it("ask policy posts the card and resolves on allow", async () => {

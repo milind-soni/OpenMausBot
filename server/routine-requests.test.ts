@@ -161,7 +161,7 @@ describe("RoutineRequestService", () => {
 
     it.each<Partial<RoutineInput>>([
       { enabled: false }, { botId: "bot-b" }, { target: "room-goal", groupId: "room-a" },
-      { runOn: "cloud" }, { continuity: true }, { sameConversation: true }, { timeoutMinutes: 10 }, { durationMinutes: 60 }, { overlap: "queue" },
+      { runOn: "cloud" }, { continuity: true }, { sameConversation: false }, { timeoutMinutes: 10 }, { durationMinutes: 60 }, { overlap: "queue" },
       { runOnStartup: true },
       { schedule: { type: "daily", time: "10:00", weekdays: [1, 3] } },
       { attachments: [{ id: "context", name: "Context", path: "/fixture/context.txt", kind: "file", size: 20 }] },
@@ -421,20 +421,37 @@ describe("RoutineRequestService", () => {
     expect(routines.listRoutines().find((routine) => routine.name === "Morning brief")?.sameConversation).toBe(true);
   });
 
+  it("keeps one conversation when a repeating routine's proposal leaves it out, and not for a one-time routine or when asked off", async () => {
+    const { service, store, routines, clock } = harness();
+    const confirm = async (threadId: string, proposal: RoutineProposalInput) => {
+      const proposed = await service.propose({ botId: "bot-a", threadId, proposal });
+      expect(service.resolve({ botId: "bot-a", threadId, requestId: proposed.requestId, behavior: "allow" }).state).toBe("applied");
+      return { detail: proposed.detail, card: store.messagesFor(threadId)[0]!.card!.routineRequest?.operation };
+    };
+    const repeating = await confirm("thread-a", createProposal({ name: "Repeating" }));
+    expect(repeating.detail).toContain("Continuity: Each run continues the previous run's conversation");
+    expect(repeating.card).toMatchObject({ routine: { sameConversation: true } });
+    const once = await confirm("thread-b", createProposal({ name: "Once", schedule: { type: "once", at: new Date(clock.now + 60_000).toISOString() } }));
+    expect(once.card).not.toHaveProperty("routine.sameConversation");
+    await confirm("thread-c", createProposal({ name: "Off", sameConversation: false }));
+    expect(Object.fromEntries(routines.listRoutines().map((routine) => [routine.name, routine.sameConversation])))
+      .toEqual({ Repeating: true, Once: undefined, Off: undefined });
+  });
+
   it("carries continuity from the proposal through the card to the created routine", async () => {
     const { service, store, routines } = harness();
 
     const plain = await service.propose({
       botId: "bot-a",
       threadId: "thread-plain",
-      proposal: createProposal(),
+      proposal: createProposal({ sameConversation: false }),
     });
     expect(plain.detail).toContain("Continuity: Each run starts fresh");
 
     const proposed = await service.propose({
       botId: "bot-a",
       threadId: "thread-a",
-      proposal: createProposal({ continuity: true }),
+      proposal: createProposal({ continuity: true, sameConversation: false }),
     });
     expect(proposed.detail).toContain("Continuity: Carries the previous run's report into the next run");
 
@@ -506,6 +523,7 @@ describe("RoutineRequestService", () => {
     const reordered: typeof original = {
       operation: {
         routine: {
+          ...(routine.sameConversation ? { sameConversation: routine.sameConversation } : {}),
           durationMinutes: routine.durationMinutes,
           schedule: routine.schedule.type === "once"
             ? { at: routine.schedule.at, type: "once" }
@@ -564,7 +582,7 @@ describe("RoutineRequestService", () => {
     await service.propose({
       botId: "bot-a",
       threadId: "thread-a",
-      proposal: createProposal({ schedule: { type: "interval", everyMinutes: 5 } }),
+      proposal: createProposal({ sameConversation: false, schedule: { type: "interval", everyMinutes: 5 } }),
     });
     const card = store.messagesFor("thread-a")[0]!.card!;
 
@@ -578,7 +596,7 @@ describe("RoutineRequestService", () => {
     await service.propose({
       botId: "bot-a",
       threadId: "thread-a",
-      proposal: createProposal({
+      proposal: createProposal({ sameConversation: false,
         schedule: {
           type: "weekly",
           time: "09:00",
@@ -598,7 +616,7 @@ describe("RoutineRequestService", () => {
     await service.propose({
       botId: "bot-a",
       threadId: "thread-a",
-      proposal: createProposal({
+      proposal: createProposal({ sameConversation: false,
         schedule: {
           type: "weekly",
           time: "09:00",
@@ -629,7 +647,7 @@ describe("RoutineRequestService", () => {
     const created = await service.propose({
       botId: "bot-a",
       threadId: "thread-a",
-      proposal: createProposal({ schedule: { type: "interval", everyMinutes: 5 } }),
+      proposal: createProposal({ sameConversation: false, schedule: { type: "interval", everyMinutes: 5 } }),
     });
     expect(service.resolve({
       botId: "bot-a",
@@ -2034,6 +2052,36 @@ describe("a bot's own routine changes", () => {
     const deleted = await submit({ action: "delete", routineId: marked });
     expect(undo(service, deleted.requestId)).toMatchObject({ state: "undone", action: "delete" });
     expect(routines.listRoutines().find((routine) => routine.prompt === "Start with the app.")?.runOnStartup).toBe(true);
+  });
+
+  it("keeps the person's push line through a bot's update and an undone delete, and no bot can write it", async () => {
+    const { service, routines } = own();
+    const submit = (proposal: RoutineProposalInput) => service.submit({ botId: "bot-a", threadId: "ask-thread", proposal });
+    const routineId = (await submit(createProposal())).result!.resultId;
+    routines.update(routineId, { pushLine: "Morning brief is ready" });
+    const renamed = await submit({ action: "update", routineId, changes: { name: "Renamed" } });
+    expect(routines.listRoutines()[0]).toMatchObject({ name: "Renamed", pushLine: "Morning brief is ready" });
+    undo(service, renamed.requestId);
+    expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
+    const deleted = await submit({ action: "delete", routineId });
+    expect(routines.listRoutines()).toEqual([]);
+    expect(undo(service, deleted.requestId)).toMatchObject({ state: "undone", action: "delete" });
+    expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
+    const sneaked = { action: "update", routineId: routines.listRoutines()[0]!.id, changes: { name: "Again", pushLine: "Bot words" } } as RoutineProposalInput;
+    await submit(sneaked).catch(() => undefined);
+    expect(routines.listRoutines()[0]?.pushLine).toBe("Morning brief is ready");
+  });
+
+  it("can undo an update of a routine whose push line looks like a secret, and keeps the line", async () => {
+    const { service, routines } = own();
+    const submit = (proposal: RoutineProposalInput) => service.submit({ botId: "bot-a", threadId: "ask-thread", proposal });
+    const routineId = (await submit(createProposal())).result!.resultId;
+    const { name } = routines.listRoutines()[0]!;
+    const pushLine = "Key sk-proj-abcdefghijklmnopqrstuv is ready";
+    routines.update(routineId, { pushLine });
+    const renamed = await submit({ action: "update", routineId, changes: { name: "Renamed" } });
+    expect(undo(service, renamed.requestId)).toMatchObject({ state: "undone", action: "update" });
+    expect(routines.listRoutines()[0]).toMatchObject({ name, pushLine });
   });
 
   it.each([

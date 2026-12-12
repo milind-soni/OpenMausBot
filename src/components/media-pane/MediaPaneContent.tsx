@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { canCopyImage, copyImage } from "@/lib/copy-image";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
-import { canonicalDownloadFilename, wrappedImageIndex } from "../AttachmentPreview";
+import { canonicalDownloadFilename, wrappedImageIndex, type PreviewImage } from "../AttachmentPreview";
 import { captureStill, useVideoEntry, videoHostConnected } from "./media-element";
 import { mediaKey, type MediaPaneItem } from "./media-item";
 import { MediaViewer } from "./MediaViewer";
@@ -83,10 +83,23 @@ export function MediaPaneContent({
   sideContainer: HTMLElement | null;
 }) {
   const images = opened.kind === "image" && opened.images && opened.images.length > 1 ? opened.images : null;
-  const [index, setIndex] = useState(() => images && opened.kind === "image" ? Math.max(0, images.findIndex((image) => image.src === opened.image.src)) : 0);
+  const indexFor = (target: MediaPaneItem, list: readonly PreviewImage[] | null) => {
+    if (!list || target.kind !== "image") return 0;
+    if (typeof target.initialIndex === "number" && Number.isInteger(target.initialIndex)) {
+      return Math.min(Math.max(target.initialIndex, 0), list.length - 1);
+    }
+    return Math.max(0, list.findIndex((image) => image.src === target.image.src));
+  };
+  const [prevOpened, setPrevOpened] = useState(opened);
+  const [index, setIndex] = useState(() => indexFor(opened, images));
+  if (prevOpened !== opened) {
+    setPrevOpened(opened);
+    setIndex(indexFor(opened, images));
+  }
+  const activeIndex = images ? Math.min(Math.max(index, 0), images.length - 1) : 0;
   const item: MediaPaneItem = useMemo(
-    () => images && opened.kind === "image" ? { ...opened, image: images[index] ?? opened.image } : opened,
-    [images, index, opened],
+    () => images && opened.kind === "image" ? { ...opened, image: images[activeIndex] ?? opened.image } : opened,
+    [images, activeIndex, opened],
   );
   const video = useVideoEntry(item.kind === "video" ? mediaKey(item) : "");
 
@@ -204,7 +217,7 @@ export function MediaPaneContent({
   const refocus = useRef(false);
   const navigate = images ? (step: -1 | 1) => {
     refocus.current = host.contains(document.activeElement);
-    setIndex((value) => wrappedImageIndex(value, step, images.length));
+    setIndex((value) => wrappedImageIndex(Math.min(Math.max(value, 0), images.length - 1), step, images.length));
   } : undefined;
   useLayoutEffect(() => {
     if (!refocus.current) return;
@@ -279,7 +292,7 @@ export function MediaPaneContent({
       {images && (
         <>
           <button type="button" className={toolButton(dark)} aria-label={t("attach.previous")} title={t("attach.previous")} onClick={() => navigate?.(-1)}><ChevronLeft size={16} className="rtl:rotate-180" /></button>
-          <span className={cn("min-w-9 text-center text-[11px] tabular-nums", dark ? "text-white/60" : "text-ink-secondary")}>{t("attach.position", { index: index + 1, count: images.length })}</span>
+          <span className={cn("min-w-9 text-center text-[11px] tabular-nums", dark ? "text-white/60" : "text-ink-secondary")}>{t("attach.position", { index: activeIndex + 1, count: images.length })}</span>
           <button type="button" className={toolButton(dark)} aria-label={t("attach.next")} title={t("attach.next")} onClick={() => navigate?.(1)}><ChevronRight size={16} className="rtl:rotate-180" /></button>
         </>
       )}

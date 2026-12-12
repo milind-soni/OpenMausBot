@@ -242,6 +242,15 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
   switch (`announcements/thread-rows.json`, server/thread-rows/flag.ts), which a server otherwise makes on its own timer
   while thread rows are on (with `OMB_THREAD_ROWS=off` it is never asked for); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
   desktop app's own server inherits the app's environment, so it holds there when the app is started with it set.
+- **The upgrade prompts have a file of their own**, `announcements/prompts.json` (server/announcements/prompts.ts), kept the
+  same way and asked for with the cards: `{"updatedAt": "…", "off": []}`. A name in `off` (`upgrade-cards`: the card in a
+  chat at a limit; `cloud-popup`: the MausBot Cloud popup coming back, and its upgrade form) stops that prompt on every
+  server at its pages' next ask after it merges with a newer `updatedAt` (they ask at launch and hourly, and this one
+  file is waited for when the server's copy is past its hour); it can only turn a prompt off, and a server that can't
+  fetch it keeps the copy it has. An operator stops
+  both with **`OMB_UPGRADE_PROMPTS=off`** in the server's environment, and `OMB_DISABLE_ANNOUNCEMENTS=1` stops them too.
+  A person stops them in Settings → Features → Promotional messages. See [docs/cloud-pro.md](cloud-pro.md), "Upgrade
+  prompts".
 - **No in-app switch governs these cards.** The app has no setting for promotional popups: the product-updates question is
   about email, and the usage-analytics switch only stops the counting. A person closes a card with Not now or the X, and
   never sees that card again.

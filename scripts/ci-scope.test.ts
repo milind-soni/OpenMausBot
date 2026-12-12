@@ -197,7 +197,7 @@ describe("CI path scope", () => {
       expect(selectCiScope([file]).checks).toContain("windows-cua");
     });
 
-  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"]])("runs the server's checks for the desktop's %j", (file) => {
+  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"], ["point.html"], ["native/pointer/Package.swift"]])("runs the server's checks for the desktop's %j", (file) => {
     expect(selectCiScope([file])).toEqual({ areas: ["desktop"], checks: checks("server") });
   });
 
@@ -280,6 +280,7 @@ describe("CI outputs", () => {
       "scripts/testing/key-readback.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
+      "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",
       "scripts/testing/team-conversation-share-ui.e2e.test.ts",
       "scripts/testing/team-own-chat.e2e.test.ts",
@@ -351,6 +352,7 @@ describe("CI outputs", () => {
       "server/cloud-team-templates.e2e.test.ts",
       "server/cloud-team-tiers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
+      "server/engine-images-board.e2e.test.ts",
       "server/host/brief-words.test.ts",
       "server/host/lending-lifts.test.ts",
       "server/lent-folders.e2e.test.ts",
@@ -394,6 +396,7 @@ describe("CI outputs", () => {
       "server/routine-cron-text.test.ts",
       "server/routine-cron-text-zh.test.ts",
       "server/routine-requests.test.ts",
+      "server/routine-request-script.test.ts",
       "server/cloud-send-arrived.test.ts",
       "server/cloud-team-bot-access.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",
@@ -406,6 +409,7 @@ describe("CI outputs", () => {
       "server/own-home.e2e.test.ts",
       "server/place-move.e2e.test.ts",
       "server/place-move-back.e2e.test.ts",
+      "server/place-move-relay.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
       "server/team-protocol.e2e.test.ts",
@@ -414,6 +418,7 @@ describe("CI outputs", () => {
       "server/team-no-ai.e2e.test.ts",
       "server/team-phone-data.e2e.test.ts",
       "server/team-refused-handoff.e2e.test.ts",
+      "server/thread-pages-team.e2e.test.ts",
       "server/two-places.e2e.test.ts",
       "scripts/ci-workflow.test.ts",
       "scripts/pre-push-check.test.ts",
@@ -788,9 +793,10 @@ describe("jobs that load only part of the server", () => {
     const loaded = closure([...entriesOf("browser-driver"), "server/testing/setup.ts", "src/testing/all-locales.ts"]);
     const starts = loaded.filter((file) => /\.[cm]?[jt]sx?$/.test(file)
       && /\b(?:spawn|spawnSync|fork|execFile|execFileSync)\(\s*process\.execPath|\bnew Worker\(/.test(readFileSync(join(ROOT, file), "utf8")));
-    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts", "server/message-search-worker.ts"]);
+    // setup.ts loads message-db (and its search worker) only when a test file does, so the driver's tests do not.
+    expect(starts.sort()).toEqual(["server/browser/cdp/s4-identity.e2e.test.ts"]);
     expect(loaded).toContain("server/browser/cdp/testing/hold-chrome.ts");
-    expect(loaded).toContain("server/message-search.worker.ts");
+    expect(loaded).not.toContain("server/message-search.worker.ts");
     expect(reach["browser-driver"]("server/index.ts")).toBe(false);
   });
 
