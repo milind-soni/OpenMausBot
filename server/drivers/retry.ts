@@ -61,7 +61,7 @@ export const MODEL_NO_ROUTE = /\bunsupported package for\b|\bprovider\.no-route\
 /** The same failure in the plain words a person is shown, which stay as final as the raw ones. */
 const MODEL_NO_ROUTE_PLAIN = /\bcan't use (?:the|this bot's) model\b/i;
 
-const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
+const TERMINAL_PATTERNS: Array<{ pattern: RegExp; followedBy?: RegExp; reason: TerminalReason }> = [
   {
     pattern: /\b(?:40[13]|unauthorized|forbidden|invalid api key|missing bearer|authentication required|not logged in|logged out)\b/i,
     reason: "auth",
@@ -72,6 +72,7 @@ const TERMINAL_PATTERNS: Array<{ pattern: RegExp; reason: TerminalReason }> = [
   { pattern: /\bmodel not found\b|\bunknown model\b|\bdoes not exist for model\b|\bunsupported model\b/i, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE, reason: "unknown_model" },
   { pattern: MODEL_NO_ROUTE_PLAIN, reason: "unknown_model" },
+  { pattern: /\bHTTP 400\b/i, followedBy: /\bno models? loaded\b/i, reason: "unknown_model" },
   { pattern: /\b400\b|\b422\b|\binvalid request\b|\bmalformed\b/i, reason: "invalid_request" },
   { pattern: /\b404\b|\bno such thread\b|\bthread gone\b/i, reason: "not_found" },
   // A turn the user stopped must never come back as an auto-retry.
@@ -196,6 +197,14 @@ function httpStatusVerdict(text: string, provider: { openAi?: boolean }): ErrorC
   return undefined;
 }
 
+function terminalPatternReason(text: string): TerminalReason | undefined {
+  for (const { pattern, followedBy, reason } of TERMINAL_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match && (!followedBy || followedBy.test(text.slice(match.index + match[0].length)))) return reason;
+  }
+  return undefined;
+}
+
 /** A nonzero exit with no error text is terminal (`terminal_exit`): the CLI already reported its own
  * failure. A signal kill (negative code) is never retried. */
 export function classifyError(err: FailureInput, provider: { openAi?: boolean } = {}): ErrorClassification {
@@ -206,9 +215,8 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
   if (err && "exitCode" in err) {
     const { exitCode: code } = err;
     if (code !== null && code < 0) return { transient: false, reason: "interrupted" };
-    for (const { pattern, reason } of TERMINAL_PATTERNS) {
-      if (pattern.test(terminalText)) return { transient: false, reason };
-    }
+    const terminalReason = terminalPatternReason(terminalText);
+    if (terminalReason) return { transient: false, reason: terminalReason };
     const statusVerdict = httpStatusVerdict(text, provider);
     if (statusVerdict) return statusVerdict;
     for (const { pattern, reason } of TRANSIENT_PATTERNS) {
@@ -216,9 +224,8 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
     }
     return { transient: false, reason: "terminal_exit" };
   }
-  for (const { pattern, reason } of TERMINAL_PATTERNS) {
-    if (pattern.test(terminalText)) return { transient: false, reason };
-  }
+  const terminalReason = terminalPatternReason(terminalText);
+  if (terminalReason) return { transient: false, reason: terminalReason };
   const statusVerdict = httpStatusVerdict(text, provider);
   if (statusVerdict) return statusVerdict;
   for (const { pattern, reason } of TRANSIENT_PATTERNS) {
