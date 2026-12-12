@@ -2,6 +2,7 @@
 // one page of the internal route (server/routes/internal-threads.ts) at a time; and the words close_thread replies with.
 import type { Json } from "./agents-client.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+import { peerName } from "../peer-roster.ts";
 
 export const LIST_THREADS_TOOL = "list_threads";
 
@@ -17,6 +18,19 @@ function threadLine(thread: Json): string {
   return `- #${String(thread.title)} (${where}, ${state}${waiting}${archived}${unread}) [thread id: ${String(thread.threadId)}]${handoff}`;
 }
 
+export function recentlySettledText(r: Json): string {
+  const rows = Array.isArray(r.recentlySettled) ? r.recentlySettled.filter((row): row is Json => typeof row === "object" && row !== null && !Array.isArray(row)) : [];
+  if (!rows.length) return "";
+  const lines = rows.map((row) => {
+    const who = typeof row.botName === "string" && row.botName ? `@${peerName(row.botName)}` : String(row.botId ?? "a teammate");
+    const finished = typeof row.finishedAt === "number" ? `, finished ${new Date(row.finishedAt).toISOString()}` : "";
+    const preview = typeof row.resultPreview === "string" && row.resultPreview ? ` — ${row.resultPreview}` : "";
+    const outcome = typeof row.outcome === "string" && row.outcome ? ` (${row.outcome})` : "";
+    return `- ${String(row.id)} → ${who}: ${String(row.status)}${outcome}${finished}${preview}`;
+  });
+  return `\n\nRecently settled assignments (${rows.length}):\n${lines.join("\n")}\nUse assignment_status with an id for the full result.`;
+}
+
 export async function callListThreadsTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const query = new URLSearchParams({ fromBotId: context.botId, fromThreadId: context.threadId, ...(args.page === undefined ? {} : { page: String(args.page) }) });
   const r = await context.client.api(`/api/internal/threads?${query.toString()}`);
@@ -25,12 +39,13 @@ export async function callListThreadsTool(args: Json, context: ToolCallContext):
   const total = typeof r.total === "number" ? r.total : threads.length;
   const page = typeof r.page === "number" ? r.page : 1;
   const pageSize = typeof r.pageSize === "number" ? r.pageSize : threads.length;
-  if (!threads.length && total > 0) return { text: `No threads on page ${page}: there are ${total}, ${pageSize} to a page.` };
-  if (!threads.length) return { text: "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
+  const settled = recentlySettledText(r);
+  if (!threads.length && total > 0) return { text: `No threads on page ${page}: there are ${total}, ${pageSize} to a page.${settled}` };
+  if (!threads.length) return { text: settled ? settled.trimStart() : "No threads yet: you have none of your own beyond this one, and you have not opened any on a teammate." };
   const first = (page - 1) * pageSize + 1;
   const last = first + threads.length - 1;
   const more = last < total ? `\n\nShowing ${first}-${last} of ${total}. For older ones call list_threads with page ${page + 1}.` : "";
-  return { text: `Threads, newest first:\n${threads.map(threadLine).join("\n")}${more}` };
+  return { text: `Threads, newest first:\n${threads.map(threadLine).join("\n")}${more}${settled}` };
 }
 
 /** close_thread's reply: what closing did, or that the thread was already closed and by whom, and whether the person's sidebar still shows it. */
