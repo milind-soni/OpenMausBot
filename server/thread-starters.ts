@@ -62,15 +62,20 @@ export class ThreadStarters {
     writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
   }
 
-  /** Record once; a thread keeps the person it was first opened for. */
-  set(threadId: string, person: string | undefined): void {
-    if (!person || !KEY.test(person) || !THREAD.test(threadId) || this.starters.has(threadId)) return;
+  /** Record once; a thread keeps the person it was first opened for. False when a person it was given is not on disk and
+   * was not recorded before, so a caller who must not lose the owner can refuse. */
+  set(threadId: string, person: string | undefined): boolean {
+    if (!person) return true;
+    if (!KEY.test(person) || !THREAD.test(threadId)) return false;
+    if (this.starters.has(threadId)) return true;
     this.starters.set(threadId, person);
     while (this.starters.size > MAX_ENTRIES) this.starters.delete(this.starters.keys().next().value!);
     try {
       writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
+      return true;
     } catch (error) {
       console.warn(`thread starters: could not save ${this.file}: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 }

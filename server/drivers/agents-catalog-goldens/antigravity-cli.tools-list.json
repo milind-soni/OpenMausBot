@@ -339,6 +339,23 @@
           "message": {
             "type": "string"
           },
+          "carry_context": {
+            "type": "string",
+            "enum": [
+              "none",
+              "recent"
+            ]
+          },
+          "context_messages": {
+            "type": "integer",
+            "maximum": 30
+          },
+          "private": {
+            "type": "boolean"
+          },
+          "autorun": {
+            "type": "boolean"
+          },
           "folder": {
             "type": "string"
           },

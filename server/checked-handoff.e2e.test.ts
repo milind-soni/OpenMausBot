@@ -88,6 +88,19 @@ it("refuses a report-back thread brief longer than a hand-off carries instead of
   expect(f.turns(f.worker.id)).toHaveLength(1);
 }), 90_000);
 
+it("checks the carried report-back opening, not only the raw start_thread message", () => fixture(async (f) => {
+  for (let index = 0; index < 4; index += 1) {
+    await f.send({ [f.worker.id]: { reply: longText(1_900, `REPLY-${index}`) } }, longText(1_900, `REQUEST-${index}`));
+  }
+  f.plan = {
+    [f.worker.id]: { steps: [{ tool: "start_thread", arguments: { title: "Context opinion", message: "Review the carried decision.", carry_context: "recent", report_back: true }, expectError: true }], reply: "Could not open it" },
+  };
+  await f.send(f.plan, "Get a second opinion with the recent context.");
+  const refused = JSON.stringify(f.turns(f.worker.id).at(-1).evidence.find((entry: any) => entry.step?.tool === "start_thread").response);
+  expect(refused).toContain("nothing was done");
+  expect(f.turns(f.worker.id)).toHaveLength(5);
+}), 90_000);
+
 it("says which other provider's AI a checker would start on only when asked: null with one provider, the other with two", async () => {
   for (const extra of [[], ["codex"]] as const) {
     const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true }, [...extra]);

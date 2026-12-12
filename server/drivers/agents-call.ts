@@ -412,6 +412,26 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const toBotId = typeof args.bot_id === "string" ? args.bot_id.trim() : "";
     const folder = typeof args.folder === "string" ? args.folder.trim() : "";
     const body: Record<string, unknown> = { fromBotId: BOT_ID, fromThreadId: THREAD_ID, title, message };
+    if (args.carry_context !== undefined) {
+      if (args.carry_context !== "none" && args.carry_context !== "recent") return { text: 'start_thread carry_context must be "none" or "recent".', isError: true };
+      body.carryContext = args.carry_context;
+    }
+    if (args.context_messages !== undefined) {
+      if (typeof args.context_messages !== "number" || !Number.isInteger(args.context_messages) || args.context_messages < 1 || args.context_messages > 30) {
+        return { text: "start_thread context_messages must be an integer from 1 to 30.", isError: true };
+      }
+      body.contextMessages = args.context_messages;
+    }
+    if (args.private !== undefined) {
+      if (typeof args.private !== "boolean") return { text: "start_thread private must be a boolean.", isError: true };
+      body.private = args.private;
+    }
+    if (args.autorun !== undefined) {
+      if (typeof args.autorun !== "boolean") return { text: "start_thread autorun must be a boolean.", isError: true };
+      body.autorun = args.autorun;
+    }
+    if (args.report_back === true && args.autorun === false) return { text: "start_thread report_back cannot be combined with autorun:false.", isError: true };
+    if (args.report_back === true && args.private === true) return { text: "start_thread report_back cannot return a private thread's result to its source conversation.", isError: true };
     if (toBotId) body.toBotId = toBotId;
     if (folder) body.folder = folder;
     if (args.model_selection !== undefined) {
@@ -434,6 +454,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const where = r.self === true ? "on yourself" : `on @${String(r.botName ?? receipt?.botName ?? "that bot")}`;
     const opened = `Opened thread #${threadTitle} ${where} [thread id: ${threadId}].`;
     if (r.self === true) {
+      if (r.state === "idle") {
+        return { text: `${opened} Its first message is saved with autorun off, so nothing is running yet. A later message in that thread will start it; do not retry start_thread.` };
+      }
       if (r.state === "running") {
         return { text: `${opened} It is running now, in parallel with this conversation, and its result stays in that thread — it will not be delivered here. Mention it to the person as #${threadTitle}; use list_threads in a later turn to see how it is going.` };
       }

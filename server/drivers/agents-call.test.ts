@@ -181,6 +181,19 @@ describe("team creation with every optional field filled in", () => {
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
   });
+
+  it("start_thread validates fork options before calling the harness", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const ctx = recording(calls, { self: true, state: "idle", threadId: "t-1", title: "Continue" });
+    expect(await callTool("start_thread", { title: "Continue", message: "Work.", carry_context: "all" }, ctx)).toMatchObject({ isError: true });
+    expect(await callTool("start_thread", { title: "Continue", message: "Work.", context_messages: 31 }, ctx)).toMatchObject({ isError: true });
+    expect(await callTool("start_thread", { title: "Continue", message: "Work.", private: true, report_back: true }, ctx)).toMatchObject({ isError: true });
+    expect(calls).toEqual([]);
+    const result = await callTool("start_thread", { title: "Continue", message: "Work.", carry_context: "recent", context_messages: 3, private: true, autorun: false }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("autorun off");
+    expect(calls[0]!.body).toMatchObject({ carryContext: "recent", contextMessages: 3, private: true, autorun: false });
+  });
 });
 
 describe("mcp_server", () => {

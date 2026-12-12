@@ -48,9 +48,10 @@ const workspace = relay("workspace", SPAWNED_PROXIES.mcpGate);
 /** The same server behind a gate that names its upstream, so it can be served through a tool search. */
 const searchableWorkspace: Stdio = { ...workspace, env: [...workspace.env, { name: "OMB_GATE_UPSTREAM", value: "{}" }] };
 
-/** What each relayed server really lists, after the gemini profile its relay applies first. */
+/** What each relayed server really lists, after the gemini profile its relay applies first. Connected apps: the 73 actions
+ * that fit at their shortest in what a Chief's own servers leave. */
 const LISTS: Record<string, readonly ListedTool[]> = {
-  composio: fitToolList(workspaceAppsLikeCatalog(), gemini) as ListedTool[],
+  composio: fitToolList(workspaceAppsLikeCatalog(73), gemini) as ListedTool[],
   workspace: fitToolList(whopLikeCatalog().slice(0, 30), gemini) as ListedTool[],
 };
 const OWN: Record<string, readonly ListedTool[]> = { agents: agentsToolList(CHIEF).listed as ListedTool[], browser: BROWSER_TOOLS, data: DATA_TOOLS as readonly ListedTool[] };
