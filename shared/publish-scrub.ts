@@ -43,7 +43,7 @@ const SECRET_SHAPES: RegExp[] = [
   /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bgl(?:pat|dt|rt)-[A-Za-z0-9_-]{20,}/g,
+  /\bgl(?:pat|dt|rtr?)-[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*/g,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/g,
   /\bxapp-\d-[A-Za-z0-9-]{20,}/g,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
@@ -51,10 +51,16 @@ const SECRET_SHAPES: RegExp[] = [
   /\bxai-[A-Za-z0-9_-]{20,}/g,
   /\bgsk_[A-Za-z0-9]{40,}/g,
   /\bhf_[A-Za-z0-9]{30,}/g,
-  /\bnpm_[A-Za-z0-9]{30,}/g,
+  /\bnpm_[A-Za-z0-9]{20,}/g,
   /\bwhsec_[A-Za-z0-9_-]{20,}/g,
   /\bom[dg]_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
   /\bbak_[A-Za-z0-9_-]{20,}/g,
+  /\bcsk-[A-Za-z0-9]{32,}/g,
+  /\bLLM\|\d{6,}\|[A-Za-z0-9_-]{16,}/g,
+  /\bpypi-AgE[A-Za-z0-9_-]{82,}/g,
+  /\bntn_[A-Za-z0-9]{46}(?![A-Za-z0-9_-])/g,
+  /\bpplx-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])/g,
+  /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
 ];
 /** The BEGIN line, the base64 lines under it and the END line when there is one: linear, with or without an END. */
 const PRIVATE_KEY = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:\r?\n[A-Za-z0-9+/=]{16,})*(?:\r?\n-----END [A-Z ]{0,40}PRIVATE KEY-----)?/g;
