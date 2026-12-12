@@ -44,7 +44,6 @@ export function routineRunNeedsReview(run: Pick<RoutineRun, "status" | "attentio
   return run.status === "completed" && needsInputQuestion(reply ?? run.output ?? "") !== undefined;
 }
 
-/** The person's own line for a run's phone alert, left off a partly finished run and a run that reports through the brief. */
 export function routineRunPushLine(run: Pick<RoutineRun, "partial" | "deliver" | "pushLine">): string | undefined {
   return run.partial || run.deliver === "brief" ? undefined : run.pushLine;
 }
