@@ -74,7 +74,10 @@ final class HitTester: @unchecked Sendable {
             subrole: subrole,
             title: text(kAXTitleAttribute, of: element),
             description: text(kAXDescriptionAttribute, of: element),
-            value: PointedElement.isSecure(role: role, subrole: subrole) ? nil : text(kAXValueAttribute, of: element).map { String($0.prefix(Self.valueLimit)) },
+            // Security: text inside something the person edits (a web editor's contenteditable says so through its
+            // editable ancestor) is what they typed, whatever its own role: its value is never read.
+            value: PointedElement.isTyped(role: role, subrole: subrole) || attribute("AXEditableAncestor", of: element) != nil
+                ? nil : text(kAXValueAttribute, of: element).map { String($0.prefix(Self.valueLimit)) },
             rect: rect
         )
         return PointTarget(app: app(pid), element: described, windowTitle: windowTitle, rect: rect, source: .accessibility)

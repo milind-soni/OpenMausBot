@@ -70,6 +70,8 @@ final class Pointer {
             overlay.setLook(next)
         case .pictures(let directory):
             capturer.directory = URL(fileURLWithPath: directory, isDirectory: true)
+        case .exclude(let windows):
+            capturer.excluded = Set(windows)
         case .askScreenAccess:
             // macOS asks once; after that the answer is only changed in System Settings.
             _ = CGRequestScreenCaptureAccess()
@@ -125,6 +127,12 @@ final class Pointer {
                     askedForAccess = true
                     chip.show(at: point, strings: strings) { Pipe.send(.allow) }
                     Pipe.send(.needsAccess(point))
+                    // The chip asks once: left alone, the modifier poll stops until Show and tell is turned on again,
+                    // and only the cheap grant check keeps running.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + AccessChip.visibleFor + 1) { [weak self] in
+                        guard let self, !AXIsProcessTrusted() else { return }
+                        self.poll.stop()
+                    }
                     continue
                 }
                 chip.hide()

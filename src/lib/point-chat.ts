@@ -1,14 +1,17 @@
-// Point and ask's little chat (src/components/point): which bot it asks, what one send carries, and the reply as the
-// live events tell it. The input page is the only sender: it makes a new quiet conversation, attaches each capture's
-// picture and sends the words with every capture as one message.
+// Show and tell's little chat (src/components/point): which bot it asks, what one send carries, and the reply as the
+// live events tell it. The input page is the only sender: it asks in the bot's own quiet Show and tell conversation,
+// attaches each capture's picture and sends the words with every capture as one message.
 import { composeMessage, type ImageAttachment } from "./composer-attachments";
 import { readLastConversation } from "./last-conversation";
 import { randomUuid } from "./random-uuid";
-import { sameScreenPick, screenPickTitle, type ScreenPick } from "../../shared/screen-pick";
+import { sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import { t } from "./i18n";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import { api } from "@/state/api";
 
 export const POINT_BOT_KEY = "openmausbot.pointBot.v1";
+/** Each bot's Show and tell conversation, by bot id. */
+export const POINT_THREADS_KEY = "openmausbot.pointThreads.v1";
 
 export interface PointBot {
   id: string;
@@ -18,6 +21,7 @@ export interface PointBot {
   chiefOfStaff?: boolean;
   defaultBot?: { person?: string } | null;
   avatarUrl?: string | null;
+  tasks?: Array<{ threadId: string }>;
   [key: string]: unknown;
 }
 
@@ -80,17 +84,33 @@ export interface PointThread {
   threadId: string;
 }
 
-/** A new conversation for this point, titled "App: element", that the app's window does not switch to. */
-export async function openPointThread(botId: string, first: ScreenPick | undefined, sendId: string): Promise<PointThread> {
-  const title = first ? screenPickTitle(first) : "";
-  const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(botId)}/tasks`, {
+function savedThreads(): Record<string, string> {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(POINT_THREADS_KEY) ?? "{}") as unknown;
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, string> : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
+ * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
+export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string): Promise<PointThread> {
+  const saved = savedThreads()[bot.id];
+  if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
+  const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {
     method: "POST",
-    body: JSON.stringify({ select: false, sendId, ...(title ? { title } : {}) }),
+    body: JSON.stringify({ select: false, quiet: true, sendId, title: t("point.thread.title") }),
     timeoutMs: 15_000,
   });
   const threadId = made.task?.threadId;
   if (!threadId) throw new Error("no conversation");
-  return { botId, threadId };
+  try {
+    globalThis.localStorage?.setItem(POINT_THREADS_KEY, JSON.stringify({ ...savedThreads(), [bot.id]: threadId }));
+  } catch {
+    // Without storage the next ask makes another one.
+  }
+  return { botId: bot.id, threadId };
 }
 
 async function upload(capture: PointCapture): Promise<ImageAttachment | null> {
@@ -165,6 +185,8 @@ export function pointFrame(lines: readonly PointLine[], reply: PointReply, frame
     }
     const line: PointLine = { id: message.id, role: "bot", text: message.text };
     const at = lines.findIndex((each) => each.id === message.id);
+    // An edit to an earlier message of the conversation is not part of this exchange.
+    if (at < 0 && frame.kind === "message.patch") return same;
     const next = at >= 0 ? lines.map((each, index) => (index === at ? line : each)) : [...lines, line];
     return { lines: next, reply: { state: reply.state === "needs-you" ? "needs-you" : reply.state, streaming: "" } };
   }

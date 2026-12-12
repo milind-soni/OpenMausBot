@@ -6,13 +6,16 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 /// The picture of a capture: the display the gesture ended on, as it was when the keys were let go, without this
-/// helper's or the app's own windows, with the trail (or a pointer mark at a spot) drawn on it. Written as a JPEG at
-/// most `widest` pixels wide into the folder Electron named.
+/// helper's windows (the overlay) or the windows Electron named (the input and its chat), with the trail (or a pointer
+/// mark at a spot) drawn on it. The app's other windows are pictured like any other app's. Written as a JPEG at most
+/// `widest` pixels wide into the folder Electron named.
 final class Capturer {
     static let widest = 1_600
     private static let quality = 0.8
 
     var directory: URL?
+    /// Window numbers left out of every picture.
+    var excluded: Set<CGWindowID> = []
     private let skipped: Set<pid_t>
 
     init(skipped: Set<pid_t>) {
@@ -25,19 +28,21 @@ final class Capturer {
         guard CGPreflightScreenCaptureAccess() else { return done(.noAccess) }
         guard let directory else { return done(.failed) }
         Task {
-            let result = await Self.take(capture, look: look, directory: directory, skipped: skipped)
+            let result = await Self.take(capture, look: look, directory: directory, skipped: skipped, excluded: excluded)
             await MainActor.run { done(result) }
         }
     }
 
-    private static func take(_ capture: PointCapture, look: PointerLook, directory: URL, skipped: Set<pid_t>) async -> CapturePicture {
+    private static func take(_ capture: PointCapture, look: PointerLook, directory: URL, skipped: Set<pid_t>, excluded: Set<CGWindowID>) async -> CapturePicture {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { CGDisplayBounds($0.displayID).contains(capture.point) })
                 ?? content.displays.first(where: { CGDisplayBounds($0.displayID).intersects(capture.display) }) else { return .failed }
             let bounds = CGDisplayBounds(display.displayID)
-            let own = content.applications.filter { skipped.contains($0.processID) }
-            let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+            let left = content.windows.filter { window in
+                excluded.contains(window.windowID) || window.owningApplication.map { skipped.contains($0.processID) } == true
+            }
+            let filter = SCContentFilter(display: display, excludingWindows: left)
             let pixelsWide = CGFloat(CGDisplayPixelsWide(display.displayID))
             let width = min(CGFloat(widest), pixelsWide > 0 ? pixelsWide : bounds.width * 2)
             let height = (width * bounds.height / max(bounds.width, 1)).rounded()

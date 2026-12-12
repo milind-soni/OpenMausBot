@@ -2366,6 +2366,8 @@
   "point.chip.remove": "Remove {label}",
   "point.picture.ask": "Add a picture of your screen?",
   "point.picture.allow": "Allow",
+  "point.thread.title": "Show and tell",
+  "point.noBot": "There is no bot here to ask yet.",
   "point.chat.close": "Close",
   "point.chat.more": "More",
   "point.chat.openInApp": "Open in app",

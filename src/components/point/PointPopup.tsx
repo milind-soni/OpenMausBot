@@ -9,7 +9,7 @@ import { t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useColorUserBubbles } from "@/lib/user-bubble-preference";
-import { addCapture, openPointThread, POINT_BOT_KEY, pointBot, pointFrame, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointLine, type PointReply, type PointThread } from "@/lib/point-chat";
+import { addCapture, POINT_BOT_KEY, pointBot, pointFrame, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointLine, type PointReply, type PointThread } from "@/lib/point-chat";
 import { api } from "@/state/api";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { MausColor } from "@/lib/mascot";
@@ -38,12 +38,16 @@ function pillWidth(words: string, chips: number): number {
   return chips ? Math.max(typed, 320) : typed;
 }
 
-/** Point and ask's input and little chat (electron/point-panels.mjs): captures land as chips, Send asks the bot in a
- * new quiet conversation, and the reply streams in. */
+/** How long a send waits for the live events to connect before it goes anyway. */
+const STREAM_WAIT_MS = 3_000;
+
+/** Show and tell's input and little chat (electron/point-panels.mjs): captures land as chips, Send asks the bot in its
+ * own quiet Show and tell conversation, and the reply streams in. Each opening is its own exchange: closing drops
+ * whatever an earlier send still brings back. */
 export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const [captures, setCaptures] = useState<PointCapture[]>([]);
   const [words, setWords] = useState("");
-  const [bots, setBots] = useState<PointBot[]>([]);
+  const [bots, setBots] = useState<PointBot[] | null>(null);
   const [bot, setBot] = useState<PointBot | null>(null);
   const [thread, setThread] = useState<PointThread | null>(null);
   const [talk, setTalk] = useState<{ lines: PointLine[]; reply: PointReply }>({ lines: [], reply: IDLE });
@@ -55,6 +59,10 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const [hint, setHint] = useState(false);
   const [app, setApp] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const generation = useRef(0);
+  const openThread = useRef<PointThread | null>(null);
+  const stream = useRef<{ source: EventSource; threadId: string; ready: Promise<void> } | null>(null);
+  useEffect(() => { openThread.current = thread; }, [thread]);
   const colorMine = useColorUserBubbles();
   const chat = Boolean(thread);
 
@@ -66,14 +74,37 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     }, () => {});
   }, []);
 
-  // Show and tell in the app's window names the bot a point asks; the next point asks it.
+  // Show and tell in the app's window names the bot a point asks: the next exchange asks it, never one already open.
   useEffect(() => {
-    const heard = (event: StorageEvent) => { if (event.key === POINT_BOT_KEY) setBot((current) => pointBot(bots) ?? current); };
+    const heard = (event: StorageEvent) => { if (event.key === POINT_BOT_KEY && !openThread.current) setBot((current) => pointBot(bots ?? []) ?? current); };
     window.addEventListener("storage", heard);
     return () => window.removeEventListener("storage", heard);
   }, [bots]);
 
+  const stopListening = useCallback(() => {
+    stream.current?.source.close();
+    stream.current = null;
+  }, []);
+
+  /** The reply streams from the app's live events, connected before the message is sent so a fast reply is seen. */
+  const listen = useCallback((threadId: string): Promise<void> => {
+    if (stream.current?.threadId === threadId) return stream.current.ready;
+    stopListening();
+    const source = new EventSource("/api/events?screens=off");
+    const ready = new Promise<void>((resolve) => { source.addEventListener("open", () => resolve()); setTimeout(resolve, STREAM_WAIT_MS); });
+    source.onmessage = (event) => {
+      let frame: unknown;
+      try { frame = JSON.parse(event.data); } catch { return; }
+      setTalk((now) => pointFrame(now.lines, now.reply, frame as never, threadId));
+    };
+    stream.current = { source, threadId, ready };
+    return ready;
+  }, [stopListening]);
+  useEffect(() => stopListening, [stopListening]);
+
   const reset = useCallback(() => {
+    generation.current += 1;
+    stopListening();
     setCaptures((list) => { for (const each of list) if (each.picture) URL.revokeObjectURL(each.picture.url); return []; });
     setWords("");
     setThread(null);
@@ -82,8 +113,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setMenu(false);
     setHint(false);
     setApp(null);
-    setBot((current) => pointBot(bots) ?? current);
-  }, [bots]);
+    setBot((current) => pointBot(bots ?? []) ?? current);
+  }, [bots, stopListening]);
 
   useEffect(() => bridge.listen((message: PointCardMessage) => {
     switch (message.kind) {
@@ -137,40 +168,35 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     return () => watch.disconnect();
   }, [bridge]);
 
-  // The reply streams from the app's live events while the chat is open.
-  useEffect(() => {
-    if (!thread) return;
-    const source = new EventSource("/api/events?screens=off");
-    source.onmessage = (event) => {
-      let frame: unknown;
-      try { frame = JSON.parse(event.data); } catch { return; }
-      setTalk((now) => pointFrame(now.lines, now.reply, frame as never, thread.threadId));
-    };
-    return () => source.close();
-  }, [thread]);
-
   const send = async () => {
     const said = words.trim();
     if (!said || !bot || sending) return;
+    const mine = generation.current;
+    const live = () => generation.current === mine;
     const sendId = randomUuid();
     const sent = captures;
+    const lineId = `sent-${sendId}`;
     setSending(true);
     setMenu(false);
     try {
-      const where = thread ?? await openPointThread(bot.id, sent[0]?.pick, sendId);
+      const where = thread ?? await pointThreadFor(bot, sendId);
+      if (live()) await listen(where.threadId);
+      if (!live()) return;
       setThread(where);
-      setTalk((now) => ({ lines: [...now.lines, { id: `sent-${sendId}`, role: "user", text: said, app: sent[0]?.app ?? app, icon: sent[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
+      setTalk((now) => ({ lines: [...now.lines, { id: lineId, role: "user", text: said, app: sent[0]?.app ?? app, icon: sent[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
       setWords("");
       setCaptures([]);
       rememberPointBot(bot.id);
       await sendPoint(where, said, sent, sendId);
       for (const each of sent) if (each.picture) URL.revokeObjectURL(each.picture.url);
     } catch {
-      setReply({ state: "failed", streaming: "" });
+      if (!live()) return;
+      // The words and captures go back in the field to send again, so the line they made is taken back too.
+      setTalk((now) => ({ lines: now.lines.filter((line) => line.id !== lineId), reply: { state: "failed", streaming: "" } }));
       setCaptures((now) => [...sent.filter((each) => !now.some((kept) => kept.id === each.id)), ...now]);
       setWords((now) => now || said);
     } finally {
-      setSending(false);
+      if (live()) setSending(false);
     }
   };
 
@@ -189,7 +215,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setMenu(false);
     rememberPointBot(next.id);
     // Another bot is another conversation: what was said here stays in this one.
-    if (thread && next.id !== thread.botId) { setThread(null); setTalk({ lines: [], reply: IDLE }); }
+    if (thread && next.id !== thread.botId) { generation.current += 1; stopListening(); setThread(null); setTalk({ lines: [], reply: IDLE }); setSending(false); }
   };
 
   const avatar = (shown: PointBot | null, size: number) => (shown
@@ -213,7 +239,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   );
   const controls = <PointSendControls canSend={canSend} onSend={() => void send()} button={button} />;
   const menuView = (
-    <PointMenu bots={bots} current={bot?.id ?? null} avatarOf={(each) => avatar(each, 22)} canOpen={chat}
+    <PointMenu bots={bots ?? []} current={bot?.id ?? null} avatarOf={(each) => avatar(each, 22)} canOpen={chat}
       onPick={chooseBot} onOpenInApp={() => { if (thread) bridge.openInApp(thread.botId, thread.threadId); }} />
   );
 
@@ -240,6 +266,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
             avatar={<button type="button" onClick={() => setMenu((open) => !open)} aria-expanded={menu} aria-label={t("point.chat.askBot")} title={name}
               className="block rounded-full">{avatar(bot, 28)}</button>}
             field={field(t("point.card.placeholder", { name }), true)} controls={controls} />
+          {bots?.length === 0 ? <div data-point-no-bot="" className="px-3 text-[13px] text-ink-secondary">{t("point.noBot")}</div> : null}
+          {reply.state === "failed" ? <div data-point-failed="" className="px-3 text-[13px] text-ink-secondary">{t("point.chat.failed")}</div> : null}
           {menu ? <div className="w-[min(100%,var(--point-pill-w))] [&>[data-point-menu]]:mx-0 [&>[data-point-menu]]:mt-0">{menuView}</div> : null}
         </div>
       )}

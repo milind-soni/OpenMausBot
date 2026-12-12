@@ -240,6 +240,8 @@ public enum PointerCommand: Equatable, Sendable {
     case pictures(directory: String)
     /// The person chose Allow on the card: macOS is asked for Screen Recording.
     case askScreenAccess
+    /// The app's own windows left out of every picture, by window number: the input and its chat.
+    case exclude(windows: [UInt32])
     /// Development builds started with `--dev-simulated` only: a hold made over stdin instead of the keys.
     case devHold(DevHoldPhase, CGPoint)
 
@@ -265,6 +267,13 @@ public enum PointerCommand: Equatable, Sendable {
             return .pictures(directory: directory)
         case "ask-screen-access":
             return .askScreenAccess
+        case "exclude":
+            guard let list = object["windows"] as? [NSNumber], list.count <= 16 else { return nil }
+            let windows = list.compactMap { number -> UInt32? in
+                let value = number.int64Value
+                return value > 0 && value <= Int64(UInt32.max) && Double(value) == number.doubleValue ? UInt32(value) : nil
+            }
+            return windows.count == list.count ? .exclude(windows: windows) : nil
         case "dev-hold":
             guard let phase = (object["phase"] as? String).flatMap(DevHoldPhase.init(rawValue:)),
                   let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
