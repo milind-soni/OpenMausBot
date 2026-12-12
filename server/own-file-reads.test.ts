@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { acpReadPaths, ownReadRoots, readOnlyPaths, readToolPaths, readsOwnFiles } from "./own-file-reads.ts";
+import { acpReadPaths, archiveReadPaths, carriedUploads, ownReadRoots, readOnlyPaths, readToolPaths, readsOwnFiles } from "./own-file-reads.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -103,5 +103,91 @@ describe("a bot's own files", () => {
     expect(readsOwnFiles(data, "iris", { command: { command: "cat config-link.json", cwd: own } })).toBe(false);
     expect(readsOwnFiles(data, "iris", { command: { command: "cat paul/MEMORY.md", cwd: conversation } })).toBe(false);
     expect(readsOwnFiles(data, "iris", { reads: [join(conversation, "paul", "MEMORY.md")] })).toBe(false);
+  });
+});
+
+describe("looking inside an archive", () => {
+  it("is a listing, or a member written to the output, and names only the archive", () => {
+    expect(archiveReadPaths("unzip -l tests.zip")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("unzip -lq /a/tests.zip")).toEqual(["/a/tests.zip"]);
+    expect(archiveReadPaths("unzip -Z1 tests.zip")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("unzip -p tests.zip testes/teste1.txt 'testes/teste 2.txt'")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("unzip -t tests.zip")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("zipinfo -1 tests.zip")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("tar -tf tests.zip")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("tar tvf tests.zip")).toEqual(["tests.zip"]);
+    expect(archiveReadPaths("tar -xOf tests.zip teste1.txt")).toEqual(["tests.zip"]);
+  });
+
+  it("is nothing that extracts to disk, writes, or does more than look", () => {
+    for (const command of [
+      "unzip tests.zip", "unzip -q tests.zip", "unzip -o tests.zip", "unzip -n tests.zip", "unzip -j tests.zip", "unzip -c tests.zip",
+      "unzip -l tests.zip -d out", "unzip -p tests.zip -x a.txt", "unzip -lp tests.zip", "unzip -l -p tests.zip", "unzip -l",
+      "unzip -p tests.zip > out.txt", "unzip -p tests.zip | sh", "unzip -l tests.zip; rm tests.zip", "unzip -d out -l tests.zip",
+      "zipinfo -M tests.zip", "zipinfo tests.zip -x a", "tar -xf tests.zip", "tar -xvf tests.zip", "tar -tf -", "tar -cf tests.zip a",
+      "tar -tf tests.zip --to-command=sh", "tar -xOf tests.zip -C /", "tar --use-compress-program=sh -tf tests.zip", "unzip -l $HOME/x.zip",
+      "zip -d tests.zip a.txt", "7z x tests.zip",
+    ]) expect(archiveReadPaths(command), command).toBeNull();
+  });
+});
+
+describe("the conversation's uploads", () => {
+  const MINE = "0b7a6d1e-3c55-4f0a-9d2b-6a1e2f3c4d5e.zip", OTHER = "5c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5.zip";
+
+  /** The upload store with this conversation's zip and another conversation's, and a boxed bot's copy of its own. */
+  function withUploads() {
+    const folder = dataFolder();
+    const store = join(folder.data, "attachments"), box = join(folder.data, "box-uploads", "iris", "t1");
+    mkdirSync(store, { recursive: true });
+    mkdirSync(box, { recursive: true });
+    for (const name of [MINE, OTHER]) writeFileSync(join(store, name), "PK zip bytes");
+    writeFileSync(join(box, MINE), "PK zip bytes");
+    const carried = carriedUploads([join(store, MINE)], store, [box]);
+    return { ...folder, store, box, carried };
+  }
+
+  it("are each carried file directly in the store or the conversation's copy, by its exact path, and nothing else", () => {
+    const { data, store, box, carried } = withUploads();
+    expect([...carried].sort()).toEqual([join(box, MINE), join(store, MINE)].map((path) => realpathSync(path)).sort());
+    expect(carriedUploads([join(data, "config.json"), "/etc/passwd", join(store, "..", "config.json"), join(store, "notes.txt"), store], store, [box]).size,
+      "a message's tag names only a stored file: no other file, folder or missing name is one").toBe(0);
+    expect(carriedUploads([`/anywhere/${OTHER}`, join(box, MINE)], store, [box]).size,
+      "a stored name somewhere else, or the copy alone, is none: only the store's own path the message names").toBe(0);
+    symlinkSync(join(data, "config.json"), join(store, "1111aaaa-2222-4333-8444-555555555555.json"));
+    expect(carriedUploads([join(store, "1111aaaa-2222-4333-8444-555555555555.json")], store).size, "a link in the store").toBe(0);
+  });
+
+  it("are read with no card by a read tool, a plain reader or a look inside the archive", () => {
+    const { data, store, box, conversation, carried } = withUploads();
+    const command = (line: string) => readsOwnFiles(data, "iris", { command: { command: line, cwd: conversation } }, carried);
+    expect(readsOwnFiles(data, "iris", { reads: [join(store, MINE)] }, carried)).toBe(true);
+    expect(readsOwnFiles(data, "iris", { reads: [join(box, MINE)] }, carried)).toBe(true);
+    expect(command(`unzip -l ${join(store, MINE)}`)).toBe(true);
+    expect(command(`unzip -p ${join(store, MINE)} testes/teste1.txt`)).toBe(true);
+    expect(command(`tar -tf ${join(store, MINE)}`)).toBe(true);
+    expect(command(`head -c 4 ${join(store, MINE)}`)).toBe(true);
+    expect(readsOwnFiles(data, "iris", { reads: [join(store, MINE)] }), "without the conversation's uploads, as before").toBe(false);
+  });
+
+  it("still ask for another conversation's upload, a way around the exact path, or any write", () => {
+    const { data, own, store, conversation, carried } = withUploads();
+    const command = (line: string, cwd = conversation) => readsOwnFiles(data, "iris", { command: { command: line, cwd } }, carried);
+    expect(readsOwnFiles(data, "iris", { reads: [join(store, OTHER)] }, carried), "another conversation's upload").toBe(false);
+    expect(command(`unzip -p ${join(store, OTHER)} a.txt`), "another conversation's upload").toBe(false);
+    expect(readsOwnFiles(data, "iris", { reads: [join(store, MINE, "..", OTHER)] }, carried), "through the carried file").toBe(false);
+    expect(readsOwnFiles(data, "iris", { reads: [join(store, "..", "config.json")] }, carried), "out of the store").toBe(false);
+    expect(command(`cat ../../../attachments/${OTHER}`), "a relative way to another upload").toBe(false);
+    expect(readsOwnFiles(data, "iris", { reads: [store] }, carried), "the whole store").toBe(false);
+    expect(command(`grep -rn x ${store}`), "the whole store").toBe(false);
+    symlinkSync(join(store, OTHER), join(own, "mine.zip"));
+    expect(command("unzip -l mine.zip", own), "a link in its own folder to another upload").toBe(false);
+    expect(readsOwnFiles(data, "paul", { reads: [join(store, OTHER)] }, carried)).toBe(false);
+    for (const line of [`unzip ${join(store, MINE)}`, `unzip -o -d /tmp/x ${join(store, MINE)}`, `cp ${join(store, MINE)} /tmp/x.zip`,
+      `rm ${join(store, MINE)}`, `sed -i 's/a/b/' ${join(store, MINE)}`, `cat ${join(store, MINE)} > ${join(store, MINE)}.txt`, `zip -d ${join(store, MINE)} a`]) {
+      expect(command(line), line).toBe(false);
+    }
+    expect(readToolPaths("Write", { file_path: join(store, MINE), content: "x" }), "a write tool names no read").toBeUndefined();
+    expect(readToolPaths("Edit", { file_path: join(store, MINE), old_string: "a", new_string: "b" })).toBeUndefined();
+    expect(readsOwnFiles(data, "iris", {}, carried), "an ask that names no read").toBe(false);
   });
 });
