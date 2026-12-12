@@ -442,6 +442,9 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   }, [more, menu]);
   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
   const veil = chrome && going?.settling === undefined ? going : null;
+  // The place being opened: by this rail's own click while one is under way (none when it went back to the place on
+  // screen), else by a switch main started elsewhere (the menu bar's Server list).
+  const openingId = clicked ? going?.id ?? null : state.switching?.id ?? null;
   const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu || homeAsk !== null;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
   if (!state.places.length) return null;
@@ -506,7 +509,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     const spread = viewHeight > strip.height + 1;
     return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width, left: spread ? strip.x : 0 }}
       className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
-      {places.length > 1 && <PlaceTabs places={shown} pending={going?.id ?? null} label={t("rail.label")} width={strip.width} style={noDrag}
+      {places.length > 1 && <PlaceTabs places={shown} pending={openingId} label={t("rail.label")} width={strip.width} style={noDrag}
         acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
         onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
         end={<div ref={moreRef} className="relative flex shrink-0 items-center gap-1">
@@ -532,7 +535,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     <ul className="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto py-1" style={noDrag}>
       {shown.map((place, at) => <li key={place.id} className="flex flex-col items-center gap-2">
         {startsGroup(shown, at) && <span role="separator" data-rail-divider className="h-px w-4 bg-hairline" />}
-        <PlaceTile place={place} canPair={canPair} pending={place.id === going?.id} onOpen={open} onMenu={openMenu} />
+        <PlaceTile place={place} canPair={canPair} pending={place.id === openingId} onOpen={open} onMenu={openMenu} />
       </li>)}
     </ul>
     <div className="relative mt-2 flex flex-col items-center gap-2 pb-3" style={noDrag} ref={moreRef}>

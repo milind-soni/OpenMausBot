@@ -21,7 +21,9 @@
 // where in its bar they may go (`rail:tabs`), main puts the rail's view there, and the rail's page draws them as tabs.
 // They show only for two places or more, and no button hides them. A page that leaves no such room (the frame turned off,
 // Linux's own title bar, an older release) has the rail at its left edge. A new document has the same few seconds to say
-// so, and the tabs stay where they were meanwhile.
+// so, counted once it has loaded, and the tabs stay where they were meanwhile. Every switch of place loads a new
+// document, whose bar says a room squeezed to nothing until it hears there are several places: the tabs keep where they
+// were through that too, so they never blink out and back on a switch.
 //
 // The person may hide it with a button on the page beside it. That page may be a Cloud or a server of their own on an
 // older release with no such button, so the rail hides only beside a document that offered one; a new document has a
@@ -39,6 +41,16 @@ export const TABS_ROOM_CSS = "[data-window-drag] [data-frame-tabs-room] { -webki
 
 /** The tallest room for the tabs a page may ask for, in its own pixels: a top bar, never a cover for the page. */
 export const TABS_ROOM_MAX_HEIGHT = 48;
+/** A room narrower than one tab, in the window's points: the bar a page draws before it has heard there are several places
+ * (WindowFrameBar's hairline, from 0.1.203 on, until its list of places arrives), not a room the tabs could stand in. */
+export const TABS_ROOM_MIN_WIDTH = 28;
+
+/** Whether a page's word for its tabs' room is a room squeezed to nothing (0 to TABS_ROOM_MIN_WIDTH wide), at its zoom. */
+export function collapsedTabsRoom(value, zoom = 1) {
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const width = typeof value?.width === "number" && Number.isFinite(value.width) ? value.width * scale : NaN;
+  return width >= 0 && width < TABS_ROOM_MIN_WIDTH;
+}
 
 /** The room a page leaves for the places' tabs along the window's top, in the window's points at the page's zoom; null
  * unless it is one. Security: the page beside may be any server's, and this places this app's own view over it. */
@@ -158,6 +170,14 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     if (shown) tellPage();
   };
   const stopTabsGrace = () => { clearTimeout(tabsGrace); tabsGrace = null; };
+  /** A document still loading has said nothing yet: its few seconds start once it has loaded. */
+  const loading = () => { try { return page()?.isLoadingMainFrame?.() === true; } catch { return false; } };
+  /** A room the page says, from its bar: one squeezed to nothing while the tabs stand in a room and there are several
+   * places to show is a bar that hasn't heard of them yet, so the tabs keep where they are (the page did say it has a bar). */
+  const roomSaid = (value, zoom) => {
+    if (tabs && several() && collapsedTabsRoom(value, zoom)) { stopTabsGrace(); return; }
+    placeTabs(readTabsRoom(value, zoom));
+  };
   /** The tabs go where the document beside said, or to the window's left edge as the rail (null). */
   const placeTabs = (next) => {
     stopTabsGrace();
@@ -172,12 +192,12 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
   };
   const awaitTabs = () => {
     stopTabsGrace();
-    tabsGrace = setTimeout(() => placeTabs(null), RAIL_OFFER_GRACE_MS);
+    tabsGrace = setTimeout(() => (loading() ? awaitTabs() : placeTabs(null)), RAIL_OFFER_GRACE_MS);
   };
   /** A framed window stays framed while the next document has its few seconds to say it draws the frame too. */
   const awaitFrame = () => {
     clearTimeout(frameGrace);
-    frameGrace = framed ? setTimeout(() => frameDrawn(false), RAIL_OFFER_GRACE_MS) : null;
+    frameGrace = framed ? setTimeout(() => (loading() ? awaitFrame() : frameDrawn(false)), RAIL_OFFER_GRACE_MS) : null;
   };
   /** The page beside the rail has another document, or lost the one it had. */
   const nextDocument = () => {
@@ -333,7 +353,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       });
       ipcMain.handle("rail:tabs", (event, room) => {
         if (!pageBeside(event)) throw new Error("rail:tabs is only available to the page beside the window's rail");
-        placeTabs(readTabsRoom(room, win.webContents.getZoomFactor?.() ?? 1));
+        roomSaid(room, win.webContents.getZoomFactor?.() ?? 1);
       });
     },
     /** The page beside the rail wears this skin: the rail's page wears it now, and whenever it loads again, unless that

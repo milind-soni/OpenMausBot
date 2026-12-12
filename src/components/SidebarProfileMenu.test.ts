@@ -13,6 +13,7 @@ import {
   profileInitials,
   profileMenuItems,
   railFootBeside,
+  switchPlaceOffered,
   resetsIn,
   simpleUpdateTop,
   accountDot,
@@ -401,6 +402,14 @@ describe("Announcements in the profile menu", () => {
     expect(beside({ onAct: noop }, true, true), "the phone's avatar").toBe(false);
     vi.stubGlobal("window", { ogb: { rail: { onAct: noop } } });
     try { expect(railFootBeside(true, false, true), "the places are tabs in the top bar, which have no foot").toBe(false); } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("keeps Switch place while the places are tabs in the top bar, so there is a second way to switch; not beside the rail at the window's edge", () => {
+    const add = { cloud: false, link: false, address: false };
+    expect(switchPlaceOffered({ places: [], add }), "no rail: the menu switches").toBe(true);
+    expect(switchPlaceOffered({ places: [], add, beside: true }), "the rail at the window's edge switches").toBe(false);
+    expect(switchPlaceOffered({ places: [], add, beside: true, tabs: true }), "tabs in the top bar").toBe(true);
+    expect(switchPlaceOffered({ places: [{ id: "local", name: "", color: null, kind: "computer", opens: true }], add }), "a rail drawn on the page").toBe(false);
   });
 
   it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {

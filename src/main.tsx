@@ -18,6 +18,7 @@ import { PairPage, TeamLeftPage } from "./pair/PairPage";
 import { TEAM_LEFT_REFUSAL } from "../shared/cloud-hints";
 import { HomeScreen, SignedOutAtHome } from "./components/HomeScreen";
 import { PageBoundary } from "./components/PageBoundary";
+import { PageFrame } from "./components/PageFrameBar";
 import { endedBeforeReload, forgetEndedSession } from "./lib/session-ended";
 import { signInGateShown } from "./lib/sign-in-gate";
 import { startDesktopLaunchMarks } from "./lib/launch-marks";
@@ -52,23 +53,27 @@ if (appPage) startDesktopLaunchMarks();
 const teamName = () => serverFetch("/.well-known/openmausbot/environment").then((res) => res.json() as Promise<{ label?: unknown; capabilities?: { cloudTeam?: unknown } }>)
   .then((descriptor) => (descriptor.capabilities?.cloudTeam === true && typeof descriptor.label === "string" ? descriptor.label : null), () => null);
 
+/** A page that stands in for the app in the desktop window (waking, signing in, pairing): it keeps the window frame's top
+ * bar, so the places' tabs stay where the app's page had them. */
+const framed = (page: React.ReactNode): React.ReactNode => <PageFrame>{page}</PageFrame>;
+
 async function chooseRoot(): Promise<React.ReactNode> {
   const home = window.ogb?.home;
   await pageLanguage;
-  if (location.pathname === "/home" && home) return <HomeScreen bridge={home} manage={window.ogb?.cloudPlan?.manage} />;
+  if (location.pathname === "/home" && home) return framed(<HomeScreen bridge={home} manage={window.ogb?.cloudPlan?.manage} />);
   if (location.pathname === "/pair") {
     const signIn = takeBrowserSignInFromLocation();
     if (signIn) {
       const preview = await previewBrowserSignIn(signIn);
-      return preview ? <BrowserSignInPage credential={signIn} owner={preview.owner} team={preview.team} /> : <PairPage initialCode={null} reason={t("pair.browser.signInFailed")} />;
+      return framed(preview ? <BrowserSignInPage credential={signIn} owner={preview.owner} team={preview.team} /> : <PairPage initialCode={null} reason={t("pair.browser.signInFailed")} />);
     }
-    return <PairPage initialCode={takePairingCodeFromLocation()} initialEmail={takeInvitedEmailFromLocation()} />;
+    return framed(<PairPage initialCode={takePairingCodeFromLocation()} initialEmail={takeInvitedEmailFromLocation()} />);
   }
   const session = await readSessionState();
   if (session.kind === "unauthenticated") {
     if (session.errorKey === "serverError.auth.teamLeft" || session.error === TEAM_LEFT_REFUSAL) {
       signInGateShown("team_left");
-      return <TeamLeftPage team={await teamName()} />;
+      return framed(<TeamLeftPage team={await teamName()} />);
     }
     const ended = endedBeforeReload();
     signInGateShown(ended ? "session_ended" : "signed_out");
@@ -79,13 +84,13 @@ async function chooseRoot(): Promise<React.ReactNode> {
         reasonKey={ended ? undefined : session.errorKey}
       />
     );
-    return home ? <SignedOutAtHome bridge={home} fallback={pair} /> : pair;
+    return framed(home ? <SignedOutAtHome bridge={home} fallback={pair} /> : pair);
   }
   forgetEndedSession();
   if (session.kind === "session") rememberTeamSignIn(session.teamSignIn);
   if (session.kind === "loopback" && session.trust === "service") {
     signInGateShown("service_trust");
-    return <PairPage initialCode={null} reason={t("pair.serviceTrust")} />;
+    return framed(<PairPage initialCode={null} reason={t("pair.serviceTrust")} />);
   }
   if (location.pathname === "/desktop-viewer") {
     const { DesktopViewer } = await import("./components/DesktopViewer");
