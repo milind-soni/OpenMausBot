@@ -5,8 +5,9 @@ import { holdOnScreen } from "@/lib/hold-on-screen";
 import { t } from "@/lib/i18n";
 import {
   departmentsIn,
+  hierarchicalSidebarSections,
   mergeSectionOrder,
-  moveSection,
+  moveHierarchicalSection,
   orderedSidebarSections,
   placeSection,
   sameSectionOrder,
@@ -35,7 +36,7 @@ const SECTION_DRAG_TYPE = "application/x-openmausbot-sidebar-section";
  * heading to reorder them. Simple and Advanced each keep their own order, so a move in one leaves the other as it was.
  * With `departments`, the departments among them follow the workspace's order, the same on every device, and a move
  * saves it there; the built-in sections keep this device's places. */
-export function useSidebarSections({ simple, rail, density, query, label, sidebarRef, departments = null }: {
+export function useSidebarSections({ simple, rail, density, query, label, sidebarRef, departments = null, parents = {} }: {
   simple: boolean;
   rail: boolean;
   density: SidebarDensity;
@@ -43,6 +44,7 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
   label: (id: string) => string;
   sidebarRef: RefObject<HTMLElement | null>;
   departments?: DepartmentOrder | null;
+  parents?: Readonly<Record<string, string>>;
 }) {
   const [collapsedIds, setCollapsedIds] = useState<string[]>(() => loadCollapsedSections());
   const [savedOrder, setSavedOrder] = useState<string[]>(() => loadSectionOrder());
@@ -110,7 +112,9 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
     },
     arrange(natural: string[]) {
       const orderedIds = shared(orderedSidebarSections(natural, savedOrder));
-      const sectionIds = ownOrder ? shared(simpleOrderedSections(orderedIds, simpleOrder)) : orderedIds;
+      const flatIds = ownOrder ? shared(simpleOrderedSections(orderedIds, simpleOrder)) : orderedIds;
+      const hierarchy = hierarchicalSidebarSections(flatIds, parents, interactive ? collapsedIds : []);
+      const sectionIds = hierarchy.ids;
       const reorder = (id: string, next: string[]) => {
         if (sameSectionOrder(next, sectionIds)) return;
         const saved = ownOrder ? simpleOrder : savedOrder;
@@ -125,6 +129,7 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       };
       return {
         sectionIds,
+        depth: hierarchy.depth,
         header: (id: string) => ({
           reorderable: interactive && sectionIds.length > 1,
           dragging: draggingId === id,
@@ -136,7 +141,7 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
             setDraggingId(id);
           },
           onDragEnd: resetDrag,
-          onMove: (direction: -1 | 1) => reorder(id, moveSection(sectionIds, id, direction)),
+          onMove: (direction: -1 | 1) => reorder(id, moveHierarchicalSection(flatIds, parents, id, direction)),
         }),
         zone: (id: string) => ({
           onDragOver: (event: DragEvent<HTMLElement>) => {

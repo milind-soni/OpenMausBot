@@ -175,6 +175,7 @@ describe("per-department people & coordination helpers", () => {
 
   it("filters departmentMeta for restricted members", () => {
     const meta: DepartmentMetaSnapshot = {
+      parents: { Engineering: "Finance", Design: "Engineering", Sales: "Design" },
       members: {
         Engineering: normalizeDepartmentPeople([{ name: "Maya" }]),
         Finance: normalizeDepartmentPeople([{ name: "Pat" }]),
@@ -189,6 +190,7 @@ describe("per-department people & coordination helpers", () => {
     };
     const filtered = filterDepartmentMeta(meta, new Set(["Engineering", "Design"]));
     expect(Object.keys(filtered.members)).toEqual(["Engineering"]);
+    expect(filtered.parents).toEqual({ Design: "Engineering" });
     expect(filtered.coordination.links).toEqual([["Design", "Engineering"]]);
     expect([filtered.coordination.reach, filtered.ruleFloor], "someone who sees some departments sees the team's rule").toEqual(["chiefs", "closed"]);
   });
@@ -359,5 +361,17 @@ describe("cross-department visibility & SSE frame filtering", () => {
     expect(frame?.kind).toBe("departmentMeta");
     const filteredMeta = frame?.departmentMeta as DepartmentMetaSnapshot | undefined;
     expect(Object.keys(filteredMeta?.members ?? {})).toEqual(["Engineering"]);
+  });
+
+  it("keeps visible parent endpoints in live metadata even when they have no people or links", () => {
+    const bots = [
+      { id: "root-bot", threadId: "root", section: "Root", visibility: { people: ["eng@acme.com"] } },
+      { id: "leaf-bot", threadId: "leaf", section: "Leaf", visibility: { people: ["eng@acme.com"] } },
+    ];
+    const visible = new VisibleSet(bots, [], { kind: "member", email: "eng@acme.com" });
+    const frame = frameForMember({ kind: "departmentMeta", departmentMeta: { parents: { Leaf: "Root" }, members: {}, coordination: { enabled: false, mode: "all" } } },
+      { visible, webhook: () => undefined, freshBot: () => undefined, freshGroup: () => undefined }, { bots: new Set(), groups: new Set() });
+    const departmentMeta = frame?.departmentMeta as DepartmentMetaSnapshot;
+    expect(departmentMeta.parents).toEqual({ Leaf: "Root" });
   });
 });

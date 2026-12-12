@@ -50,6 +50,33 @@ afterEach(() => {
 });
 
 describe("a department's dialogs", () => {
+  it("creates a child under the requested parent and moves a department from its rename dialog", async () => {
+    draw(createElement(TeamDialog, { key: "create", parent: "Marketing", onClose: () => {} }));
+    const name = document.querySelector<HTMLInputElement>("input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Pediatrics");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Create department")!.click(); });
+    expect(fixture.calls[0]).toEqual(["/api/sidebar-sections", { name: "Pediatrics", botIds: [], parent: "Marketing" }]);
+
+    fixture.state = { ...acme(), sections: ["Marketing", "Engineering", "Leaf"], departmentMeta: { members: {}, coordination: { enabled: false, mode: "all" }, parents: { Engineering: "Marketing", Leaf: "Engineering" } } } as AppState;
+    fixture.calls.length = 0;
+    draw(createElement(TeamDialog, { key: "rename", section: "Engineering", rename: true, onClose: () => {} }));
+    const select = document.querySelector<HTMLSelectElement>("select[data-select-native]")!;
+    const trigger = document.querySelector<HTMLButtonElement>('[data-select-trigger][aria-label="Move to department"]')!;
+    expect([...select.options].map(option => option.value)).toEqual(["", "Marketing"]);
+    expect(select.value).toBe("Marketing");
+    expect(select.getAttribute("aria-hidden")).toBe("true");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
+    act(() => trigger.click());
+    const rootOption = document.querySelector<HTMLElement>('[role="option"][data-value=""]')!;
+    act(() => rootOption.click());
+    expect(select.value).toBe("");
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Save name")!.click(); });
+    expect(fixture.calls[0]).toEqual(["/api/sidebar-sections?section=Engineering", { name: "Engineering", parent: null }]);
+  });
+
   it("offer every bot but the person's own MausBot, as square checkboxes, with no warning and no General", () => {
     draw(createElement(TeamDialog, { section: "Marketing", onClose: () => {} }));
     const boxes = [...document.querySelectorAll<HTMLElement>('[role="checkbox"]')];
@@ -62,6 +89,16 @@ describe("a department's dialogs", () => {
     draw(createElement(TeamDialog, { onClose: () => {} }));
     expect([...document.querySelectorAll('[role="checkbox"]')].map((box) => box.getAttribute("aria-label"))).toEqual(["Seedling", "Forge"]);
     expect(text()).not.toContain("changes who they can work with");
+  });
+
+  it("does not reverse another client's parent move when the parent control was untouched", async () => {
+    fixture.state = { ...acme(), departmentMeta: { members: {}, coordination: { enabled: false, mode: "all" }, parents: { Engineering: "Marketing" } } } as AppState;
+    draw(createElement(TeamDialog, { key: "rename-stable", section: "Engineering", rename: true, onClose: () => {} }));
+    const current = fixture.state as AppState;
+    fixture.state = { ...current, departmentMeta: { ...current.departmentMeta, parents: { Engineering: "Sales" } } };
+    draw(createElement(TeamDialog, { key: "rename-stable", section: "Engineering", rename: true, onClose: () => {} }));
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Save name")!.click(); });
+    expect(fixture.calls[0]).toEqual(["/api/sidebar-sections?section=Engineering", { name: "Engineering" }]);
   });
 
   it("New bot closes the department's dialog and makes the bot in that department, with no dialog left behind", () => {

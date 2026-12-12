@@ -7,7 +7,7 @@ import { rosterOrEmpty } from "./registry-stop.ts";
 import { parseToolScope, toolScopeWidens } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
-import { ensureSections, readSections, changeEmptySection, reorderSectionNames } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
+import { ensureSections, ensureSectionWithParent, readSections, changeEmptySection, reorderSectionNames, sectionChildren, setSectionParent } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
@@ -641,7 +641,7 @@ export class Store {
 
   get sections(): string[] { return readSections(); } /** A stable partial reorder of the departments (reorderSectionNames); null, and nothing changes, for a refused list. */
   reorderSections(names: readonly string[], first = false): string[] | null { const changed = reorderSectionNames(names, first); if (changed === null) return null; if (changed) this.emit({ type: "sections" }); return this.sections; }
-  private rememberSections(names: (string | undefined)[]) {
+  moveSection(name: string, parent?: string | null): string | undefined { if (!this.sections.includes(name)) return "No such department"; const error = setSectionParent(name, parent); if (!error) this.emit({ type: "sections" }); return error; } private rememberSections(names: (string | undefined)[]) {
     try {
       const added = ensureSections(names); // a name an older save left unregistered at startup is not a new department
       if (added.length) { this.emit({ type: "sections" }); if (!this.registeringInitialSections) grantNewDepartments(this, added); }
@@ -651,11 +651,11 @@ export class Store {
     }
   }
 
-  renameSection(name: string, nextName: string, computers?: TeamComputers): string | undefined {
+  renameSection(name: string, nextName: string, computers?: TeamComputers, parent?: string | null): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
     nextName = nextName.trim();
     if (!nextName || nextName.length > 60 || [...nextName].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return "Department name must be 1 to 60 characters without control characters";
-    if (name === nextName) return undefined;
+    if (name === nextName) return parent === undefined ? undefined : this.moveSection(name, parent);
     if (this.sections.includes(nextName) || computers?.forSection(nextName)) return "A department with that name already exists";
     const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
@@ -664,7 +664,7 @@ export class Store {
       return "Stop this department's active work before renaming it";
     }
     // Removing an empty identity revokes its old grants, so recreating it cannot restore access.
-    if (!members.length && !rooms.length && !computers?.forSection(name)) return this.changeEmptySection(name, nextName);
+    if (!members.length && !rooms.length && !computers?.forSection(name)) return this.changeEmptySection(name, nextName, parent);
     const nextBots = this.bots.map(bot => ({ ...bot,
       ...(members.includes(bot) ? { section: nextName } : {}),
       ...(bot.managedSections ? { managedSections: [...new Set(bot.managedSections.map(section => sectionKey(section) === name ? nextName : section))] } : {}),
@@ -676,7 +676,7 @@ export class Store {
       this.saveBots(nextBots, false);
       this.saveGroups(nextGroups, false);
       computerChanged = computers?.renameSection(name, nextName) ?? false;
-      changeEmptySection(name, nextName);
+      changeEmptySection(name, nextName, parent);
     } catch (error) {
       this.saveBots(this.bots, false);
       this.saveGroups(this.groups, false);
@@ -692,15 +692,15 @@ export class Store {
     return undefined;
   }
 
-  changeEmptySection(name: string, nextName: string | null): string | undefined {
+  changeEmptySection(name: string, nextName: string | null, parent?: string | null): string | undefined {
     if (!this.sections.includes(name)) return "No such department";
-    if ([...this.bots, ...this.groups].some((record) => sectionKey(record.section) === name)) {
+    if (nextName === null && sectionChildren(name).length) return "Move or delete this department's sub-departments first"; if ([...this.bots, ...this.groups].some((record) => sectionKey(record.section) === name)) {
       return "Move all bots (including archived bots) and group chats out of this department first";
     }
     if (nextName !== null && nextName !== name && this.sections.includes(nextName)) {
       return "A department with that name already exists";
     }
-    if (nextName === name) return undefined;
+    if (nextName === name && parent === undefined) return undefined;
     const revoked = this.bots.filter((bot) => bot.managedSections?.some((section) => sectionKey(section) === name));
     if (revoked.length) {
       const grants = new Map(revoked.map((bot) => [bot.id, bot.managedSections!.filter((section) => sectionKey(section) !== name)]));
@@ -709,14 +709,14 @@ export class Store {
       for (const bot of revoked) bot.managedSections = grants.get(bot.id)!;
       for (const bot of revoked) this.emit({ type: "bot", botId: bot.id });
     }
-    changeEmptySection(name, nextName);
+    changeEmptySection(name, nextName, parent);
     this.emit({ type: "sections" });
     return undefined;
   }
 
   deleteSection(name: string): string | undefined {
     if (!name || !this.sections.includes(name)) return "No such department";
-    const members = this.bots.filter(bot => sectionKey(bot.section) === name);
+    if (sectionChildren(name).length) return "Move or delete this department's sub-departments first"; const members = this.bots.filter(bot => sectionKey(bot.section) === name);
     const rooms = this.groups.filter(group => sectionKey(group.section) === name);
     if (members.some(bot => bot.busy || bot.tasks?.some(task => task.busy)) || rooms.some(group => group.busyBotId)) {
       return "Stop this department's active work before deleting it";
@@ -1521,6 +1521,7 @@ export class Store {
   setBotsSection(
     botIds: string[],
     section: string,
+    parent?: string | null,
   ): { ok: true; bots: BotRecord[] } | { ok: false; reason: "unavailable" | "chief-conflict" } {
     const ids = [...new Set(botIds)];
     const targets = ids.map((id) => this.own(id));
@@ -1542,15 +1543,14 @@ export class Store {
       if (JSON.stringify(next) !== JSON.stringify(bot)) changedIds.add(bot.id);
       return next;
     });
-    if (changedIds.size) {
-      this.saveBots(nextBots);
-      for (const bot of this.bots) {
-        const patch = patches.get(bot.id);
-        if (patch) Object.assign(bot, patch);
+    const knownSection = this.sections.includes(targetSection); if (parent !== undefined) { const error = ensureSectionWithParent(targetSection, parent); if (error) throw new Error(error); }
+    try { if (parent !== undefined && !knownSection) grantNewDepartments(this, [targetSection]);
+      if (changedIds.size) { this.saveBots(nextBots);
+        for (const bot of this.bots) Object.assign(bot, patches.get(bot.id) ?? {});
+        for (const botId of changedIds) this.emit({ type: "bot", botId });
       }
-      for (const botId of changedIds) this.emit({ type: "bot", botId });
-    }
-    this.rememberSections([targetSection]);
+    } catch (error) { if (parent !== undefined && !knownSection) changeEmptySection(targetSection, null); throw error; }
+    if (parent === undefined) this.rememberSections([targetSection]); else this.emit({ type: "sections" });
     return { ok: true, bots: ids.map((id) => this.own(id)!) };
   }
 

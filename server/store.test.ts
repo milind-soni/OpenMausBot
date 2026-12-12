@@ -22,7 +22,7 @@ import { hasTeamAuthority } from "./peer-roster.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import { Store, toWireTask, type BotRecord, type Message } from "./store.ts";
 import type { TeamSetupRequest } from "../shared/team-setup.ts";
-import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "./section-context.ts";
+import { SECTION_CONTEXTS_FILE, readSectionContext, sectionLineage, writeSectionContext } from "./section-context.ts";
 import { TeamComputers } from "./team-computers.ts";
 import { allowsTool } from "../shared/tool-scope.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
@@ -329,6 +329,22 @@ describe("Store", () => {
     expect(readSectionContext("")?.text).toBe("General brief");
     restored.createBot({ section: "Studio" });
     expect(restored.bot(chief.id)?.managedSections).toEqual(["Other"]);
+  });
+
+  it("moves departments without moving their bots and refuses to delete a parent with children", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ section: "Leaf" });
+    store.setBotsSection([], "Root");
+    store.setBotsSection([], "Other");
+    expect(store.moveSection("Leaf", "Root")).toBeUndefined();
+    expect(store.bot(bot.id)?.section).toBe("Leaf");
+    expect(sectionLineage("Leaf")).toEqual(["Root", "Leaf"]);
+    expect(store.deleteSection("Root")).toMatch(/sub-departments/);
+    expect(store.moveSection("Root", "Leaf")).toMatch(/cannot be moved/);
+    expect(store.moveSection("Leaf", "Other")).toBeUndefined();
+    expect(sectionLineage("Leaf")).toEqual(["Other", "Leaf"]);
+    expect(store.deleteSection("Root")).toBeUndefined();
+    expect(sectionLineage("Leaf")).toEqual(["Other", "Leaf"]);
   });
 
   it("refuses active work and Chief conflicts without silently demoting a Chief", () => {

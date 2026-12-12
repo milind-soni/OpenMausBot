@@ -84,7 +84,7 @@ const row = (id: string) => rows().find((props) => props.bot.id === id)!;
 const listed = () => rows().map((props) => props.bot.id);
 const sections = () => render().map((node) => node.props["data-sidebar-section-id"]).filter(Boolean);
 const section = (id: string) => render().find((node) => node.props["data-sidebar-section-id"] === id)!.props as unknown as {
-  onDragOver: (event: unknown) => void; onDrop: (event: unknown) => void; children: ReactNode;
+  onDragOver: (event: unknown) => void; onDrop: (event: unknown) => void; children: ReactNode; style?: { marginInlineStart?: number };
 };
 const headers = () => render().filter((node) => node.type === SidebarSectionHeader).map((node) => node.props as unknown as HeaderProps);
 const header = (name: string) => headers().find((props) => props.name === name)!;
@@ -144,6 +144,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Simple's sidebar before anyone drags", () => {
+  it("keeps deep department rows inside the icon rail without losing expanded indentation", () => {
+    const names = Array.from({ length: 12 }, (_, index) => `D${index}`);
+    fixture.state = { ...fixture.state, sections: names, departmentMeta: { members: {}, coordination: { enabled: false, mode: "all" },
+      parents: Object.fromEntries(names.slice(1).map((name, index) => [name, names[index]])) } } as AppState;
+    fixture.storage.set(SIDEBAR_DENSITY_KEY, "avatars");
+    expect(section(userSectionId("D11")).style).toBeUndefined();
+    fixture.storage.clear();
+    expect(section(userSectionId("D11")).style?.marginInlineStart).toBe(88);
+  });
+
   it("looks as it did: the same sections and rows, nothing marked, each row ready to drag", () => {
     expect(sections()).toEqual([BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId("Work")]);
     expect(listed()).toEqual(["atlas", "bea", "cleo", "dodo", "echo"]);
