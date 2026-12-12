@@ -49,7 +49,7 @@ export const SETTINGS_PLACES = [
   {"id":"other-computers","path":"Settings → Devices → Private network → Let my other computers connect","words":["tailscale","other computers","another computer","other computer","my other computer","your other computers","computer","computers","laptop","desktop","mac","pc","share","tailnet","connect to another computer","connect to a server"],"only":"the desktop app, on this computer's own page"},
   {"id":"https-address","path":"Settings → Devices → How your phone reaches this computer → HTTPS address","words":["https","web address","https address"],"advanced":true,"only":"the desktop app, on this computer's own page"},
   {"id":"domain","path":"Settings → (the place's own name, at the top) → Address","words":["domain","dns","https","custom domain"],"advanced":true,"only":"a Cloud's or server's own page"},
-  {"id":"sidebar-color","path":"Settings → (the place's own name, at the top) → In the sidebar → Sidebar color","words":["color","colour","tint","cloud color"]},
+  {"id":"sidebar-color","path":"Settings → (the place's own name, at the top) → In the sidebar → Icon color","words":["color","colour","tint","cloud color"]},
   {"id":"sidebar-picture","path":"Settings → (the place's own name, at the top) → In the sidebar → Sidebar picture","words":["wallpaper","background","sidebar image","picture","banner","image"]},
   {"id":"show-helper","path":"Settings → (the place's own name, at the top) → In the sidebar → Show the helper in the sidebar","words":["helper","starter","default bot"]},
   {"id":"providers","path":"Settings → AI → Providers","words":["ollama","lm studio","local model","model providers","models","engines","claude","codex","sign in","subscription","cli","kimi","cursor","hidden providers","unhide"]},

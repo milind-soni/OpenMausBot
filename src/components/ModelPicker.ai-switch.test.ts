@@ -47,6 +47,8 @@ let root: Root;
 const trigger = () => host.querySelector<HTMLButtonElement>('[data-tour="model"]')!;
 const buttonNamed = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
   .find((button) => button.getAttribute("aria-label") === name || button.textContent?.includes(name));
+/** Simple's Switch AI opens on its page of AIs: Codex there picks its own model, GPT-5.6. */
+const codexAi = () => document.querySelector<HTMLButtonElement>('[data-simple-ai="codex"]');
 
 beforeEach(() => {
   fixture.advanced = true;
@@ -138,7 +140,7 @@ describe("the header model chip and Switch AI", () => {
         noteRuntimeTurn({ type: "turn.started", threadId: "thread-1", turnId: "turn-1" });
         show(busyBot);
         act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
-        act(() => buttonNamed("GPT-5.6")!.click());
+        act(() => codexAi()!.click());
         await wait(0);
         noteRuntimeTurn({ type: "turn.completed", threadId: "thread-1", turnId: "turn-1" });
         show({ ...busyBot, busy: false });
@@ -148,7 +150,7 @@ describe("the header model chip and Switch AI", () => {
       async idle() {
         show({ ...busyBot, busy: false });
         act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
-        act(() => buttonNamed("GPT-5.6")!.click());
+        act(() => codexAi()!.click());
         await wait(0);
       },
     };
@@ -168,7 +170,7 @@ describe("the header model chip and Switch AI", () => {
     const { ModelRows } = await import("./bot-panel/DetailsTab");
     act(() => root.render(createElement(ModelRows, { bot: { ...busyBot, busy: false }, show: "model" })));
     act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
-    act(() => buttonNamed("GPT-5.6")!.click());
+    act(() => codexAi()!.click());
     // Through the store, as any pick: shown at once, and a message sent next waits for the save.
     expect(saved()).toEqual([]);
     expect(actions("setModel")).toEqual([expect.objectContaining({ threadId: "thread-1", updateBotDefault: true,
@@ -183,7 +185,7 @@ describe("the header model chip and Switch AI", () => {
     fixture.bots = [bot];
     act(() => root.render(createElement(ModelRows, { bot, show: "model" })));
     act(() => requestAiSwitch({ botId: "maus", threadId: "thread-1", turnId: "turn-1", place: "panel" }));
-    act(() => buttonNamed("GPT-5.6")!.click());
+    act(() => codexAi()!.click());
     act(() => buttonNamed("Switch with Ask")!.click());
     expect(actions("setModel")).toEqual([expect.objectContaining({ updateBotDefault: true, resetApprovalToAsk: true, orChatAlone: { ask: false, name: "Maus" } })]);
   });
