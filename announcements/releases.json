@@ -1,8 +1,81 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-12-10T13:05:44Z",
+  "updatedAt": "2026-12-11T19:36:20Z",
   "releases": [
+    {
+      "version": "0.1.203",
+      "date": "2026-12-11T19:35:29Z",
+      "sections": [
+        {
+          "title": "Fixes",
+          "items": [
+            "**Place tabs in the title bar take clicks again.** In 0.1.202 a click on a tab did nothing."
+          ]
+        },
+        {
+          "title": "Places and bots",
+          "items": [
+            "**A Cloud bot opened in place is the whole bot,** with its settings and skills.",
+            "**Drag a conversation into a folder** in the sidebar.",
+            "**A wait's follow-up can use the lent computer** when you set it in your own chat."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.1.202",
+      "date": "2026-12-11T17:24:00Z",
+      "sections": [
+        {
+          "title": "Routines",
+          "items": [
+            "**Repeating routines keep one conversation:** each run continues the previous run's thread instead of opening a new one.",
+            "**A routine can use its own model,** under More options in the routine editor."
+          ]
+        },
+        {
+          "title": "Places and the window",
+          "items": [
+            "**Places are tabs in the title bar** on macOS and Windows when you have two or more.",
+            "**Plan & billing, Announcements and Help** are in the account menu."
+          ]
+        },
+        {
+          "title": "Chats and bots",
+          "items": [
+            "**Files a bot attaches in one turn show as one card.**",
+            "**The sidebar marks closed conversations** and ones running on a different model from their bot.",
+            "**A bot's Model and Reasoning settings change the bot,** and rooms follow its model.",
+            "**Older Claude models** (Opus 4.8 to 4.5, Sonnet 4.6) are under Show all.",
+            "**Calls let you choose the pause** before your turn ends.",
+            "**Simple mode's first screen has a language picker.**",
+            "**No daily image limit.**"
+          ]
+        },
+        {
+          "title": "Cloud and MCP",
+          "items": [
+            "**The MausBot MCP link keeps working** after a move to My Cloud and back.",
+            "**MCP servers on the newest protocol version work,** and their errors say what went wrong.",
+            "**Bringing a big My Cloud home** exports as a job and retries gently.",
+            "**Team members who aren't admins** can sign in with their own Claude account."
+          ]
+        },
+        {
+          "title": "Before you update",
+          "items": [
+            "**Existing repeating routines switch to one conversation once.** Untick Keep one conversation per routine on any that should start fresh."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**Many small fixes** across skills, email drafts, the composer, Windows dictation, LM Studio and Codex."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.201",
       "date": "2026-12-10T13:05:12Z",
@@ -1128,127 +1201,6 @@
             "Devin catalogs with more than 128 models are listed in full.",
             "A tool call with unreadable arguments no longer breaks the next turn on chat-engine bots.",
             "Thirteen small reliability fixes in charts, memory, MCP sign-in and tool lists, webhooks, research and settings backups."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.166",
-      "date": "2026-11-17T10:21:08Z",
-      "sections": [
-        {
-          "title": "Publish sites and apps",
-          "items": [
-            "**Sites a bot publishes to your Netlify account are public by default.** Anyone with the link can open them, even when your Netlify team protects new sites. Ask for a private site and the bot keeps it private, and remembers that choice.",
-            "**A live preview in the chat.** When a bot publishes one of your sites or pages, its reply shows a small live preview with Open and Open in browser."
-          ]
-        },
-        {
-          "title": "Fewer tokens, same rules",
-          "items": [
-            "**Each request carries less fixed text:** a new bot's built-in instructions are about 18% smaller and a Chief's about 15%, with every rule kept. Some tools are now loaded only when needed, and text that rarely changes is cached instead of re-sent."
-          ]
-        },
-        {
-          "title": "Settings you can find",
-          "items": [
-            "**Every \"Settings → …\" the app and its bots mention is a real place**, in every language that has it."
-          ]
-        },
-        {
-          "title": "Chat and sidebar",
-          "items": [
-            "**The chat header and sidebar are easier to read:** the open conversation reads as selected, a red dot marks a bot whose last turn failed, a bot's other threads are one tap away in Simple mode, and department lines get a clearer mark.",
-            "**A context button** in the message box shows what fills the window, with Compact and Start fresh.",
-            "**Pinned messages move into a header menu; pages end at the message box and open from a clean card.**",
-            "**Read this aloud** appears in a message's hover bar once a voice is set up.",
-            "**Chats get titles automatically.**"
-          ]
-        },
-        {
-          "title": "Bots and rooms",
-          "items": [
-            "**Room jobs run side by side by default**, and you can choose how many turns each member takes, with the last one marked final.",
-            "**A bot can be limited to chosen accounts of a connected app**, and app shortcuts name the allowed account.",
-            "**Save a working bot's MCP servers and tool selection**, and change the site of a saved login.",
-            "**At a usage limit, a bot switches only to a backup you chose**; otherwise it waits for the reset.",
-            "**The first reply starts without waiting for slow MCP servers**, and chat-engine turns no longer stop at 64 steps.",
-            "**Call stays available while a bot is working.**",
-            "**On a self-hosted server, each person can choose the name they go by.**"
-          ]
-        },
-        {
-          "title": "Under the hood",
-          "items": [
-            "**Saving bots and chats goes through one store layer**, the first step towards keeping chats as database rows.",
-            "Fixes from today's merges."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.165",
-      "date": "2026-11-16T19:04:47Z",
-      "sections": [
-        {
-          "title": "Bots work on your computer, simply",
-          "items": [
-            "**New bots on the Mac and Windows app work on This computer by default.** The choices now say plainly what they mean: This computer uses your files and apps; a Private desktop can't see your files; Browser is websites only.",
-            "**A bot offers the switch itself.** When a task needs your own files and the bot isn't on This computer, it says so in one line and switches with one tap, then carries on. No more hunting for settings that don't exist.",
-            "**Bots on API models (OpenRouter, Groq, local models…) can read and save files on This computer**, not only drive the screen. Your approval level decides what is asked.",
-            "**Windows: the computer tools start reliably.** They no longer drop out of a turn when they take a few seconds to start."
-          ]
-        },
-        {
-          "title": "Chat runs the app for you",
-          "items": [
-            "**Bots name only real places in Settings**, and can look them up.",
-            "**Sign in to Claude, ChatGPT or Antigravity from the chat**, with a card you complete yourself.",
-            "**A failed reply offers Switch model** when your AI is out of credit, at a limit or overloaded, and the bot mentions the fix once when it keeps happening."
-          ]
-        },
-        {
-          "title": "Spending stays under control",
-          "items": [
-            "**Optional day and month caps** for the whole server and for each bot, on every edition.",
-            "**Automations that keep failing slow down** instead of retrying in a loop, and the Chief is woken at most a few times an hour about problems.",
-            "**Unattended work has limits**: hand-offs and runs nobody started can't renew their budget on failure or run without end.",
-            "**Always allow sticks.** Five causes of being asked again are fixed.",
-            "**Pause every bot** from one menu item."
-          ]
-        },
-        {
-          "title": "Many bots on one server",
-          "items": [
-            "**Faster with many bots**: saves are coalesced and much less is sent to the app per turn; a finished turn reads only its own work.",
-            "**Servers wait for room** instead of failing with \"EAGAIN\" when they're close to their process limit, and say so plainly.",
-            "**Browsers are capped** to what the server can run, and idle ones close only when room is needed.",
-            "**No leftover processes** after a stop or a crash; adding a bot no longer restarts the others.",
-            "**Crash handling**: a crash restarts cleanly and interrupted turns run again.",
-            "**Docker and Cloud images bring their own init**, so finished processes are reaped."
-          ]
-        },
-        {
-          "title": "Your places together",
-          "items": [
-            "**Bots on your computer and on My Cloud can work together**: hand work across, see each other's bots, and share rooms with members from both."
-          ]
-        },
-        {
-          "title": "Connected apps",
-          "items": [
-            "**Google Drive and other apps can take a file from your computer**: uploads now work, and the approval card lists each file."
-          ]
-        },
-        {
-          "title": "Settings and fixes",
-          "items": [
-            "**Change an OpenAI-compatible provider's Base URL** in place (your key is asked again only when the server changes).",
-            "**This Mac opens after a restart** even when the Mac's network name changed.",
-            "**Automations**: an occurrence ledger with catch-up and a watchdog for lost turns; a one-time schedule can continue its conversation.",
-            "**Live calls**: each bot can have its own voice; a custom OpenAI-compatible endpoint can be a provider.",
-            "**Mac**: the system HTTPS proxy is used when none is set.",
-            "Many smaller fixes from contributors: Data imports and charts, Markdown tables, MCP sign-in, OpenRouter prompt caching, Mistral computer use, MiniMax M3.1 Flash, and more."
           ]
         }
       ]
