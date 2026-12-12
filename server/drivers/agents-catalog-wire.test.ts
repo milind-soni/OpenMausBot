@@ -101,7 +101,7 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
 
 /** Bytes when the budget was last set; a profile may move at most 2% either way (lower it to lock in a win). */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 64029,
+  "default": 64079,
   "voice": 66391,
   "shared": 66294,
   "shared+voice": 68656,
@@ -119,12 +119,12 @@ const BUDGET_BASELINE: Record<string, number> = {
   "skills+shared+voice+non-chief": 63817,
   "skills+shared+voice+cloud-home": 71975,
   "skills+shared+voice+non-chief+cloud-home": 63573,
-  "default+legacy-switches": 64029,
-  "default+mausbot": 64680,
+  "default+legacy-switches": 64079,
+  "default+mausbot": 64730,
   "skills+shared+voice+mausbot": 72870,
   "skills+shared+voice+x": 76058,
   "skills+shared+voice+x+team": 76058,
-  "default+no-computer-pick": 62817,
+  "default+no-computer-pick": 62867,
   "default+room": 60642,
   "non-chief+room": 52108,
   "skills+shared+voice+x+team+images": 79440,

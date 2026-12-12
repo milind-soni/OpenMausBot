@@ -52,9 +52,10 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
     const signing = googleClient(google, (name, url) => entryOf(name, url)?.oauth);
     const builtIn = isBuiltInApp(google, signing?.clientId);
     const own = signing && !builtIn ? signing : undefined;
-    // The built-in app offers some services in part, and some not at all (shared/google-mcp-app.ts).
+    const app = google.builtIn.current();
+    // The built-in app offers some services in part, and some not at all: as the relay says (google-sign-in-relay.ts).
     const services: GoogleConnectionStatus["services"] = entries().map(({ service, entry }) => {
-      const offered = builtIn ? google.appScopes[service.id] : service.scopes;
+      const offered = builtIn ? app?.services[service.id] : service.scopes;
       return {
         id: service.id as GoogleServiceId,
         name: service.name,
@@ -71,10 +72,11 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
       account: !on.length ? "none" : on.every((service) => service.signedIn) ? "signed-in" : "needs-sign-in",
       app: own ? { source: "own", clientId: own.clientId } : builtIn ? { source: "built-in" } : { source: "none" },
       // Which services the built-in app offers, when there is one: the card switches back to it with these.
-      ...(google.app.clientId ? { builtInOffers: google.services.filter((service) => google.appScopes[service.id]).map((service) => service.id as GoogleServiceId) } : {}),
+      ...(app ? { builtInOffers: google.services.filter((service) => app.services[service.id]).map((service) => service.id as GoogleServiceId) } : {}),
       redirectUri: mcpOAuthRedirectUri(google.accountUrl),
       services,
       ...(held?.state === "signed-in" && held.account ? { email: held.account } : {}),
+      ...(!own && !app && google.builtIn.refused() ? { builtInUnavailable: true as const } : {}),
       ...(held?.state === "signed-in" && held.refused ? { problem: held.refused } : {}),
     };
   };
@@ -88,6 +90,7 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
 
   /** Turn services on and off, and set or clear the person's own Google app (`null` goes back to OpenMausBot's). */
   const choose = async (wanted: readonly string[], app: GoogleAppInput | null | undefined): Promise<{ ok: true; status: GoogleConnectionStatus } | ({ ok: false } & McpConfigRefusal)> => {
+    await google.builtIn.fresh();
     const known = new Set(google.services.map((service) => service.id as string));
     const unknown = wanted.find((id) => !known.has(id));
     if (unknown) return { ok: false, status: 400, error: `There is no Google service called "${unknown}".` };
@@ -112,10 +115,11 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
     if (app && !wanted.length && !current.some(({ entry }) => entry)) {
       return { ok: false, status: 400, error: "Turn on at least one Google service to connect." };
     }
-    if (!client && !google.app.clientId && wanted.length) {
+    const builtIn = google.builtIn.current();
+    if (!client && !builtIn && wanted.length) {
       return { ok: false, status: 400, error: "Set up your own Google app first: paste its client ID and secret." };
     }
-    const ownAppOnly = client && !isBuiltInApp(google, client.clientId) ? undefined : google.services.find((service) => wanted.includes(service.id) && !google.appScopes[service.id]);
+    const ownAppOnly = client && !isBuiltInApp(google, client.clientId) ? undefined : google.services.find((service) => wanted.includes(service.id) && !builtIn?.services[service.id]);
     if (ownAppOnly) return { ok: false, status: 409, error: `${ownAppOnly.label} needs your own Google app for now. Set one up on this card, or turn ${ownAppOnly.label} off.` };
 
     // A sign-in belongs to the app that made it, and goes with the last service. It is ended at Google only once every
@@ -157,7 +161,14 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
     return { ok: false, problem: "failed", error: result.error };
   };
 
-  return { status, choose, disconnect, check };
+  /** The status once the relay's word on MausBot's own app is current: a stale copy is asked about again first, and a
+   * relay that can't be reached leaves the last good one (google-sign-in-relay.ts). */
+  const load = async (): Promise<GoogleConnectionStatus> => {
+    await google.builtIn.fresh();
+    return status();
+  };
+
+  return { status, load, choose, disconnect, check };
 }
 
 export type GoogleConnection = ReturnType<typeof createGoogleConnection>;

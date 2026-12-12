@@ -661,21 +661,50 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (typeof args.notifications === "boolean") changes.notifications = args.notifications;
     if (typeof args.speakReplies === "boolean") changes.speakReplies = args.speakReplies;
     if (typeof args.browserProfile === "string") changes.browserProfile = args.browserProfile.trim();
-    if (!Object.keys(changes).length) {
-      return { text: "propose_profile needs at least one of name, title, description, soul, cwd, notifications, speakReplies, or browserProfile.", isError: true };
+    const picture = typeof args.picture === "string" ? args.picture.trim() : undefined;
+    if (!Object.keys(changes).length && picture === undefined) {
+      return { text: "propose_profile needs at least one of name, title, description, soul, cwd, notifications, speakReplies, browserProfile, or picture.", isError: true };
     }
     const forBotId = String(args.for_bot_id ?? "").trim();
-    const r = await api("/api/internal/profile-requests", {
-      method: "POST",
-      body: JSON.stringify({
-        fromBotId: BOT_ID,
-        fromThreadId: THREAD_ID,
-        changes,
-        reason: args.reason,
-        forBotId: forBotId || undefined,
-      }),
-    });
-    return confirmationResult(r, "the profile change", "profile");
+    let profile: ToolCallResult | undefined;
+    if (Object.keys(changes).length) {
+      const r = await api("/api/internal/profile-requests", {
+        method: "POST",
+        body: JSON.stringify({
+          fromBotId: BOT_ID,
+          fromThreadId: THREAD_ID,
+          changes,
+          reason: args.reason,
+          forBotId: forBotId || undefined,
+        }),
+      });
+      profile = confirmationResult(r, "the profile change", "profile");
+      if (picture === undefined || profile.isError) return profile;
+      if (r.state !== "applied") return { text: `${profile.text}\n\nThe picture was not changed, because the profile change waits for that card. After it is confirmed, call propose_profile again with only picture.` };
+    } else if (forBotId && forBotId !== BOT_ID) {
+      const check = await apiResponse("/api/internal/profile-requests", {
+        method: "POST",
+        body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, forBotId, changes: {}, reason: args.reason ?? "", targetCheck: true }),
+      });
+      if (!check.ok) return { text: String(check.body.error ?? `Another bot's picture was not changed (HTTP ${check.status}).`), isError: true };
+    }
+    // The picture goes through the Bot picture setting, so its file checks and Undo card are the ones Settings uses.
+    let set: Awaited<ReturnType<typeof apiResponse>>;
+    try {
+      set = await apiResponse("/api/internal/app-settings", {
+        method: "POST",
+        body: JSON.stringify({ action: "set", id: "bots.picture", value: JSON.stringify({ botId: forBotId || BOT_ID, path: picture }) }),
+      });
+    } catch (error) {
+      if (!profile) throw error;
+      return { text: `${profile.text}\n\nThe picture change could not be confirmed: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+    }
+    if (!set.ok) {
+      const refusal = String(set.body.error ?? `The picture was not changed (HTTP ${set.status}).`);
+      return { text: profile ? `${profile.text}\n\nOnly the picture was not changed: ${refusal}` : refusal, isError: true };
+    }
+    const pictureText = String(set.body.text ?? "");
+    return { text: profile ? `${profile.text}\n\n${pictureText}` : pictureText };
   }
   if (name === "propose_model") {
     const raw = args.model_selection;
