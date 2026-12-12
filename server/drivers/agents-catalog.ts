@@ -204,9 +204,9 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "assignment_status",
-    description: "Read-only: one assignment's status, outcome and result (give its id from a coordinate_bots receipt or a list_threads row), or, with no id, everything this conversation still waits on. A result resumes you on its own, so a bot in a turn never needs this to wait: use it in a later turn when the person asks how a hand-off is going. A standing external runtime long-polls it with wait_ms instead of being resumed. It starts nothing and changes nothing.",
+    description: "Read-only: one assignment's status, outcome and result (give its id from a coordinate_bots receipt or a list_threads row), or, with no id, everything this conversation still waits on plus a bounded summary of recently settled assignments and result previews. Use it in a later turn to recover a completion even if its wake was missed. A result normally resumes you on its own, so a bot in a turn never needs this to wait. A standing external runtime long-polls it with wait_ms instead of being resumed. It starts nothing and changes nothing.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      id: { type: "string", description: "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list every outstanding assignment of this conversation." },
+      id: { type: "string", description: "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list outstanding and recently settled assignments of this conversation." },
       wait_ms: { type: "integer", minimum: 0, description: "Only for a standing external runtime: hold the answer up to this many milliseconds (at most 240000) for the assignment to settle. Omit inside a turn." },
     } },
   },
@@ -249,7 +249,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "list_threads",
     description:
-      "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
+      "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. A bounded summary of recently settled assignments includes their completion state, finish time and short result preview, so missed wakes remain discoverable. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       page: { type: "integer", minimum: 1, description: "100 per page; default 1." },
     } },

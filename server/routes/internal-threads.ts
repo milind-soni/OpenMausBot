@@ -7,6 +7,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 import { closeRoomThreadAtTurnEnd } from "../room-thread-close.ts";
 import { conversationLanguage, serverLine } from "../server-lines.ts";
 import { WAIT_THREAD_ENDED_REASON } from "../host/archived-waits.ts";
+import { recentlySettledFor } from "../assignment-recent.ts";
 
 const THREADS_PAGE = 100;
 
@@ -26,7 +27,7 @@ interface ThreadRow {
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
 export function createInternalThreadRoutes(deps: {
   store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "groupByThread" | "groupTaskByThread" | "createProject">;
-  coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn">;
+  coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn" | "job">;
   from: BotRecord;
   fromThreadId: string;
   ownsThread(botId: string, threadId: string): boolean;
@@ -58,10 +59,14 @@ export function createInternalThreadRoutes(deps: {
       }
       const visible: { bot: BotRecord; task: TaskRecord; openedAt: number; openedBy?: string }[] = [];
       const shown = shownNow();
+      const peers = reachablePeers(store.bots, from);
+      const readableBots = new Set([from.id, ...peers.map((peer) => peer.id)]);
+      const recentlySettled = recentlySettledFor(coordinator, fromThreadId, from.id,
+        (botId) => store.bot(botId)?.name, (assignment) => readableBots.has(assignment.assignee.botId) && shown(assignment.assignee.destination.threadId));
       for (const task of store.tasks(from.id)) {
         if (shown(task.threadId)) visible.push({ bot: from, task, openedAt: task.openedBy?.at ?? task.createdAt });
       }
-      for (const peer of reachablePeers(store.bots, from)) {
+      for (const peer of peers) {
         for (const task of store.tasks(peer.id)) {
           const opener = task.openedBy;
           if (!opener || !shown(task.threadId)) continue;
@@ -75,7 +80,7 @@ export function createInternalThreadRoutes(deps: {
       const page = Number.isSafeInteger(asked) && asked > 0 ? asked : 1;
       const start = (page - 1) * THREADS_PAGE;
       const selected = visible.slice(start, start + THREADS_PAGE);
-      if (selected.length === 0) return json(res, 200, { threads: [], total: visible.length, page, pageSize: THREADS_PAGE });
+      if (selected.length === 0) return json(res, 200, { threads: [], total: visible.length, page, pageSize: THREADS_PAGE, recentlySettled });
       const pageThreads = new Map<string, Set<string>>();
       for (const { bot, task } of selected) {
         let bots = pageThreads.get(task.threadId);
@@ -96,7 +101,7 @@ export function createInternalThreadRoutes(deps: {
           ...(openedBy !== undefined ? { openedBy } : {}), ...(task.archivedAt !== undefined ? { archived: true } : {}),
         };
       });
-      return json(res, 200, { threads, total: visible.length, page, pageSize: THREADS_PAGE });
+      return json(res, 200, { threads, total: visible.length, page, pageSize: THREADS_PAGE, recentlySettled });
     }
     // rename_thread names only the conversation the turn speaks in. A room's thread is the room's, and an automation's
     // chat keeps the name its runs find it by.
