@@ -116,18 +116,14 @@ it("a line is no search result: hidden while the sidebar is searched", async () 
   expect(q("[data-other-place]")).toBeNull();
 });
 
-it("the switch: no longer marked Early, says it is on by default, and is hidden where main does not offer it", async () => {
-  said = state({ on: false, other: null });
+it("My Cloud's page's switch: no Early tag, says it is on by default, and is hidden where main does not offer it", async () => {
+  said = state({ here: "cloud", home: "computer", other: { home: "computer", state: "ready", bots: [] } });
   await render(createElement(SettingsLook.Provider, { key: "switch", value: true }, createElement(PlacesTogetherSwitch)));
-  expect(q("[data-places-together]")!.getAttribute("data-places-together")).toBe("off");
+  expect(q("[data-places-together]")!.getAttribute("data-places-together")).toBe("on");
   expect(q("[data-places-together]")!.textContent).toContain("This computer and My Cloud together");
   expect(q("[data-places-together]")!.textContent).toContain("On by default.");
-  expect(q("[data-places-together]")!.textContent, "the grant covers every Cloud of the account").toContain("your Clouds' bots run commands on this computer");
   expect(q("[data-places-together] [data-settings-tag]")).toBeNull();
-  await act(async () => q("[data-places-together] [role=switch]")!.click());
-  expect(page.set.mock.calls).toEqual([[true]]);
-  expect(q("[data-places-together]")!.getAttribute("data-places-together")).toBe("on");
-  said = state({ available: false, on: false, other: null });
+  said = state({ here: "cloud", home: "computer", available: false, on: false, other: null });
   await act(async () => changed());
   expect(q("[data-places-together]")).toBeNull();
 });

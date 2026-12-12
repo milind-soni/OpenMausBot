@@ -1,4 +1,13 @@
+import { spawn } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
 import nativeText from "./native-text.cjs";
+import { developmentPointerHelper } from "./build-pointer-helper.mjs";
+import { createLocalVoice } from "./local-voice.mjs";
+import { createPointerHelper } from "./point-helper.mjs";
+import { createPointAndAsk, pointerHelperPath, pointerSupported, POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
+import { fileRecorder } from "./point-voice.mjs";
+import { createVoiceModels } from "./voice-models.mjs";
 import skins from "./skin-overlay.cjs";
 import { createTalkPanel } from "./talk-panel.mjs";
 import { createTalkServer } from "./talk-server.mjs";
@@ -10,10 +19,14 @@ export { isTalkPanel } from "./talk-panel.mjs";
 /**
  * The microphone's IPC for this app's pages (dictation, calls, the talk setting), then the talk shortcut once the app
  * is ready. `speech`: speech.mjs's start/stop/finish/busy. `packaged`: asks go to `localRequest`, this computer's own
- * server; in development to `devUrl`, whose Vite /api proxy reaches `pnpm dev:server`.
+ * server; in development to `devUrl`, whose Vite /api proxy reaches `pnpm dev:server`. Show and tell starts here too, on
+ * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
+ * link in the person's browser, `systemPreferences` is Electron's.
  */
-export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t }) {
+export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
+  privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
   const callPresence = createCallPresence();
+  let point = null, voice = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
   const nativeSpeech = appleSpeech || windowsSpeech;
   let shortcut = null, session = null, panel = null, theme = null;
@@ -25,19 +38,25 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       win.webContents.send("speech:end", { code: 2, reason: "unsupported-platform" });
       return;
     }
-    speech.start(win, options);
+    // The app's language setting picks what Windows listens for; a page never names it.
+    const { language: _page, ...asked } = options ?? {};
+    const chosen = language();
+    return (voice ?? speech).start(win, chosen ? { ...asked, language: chosen } : asked);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
-    if (nativeSpeech) speech.stop(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (voice ?? speech).stop(BrowserWindow.fromWebContents(event.sender));
   }));
   ipcMain.handle("speech:finish", localOnly("speech:finish", (event) => {
-    if (nativeSpeech) speech.finish(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (voice ?? speech).finish(BrowserWindow.fromWebContents(event.sender));
   }));
   ipcMain.handle("talk-shortcut:state", localOnly("talk-shortcut:state", () => shortcut?.state() ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => shortcut?.set({
     enabled: typeof change?.enabled === "boolean" ? change.enabled : undefined,
     key: typeof change?.key === "string" ? change.key : undefined,
   }) ?? TALK_SHORTCUT_UNAVAILABLE));
+  ipcMain.handle("point-and-ask:state", localOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
+  ipcMain.handle("point-and-ask:set", localOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled) ?? POINT_AND_ASK_UNAVAILABLE));
+  ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
   ipcMain.handle("call:active", localOrHome("call:active", (event, active) => {
     callPresence.set(event.sender, active === true);
   }));
@@ -50,9 +69,32 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
   return {
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
      * so its own copy is frozen. `starting()`: this computer's server is on its way up. `dataDir()`: the data folder
-     * this process runs. */
-    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir }) {
+     * this process runs. `origin()`: where the app's own page loads from. */
+    start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
+      const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
+      // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
+      const mic = !packaged && process.env.OMB_POINT_SIMULATED === "1" && process.env.OMB_POINT_VOICE_FILE ? fileRecorder(process.env.OMB_POINT_VOICE_FILE, speech) : speech;
+      if (platform === "darwin" && pointerSupported(systemVersion()) && userData) {
+        const voiceHelper = createPointerHelper({ spawn, binary: helperPath, args: ["--voice-only"], log,
+          onEvent: (event) => voice?.event(event), onStart: () => voice?.helperStarted(), onStop: () => voice?.helperStopped() });
+        voice = createLocalVoice({ models: createVoiceModels({ dir: path.join(userData, "models"), log }), helper: voiceHelper, speech: mic, log, tmpdir: os.tmpdir(), voiceInUse: () => callPresence.active(),
+          supported: () => os.cpus()[0]?.model?.startsWith("Apple") === true, here: () => !remote() && !away() });
+      }
+      if (platform === "darwin" && pointerSupported(systemVersion())) {
+        try {
+          point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log, packaged, openLink,
+            available: () => !remote() && !away(),
+            helperPath,
+            isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
+            openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
+            localVoice: voice, speech: mic, voiceInUse: () => callPresence.active() });
+          point.start();
+        } catch (error) {
+          point = null;
+          log(`point and ask unavailable: ${error?.message ?? error}`);
+        }
+      }
       try {
         panel = createTalkPanel({ t, BrowserWindow, screen, nativeImage, iconPath, theme, onOpen: logged("open", () => session.open()), onDismiss: logged("dismiss", () => session.dismiss()) });
         session = createTalkSession({
@@ -63,14 +105,14 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
           release: () => shortcut.releaseModifiers(),
           openChat: chat => (chat ? openLink(`openmausbot://thread/${encodeURIComponent(chat.threadId)}?bot=${encodeURIComponent(chat.botId)}`) : reveal()),
         });
-        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => session.press()) });
+        shortcut = createTalkShortcut({ globalShortcut, prefs, available: () => appleSpeech && !remote() && !away(), onPress: logged("press", () => { point?.cancel(); session.press(); }) });
       } catch (error) {
         session = null;
         log(`talk shortcut unavailable: ${error?.message ?? error}`);
       }
     },
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
-    homeChanged: logged("home change", () => shortcut?.refresh()),
+    homeChanged: logged("home change", () => { shortcut?.refresh(); point?.refresh(); }),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */
     skin(id) {
       if (!skins.isKnownSkin(id)) return;
@@ -83,6 +125,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     close() {
       logged("close", () => session?.close())();
       logged("close", () => shortcut?.close())();
+      logged("close", () => point?.close())();
+      logged("close", () => voice?.close())();
     },
   };
 }

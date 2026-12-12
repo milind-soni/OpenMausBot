@@ -479,16 +479,17 @@ const support: AcpSupport = {
         `model "${native}"`,
       );
     }
-    // Hermes' ACP maps `reasoning_effort` onto the live agent's reasoning config; with no effort it resets a pooled
-    // session to Hermes' default. An older build refusing the option (method/params rejected) just runs at its own
+    // Hermes' ACP maps `reasoning_effort` onto the live agent's reasoning config; with no effort, `default` resets a
+    // pooled session to Hermes' own level (`/reasoning reset`; the gateway server refuses any value outside its
+    // choices, "" included). An older build refusing the option (method/params rejected) just runs at its own
     // effort; a timeout or transport failure could leave the previous turn's effort active, so it fails the turn.
-    const effort = turn.effort ?? "";
+    const effort = turn.effort ?? "default";
     try {
       await request("session/set_config_option", { sessionId, configId: "reasoning_effort", value: effort });
     } catch (e) {
       const code = (e as { code?: unknown }).code;
       if (code !== -32601 && code !== -32602) {
-        throw new Error(`Hermes rejected effort "${effort || "default"}" via session/set_config_option: ${(e as Error).message}`);
+        throw new Error(`Hermes rejected effort "${effort}" via session/set_config_option: ${(e as Error).message}`);
       }
     }
   },

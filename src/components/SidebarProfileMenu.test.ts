@@ -399,6 +399,8 @@ describe("Announcements in the profile menu", () => {
     expect(beside(undefined)).toBe(false);
     expect(beside({ onAct: noop }, false), "no rail, or one the person hid").toBe(false);
     expect(beside({ onAct: noop }, true, true), "the phone's avatar").toBe(false);
+    vi.stubGlobal("window", { ogb: { rail: { onAct: noop } } });
+    try { expect(railFootBeside(true, false, true), "the places are tabs in the top bar, which have no foot").toBe(false); } finally { vi.unstubAllGlobals(); }
   });
 
   it("gives the sidebar's Help button the same rows as the menu's Help, with the update row when it isn't raised", () => {
