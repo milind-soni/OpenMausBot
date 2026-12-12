@@ -18,6 +18,7 @@ import { sidebarSectionAttention } from "@/lib/sidebar-attention";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { BotListItem, BotThreadList, type BotRowProps } from "./Sidebar";
 import { useBotUnread } from "./unread-notice";
+import { rowSelectedSurface } from "./SidebarRowMarkers";
 
 function useVisibleMessages(bot: Bot): Message[] {
   const { messages, activeLeafId } = bot;
@@ -180,6 +181,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
   const showThreads = useShowThreads();
   const visible = useVisibleMessages(bot);
   const hasThreadList = botHasThreadList(bot, query);
+  const listShown = showThreads && threadsOpen && hasThreadList;
   const activityTasks = sidebarBotActivityTasks(bot, pendingQueued);
   const waiting = bot.activity === "waiting-on-you" || activityTasks.some((task) => task.activity === "waiting-on-you");
   const working = !waiting && (Boolean(bot.busy) || activityTasks.some((task) => task.busy || task.activity === "working"));
@@ -204,17 +206,12 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
         }}
         className={cn(
           "flex w-full min-w-0 cursor-pointer flex-col items-center gap-1 rounded-lg px-1 py-1 text-center outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
+          selected && !listShown ? rowSelectedSurface : "hover:bg-ink/[0.06]",
           pinnedCircleDragClass({ drag, dragging, drop }),
         )}
       >
         <span className="relative">
-          <span
-            className={cn(
-              "flex size-16 items-center justify-center overflow-hidden",
-              selected && "ring-2 ring-accent ring-offset-2 ring-offset-panel",
-            )}
-            style={{ borderRadius: radius }}
-          >
+          <span className="flex size-16 items-center justify-center overflow-hidden" style={{ borderRadius: radius }}>
             <BotAvatar
               bot={bot}
               state={stateForBot({ ...bot, messages: visible })}
