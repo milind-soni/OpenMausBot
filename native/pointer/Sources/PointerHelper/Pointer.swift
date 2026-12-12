@@ -35,6 +35,7 @@ final class Pointer {
     private var cardOpen = false
     private var captures = 0
     private let icons = AppIcons()
+    let voice = Voice()
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
     init(ownerPid: pid_t, capturable: Bool, simulated: Bool) {
@@ -93,6 +94,8 @@ final class Pointer {
             case .move: apply([.moved(point)])
             case .up: apply([.released(point)])
             }
+        case .voice(let command):
+            voice.command(command)
         case .quit:
             exit(0)
         }
@@ -160,7 +163,10 @@ final class Pointer {
                 guard holding else { continue }
                 let wasTrail = trail.isTrail
                 moved(to: point)
-                if !wasTrail, trail.isTrail { timing.trailStarted(at: CACurrentMediaTime()) }
+                if !wasTrail, trail.isTrail {
+                    timing.trailStarted(at: CACurrentMediaTime())
+                    Pipe.send(.voice(.trail(at: CACurrentMediaTime())))
+                }
             case .released(let point):
                 guard holding else { continue }
                 holding = false
@@ -194,6 +200,7 @@ final class Pointer {
         captures += 1
         let id = captures
         let path = trail.simplified()
+        voice.remember(capture: id, startedAt: trail.startedAt, path: path)
         let start = path.first?.point
         let display = Screens.display(containing: point)
         let begin = start.flatMap { hypot($0.x - point.x, $0.y - point.y) > TrailRecorder.threshold ? startTarget : nil }

@@ -28,4 +28,5 @@ app.setActivationPolicy(.accessory)
 let pointer = Pointer(ownerPid: argument(after: "--owner-pid").flatMap { Int32($0) } ?? getppid(), capturable: capturable, simulated: simulated)
 Pipe.listen { pointer.command($0) }
 pointer.start()
+pointer.voice.start()
 app.run()

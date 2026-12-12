@@ -4,7 +4,7 @@ import Foundation
 /// The helper's side of its stdin/stdout protocol: one JSON object per line. Points and rects are in global display
 /// points with the origin at the top left of the main display, as Electron's `screen` module counts them. The Electron
 /// side is electron/point-protocol.mjs.
-public let wireVersion = 2
+public let wireVersion = 3
 
 public struct PointedApp: Equatable, Sendable {
     public var name: String
@@ -118,6 +118,7 @@ public enum PointerEvent: Equatable, Sendable {
     case needsAccess(CGPoint)
     case allow
     case log(String)
+    case voice(VoiceEvent)
 
     public var fields: [String: Any] {
         switch self {
@@ -166,6 +167,8 @@ public enum PointerEvent: Equatable, Sendable {
             return ["type": "allow"]
         case .log(let message):
             return ["type": "log", "message": message]
+        case .voice(let event):
+            return event.fields
         }
     }
 
@@ -244,6 +247,7 @@ public enum PointerCommand: Equatable, Sendable {
     case exclude(windows: [UInt32])
     /// Development builds started with `--dev-simulated` only: a hold made over stdin instead of the keys.
     case devHold(DevHoldPhase, CGPoint)
+    case voice(VoiceCommand)
 
     public static func parse(_ line: String) -> PointerCommand? {
         guard let data = line.data(using: .utf8),
@@ -280,7 +284,7 @@ public enum PointerCommand: Equatable, Sendable {
                   x.isFinite, y.isFinite else { return nil }
             return .devHold(phase, CGPoint(x: x, y: y))
         default:
-            return nil
+            return VoiceCommand.parse(type, object).map { .voice($0) }
         }
     }
 }

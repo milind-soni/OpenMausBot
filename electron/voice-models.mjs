@@ -86,22 +86,44 @@ async function sha256Of(file) {
   return hash.digest("hex");
 }
 
-/** One file into `target`, resumed from what is already there; `onBytes(n)` for each chunk written. */
-export async function downloadFile(file, target, { fetch = globalThis.fetch, signal, onBytes = () => {} } = {}) {
-  mkdirSync(path.dirname(target), { recursive: true });
+/** A connection that sends nothing for this long is dropped and the file is asked for again from where it stopped. */
+const STALL_MS = 30_000;
+const TRIES = 5;
+
+async function fetchRest(file, target, { fetch, signal, onBytes, stallMs }) {
   let have = existsSync(target) ? statSync(target).size : 0;
   if (have > file.bytes) { rmSync(target, { force: true }); have = 0; }
-  if (have < file.bytes) {
-    const response = await fetch(file.url, { signal, headers: have ? { range: `bytes=${have}-` } : {}, redirect: "follow" });
+  if (have >= file.bytes) { onBytes(have); return; }
+  const stalled = new AbortController();
+  let timer = setTimeout(() => stalled.abort(), stallMs);
+  const awake = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(), stallMs); };
+  const both = AbortSignal.any([signal ?? new AbortController().signal, stalled.signal]);
+  try {
+    const response = await fetch(file.url, { signal: both, headers: have ? { range: `bytes=${have}-` } : {}, redirect: "follow" });
     if (!response.ok || !response.body) throw new Error(`download failed (${response.status})`);
     // A server that ignores the range sends the whole file again.
     const resumed = have > 0 && response.status === 206;
-    if (!resumed) have = 0;
-    onBytes(have);
-    const count = new Transform({ transform(chunk, _encoding, done) { onBytes(chunk.length); done(null, chunk); } });
-    await pipeline(Readable.fromWeb(response.body), count, createWriteStream(target, { flags: resumed ? "a" : "w" }), { signal });
-  } else {
-    onBytes(have);
+    onBytes(resumed ? have : 0);
+    const count = new Transform({ transform(chunk, _encoding, done) { awake(); onBytes(chunk.length); done(null, chunk); } });
+    await pipeline(Readable.fromWeb(response.body), count, createWriteStream(target, { flags: resumed ? "a" : "w" }), { signal: both });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** One file into `target`, resumed from what is already there; `onBytes(n)` for each chunk written, and `onBytes(-n)`
+ * when a dropped connection's bytes are counted again. */
+export async function downloadFile(file, target, { fetch = globalThis.fetch, signal, onBytes = () => {}, stallMs = STALL_MS, tries = TRIES } = {}) {
+  mkdirSync(path.dirname(target), { recursive: true });
+  for (let attempt = 1; ; attempt += 1) {
+    let counted = 0;
+    try {
+      await fetchRest(file, target, { fetch, signal, stallMs, onBytes: (n) => { counted += n; onBytes(n); } });
+      break;
+    } catch (error) {
+      onBytes(-counted);
+      if (signal?.aborted || attempt >= tries) throw error;
+    }
   }
   if (statSync(target).size !== file.bytes) throw new Error("download is the wrong size");
   if (file.sha256 && (await sha256Of(target)) !== file.sha256) {
