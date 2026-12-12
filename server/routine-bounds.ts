@@ -61,7 +61,7 @@ export class RunClock {
 }
 
 type Started = Pick<RoutineRun, "status" | "startedAt" | "timeoutMinutes" | "waitedMs" | "workedMs" | "asked" | "target">;
-const defaultLimitMs = (run: Pick<RoutineRun, "target">, limits: RoutineRunLimits) => (run.target === "room-goal" ? limits.goalMinutes : limits.runMinutes) * 60_000;
+const defaultLimitMs = (run: Pick<RoutineRun, "target">, limits: RoutineRunLimits) => (run.target !== "bot" ? limits.goalMinutes : limits.runMinutes) * 60_000;
 const started = (run: Started) => run.startedAt != null && (run.status === "running" || run.status === "waiting");
 
 /** When the scheduler must next look at a started run: when a routine's own limit is reached, or, under the default

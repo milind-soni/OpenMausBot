@@ -98,7 +98,8 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (!prompt) throw new Error("Tell the bot what to do");
   if (!botId) throw new Error("Choose a bot");
   const target = input.target ?? "bot";
-  if (target !== "bot" && target !== "room-goal") throw new Error("Choose a valid routine target");
+  if (target !== "bot" && target !== "room-goal" && target !== "room-message") throw new Error("Choose a valid routine target");
+  const roomTarget = target !== "bot";
   // Security: a room goal is a team's, so only a bot routine may opt in to borrowing one person's computer.
   const useLentComputer = input.useLentComputer === true && target === "bot";
   const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
@@ -106,12 +107,13 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (runOn !== "maus" && runOn !== "cloud") throw new Error("Choose where this routine runs");
   const attachments = cleanAttachments(input.attachments);
   const timeoutMinutes = cleanTimeoutMinutes(input.timeoutMinutes);
-  if (target === "room-goal" && runOn === "cloud") {
-    throw new Error("Room goals can only run on this computer");
+  if (roomTarget && runOn === "cloud") {
+    throw new Error("Room routines can only run on this computer");
   }
-  if (target === "room-goal" && attachments.length > 0) {
-    throw new Error("Room goals do not support attachments yet");
+  if (roomTarget && attachments.length > 0) {
+    throw new Error("Room routines do not support attachments yet");
   }
+  if (target === "room-message" && !groupId) throw new Error("Choose a room for this message");
   if (runOn === "cloud" && attachments.length > 0) {
     throw new Error("Attachments can only run on this computer until cloud file staging is available");
   }
@@ -119,15 +121,15 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (input.overlap !== undefined && input.overlap !== "skip" && input.overlap !== "queue") {
     throw new Error("Choose skip or queue for overlapping runs");
   }
-  if (continuity && target === "room-goal") {
-    throw new Error("Room goals do not carry continuity yet");
+  if (continuity && roomTarget) {
+    throw new Error(target === "room-goal" ? "Room goals do not carry continuity yet" : "Room messages do not carry continuity");
   }
   let sameConversation = input.sameConversation === true;
-  if (sameConversation && target === "room-goal") throw new Error("Room goals do not keep one conversation");
+  if (sameConversation && roomTarget) throw new Error(target === "room-goal" ? "Room goals do not keep one conversation" : "Room messages do not keep one conversation");
   if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
   if (input.modelSelection != null && !modelSelection) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
-  if (modelSelection && target === "room-goal") throw new Error("Room goals run on their bots' own models");
+  if (modelSelection && roomTarget) throw new Error(target === "room-goal" ? "Room goals run on their bots' own models" : "Room messages run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
   if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
@@ -155,7 +157,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     target,
     botId,
     ...(botIds ? { botIds } : {}),
-    groupId: target === "room-goal" && groupId ? groupId : undefined,
+    groupId: roomTarget && groupId ? groupId : undefined,
     runOn,
     ...(useLentComputer ? { useLentComputer: true as const } : {}),
     enabled: input.enabled !== false,

@@ -403,7 +403,7 @@ export function createShareHost(deps: ShareHostDeps) {
         authorName: COMMUNITY_CREDIT,
         bots,
         groups: target.scope === "bot" ? [] : deps.groups(),
-        routines: target.scope === "bot" ? routines.filter((routine) => routine.botId === target.bot.id && routine.target !== "room-goal") : routines,
+        routines: target.scope === "bot" ? routines.filter((routine) => routine.botId === target.bot.id && routine.target === "bot") : routines,
         ...(brief ? { brief } : {}),
         published: null,
         skillsByBot: skills.skillsByBot,

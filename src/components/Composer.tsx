@@ -100,7 +100,7 @@ import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@
 import {
   composerSlashTrigger,
   goalTextFromComposer,
-  builtInCommandText, SIDE_QUESTION_ALIASES,
+  builtInCommandText, SIDE_QUESTION_ALIASES, scheduleTextFromComposer,
   replaceComposerSlashTrigger,
   skillSlashCommands,
   slashCommandMatches,
@@ -108,7 +108,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { randomUuid } from "@/lib/random-uuid";
-import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command";
+import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -308,7 +308,7 @@ export function Composer({
     const route = roomRouteForComposer(message, members ?? [], group, picks.ids(message));
     return route.ambiguous || (route.responders.length > 0 && route.responders.every(botSupportsImages));
   };
-  const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null;
+  const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null; const typedScheduleText = group && !group.dm ? scheduleTextFromComposer(text) : null; const [scheduleOpen, setScheduleOpen] = useState(false);
   const effectiveText = typedGoalText ?? text;
   const threadCommandAvailable = !group && Boolean(composerTask);
   const startedThread = Boolean(bot && threadCommandAvailable && !isNewChatThread(threadId) && visibleMessages(bot).length > 0);
@@ -336,6 +336,7 @@ export function Composer({
       label: "/goal",
       description: t(group ? "composer.command.goalDesc" : "composer.command.goalBotDesc"),
     });
+    if (builtIns && group && !group.dm) available.push({ kind: "command", id: "schedule", label: "/schedule", description: t("composer.command.scheduleDesc") });
     if (builtIns && canLearn) {
       available.push({
         kind: "command",
@@ -579,6 +580,11 @@ export function Composer({
     if (fork.command || side.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       (fork.command ? fork : side).submit();
+      return;
+    }
+    if (typedScheduleText !== null) {
+      if (attachments.length > 0) dispatch({ type: "error", message: t("routines.editor.roomMessageAttachments") });
+      else setScheduleOpen(true);
       return;
     }
     if (
@@ -991,10 +997,7 @@ export function Composer({
         </div>
         </div>
       </div>
-      <div className="pointer-events-auto">
-      {approvalDialogs}
-      </div>
-      {threadCommandDialog}
+      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && <RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); setScheduleOpen(false); }} />}
     </div>
   );
 }

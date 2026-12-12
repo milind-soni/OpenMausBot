@@ -44,7 +44,7 @@ export type RoutineScheduleInput =
 
 export type RoutineRunOn = "maus" | "cloud";
 
-export type RoutineTarget = "bot" | "room-goal";
+export type RoutineTarget = "bot" | "room-goal" | "room-message";
 export type RoutineGoalStatus =
   | "completed"
   | "needs-input"
@@ -186,7 +186,7 @@ export interface Routine {
   botId: string;
   /** Present when a routine runs for several bots; the primary bot is first. */
   botIds?: string[];
-  /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
+  /** The room a room target runs in; a room goal without one runs in the bot's own one-on-one chat. */
   groupId?: string;
   runOn: RoutineRunOn;
   /** May use the computer the person lends this server; on only when they saved it on, on a server only they use. */

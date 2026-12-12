@@ -106,7 +106,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
   });
   const validRoutines = routines.filter((routine) => {
     const room = groups.find((group) => group.key === routine.groupId);
-    const valid = botIds.has(routine.botId) && (routine.target !== "room-goal" || !routine.groupId || (room && !room.dm && room.memberIds.includes(routine.botId)));
+    const valid = botIds.has(routine.botId) && (routine.target === "bot" || !routine.groupId || (room && !room.dm && room.memberIds.includes(routine.botId))) && (routine.target !== "room-message" || routine.groupId !== undefined);
     if (!valid) warnings.push(`Routine “${routine.name}” is not included because its bot, room or coordinator was deleted.`);
     return valid;
   });
@@ -263,7 +263,7 @@ export function importTeamBackup(store: Store, routines: RoutineManager, input: 
       // Where scripts don't run (a Team Cloud), a script routine is left out rather than made one that wakes the AI each tick.
       if (source.script && scriptsRefused()) continue;
       createdRoutines.push(routines.create({ ...source, botId: botIds.get(source.botId)!, botIds: source.botIds?.map((botId) => botIds.get(botId)!),
-        groupId: source.target === "room-goal" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
+        groupId: source.target !== "bot" && source.groupId ? groupIds.get(source.groupId) : undefined, enabled: false }));
     }
     return { name: backup.name, bots, groups, routines: createdRoutines };
   } catch (error) {

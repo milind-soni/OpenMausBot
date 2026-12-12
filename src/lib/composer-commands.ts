@@ -3,7 +3,7 @@ import { blankCode, offersSkillCommand } from "../../shared/skill-command";
 /** A command that acts on the conversation itself instead of sending a message. */
 export type ComposerThreadCommand = "archive" | "delete" | "compact" | "context" | "new";
 
-export type ComposerSlashCommandId = "goal" | "learn" | "setup" | "burst" | "fork" | "btw" | "refine" | ComposerThreadCommand;
+export type ComposerSlashCommandId = "goal" | "schedule" | "learn" | "setup" | "burst" | "fork" | "btw" | "refine" | ComposerThreadCommand;
 
 export type ComposerSlashCommand =
   | { kind: "command"; id: ComposerSlashCommandId; label: `/${ComposerSlashCommandId}`; description: string; aliases?: readonly string[] }
@@ -46,6 +46,11 @@ export function composerSlashTrigger(text: string, caretInput: number): Composer
 export function goalTextFromComposer(text: string): string | null {
   const match = /^\/goal(?:\s+([\s\S]*))?$/i.exec(text);
   return match ? (match[1] ?? "").trimStart() : null;
+}
+
+export function scheduleTextFromComposer(text: string): string | null {
+  const match = /^\/schedule(?:\s+([\s\S]*))?$/i.exec(text);
+  return match ? (match[1] ?? "").trim() : null;
 }
 
 export const SIDE_QUESTION_ALIASES = ["byb"] as const;

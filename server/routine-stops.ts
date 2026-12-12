@@ -6,9 +6,9 @@ export function cancelUnfinishedRuns(runs: readonly RoutineRun[], routineId: str
   const cancelled: RoutineRun[] = [];
   const waited: RoutineRun[] = [];
   for (const run of runs) {
-    if (run.routineId !== routineId || (run.status !== "queued" && run.status !== "waiting")) continue;
-    if (run.status === "waiting") {
-      run.error = `The routine was ${change} while this run waited for you`;
+    if (run.routineId !== routineId || (run.status !== "queued" && run.status !== "waiting" && !(run.target === "room-message" && run.status === "running"))) continue;
+    if (run.status === "waiting" || run.status === "running") {
+      run.error = run.status === "running" ? `The routine was ${change} while the room was replying` : `The routine was ${change} while this run waited for you`;
       if (run.target === "room-goal") run.goalStatus = "stopped";
       waited.push(run);
     } else if (change === "paused") run.error = "The routine was paused before this run started";
@@ -23,7 +23,7 @@ export function cancelUnfinishedRuns(runs: readonly RoutineRun[], routineId: str
 /** Ends the turns of runs that stopped while their bot or room worked or waited, so their open cards stop and nothing shows them waiting. A turn the person started in that conversation is theirs and keeps going. */
 export function interruptRunTurns(runs: readonly RoutineRun[], options: Pick<RoutineManagerOptions, "interruptTurn" | "interruptGoal" | "personTurn">) {
   for (const run of runs) {
-    if (run.threadId && run.target === "room-goal") void options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
+    if (run.threadId && run.target !== "bot") void options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
     else if (run.threadId && !options.personTurn?.(run.threadId)) void options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
   }
 }
