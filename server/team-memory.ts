@@ -377,8 +377,9 @@ export class TeamMemory {
       && (!terms.length || matches(entry)))
       .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, Math.min(25, Math.max(1, limit)))
       .map(entry => {
-        const { section: _section, ...stored } = structuredClone(entry) as TeamMemoryEntry & { section?: string };
-        const { history: _history, replaces: _replaces, ...snapshot } = structuredClone(entry);
+        const copy = structuredClone(entry) as TeamMemoryEntry & { section?: string };
+        const { section: _section, ...stored } = copy;
+        const { history: _history, replaces: _replaces, ...snapshot } = copy;
         return { ...snapshot, revision: teamMemoryRevision(stored) };
       });
   }

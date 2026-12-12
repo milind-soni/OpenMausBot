@@ -277,6 +277,20 @@ describe("sidebar section ordering", () => {
     ]);
   });
 
+  it("moves a root department past a built-in section, and leaves a nested one among its siblings", () => {
+    const work = userSectionId("Work");
+    expect(moveHierarchicalSection([BOTS_SECTION_ID, work], {}, work, -1)).toEqual([work, BOTS_SECTION_ID]);
+    const nested = [BOTS_SECTION_ID, userSectionId("Root"), userSectionId("Child")];
+    expect(moveHierarchicalSection(nested, { Child: "Root" }, userSectionId("Child"), -1)).toBe(nested);
+  });
+
+  it("puts a moved department after the whole subtree of the department it passes", () => {
+    const ids = [userSectionId("Y"), userSectionId("T"), userSectionId("X"), userSectionId("C")];
+    expect(moveHierarchicalSection(ids, { C: "T" }, userSectionId("Y"), 1)).toEqual([
+      userSectionId("T"), userSectionId("C"), userSectionId("Y"), userSectionId("X"),
+    ]);
+  });
+
   it("retains empty sections in their saved slot", () => {
     const visible = natural.filter((id) => id !== CHANNELS_SECTION_ID);
     expect(mergeSectionOrder(natural, visible)).toEqual(natural);
