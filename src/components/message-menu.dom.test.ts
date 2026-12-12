@@ -1,0 +1,67 @@
+// @vitest-environment happy-dom
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MessageMenuItem } from "./MessageActions";
+
+const download = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/export-transcript", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/export-transcript")>(),
+  downloadMarkdownTranscript: download,
+}));
+
+const { useBotMessageMenu } = await import("./message-menu");
+const { formatReplyMarkdown, replyFilename } = await import("@/lib/export-transcript");
+
+type MenuArgs = Parameters<typeof useBotMessageMenu>[0];
+const at = new Date(2026, 8, 8, 14, 5).getTime();
+const base: MenuArgs = {
+  text: "Here is the plan.",
+  messageId: "m1",
+  tts: undefined,
+  localVoice: false,
+  canSpeak: false,
+  viewRaw: false,
+  onToggleRaw() {},
+  reply: { author: "Coder", at },
+};
+
+describe("Download as .md on a bot's reply", () => {
+  let root: Root, host: HTMLElement, items: MessageMenuItem[] = [];
+  const menuFor = (args: Partial<MenuArgs>) => {
+    function Probe() {
+      items = useBotMessageMenu({ ...base, ...args });
+      return null;
+    }
+    flushSync(() => root.render(createElement(Probe)));
+    return items;
+  };
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    download.mockClear();
+  });
+  afterEach(() => {
+    flushSync(() => root.unmount());
+    host.remove();
+  });
+
+  it("saves only that reply, named after its sender and time", () => {
+    const item = menuFor({}).find((entry) => entry.key === "download");
+    expect(item?.label).toBe("Download as .md");
+    item!.onSelect();
+    expect(download).toHaveBeenCalledWith(
+      replyFilename("Coder", at),
+      formatReplyMarkdown({ text: "Here is the plan.", author: "Coder", at }),
+    );
+  });
+
+  it("is not offered without a sender, for an empty reply, or while the reply streams", () => {
+    const keys = (args: Partial<MenuArgs>) => menuFor(args).map((entry) => entry.key);
+    expect(keys({ reply: undefined })).not.toContain("download");
+    expect(keys({ text: "  \n" })).not.toContain("download");
+    expect(keys({ messageId: "live:turn-1" })).not.toContain("download");
+  });
+});

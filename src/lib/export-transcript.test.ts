@@ -10,7 +10,9 @@ import {
   downloadMarkdownTranscript,
   formatExportDate,
   formatMessageTime,
+  formatReplyMarkdown,
   formatTranscriptMarkdown,
+  replyFilename,
   slugifyTranscriptFilename,
 } from "./export-transcript";
 
@@ -198,6 +200,32 @@ describe("export-transcript", () => {
     expect(slugifyTranscriptFilename("   ", date)).toBe(
       "conversation-transcript-2026-09-08.md",
     );
+  });
+
+  it("formats one reply as its own Markdown file", () => {
+    const at = new Date(2026, 8, 8, 14, 5).getTime();
+    const markdown = formatReplyMarkdown({ text: "\nHere you go:\n\n```ts\nconst x = 1;\n", author: "Coder *Bot*", at });
+
+    expect(markdown).toBe([
+      "# Reply from Coder \\*Bot\\*",
+      `_Sent on ${formatExportDate(new Date(at))}_`,
+      "",
+      "---",
+      "",
+      "Here you go:",
+      "",
+      "```ts",
+      "const x = 1;",
+      "```",
+      "",
+    ].join("\n"));
+  });
+
+  it("names a reply file after its sender and the time it was sent", () => {
+    const at = new Date(2026, 8, 8, 9, 7).getTime();
+    expect(replyFilename("Coder Bot", at)).toBe("coder-bot-reply-2026-09-08-0907.md");
+    expect(replyFilename("  ../Ops: #1!  ", at)).toBe("ops-1-reply-2026-09-08-0907.md");
+    expect(replyFilename("助手", at)).toBe("bot-reply-2026-09-08-0907.md");
   });
 
   it("preserves Markdown whitespace and handles real user attachments without private paths", () => {
