@@ -1,18 +1,25 @@
 /** Markdown a person typed, as the one plain line a sidebar or an OS notification can show. */
 export function plainPreviewText(text: string): string {
+  // Input can contain the private-use characters reserved for parked fragments.
+  const literalMarkers: string[] = [];
+  let out = text.replace(/[\uE000-\uE005]/g, (marker) => {
+    literalMarkers.push(marker);
+    return `\uE004${literalMarkers.length - 1}\uE005`;
+  });
   const escaped: string[] = [];
-  let out = text.replace(/\r\n?/g, "\n").replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, (_match, char: string) => {
+  out = out.replace(/\r\n?/g, "\n").replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, (_match, char: string) => {
     escaped.push(char);
     return `\uE000${escaped.length - 1}\uE001`;
   });
   const code: string[] = [];
   const park = (body: string) => {
-    code.push(body.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => `\\${escaped[Number(index)] ?? ""}`));
+    const expanded = body.replace(/\uE002(\d+)\uE003/g, (_match, index: string) => code[Number(index)] ?? "");
+    code.push(expanded.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => `\\${escaped[Number(index)] ?? ""}`));
     return `\uE002${code.length - 1}\uE003`;
   };
   // (a closing fence is the same character, at least as long as the opening)
   out = out.replace(/^[ \t]*((`|~)\2{2,})[^\n]*(?:\n([\s\S]*?))?(?:\n[ \t]*\1\2*[ \t]*(?=\n|$(?![\s\S]))|$(?![\s\S]))/gm, (_block, _fence: string, _char: string, body: string | undefined) => `\n${park(body ?? "")}\n`);
-  out = out.replace(/(`+)([^`]*?)\1/g, (_span, _ticks: string, body: string) => park(body));
+  out = parkInlineCode(out, park);
   out = out.replace(/!\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/g, "$1");
   out = out.replace(/!\[([^\]]*)\]\[[^\]]*\]/g, "$1");
   out = out.replace(/\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)/g, "$1");
@@ -41,5 +48,31 @@ export function plainPreviewText(text: string): string {
   out = out.replace(/\*\*+|`{3,}|~~/g, "");
   out = out.replace(/\uE002(\d+)\uE003/g, (_match, index: string) => code[Number(index)] ?? "");
   out = out.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => escaped[Number(index)] ?? "");
+  out = out.replace(/\uE004(\d+)\uE005/g, (_match, index: string) => literalMarkers[Number(index)] ?? "");
   return out.replace(/\s+/g, " ").trim();
+}
+
+function parkInlineCode(text: string, park: (body: string) => string): string {
+  const runs: { start: number; length: number; next: number | undefined }[] = [];
+  const lastByLength = new Map<number, number>();
+  for (const match of text.matchAll(/`+/g)) {
+    const length = match[0].length;
+    const previous = lastByLength.get(length);
+    if (previous !== undefined) runs[previous]!.next = runs.length;
+    lastByLength.set(length, runs.length);
+    runs.push({ start: match.index, length, next: undefined });
+  }
+  // Each run already knows its next equal-length closer; unmatched runs never rescan the suffix.
+  const parts: string[] = [];
+  let consumed = 0;
+  for (let index = 0; index < runs.length; index += 1) {
+    const opener = runs[index]!;
+    if (opener.next === undefined) continue;
+    const closer = runs[opener.next]!;
+    parts.push(text.slice(consumed, opener.start), park(text.slice(opener.start + opener.length, closer.start)));
+    consumed = closer.start + closer.length;
+    index = opener.next;
+  }
+  parts.push(text.slice(consumed));
+  return parts.join("");
 }
