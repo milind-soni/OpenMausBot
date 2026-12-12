@@ -19,7 +19,7 @@ export function TeamDialog({ section, parent: requestedParent, rename = false, o
   const state = useStoreSelector((s) => ({ bots: s.bots, groups: s.groups, sections: s.sections, departmentMeta: s.departmentMeta, botCreationPending: s.botCreationPending }), sameFields);
   const dispatch = useStoreDispatch();
   const [name, setName] = useState(section ?? "");
-  const initialParent = section && rename ? state.departmentMeta.parents?.[section] ?? "" : requestedParent ?? "";
+  const [initialParent] = useState(() => section && rename ? state.departmentMeta.parents?.[section] ?? "" : requestedParent ?? "");
   const [parent, setParent] = useState(initialParent);
   const managing = Boolean(section) && !rename;
   const initialMembers = useRef(new Set(managing ? state.bots.filter(bot => !bot.hidden && (bot.section?.trim() ?? "") === section).map(bot => bot.id) : []));

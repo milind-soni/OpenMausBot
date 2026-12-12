@@ -396,6 +396,10 @@ it("inherits accepted memory only from ancestors, with the nearer department tak
   expect(prompt).toContain("[Root]");
   expect(memory.list("Leaf").map(entry => entry.name)).toEqual(["Colour"]);
   expect(memory.search("Leaf", "root current")[0]).toMatchObject({ name: "Root only", section: "Root" });
+  const rootOnly = memory.list("Root").find(entry => entry.name === "Root only")!;
+  memory.update("Root", rootOnly.id, { detail: "root edited" }, rootOnly.revision);
+  const ownerRevision = memory.list("Root").find(entry => entry.name === "Root only")!.revision;
+  expect(memory.search("Leaf", "root edited")[0]).toMatchObject({ section: "Root", revision: ownerRevision });
   expect(memory.search("Leaf", "root blue")).toEqual([]);
   expect(memory.search("Leaf", "never inherited")).toEqual([]);
   accepted("Root", { kind: "term", name: "Root update", detail: "visible after reload" });
@@ -405,6 +409,31 @@ it("inherits accepted memory only from ancestors, with the nearer department tak
   expect(moved).toContain("Sibling secret");
   expect(moved).not.toContain("Root only");
   expect(moved).not.toContain("Child only");
+});
+
+it("removes every ancestor conflict and keeps pinned ancestor notes ahead of leaf overflow", () => {
+  ensureSections(["Root", "Child", "Leaf"]);
+  setSectionParent("Child", "Root");
+  setSectionParent("Leaf", "Child");
+  const accepted = (section: string, input: Parameters<TeamMemory["propose"]>[1], at = 1) => {
+    const proposed = memory.propose(section, input, { ...source, at });
+    memory.resolve(section, proposed.entry.id, "accept");
+    return proposed.entry.id;
+  };
+  accepted("Root", { kind: "decision", name: "Colour", detail: "root blue", key: "a" });
+  accepted("Child", { kind: "term", name: "Shade", detail: "child shade", key: "project/colour" });
+  accepted("Leaf", { kind: "decision", name: "Colour", detail: "leaf green", key: "project/colour" });
+  expect(memory.search("Leaf", "root blue")).toEqual([]);
+  expect(memory.search("Leaf", "child shade")).toEqual([]);
+  expect(memory.search("Leaf", "leaf green")).toHaveLength(1);
+
+  accepted("Root", { kind: "term", name: "Essential", detail: "root pinned rule" });
+  const pinned = memory.list("Root").find(entry => entry.name === "Essential")!;
+  memory.update("Root", pinned.id, { pinned: true }, pinned.revision);
+  for (let index = 0; index < 20; index++) accepted("Leaf", { kind: "term", name: `Overflow ${index}`, detail: "x".repeat(550) }, index + 2);
+  const selection = memory.promptSelection("Leaf");
+  expect(selection.loadedIds).toContain(pinned.id);
+  expect(selection.text.indexOf("Essential")).toBeLessThan(selection.text.indexOf("leaf green"));
 });
 
 it("accepts an edited pending replacement while preserving the accepted and proposed versions", () => {

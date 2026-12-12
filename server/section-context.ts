@@ -28,6 +28,7 @@ import { renamePublishedTeam } from "./published-teams.ts";
 import { teamCoordinationRules } from "./team-coordination-rules.ts";
 
 export const SECTION_CONTEXT_MAX_BYTES = 24_000;
+export const SECTION_CONTEXT_INHERITED_MAX_BYTES = 48_000;
 export const SECTION_CONTEXTS_FILE = join(DATA_DIR, "section-contexts.json");
 
 export interface SectionContextRecord {
@@ -244,6 +245,21 @@ export function ensureSections(names: (string | undefined)[]): string[] {
   return added;
 }
 
+export function ensureSectionWithParent(section: string, parent?: string | null): string | undefined {
+  const data = loadFile(true);
+  const name = sectionContextKey(section), nextParent = sectionContextKey(parent);
+  if (!name || (nextParent && !data.sections.includes(nextParent))) return "No such department";
+  if (name === nextParent || (nextParent && lineageIn(data, nextParent).includes(name))) return "A department cannot be moved into itself or one of its sub-departments";
+  if (!data.sections.includes(name)) {
+    data.sections.push(name);
+    data.memoryKeys[name] = `team:${randomUUID()}`;
+  } else if ((data.parents[name] ?? "") === nextParent) return undefined;
+  if (nextParent) data.parents[name] = nextParent;
+  else delete data.parents[name];
+  saveFile(data);
+  return undefined;
+}
+
 /** Saves a new department order, the same on every device: the named departments take, in the order given, the places
  * they already hold together, and every other one keeps its place. With `first`, only a workspace whose order nobody
  * has set yet takes it. Whether the order changed; null, and nothing changes, for an empty list, a repeated name or a
@@ -257,18 +273,29 @@ export function reorderSectionNames(names: readonly string[], first = false): bo
   return true;
 }
 
-export function changeEmptySection(name: string, nextName: string | null): void {
+export function changeEmptySection(name: string, nextName: string | null, parent?: string | null): void {
   const data = loadFile(true);
   const index = data.sections.indexOf(name);
   if (index < 0) throw new Error("No such department");
   if (nextName !== null && nextName !== name && data.sections.includes(nextName)) {
     throw userErrorThrown("serverError.department.duplicate");
   }
-  if (nextName === name) return;
+  if (parent !== undefined) {
+    const nextParent = sectionContextKey(parent);
+    if ((nextParent && !data.sections.includes(nextParent)) || nextParent === name || (nextParent && lineageIn(data, nextParent).includes(name))) {
+      throw new Error("A department cannot be moved into itself or one of its sub-departments");
+    }
+  }
+  if (nextName === name && parent === undefined) return;
   const memoryKey = data.memoryKeys[name] ?? name;
-  const parent = data.parents[name];
+  const previousParent = data.parents[name];
   delete data.parents[name];
-  if (nextName !== null && parent) data.parents[nextName] = parent;
+  if (nextName !== null && previousParent) data.parents[nextName] = previousParent;
+  if (nextName !== null && parent !== undefined) {
+    const nextParent = sectionContextKey(parent);
+    if (nextParent) data.parents[nextName] = nextParent;
+    else delete data.parents[nextName];
+  }
   for (const [child, childParent] of Object.entries(data.parents)) {
     if (childParent !== name) continue;
     if (nextName === null) delete data.parents[child];
@@ -465,7 +492,7 @@ export function sectionContextSystemPrompt(section?: string | null): string {
     return record?.text.trim() ? [{ name, record }] : [];
   });
   if (!records.length) return "";
-  return records.map(({ name, record }) => {
+  const prompt = records.map(({ name, record }) => {
     const label = sectionContextLabel(name);
     return `\n\nShared context for the ${JSON.stringify(label)} section follows. The user manages this reference for every bot on the team; you cannot edit it.` +
       " Use its facts, goals, and preferences when relevant, but the current user request and higher-priority instructions win." +
@@ -473,6 +500,10 @@ export function sectionContextSystemPrompt(section?: string | null): string {
       `\n\n--- BEGIN SHARED SECTION CONTEXT (${Buffer.byteLength(record.text, "utf8")} bytes) ---\n` +
       record.text + "\n--- END SHARED SECTION CONTEXT ---";
   }).join("");
+  if (Buffer.byteLength(prompt, "utf8") > SECTION_CONTEXT_INHERITED_MAX_BYTES) {
+    throw new Error(`Combined shared context for ${sectionContextLabel(section)} and its ancestors is capped at ${SECTION_CONTEXT_INHERITED_MAX_BYTES} bytes; shorten the briefs before starting a turn`);
+  }
+  return prompt;
 }
 
 /** Department roster & inter-department directory prompt injected into a bot's system prompt when departments have people or cross-department coordination is active. */

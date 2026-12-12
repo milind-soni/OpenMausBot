@@ -91,6 +91,16 @@ describe("a department's dialogs", () => {
     expect(text()).not.toContain("changes who they can work with");
   });
 
+  it("does not reverse another client's parent move when the parent control was untouched", async () => {
+    fixture.state = { ...acme(), departmentMeta: { members: {}, coordination: { enabled: false, mode: "all" }, parents: { Engineering: "Marketing" } } } as AppState;
+    draw(createElement(TeamDialog, { key: "rename-stable", section: "Engineering", rename: true, onClose: () => {} }));
+    const current = fixture.state as AppState;
+    fixture.state = { ...current, departmentMeta: { ...current.departmentMeta, parents: { Engineering: "Sales" } } };
+    draw(createElement(TeamDialog, { key: "rename-stable", section: "Engineering", rename: true, onClose: () => {} }));
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Save name")!.click(); });
+    expect(fixture.calls[0]).toEqual(["/api/sidebar-sections?section=Engineering", { name: "Engineering" }]);
+  });
+
   it("New bot closes the department's dialog and makes the bot in that department, with no dialog left behind", () => {
     const onClose = vi.fn();
     draw(createElement(TeamDialog, { section: "Marketing", onClose }));

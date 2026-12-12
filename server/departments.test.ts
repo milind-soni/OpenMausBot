@@ -362,4 +362,16 @@ describe("cross-department visibility & SSE frame filtering", () => {
     const filteredMeta = frame?.departmentMeta as DepartmentMetaSnapshot | undefined;
     expect(Object.keys(filteredMeta?.members ?? {})).toEqual(["Engineering"]);
   });
+
+  it("keeps visible parent endpoints in live metadata even when they have no people or links", () => {
+    const bots = [
+      { id: "root-bot", threadId: "root", section: "Root", visibility: { people: ["eng@acme.com"] } },
+      { id: "leaf-bot", threadId: "leaf", section: "Leaf", visibility: { people: ["eng@acme.com"] } },
+    ];
+    const visible = new VisibleSet(bots, [], { kind: "member", email: "eng@acme.com" });
+    const frame = frameForMember({ kind: "departmentMeta", departmentMeta: { parents: { Leaf: "Root" }, members: {}, coordination: { enabled: false, mode: "all" } } },
+      { visible, webhook: () => undefined, freshBot: () => undefined, freshGroup: () => undefined }, { bots: new Set(), groups: new Set() });
+    const departmentMeta = frame?.departmentMeta as DepartmentMetaSnapshot;
+    expect(departmentMeta.parents).toEqual({ Leaf: "Root" });
+  });
 });

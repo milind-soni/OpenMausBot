@@ -172,15 +172,8 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
           return json(res, 409, { error: "A department cannot be moved into itself or one of its sub-departments" });
         }
       }
-      const error = nextName === null ? store.deleteSection(section) : store.renameSection(section, nextName, teamComputers);
+      const error = nextName === null ? store.deleteSection(section) : store.renameSection(section, nextName, teamComputers, parent);
       if (error) return json(res, error === "No such department" ? 404 : 409, storeRefusal(error));
-      if (parent !== undefined) {
-        const moveError = store.moveSection(nextName ?? section, parent);
-        if (moveError) {
-          if (nextName && nextName !== section) store.renameSection(nextName, section, teamComputers);
-          return json(res, moveError === "No such department" ? 404 : 409, storeRefusal(moveError));
-        }
-      }
       deps.renamed?.(section, nextName);
       deps.broadcastDepartmentMeta?.();
       if (nextName) deps.syncDefaultGroups?.(nextName);
@@ -231,7 +224,7 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         const bot = store.bot(botId);
         if (bot) assertTeamComputerChangeIdle(bot, { ...bot, section: name || undefined });
       }
-      const result = store.setBotsSection(botIds, name);
+      const result = store.setBotsSection(botIds, name, parent || undefined);
       if (!result.ok) {
         if (result.reason === "chief-conflict") {
           return json(res, 409, {
@@ -240,15 +233,11 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
         }
         return json(res, 404, { error: "one or more bots are unavailable" });
       }
-      if (name && parent) {
-        const moveError = store.moveSection(name, parent);
-        if (moveError) return json(res, 409, storeRefusal(moveError));
-      }
       if (name && parsed.data.people?.length) {
         writeDepartmentMembers(name, normalizeDepartmentPeople(parsed.data.people));
         deps.peopleChanged?.(name);
-        deps.broadcastDepartmentMeta?.();
       }
+      if (name) deps.broadcastDepartmentMeta?.();
       if (name) deps.syncDefaultGroups?.(name);
       return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot), departmentMeta: departmentMetaFor(deps, auth) });
     }

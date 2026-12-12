@@ -7,7 +7,7 @@ import {
   departmentsIn,
   hierarchicalSidebarSections,
   mergeSectionOrder,
-  moveSection,
+  moveHierarchicalSection,
   orderedSidebarSections,
   placeSection,
   sameSectionOrder,
@@ -141,7 +141,7 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
             setDraggingId(id);
           },
           onDragEnd: resetDrag,
-          onMove: (direction: -1 | 1) => reorder(id, moveSection(sectionIds, id, direction)),
+          onMove: (direction: -1 | 1) => reorder(id, moveHierarchicalSection(flatIds, parents, id, direction)),
         }),
         zone: (id: string) => ({
           onDragOver: (event: DragEvent<HTMLElement>) => {

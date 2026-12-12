@@ -121,6 +121,14 @@ describe("section context", () => {
     expect(sectionLineage("Missing")).toEqual([]);
   });
 
+  it("surfaces an oversized inherited brief before a turn can be dispatched", () => {
+    ensureSections(["Root", "Leaf"]);
+    setSectionParent("Leaf", "Root");
+    writeSectionContext("Root", "r".repeat(SECTION_CONTEXT_MAX_BYTES), 1);
+    writeSectionContext("Leaf", "l".repeat(SECTION_CONTEXT_MAX_BYTES), 2);
+    expect(() => sectionContextSystemPrompt("Leaf")).toThrow("Combined shared context");
+  });
+
   it("renames and moves a subtree without cycles or stale ancestor paths", () => {
     ensureSections(["Root", "Child", "Leaf", "Other"]);
     setSectionParent("Child", "Root");

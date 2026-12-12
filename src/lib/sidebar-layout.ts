@@ -303,6 +303,41 @@ export function moveSection(
   return result;
 }
 
+export function moveHierarchicalSection(
+  ids: SidebarSectionId[],
+  parents: Readonly<Record<string, string>>,
+  id: SidebarSectionId,
+  direction: -1 | 1,
+): SidebarSectionId[] {
+  const name = userSectionName(id);
+  if (name === null) return moveSection(ids, id, direction);
+  const present = new Set(ids);
+  const parent = parents[name];
+  const siblings = ids.filter(candidate => {
+    const candidateName = userSectionName(candidate);
+    if (candidateName === null) return false;
+    const candidateParent = parents[candidateName];
+    return parent && present.has(userSectionId(parent))
+      ? candidateParent === parent
+      : !candidateParent || !present.has(userSectionId(candidateParent));
+  });
+  const siblingIndex = siblings.indexOf(id), destination = siblingIndex + direction;
+  if (siblingIndex < 0 || destination < 0 || destination >= siblings.length) return ids;
+  const layout = hierarchicalSidebarSections(ids, parents, []);
+  const hierarchy = layout.ids;
+  const subtree = (root: SidebarSectionId) => {
+    const index = hierarchy.indexOf(root), rootDepth = layout.depth(root);
+    let end = index + 1;
+    while (end < hierarchy.length && layout.depth(hierarchy[end]!) > rootDepth) end++;
+    return hierarchy.slice(index, end);
+  };
+  const moved = subtree(id), target = subtree(siblings[destination]!);
+  const result = ids.filter(candidate => !moved.includes(candidate));
+  const targetIndex = result.indexOf(target[0]!);
+  result.splice(direction < 0 ? targetIndex : targetIndex + target.length, 0, ...moved);
+  return result;
+}
+
 export function placeSection(
   ids: SidebarSectionId[],
   fromId: SidebarSectionId,

@@ -10,6 +10,7 @@ import {
   PINNED_SECTION_ID,
   UNREAD_SECTION_ID,
   mergeSectionOrder,
+  moveHierarchicalSection,
   moveSection,
   orderedSidebarSections,
   partitionSidebarBots,
@@ -262,6 +263,17 @@ describe("sidebar section ordering", () => {
       CHANNELS_SECTION_ID,
       BOT_CHATS_SECTION_ID,
       userSectionId("Work"),
+    ]);
+  });
+
+  it("moves a department among its siblings and carries the whole subtree", () => {
+    const ids = [userSectionId("Root"), userSectionId("Child"), userSectionId("Other")];
+    const parents = { Child: "Root" };
+    expect(moveHierarchicalSection(ids, parents, userSectionId("Other"), -1)).toEqual([
+      userSectionId("Other"), userSectionId("Root"), userSectionId("Child"),
+    ]);
+    expect(moveHierarchicalSection(ids, parents, userSectionId("Root"), 1)).toEqual([
+      userSectionId("Other"), userSectionId("Root"), userSectionId("Child"),
     ]);
   });
 

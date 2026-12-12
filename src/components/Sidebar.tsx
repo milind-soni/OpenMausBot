@@ -1358,7 +1358,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
             return (
               <div
                 key={id}
-                data-sidebar-section-id={id} data-department-depth={sectionName === null ? undefined : layout.depth(id)} style={{ marginInlineStart: layout.depth(id) * 8 }}
+                data-sidebar-section-id={id} data-department-depth={sectionName === null ? undefined : layout.depth(id)} style={density === "icons" ? undefined : { marginInlineStart: layout.depth(id) * 8 }}
                 {...drops.zone(id, layout.zone(id))}
                 className={cn(
                   "flex flex-col",
