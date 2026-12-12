@@ -1,16 +1,17 @@
-// What the person pointed at, marked or drew in the bot's browser, waiting in the composer beside the page's own picks.
+// What the person pointed at, marked or drew in the bot's browser or on their own screen, waiting in the composer beside
+// the page's own picks.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Attachment } from "./composer-attachments";
 import { draftAttachmentNames, useDraftFileOffers } from "./drafts";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
+import type { ScreenPick } from "../../shared/screen-pick";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
 
-export interface BrowserPickChip extends BrowserPick {
-  id: string;
-}
+export type ComposerPick = BrowserPick | ScreenPick;
+export type BrowserPickChip = ComposerPick & { id: string };
 
 let picks: Readonly<Record<string, readonly BrowserPickChip[]>> = {};
 const listeners = new Set<() => void>();
@@ -38,7 +39,7 @@ export function useBrowserPicks(threadId: string): readonly BrowserPickChip[] {
 export const pointedRoomLeft = (threadId: string): number => POINT_LIMITS.perMessage - pointedChipCount(threadId) - browserPicksFor(threadId).length;
 
 /** Past the per-message limit a new pick is refused (null), so earlier ones are never dropped. */
-export function addBrowserPick(threadId: string, pick: BrowserPick): BrowserPickChip | null {
+export function addBrowserPick(threadId: string, pick: ComposerPick): BrowserPickChip | null {
   const list = browserPicksFor(threadId);
   if (pointedRoomLeft(threadId) <= 0) return null;
   const chip = { ...pick, id: randomUuid() };
@@ -100,7 +101,7 @@ export function attachedNames(attachments: ReadonlyArray<{ kind: string; name?: 
 
 /** The picks a send carries, at most `room` of them, taken out of the composer; a picture the person took off the
  * message is no longer named. `restore` puts them back when the send fails. */
-export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>, room: number): { picks: BrowserPick[]; restore(): void } | null {
+export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>, room: number): { picks: ComposerPick[]; restore(): void } | null {
   const list = browserPicksFor(threadId);
   const sent = list.slice(0, Math.max(0, room));
   if (!sent.length) return null;
@@ -118,7 +119,7 @@ export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>
 /** Everything one send points at within the per-message limit, in the chips' order: the page's picks, the browser's,
  * then comments on files (`commentIds` names those). `restore` puts all of it back when the message box has no page or
  * browser pick since; `fits` says whether it has. */
-export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ kind: string; name?: string }>): { pointed: Array<PointedItem | BrowserPick>; commentIds: string[]; fits(): boolean; restore(): void } | null {
+export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ kind: string; name?: string }>): { pointed: Array<PointedItem | ComposerPick>; commentIds: string[]; fits(): boolean; restore(): void } | null {
   const points = takePointedChips(threadId);
   const browser = takeBrowserPicks(threadId, attachedNames(attachments), POINT_LIMITS.perMessage - (points?.pointed.length ?? 0) - (points?.comments.length ?? 0));
   if (!points && !browser) return null;

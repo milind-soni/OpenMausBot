@@ -54,7 +54,7 @@ describe("PointAndAskRow", () => {
   it("turns Point and ask off and on again through the bridge, staying listed meanwhile", async () => {
     await show();
     expect(host.textContent).toContain("Point and ask");
-    expect(host.textContent).toContain("Hold ⌃⌥ over anything on this Mac");
+    expect(host.textContent).toContain("Hold ⌃⌥ and point at anything on this Mac");
     expect(toggle().getAttribute("aria-checked")).toBe("true");
     await act(async () => { toggle().click(); });
     await settle();

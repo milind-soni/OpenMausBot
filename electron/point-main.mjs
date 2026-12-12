@@ -1,18 +1,46 @@
-// Point and ask (Mac, this computer's own server, `features.pointAndAsk` in its config.json): hold ⌃⌥ over anything
-// and an outline follows the pointer; let go and a small input opens beside what was pointed at.
+// Point and ask (Mac, this computer's own server, `features.pointAndAsk` in its config.json): hold ⌃⌥ and the bot's
+// pointer shows beside yours, and a trail follows it as it moves; let go and the capture lands as a chip in a small
+// input there, to ask about.
 import { spawn as spawnProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import nativeText from "./native-text.cjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
-import { pointedLabel } from "./point-protocol.mjs";
+import { createPointRoute } from "./point-route.mjs";
+import { screenPick } from "./point-protocol.mjs";
 
 export const POINT_PAGE = "/point";
 /** While this computer's server is still coming up; after these the flag is read again only on a switch or home change. */
 const FLAG_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000];
 const ACCESS_WATCH_MS = 2_000;
 const ACCESS_WATCH_FOR_MS = 3 * 60_000;
+/** A picture bigger than this is not one the helper made. */
+const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
+const ID = /^[\w-]{1,128}$/;
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** Development only, from the environment: `capturable` leaves the overlay and the input in screenshots, `simulated`
+ * takes holds from `dev-hold` commands instead of the keys (so a check never fires on the real ⌃⌥). */
+export function pointerDevArgs(env, packaged) {
+  if (packaged) return [];
+  return [...(env.OMB_POINT_CAPTURABLE === "1" ? ["--dev-capturable"] : []), ...(env.OMB_POINT_SIMULATED === "1" ? ["--dev-simulated"] : [])];
+}
+
+/** The picture the helper wrote, read once and removed: only a file directly inside `dir` is taken. */
+export function takePicture(file, dir, { read = readFileSync, real = realpathSync, remove = unlinkSync } = {}) {
+  try {
+    const found = real(file);
+    if (path.dirname(found) !== real(dir) || !/^screen-\d+-\d+\.jpg$/.test(path.basename(found))) return null;
+    const bytes = read(found);
+    remove(found);
+    return bytes.length > 0 && bytes.length <= PICTURE_MAX_BYTES ? bytes : null;
+  } catch {
+    return null;
+  }
+}
 
 export const POINT_AND_ASK_UNAVAILABLE = Object.freeze({ available: false, enabled: false, accessibility: false });
 
@@ -39,27 +67,78 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * `origin()`: the origin the app's own page loads from. `isTrusted()`: whether macOS lets this app use Accessibility.
  * `openAccessibility()`: its pane in System Settings.
  */
-export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
-  let flag = false, known = false, accessibility = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
+export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, helperPath, isTrusted, openAccessibility, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir() }) {
+  let flag = false, known = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
+  let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null;
+  const devArgs = pointerDevArgs(env, packaged);
 
-  const card = createPointCard({ BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), log });
+  /** A folder only this user reads, made when the helper first starts and removed when Point and ask stops. */
+  const pictureDir = () => (pictures ??= mkdtempSync(path.join(tmpdir, "omb-point-")));
+  const dropPictures = () => {
+    if (pictures) rmSync(pictures, { recursive: true, force: true });
+    pictures = null;
+  };
+
+  const card = createPointCard({
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), log,
+    onMessage: (channel, value) => {
+      if (channel === "point-card:look") {
+        look = {
+          accent: typeof value?.accent === "string" && HEX.test(value.accent) ? value.accent : look.accent,
+          dark: value?.dark === true,
+          bot: typeof value?.bot === "string" ? value.bot.slice(0, 40) : look.bot,
+        };
+        helper.send("look", look);
+      } else if (channel === "point-card:allow-screen") {
+        askedScreen = true;
+        helper.send("ask-screen-access");
+      } else if (channel === "point-card:open-in-app") {
+        if (ID.test(value?.botId ?? "") && ID.test(value?.threadId ?? "")) openLink(`openmausbot://thread/${encodeURIComponent(value.threadId)}?bot=${encodeURIComponent(value.botId)}`);
+      }
+    },
+  });
+  const route = createPointRoute({
+    BrowserWindow, origin, setTimer, clearTimer, cardOpen: () => card.isOpen(),
+    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view) },
+  });
   const helper = createPointerHelper({
-    spawn, binary: helperPath, ownerPid, log,
-    onStart: () => helper.send("strings", { needsAccess: t("native.point.needsAccess"), allow: t("native.point.allow") }),
+    spawn, binary: helperPath, ownerPid, log, args: devArgs,
+    onStart: () => {
+      helper.send("strings", { needsAccess: t("native.point.needsAccess"), allow: t("native.point.allow") });
+      helper.send("look", look);
+      try {
+        helper.send("pictures", { directory: pictureDir() });
+      } catch (error) {
+        log(`point pictures have no folder: ${error?.message ?? error}`);
+      }
+      card.prepare();
+    },
     onEvent: event => {
       switch (event.type) {
         case "ready":
+          accessibility = event.accessibility;
+          screenRecording = event.screenRecording;
+          card.send("point-card:access", { screenRecording, asked: askedScreen });
+          break;
         case "access":
           accessibility = event.accessibility;
-          if (event.type === "access" && event.accessibility) helper.restart();
+          if (event.accessibility) helper.restart();
           break;
-        case "point":
-          card.open({ app: event.app ?? null, label: pointedLabel(event), role: event.element?.role ?? null, rect: event.rect, source: event.source, windowTitle: event.windowTitle ?? null });
+        case "screen-access":
+          screenRecording = event.screenRecording;
+          card.send("point-card:access", { screenRecording, asked: true });
+          // A running helper may not see a new grant: a fresh one does.
+          if (screenRecording) helper.restart();
           break;
-        case "hold":
-          card.close();
+        case "capture":
+          route.capture(event, { id: event.id, pick: screenPick(event), app: event.app?.name ?? null, icon: event.icon ?? null });
           break;
+        case "picture": {
+          const bytes = event.file && pictures ? takePicture(event.file, pictures) : null;
+          route.picture(bytes ? { id: event.id, bytes, width: event.width, height: event.height } : { id: event.id, error: event.error ?? "failed", asked: askedScreen });
+          break;
+        }
         case "escape":
           card.close();
           break;
@@ -93,6 +172,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     } else {
       card.close();
       helper.stop();
+      route.clear();
+      dropPictures();
     }
   }
 
@@ -119,6 +200,18 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     flagTimer = null;
     flagTries = 0;
     void readFlag();
+  }
+
+  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold.
+  if (devArgs.includes("--dev-simulated") && env.OMB_POINT_DEV_INPUT) {
+    const input = createReadStream(env.OMB_POINT_DEV_INPUT, { encoding: "utf8" });
+    input.on("error", error => log(`point dev input: ${error?.message ?? error}`));
+    createInterface({ input }).on("line", text => {
+      try {
+        const { phase, x, y } = JSON.parse(text);
+        helper.send("dev-hold", { phase, x, y });
+      } catch {}
+    });
   }
 
   return {
@@ -149,7 +242,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       if (accessWatch) clearTimer(accessWatch);
       flagTimer = accessWatch = null;
       helper.stop();
+      route.clear();
       card.destroy();
+      dropPictures();
     },
   };
 }

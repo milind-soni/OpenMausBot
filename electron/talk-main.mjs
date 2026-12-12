@@ -66,7 +66,7 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
-          point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log,
+          point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log, packaged, openLink,
             available: () => !remote() && !away(),
             helperPath: pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper }),
             isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,

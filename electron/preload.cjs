@@ -986,6 +986,11 @@ const bridge = {
     },
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
   },
+  /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
+  pointCaptures: (cb) => {
+    const handler = (_event, kind, value) => { const taken = cb({ kind, value }) === true; if (kind === "capture") ipcRenderer.send("point:taken", value?.id, taken); };
+    ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
+  },
 };
 
 contextBridge.exposeInMainWorld(

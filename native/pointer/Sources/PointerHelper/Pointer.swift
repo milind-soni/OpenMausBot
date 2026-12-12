@@ -31,6 +31,7 @@ final class Pointer {
     private var askedForAccess = false
     private var cardOpen = false
     private var captures = 0
+    private let icons = AppIcons()
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
     init(ownerPid: pid_t, capturable: Bool, simulated: Bool) {
@@ -172,7 +173,8 @@ final class Pointer {
                 let capture = PointCapture(
                     id: id, point: point, display: display, path: path,
                     app: end?.app ?? begin?.app, windowTitle: end?.windowTitle ?? begin?.windowTitle,
-                    element: end?.element, startElement: begin?.element == end?.element ? nil : begin?.element
+                    element: end?.element, startElement: begin?.element == end?.element ? nil : begin?.element,
+                    icon: (end?.app ?? begin?.app).flatMap { self.icons.dataURL($0.pid) }
                 )
                 self.cardOpen = true
                 Pipe.send(.capture(capture))
@@ -213,5 +215,26 @@ final class Pointer {
         }
         dwell = work
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, end - CACurrentMediaTime()) + 0.001, execute: work)
+    }
+}
+
+/// Apps' icons as small PNG data URLs, made once per app.
+final class AppIcons {
+    private static let side = 64
+    private var made: [pid_t: String] = [:]
+
+    func dataURL(_ pid: pid_t) -> String? {
+        if let cached = made[pid] { return cached }
+        guard let icon = NSRunningApplication(processIdentifier: pid)?.icon,
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Self.side, pixelsHigh: Self.side, bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        icon.draw(in: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        let url = "data:image/png;base64,\(png.base64EncodedString())"
+        made[pid] = url
+        return url
     }
 }

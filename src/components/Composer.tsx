@@ -45,7 +45,7 @@ import { MentionTextarea, revealCaret } from "./MentionTextarea"; import { useSu
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { requeueFileComments, takePointedChips, useFileComments } from "@/lib/pointed-chips";
-import { picturesForSend, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
+import { picturesForSend, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks"; import { usePointCaptureIntake } from "@/lib/point-captures";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
@@ -514,7 +514,7 @@ export function Composer({
     return added;
   };
 
-  usePickPictureIntake(draftId, threadId, pickFiles);
+  usePickPictureIntake(draftId, threadId, pickFiles); usePointCaptureIntake(draftId, threadId);
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const commentsQueued = useFileComments(threadId).some((comment) => comment.status === "queued") && !group && effectiveChannelMode !== "goal";
   const sendable = hasContent || commentsQueued;

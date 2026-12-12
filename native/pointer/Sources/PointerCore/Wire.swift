@@ -82,7 +82,9 @@ public struct PointCapture: Equatable, Sendable {
     public var windowTitle: String?
     public var element: PointedElement?
     public var startElement: PointedElement?
-    public init(id: Int, point: CGPoint, display: CGRect, path: [TrailRecorder.Sample], app: PointedApp?, windowTitle: String?, element: PointedElement?, startElement: PointedElement?) {
+    /** The app's icon as a PNG data URL, small, for the chat to show beside the person's line. */
+    public var icon: String?
+    public init(id: Int, point: CGPoint, display: CGRect, path: [TrailRecorder.Sample], app: PointedApp?, windowTitle: String?, element: PointedElement?, startElement: PointedElement?, icon: String? = nil) {
         self.id = id
         self.point = point
         self.display = display
@@ -91,6 +93,7 @@ public struct PointCapture: Equatable, Sendable {
         self.windowTitle = windowTitle
         self.element = element
         self.startElement = startElement
+        self.icon = icon
     }
 }
 
@@ -138,6 +141,7 @@ public enum PointerEvent: Equatable, Sendable {
             if let element = capture.element { fields["element"] = Self.element(element) }
             if let element = capture.startElement { fields["startElement"] = Self.element(element) }
             if let windowTitle = capture.windowTitle { fields["windowTitle"] = windowTitle }
+            if let icon = capture.icon { fields["icon"] = icon }
             return fields
         case .picture(let id, let picture):
             switch picture {
