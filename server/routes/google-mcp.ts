@@ -28,7 +28,7 @@ export function createGoogleRoutes(deps: GoogleConnectionDeps & { teamCloud?: bo
         res.off("close", hangUp);
       }
     }
-    if (method === "GET") return json(res, 200, google.status());
+    if (method === "GET") return json(res, 200, await google.load());
     if (method === "DELETE") return json(res, 200, await google.disconnect());
     if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
     if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
