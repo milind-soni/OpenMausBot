@@ -50,6 +50,7 @@ let lastThreadBody: any = null;
 let threadCalls = 0;
 let threadsList: unknown = { threads: [] };
 let closeReply: unknown = {};
+let lastCloseBody: unknown = null;
 let lastThreadsUrl = "";
 let threadResponse: unknown = { threadId: "thread-new", title: "QA: PR #1", botId: "bot-asker", botName: "Asker", self: true, state: "running", limit: 3 };
 let computerRequests: { method: string; url: string; body: unknown }[] = [];
@@ -277,8 +278,13 @@ beforeAll(async () => {
       return;
     }
     if (req.method === "POST" && /^\/api\/internal\/threads\/[\w-]+\/close$/.test(req.url ?? "")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(closeReply));
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        lastCloseBody = JSON.parse(data || "{}");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(closeReply));
+      });
       return;
     }
     if (req.method === "POST" && req.url === "/api/internal/threads") {
@@ -1380,6 +1386,17 @@ describe("agents-proxy MCP surface", () => {
       closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: false };
       expect((await callTool("close_thread", { thread_id: "t-1" })).result.content[0].text)
         .toBe("#Export CSV on @Ops was already closed by @Clive, so nothing changed. It stays in the person's sidebar, idle.");
+      expect(lastCloseBody).not.toHaveProperty("archive");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed and archived #Export CSV on @Ops: it is out of the person's sidebar, in its Archived list, with a note that you closed it.");
+      expect(lastCloseBody).toMatchObject({ archive: true });
+      closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("#Export CSV on @Ops was already closed by @Clive; it is now archived, out of the person's sidebar.");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: false, pinned: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed #Export CSV on @Ops. It stays in the person's sidebar, idle, with a note that you closed it. The person pinned it, so it was not archived.");
       threadsList = { threads: [{ threadId: "t-1", botId: "bot-ops", botName: "Ops", title: "Export CSV", state: "closed", archived: true, own: false, unread: false, openedAt: 1 }] };
       expect((await callTool("list_threads", {})).result.content[0].text)
         .toBe("Threads, newest first:\n- #Export CSV (on @Ops, closed, archived: no longer in the person's sidebar) [thread id: t-1]");
