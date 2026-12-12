@@ -89,6 +89,8 @@ export class LocalAppsStore {
   }
 
   private save(): void {
+    // Writing over a file this build couldn't read would lose every app saved in it.
+    if (!this.readable) throw new Error("local-apps.json can't be read, so nothing is written over it");
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileAtomic(this.file, JSON.stringify({ version: 1, apps: this.records }), { mode: 0o600 });
   }
