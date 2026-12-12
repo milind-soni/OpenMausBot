@@ -6,6 +6,8 @@
 // room is its single transcript.
 // Closed threads fold into one quiet row that opens ten at a time, the panel says who closed its thread and reopens it,
 // a new line opens a closed thread, and the sidebar marks a closed thread and offers Reopen.
+// Inside a thread, Topics lists the room's threads newest first and switches the thread beside the feed, each thread
+// keeping its unsent draft; Escape or a click outside closes it, and a room click still opens the feed.
 // Needs the pinned agent-browser binary: runs when one resolves (tools directory, OMB_AGENT_BROWSER_PATH or PATH) or
 // OMB_UI_E2E=1 asks for the verified download; otherwise skipped.
 import { spawn } from "node:child_process";
@@ -106,6 +108,45 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     expect(await current()).toBe(room.threadId);
     await ui("screenshot", "--out", join(evidenceDir, "room-feed-thread.png"));
 
+    // Inside the thread, Topics lists the room's threads and switches between them without going back to the feed; each
+    // thread keeps its unsent draft, and Escape or a click outside closes the drawer.
+    const panelBox = `[data-thread-panel] [data-tour="composer"] textarea`;
+    const drawerRows = "#room-topics-drawer [data-feed-thread]";
+    const openTopics = async () => {
+      await evaluate("document.querySelector('[data-thread-topics]').click(); true");
+      await until(() => evaluate(`document.querySelectorAll('${drawerRows}').length === 3`), "the Topics drawer listing the room's threads");
+    };
+    const panelThread = () => evaluate("document.querySelector('[data-thread-panel]')?.getAttribute('data-thread-panel')");
+    await until(() => evaluate(`Boolean(document.querySelector('${panelBox}:not([disabled])'))`), "the thread's composer");
+    await browse("click", panelBox);
+    await browse("type", panelBox, "Logo draft");
+    await openTopics();
+    expect(await evaluate("document.querySelector('[data-thread-topics]').getAttribute('aria-expanded')")).toBe("true");
+    // Newest first: the room's first thread is the last row.
+    expect(await evaluate(`[...document.querySelectorAll('${drawerRows}')].map((row) => row.getAttribute('data-feed-thread')).at(-1)`)).toBe(room.threadId);
+    expect(await evaluate(`document.querySelector('${drawerRows}[data-feed-thread="${opened}"] > button').getAttribute('aria-current')`)).toBe("true");
+    await ui("screenshot", "--out", join(evidenceDir, "room-topics-drawer.png"));
+    await evaluate(`document.querySelector('${drawerRows}[data-feed-thread="${room.threadId}"] > button').click(); true`);
+    await until(async () => await panelThread() === room.threadId && await evaluate("!document.querySelector('#room-topics-drawer')"), "Topics to switch the thread and close");
+    await until(() => evaluate("document.querySelector('[data-thread-panel]').textContent.includes('Plan the launch checklist')"), "the picked thread's lines");
+    await until(() => evaluate(`document.activeElement === document.querySelector('${panelBox}')`), "the cursor in the picked thread's composer");
+    expect(await evaluate(`document.querySelector('${panelBox}').value`)).toBe("");
+    expect(await evaluate("Boolean(document.querySelector('[data-room-feed]'))"), "the feed stays beside it").toBe(true);
+    expect(await current()).toBe(room.threadId);
+    await openTopics();
+    await browse("press", "Escape");
+    await until(() => evaluate("!document.querySelector('#room-topics-drawer')"), "Escape to close Topics");
+    expect(await evaluate("document.activeElement === document.querySelector('[data-thread-topics]')")).toBe(true);
+    await openTopics();
+    await evaluate("document.querySelector('[data-room-feed]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); true");
+    await until(() => evaluate("!document.querySelector('#room-topics-drawer')"), "a click outside to close Topics");
+    expect(await panelThread()).toBe(room.threadId);
+    await openTopics();
+    await evaluate(`document.querySelector('${drawerRows}[data-feed-thread="${opened}"] > button').click(); true`);
+    await until(async () => await panelThread() === opened, "Topics to switch back");
+    await until(() => evaluate(`document.querySelector('${panelBox}')?.value === "Logo draft"`), "the first thread's unsent draft, kept");
+    expect(await current()).toBe(room.threadId);
+
     const revisitRoom = async () => {
       await evaluate(`document.querySelector('[data-sidebar-bot-row="${basil.id}"]').click(); true`);
       await until(() => evaluate("!document.querySelector('[data-room-feed], [data-thread-panel]')"), "leaving the room");
@@ -114,6 +155,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     };
     await revisitRoom();
     await until(() => evaluate(`Boolean(document.querySelector('[data-thread-panel="${opened}"]'))`), "the last viewed thread beside the feed");
+    expect(await evaluate("Boolean(document.querySelector('#room-topics-drawer'))"), "a room click opens its feed, not Topics").toBe(false);
     expect(await current()).toBe(room.threadId);
     await evaluate("document.querySelector(`[data-thread-panel] button[aria-label='Close thread']`).click(); true");
     await until(() => evaluate("!document.querySelector('[data-thread-panel]')"), "the thread panel to close");
@@ -157,7 +199,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
 
     await evaluate(`document.querySelector('${row(logos!)} > button:first-child').click(); true`);
     await until(() => evaluate(`document.querySelector('[data-thread-panel]')?.getAttribute('data-thread-panel') === ${JSON.stringify(logos)}`), "the thread beside the feed");
-    await browse("click", "[data-thread-panel] header button[aria-expanded]");
+    await browse("click", "[data-thread-panel] header button[aria-expanded]:not([data-thread-topics])");
     await until(() => evaluate(`Boolean(${menuItem("Download as .md")})`), "the panel's menu with the thread's export");
     await evaluate(`${menuItem("Rename thread")}.click(); true`);
     await until(() => evaluate("document.activeElement === document.querySelector('[data-thread-panel] header input')"), "the title's field");
@@ -177,7 +219,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await evaluate(`${confirmDelete}.click(); true`);
     await until(async () => !(await tasks()).some((task) => task.threadId === demo), "the thread to be deleted");
     await until(() => evaluate(`!document.querySelector('${row(demo)}')`), "its row to leave the feed");
-    await browse("click", "[data-thread-panel] header button[aria-expanded]");
+    await browse("click", "[data-thread-panel] header button[aria-expanded]:not([data-thread-topics])");
     await until(() => evaluate(`Boolean(${menuItem("Delete thread")})`), "Delete in the panel's menu");
     await evaluate(`${menuItem("Delete thread")}.click(); true`);
     await until(() => evaluate(`Boolean(${confirmDelete})`), "the panel's delete confirmation");
@@ -320,7 +362,7 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
     await evaluate("document.querySelector('[data-thread-reopen]').click(); true");
     await until(async () => (await tasks()).find((task) => task.threadId === threads[2])?.closedAt === undefined, "Reopen to open the thread");
     await until(() => evaluate("!document.querySelector('[data-thread-closed]') && !document.querySelector('[data-thread-reopen]')"), "the panel to drop its closed line");
-    await browse("click", "[data-thread-panel] header button[aria-expanded]");
+    await browse("click", "[data-thread-panel] header button[aria-expanded]:not([data-thread-topics])");
     await until(() => evaluate(`Boolean(${menuItem("Close")})`), "Close in the panel's menu");
     await evaluate(`${menuItem("Close")}.click(); true`);
     await until(() => evaluate("Boolean(document.querySelector('[data-thread-reopen]'))"), "the panel to show its thread closed again");
