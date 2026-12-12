@@ -189,6 +189,9 @@
         "properties": {
           "thread_id": {
             "type": "string"
+          },
+          "archive": {
+            "type": "boolean"
           }
         }
       }
@@ -1197,6 +1200,9 @@
           },
           "note": {
             "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
           }
         },
         "required": [

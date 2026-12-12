@@ -143,7 +143,7 @@ export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], acti
   return orderedThreadList(tasks.filter((task) => isArchived(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
 }
 
-/** Search, bulk selection and Show all keep every chat in place. Otherwise archived chats move into their own section. */
+/** Search and bulk selection keep every chat in place. Otherwise, Show all included, archived chats move into their own section. */
 export function archivedAside<T extends ThreadRowTask>(ownTasks: T[], activeId: string, mainId: string | undefined, query: string, inPlace: boolean): { archived: T[]; away: (task: { threadId: string }) => boolean } {
   const archived = query.trim() || inPlace ? [] : sidebarArchivedThreads(ownTasks, activeId, mainId);
   const awayIds = new Set(archived.map((task) => task.threadId));

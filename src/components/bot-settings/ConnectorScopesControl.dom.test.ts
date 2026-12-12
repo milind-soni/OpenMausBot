@@ -21,6 +21,23 @@ afterEach(() => {
   host.remove();
 });
 
+describe("ConnectorScopesControl access level", () => {
+  const levels = (scopes: Parameters<typeof ConnectorScopesControl>[0]["scopes"]) => {
+    flushSync(() => root.render(createElement(ConnectorScopesControl, { connectedSlugs: ["gmail"], scopes, onChange: () => {} })));
+    const group = host.querySelector<HTMLElement>("[data-scope-level]")!;
+    return { group, buttons: [...group.querySelectorAll("button")] };
+  };
+
+  it.each([[undefined, "Off"], ["read", "Read"], ["write", "Read & write"]] as const)("fills only the chosen level (%s)", (level, label) => {
+    const { group, buttons } = levels({ apps: level ? { gmail: level } : {} });
+    const chosen = buttons.filter((button) => button.getAttribute("aria-pressed") === "true");
+    expect(chosen.map((button) => button.textContent)).toEqual([label]);
+    expect(chosen[0]!.className).toContain("bg-ink/[0.14]");
+    for (const other of buttons.filter((button) => button !== chosen[0])) expect(other.className).not.toContain("bg-ink/[0.14]");
+    expect(group.className).not.toMatch(/\bbg-(card|menu|raised)\b/);
+  });
+});
+
 describe("ConnectorScopesControl accounts", () => {
   const accounts = { gmail: [{ id: "ca_work", alias: "work", status: "ACTIVE" }, { id: "ca_home", alias: "home", status: "ACTIVE" }] };
   const render = (scopes: Parameters<typeof ConnectorScopesControl>[0]["scopes"], onChange: (next: unknown) => void) =>
