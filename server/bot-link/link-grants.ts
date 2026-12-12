@@ -39,7 +39,13 @@ export function createLinkGrants(deps: { dataDir: string; now?: () => number; lo
       try { write(); } catch (error) { places = before; throw error; }
     },
     /** A place's link ended: its grant ends with it, so the same place linked again asks again. */
-    forget(peer: string): void { if (Object.hasOwn(places, peer)) { places = { ...places }; delete places[peer]; try { write(); } catch { /* said in the log */ } } },
+    forget(peer: string): void {
+      if (!Object.hasOwn(places, peer)) return;
+      const before = places;
+      places = { ...places };
+      delete places[peer];
+      try { write(); } catch (error) { places = before; throw error; }
+    },
   };
 }
 
