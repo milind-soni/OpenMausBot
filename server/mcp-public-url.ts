@@ -11,6 +11,21 @@ export type HostLookup = (host: string) => Promise<ReadonlyArray<{ address: stri
 
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|lan|home\.arpa|ts\.net)$/;
 const lookupAll: HostLookup = (host) => dnsLookup(host, { all: true, verbatim: true });
+const PRIVATE_CLIENT_METADATA_ON = new Set(["1", "true", "on", "yes"]);
+const PRIVATE_CLIENT_METADATA_OFF = new Set(["0", "false", "off", "no"]);
+export const ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV = "OMB_MCP_ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN";
+
+/** Whether non-public https origins (such as Tailscale Serve *.ts.net, .local, or private IPs) may publish this
+ * server's OAuth client ID metadata document; off unless configured true or overridden by env. */
+export function mcpAllowsPrivateClientMetadataOrigin(
+  cfg: { mcp?: { allowPrivateClientMetadataOrigin?: boolean } },
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const override = env[ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV]?.trim().toLowerCase();
+  if (override && PRIVATE_CLIENT_METADATA_ON.has(override)) return true;
+  if (override && PRIVATE_CLIENT_METADATA_OFF.has(override)) return false;
+  return cfg.mcp?.allowPrivateClientMetadataOrigin === true;
+}
 
 export async function publicMcpUrl(raw: string, lookup: HostLookup = lookupAll): Promise<boolean> {
   let url: URL;

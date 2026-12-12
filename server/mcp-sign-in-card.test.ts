@@ -399,15 +399,15 @@ describe("the Sign in card", () => {
     expect(f.answers).toHaveLength(1);
   });
 
-  it("a server that signs in apps only by a client ID metadata document says OpenMausBot can't do that yet", async () => {
+  it("a server that signs in apps only by a client ID metadata document says a public https address is needed", async () => {
     const f = await setup();
-    const oauth = await startFakeOAuth({ noRegistration: true, clientIdMetadataDocument: true });
+    const oauth = await startFakeOAuth({ noRegistration: true, clientIdMetadataDocument: true, tokenAuthMethods: ["none"] });
     const mcp = await startFakeHttpMcp({ acceptBearer: oauth.isValid, wwwAuthenticate: oauth.challenge });
     fixtures.push(oauth, mcp);
     f.cfg.mcpServers!.linear = { type: "http", url: mcp.url, headers: {}, enabled: true } as never;
     const { card } = await f.signIn();
     const refused = await f.authorize(card);
-    expect(refused).toMatchObject({ status: 400, body: { code: "no-registration", error: "This server signs in apps by a published app ID (a client ID metadata document), which OpenMausBot doesn't support yet." } });
+    expect(refused).toMatchObject({ status: 400, body: { code: "no-registration", error: expect.stringContaining("needs this server to answer at a public https address") } });
     expect(f.current(card).connector).toMatchObject({ status: "failed", error: refused.body.error, resumed: true });
     expect(f.answers).toEqual([{ messageId: card.id, text: `OpenMausBot MCP sign-in for linear: ${refused.body.error as string} Nothing was signed in.` }]);
   });
