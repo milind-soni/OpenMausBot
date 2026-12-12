@@ -1426,7 +1426,6 @@ describe("a local server that batches concurrent requests itself", () => {
     let chatCalls = 0;
     const releases: Array<() => void> = [];
     vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      // Only a turn's POST carries a body; the Ollama probe GETs /api/version first (ollama-context.ts).
       if (init?.method !== "POST") return Response.json({ data: [] });
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
@@ -1455,8 +1454,6 @@ describe("a local server that batches concurrent requests itself", () => {
     try {
       const threadIds = ["queue-a", "queue-b", "queue-c"];
       for (const threadId of threadIds) await inst.adapter.sendTurn({ threadId, text: "hi", model: "m1" });
-      // The decoded value must reach the per-origin queue: two turns run at
-      // once (the default is one) and the third waits for a free slot.
       await vi.waitFor(() => expect(chatCalls).toBe(2), { timeout: 5_000, interval: 10 });
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(chatCalls).toBe(2);
