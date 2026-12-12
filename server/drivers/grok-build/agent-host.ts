@@ -89,8 +89,6 @@ export function catalogModelSelections(models: readonly ModelListItem[]): Map<st
     const variants = model.variants ?? [];
     const standardVariants = variants.filter((variant) => fastParamValue(variant.params) === "false");
     const fastVariants = variants.filter((variant) => fastParamValue(variant.params) === "true");
-    // A list naming only Standard: upstream still bills an id-only request as Fast, so keep the explicit `fast=false`
-    // for Standard and offer `<id>-fast` when the bundled catalog knows that choice.
     const standardOnly = standardVariants.length > 0 && fastVariants.length === 0;
     if (standardOnly) {
       const standard = standardVariants.find((variant) => variant.isDefault) ?? standardVariants[0]!;
@@ -185,9 +183,8 @@ export class AgentHost {
     const entry = this.modelSelections;
     const selections = await entry.read;
     if (!selections && this.modelSelections === entry) this.modelSelections = null;
-    // No catalog (a failed or timed-out list) leaves the id alone for this call only, and the next call reads again.
-    // A Standard pick is then billed as Fast by upstream, which is the pre-change behavior and no worse: failing the
-    // session instead would break every turn whenever the model list is briefly unreachable.
+    // No catalog (a failed or timed-out list) leaves the id alone for this call only, and the next call reads again: an
+    // unreachable model list must not fail every turn.
     return selections?.get(id) ?? { id };
   }
 
