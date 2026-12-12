@@ -25,3 +25,13 @@ not this source. Current checks and exact heads are recorded in PR #9202.
 No universal native transport fix, real-account action, full-catalog qualification,
 rendered-UI proof or deployment is claimed. No experimental queue, journal,
 sandbox or recovery framework is included.
+
+## Publication source base
+
+The v0.1.205 application source is imported from upstream snapshot
+`18c43af89ca3fe0ff5b5740ccff31bdc5d961e35`. The public submission keeps
+`.github/workflows` exactly as it was at destination head
+`31dd6eaaf63bbfe2789f978acd079e0074571dbf`: publishing workflows is outside
+this change. This is a source import, not a claim of exact upstream ancestry.
+Outside workflow definitions and this explanation, the tree matches tested
+public candidate `f55bae2464835ad4b2ec37b1d9d1dcd14a47ffb3`.
