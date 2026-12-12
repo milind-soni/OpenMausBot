@@ -4,6 +4,7 @@ import type { Connect, Plugin } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { ENTRY_PAGES } from "./shared/entry-pages.ts";
 import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
 import { hostTimeout } from "./server/testing/host-timeout.ts";
@@ -18,14 +19,14 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const workers = Number(process.env.OMB_VITEST_WORKERS) || 1;
 const page = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 
-/** The window's rail of places loads /rail: rail.html, its own small page, in development as from the server. */
-function railPage(): Plugin {
+function entryPages(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
-    if (req.url === "/rail" || req.url?.startsWith("/rail?")) req.url = `/rail.html${req.url.slice("/rail".length)}`;
+    const route = ENTRY_PAGES.map((name) => `/${name}`).find((path) => req.url === path || req.url?.startsWith(`${path}?`));
+    if (route) req.url = `${route}.html${req.url!.slice(route.length)}`;
     next();
   };
   return {
-    name: "rail-page",
+    name: "entry-pages",
     configureServer: (server) => void server.middlewares.use(rewrite),
     configurePreviewServer: (server) => void server.middlewares.use(rewrite),
   };
@@ -46,10 +47,10 @@ const include = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), railPage()],
+  plugins: [react(), tailwindcss(), entryPages()],
   build: {
     rollupOptions: {
-      input: { index: page("./index.html"), rail: page("./rail.html") },
+      input: { index: page("./index.html"), ...Object.fromEntries(ENTRY_PAGES.map((name) => [name, page(`./${name}.html`)])) },
       output: {
         // A cold page fetched about 200 chunks before its first conversation, half of them under 5 KB: over HTTP/1.1
         // that is a queue of round trips six at a time. Chunks under this size join a chunk loaded with them.

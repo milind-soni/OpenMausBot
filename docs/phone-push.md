@@ -96,7 +96,7 @@ person.
      "Rate limits").
 5. **The server asks the control plane to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
-   names, ids, the phone's tag for this computer, and a notification
+   names (or from the line you wrote for that routine), ids, the phone's tag for this computer, and a notification
    identifier. The send is queued in a small outbox: a failure the relay may
    recover from is retried after 5 s, 30 s and 2 min; a push still waiting
    after 10 minutes, or for a phone that connected in the meantime, is
@@ -112,13 +112,14 @@ person.
 
 ## What a push contains
 
-Never message text. The control plane's schema refuses any field that could
+Never message text: the only free words it can carry are a line you wrote
+yourself for a routine (see below). The control plane's schema refuses any field that could
 carry it (`400 invalid_request`, not silently dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
 | kind | `approval` | `approval`, `question`, `sign-in`, `done` |
-| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language |
+| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language; for a finished routine run with a line of its own, the bot's name and that line |
 | bot id, bot name | `bot_…`, `Scout` | |
 | thread id | `th_…` | which conversation to open |
 | room id, room name | `grp_…`, `Launch` | only in a room; for the app once it is open, not on the lock screen |
@@ -131,6 +132,18 @@ What the lock screen reads, by kind:
 - question: "Scout has a question"
 - sign-in: "Scout needs you to sign in to a website" (the website is left out)
 - finished reply: "Scout finished"
+- finished run of a routine with a line of its own: "Scout: Morning brief is
+  ready"
+
+**A routine's own line.** The routine editor has an optional field, "Words for
+the phone alert" (under More options in the simple editor). Only a person can
+write it there: a bot's routine tools can't set it, and no text a bot writes
+ever goes into it. The server keeps one line of at most 100 characters, and
+changing it doesn't change a run that has already started. A run that ends by
+asking you something, or that reports through the bot's brief, sends the usual
+title instead, and so does an empty line, the default. The line is part of the
+title, so the control plane, Apple or Google, and anyone who can see the lock
+screen can read it.
 
 On iPhone the payload is `{aps: {alert: {title}, sound, thread-id, category,
 interruption-level}, omb: {...}, body: {...}}`. On Android it is a data-only
