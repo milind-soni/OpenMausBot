@@ -96,6 +96,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const busy = new Set<string>();
   const notified: Array<{ kind: string; threadId: string; detail: string }> = [];
   const notifiedRuns: string[] = [];
+  const notifiedLines: (string | undefined)[] = [];
   const wrote: string[] = [];
   const routines = {
     listRuns: () => [...runs.values()].map((run) => ({ ...run })).reverse(),
@@ -115,7 +116,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const create = () => createAutomationReports({
     store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
-    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); },
+    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
     ...(options.notes ? { notes: { has: (runId: string) => options.notes!.has(runId), take: (runId: string) => { const note = options.notes!.get(runId) ?? null; options.notes!.delete(runId); return note; } } } : {}),
   });
@@ -139,7 +140,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   /** Everything written into the chat since the bot said hello. */
   const added = () => store.messagesFor(main).filter((message) => !greeting.has(message.id));
   return {
-    store, bot, main, runs, busy, notified, notifiedRuns, wrote, reports, finished, lines, added, create,
+    store, bot, main, runs, busy, notified, notifiedRuns, notifiedLines, wrote, reports, finished, lines, added, create,
     offline: () => { manager = null; },
     online: () => { manager = routines; },
   };
@@ -1016,6 +1017,28 @@ describe("automation reports", () => {
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.messagesFor(other.threadId!).some((message) => message.automation)).toBe(false);
     expect(f.notified).toEqual([{ kind: "done", threadId: run.threadId, detail: "Acme replied." }]);
+  });
+
+  it.each([["Acme replied.", "Orders are in"], ["I drafted a reply.\nNEEDS INPUT: Send it?", undefined]])("keeps the person's phone line for a run with nothing to ask: %j", (reply, line) => {
+    const f = fixture();
+    const other = f.finished(null, "Other", { status: "running" });
+    const run = f.finished(reply, "Inbox brief", { resultsThreadId: other.threadId, pushLine: "Orders are in" });
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.notifiedLines).toEqual([line]);
+  });
+
+  it("leaves the person's phone line out for a question a later quiet run settled while it was held behind a busy chat", () => {
+    const f = fixture();
+    const scheduledFor = Date.now();
+    f.busy.add(f.main);
+    const asked = f.finished("NEEDS INPUT: Reconnect Gmail?", "Inbox brief", { scheduledFor, pushLine: "Orders are in" });
+    f.reports.runSettled(asked, `turn-${asked.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: scheduledFor + 60_000 });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["done"]);
+    expect(f.notifiedLines).toEqual([undefined]);
   });
 
   it("sends the answer to a copied card only to a run of the same bot", () => {
