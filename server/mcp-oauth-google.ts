@@ -3,7 +3,7 @@
 // entries share one sign-in, kept under GOOGLE_ACCOUNT_KEY, and a service counts as signed in only when Google granted
 // every scope it needs. Turning on another service later asks Google for that service's scopes alone.
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
-import { GOOGLE_APP_CLIENT_ID, GOOGLE_APP_CLIENT_SECRET } from "../shared/google-mcp-app.ts";
+import { GOOGLE_APP_CLIENT_ID, GOOGLE_APP_CLIENT_SECRET, GOOGLE_APP_SCOPES } from "../shared/google-mcp-app.ts";
 import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -13,6 +13,8 @@ export interface GoogleSignIn {
   accountUrl: string;
   /** OpenMausBot's own Google app: empty until it exists. */
   app: { clientId: string; clientSecret: string };
+  /** What that app may ask for, per service: a service left out is offered only with the person's own app. */
+  appScopes: Readonly<Partial<Record<string, readonly string[]>>>;
   /** Whether an authorization server is Google's: it hands out a refresh token only when asked in its own words. */
   issuer(issuer: string | undefined): boolean;
 }
@@ -32,6 +34,7 @@ export const GOOGLE_SIGN_IN: GoogleSignIn = {
   services: GOOGLE_SERVICES,
   accountUrl: GOOGLE_ACCOUNT_URL,
   app: { clientId: GOOGLE_APP_CLIENT_ID, clientSecret: GOOGLE_APP_CLIENT_SECRET },
+  appScopes: GOOGLE_APP_SCOPES,
   issuer: isGoogleIdentityIssuer,
 };
 
@@ -62,10 +65,21 @@ export function googleClient(google: GoogleSignIn, clients: Clients): { clientId
 
 const scopeSet = (scope: string | undefined): Set<string> => new Set((scope ?? "").split(/\s+/).filter(Boolean));
 
-/** Whether Google granted every scope this service needs. A person may untick some on the consent screen. */
-export function googleServiceGranted(service: GoogleService, granted: string | undefined): boolean {
-  const held = scopeSet(granted);
-  return service.scopes.every((scope) => held.has(scope));
+/** Whether a sign-in made with this client is the built-in app's: it asks only for what Google approved for that app. */
+export const isBuiltInApp = (google: GoogleSignIn, clientId: string | undefined): boolean => Boolean(google.app.clientId) && clientId === google.app.clientId;
+
+/** What a service asks for with this client: its full list with the person's own app, the approved part with the built-in
+ * one, and null when the built-in app does not offer it at all. */
+export function googleScopesFor(google: GoogleSignIn, service: GoogleService, clientId: string | undefined): readonly string[] | null {
+  return isBuiltInApp(google, clientId) ? google.appScopes[service.id] ?? null : service.scopes;
+}
+
+/** Whether Google granted every scope this service asks for with the client that signed in. A person may untick some on
+ * the consent screen; a service the built-in app does not offer is never signed in with it. */
+export function googleServiceGranted(google: GoogleSignIn, service: GoogleService, record: { clientId?: string; tokens?: { scope?: string } }): boolean {
+  const needed = googleScopesFor(google, service, record.clientId);
+  const held = scopeSet(record.tokens?.scope);
+  return needed !== null && needed.every((scope) => held.has(scope));
 }
 
 export interface GoogleRequest {
@@ -81,11 +95,12 @@ export interface GoogleRequest {
 export function googleRequest(
   google: GoogleSignIn, clients: Clients, held: { clientId?: string; refresh?: string; scope?: string; account?: string } | undefined,
 ): GoogleRequest | { error: "nothing-on" | "no-app" } {
-  const chosen = chosenGoogleServices(google, clients);
-  if (!chosen.length) return { error: "nothing-on" };
   const app = googleClient(google, clients);
+  // A service the built-in app does not offer is left out of its sign-in: the card says it needs the person's own app.
+  const chosen = chosenGoogleServices(google, clients).filter((service) => !app || googleScopesFor(google, service, app.clientId));
+  if (!chosen.length) return { error: "nothing-on" };
   if (!app) return { error: "no-app" };
-  const wanted = [...new Set(chosen.flatMap((service) => service.scopes))];
+  const wanted = [...new Set(chosen.flatMap((service) => googleScopesFor(google, service, app.clientId)!))];
   const continuing = Boolean(held?.refresh) && held?.clientId === app.clientId;
   const granted = continuing ? scopeSet(held?.scope) : new Set<string>();
   const missing = wanted.filter((scope) => !granted.has(scope));

@@ -1,6 +1,7 @@
 // The Grok Build sessions one bridge process hosts: each ACP session is one `@cursor/sdk` local agent, whose id is the
 // session id, so a later process resumes it by that id.
-import type { AgentOptions, McpServerConfig, ModelListItem, ModelParameterValue, ModelSelection, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
+import type { AgentOptions, McpServerConfig, ModelListItem, ModelSelection, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
+import { speedVariants } from "./account.ts";
 import { interactionUpdates, promptUsage, streamMessageUpdates, type AcpUpdate } from "./acp-updates.ts";
 import { createIsolatedAgentStore, isCorruptCheckpointError, prepareResumeStore, type GrokBuildStore } from "./agent-store.ts";
 
@@ -69,31 +70,40 @@ interface Session {
   model: string;
   mode: "agent" | "plan";
   active: ActiveRun | null;
+  starting: { cancelled: boolean } | null;
   /** Prompts that wait their turn behind the running one: a steer the run gave back, or a run the SDK queued. */
   line: Promise<unknown>;
 }
 
 export type Notify = (sessionId: string, update: AcpUpdate) => void;
 
-/** The settings of each model the account allows in exactly one variant: a plan with fixed settings (Plus) refuses the
- * model id alone, so that variant goes with it. Models with a choice are left to the server's own default. */
-export function fixedModelParams(models: readonly ModelListItem[]): Map<string, ModelParameterValue[]> {
-  const fixed = new Map<string, ModelParameterValue[]>();
+/** What to send for each model id the person can pick. A plan with fixed settings (Plus) allows some models in exactly
+ * one variant and refuses the model id alone, so that variant goes with it. A model offered at standard speed and Fast
+ * runs at standard under its own id and at Fast under `<id>-fast`, as the catalog lists them. Other models with a
+ * choice are left to the server's own default. */
+export function modelSelections(models: readonly ModelListItem[]): Map<string, ModelSelection> {
+  const selections = new Map<string, ModelSelection>();
   for (const model of models) {
+    const speeds = speedVariants(model.variants);
+    if (speeds) {
+      selections.set(model.id, { id: model.id, params: speeds.standard });
+      if (!models.some((other) => other.id === `${model.id}-fast`)) selections.set(`${model.id}-fast`, { id: model.id, params: speeds.fast });
+      continue;
+    }
     const params = model.variants?.length === 1 ? model.variants[0]!.params : undefined;
-    if (params?.length) fixed.set(model.id, params);
+    if (params?.length) selections.set(model.id, { id: model.id, params });
   }
-  return fixed;
+  return selections;
 }
 
 /** As long as the SDK's own model-catalog check waits for an answer before going ahead with the model unchecked. */
 const MODEL_LIST_TIMEOUT_MS = 10_000;
 
 /** The model list read for this key, or null when it fails or doesn't answer in time. */
-function readFixedModelParams(list: Promise<ModelListItem[]>): Promise<Map<string, ModelParameterValue[]> | null> {
+function readModelSelections(list: Promise<ModelListItem[]>): Promise<Map<string, ModelSelection> | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, MODEL_LIST_TIMEOUT_MS, null); });
-  return Promise.race([list.then(fixedModelParams, () => null), late]).finally(() => clearTimeout(timer));
+  return Promise.race([list.then(modelSelections, () => null), late]).finally(() => clearTimeout(timer));
 }
 
 const STEERED_REPLY = { stopReason: "end_turn", _meta: { grokBuild: { steered: true } } } as const;
@@ -127,7 +137,7 @@ export interface AgentHostOptions {
 
 export class AgentHost {
   private apiKey: string | null = null;
-  private fixedParams: { apiKey: string; read: Promise<Map<string, ModelParameterValue[]> | null> } | null = null;
+  private selections: { apiKey: string; read: Promise<Map<string, ModelSelection> | null> } | null = null;
   private readonly sessions = new Map<string, Session>();
   private readonly options: AgentHostOptions;
 
@@ -145,14 +155,20 @@ export class AgentHost {
     const apiKey = this.apiKey;
     const models = this.options.sdk.Cursor?.models;
     if (!apiKey || typeof models?.list !== "function") return { id };
-    if (this.fixedParams?.apiKey !== apiKey) {
-      this.fixedParams = { apiKey, read: readFixedModelParams(models.list({ apiKey })) };
-    }
-    const entry = this.fixedParams;
-    const fixed = await entry.read;
-    if (!fixed && this.fixedParams === entry) this.fixedParams = null;
-    const params = fixed?.get(id);
-    return params ? { id, params } : { id };
+    if (this.selections?.apiKey !== apiKey) this.selections = { apiKey, read: readModelSelections(models.list({ apiKey })) };
+    const entry = this.selections;
+    const selections = await entry.read;
+    if (!selections && this.selections === entry) this.selections = null;
+    return selections?.get(id) ?? { id };
+  }
+
+  /** The id the person picks for a model as the SDK reports it: a Fast run of a model offered at both speeds is its
+   * `<id>-fast` entry. */
+  private async pickedModelId(model: ModelSelection): Promise<string> {
+    const fast = `${model.id}-fast`;
+    const selections = await this.selections?.read;
+    const isFast = model.params?.some((param) => param.id === "fast" && param.value === "true");
+    return isFast && selections?.get(fast)?.id === model.id ? fast : model.id;
   }
 
   private async agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore): Promise<AgentOptions> {
@@ -181,7 +197,7 @@ export class AgentHost {
     const store = createIsolatedAgentStore(this.options.sdk, this.options.storeDir);
     let agent: SDKAgent;
     try { agent = await this.options.sdk.Agent.create(await this.agentOptions(cwd, mcpServers, model, store)); } catch (error) { throw asBridgeError(error); }
-    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, line: Promise.resolve() });
+    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, model, mode: "agent", active: null, starting: null, line: Promise.resolve() });
     return agent.agentId;
   }
 
@@ -202,7 +218,8 @@ export class AgentHost {
     } catch (error) {
       throw asBridgeError(error);
     }
-    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: agent.model?.id ?? model, mode: "agent", active: null, line: Promise.resolve() });
+    const resumedModel = agent.model ? await this.pickedModelId(agent.model) : model;
+    this.sessions.set(sessionId, { agent, cwd, mcpServers, model: resumedModel, mode: "agent", active: null, starting: null, line: Promise.resolve() });
   }
 
   private session(sessionId: unknown): Session {
@@ -227,6 +244,7 @@ export class AgentHost {
 
   async cancel(sessionId: unknown): Promise<void> {
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : undefined;
+    if (session?.starting) session.starting.cancelled = true;
     await session?.active?.run.cancel().catch(() => {});
   }
 
@@ -255,8 +273,12 @@ export class AgentHost {
   }
 
   private async send(sessionId: string, session: Session, message: { text: string; images?: SDKImage[] }): Promise<Record<string, unknown>> {
-    const model = await this.modelSelection(session.model);
+    const starting = { cancelled: false };
+    session.starting = starting;
+    let model: ModelSelection;
+    try { model = await this.modelSelection(session.model); } finally { if (session.starting === starting) session.starting = null; }
     if (this.sessions.get(sessionId) !== session) throw new BridgeError(-32602, "Unknown Grok Build session");
+    if (starting.cancelled) return { stopReason: "cancelled" };
     let run: Run;
     try {
       run = await session.agent.send(message, {

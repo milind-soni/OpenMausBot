@@ -162,7 +162,6 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
   const folds = foldAssistantTurns
     ? toolStepFolds(messages)
     : { byAnchorId: new Map<string, TurnFold>(), hiddenIds: new Set<string>() };
-  // A turn's plan steps are one card at the first of them: true for that one, false for the ones it stands for.
   const planAnchors = new Map(foldAssistantTurns ? taskPlans(messages).flatMap((plan) => plan.ids.map((id) => [id, id === plan.anchorId] as const)) : []);
   let run: Message[] = [];
   let files: Message[] = [];
