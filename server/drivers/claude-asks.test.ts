@@ -113,13 +113,27 @@ describe("claudeCanUseTool", () => {
     expect(opened).toEqual([]);
   });
 
+  const WHOLE_BASH = { type: "addRules", rules: [{ toolName: "Bash" }], behavior: "allow", destination: "session" };
+
+  it("allows the whole tool for the session on Always, not just the CLI's command prefix", async () => {
+    const { asks, opened } = harness();
+    const canUseTool = claudeCanUseTool(asks);
+    const prefix = [{ type: "addRules" as const, rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow" as const, destination: "localSettings" as const }];
+    const withPrefix = canUseTool("Bash", { command: "npm test" }, { signal: signal(), suggestions: prefix, toolUseID: "tu-1" } as never);
+    asks.answer(opened[0]!.id, "allow", undefined, true);
+    await expect(withPrefix).resolves.toEqual({ behavior: "allow", updatedInput: { command: "npm test" }, updatedPermissions: [...prefix, WHOLE_BASH] });
+    const noSuggestions = canUseTool("Bash", { command: "git status" }, { signal: signal(), toolUseID: "tu-2" } as never);
+    asks.answer(opened[1]!.id, "allow", undefined, true);
+    await expect(noSuggestions).resolves.toEqual({ behavior: "allow", updatedInput: { command: "git status" }, updatedPermissions: [WHOLE_BASH] });
+  });
+
   it("hands the CLI's own suggested rules back only on Always", async () => {
     const { asks, opened } = harness();
     const canUseTool = claudeCanUseTool(asks);
     const suggestions = [{ type: "addRules" as const, rules: [{ toolName: "Bash" }], behavior: "allow" as const, destination: "session" as const }];
     const always = canUseTool("Bash", { command: "ls" }, { signal: signal(), suggestions, toolUseID: "tu-1" } as never);
     asks.answer(opened[0]!.id, "allow", undefined, true);
-    await expect(always).resolves.toEqual({ behavior: "allow", updatedInput: { command: "ls" }, updatedPermissions: suggestions });
+    await expect(always).resolves.toEqual({ behavior: "allow", updatedInput: { command: "ls" }, updatedPermissions: [...suggestions, WHOLE_BASH] });
     const once = canUseTool("Bash", { command: "ls" }, { signal: signal(), suggestions, toolUseID: "tu-2" } as never);
     asks.answer(opened[1]!.id, "allow");
     await expect(once).resolves.toEqual({ behavior: "allow", updatedInput: { command: "ls" } });
