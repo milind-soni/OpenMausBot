@@ -628,8 +628,33 @@ The grant (`automaticGrant`) is the same for every Cloud of the person's own:
   allow both in System Settings → Privacy & Security. Windows needs nothing;
   Linux lends them once its local control is on. Apps and screen follow
   computer control as it starts and stops.
-- **Never the terminal**: no command runs on this computer for a Cloud, and a
-  bot that asks is told not to run it another way.
+- **Never the terminal, unless the person turned it on**: while computer
+  sharing is off, no command starts on this computer on a Cloud's behalf, and a
+  bot that asks is told not to run it another way. A grant that lends the
+  terminal (`terminal: true`) is a standing decision by the person, and only
+  then does the `run_command` operation run. The command comes from the Cloud's
+  bot, so the desktop runs it through a shell on purpose
+  (`electron/shared-computer-access.mjs`), gated by the `terminal` grant alone
+  rather than by the grant fields that name shared folders. A lent MCP server
+  whose configured launch is a `.cmd` or `.bat` shim reaches a shell too:
+  Windows starts it through `cmd.exe` (`electron/lent-mcp.mjs`).
+
+  One exception to "nothing starts once sharing stops", on macOS and Linux
+  only: those start a command server after an asynchronous PATH probe
+  (`electron/shell-path.mjs`; Windows reads PATH directly), and a request
+  already waiting on that probe can still start the server in the moment
+  sharing stops, because it is not yet on the list `close()` walks.
+
+  Screen control is its own grant, and it can still act on a terminal that is
+  already open. `computer_tools` and `computer_call` need `computer`, and a
+  call's tool name and arguments are checked against a fixed lent-screen
+  allowlist before the driver sees them (`electron/lent-screen-tools.mjs`).
+  That allowlist admits typing and key presses into whatever window has focus,
+  so a bot holding `computer` and not `terminal` can type a command into a
+  terminal the person left open and press Return — which runs it, without
+  `run_command` and without the `terminal` grant — and a capture can show one.
+  What `terminal` alone gates is the bot starting a shell of its own through
+  `run_command`; typing into one the person already started does not need it.
 
 Nothing asks for a confirmation: each bot's own approval level (Ask for approval
 or Full access) governs what it does with this computer, as with any tool. The move
