@@ -283,6 +283,8 @@ Known limits:
   arrives on a later copy, their chats and automations are on My Cloud by then, so it counts as in use: My Cloud's
   own MausBot stays the MausBot and the Chief, and the arriving one is named after the computer.
 - A Cloud that copied before it knew the rule also keeps both.
+- So does a first copy in which the MausBot's fields did not arrive but other bots' chats did: by the next copy My
+  Cloud counts as in use.
 - A bot, skill, login or automation deleted on My Cloud after a copy is not brought back.
   An MCP server, an AI key or a mailbox deleted there is copied again by the next copy (an MCP server as it is on the
   computer, so switched on when it is on here). The result does not say which.
