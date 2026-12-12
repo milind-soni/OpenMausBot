@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { LOCAL_APP_ID, LOCAL_APP_VERSIONS, LOCAL_APPS_MAX, type LocalAppManifest } from "../../shared/local-apps.ts";
@@ -36,7 +36,11 @@ export interface LocalAppRecord {
 export const localAppsFile = (dataDir: string) => join(dataDir, "local-apps.json");
 
 function readRecords(file: string): LocalAppRecord[] {
-  return readFile(file) ?? [];
+  const read = readFile(file);
+  if (read !== null) return read;
+  // An unreadable catalog cannot say which documents the saved apps keep: the doc sweep must not treat them as unreferenced.
+  if (existsSync(file)) throw new Error("the saved-app catalog could not be read");
+  return [];
 }
 
 /** null when the file is there but isn't one this build reads. */
