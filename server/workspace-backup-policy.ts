@@ -73,7 +73,9 @@ export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
-  if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // MCP sign-ins, in plain text or sealed under a key only this computer's credential store holds, and the copies set
+  // aside: a sealed file another key wrote, a plain file that did not parse.
+  if (/^mcp-oauth\.(?:json(?:\.unparsed-\d+)?|sealed(?:\.unreadable-\d+)?)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
   if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.
