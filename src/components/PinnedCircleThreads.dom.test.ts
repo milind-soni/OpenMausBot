@@ -6,7 +6,8 @@ import { initialState, type Bot } from "@/state/store";
 import { PinnedBotRoster } from "./PinnedCircleThreads";
 import type { BotRowProps } from "./Sidebar";
 
-vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => true }));
+const prefs = vi.hoisted(() => ({ showThreads: true }));
+vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => prefs.showThreads }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 vi.mock("./Sidebar", () => ({ BotListItem: () => null, BotThreadList: () => null }));
 
@@ -41,7 +42,7 @@ beforeEach(() => {
   host = document.createElement("div");
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); vi.restoreAllMocks(); });
+afterEach(() => { act(() => root.unmount()); vi.restoreAllMocks(); prefs.showThreads = true; });
 
 it("switches within a row and across rows, then closes the last panel", () => {
   render();
@@ -76,4 +77,7 @@ it("marks the selected circle with the soft row surface, never a hard accent rin
   expect(host.querySelector(".ring-2, .ring-accent")).toBeNull();
   render("", { threadId: "Beacon-1", nonce: 1 }, "Beacon");
   expect(tile("Beacon").className.split(" ")).not.toContain("bg-raised");
+  prefs.showThreads = false;
+  render("", { threadId: "Beacon-1", nonce: 1 }, "Beacon");
+  expect(tile("Beacon").className.split(" ")).toContain("bg-raised");
 });
