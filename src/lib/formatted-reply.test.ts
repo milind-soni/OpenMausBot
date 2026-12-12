@@ -71,4 +71,38 @@ describe("splitReplyBlocks", () => {
     expect(splitReplyBlocks(fenced)).toEqual([{ kind: "prose", text: fenced }]);
     expect(splitReplyBlocks("| just | pipes |\nno delimiter")).toEqual([{ kind: "prose", text: "| just | pipes |\nno delimiter" }]);
   });
+
+  const tasks = "- [x] Draft the notes\n- [ ] Post them";
+
+  it("lifts a task list and a table out of the prose around them", () => {
+    expect(splitReplyBlocks(`Plan:\n\n${tasks}\n\nNumbers:\n\n${table}\n\nShall I post?`)).toEqual([
+      { kind: "prose", text: "Plan:" },
+      { kind: "tasks", text: tasks },
+      { kind: "prose", text: "Numbers:" },
+      { kind: "table", text: table },
+      { kind: "prose", text: "Shall I post?" },
+    ]);
+    expect(splitReplyBlocks(tasks)).toEqual([{ kind: "tasks", text: tasks }]);
+  });
+
+  it("keeps a task's indented lines and a blank line between tasks in the one card", () => {
+    const loose = "- [ ] One\n  more about one\n\n- [x] Two";
+    expect(splitReplyBlocks(`${loose}\nDone.`)).toEqual([{ kind: "tasks", text: loose }, { kind: "prose", text: "Done." }]);
+  });
+
+  it.each([
+    ["plain items after", `${tasks}\n- a plain item`],
+    ["plain items before", `- a plain item\n${tasks}`],
+    ["code in an item", "- [ ] Run this\n  ```sh\n  ls\n  ```"],
+    ["a fence around it", `\`\`\`md\n${tasks}\n\`\`\``],
+  ])("leaves a task list with %s in the prose", (_label, text) => {
+    expect(splitReplyBlocks(text)).toEqual([{ kind: "prose", text }]);
+  });
+
+  it("keeps a block that is still arriving in the prose until something follows it", () => {
+    expect(splitReplyBlocks(`Plan:\n\n${tasks}`, true)).toEqual([{ kind: "prose", text: `Plan:\n\n${tasks}` }]);
+    expect(splitReplyBlocks(`Numbers:\n\n${table}\n\n`, true)).toEqual([{ kind: "prose", text: `Numbers:\n\n${table}` }]);
+    expect(splitReplyBlocks(`${tasks}\n\n${table}`, true)).toEqual([{ kind: "tasks", text: tasks }, { kind: "prose", text: table }]);
+    expect(splitReplyBlocks(`${table}\n\nNext`, true).map((block) => block.kind)).toEqual(["table", "prose"]);
+  });
 });

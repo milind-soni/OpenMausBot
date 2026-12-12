@@ -37,7 +37,7 @@ export function Switch({
         className={cn(
           "absolute rounded-full bg-white transition-[left] motion-reduce:transition-none",
           compact ? "top-0.5 size-3" : "top-[3px] size-[18px]",
-          checked ? (compact ? "left-3.5" : "left-[21px]") : (compact ? "left-0.5" : "left-[3px]"),
+          checked ? (compact ? "start-3.5" : "start-[21px]") : (compact ? "start-0.5" : "start-[3px]"),
         )}
       />
     </button>
@@ -138,7 +138,7 @@ export function SettingRow({
             {quiet && <div data-settings-reason="" className="mt-1 text-[12px] leading-4 text-ink-secondary">{inert}</div>}
           </div>
           {children != null && children !== false && (
-            <div data-settings-control="" className={cn("ml-auto flex shrink-0 items-center gap-2 self-center", CONTROL_FIT, quiet && "pointer-events-none opacity-40")} {...(quiet ? { inert: true } : {})}>{children}</div>
+            <div data-settings-control="" className={cn("ms-auto flex shrink-0 items-center gap-2 self-center", CONTROL_FIT, quiet && "pointer-events-none opacity-40")} {...(quiet ? { inert: true } : {})}>{children}</div>
           )}
         </div>
       </div>
@@ -183,7 +183,7 @@ export function SettingsGroup({ label, block, actions, footnote, description, ch
               card follows 8 below (§6.4's section description: the one place a section says more than its title). */}
           <div className="flex min-h-7 items-center justify-between gap-3">
             {label && <h3 id={labelId} className="min-w-0 text-[13px] font-medium leading-[18px] text-ink">{label}</h3>}
-            {actions && <div data-settings-actions="" className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
+            {actions && <div data-settings-actions="" className="ms-auto flex shrink-0 items-center gap-2">{actions}</div>}
           </div>
           {description && <p className="text-[13px] leading-[18px] text-ink-secondary">{description}</p>}
         </div>
@@ -205,7 +205,7 @@ export function SettingsRows({ children, icons = false, selectWidth }: { childre
 export function SettingsFormFoot({ status, children }: { status?: ReactNode; children: ReactNode }) {
   return (
     <div data-settings-form-foot="" className="flex min-h-11 items-center justify-end gap-3 px-4 py-2">
-      {status && <div className="mr-auto min-w-0 text-[12px] leading-4 text-ink-secondary">{status}</div>}
+      {status && <div className="me-auto min-w-0 text-[12px] leading-4 text-ink-secondary">{status}</div>}
       {children}
     </div>
   );
@@ -231,7 +231,7 @@ export function SettingsLinkRow({ title, subtitle, value, badge, leading, extern
         <span className="text-[14px] leading-5 text-ink">{title}</span>
         {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
       </span>
-      <span className="ml-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
+      <span className="ms-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
         {badge}
         {value}
         {external ? <ArrowUpRight size={12} aria-hidden="true" className="text-ink-tertiary" />
@@ -262,7 +262,7 @@ export function SettingsFoldRow({ id, title, subtitle, value, leading, open, onT
           <span className="text-[14px] leading-5 text-ink">{title}</span>
           {subtitle && <span className="text-[13px] leading-[18px] text-pretty text-ink-secondary">{subtitle}</span>}
         </span>
-        <span className="ml-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
+        <span className="ms-3 flex shrink-0 items-center gap-1.5 text-[13px] leading-5 text-ink-secondary">
           {value}
           <ChevronRight size={14} aria-hidden="true" className={cn("-mr-1 text-ink-tertiary transition-transform duration-150 motion-reduce:transition-none rtl:-scale-x-100", open && "rotate-90")} />
         </span>
@@ -301,7 +301,7 @@ export function SettingsMark({ children }: { children: ReactNode }) {
 /** "● Ready": a 6 px dot before a short status word. */
 export function StatusDot({ tone }: { tone: "success" | "warning" | null }) {
   if (!tone) return null;
-  return <span aria-hidden="true" className={cn("mr-1.5 inline-block size-1.5 shrink-0 rounded-full align-middle", tone === "success" ? "bg-success" : "bg-warning")} />;
+  return <span aria-hidden="true" className={cn("me-1.5 inline-block size-1.5 shrink-0 rounded-full align-middle", tone === "success" ? "bg-success" : "bg-warning")} />;
 }
 
 /** One line of plain rows' text when a list has nothing in it yet. */

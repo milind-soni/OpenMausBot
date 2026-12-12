@@ -1,6 +1,7 @@
 import { Layer } from "./Layer";
 import { SettingsWindow } from "./settings/SettingsWindow";
 
-export function SettingsModal() {
-  return <Layer modal><SettingsWindow /></Layer>;
+/** `paged`: drawn as a page filling its host (the window's card) instead of a sheet over the window. */
+export function SettingsModal({ paged = false }: { paged?: boolean }) {
+  return <Layer modal inline={paged}><SettingsWindow paged={paged} /></Layer>;
 }

@@ -102,16 +102,27 @@ describe("a table in a reply", () => {
     expect(css).toMatch(/\.chat-wide \.chat-md > :not\(\.chat-table\) \{\s*max-width: var\(--chat-prose-max\);\s*min-width: 100%;/);
   });
 
-  it("lets Simple mode's prose widen the bubble only to the reading width, then fill the width its tables gave it", () => {
+  it("draws Simple mode's prose as bubbles and each table or task list as a card of its own under them, with the files last", () => {
     const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
-      blocks: [{ kind: "prose", text: "Before" }, { kind: "table", text: markdown }, { kind: "prose", text: "After" }],
+      blocks: [{ kind: "prose", text: "Before" }, { kind: "table", text: markdown }, { kind: "tasks", text: "- [x] done" }, { kind: "prose", text: "After" }],
+      citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
+      after: createElement("section", { "data-files": "" }),
+      render: (text: string) => text,
+    })));
+    const column = doc.querySelector("[data-reply-blocks]")!.firstElementChild!;
+    expect(column.className).toContain("gap-2");
+    expect(column.className).toContain("max-w-[min(var(--chat-bubble-max)");
+    expect([...column.children].map((child) => child.getAttribute("data-reply-card") ?? (child.hasAttribute("data-reply-bubble") ? "bubble" : "files")))
+      .toEqual(["bubble", "table", "tasks", "bubble", "files"]);
+    for (const card of doc.querySelectorAll("[data-reply-card]")) expect(card.closest("[data-chat-bubble]")).toBeNull();
+  });
+
+  it("draws no bubble for a reply that is only a card", () => {
+    const doc = parse(renderToStaticMarkup(createElement(ReplyBlocks, {
+      blocks: [{ kind: "table", text: markdown }],
       citation: { messageId: "m1", ownerType: "bot", ownerId: "b1", threadId: "t1" },
       render: (text: string) => text,
     })));
-    expect(doc.querySelector("[data-reply-bubble]")!.className).toContain("w-fit");
-    const prose = [...doc.querySelectorAll("[data-reply-prose]")];
-    expect(prose).toHaveLength(2);
-    for (const block of prose) expect(block.className).toBe("min-w-full max-w-[var(--chat-bubble-max)]");
-    expect(doc.querySelector("[data-reply-table]")!.className).toBe("min-w-0");
+    expect(doc.querySelector("[data-chat-bubble]")).toBeNull();
   });
 });

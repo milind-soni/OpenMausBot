@@ -115,7 +115,7 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
         {busy && (
           showPlace ? (
             <span
-              className="absolute -right-1 -top-1 flex size-3.5 items-center justify-center rounded-full border border-app bg-accent text-white"
+              className="absolute -right-1 -top-1 flex size-3.5 items-center justify-center rounded-full border border-app bg-accent text-accent-ink"
               role="img"
               aria-label={t("place.chipAria", { place: t(placeLabelKey(effective)) })}
             >
@@ -202,7 +202,7 @@ export function RoomHeader({
               aria-label={t("room.panel.openAria", { name: groupDisplayName(group) })}
               aria-haspopup="dialog"
               style={headerNoDragStyle}
-              className="group -mx-2 flex min-w-0 max-w-[calc(100%+1rem)] items-center gap-1 rounded-lg px-2 py-0.5 hover:bg-raised/60 focus-visible:bg-raised/60"
+              className="group -mx-2 flex min-w-0 max-w-[calc(100%+1rem)] items-center gap-1 rounded-lg px-2 py-0.5 hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] active:bg-ink/[0.08]"
             >
               <span className="truncate text-[15px] font-semibold text-ink">{groupDisplayName(group)}</span><RoomAudienceMark />
               <ChevronRight size={14} aria-hidden="true" className="-ml-1 w-0 shrink-0 text-ink-secondary opacity-0 transition-[width,margin,opacity] duration-150 group-hover:ml-0 group-hover:w-3.5 group-hover:opacity-100 group-focus-visible:ml-0 group-focus-visible:w-3.5 group-focus-visible:opacity-100" />
@@ -220,7 +220,7 @@ export function RoomHeader({
               title={t("room.members.manage")}
               aria-label={membersLabel}
               style={headerNoDragStyle}
-              className="flex items-center rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
+              className="flex items-center rounded-full py-0.5 pl-1 pr-1.5 hover:bg-ink/[0.06] active:bg-ink/[0.08]"
             >
               <span className="flex items-center -space-x-1.5">
                 {faces.slice(0, SIMPLE_FACES)}
@@ -293,7 +293,7 @@ export function RoomHeader({
               onClick={onOpenMembers}
               title={t("room.members.manage")}
               aria-label={membersLabel}
-              className="flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
+              className="flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 hover:bg-ink/[0.06] active:bg-ink/[0.08]"
             >
               {cappedFaces(faces, ADVANCED_FACES)}
               <span className="flex size-[18px] items-center justify-center rounded-full border border-dashed border-hairline/70 text-ink-secondary">

@@ -1,4 +1,5 @@
 import type { DepartmentBotDefaults, DepartmentCoordination, DepartmentMetaSnapshot, DepartmentPerson } from "../../shared/departments";
+import type { MausColor } from "../../shared/wire";
 import { api } from "../state/api";
 import type { Group } from "../state/store";
 
@@ -26,6 +27,10 @@ export async function saveDepartmentDefaults(
     method: "PUT",
     body: JSON.stringify(defaults),
   });
+}
+
+export async function saveDepartmentColor(section: string, color: MausColor | null): Promise<{ departmentMeta: DepartmentMetaSnapshot }> {
+  return api(`/api/sidebar-sections/color?section=${encodeURIComponent(section)}`, { method: "PUT", body: JSON.stringify({ color }) });
 }
 
 export async function saveDepartmentCoordination(

@@ -16,6 +16,11 @@ export type TranscriptItem =
   | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] }
   | { kind: "files"; id: string; messages: Message[] };
 
+/** The index of the row holding a message, or -1. */
+export function itemIndexOf(items: readonly TranscriptItem[], id: string): number {
+  return items.findIndex((item) => item.kind === "message" ? item.message.id === id : item.messages.some((row) => row.id === id));
+}
+
 export function statusActivity(message: Message): { kind: "recovery" | "notice" | "stopped"; text: string } | null {
   const tool = message.kind === "activity" ? message.tool : undefined;
   const name = tool?.name;
@@ -130,7 +135,7 @@ function assistantTurnFolds(messages: Message[]) {
   return settledTurnFolds(messages, (message, turnId) => isNarration(message, turnId) && !askedAbout.has(message.id));
 }
 
-/** A conversation keeps the bot's own progress lines and folds only its finished tool steps. */
+/** A conversation keeps the bot's own progress lines and folds only its finished tool steps; its plan stays out as a card. */
 function toolStepFolds(messages: Message[]) {
   return settledTurnFolds(messages, (message, turnId) => message.turnId === turnId && foldable(message) && !isPlanStep(message));
 }

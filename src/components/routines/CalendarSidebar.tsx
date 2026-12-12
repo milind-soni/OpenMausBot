@@ -42,7 +42,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({ bots, anchor, onS
 
       <section aria-labelledby="calendar-bots-heading" className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-3">
         <div className="mb-2 flex items-center justify-between px-1">
-          <div id="calendar-bots-heading" className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.11em] text-ink-secondary">
+          <div id="calendar-bots-heading" className="flex items-center gap-2 text-[12px] font-medium text-ink-secondary">
             <UsersRound size={13} aria-hidden="true" />
             {t("routines.sidebar.myBots")}
           </div>

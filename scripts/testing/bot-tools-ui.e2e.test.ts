@@ -53,10 +53,10 @@ describe("bot setup and tools in the real renderer", () => {
     const press = (keys: string) => ui("press", "--keys", keys);
     const bots = async (): Promise<SavedBot[]> => (await fetch(`${info.url}/api/bots`).then((response) => response.json())).bots;
     const snapshot = async () => (await ui("snapshot")).snapshot as string;
-    // The bot's panel opens from the chat header's pill; click it only while closed.
+    // The bot's panel opens from the chat header's pill (in Simple on a computer, from the face on it); click it only while closed.
     const openPanel = () => expect.poll(() => evaluate(`(() => {
-      if (document.querySelector('[data-chathead-pill][aria-expanded="true"]')) return true;
-      document.querySelector('[data-chathead-pill]')?.click();
+      if (document.querySelector('[data-chathead-avatar][aria-expanded="true"], [data-chathead-pill][aria-expanded="true"]')) return true;
+      document.querySelector('[data-chathead-avatar], button[data-chathead-pill]')?.click();
       return false;
     })()`), { timeout: 10_000 }).toBe(true);
     // The panel's ⋯ opens once the panel, a lazy chunk, has painted; other ⋯ buttons on the page share its name. A

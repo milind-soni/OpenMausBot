@@ -326,9 +326,9 @@ describe("profileMenuItems", () => {
     expect(items[0]).toMatchObject({ label: "Ada Lovelace", subtitle: "Pro · ada@example.com", large: true, chevron: true });
   });
 
-  it("puts Connect your phone right under Devices", () => {
+  it("shows one phone row: Connect your phone stands in for Devices, which stays in Settings", () => {
     expect(build({ connectPhone: { key: "connect-phone", label: "Connect your phone", onSelect: noop } }).map((item) => item.key))
-      .toEqual(["account", "phone-devices", "connect-phone", "settings", "plan", "support"]);
+      .toEqual(["account", "connect-phone", "settings", "plan", "support"]);
   });
 
   it("only offers what this window has: no Phone & devices for a paired client, no Plan & billing without a plan", () => {
@@ -411,9 +411,9 @@ describe("Announcements in the profile menu", () => {
     expect(rows.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["update"]);
   });
 
-  it("raises the avatar's dot red, and names it on the button, while an announcement is new", () => {
-    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("danger");
-    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("danger");
+  it("raises the avatar's dot in the accent colour, and names it on the button, while an announcement is new", () => {
+    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("accent");
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("accent");
     expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: false })).toBeNull();
     expect(accountLabel("Ada", { automationsNeedYou: false, update: null, announcements: true })).toBe("Ada · New announcements");
     expect(accountLabel("Ada", { automationsNeedYou: false, update: null })).toBe("Ada");

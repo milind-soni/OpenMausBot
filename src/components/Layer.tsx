@@ -12,9 +12,10 @@ const never = () => () => {};
  * Effects 1 and 2) and an ancestor's `overflow` or `mask-image` clips it, as Settings' blurred pane does.
  *
  * Render a Layer only while its content is shown: a mounted modal Layer counts as open. On the server, where React
- * cannot portal, the content stays in place.
+ * cannot portal, the content stays in place. `inline` keeps it in place too, for a modal drawn as a page inside its
+ * host: it still takes its turn among the open modals.
  */
-export function Layer({ modal = false, children }: { modal?: boolean; children: ReactNode }) {
+export function Layer({ modal = false, inline = false, children }: { modal?: boolean; inline?: boolean; children: ReactNode }) {
   const [order] = useState(() => ++opened);
   useLayoutEffect(() => {
     if (!modal) return;
@@ -25,7 +26,7 @@ export function Layer({ modal = false, children }: { modal?: boolean; children: 
   const outer = useContext(ModalLayer);
   const onServer = useSyncExternalStore(never, () => false, () => true);
   const content = <ModalLayer.Provider value={modal ? order : outer}>{children}</ModalLayer.Provider>;
-  return onServer ? content : createPortal(content, document.body);
+  return onServer || inline ? content : createPortal(content, document.body);
 }
 
 /**

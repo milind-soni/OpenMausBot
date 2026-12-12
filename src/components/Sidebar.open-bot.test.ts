@@ -106,7 +106,7 @@ describe.each([false, true])("with threads shown: %s", (shown) => {
     fixture.api.mockImplementation(async (_path: string, init: RequestInit) => ({ bot: { ...left("scout"), ...JSON.parse(String(init.body)) } }));
     const sidebar = () => render(() => drawSidebar({ open: false, onClose: () => {} }));
     sidebar().find((node) => node.type === BotContextMenu)!.props.onArchive!(fixture.state.bots[0]!);
-    sidebar().find((node) => node.type === ConfirmDialog && node.props.open)!.props.onConfirm!();
+    expect(sidebar().some((node) => node.type === ConfirmDialog && node.props.open), "archive is undone from its notice, so it asks nothing first").toBe(false);
     await flush();
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout", expect.objectContaining({ body: JSON.stringify({ hidden: true }) }));
     expect(actions()).toEqual([opened("atlas")]);

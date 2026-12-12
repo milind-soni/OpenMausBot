@@ -44,7 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("the sidebar tiles", () => {
   it.each([true, false])("draws the main tile and a pinned tile the same: 95 by 92, radius 12, a 60px avatar over a one-line 12px regular name (main %s)", (primary) => {
     const html = renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot({ chiefOfStaff: primary })), primary }));
-    expect(html).toMatch(new RegExp(`data-sidebar-tile="${primary ? "primary" : "pinned"}"[^>]*class="[^"]*\\bh-\\[92px\\] w-\\[95px\\][^"]*\\brounded-xl\\b`));
+    expect(html).toMatch(new RegExp(`data-sidebar-tile="${primary ? "primary" : "pinned"}"[^>]*class="[^"]*\\bh-\\[88px\\] w-\\[95px\\][^"]*\\brounded-xl\\b`));
     expect(html).toContain('width="60px" height="60px"');
     expect(html).toMatch(/truncate text-center text-\[12px\] leading-4 text-ink"[^>]*>MausBot</);
     expect(html).not.toContain("data-provider-mark");
@@ -59,15 +59,24 @@ describe("the sidebar tiles", () => {
     expect(tileHtml({}, true)).not.toContain('data-testid="chief-badge"');
   });
 
-  it("fills the selected tile and marks it current, and shows working, waiting and unread as a dot on the avatar", () => {
+  it("fills the selected tile and marks it current, shows working and waiting as a dot on the avatar, and unread only in its name", () => {
     const selected = renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(), true), primary: true }));
     expect(selected).toContain('aria-current="page"');
     expect(selected).toContain("[--tile:var(--color-raised)]");
     expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ busy: true }))))).toContain('data-testid="working-dot"');
     expect(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ activity: "waiting-on-you" }))))).toContain('data-testid="waiting-dot"');
     const unread = renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ unread: true }))));
-    expect(unread).toContain('data-testid="unread-dot"');
+    expect(unread).not.toContain('data-testid="unread-dot"');
     expect(unread).toContain('aria-label="MausBot · Unread"');
+  });
+
+  it("rests a face that is neither open nor needs the person, on a tile and on a row", () => {
+    const rests = (html: string) => html.includes("data-face-rest");
+    expect(rests(renderToStaticMarkup(createElement(SidebarBotTile, props(bot()))))).toBe(true);
+    expect(rests(renderToStaticMarkup(createElement(SidebarBotTile, { ...props(bot(), true), primary: true })))).toBe(false);
+    expect(rests(renderToStaticMarkup(createElement(SidebarBotTile, props(bot({ activity: "waiting-on-you" })))))).toBe(false);
+    expect(rests(renderToStaticMarkup(createElement(BotListItem, props(bot()))))).toBe(true);
+    expect(rests(renderToStaticMarkup(createElement(BotListItem, props(bot({ activity: "waiting-on-you" })))))).toBe(false);
   });
 
   it("shows a failed last turn as a red dot on the tile and on a Simple row, never the orange waiting one", () => {
@@ -125,7 +134,7 @@ describe("the tile grid", () => {
     const html = grid(main, pins(count));
     expect(tiles(html)).toEqual(["primary:mausbot:drag", ...pins(count).map((pin) => `pinned:${pin.id}:drag`)]);
     expect(html).toMatch(/^<div data-sidebar-tiles="" class="flex max-h-\[40vh\] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto /);
-    expect(html.match(/\bh-\[92px\] w-\[95px\]/g)).toHaveLength(count + 1);
+    expect(html.match(/\bh-\[88px\] w-\[95px\]/g)).toHaveLength(count + 1);
     expect(html.match(/width="60px" height="60px"/g)).toHaveLength(count + 1);
     expect(html.match(/data-testid="chief-badge"/g)).toHaveLength(1);
   });

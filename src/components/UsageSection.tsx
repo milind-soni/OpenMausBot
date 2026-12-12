@@ -216,7 +216,7 @@ function WhereItWent({ range, version }: { range: { from: string; to: string }; 
       <h3 className="text-[15px] font-medium text-ink">{t("usage.page.where")}</h3>
       <div className="mt-4 grid gap-6 md:grid-cols-2">
         <div>
-          <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{t(GROUP_LABEL_KEYS.bot)}</div>
+          <div className="mb-3 text-[12px] font-medium text-ink-secondary">{t(GROUP_LABEL_KEYS.bot)}</div>
           {byBot ? (
             <>
               <GroupBars groupBy="bot" groups={byBot.groups} />
@@ -233,7 +233,7 @@ function WhereItWent({ range, version }: { range: { from: string; to: string }; 
                 role="tab"
                 aria-selected={other === option}
                 onClick={() => setOther(option)}
-                className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium uppercase tracking-[0.06em]",
+                className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium",
                   other === option ? "bg-accent/12 text-accent" : "text-ink-secondary hover:bg-raised/60 hover:text-ink")}
               >{t(GROUP_LABEL_KEYS[option])}</button>
             ))}

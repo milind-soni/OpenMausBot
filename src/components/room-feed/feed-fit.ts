@@ -41,9 +41,13 @@ export function useFeedThreadFull(threadId: string | null): boolean {
       const parts = [...document.querySelectorAll("[data-feed-area]")];
       if (parts.length === 0) return;
       const inbox = document.querySelector('[data-inbox-panel="side"]');
-      const place = feedThreadPlace(parts.reduce((sum, part) => sum + width(part), 0), { inboxBeforeThread: inboxBeforeThread.current, inboxWidth: inbox ? width(inbox) : 0 });
-      if (place === "close-inbox" && settled) { inboxBeforeThread.current = false; closeInbox(); return; }
-      if (place === "close-inbox") settle = setTimeout(() => read(true), SETTLE_MS);
+      // An Inbox floating over the side panels (a window too narrow for both) takes no room from the row, but it would
+      // cover the thread beside the feed: it closes then, the same way, when it was open before the thread.
+      const floats = inbox?.hasAttribute("data-inbox-overlay") === true;
+      const place = feedThreadPlace(parts.reduce((sum, part) => sum + width(part), 0), { inboxBeforeThread: inboxBeforeThread.current, inboxWidth: inbox && !floats ? width(inbox) : 0 });
+      const covers = place === "beside" && inboxBeforeThread.current && floats;
+      if ((place === "close-inbox" || covers) && settled) { inboxBeforeThread.current = false; closeInbox(); return; }
+      if (place === "close-inbox" || covers) settle = setTimeout(() => read(true), SETTLE_MS);
       setFull(place !== "beside");
     };
     const reread = () => read();
