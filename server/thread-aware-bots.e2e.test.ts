@@ -447,6 +447,36 @@ describe("start_thread on another model, reporting back", () => {
     }
   }, 60_000);
 
+  it("a helper reports back, then closes into the archive; helper without report_back is refused", async () => {
+    const pm = await createBot("Pam", "gated");
+    try {
+      const token = await heldTurn(pm, "Research lenses in the background.");
+      const bare = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", helper: true }, token);
+      expect([bare.status, bare.body.error]).toEqual([400, "helper works only with report_back true, on yourself. Add report_back, or leave helper out."]);
+      expect((await botState(pm.id)).tasks).toHaveLength(1);
+
+      const opened = await api("POST", "/api/internal/threads",
+        { title: "Research: lenses", message: "Find three lens options. [[gate:own-helper]]", reportBack: true, helper: true }, token);
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      const { threadId, requestId } = opened.body;
+      expect(await taskOf(pm.id, threadId)).toMatchObject({ openedBy: { botId: pm.id, threadId: pm.threadId, oneShot: true, helper: true } });
+
+      release(pm.threadId);
+      await expect.poll(() => handoffs().find((node) => node.id === requestId)?.status, { timeout: 15_000 }).toBe("running");
+      expect((await taskOf(pm.id, threadId)).closedBy).toBeUndefined();
+      release("own-helper");
+      await expect.poll(() => handoffs().find((node) => node.id === requestId)?.status, { timeout: 15_000 }).toBe("completed");
+      await expect.poll(async () => (await messages(pm.threadId)).find((message) => message.roomRequest?.id === requestId && message.roomRequest.phase === "result")
+        ?.tool?.name, { timeout: 15_000 }).toBe("#Research: lenses replied");
+      await expect.poll(async () => (await taskOf(pm.id, threadId))?.closedBy?.botId, { timeout: 15_000 }).toBe(pm.id);
+      const closed = await taskOf(pm.id, threadId);
+      expect(closed.archivedAt).toBe(closed.closedBy.at);
+      await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
+    } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
   it("runs it on another engine, and refuses report_back from a room", async () => {
     const pm = await createBot("Pam", "gated");
     try {

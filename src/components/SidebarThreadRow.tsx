@@ -106,13 +106,18 @@ const isWaitingOnTeammate = (task: Pick<Task, "waitingForTeammates">): boolean =
 const demandsAttention = (task: ThreadRowTask, activeId: string) =>
   task.threadId === activeId || task.activity === "waiting-on-you" || isWorking(task) || isWaitingOnTeammate(task) || Boolean(task.queued) || Boolean(task.unread);
 
+/** A start_thread helper reports back to the conversation that opened it, so its own work never lifts it out of the helper
+ * group: only being open, asking the person, or being unread does. */
+const needsPerson = (task: ThreadRowTask, activeId: string) =>
+  task.threadId === activeId || task.activity === "waiting-on-you" || Boolean(task.unread);
+
 export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], mainId?: string): { own: T[]; helpers: T[] } {
   if (query.trim()) return { own: tasks, helpers: [] };
   const own: T[] = [];
   const helpers: T[] = [];
   for (const task of tasks) {
     const filed = folders.some((folder) => folder.id === task.projectId);
-    const helper = Boolean(task.openedBy) && task.threadId !== mainId && task.pinned !== true && !filed && !demandsAttention(task, activeId) &&
+    const helper = Boolean(task.openedBy) && task.threadId !== mainId && task.pinned !== true && !filed && !(task.openedBy?.helper ? needsPerson : demandsAttention)(task, activeId) &&
       !task.closedBy && !isArchived(task) && !isSnoozed(task);
     (helper ? helpers : own).push(task);
   }
