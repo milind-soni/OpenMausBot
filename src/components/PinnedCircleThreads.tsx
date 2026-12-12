@@ -205,8 +205,7 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
         }}
         className={cn(
           "flex w-full min-w-0 cursor-pointer flex-col items-center gap-1 rounded-lg px-1 py-1 text-center outline-none focus-visible:ring-1 focus-visible:ring-accent/60",
-          // Same soft surface as a selected Advanced row; a ring would trace the square box around a mascot.
-          selected ? rowSelectedSurface : "hover:bg-ink/[0.06]",
+          selected && !threadsOpen ? rowSelectedSurface : "hover:bg-ink/[0.06]",
           pinnedCircleDragClass({ drag, dragging, drop }),
         )}
       >

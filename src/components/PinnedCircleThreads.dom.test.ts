@@ -74,4 +74,6 @@ it("marks the selected circle with the soft row surface, never a hard accent rin
   expect(tile("Beacon").className.split(" ")).toContain("bg-raised");
   expect(tile("Atlas").className.split(" ")).not.toContain("bg-raised");
   expect(host.querySelector(".ring-2, .ring-accent")).toBeNull();
+  render("", { threadId: "Beacon-1", nonce: 1 }, "Beacon");
+  expect(tile("Beacon").className.split(" ")).not.toContain("bg-raised");
 });
