@@ -47,7 +47,7 @@ import { createOrgModelBlocks, modelSwapNotice, withOrgBlocks } from "./claude-m
 import { engineHomes } from "../engine-homes/engine-homes.ts";
 import { TEAM_TOOLS_FAILED, failedCustomMcp, teamToolsFailed } from "./team-tools.ts";
 import { PRESTART_IDLE_MS, armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, stoppedForRoom } from "./session-idle.ts";
-import { keyedStable, promptHalves, withRosterNote, withVolatileNote } from "./prompt-split.ts"; import { CLAUDE_OWN_MEMORY_OFF } from "./claude-own-memory.ts";
+import { keyedStable, promptHalves, withRosterNote, withVolatileNote } from "./prompt-split.ts"; import { CLAUDE_OWN_MEMORY_OFF } from "./claude-own-memory.ts"; import { claudeProjectMemory, withProjectMemory, writeSubagentMemory } from "./claude-project-memory.ts";
 import { versionAtLeast } from "./acp/version-probe.ts";
 import {
   applyClaudeInject,
@@ -833,8 +833,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       }
       // Every MCP server without alwaysLoad loads on demand behind ToolSearch (claude-tool-search.ts).
       const own: Record<string, unknown> = { ...authSettings, env: { ...authSettings.env, ENABLE_TOOL_SEARCH: toolSearch, ...(isolated ? CLAUDE_OWN_MEMORY_OFF : {}) } };
-      // Project-only settings still find the personal memory and rules via ancestors when the bot lives under HOME.
-      if (isolated) Object.assign(own, { claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")], skillOverrides: { ...CLAUDE_BUNDLED_SKILL_LISTING } });
+      const projectMemory = isolated && !shellOff(turn) && turnCliVersion && versionAtLeast(turnCliVersion, [2, 1, 332]) ? claudeProjectMemory(cwd, homedir()) : null, systemText = withProjectMemory(launchSystem, projectMemory);
+      if (isolated) Object.assign(own, { claudeMdExcludes: [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**"), ...(projectMemory?.excludes ?? [])], skillOverrides: { ...CLAUDE_BUNDLED_SKILL_LISTING } });
       if (hooks) own.hooks = claudeHookSettings(HOOK_HELPER_PATH);
       // OMB_CLAUDE_USER_HOOKS=1: the user's own hooks reach a turn whose setting sources would exclude them. A hook is
       // a command, so only this process's own environment turns it on (never an engine's saved environment), a confined
@@ -866,7 +866,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         ...(additionalDirectories.length ? { additionalDirectories } : {}),
         ...(injected.model ? { model: injected.model } : {}),
         ...(turn.effort ? { effort: turn.effort as ClaudeQueryOptions["effort"] } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code", ...(launchSystem ? { append: launchSystem } : {}), ...(refreshesRecordedPrompt ? { snapshot: false } : {}) },
+        systemPrompt: { type: "preset", preset: "claude_code", ...(systemText ? { append: systemText } : {}), ...(refreshesRecordedPrompt ? { snapshot: false } : {}) },
         ...(Object.keys(extraArgs).length ? { extraArgs } : {}),
       };
       const argsKey = JSON.stringify({
@@ -919,7 +919,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (!spare) retryState.delete(threadId);
       };
 
-      let mcpConfigPath: string | null = null, clockDir: string | null = null;
+      let mcpConfigPath: string | null = null, clockDir: string | null = null, subagentPromptPath: string | null = null;
       try {
         // MCP servers and settings carry credentials (tokens, an apiKeyHelper, a key in its env) and argv is readable via
         // `ps`: each is a 0600 file named on argv by its path, removed at settle.
@@ -932,7 +932,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           mcpConfigPath = join(privateDir, "mcp.json");
           writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers }), { mode: 0o600 });
         }
-        settingsPath ??= mcpConfigPath; clockDir = mcpConfigPath ? withMcpClock(env, privateDir) : null;
+        subagentPromptPath = privateDir ? writeSubagentMemory(privateDir, projectMemory?.text) : null; settingsPath ??= mcpConfigPath; clockDir = mcpConfigPath ? withMcpClock(env, privateDir) : null;
         if (sessionId && transcript) foldTranscriptImages({ ...transcript, sessionId, incoming: turn.images?.length ?? 0 }); // on a custom endpoint a resumed thread resends every past image: older ones become a note, leaving room for this turn's own
       } catch (error) {
         cleanupUnownedLaunch();
@@ -1009,7 +1009,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const options: ClaudeQueryOptions = {
         ...launchOptions,
         ...(settingsPath && Object.keys(settings).length ? { settings: settingsPath } : {}),
-        ...(mcpConfigPath ? { extraArgs: { ...launchOptions.extraArgs, "mcp-config": mcpConfigPath } } : {}),
+        ...(mcpConfigPath || subagentPromptPath ? { extraArgs: { ...launchOptions.extraArgs, ...(mcpConfigPath ? { "mcp-config": mcpConfigPath } : {}), ...(subagentPromptPath ? { "append-subagent-system-prompt-file": subagentPromptPath } : {}) } } : {}),
         mcpServers: { [ASK_SERVER]: claudeAskServer(sdk, () => session?.asks, turn.toolScope) },
         canUseTool: claudeCanUseTool(asks),
         onElicitation: (request, opts) => elicit.ask(request, opts),
@@ -1051,7 +1051,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (shellOff(turn)) warmContracts.delete(threadId);
       else {
         warmContracts.set(threadId, {
-          executable, options: { ...launchOptions, env: { ...env } }, cwd, system: launchSystem ?? null,
+          executable, options: { ...launchOptions, env: { ...env } }, cwd, system: systemText ?? null, subagentSystem: projectMemory?.text,
           mcpServers: Object.keys(mcpServers).length ? JSON.parse(JSON.stringify(mcpServers)) : null,
           settings: Object.keys(settings).length ? JSON.parse(JSON.stringify(settings)) : null,
           toolScope: turn.toolScope, hookTokenDir: hookTokenPath ? dirname(hookTokenPath) : null,
