@@ -29,6 +29,14 @@ export const ROOM_LEFT_BYTES = 2 * 1024 ** 3;
 export const EXPORT_MAX_MS = 7 * 60 * 60_000;
 /** A download that brings nothing for this long has stopped; one that goes on is never cut short. */
 export const STALLED_MS = 2 * 60_000;
+/** How long after a download was cut the rest of it is asked for. */
+export const RESUME_WAIT_MS = 5_000;
+/** How often this computer's server is asked again to take the backup while another is being uploaded to it (an import
+ * in Settings), and for how long: the backup already downloaded is not thrown away and taken again for that. */
+export const UPLOAD_BUSY_MS = 30_000;
+export const UPLOAD_BUSY_MAX_MS = 60 * 60_000;
+/** What this computer's server says while it does (server/workspace-backup-http.ts). */
+const UPLOADING = /^Another backup is being uploaded here/u;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null);
 /** What My Cloud says when it can't back itself up now but can soon (server/workspace-backup-maintenance.ts,
@@ -36,6 +44,14 @@ const sentence = (value) => (typeof value === "string" && value.trim() ? value.t
 const BUSY = /^(?:Wait for bot turns|The workspace is still finishing background work|Another backup operation is in progress|A workspace backup is in progress)/u;
 const busy = (message) => Object.assign(new Error(message), { busy: true });
 /** `a` is a newer version than `b`, as a restore compares them (server/workspace-backup.ts); false when either is unknown. */
+/** `Content-Range: bytes start-end/size`, as My Cloud answers a range; null for anything else. */
+export function rangeOf(header) {
+  const said = /^bytes (\d+)-(\d+)\/(\d+)$/u.exec(typeof header === "string" ? header.trim() : "");
+  if (!said) return null;
+  const [start, end, size] = said.slice(1).map(Number);
+  return [start, end, size].every(Number.isSafeInteger) && start <= end && end === size - 1 ? { start, size } : null;
+}
+
 export function newer(a, b) {
   const [x, y] = [a, b].map((version) => /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/u.exec(typeof version === "string" ? version : "")?.slice(1).map(Number));
   if (!x || !y) return false;
@@ -96,20 +112,56 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
     }
   }
 
-  /** The backup, saved to `file`: however long it takes, as long as it keeps coming. */
+  /** The backup, saved to `file`: however long it takes, as long as it keeps coming. A download cut on the way goes on
+   * from where it stopped when My Cloud sends ranges (one from before them is given up, and taken again whole). What is
+   * added is the rest of the same file from the byte asked for, by My Cloud's own word (`Content-Range`), and the file
+   * saved is as long as My Cloud said the backup is: anything else is given up, never kept. My Cloud sends no hash of
+   * the file; the backup's own check is made when it is opened. */
   async function save(session, id, file, room = async () => {}) {
-    const stalled = new AbortController();
-    let timer;
-    const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), stalledMs); };
-    watch();
-    try {
-      const download = await session.fetch(`/api/workspace-backup/download/${id}`, { timeoutMs: EXPORT_MAX_MS, signal: stalled.signal });
-      if (!download.ok || !download.body) throw new Error("My Cloud's backup could not be downloaded.");
-      await room(Number(download.headers?.get?.("content-length")) || 0);
-      await mkdir(tempRoot, { recursive: true, mode: 0o700 });
-      const kept = new Transform({ transform(chunk, _encoding, done) { watch(); done(null, chunk); } });
-      await pipeline(Readable.fromWeb(download.body), kept, createWriteStream(file, { flags: "wx", mode: 0o600 }));
-    } finally { clearTimeout(timer); }
+    const wrong = () => Object.assign(new Error("My Cloud's backup could not be downloaded."), { final: true });
+    let written = 0, ranges = false, validator = null, stuckSince = null, size = null;
+    for (;;) {
+      const stalled = new AbortController(), from = written;
+      let timer;
+      const watch = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error("My Cloud's backup stopped downloading.")), stalledMs); };
+      watch();
+      try {
+        const download = await session.fetch(`/api/workspace-backup/download/${id}`, { timeoutMs: EXPORT_MAX_MS, signal: stalled.signal,
+          ...(from ? { headers: { range: `bytes=${from}-`, ...(validator ? { "if-range": validator } : {}) } } : {}) });
+        // Anything but the rest of the same file (the whole file again, a refusal) can't be added to what is saved.
+        const range = from ? rangeOf(download.headers?.get?.("content-range")) : null;
+        if (!download.ok || !download.body || (from && (download.status !== 206 || !range || range.start !== from || (size !== null && range.size !== size)))) {
+          await download.body?.cancel().catch(() => {});
+          throw wrong();
+        }
+        if (!from) {
+          // The file's length, where that is what the header counts (not a body something on the way packed).
+          const length = Number(download.headers?.get?.("content-length")), packed = download.headers?.get?.("content-encoding");
+          size = download.status === 200 && (!packed || packed === "identity") && Number.isSafeInteger(length) && length > 0 ? length : null;
+          await room(Number(download.headers?.get?.("content-length")) || 0);
+          await mkdir(tempRoot, { recursive: true, mode: 0o700 });
+          ranges = download.headers?.get?.("accept-ranges") === "bytes";
+          validator = download.headers?.get?.("etag") ?? null;
+        }
+        const kept = new Transform({ transform(chunk, _encoding, done) { watch(); done(null, chunk); } });
+        await pipeline(Readable.fromWeb(download.body), kept, createWriteStream(file, { flags: from ? "a" : "wx", mode: 0o600 }));
+        // Whole by My Cloud's count (one from before it said a length is taken as it came).
+        const total = size ?? range?.size ?? null, saved = total === null ? null : (await stat(file)).size;
+        if (saved !== null && saved > total) throw wrong();
+        // An answer that ended early without saying so: the rest is asked for, as after a cut.
+        if (saved !== null && saved < total) throw new Error("My Cloud's backup stopped downloading.");
+        return;
+      } catch (error) {
+        clearTimeout(timer);
+        // What reached the file, not what was read: the rest is asked for from there.
+        written = ranges ? await stat(file).then((info) => info.size, () => 0) : 0;
+        if (!written || error?.final) throw error;
+        // As long without a byte more as an export's polls may go unanswered (no network, a lid closed), then given up.
+        if (written > from) stuckSince = null;
+        else if (now() - (stuckSince ??= now()) >= UNANSWERED_MS) throw error;
+        await wait(RESUME_WAIT_MS);
+      } finally { clearTimeout(timer); }
+    }
   }
 
   async function take(grant) {
@@ -129,10 +181,20 @@ export function createHomeAgain({ exportGrant, open, local, tempRoot, keepDir = 
       const switches = Object.fromEntries((Array.isArray(manifest.body.automations) ? manifest.body.automations : [])
         .filter((entry) => record(entry) && typeof entry.key === "string").map((entry) => [entry.key, entry.on === true]));
       await save(session, await exported(session, password), file);
-      const uploaded = await local.upload(file, (await stat(file)).size);
+      const bytes = (await stat(file)).size;
+      let uploaded;
+      for (const until = now() + UPLOAD_BUSY_MAX_MS; ;) {
+        uploaded = await local.upload(file, bytes);
+        if (uploaded.status !== 409 || !UPLOADING.test(uploaded.body?.error ?? "") || now() >= until) break;
+        await wait(UPLOAD_BUSY_MS);
+      }
       if (!uploaded.ok || typeof uploaded.body?.id !== "string") throw new Error(sentence(uploaded.body?.error) ?? "This computer could not take My Cloud's backup.");
       const preview = await local.json("POST", "/api/workspace-backup/preview", { id: uploaded.body.id, password });
-      if (!preview.ok || typeof preview.body?.id !== "string") throw new Error(sentence(preview.body?.error) ?? "This computer could not open My Cloud's backup.");
+      if (!preview.ok || typeof preview.body?.id !== "string") {
+        // Not opened: this computer's server keeps nothing of it, and the next try is not told to wait for this one.
+        await local.json("DELETE", `/api/workspace-backup/uploads/${uploaded.body.id}`).catch(() => {});
+        throw new Error(sentence(preview.body?.error) ?? "This computer could not open My Cloud's backup.");
+      }
       return { id: preview.body.id, switches };
     } finally {
       await session.close().catch(() => {});

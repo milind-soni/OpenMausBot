@@ -65,7 +65,7 @@ export function buildForkedContextExcerpt(input: {
     (message.kind === "text" && Boolean(message.text?.trim())) || (message.kind === "digest" && Boolean(message.digest))
   )).slice(-limit);
   const selected = readable.map((message) => {
-    const speaker = (message.role === "user" ? speakerOf(userName, message) : message.from?.name ?? "Assistant").replace(/[\r\n:]+/g, " ").trim().slice(0, 80) || "Unknown";
+    const speaker = safeText(message.role === "user" ? speakerOf(userName, message) : message.from?.name ?? "Assistant", botId).replace(/[\r\n:]+/g, " ").trim().slice(0, 80) || "Unknown";
     const raw = message.kind === "digest" && message.digest
       ? digestPromptLine(message.digest, speaker)
       : transcriptText(message, byId, userName);

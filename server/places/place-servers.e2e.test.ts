@@ -48,7 +48,7 @@ const look = async () => {
   await chat.reconcile();
   return together.state("computer");
 };
-const tokenOf = (key: string) => told.findLast((message) => message.place === key)?.token ?? null;
+const tokenOf = (key: string) => told.findLast((message) => message.type === "openmausbot:place-session" && message.place === key)?.token ?? null;
 /** The page's read of a bot, once this computer's server has taken main's word over its port. */
 async function read(id: string): Promise<Response> {
   let answer = await page(`/api/bots/${encodeURIComponent(id)}?messages=80`);
@@ -66,7 +66,6 @@ const sessionsAt = async (server: OwnServer) => ((await server.as("GET", "/api/a
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true } })).status).toBe(200);
   mini = await fx.addServer("Mac mini");
   vps = await fx.addServer("VPS");
   for (const [server, name] of [[mini, "Ada"], [vps, "Bo"]] as const) expect((await server.as("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(201);
@@ -167,8 +166,11 @@ it("opens a bot of each of the person's own servers in place: read, streamed and
   expect((there.messages as Array<{ text?: string }>).some((message) => message.text === "say hello from the mini")).toBe(true);
   expect((await vps.as("GET", `/api/threads/${bo.threadId}/messages?limit=10`)).body.messages.some((message: { text?: string }) => message.text === "say hello from the mini")).toBe(false);
 
-  // Only the conversation's routes, and only the app's own window.
-  expect(await codeOf(await page(`/api/bots/${keyMini}:${ada.id}/soul`))).toBe("place_unsupported");
+  // The whole bot, its settings included, but never an address only the server's own machine can open, another bot
+  // of the server's, and only for the app's own window.
+  expect((await page(`/api/bots/${keyMini}:${ada.id}/soul`)).status).toBe(200);
+  expect(await codeOf(await page(`/api/bots/${keyMini}:${ada.id}/computer/join`, { method: "POST", body: "{}" }))).toBe("place_unsupported");
+  expect(await codeOf(await page(`/api/bots/${keyVps}:${ada.id}`))).toBe("place_unsupported");
   expect((await fetch(`${fx.desktopBase}/api/bots/${keyMini}:${ada.id}`)).status).toBeGreaterThanOrEqual(400);
 
   // No page is ever given a session or an address: not in what it reads, streams, or is told about its places.

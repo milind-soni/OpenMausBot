@@ -16,6 +16,8 @@ import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { useInboxOrigin } from "./InboxLine";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
+import { NOTES_CHANGED_HELP_URL, openExternalLink } from "@/lib/app-links";
+import { LearnMore } from "./SettingsPrimitives";
 import { DESKTOP_DOWNLOAD_URL } from "../../shared/computer-ask";
 
 interface ApprovalLabels {
@@ -226,6 +228,12 @@ export const PendingApprovalPanel = memo(function PendingApprovalPanel({
         )}
       </div>
       {summary && <p dir="auto" className={cn("break-words text-[15px] leading-[22px] text-ink", placeCard ? "mt-2 font-semibold" : "mt-1.5 font-medium")}>{summary}</p>}
+      {pending.message.card?.lendingLift?.memoryToken && (
+        <p className="mt-2 break-words text-[13px] leading-[18px] text-ink-secondary">
+          {t("approval.lendingLift.why")}{" "}
+          <LearnMore onClick={() => void openExternalLink(NOTES_CHANGED_HELP_URL)} />
+        </p>
+      )}
       {inline && <AskDetail text={inline} mono label={t("approval.aria.reviewDetails")} />}
       {note && <p dir="auto" data-computer-ask-reason className="mt-1 break-words text-[13px] leading-[18px] text-ink-secondary">{note}</p>}
       {heldNote && (outbound ? (
