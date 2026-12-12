@@ -1,6 +1,7 @@
 // The words a person reads when a step on one of their MCP servers fails: which server, why, and what to do. Only failures
 // worded by an MCP client or by this server's own proxies are recognised. A tool's own error ("thread not found") is that
 // tool's answer rather than the server failing, so it gets no line and its output speaks for itself.
+import { googleService } from "../shared/google-mcp.ts";
 import { serverLine, type ServerLineKey } from "./server-lines.ts";
 
 export type McpFailureKind = "sign-in" | "refused" | "not-found" | "timeout" | "cant-connect";
@@ -70,9 +71,15 @@ export function mcpServerOfTool(tool: string, servers: readonly string[]): strin
 }
 
 /** The `problem` line for a finished step: only a failed step on a configured MCP server whose failure is recognised has one. */
-export function mcpToolProblem(tool: string, ok: boolean | undefined, output: string | undefined, servers: readonly string[], language?: string): { problem?: string } {
+export function mcpToolProblem(tool: string, ok: boolean | undefined, output: string | undefined, configured: readonly string[] | Readonly<Record<string, unknown>>, language?: string): { problem?: string } {
   if (ok !== false || !output) return {};
+  const servers = Array.isArray(configured) ? configured : Object.keys(configured);
   const server = mcpServerOfTool(tool, servers);
   const kind = server ? mcpFailureKind(output) : null;
-  return server && kind ? { problem: serverLine(language, KIND_LINE[kind], { name: server }) } : {};
+  if (!server || !kind) return {};
+  // A Google service refusing its sign-in is most often a Google app not made for an AI agent: say what to change.
+  // Only the entry the Google card made: a server someone set up under such a name before is theirs.
+  const url = Array.isArray(configured) ? undefined : ((configured as Record<string, { url?: unknown } | undefined>)[server]?.url);
+  const google = (kind === "sign-in" || kind === "refused") && url !== undefined ? googleService(server, url) : undefined;
+  return { problem: google ? serverLine(language, "server.mcp.problem.google", { name: google.label }) : serverLine(language, KIND_LINE[kind], { name: server }) };
 }

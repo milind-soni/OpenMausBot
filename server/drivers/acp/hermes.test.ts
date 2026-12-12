@@ -793,7 +793,7 @@ describe("Hermes advertised ACP edit modes", () => {
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === highTurn.turnId)).toMatchObject({ ok: true });
     const plainTurn = await instance.adapter.sendTurn({ threadId: "t-hermes-effort", text: "plain", cwd: scratch });
     expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === plainTurn.turnId)).toMatchObject({ ok: true });
-    expect(effortCalls()).toEqual(["high", ""]);
+    expect(effortCalls()).toEqual(["high", "default"]);
   });
 
   it("runs the turn when an older Hermes refuses reasoning_effort", async () => {

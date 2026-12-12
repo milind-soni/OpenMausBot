@@ -36,7 +36,10 @@ export function WindowFrameBar({ notifications = false, sidebarUpdate = false, r
   const frameable = windowFrameable(capabilities), framed = windowFramed(capabilities);
   const tabsSupported = railTabsSupported(), tabsHere = framed && tabsSupported;
   const tabsRoom = useTabsRoom(tabsHere);
-  const tabsShown = tabsHere && usePlaces().tabs === true;
+  // Read on every draw: the frame goes off after the first draw when main says the person turned it off, and a hook
+  // called only while it is on would shift the ones after it.
+  const places = usePlaces();
+  const tabsShown = tabsHere && places.tabs === true;
   useEffect(() => { if (frameable) sayFrameDrawn(framed, barHeight(tabsSupported)); }, [frameable, framed, tabsSupported]);
   if (!framed) return null;
   const mac = capabilities.windowChrome === "mac-inset";
