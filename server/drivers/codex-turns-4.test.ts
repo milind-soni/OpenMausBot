@@ -231,6 +231,23 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.filter((e) => e.type === "runtime.notice")).toEqual([expect.objectContaining({ message: rebuiltSessionNotice("Codex") })]);
   });
 
+  it("cold-starts an ephemeral room thread from the full window without trying to resume it", async () => {
+    await fx.create();
+    const dump = join(fx.scratch, "cold-ephemeral-room.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    const recoveryText = "The whole room window\nUser: go on";
+    const { turnId } = await fx.instance.adapter.sendTurn({
+      threadId: "t-cold-room", text: "only the new line", resumeCursor: "unsaved-room-thread", recoveryText, ephemeral: true,
+    });
+    await fx.recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls;
+    expect(calls.map((call: { method: string }) => call.method)).not.toContain("thread/resume");
+    expect(calls.find((call: { method: string }) => call.method === "thread/start").params.ephemeral).toBe(true);
+    expect(calls.find((call: { method: string }) => call.method === "turn/start").params.input).toEqual([{ type: "text", text: recoveryText }]);
+    expect(fx.recorder.events.filter((event) => event.type === "session.started" && event.turnId === turnId)).toMatchObject([{ rebuilt: true }]);
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice" && event.turnId === turnId)).toEqual([]);
+  });
+
   it("unarchives an archived native thread and resumes it instead of failing every retry", async () => {
     await fx.create();
     const dump = join(fx.scratch, "archived-thread.json");
