@@ -2955,6 +2955,7 @@
   "bot.keepWarm.follow": "與設定相同（{state}）",
   "bot.keepWarm.on": "開啟",
   "bot.keepWarm.off": "關閉",
+  "bot.threads.follow": "與設定相同（{count}）",
   "settings.threadCleanup.title": "事件紀錄清理",
   "settings.threadCleanup.subtitle": "刪減對話執行期間累積的紀錄。",
   "settings.threadCleanup.retention.enable": "完成的對話事件紀錄刪除期限",

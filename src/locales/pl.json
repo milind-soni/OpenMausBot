@@ -2447,6 +2447,7 @@
   "bot.keepWarm.follow": "Jak w ustawieniach ({state})",
   "bot.keepWarm.on": "Włączone",
   "bot.keepWarm.off": "Wyłączone",
+  "bot.threads.follow": "Jak w ustawieniach ({count})",
   "settings.threadCleanup.title": "Czyszczenie dzienników zdarzeń",
   "settings.threadCleanup.subtitle": "Przycinaj dzienniki gromadzone przez wątki podczas pracy.",
   "settings.threadCleanup.retention.enable": "Usuwaj dzienniki zdarzeń zakończonych wątków po",

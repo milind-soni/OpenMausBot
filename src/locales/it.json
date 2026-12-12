@@ -3342,6 +3342,7 @@
   "bot.keepWarm.follow": "Come in Impostazioni ({state})",
   "bot.keepWarm.on": "Attivo",
   "bot.keepWarm.off": "Disattivo",
+  "bot.threads.follow": "Come in Impostazioni ({count})",
   "botSettings.checkWork.title": "Controlla prima di completare",
   "botSettings.checkWork.help": "Un altro bot o un'altra AI controlla ogni risposta completata rispetto alla tua richiesta prima di considerarla conclusa: fino a {checks} controlli e {fixes} correzioni per risposta, ciascuno come turno AI completo.",
   "botSettings.checkWork.checker": "Controllato da",

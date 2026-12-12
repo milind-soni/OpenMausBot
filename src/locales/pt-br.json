@@ -3346,6 +3346,7 @@
   "bot.keepWarm.follow": "Igual às Configurações ({state})",
   "bot.keepWarm.on": "Ligado",
   "bot.keepWarm.off": "Desligado",
+  "bot.threads.follow": "Igual às Configurações ({count})",
   "botSettings.checkWork.title": "Conferir antes de concluir",
   "botSettings.checkWork.help": "Outro bot ou IA confere cada resposta pronta com o seu pedido antes de ela contar como concluída: até {checks} conferências e {fixes} correções por resposta, cada uma um turno completo de IA.",
   "botSettings.checkWork.checker": "Conferido por",
