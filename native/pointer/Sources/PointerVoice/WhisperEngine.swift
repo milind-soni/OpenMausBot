@@ -10,6 +10,10 @@ public final class WhisperEngine: SpeechEngine, @unchecked Sendable {
     public init() {}
 
     public func load(folder: URL) async throws {
+        // WhisperKit 1.1.1 fetches a tokenizer from the network when it finds none on disk: never let it look.
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("tokenizer.json").path) else {
+            throw SpeechEngineError.notLoaded
+        }
         let config = WhisperKitConfig(
             modelFolder: folder.path, tokenizerFolder: folder, verbose: false, logLevel: .error,
             prewarm: false, load: true, download: false

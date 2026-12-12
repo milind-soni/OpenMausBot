@@ -37,7 +37,8 @@ function built(args) {
  * rides in both the arm64 and the x64 app. Each architecture is built on its own and the two are joined: SwiftPM's
  * multi-architecture build refuses the speech package, which names one target in two products. */
 export function buildPointerHelper({ development = false } = {}) {
-  const base = ["build", "--package-path", packageDir, "-c", development ? "debug" : "release", "--product", "pointer-helper"];
+  // A release builds exactly the package versions Package.resolved pins.
+  const base = ["build", "--package-path", packageDir, "-c", development ? "debug" : "release", "--product", "pointer-helper", ...(development ? [] : ["--only-use-versions-from-resolved-file"])];
   const slices = development ? [built(base)] : ["arm64", "x86_64"].map((arch) => built([...base, "--arch", arch]));
   rmSync(pointerHelperBundle, { recursive: true, force: true });
   mkdirSync(path.dirname(pointerHelperBinary), { recursive: true });

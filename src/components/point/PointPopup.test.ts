@@ -162,6 +162,19 @@ describe("the Show and tell input", () => {
     expect(host.querySelector("[data-point-mic]")!.getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("stops its mic when the input closes, and shows how far the first voice download is", async () => {
+    await settle();
+    await capture(1);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
+    expect(dictate).toHaveBeenLastCalledWith(true);
+    await say({ kind: "voice-ready", value: { percent: 34 } });
+    expect(host.querySelector("[data-point-voice-ready]")?.textContent).toBe("Getting voice ready… 34%");
+    await say({ kind: "reset", value: undefined });
+    expect(dictate).toHaveBeenLastCalledWith(false);
+    await say({ kind: "voice-ready", value: { percent: null } });
+    expect(host.querySelector("[data-point-voice-ready]")).toBeNull();
+  });
+
   it("says in one line when this server has no bot to ask", async () => {
     calls.answer = (path) => (path.startsWith("/api/bots?") ? Promise.resolve({ bots: [] }) : Promise.resolve({}));
     await settle();

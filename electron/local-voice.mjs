@@ -32,10 +32,13 @@ export function sweepVoiceFolders(tmpdir, { alive = running, own = process.pid }
  * computer's own app, at home here. `tmpdir`: where a private folder for recordings is made, named for this process
  * so a later run can sweep it (point-main.mjs sweepPictureFolders).
  */
-export function createLocalVoice({ models, helper, speech, supported, here = () => true, tmpdir, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, pid = process.pid }) {
-  let jobs = 0, recordings = 0, idle = null, folder = null, closed = false;
+export function createLocalVoice({ models, helper, speech, supported, here = () => true, voiceInUse = () => false, tmpdir, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, pid = process.pid }) {
+  let jobs = 0, recordings = 0, sessions = 0, idle = null, folder = null, closed = false;
   const waiting = new Map();
   const dictations = new Map();
+  /** Each page's newest mic session: what an older one hears late goes nowhere. */
+  const newest = new WeakMap();
+  sweepVoiceFolders(tmpdir, { own: pid });
   /** Lines for a helper that is still starting. */
   const queued = [];
 
@@ -56,10 +59,7 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
 
   /** A recording's path, in a folder only this user can read. */
   function newFile() {
-    if (!folder) {
-      sweepVoiceFolders(tmpdir, { own: pid });
-      folder = mkdtempSync(path.join(tmpdir, `omb-point-${pid}-voice-`));
-    }
+    folder ??= mkdtempSync(path.join(tmpdir, `omb-point-${pid}-voice-`));
     return path.join(folder, `voice-${++recordings}.pcm`);
   }
 
@@ -115,13 +115,16 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
       queued.length = 0;
       for (const done of waiting.values()) done(null);
     },
-    /** One of the app's mics (`win`: the page asking) with the model in use: the system's live words while speaking,
-     * then the model's at the end. False when no local model is in use, for the system's recognizer alone. */
+    /** One of the app's mics (`win`: the page asking) with the model in use: on-device live words while speaking, then
+     * the model's at the end; the session's number, which every line it sends carries. False when no local model is in
+     * use, for the system's recognizer alone, and always for a call or a push-to-talk hold, which keep it as they were. */
     dictate(win, options = {}) {
-      if (!ref()) return false;
+      if (!ref() || options.endpointMs || options.finishOnRelease?.length || voiceInUse()) return false;
       const file = newFile();
+      const session = ++sessions;
+      newest.set(win, session);
       let recorded = null;
-      const tell = (channel, body) => { if (!win.isDestroyed()) win.webContents.send(channel, body); };
+      const tell = (channel, body) => { if (!win.isDestroyed() && newest.get(win) === session) win.webContents.send(channel, { ...body, session }); };
       const owner = {
         transcript: (line) => tell("speech:transcript", line),
         recording: (line) => { if (typeof line.recorded === "string") recorded = line; },
@@ -146,12 +149,18 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
       };
       dictations.set(win, owner);
       this.warm();
-      speech.start(owner, { ...options, record: file });
-      return true;
+      // Privacy: with a local model the live words are heard on this Mac too, or not at all until the model's.
+      speech.start(owner, { ...options, record: file, onDeviceOnly: true });
+      return session;
     },
-    /** speech.mjs's own start, stop and finish for a page's mic, through the model in use when there is one. */
+    /** speech.mjs's own start, stop and finish for a page's mic, through the model in use when there is one; the
+     * session's number when it is the model's. */
     start(win, options) {
-      if (!this.dictate(win, options)) speech.start(win, options);
+      const session = this.dictate(win, options);
+      if (session) return session;
+      newest.delete(win);
+      speech.start(win, options);
+      return undefined;
     },
     stop(win) {
       // A stopped session never says it ended: the page's mic is let go here.
@@ -163,11 +172,11 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     busy: () => speech.busy(),
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
     state: () => ({ available: supported(), ...models.state() }),
-    act(action, id) {
+    async act(action, id) {
       if (!available()) return this.state();
       if (action === "install") void models.install(id, { use: true }).catch(() => {});
-      else if (action === "cancel") models.cancel(id);
-      else if (action === "remove") { models.remove(id); helper.send("voice-unload"); }
+      else if (action === "cancel") await models.cancel(id);
+      else if (action === "remove") { await models.remove(id); helper.send("voice-unload"); }
       else if (action === "use") { models.use(id || null); helper.send("voice-unload"); }
       return this.state();
     },

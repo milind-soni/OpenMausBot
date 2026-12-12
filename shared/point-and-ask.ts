@@ -66,6 +66,8 @@ export type PointCardMessage =
   /** The input's own mic: the words so far (`partial`), or the last ones. */
   | { kind: "dictation"; value: { text?: string; partial?: boolean } }
   | { kind: "dictation-end"; value: { code?: number; reason?: string } }
+  /** The first use's speech model is downloading: how far, or null once it is in or gone. */
+  | { kind: "voice-ready"; value: { percent: number | null } }
   | { kind: "picture"; value: PointPictureView }
   | { kind: "access"; value: { screenRecording: boolean; asked: boolean } }
   /** The input closed: the next capture starts afresh. */

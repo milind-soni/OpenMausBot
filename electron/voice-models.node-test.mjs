@@ -100,7 +100,7 @@ test("install fetches the model and its tokenizer into its own folder, uses it, 
     models.use("whisper-medium");
     assert.equal(models.inUse(), null, "a model that is not installed is never in use");
     models.use("whisper-base");
-    models.remove("whisper-base");
+    await models.remove("whisper-base");
     assert.equal(existsSync(join(dir, "whisper-base")), false);
     assert.equal(models.state().inUse, null);
   } finally {
@@ -127,6 +127,55 @@ test("a cancelled install keeps what it fetched and reports no error; the next o
     assert.equal(readFileSync(join(dir, "whisper-base.part", "big.bin")).length, 16);
     assert.equal(await models.install("whisper-base"), true);
     assert.deepEqual(readFileSync(join(dir, "whisper-base", "big.bin")), files["openai_whisper-base/big.bin"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the first file that fails stops every other, the failed download is cleared, and the row says so", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "voice-fail-"));
+  try {
+    const files = { "openai_whisper-base/a.bin": Buffer.alloc(32, 1), "openai_whisper-base/b.bin": Buffer.alloc(32, 2), "tokenizer.json": Buffer.from("{}"), "tokenizer_config.json": Buffer.from("{}") };
+    const served = hub(files);
+    const seen = [];
+    let aborted = 0;
+    const fetch = async (url, init = {}) => {
+      if (url.endsWith("/a.bin")) return new Response("", { status: 500 });
+      if (url.endsWith("/b.bin")) {
+        seen.push(url);
+        // Hangs until the failure elsewhere stops it.
+        return await new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => { aborted += 1; reject(init.signal.reason); }));
+      }
+      return served.fetch(url, init);
+    };
+    const models = createVoiceModels({ dir, fetch });
+    await assert.rejects(models.install("whisper-base"), /download failed/);
+    assert.equal(seen.length, 1);
+    assert.equal(aborted, 1, "the other file's fetch was stopped");
+    assert.equal(existsSync(join(dir, "whisper-base.part")), false);
+    const row = models.state().models.find((model) => model.id === "whisper-base");
+    assert.equal(row.error, "failed");
+    assert.equal(row.installing, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Cancel waits for the download to stop and is remembered as a choice; Delete then leaves nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "voice-remember-"));
+  try {
+    const files = { "openai_whisper-base/big.bin": Buffer.alloc(64, 7), "tokenizer.json": Buffer.from("{}"), "tokenizer_config.json": Buffer.from("{}") };
+    const { fetch } = hub(files, { stall: new Set(["openai_whisper-base/big.bin"]) });
+    const models = createVoiceModels({ dir, fetch });
+    const running = models.install("whisper-base");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(models.chosen(), false);
+    await models.cancel("whisper-base");
+    assert.equal(await running, false);
+    assert.equal(models.chosen(), true, "a first use never starts it again");
+    await models.remove("whisper-base");
+    assert.equal(existsSync(join(dir, "whisper-base.part")), false);
+    assert.equal(existsSync(join(dir, "whisper-base")), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

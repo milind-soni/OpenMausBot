@@ -22,7 +22,8 @@
 // CACurrentMediaTime reads) at the file's first sample. The finish marker
 // closes the file and keeps it; the stop marker deletes it. With
 // `--record-only` there is no recognizer and so no Speech Recognition ask:
-// only the microphone's.
+// only the microphone's. With `--on-device-only` the recognizer is used only
+// where it runs on this Mac; elsewhere the recording goes on without it.
 //
 // `--mic-status` prints {"mic":"authorized"|"denied"|"restricted"|"undetermined"}
 // without asking anything.
@@ -107,6 +108,7 @@ let recordFile: String? = {
   return args[index + 1]
 }()
 let recordOnly = recordFile != nil && CommandLine.arguments.contains("--record-only")
+let onDeviceOnly = recordFile != nil && CommandLine.arguments.contains("--on-device-only")
 
 let finishOnRelease: CGEventFlags? = {
   let args = CommandLine.arguments
@@ -375,10 +377,13 @@ SFSpeechRecognizer.requestAuthorization { status in
   let candidates =
     Locale.preferredLanguages.map { Locale(identifier: $0) }
     + [Locale.current, Locale(identifier: "en-US")]
-  guard
-    let recognizer = candidates.lazy.compactMap({ SFSpeechRecognizer(locale: $0) })
-      .first(where: { $0.isAvailable })
-  else { fail("recognizer-unavailable") }
+  let found = candidates.lazy.compactMap({ SFSpeechRecognizer(locale: $0) }).first(where: { $0.isAvailable })
+  // Privacy: a recording for a local model never sends the voice to Apple's servers for its live words.
+  if let recorder, found == nil || (onDeviceOnly && found?.supportsOnDeviceRecognition != true) {
+    DispatchQueue.main.async { recordOnlyRun(recorder) }
+    return
+  }
+  guard let recognizer = found else { fail("recognizer-unavailable") }
 
   let request = SFSpeechAudioBufferRecognitionRequest()
   request.shouldReportPartialResults = true

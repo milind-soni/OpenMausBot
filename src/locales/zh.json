@@ -13042,7 +13042,7 @@
   "settings.voice.models": "语音模型",
   "settings.voice.engine": "麦克风识别方式",
   "settings.voice.unavailable": "在这台 Mac 上将语音转为文字需要 Apple 芯片。",
-  "settings.voice.offLine": "在这台 Mac 上识别你的麦克风和 Show and tell。安装之前不会下载任何内容。",
+  "settings.voice.offLine": "第一次一边指一边说话时，会下载默认模型（{size}）。除非你安装，否则不会下载其他内容。",
   "settings.voice.inUseLine": "应用中的每个麦克风都在这台 Mac 上用 {name} 识别。",
   "settings.voice.chooseLine": "应用中的每个麦克风以及 Show and tell 都用它来识别。",
   "settings.voice.inUseAria": "所有麦克风使用的识别模型",
@@ -13057,5 +13057,6 @@
   "settings.voice.failed": "无法下载，请重试。",
   "settings.voice.languagesMany": "约 100 种语言",
   "settings.voice.languagesEuropean": "25 种欧洲语言",
-  "settings.voice.parakeetCredit": "由 NVIDIA 提供，CC BY 4.0"
+  "settings.voice.parakeetCredit": "由 NVIDIA 提供，CC BY 4.0",
+  "settings.voice.retry": "重试"
 }

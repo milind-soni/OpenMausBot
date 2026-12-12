@@ -8759,7 +8759,7 @@
   "settings.voice.models": "음성 모델",
   "settings.voice.engine": "마이크가 알아듣는 방식",
   "settings.voice.unavailable": "이 Mac에서 음성을 텍스트로 바꾸려면 Apple 실리콘이 필요합니다.",
-  "settings.voice.offLine": "마이크와 Show and tell의 음성을 이 Mac에서 알아듣습니다. 설치하기 전에는 아무것도 다운로드하지 않습니다.",
+  "settings.voice.offLine": "가리키면서 처음 말할 때 기본 모델({size})을 다운로드합니다. 직접 설치하지 않으면 다른 것은 다운로드하지 않습니다.",
   "settings.voice.inUseLine": "앱의 모든 마이크가 이 Mac에서 {name}(으)로 알아듣습니다.",
   "settings.voice.chooseLine": "앱의 모든 마이크와 Show and tell이 이것으로 알아듣습니다.",
   "settings.voice.inUseAria": "모든 마이크가 쓰는 모델",
@@ -8774,5 +8774,6 @@
   "settings.voice.failed": "다운로드하지 못했습니다. 다시 시도하세요.",
   "settings.voice.languagesMany": "약 100개 언어",
   "settings.voice.languagesEuropean": "유럽 언어 25개",
-  "settings.voice.parakeetCredit": "NVIDIA 제공, CC BY 4.0"
+  "settings.voice.parakeetCredit": "NVIDIA 제공, CC BY 4.0",
+  "settings.voice.retry": "다시 시도"
 }

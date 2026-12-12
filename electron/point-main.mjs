@@ -113,7 +113,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {
@@ -140,8 +140,14 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
   const voice = localVoice && speech
-    ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }) })
+    ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
+      onPreparing: (percent) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", { percent }); } })
     : null;
+  /** The input's own mic stops with the input. */
+  function stopCardMic() {
+    const win = card.window();
+    if (win && localVoice) localVoice.stop(win);
+  }
   const helper = createPointerHelper({
     spawn, binary: helperPath, ownerPid, log, args: devArgs,
     onStart: () => {

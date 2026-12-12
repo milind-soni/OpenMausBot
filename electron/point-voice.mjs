@@ -8,17 +8,30 @@ import { remove } from "./local-voice.mjs";
 const INSTALL_WAIT_MS = 15 * 60_000;
 const SHORTEST_SECONDS = 0.3;
 
+const PROGRESS_MS = 500;
+
 /**
  * `voice`: local-voice.mjs. `speech`: speech.mjs's start, stop, finish, busy and micStatus. `voiceInUse()`: a call holds
- * the mic. `onWords(number, said)`: a capture's words, by this side's capture number.
+ * the mic. `onWords(number, said)`: a capture's words, by this side's capture number. `onPreparing(percent)`: how far
+ * the first use's model download is, then null once it is in or gone.
  */
-export function createPointVoice({ voice, speech, voiceInUse = () => false, onWords = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function createPointVoice({ voice, speech, voiceInUse = () => false, onWords = () => {}, onPreparing = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let hold = null, closed = false, micAllowed = false;
 
-  /** The first use with nothing ever chosen fetches the default model, and only that one. */
+  /** The first use, with the mic allowed and no model ever installed, chosen, cancelled or deleted, fetches the
+   * default model and only that one, saying how far it is. */
   function firstUse() {
     if (voice.models.inUse() || voice.models.chosen()) return null;
-    return voice.models.install(DEFAULT_VOICE_MODEL).catch(() => false);
+    const installing = voice.models.install(DEFAULT_VOICE_MODEL).catch(() => false);
+    let timer = null;
+    const tell = () => {
+      const job = voice.models.state().models.find((model) => model.id === DEFAULT_VOICE_MODEL)?.installing;
+      if (job) onPreparing(Math.min(99, Math.floor((job.done / Math.max(1, job.total)) * 100)));
+      timer = setTimer(tell, PROGRESS_MS);
+    };
+    tell();
+    void installing.then(() => { clearTimer(timer); onPreparing(null); });
+    return installing;
   }
 
   async function heard(current) {
@@ -45,9 +58,8 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
   /** A trail began: record from now, unless the mic is someone else's or there is no model to hear it. */
   function trailStarted(at, startedAt) {
     if (closed || !voice.available() || hold || speech.busy() || voiceInUse()) return;
-    const installing = voice.ref() ? null : firstUse();
-    if (!voice.ref() && !installing) return;
-    const current = { file: voice.newFile(), startedAt, recorded: null, capture: undefined, ended: false, dropped: false, installing, settled: false };
+    if (!voice.ref() && voice.models.chosen()) return;
+    const current = { file: voice.newFile(), startedAt, recorded: null, capture: undefined, ended: false, dropped: false, installing: null, settled: false };
     current.owner = {
       transcript: () => {},
       recording: (line) => { if (typeof line.recorded === "string") current.recorded = line; },
@@ -61,8 +73,12 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
       if (mic === "authorized") micAllowed = true;
       // Let go before the mic could open: nothing records after the keys are up.
       if (current.capture !== undefined) { current.dropped = current.ended = true; settle(current); return; }
+      const drop = () => { current.dropped = current.ended = true; settle(current); };
       // Denied or restricted: nothing is asked again; a first use asks through the Speech helper's own dialog.
-      if (mic === "denied" || mic === "restricted") { current.dropped = current.ended = true; settle(current); return; }
+      if (mic === "denied" || mic === "restricted") { drop(); return; }
+      // The wait for the answer may have let dictation or a call take the mic.
+      if (speech.busy() || voiceInUse()) { drop(); return; }
+      if (!voice.ref() && mic === "authorized") current.installing = firstUse();
       voice.warm();
       // The helper that owns the mic also closes it when the keys are let go, whatever Electron hears.
       speech.start(current.owner, { record: current.file, recordOnly: true, finishOnRelease: ["control", "option"], at });

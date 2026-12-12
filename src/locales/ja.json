@@ -13527,7 +13527,7 @@
   "settings.voice.models": "音声モデル",
   "settings.voice.engine": "マイクの聞き取りに使うもの",
   "settings.voice.unavailable": "このMacで音声をテキスト化するにはAppleシリコンが必要です。",
-  "settings.voice.offLine": "マイクとShow and tellの声をこのMacで聞き取ります。インストールするまで何もダウンロードしません。",
+  "settings.voice.offLine": "指し示しながら初めて話したときに、標準のモデル（{size}）をダウンロードします。それ以外は、インストールしない限りダウンロードしません。",
   "settings.voice.inUseLine": "アプリのすべてのマイクが、このMacで{name}を使って聞き取ります。",
   "settings.voice.chooseLine": "アプリのすべてのマイクとShow and tellがこれで聞き取ります。",
   "settings.voice.inUseAria": "すべてのマイクが聞き取りに使うモデル",
@@ -13542,5 +13542,6 @@
   "settings.voice.failed": "ダウンロードできませんでした。もう一度お試しください。",
   "settings.voice.languagesMany": "約100言語",
   "settings.voice.languagesEuropean": "ヨーロッパの25言語",
-  "settings.voice.parakeetCredit": "NVIDIA製、CC BY 4.0"
+  "settings.voice.parakeetCredit": "NVIDIA製、CC BY 4.0",
+  "settings.voice.retry": "再試行"
 }

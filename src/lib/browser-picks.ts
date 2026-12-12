@@ -7,7 +7,7 @@ import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
 import type { PointCaptureView, PointMainMessage, PointPictureView, PointWordsView } from "../../shared/point-and-ask";
-import { sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import { clipSaid, sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
 import { pictureName } from "./point-chat";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
@@ -191,7 +191,7 @@ export function takeCaptureWords({ id, said }: PointWordsView): void {
   spokenChips.delete(id);
   const list = spoken ? picks[spoken.threadId] : undefined;
   if (!spoken || !list?.some((pick) => pick.id === spoken.chip)) return;
-  set({ ...picks, [spoken.threadId]: list.map((pick) => (pick.id === spoken.chip && pick.kind === "screen" ? { ...pick, said } : pick)) });
+  set({ ...picks, [spoken.threadId]: list.map((pick) => (pick.id === spoken.chip && pick.kind === "screen" ? { ...pick, said: clipSaid(said) } : pick)) });
 }
 
 /** The picture of a taken capture joins the message while its chip is there. A capture with no picture keeps its chip

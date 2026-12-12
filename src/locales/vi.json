@@ -7222,7 +7222,7 @@
   "settings.voice.models": "Mô hình giọng nói",
   "settings.voice.engine": "Micro nghe bằng",
   "settings.voice.unavailable": "Chuyển giọng nói thành văn bản trên máy Mac này cần Apple silicon.",
-  "settings.voice.offLine": "Nghe micro và Show and tell ngay trên máy Mac này. Không tải gì về cho đến khi bạn cài đặt.",
+  "settings.voice.offLine": "Lần đầu bạn nói trong khi chỉ, mô hình mặc định ({size}) sẽ được tải về. Không tải gì khác trừ khi bạn cài đặt.",
   "settings.voice.inUseLine": "Mọi micro trong ứng dụng đều nghe bằng {name}, trên máy Mac này.",
   "settings.voice.chooseLine": "Mọi micro trong ứng dụng, và Show and tell, đều nghe bằng mô hình này.",
   "settings.voice.inUseAria": "Mô hình mọi micro dùng để nghe",
@@ -7237,5 +7237,6 @@
   "settings.voice.failed": "Không tải được. Hãy thử lại.",
   "settings.voice.languagesMany": "khoảng 100 ngôn ngữ",
   "settings.voice.languagesEuropean": "25 ngôn ngữ châu Âu",
-  "settings.voice.parakeetCredit": "của NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "của NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "Thử lại"
 }

@@ -5434,7 +5434,7 @@
   "settings.voice.models": "Sprachmodell",
   "settings.voice.engine": "Mikrofone hören mit",
   "settings.voice.unavailable": "Sprache zu Text auf diesem Mac braucht Apple Silicon.",
-  "settings.voice.offLine": "Hört Ihre Mikrofone und Show and tell auf diesem Mac. Nichts wird geladen, bis Sie installieren.",
+  "settings.voice.offLine": "Wenn Sie zum ersten Mal beim Zeigen sprechen, wird das Standardmodell ({size}) geladen. Sonst wird nichts geladen, außer Sie installieren es.",
   "settings.voice.inUseLine": "Jedes Mikrofon in der App hört mit {name}, auf diesem Mac.",
   "settings.voice.chooseLine": "Jedes Mikrofon in der App und Show and tell hören damit.",
   "settings.voice.inUseAria": "Modell, mit dem jedes Mikrofon hört",
@@ -5449,5 +5449,6 @@
   "settings.voice.failed": "Download fehlgeschlagen. Bitte erneut versuchen.",
   "settings.voice.languagesMany": "rund 100 Sprachen",
   "settings.voice.languagesEuropean": "25 europäische Sprachen",
-  "settings.voice.parakeetCredit": "von NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "von NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "Erneut versuchen"
 }

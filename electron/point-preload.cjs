@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 // What arrives while nothing listens is kept, in order, for the next listener. Each listener stops only itself: React
 // can end an earlier subscription after a newer one began, which must not leave the page deaf.
-const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words"];
+const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset", "point-card:words", "point-card:voice-ready"];
 const waiting = [];
 const listeners = new Set();
 for (const channel of CHANNELS) {

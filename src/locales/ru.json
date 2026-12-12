@@ -8292,7 +8292,7 @@
   "settings.voice.models": "Голосовая модель",
   "settings.voice.engine": "Микрофоны слушают через",
   "settings.voice.unavailable": "Для распознавания речи на этом Mac нужен Apple silicon.",
-  "settings.voice.offLine": "Распознавайте микрофоны и Show and tell на этом Mac. Ничего не скачивается, пока вы не установите.",
+  "settings.voice.offLine": "Когда вы впервые заговорите, указывая на что-то, скачается модель по умолчанию ({size}). Больше ничего не скачивается, пока вы сами не установите.",
   "settings.voice.inUseLine": "Все микрофоны в приложении слушают через {name}, на этом Mac.",
   "settings.voice.chooseLine": "Все микрофоны в приложении и Show and tell слушают через это.",
   "settings.voice.inUseAria": "Модель, через которую слушают все микрофоны",
@@ -8307,5 +8307,6 @@
   "settings.voice.failed": "Не удалось скачать. Попробуйте ещё раз.",
   "settings.voice.languagesMany": "около 100 языков",
   "settings.voice.languagesEuropean": "25 европейских языков",
-  "settings.voice.parakeetCredit": "от NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "от NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "Повторить"
 }

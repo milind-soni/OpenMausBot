@@ -8240,7 +8240,7 @@
   "settings.voice.models": "Model głosu",
   "settings.voice.engine": "Mikrofony słuchają przez",
   "settings.voice.unavailable": "Mowa na tekst na tym Macu wymaga Apple silicon.",
-  "settings.voice.offLine": "Rozpoznawaj mikrofony i Show and tell na tym Macu. Nic się nie pobiera, dopóki nie zainstalujesz.",
+  "settings.voice.offLine": "Gdy pierwszy raz zaczniesz mówić podczas wskazywania, pobierze się domyślny model ({size}). Nic więcej się nie pobiera, chyba że to zainstalujesz.",
   "settings.voice.inUseLine": "Każdy mikrofon w aplikacji słucha przez {name}, na tym Macu.",
   "settings.voice.chooseLine": "Każdy mikrofon w aplikacji, a także Show and tell, słucha przez to.",
   "settings.voice.inUseAria": "Model, przez który słucha każdy mikrofon",
@@ -8255,5 +8255,6 @@
   "settings.voice.failed": "Nie udało się pobrać. Spróbuj ponownie.",
   "settings.voice.languagesMany": "około 100 języków",
   "settings.voice.languagesEuropean": "25 języków europejskich",
-  "settings.voice.parakeetCredit": "od NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "od NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "Spróbuj ponownie"
 }

@@ -13060,7 +13060,7 @@
   "settings.voice.models": "โมเดลเสียง",
   "settings.voice.engine": "ไมค์ฟังด้วย",
   "settings.voice.unavailable": "การแปลงเสียงเป็นข้อความบน Mac เครื่องนี้ต้องใช้ Apple silicon",
-  "settings.voice.offLine": "ฟังไมค์และ Show and tell บน Mac เครื่องนี้ ไม่มีการดาวน์โหลดจนกว่าคุณจะติดตั้ง",
+  "settings.voice.offLine": "ครั้งแรกที่คุณพูดขณะชี้ โมเดลเริ่มต้น ({size}) จะถูกดาวน์โหลด จะไม่มีการดาวน์โหลดอื่นนอกจากที่คุณติดตั้งเอง",
   "settings.voice.inUseLine": "ไมค์ทุกตัวในแอปฟังด้วย {name} บน Mac เครื่องนี้",
   "settings.voice.chooseLine": "ไมค์ทุกตัวในแอป และ Show and tell ฟังด้วยตัวนี้",
   "settings.voice.inUseAria": "โมเดลที่ไมค์ทุกตัวใช้ฟัง",
@@ -13075,5 +13075,6 @@
   "settings.voice.failed": "ดาวน์โหลดไม่สำเร็จ ลองอีกครั้ง",
   "settings.voice.languagesMany": "ประมาณ 100 ภาษา",
   "settings.voice.languagesEuropean": "25 ภาษายุโรป",
-  "settings.voice.parakeetCredit": "โดย NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "โดย NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "ลองอีกครั้ง"
 }

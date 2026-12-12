@@ -32,8 +32,9 @@ public enum VoiceEvent: Equatable, Sendable {
             return ["type": "voice-model", "model": id, "state": "failed", "reason": reason]
         case .transcript(let job, let spoken, let ms):
             return [
-                "type": "transcript", "job": job, "text": spoken.text, "ms": ms,
-                "words": spoken.words.map { [$0.text, $0.startMs, $0.endMs, $0.point.map { $0 as Any } ?? NSNull()] as [Any] },
+                // What a send may carry (shared/screen-pick.ts SCREEN_PICK_LIMITS), so a long recording still fits one line.
+                "type": "transcript", "job": job, "text": String(spoken.text.prefix(4_000)), "ms": ms,
+                "words": spoken.words.prefix(600).map { [$0.text, $0.startMs, $0.endMs, $0.point.map { $0 as Any } ?? NSNull()] as [Any] },
                 "marks": spoken.marks.map { [$0.word, $0.kind, $0.from, $0.to] as [Any] },
             ]
         case .transcriptFailed(let job, let reason):

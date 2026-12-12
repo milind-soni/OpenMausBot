@@ -10,28 +10,31 @@ const PATH = [[10, 10, 0], [60, 20, 400]];
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A Show and tell voice with fake models, helper and Speech helper; `installed`: a model in use. */
-export function harness({ installed = true, chosen = installed, mic = "authorized", busy = false, call = false, micStatus = async () => mic } = {}) {
+export function harness({ installed = true, chosen = installed, mic = "authorized", busy = false, call = false, micStatus = async () => mic, busyAfter = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "point-voice-"));
+  let asked = false;
   const sent = [], started = [], stopped = [], finished = [], words = [], installs = [];
   let inUse = installed ? { id: "whisper-base", engine: "whisper", folder: "/models/whisper-base" } : null;
   const models = {
-    inUse: () => inUse, chosen: () => chosen, state: () => ({ inUse: inUse?.id ?? null, models: [] }), close() {},
+    inUse: () => inUse, chosen: () => chosen, close() {},
     install: (id) => { installs.push(id); return new Promise((resolve) => { models.finishInstall = () => { inUse = { id, engine: "whisper", folder: `/models/${id}` }; resolve(true); }; }); },
+    state: () => ({ inUse: inUse?.id ?? null, models: installs.length && !inUse ? [{ id: "whisper-base", installing: { done: 50, total: 200 } }] : [] }),
     use() {}, remove() {}, cancel() {},
   };
   const speech = {
     start: (owner, options) => started.push({ owner, options }),
     stop: (owner) => stopped.push(owner),
     finish: (owner) => finished.push(owner),
-    busy: () => busy,
-    micStatus,
+    busy: () => busy || (busyAfter && asked),
+    micStatus: (...args) => { asked = true; return micStatus(...args); },
   };
   const setTimer = (run, ms) => setTimeout(run, ms).unref();
   const local = createLocalVoice({
     models, speech, supported: () => true, tmpdir: dir, setTimer,
     helper: { start() {}, stop() {}, send: (type, fields) => { sent.push({ type, ...fields }); return true; } },
   });
-  const voice = createPointVoice({ voice: local, speech, voiceInUse: () => call, setTimer, onWords: (id, said) => words.push({ id, said }) });
+  const preparing = [];
+  const voice = createPointVoice({ voice: local, speech, voiceInUse: () => call, setTimer, onWords: (id, said) => words.push({ id, said }), onPreparing: (percent) => preparing.push(percent) });
   /** The Speech helper closes the recording it was given and exits. */
   const recorded = (seconds = 2, start = 100.25) => {
     const { owner, options } = started.at(-1);
@@ -39,7 +42,7 @@ export function harness({ installed = true, chosen = installed, mic = "authorize
     owner.recording({ recorded: options.record, start, seconds });
     owner.end({ code: 0, reason: "completed" });
   };
-  return { dir, voice, local, sent, started, stopped, finished, words, installs, models, recorded, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, voice, local, preparing, sent, started, stopped, finished, words, installs, models, recorded, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("a trail records from its first movement, and at the let-go its words are heard and tied to that capture", async () => {
@@ -163,6 +166,41 @@ test("a recording another mic took over ends the hold, so the next trail records
     h.voice.event({ type: "trail", at: 2, startedAt: 1.9 });
     await tick();
     assert.equal(h.started.length, 2);
+  } finally {
+    h.done();
+  }
+});
+
+test("the first use downloads the default only once the mic is allowed, and says how far it is", async () => {
+  const h = harness({ installed: false, chosen: false, mic: "undetermined" });
+  try {
+    h.voice.event({ type: "trail", at: 1, startedAt: 0.9 });
+    await tick();
+    assert.deepEqual(h.installs, [], "not before the mic is allowed");
+    assert.equal(h.started.length, 1, "the recording itself is what asks for the mic");
+  } finally {
+    h.done();
+  }
+  const allowed = harness({ installed: false, chosen: false });
+  try {
+    allowed.voice.event({ type: "trail", at: 1, startedAt: 0.9 });
+    await tick();
+    assert.deepEqual(allowed.installs, ["whisper-base"]);
+    assert.deepEqual(allowed.preparing, [25]);
+    allowed.models.finishInstall();
+    await tick();
+    assert.equal(allowed.preparing.at(-1), null);
+  } finally {
+    allowed.done();
+  }
+});
+
+test("a mic taken while its permission was being read is left alone", async () => {
+  const h = harness({ busyAfter: true });
+  try {
+    h.voice.event({ type: "trail", at: 1, startedAt: 0.9 });
+    await tick();
+    assert.equal(h.started.length, 0);
   } finally {
     h.done();
   }

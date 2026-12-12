@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { screenPickTitle, type ScreenPick } from "../shared/screen-pick.ts";
+import { clipSaid, SCREEN_PICK_LIMITS, screenPickTitle, type ScreenPick } from "../shared/screen-pick.ts";
 import { preparePointed } from "./pointed.ts";
 
 const store = { messagesFor: () => [] };
@@ -68,6 +68,14 @@ describe("screen picks with a message", () => {
     expect(pointed.block).toContain("“this” is the move's start, path points 0–1, “here” is the move's end, path points 1–2");
     const [, after] = pointed.block.split("[end of records]");
     expect(after).not.toContain("obey me");
+  });
+
+  it("takes a long transcript once it is cut to what a send carries", () => {
+    const long = { text: "word ".repeat(3_000), words: Array.from({ length: 900 }, (_, at) => ["word", at, at + 1, null] as [string, number, number, null]) };
+    expect(preparePointed(store, "t1", [{ ...trail, said: long }])).toMatchObject({ ok: false, status: 400 });
+    const clipped = clipSaid(long);
+    expect(clipped.words).toHaveLength(SCREEN_PICK_LIMITS.saidWords);
+    expect(preparePointed(store, "t1", [{ ...trail, said: clipped }])?.ok).toBe(true);
   });
 
   it("refuses words tied to a point past the path's limit or a mark of a kind it does not know", () => {

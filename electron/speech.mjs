@@ -238,7 +238,9 @@ export function startSpeech(target, options = {}) {
     return;
   }
   const args = endpointMs ? ["--endpoint-ms", String(endpointMs)] : [];
-  if (typeof options?.record === "string" && path.isAbsolute(options.record)) args.push("--record", options.record, ...(options.recordOnly ? ["--record-only"] : []));
+  if (typeof options?.record === "string" && path.isAbsolute(options.record)) {
+    args.push("--record", options.record, ...(options.recordOnly ? ["--record-only"] : []), ...(options.onDeviceOnly ? ["--on-device-only"] : []));
+  }
   const release = [...new Set(Array.isArray(options?.finishOnRelease) ? options.finishOnRelease : [])]
     .filter((name) => RELEASE_MODIFIERS.includes(name));
   if (release.length) args.push("--finish-on-release", release.join(","));

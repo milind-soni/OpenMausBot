@@ -135,22 +135,21 @@ export function screenPick(event) {
   };
 }
 
-const SAID_LIMIT = 4_000;
-const WORDS_LIMIT = 1_000;
-const MARKS_LIMIT = 8;
+/** shared/screen-pick.ts SCREEN_PICK_LIMITS: what a send may carry (point-protocol.test.mjs keeps them equal). */
+export const SAID_LIMITS = Object.freeze({ said: 4_000, saidWords: 600, word: 64, marks: 8 });
 const KINDS = new Set(["source", "destination", "target", "reference"]);
 const whole = (value) => Number.isInteger(value) && value >= -600_000 && value <= 600_000;
-const word = (value) => (typeof value === "string" && value.length > 0 && value.length <= 64 ? value : null);
+const word = (value) => (typeof value === "string" && value.length > 0 && value.length <= SAID_LIMITS.word ? value : null);
 
 /** What a local model heard: its text, each word `[text, startMs, endMs, path point or null]` on the trail's clock,
  * and the pointing words `[word, kind, from point, to point]`. */
 export function said(value) {
-  if (!record(value) || typeof value.text !== "string" || !value.text.trim() || value.text.length > SAID_LIMIT) return null;
-  const words = Array.isArray(value.words) ? value.words.slice(0, WORDS_LIMIT).filter((each) => Array.isArray(each) && each.length === 4
+  if (!record(value) || typeof value.text !== "string" || !value.text.trim()) return null;
+  const words = Array.isArray(value.words) ? value.words.slice(0, SAID_LIMITS.saidWords).filter((each) => Array.isArray(each) && each.length === 4
     && word(each[0]) && whole(each[1]) && whole(each[2]) && (each[3] === null || (Number.isInteger(each[3]) && each[3] >= 0 && each[3] < PATH_LIMIT))) : [];
-  const marks = Array.isArray(value.marks) ? value.marks.slice(0, MARKS_LIMIT).filter((each) => Array.isArray(each) && each.length === 4
+  const marks = Array.isArray(value.marks) ? value.marks.slice(0, SAID_LIMITS.marks).filter((each) => Array.isArray(each) && each.length === 4
     && word(each[0]) && KINDS.has(each[1]) && [each[2], each[3]].every((at) => Number.isInteger(at) && at >= 0 && at < PATH_LIMIT)) : [];
-  return { text: value.text.trim(), words, marks };
+  return { text: Array.from(value.text.trim()).slice(0, SAID_LIMITS.said).join(""), words, marks };
 }
 
 function voiceEvent(value) {

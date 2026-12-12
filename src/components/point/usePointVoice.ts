@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { PointCapture } from "@/lib/point-chat";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
+import { clipSaid } from "../../../shared/screen-pick";
 
 const joined = (base: string, more: string) => (base.trim() ? `${base.replace(/\s+$/, "")} ${more}` : more);
 
@@ -13,6 +14,7 @@ export function usePointVoice({ bridge, captures, setWords, setCaptures }: {
   setCaptures: Dispatch<SetStateAction<PointCapture[]>>;
 }) {
   const [listening, setListening] = useState(false);
+  const [preparing, setPreparing] = useState<number | null>(null);
   const base = useRef<string | null>(null);
   const shown = useRef(captures);
   shown.current = captures;
@@ -20,7 +22,8 @@ export function usePointVoice({ bridge, captures, setWords, setCaptures }: {
   const heard = useCallback((message: PointCardMessage): boolean => {
     switch (message.kind) {
       case "words": {
-        const { id, said } = message.value;
+        const { id } = message.value;
+        const said = clipSaid(message.value.said);
         // Words heard after their capture was sent, taken off or closed belong to no message.
         if (!shown.current.some((each) => each.id === id)) return true;
         setCaptures((list) => list.map((each) => (each.id === id ? { ...each, pick: { ...each.pick, said } } : each)));
@@ -36,6 +39,9 @@ export function usePointVoice({ bridge, captures, setWords, setCaptures }: {
       case "dictation-end":
         base.current = null;
         setListening(false);
+        return true;
+      case "voice-ready":
+        setPreparing(message.value.percent);
         return true;
       default:
         return false;
@@ -59,5 +65,5 @@ export function usePointVoice({ bridge, captures, setWords, setCaptures }: {
     bridge.dictate(false);
   }, [bridge]);
 
-  return { listening, heard, toggle, stop };
+  return { listening, preparing, heard, toggle, stop };
 }

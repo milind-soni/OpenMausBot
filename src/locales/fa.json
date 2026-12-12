@@ -2706,7 +2706,7 @@
   "settings.voice.models": "مدل صدا",
   "settings.voice.engine": "میکروفون‌ها با این می‌شنوند",
   "settings.voice.unavailable": "گفتار به متن روی این مک به Apple silicon نیاز دارد.",
-  "settings.voice.offLine": "میکروفون‌ها و Show and tell را روی همین مک بشنوید. تا نصب نکنید چیزی دانلود نمی‌شود.",
+  "settings.voice.offLine": "نخستین باری که هنگام اشاره کردن صحبت کنید، مدل پیش‌فرض ({size}) دانلود می‌شود. چیز دیگری دانلود نمی‌شود مگر اینکه نصبش کنید.",
   "settings.voice.inUseLine": "همهٔ میکروفون‌های برنامه با {name} روی همین مک می‌شنوند.",
   "settings.voice.chooseLine": "همهٔ میکروفون‌های برنامه و Show and tell با این می‌شنوند.",
   "settings.voice.inUseAria": "مدلی که همهٔ میکروفون‌ها با آن می‌شنوند",
@@ -2721,5 +2721,6 @@
   "settings.voice.failed": "دانلود نشد. دوباره امتحان کنید.",
   "settings.voice.languagesMany": "حدود ۱۰۰ زبان",
   "settings.voice.languagesEuropean": "۲۵ زبان اروپایی",
-  "settings.voice.parakeetCredit": "از NVIDIA، CC BY 4.0"
+  "settings.voice.parakeetCredit": "از NVIDIA، CC BY 4.0",
+  "settings.voice.retry": "تلاش دوباره"
 }

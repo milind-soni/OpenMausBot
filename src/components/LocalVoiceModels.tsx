@@ -41,7 +41,9 @@ function ModelControl({ model, act }: { model: VoiceModelView; act: (action: Voi
   }
   return model.installed
     ? <button type="button" className="ui-button" data-voice-remove={model.id} aria-label={t("settings.voice.removeAria", { name })} onClick={() => act("remove", model.id)}>{t("settings.voice.remove")}</button>
-    : <button type="button" className="ui-button" data-voice-install={model.id} aria-label={t("settings.voice.installAria", { name })} onClick={() => act("install", model.id)}>{t("settings.voice.install")}</button>;
+    : <button type="button" className="ui-button" data-voice-install={model.id} aria-label={t("settings.voice.installAria", { name })} onClick={() => act("install", model.id)}>
+        {t(model.error ? "settings.voice.retry" : "settings.voice.install")}
+      </button>;
 }
 
 /** The local models that hear every mic in the app, and what is said while pointing with Show and tell. Simple shows
@@ -69,7 +71,7 @@ export function LocalVoiceModels({ advanced = false }: { advanced?: boolean }) {
   if (!advanced) {
     const shown = inUse ?? state.models.find((model) => model.installing) ?? state.models.find((model) => model.id === DEFAULT_ID)!;
     return (
-      <SettingRow title={t("settings.voice.models")} subtitle={inUse ? t("settings.voice.inUseLine", { name: voiceModelName(inUse.id) }) : t("settings.voice.offLine")}>
+      <SettingRow title={t("settings.voice.models")} subtitle={inUse ? t("settings.voice.inUseLine", { name: voiceModelName(inUse.id) }) : t("settings.voice.offLine", { size: storageSize(state.models.find((model) => model.id === DEFAULT_ID)?.bytes ?? 0) })}>
         {inUse ? <span className="text-[13px] text-ink-secondary">{voiceModelName(inUse.id)}</span> : <ModelControl model={shown} act={act} />}
       </SettingRow>
     );

@@ -4829,7 +4829,7 @@
   "settings.voice.models": "आवाज़ मॉडल",
   "settings.voice.engine": "माइक इससे सुनते हैं",
   "settings.voice.unavailable": "इस Mac पर बोली से टेक्स्ट के लिए Apple silicon चाहिए।",
-  "settings.voice.offLine": "अपने माइक और Show and tell को इसी Mac पर सुनें। इंस्टॉल करने तक कुछ भी डाउनलोड नहीं होता।",
+  "settings.voice.offLine": "जब आप पहली बार इशारा करते हुए बोलेंगे, तब डिफ़ॉल्ट मॉडल ({size}) डाउनलोड होगा। आपके इंस्टॉल किए बिना और कुछ डाउनलोड नहीं होता।",
   "settings.voice.inUseLine": "ऐप का हर माइक इसी Mac पर {name} से सुनता है।",
   "settings.voice.chooseLine": "ऐप का हर माइक, और Show and tell, इसी से सुनते हैं।",
   "settings.voice.inUseAria": "वह मॉडल जिससे हर माइक सुनता है",
@@ -4844,5 +4844,6 @@
   "settings.voice.failed": "डाउनलोड नहीं हो सका। फिर से कोशिश करें।",
   "settings.voice.languagesMany": "लगभग 100 भाषाएँ",
   "settings.voice.languagesEuropean": "25 यूरोपीय भाषाएँ",
-  "settings.voice.parakeetCredit": "NVIDIA द्वारा, CC BY 4.0"
+  "settings.voice.parakeetCredit": "NVIDIA द्वारा, CC BY 4.0",
+  "settings.voice.retry": "फिर कोशिश करें"
 }

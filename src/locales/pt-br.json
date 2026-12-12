@@ -14050,7 +14050,7 @@
   "settings.voice.models": "Modelo de voz",
   "settings.voice.engine": "Os microfones ouvem com",
   "settings.voice.unavailable": "Voz para texto neste Mac precisa de Apple silicon.",
-  "settings.voice.offLine": "Ouça seus microfones e o Show and tell neste Mac. Nada é baixado até você instalar.",
+  "settings.voice.offLine": "Na primeira vez que você falar enquanto aponta, o modelo padrão ({size}) é baixado. Nada mais é baixado a menos que você instale.",
   "settings.voice.inUseLine": "Todo microfone do app ouve com {name}, neste Mac.",
   "settings.voice.chooseLine": "Todo microfone do app, e o Show and tell, ouve com isto.",
   "settings.voice.inUseAria": "Modelo com que todo microfone ouve",
@@ -14065,5 +14065,6 @@
   "settings.voice.failed": "Não foi possível baixar. Tente de novo.",
   "settings.voice.languagesMany": "cerca de 100 idiomas",
   "settings.voice.languagesEuropean": "25 idiomas europeus",
-  "settings.voice.parakeetCredit": "da NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "da NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "Tentar de novo"
 }

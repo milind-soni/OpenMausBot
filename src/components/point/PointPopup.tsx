@@ -106,6 +106,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
 
   const reset = useCallback(() => {
     generation.current += 1;
+    voice.stop();
     stopListening();
     setCaptures((list) => { for (const each of list) if (each.picture) URL.revokeObjectURL(each.picture.url); return []; });
     setWords("");
@@ -116,7 +117,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setHint(false);
     setApp(null);
     setBot((current) => pointBot(bots ?? []) ?? current);
-  }, [bots, stopListening]);
+  }, [bots, stopListening, voice.stop]);
 
   useEffect(() => bridge.listen((message: PointCardMessage) => {
     if (voice.heard(message)) return;
@@ -228,7 +229,10 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const button = slotColors((bot?.color as MausColor | undefined) ?? undefined, false).button;
   const bubble = useMemo(() => (colorMine && bot?.color ? userBubbleStyle(bot.color as MausColor) : undefined), [colorMine, bot?.color]);
   const canSend = Boolean(words.trim() && bot && !sending);
-  const chips = <PointChips captures={captures} onRemove={remove} />;
+  const chips = <>
+    <PointChips captures={captures} onRemove={remove} />
+    {voice.preparing !== null ? <div data-point-voice-ready="" className="px-1 text-[12px] text-ink-tertiary">{t("point.voice.preparing", { percent: voice.preparing })}</div> : null}
+  </>;
   const picture = !access.screenRecording && !access.asked && captures.some((each) => each.missing === "no-access") ? (
     <div data-point-picture-ask="" className="flex items-center gap-2 rounded-[12px] bg-ink/[0.04] px-2.5 py-1.5 text-[13px] text-ink-secondary">
       <ImagePlus size={14} aria-hidden="true" />

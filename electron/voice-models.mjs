@@ -190,7 +190,11 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
         });
       }
     };
-    await Promise.all(Array.from({ length: PARALLEL }, fetchNext));
+    // The first file that fails stops the others, and nothing goes on writing once this returns.
+    const workers = Array.from({ length: PARALLEL }, () => fetchNext().catch((error) => { job.abort.abort(); throw error; }));
+    const settled = await Promise.allSettled(workers);
+    const failed = settled.find((each) => each.status === "rejected");
+    if (failed) throw failed.reason;
     writeFileSync(path.join(partial, MANIFEST), `${JSON.stringify({ id: model.id, revisions: model.sources.map((source) => source.revision), files: files.map(({ path: file, bytes }) => ({ path: file, bytes })) })}\n`);
     rmSync(path.join(dir, model.id), { recursive: true, force: true });
     renameSync(partial, path.join(dir, model.id));
@@ -216,7 +220,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
       if (running) return running.promise;
       failures.delete(id);
       let last = 0;
-      const job = { done: 0, total: model.bytes, abort: new AbortController(),
+      const job = { done: 0, total: model.bytes, abort: new AbortController(), cancelled: false,
         tick: () => { const now = Date.now(); if (now - last > 250) { last = now; onChange(); } } };
       job.promise = run(model, job).then(() => {
         installs.delete(id);
@@ -226,8 +230,13 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
         return true;
       }, (error) => {
         installs.delete(id);
-        const cancelled = job.abort.signal.aborted;
-        if (!cancelled) { failures.add(id); log(`voice model ${id} did not install: ${error?.message ?? error}`); }
+        const cancelled = job.cancelled;
+        // A failed download starts over next time; a cancelled one goes on from where it stopped.
+        if (!cancelled) {
+          failures.add(id);
+          rmSync(path.join(dir, `${id}.part`), { recursive: true, force: true });
+          log(`voice model ${id} did not install: ${error?.message ?? error}`);
+        }
         onChange();
         if (!cancelled) throw error;
         return false;
@@ -236,13 +245,22 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
       onChange();
       return job.promise;
     },
-    cancel(id) {
-      installs.get(id)?.abort.abort();
+    /** Stops a download once every file it was fetching has stopped; it is remembered as a choice, so a first use
+     * never starts it again. */
+    async cancel(id) {
+      const job = installs.get(id);
+      save(settings());
+      if (!job) return;
+      job.cancelled = true;
+      job.abort.abort();
+      await job.promise.catch(() => {});
     },
-    remove(id) {
+    /** Stops its download, if any, then deletes the model and what was fetched of it. */
+    async remove(id) {
       const model = voiceModel(id);
       if (!model) return;
-      installs.get(id)?.abort.abort();
+      await this.cancel(id);
+      failures.delete(id);
       rmSync(path.join(dir, id), { recursive: true, force: true });
       rmSync(path.join(dir, `${id}.part`), { recursive: true, force: true });
       if (settings().inUse === id) save({ ...settings(), inUse: null });
@@ -255,7 +273,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
       onChange();
     },
     close() {
-      for (const job of installs.values()) job.abort.abort();
+      for (const job of installs.values()) { job.cancelled = true; job.abort.abort(); }
     },
   };
 }

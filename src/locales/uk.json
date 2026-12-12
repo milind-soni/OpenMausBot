@@ -5242,7 +5242,7 @@
   "settings.voice.models": "Голосова модель",
   "settings.voice.engine": "Мікрофони слухають через",
   "settings.voice.unavailable": "Для мовлення в текст на цьому Mac потрібен Apple silicon.",
-  "settings.voice.offLine": "Розпізнавайте мікрофони та Show and tell на цьому Mac. Нічого не завантажується, доки ви не встановите.",
+  "settings.voice.offLine": "Коли ви вперше заговорите, вказуючи на щось, завантажиться типова модель ({size}). Більше нічого не завантажується, доки ви самі не встановите.",
   "settings.voice.inUseLine": "Усі мікрофони в застосунку слухають через {name}, на цьому Mac.",
   "settings.voice.chooseLine": "Усі мікрофони в застосунку та Show and tell слухають через це.",
   "settings.voice.inUseAria": "Модель, через яку слухають усі мікрофони",
@@ -5257,5 +5257,6 @@
   "settings.voice.failed": "Не вдалося завантажити. Спробуйте ще раз.",
   "settings.voice.languagesMany": "близько 100 мов",
   "settings.voice.languagesEuropean": "25 європейських мов",
-  "settings.voice.parakeetCredit": "від NVIDIA, CC BY 4.0"
+  "settings.voice.parakeetCredit": "від NVIDIA, CC BY 4.0",
+  "settings.voice.retry": "Повторити"
 }

@@ -78,4 +78,13 @@ describe("Settings › Voice", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-voice-cancel='parakeet-v3']")!.click(); });
     expect(asked.at(-1)).toEqual(["cancel", "parakeet-v3"]);
   });
+
+  it("offers Retry after a download failed, and says the first use downloads the default", async () => {
+    state = { available: true, inUse: null, models: IDS.map((id) => model(id, id === "whisper-small" ? { error: "failed" } : {})) };
+    await render(false);
+    expect(rows()[0]).toContain("The first time you talk while pointing, the default model (140 MB) downloads.");
+    await render(true);
+    expect(host.querySelector("[data-voice-install='whisper-small']")?.textContent).toBe("Retry");
+    expect(rows()[2]).toContain("Could not download it. Try again.");
+  });
 });

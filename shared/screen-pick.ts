@@ -56,6 +56,16 @@ export interface ScreenSaid {
   marks?: Array<[string, ScreenSaidMark, number, number]>;
 }
 
+/** What was said, cut to what a send may carry (the server refuses more), so a long transcript never fails a send. */
+export function clipSaid(said: ScreenSaid): ScreenSaid {
+  const word = (text: string) => Array.from(text).slice(0, SCREEN_PICK_LIMITS.word).join("");
+  return {
+    text: Array.from(said.text).slice(0, SCREEN_PICK_LIMITS.said).join(""),
+    ...(said.words ? { words: said.words.slice(0, SCREEN_PICK_LIMITS.saidWords).map(([text, start, end, at]) => [word(text), start, end, at] as [string, number, number, number | null]) } : {}),
+    ...(said.marks ? { marks: said.marks.slice(0, SCREEN_PICK_LIMITS.marks).map(([text, kind, from, to]) => [word(text), kind, from, to] as [string, ScreenSaidMark, number, number]) } : {}),
+  };
+}
+
 /** spot: a hold without moving; trail: the pointer moved while held, and `path` is the line it drew. */
 export type ScreenPickWhat = "spot" | "trail";
 
