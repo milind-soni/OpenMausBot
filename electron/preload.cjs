@@ -700,8 +700,7 @@ const bridge = {
   } : undefined,
   // Either page: the one-time move's line.
   cloudSendPage: process.argv.includes("--omb-company-desktop=1") ? {
-    notice: () => ipcRenderer.invoke("cloud-send:notice"),
-    dismiss: signature => ipcRenderer.invoke("cloud-send:dismiss", String(signature)),
+    notice: () => ipcRenderer.invoke("cloud-send:notice"), dismiss: signature => ipcRenderer.invoke("cloud-send:dismiss", String(signature)),
     moveRetry: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-retry") : Promise.reject(new Error("Choose Try again to move.")),
     // My Cloud's page: a bot of its moving into one of its person's teams.
@@ -714,10 +713,9 @@ const bridge = {
       ? ipcRenderer.invoke("cloud-send:team-retry") : Promise.reject(new Error("Choose Try again to move.")),
     openTeam: teamId => ipcRenderer.invoke("cloud-send:team-open", String(teamId)),
     // A team's own page: its person's bots on My Cloud, and one moved in once they agree in main's own confirm.
-    teamBring: () => ipcRenderer.invoke("cloud-send:team-bring"),
+    teamBring: () => ipcRenderer.invoke("cloud-send:team-bring"), teamBringStatus: () => ipcRenderer.invoke("cloud-send:team-bring-status"),
     teamBringMove: botId => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:team-bring-move", String(botId)) : Promise.reject(new Error("Choose Move to move the bot.")),
-    teamBringStatus: () => ipcRenderer.invoke("cloud-send:team-bring-status"),
     // Which of this computer's bots move to My Cloud: asked on either page, and only from the person's click on My Cloud's.
     botMoveState: () => ipcRenderer.invoke("cloud-send:bot-move-state"),
     botChoices: () => ipcRenderer.invoke("cloud-send:bot-choices"),
@@ -728,14 +726,10 @@ const bridge = {
     moveChanges: ids => ipcRenderer.invoke("cloud-send:move-changes", Array.isArray(ids) ? ids.map(String) : []),
     moveEverything: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("cloud-send:move-everything") : Promise.reject(new Error("Choose which bots move.")),
-    botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"),
-    openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
+    botMoveRetry: () => ipcRenderer.invoke("cloud-send:bot-move-retry"), openMyCloud: () => ipcRenderer.invoke("cloud-send:open-my-cloud"),
     // This computer's page only (main refuses any other): Copy my bots to My Cloud, its offer and its outcome.
-    copyState: () => ipcRenderer.invoke("cloud-copy:state"),
-    copyStart: () => ipcRenderer.invoke("cloud-copy:start"),
-    copyPreview: () => ipcRenderer.invoke("cloud-copy:preview"),
-    copyDecline: () => ipcRenderer.invoke("cloud-copy:decline"),
-    copySeen: () => ipcRenderer.invoke("cloud-copy:seen"),
+    copyState: () => ipcRenderer.invoke("cloud-copy:state"), copyStart: () => ipcRenderer.invoke("cloud-copy:start"), copyPreview: () => ipcRenderer.invoke("cloud-copy:preview"),
+    copyDecline: () => ipcRenderer.invoke("cloud-copy:decline"), copySeen: () => ipcRenderer.invoke("cloud-copy:seen"),
     // Settings → MausBot Cloud, Advanced: "Keep this computer's bots on this computer".
     keepHere: () => ipcRenderer.invoke("one-home:keep"),
     setKeepHere: on => isLocalPage || navigator.userActivation?.isActive === true
