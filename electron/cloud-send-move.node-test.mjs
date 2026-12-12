@@ -525,6 +525,27 @@ test("a copy goes to a Cloud that takes a move's kinds, and its check opens the 
   assert.deepEqual(s.calls.filter((call) => call.startsWith("HERE ")), []);
 });
 
+test("a bot marked removed on My Cloud that My Cloud holds excuses nothing: both checks name its automation that never arrived", async () => {
+  // An earlier build marked a never-written-to bot removed when My Cloud left it out of its summary; its routine never went.
+  const routine = { key: "routine:r1", kind: "routine", label: "Quiet report", id: "r1", bot: "b1", parts: { def: "d" } };
+  const manifest = (side) => ({ v: 1, appVersion: "0.1.140", items: side === "here" ? [bot("b1", { soul: "" }), routine] : [bot("b1", { soul: "" })], memory: [], journal: [], learned: [], forgotten: [], teams: [],
+    rooms: [], connections: [], conversations: [], attachments: [], files: [], runs: [], automations: side === "here" ? [{ key: "routine:r1", on: true }] : [] });
+  const s = sides({ here: [bot("b1", { soul: "" })], there: [bot("b1", { soul: "" })], onCall: (method, route) => {
+    if (route.startsWith("/api/cloud-send/manifest")) return reply(200, manifest("there"));
+    if (route === "/api/cloud-send/verify-secrets") return reply(200, { v: 1, secrets: {} });
+    return null;
+  } });
+  const local = s.deps.local;
+  s.deps.local = async (route, init) => (route === "/api/cloud-send/manifest" ? json(manifest("here")) : local(route, init));
+  s.deps.handoff = async (what) => (what.kind === "verify-secrets" ? { secrets: {} } : {});
+  s.deps.store = stored({ v: 1, clouds: { [CLOUD]: { off: { "bot:b1": "removed" } } } });
+  for (const copy of [true, false]) {
+    const report = await createCloudSend(s.deps).check({ copy });
+    assert.equal(report.ok, false, copy ? "the copy's check" : "the move's check");
+    assert.deepEqual(report.gaps.items.map((gap) => gap.key), ["routine:r1"]);
+  }
+});
+
 test("a copy leaves as it is what is different on My Cloud, a key and an app it already has too, names each, and tells My Cloud where its bots came from", async () => {
   const linear = { name: "linear", server: { type: "http", url: "https://mcp.linear.example.test/mcp", headers: {}, enabled: true } };
   const told = [];
