@@ -54,7 +54,6 @@ export type { RoutineIntervalSchedule, RoutineIntervalScheduleInput, RoutineSche
 export type RoutineRunOn = "maus" | "cloud";
 export type RoutineTarget = "bot" | "room-goal" | "room-message";
 export type RoutineGoalStatus = Exclude<GroupGoalRunStatus, "working">;
-
 export interface Routine extends RoutineTroubleCode {
   id: string;
   name: string;
@@ -1367,7 +1366,6 @@ export class RoutineManager {
     else Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
     this.saveLater(); this.emitRun(run); queueMicrotask(() => this.tickInBackground()); return cloneRun(run);
   }
-
   /** Timed from when it began, so a later occurrence can tell a wait that went unanswered. */
   private wait(run: RoutineRun, attention: string | undefined) {
     if (run.status !== "waiting" || run.waitingSince === undefined) run.waitingSince = this.now();
@@ -1407,12 +1405,10 @@ export class RoutineManager {
   private targetMissing(target: Pick<RoutineRun, "target" | "groupId" | "botId">): boolean {
     return target.target === "bot" && this.options.botPresent ? !this.options.botPresent(target.botId) : this.targetState(target) === "missing";
   }
-
   private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
     if (target.target !== "bot") return this.options.goalState?.(target.groupId, target.botId) ?? "missing";
     return this.options.botState(target.botId);
   }
-
   private missingTargetMessage(target: RoutineTarget): string { return target === "room-goal" ? "The assigned room or coordinator no longer exists" : target === "room-message" ? "The assigned room or responder no longer exists" : "The assigned bot no longer exists";
   }
 

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Automation } from "@/lib/automations";
+import type { RoutineRun } from "@/lib/routines";
 
 const fixture = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
@@ -50,6 +51,18 @@ beforeEach(() => {
 afterEach(() => { root?.unmount(); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("the automation actions with app events added", () => {
+  it.each([false, true])("opens a scheduled room message in its room with room feed %s instead of the anchor bot's private chat", (roomFeed) => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+    fixture.state = { bots: [], groups: [{ id: "room", threadId: "main", tasks: [{ threadId: "scheduled" }] }], config: { features: { roomFeed } } };
+    flushSync(() => root!.render(createElement(Probe)));
+    actions.openRun(schedule, { target: "room-message", groupId: "room", threadId: "scheduled" } as RoutineRun);
+    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual(roomFeed ? [
+      { type: "select", id: "room" }, { type: "openForkPanel", kind: "group", ownerId: "room", threadId: "scheduled" },
+    ] : [
+      { type: "switchGroupTask", groupId: "room", threadId: "scheduled" }, { type: "select", id: "room" },
+    ]);
+  });
+
   it("lets an app's action replace a schedule switch's refusal, and its own refusal is not shown beside the schedule", async () => {
     refuseWith("The assigned bot no longer exists");
     flushSync(() => { void actions.toggle(schedule); });

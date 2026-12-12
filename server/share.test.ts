@@ -64,7 +64,10 @@ function host(options: { submit?: (submission: unknown) => Promise<CommunityResu
 describe("making a template", () => {
   it("writes the bot's folder with no key, memory, chat or connection address, routines paused and apps by name", () => {
     const { share, botFolder } = host();
-    const made = share.export({ scope: "bot", bot: bot() }, [routine]);
+    const made = share.export({ scope: "bot", bot: bot() }, [routine,
+      { ...routine, id: "room-goal", target: "room-goal", groupId: "room" },
+      { ...routine, id: "room-message", target: "room-message", groupId: "room" },
+    ]);
     expect(made.dir).toBe(join(botFolder, "bot-1", "templates", "helper"));
     expect(made.card).toMatchObject({ scope: "bot", name: "Helper", status: "draft", counts: { bots: 1, skills: 1, routines: 1, apps: 2 } });
     expect(made.card.redacted).toBeGreaterThan(0);

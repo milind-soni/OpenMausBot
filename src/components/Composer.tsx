@@ -5,6 +5,7 @@ import { useComposerDictation } from "@/lib/use-composer-dictation"; import { Di
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { createPortal } from "react-dom";
 import { Mic, Square } from "lucide-react";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { visibleMessages, currentTaskBot, type Action, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
@@ -980,7 +981,7 @@ export function Composer({
         </div>
         </div>
       </div>
-      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && <RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); setScheduleOpen(false); }} />}
+      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && createPortal(<RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); setScheduleOpen(false); }} />, document.body)}
     </div>
   );
 }
