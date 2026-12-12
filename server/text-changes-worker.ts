@@ -9,6 +9,7 @@ const TIMEOUT_MS = 30_000;
 /** The last answer, so asking for the next page of a long list never compares again. */
 const KEEP_LAST_MS = 5 * 60_000;
 let running = false;
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 let last: { key: string; list: ChangeList; until: number } | null = null;
 
 /** compareTexts in a worker thread of its own, so a long document never holds the server's event loop: one at a time
@@ -19,7 +20,7 @@ export function compareInWorker(original: string, edited: string): Promise<Worke
   if (last && last.key === key && last.until > Date.now()) return Promise.resolve({ list: last.list });
   if (running) return Promise.resolve({ reason: "busy" });
   running = true;
-  last = null;
+  clearLastComparison();
   const source = new URL("./text-changes.worker.ts", import.meta.url);
   return new Promise<WorkerComparison>((resolve) => {
     let worker: Worker;
@@ -36,7 +37,11 @@ export function compareInWorker(original: string, edited: string): Promise<Worke
       settled = true;
       clearTimeout(timer);
       void worker.terminate();
-      if ("list" in answer) last = { key, list: answer.list, until: Date.now() + KEEP_LAST_MS };
+      if ("list" in answer) {
+        last = { key, list: answer.list, until: Date.now() + KEEP_LAST_MS };
+        expiryTimer = setTimeout(clearLastComparison, KEEP_LAST_MS);
+        expiryTimer.unref();
+      }
       resolve(answer);
     };
     const timer = setTimeout(() => finish({ reason: "timeout" }), TIMEOUT_MS);
@@ -47,6 +52,12 @@ export function compareInWorker(original: string, edited: string): Promise<Worke
   }).finally(() => { running = false; });
 }
 
-export function __forgetLastComparisonForTests(): void {
+function clearLastComparison(): void {
+  clearTimeout(expiryTimer);
+  expiryTimer = undefined;
   last = null;
+}
+
+export function __forgetLastComparisonForTests(): void {
+  clearLastComparison();
 }
