@@ -55,13 +55,15 @@ export function lanesFor(plan, retryLog) {
 
 const minutes = (ms) => `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`;
 
-/** Runs the lanes at once and prints each one's log whole when it ends. Resolves to the lanes that failed. */
-export async function runLanes(lanes, { dir, timeoutMs, heartbeatMs = 60_000, log = console.log, summary = () => {} }) {
+/** Runs the lanes side by side, at most `atOnce` of them at a time in plan order, and prints each one's log whole when
+ * it ends. Resolves to the lanes that failed. */
+export async function runLanes(lanes, { dir, timeoutMs, atOnce = lanes.length, heartbeatMs = 60_000, log = console.log, summary = () => {} }) {
   mkdirSync(dir, { recursive: true });
   const started = Date.now();
   const rows = [];
   const running = new Map();
-  const finished = lanes.map((lane, index) => new Promise((done) => {
+  const runLane = (lane, index) => new Promise((done) => {
+    const laneStarted = Date.now();
     const file = join(dir, `${index + 1}.log`);
     const out = openSync(file, "w");
     const child = spawn("bash", ["-eo", "pipefail", "-c", lane.commands.join("\n")], {
@@ -76,7 +78,7 @@ export async function runLanes(lanes, { dir, timeoutMs, heartbeatMs = 60_000, lo
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       running.delete(lane.name);
-      const took = minutes(Date.now() - started);
+      const took = minutes(Date.now() - laneStarted);
       const verdict = code === 0 ? "passed" : `FAILED (${signal ?? `exit ${code}`})`;
       log(`::group::${lane.name}: ${verdict} after ${took}`);
       log(readFileSync(file, "utf8").trimEnd());
@@ -85,12 +87,23 @@ export async function runLanes(lanes, { dir, timeoutMs, heartbeatMs = 60_000, lo
       rows.push({ name: lane.name, verdict, took });
       done(code === 0 ? null : lane.name);
     });
-  }));
+  });
+  let nextLane = 0;
+  const worker = async () => {
+    const failures = [];
+    while (nextLane < lanes.length) {
+      const index = nextLane++;
+      failures.push(await runLane(lanes[index], index));
+    }
+    return failures;
+  };
+  const slots = Math.max(1, Math.min(lanes.length, Math.floor(atOnce) || lanes.length));
+  const finished = Array.from({ length: slots }, worker);
   const heartbeat = setInterval(() => log(`${minutes(Date.now() - started)}: still running ${[...running.keys()].join(", ")}`), heartbeatMs);
   const stop = () => { for (const child of running.values()) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
-  const failed = (await Promise.all(finished)).filter(Boolean);
+  const failed = (await Promise.all(finished)).flat().filter(Boolean);
   clearInterval(heartbeat);
   process.off("SIGTERM", stop);
   process.off("SIGINT", stop);
@@ -104,6 +117,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const failed = await runLanes(lanesFor(plan, join(temp, "vitest-retries.jsonl")), {
     dir: join(temp, "linux-lanes"),
     timeoutMs: Number(process.env.OMB_CI_LANE_TIMEOUT_MINUTES ?? 30) * 60_000,
+    // Empty or unset runs every lane at once.
+    atOnce: Number(process.env.OMB_CI_LANES_AT_ONCE) || undefined,
     summary: (markdown) => process.env.GITHUB_STEP_SUMMARY && appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown),
   });
   if (failed.length) {
