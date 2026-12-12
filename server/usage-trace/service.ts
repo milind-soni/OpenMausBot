@@ -1,4 +1,5 @@
 // Answers the trace routes: the period's roots with totals, and one root's span tree, limited to the threads a viewer may see.
+import { maskValueAtEnd, redactSecretsInPrefix } from "../../shared/redact.ts";
 import type { TraceDetail, TraceList, TraceRootSummary } from "../../shared/usage-trace.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import { ledgerRows } from "./ledger.ts";
@@ -12,6 +13,9 @@ export interface TraceServiceDeps {
   liveBot(threadId: string): LiveBot | null;
   messages(threadId: string): readonly Pick<WireMessage, "id" | "role" | "kind" | "text" | "turnId" | "requestMessageId" | "at">[];
   now?: () => number;
+  /** A held value has no shape to redact by, so a title asks for the values a viewer holds and masks any the slice
+   * shows only a prefix of. */
+  heldValues?(threadId: string): readonly string[];
 }
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -25,6 +29,17 @@ const clip = (text: string) => {
   return flat.length > TITLE_MAX ? `${flat.slice(0, TITLE_MAX - 1)}…` : flat;
 };
 
+/** A turn's title is the person's own words, which can carry a pasted key; the trace shows them under the same
+ * redaction every other trace text and the transcript apply, before the clip that keeps it one short line.
+ *
+ * The redaction runs a handful of patterns over the text, and a turn's text has no ceiling a person would reach. Most
+ * of that text is dropped by the clip anyway, so the slice is taken first and only it is redacted: the work follows the
+ * title and not the message. The slice is generous (4× the title) so a pattern still sees its context across the
+ * boundary. A title is conservative on every message, not only a cut one: a short message can still open a block it
+ * never closes, and the clip can keep that opening. The clip comes last, over text the patterns and the held values
+ * have both seen, so nothing the title keeps went unmasked. */
+const SAMPLE_MAX = TITLE_MAX * 4;
+
 export function createTraceService(deps: TraceServiceDeps) {
   const now = deps.now ?? Date.now;
 
@@ -34,7 +49,12 @@ export function createTraceService(deps: TraceServiceDeps) {
     const request = root.turnId ? messages.find((message) => message.turnId === root.turnId && message.requestMessageId)?.requestMessageId : undefined;
     const asked = request ? messages.find((message) => message.id === request)
       : messages.findLast((message) => message.role === "user" && message.kind === "text" && message.at <= root.startedAt + 1_000);
-    return asked?.text ? clip(asked.text) : "";
+    if (!asked?.text) return "";
+    // The sample is redacted, then clipped, then the held values are checked on what the clip kept: a value only the
+    // clip reaches is still shown. Every step is bounded by the sample, so this stays off the message's own size.
+    const sample = redactSecretsInPrefix(asked.text.slice(0, SAMPLE_MAX));
+    const held = deps.heldValues?.(root.threadId) ?? [];
+    return clip(held.reduce((text, value) => maskValueAtEnd(text, value), sample));
   }
 
   /** Visible roots, newest first, each limited to the turns in threads the viewer may see. */

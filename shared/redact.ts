@@ -76,14 +76,30 @@ function maskJwts(text: string): string {
 // BEGIN there is none after any later one, so the scan stops.
 const PEM_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
-function maskPemBlocks(text: string): string {
+/** Values that open near the end of a text a caller cut short: no closing token follows, so the complete-match
+ * patterns above see nothing and the opening would stand on its own. */
+const JWT_TAIL = /\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}$/;
+/** Eight or more, the same floor `KEY_VALUE` uses: a cut mid-password is a secret, while `host:3000` is a port. */
+const URL_USERINFO_TAIL = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]{8,})$/;
+/** A quoted value whose closing quote is past the cut. `KEY_VALUE`, `KEY_SUFFIX_ASSIGNMENT` and `SECRET_FLAG` all
+ * need that quote, so each has an open-ended form here: `api_key="…`, `SERVICE_KEY="…`, `--token "…`. */
+const QUOTED_VALUE = /(["'])([A-Za-z0-9._~+/=-]{8,})$/;
+const KEY_VALUE_TAIL = /(?<![A-Za-z0-9])(?:api[_-]?key|apikey|secret|token|password|passwd|authorization|auth[_-]?token|access[_-]?key|private[_-]?key)s?(\s*[=:]\s*)$/i;
+const KEY_SUFFIX_TAIL = /(?:[_-]key)s?\s*=$/i;
+const SECRET_FLAG_TAIL = /--(?:token|password|passwd|api-key|apikey|secret|access-key|auth-token)(?:=|\s+)$/i;
+/** `openEnd` masks a block whose END line is past the end of a text the caller cut short, up to that end, in place
+ * of leaving the BEGIN line and a body of key material standing. */
+function maskPemBlocks(text: string, openEnd = false): string {
   let out = "", last = 0;
   for (PEM_BEGIN.lastIndex = 0; ;) {
     const begin = PEM_BEGIN.exec(text);
     if (!begin) break;
     PEM_END.lastIndex = PEM_BEGIN.lastIndex;
     const end = PEM_END.exec(text);
-    if (!end) break;
+    if (!end) {
+      if (openEnd) { out += `${text.slice(last, begin.index)}${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex).trim())}`; last = text.length; }
+      break;
+    }
     out += `${text.slice(last, begin.index)}${begin[0]}\n${mask(text.slice(PEM_BEGIN.lastIndex, end.index).trim())}\n${end[0]}`;
     last = PEM_END.lastIndex;
     PEM_BEGIN.lastIndex = last;
@@ -156,13 +172,9 @@ export function scrubHeldSecrets(text: string, botId?: string): string {
   return out;
 }
 
-export function redactSecretsInText(text: string, botId?: string): string {
-  if (!text) return text;
-  // Held values first: a short one-time code is still a secret.
-  const held = scrubHeldSecrets(text, botId);
-  if (held.length < 8) return held;
-  let out = held;
-  out = maskPemBlocks(out);
+function redact(text: string, openEnd: boolean): string {
+  let out = text;
+  out = maskPemBlocks(out, openEnd);
   for (const re of KEY_PREFIXES) out = out.replace(re, (m) => mask(m));
   out = maskJwts(out);
   out = out.replace(BEARER, (_m, lead: string, tok: string) => `${lead}${mask(tok)}`);
@@ -172,6 +184,48 @@ export function redactSecretsInText(text: string, botId?: string): string {
   out = out.replace(SECRET_FLAG, (_m, flag: string, quote: string, value: string) => `${flag}${quote}${mask(value)}${quote}`);
   out = out.replace(URL_USERINFO, (_m, lead: string, secret: string, at: string) => `${lead}${mask(secret)}${at}`);
   return out;
+}
+
+/** The tails for a text cut short. Run before any inner pattern: masking a JWT-shaped run inside a URL password
+ * first would leave the password's own opening as a span the tail cannot cross, so the password would keep a prefix. */
+function redactOpenEnds(text: string): string {
+  const quoted = text.replace(QUOTED_VALUE, (whole: string, quote: string, value: string, offset: number) => {
+    const before = text.slice(0, offset);
+    // A quote opens a value only when a secret's name or flag is what it follows; `"Powered by v4.0"` is prose.
+    const opensSecret = KEY_VALUE_TAIL.test(before) || KEY_SUFFIX_TAIL.test(before) || SECRET_FLAG_TAIL.test(before);
+    return opensSecret ? `${quote}${mask(value)}` : whole;
+  });
+  return quoted
+    .replace(URL_USERINFO_TAIL, (_m, lead: string, secret: string) => `${lead}${mask(secret)}`)
+    .replace(JWT_TAIL, (m) => mask(m));
+}
+
+export function redactSecretsInText(text: string, botId?: string): string {
+  if (!text) return text;
+  // Held values first: a short one-time code is still a secret.
+  const held = scrubHeldSecrets(text, botId);
+  return held.length < 8 ? held : redact(held, false);
+}
+
+/** A held value has no shape to redact by, so a caller keeping a prefix of a longer text asks this for each value it
+ * knows: the longest prefix of `value` that `text` ends with is masked. A whole value still in the text is already
+ * masked by the scrub, and a value the cut left half shown is masked here, whatever its case in the text. The eight
+ * floor matches the scrub's own: shorter than that is not treated as a secret anywhere else. */
+export function maskValueAtEnd(text: string, value: string): string {
+  for (let length = Math.min(value.length, text.length); length >= 8; length -= 1) {
+    if (text.endsWith(value.slice(0, length))) return `${text.slice(0, text.length - length)}${HELD_SECRET_MASK}`;
+  }
+  return text;
+}
+
+/** `redactSecretsInText` for a caller that keeps only the first characters of `text`: a secret the cut leaves
+ * unterminated (no END line, no closing dot or quote, no `@` after a URL password) is masked up to the cut rather
+ * than standing as readable key material. Its outer tails run before the inner patterns for the same reason they
+ * exist: an inner mask can hide the `@` or quote the outer one needs to see. */
+export function redactSecretsInPrefix(text: string, botId?: string): string {
+  if (!text) return text;
+  const held = scrubHeldSecrets(text, botId);
+  return held.length < 8 ? held : redact(redactOpenEnds(held), true);
 }
 
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */
