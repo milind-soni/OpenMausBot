@@ -28,6 +28,8 @@ export interface RoutineFileContents {
   startupLaunchId: string | undefined;
   /** The one look for routines an earlier version switched off (routine-no-start.ts) was taken. */
   noStartOffsChecked: boolean;
+  /** The one look that turned on keeping one conversation for routines saved before it was the default was taken. */
+  oneConversationDefaulted: boolean;
 }
 
 /** `reason` never quotes the file: a JSON error can echo a fragment of it. */
@@ -59,6 +61,7 @@ export function readRoutineFile(file: string, now: number): RoutineFileRead {
       holds: holdCauses(disk.holds),
       startupLaunchId: typeof disk.startupLaunchId === "string" ? disk.startupLaunchId : undefined,
       noStartOffsChecked: disk.noStartOffsChecked === true,
+      oneConversationDefaulted: disk.oneConversationDefaulted === true,
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" };

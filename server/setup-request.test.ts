@@ -51,7 +51,7 @@ describe("the Set me up offer", () => {
 
   it("lets a first line that is a command, or a routine's, run as typed", () => {
     const command = setup();
-    expect(command.take(command.say("/learn the inbox"))).toBe(false);
+    expect(command.take(command.say("/setup watch the inbox"))).toBe(false);
     const routine = setup();
     expect(routine.take(routine.say("Run the daily check"), { person: false })).toBe(false);
     expect(routine.take(routine.say("hello"))).toBe(false);
@@ -226,7 +226,7 @@ describe("the line after the press", () => {
   it("clears and runs as typed for a slash command, or on a model that cannot set itself up", () => {
     const s = setup();
     askForSetup(s.store, s.bot.id, s.threadId, "en");
-    expect(s.take(s.say("/learn how I like reports"))).toBe(false);
+    expect(s.take(s.say("/setup write reports my way"))).toBe(false);
     expect(s.waiting()).toBeUndefined();
     const t = setup();
     askForSetup(t.store, t.bot.id, t.threadId, "en");
@@ -269,7 +269,7 @@ describe("the line after the press", () => {
     askForSetup(s.store, s.bot.id, s.threadId, "en");
     const line = s.say("sort my inbox");
     s.take(line);
-    const edited = s.store.branchMessage(s.threadId, line.id, "/learn how I like reports")!;
+    const edited = s.store.branchMessage(s.threadId, line.id, "/setup write reports my way")!;
     expect(s.take(edited, { person: false, editedFrom: line.id })).toBe(false);
     expect(s.store.messagesFor(s.threadId).find((message) => message.id === edited.id)?.setupRequest).toBeUndefined();
   });

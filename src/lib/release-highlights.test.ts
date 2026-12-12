@@ -55,3 +55,31 @@ describe("releaseHighlights", () => {
     expect(long.endsWith("…")).toBe(true);
   });
 });
+
+describe("releaseHighlights cuts a long line between characters", () => {
+  const lone = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+
+  it("keeps an emoji whole when it straddles the cut", () => {
+    const [line] = releaseHighlights(`- ${"x".repeat(106)}😀 and more text after that keeps going for a while`);
+    expect(lone(line!)).toBe(false);
+    expect(line!.length).toBeLessThanOrEqual(110);
+    expect(line!.endsWith("…")).toBe(true);
+  });
+
+  it("keeps a joined emoji sequence whole when it straddles the cut", () => {
+    const [line] = releaseHighlights(`- ${"x".repeat(105)}👨‍👩‍👧 family plans and more text after that keeps going`);
+    expect(line).not.toContain("👨");
+    expect(line!.endsWith("…")).toBe(true);
+  });
+
+  it("keeps a decomposed accent with its letter", () => {
+    const [line] = releaseHighlights(`- ${"x".repeat(106)}e\u0301clair and more text after that keeps going for a while`);
+    expect(line!.endsWith("e…")).toBe(false);
+    expect(line!.endsWith("…")).toBe(true);
+  });
+
+  it("still cuts plain text at the same place", () => {
+    const [line] = releaseHighlights(`- ${"word ".repeat(40)}`);
+    expect(line).toBe(`${"word ".repeat(40).slice(0, 107).trimEnd()}…`);
+  });
+});
