@@ -515,6 +515,7 @@ describe("Settings → Vault: keys and secrets", () => {
     await render();
     await click("Add");
     await click("Add a secret");
+    expect(host.querySelector("[data-secret-form] fieldset")?.textContent).toContain("All bots");
     await fill('input[name="secretName"]', " Stripe secret key ");
     await fill('input[name="secretValue"]', "sk_test_fake-typed-secret");
     expect(host.querySelector<HTMLInputElement>('input[name="secretValue"]')!.type).toBe("password");
@@ -553,6 +554,7 @@ describe("Settings → Vault: keys and secrets", () => {
     await render();
     await click("Add");
     await click("Paste a .env file");
+    expect(host.querySelector("[data-env-form] fieldset")?.textContent).toContain("All bots");
     await fill('textarea[name="envText"]', "# keys\nexport STRIPE_SECRET_KEY=sk_test_fake-one\nNOTION_TOKEN=\"fake two\"\n");
     await send("env-form");
     const posts = fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
@@ -593,16 +595,62 @@ describe("Bot settings → Vault", () => {
     expect(host.querySelector('[data-secret-row="Stripe secret key"]')!.textContent).toContain("Pepper");
   });
 
-  it("starts a new secret kept to this bot", async () => {
+  it("starts a new login kept to this bot without showing the bot picker", async () => {
+    fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ login: CARD_LOGIN }).mockResolvedValueOnce(listed());
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Add a login");
+    const form = host.querySelector<HTMLFormElement>("[data-login-form]")!;
+    expect(form.querySelector("fieldset")).toBeNull();
+    expect(form.querySelector('input[type="radio"]')).toBeNull();
+    expect(form.textContent).not.toContain("Who can use it");
+    expect(form.textContent).not.toContain("All bots");
+    expect(form.textContent).not.toContain("Quill");
+    await type("site", "crm.example.org");
+    await type("username", "team");
+    await type("password", "fake-typed-pass");
+    await submit();
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins", { method: "POST", body: JSON.stringify({ site: "crm.example.org", username: "team", password: "fake-typed-pass", bots: ["pepper"] }) });
+  });
+
+  it("starts a new secret kept to this bot without showing the bot picker", async () => {
     fixture.api.mockResolvedValueOnce(listed()).mockResolvedValueOnce({ secret: KEPT_SECRET }).mockResolvedValueOnce(listed());
     await render({ botId: "pepper" });
     await click("Add");
     await click("Add a secret");
+    const form = host.querySelector<HTMLFormElement>("[data-secret-form]")!;
+    expect(form.querySelector("fieldset")).toBeNull();
+    expect(form.querySelector('input[type="radio"]')).toBeNull();
+    expect(form.textContent).not.toContain("Who can use it");
+    expect(form.textContent).not.toContain("All bots");
+    expect(form.textContent).not.toContain("Quill");
     await fill('input[name="secretName"]', "Pepper key");
     await fill('input[name="secretValue"]', "fake-value");
-    await act(async () => { host.querySelector<HTMLFormElement>("[data-secret-form]")!.requestSubmit(); });
+    await act(async () => { form.requestSubmit(); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/vault/secrets", { method: "POST", body: JSON.stringify({ name: "Pepper key", value: "fake-value", bots: ["pepper"] }) });
+  });
+
+  it("imports a pasted .env file kept to this bot without showing the bot picker", async () => {
+    fixture.api.mockImplementation(async (path: string) => (path === "/api/vault" ? listed() : { secret: KEPT_SECRET }));
+    await render({ botId: "pepper" });
+    await click("Add");
+    await click("Paste a .env file");
+    const form = host.querySelector<HTMLFormElement>("[data-env-form]")!;
+    expect(form.querySelector("fieldset")).toBeNull();
+    expect(form.querySelector('input[type="radio"]')).toBeNull();
+    expect(form.textContent).not.toContain("Who can use it");
+    expect(form.textContent).not.toContain("All bots");
+    expect(form.textContent).not.toContain("Quill");
+    const envField = form.querySelector<HTMLTextAreaElement>('textarea[name="envText"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(envField, "PEPPER_KEY=fake-one\nSECOND_KEY=fake-two\n");
+      envField.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { form.requestSubmit(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const posts = fixture.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST").map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+    expect(posts).toEqual([{ name: "PEPPER_KEY", value: "fake-one", bots: ["pepper"] }, { name: "SECOND_KEY", value: "fake-two", bots: ["pepper"] }]);
   });
 
   it("says when this bot has nothing yet, and leaves password managers to the whole Vault it links to", async () => {

@@ -41,10 +41,11 @@ function Shell({ onSubmit, onCancel, pending, error, submitLabel, children, form
 }
 
 /** Adds a secret, or changes one: its name, its value (empty keeps the saved one) and who may use it. */
-export function SecretForm({ secret, bots, initialBots = "all", onCancel, onSaved }: { secret?: VaultSecret; bots: Bots; initialBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
+export function SecretForm({ secret, bots, fixedBots, onCancel, onSaved }: { secret?: VaultSecret; bots: Bots; fixedBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
+  const lockedBots = secret ? undefined : fixedBots;
   const [name, setName] = useState(secret?.name ?? "");
   const [value, setValue] = useState("");
-  const [who, setWho] = useState<LoginBots>(secret?.bots ?? initialBots);
+  const [who, setWho] = useState<LoginBots>(secret?.bots ?? lockedBots ?? "all");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (event: FormEvent) => {
@@ -54,7 +55,7 @@ export function SecretForm({ secret, bots, initialBots = "all", onCancel, onSave
     setError(null);
     try {
       if (secret) await changeSecret(secret.id, { ...(name.trim() !== secret.name ? { name: name.trim() } : {}), value, bots: who });
-      else await addSecret(name.trim(), value, who);
+      else await addSecret(name.trim(), value, lockedBots ?? who);
       setValue("");
       await onSaved();
     } catch (cause) {
@@ -77,15 +78,15 @@ export function SecretForm({ secret, bots, initialBots = "all", onCancel, onSave
         <input name="secretValue" type="password" autoComplete="new-password" spellCheck={false} required={!secret} value={value} placeholder="••••••••"
           onChange={(event) => setValue(event.target.value)} disabled={pending} className={FIELD} />
       </label>
-      <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} />
+      {!lockedBots && <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} />}
     </Shell>
   );
 }
 
 /** A pasted .env file: each NAME=value line becomes a secret named NAME. */
-export function EnvImportForm({ bots, initialBots = "all", onCancel, onSaved }: { bots: Bots; initialBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
+export function EnvImportForm({ bots, fixedBots, onCancel, onSaved }: { bots: Bots; fixedBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
   const [text, setText] = useState("");
-  const [who, setWho] = useState<LoginBots>(initialBots);
+  const [who, setWho] = useState<LoginBots>(fixedBots ?? "all");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<number | null>(null);
@@ -98,7 +99,7 @@ export function EnvImportForm({ bots, initialBots = "all", onCancel, onSaved }: 
     setError(null);
     setDone(null);
     try {
-      setDone(await importEnv(lines, who));
+      setDone(await importEnv(lines, fixedBots ?? who));
       setText("");
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : t("settings.vault.secret.saveError"));
@@ -115,7 +116,7 @@ export function EnvImportForm({ bots, initialBots = "all", onCancel, onSaved }: 
           disabled={pending} placeholder="STRIPE_SECRET_KEY=…" dir="ltr" className={`${FIELD} font-mono`} />
         <span className="text-[12px] font-normal leading-snug text-ink-tertiary">{t("settings.vault.env.hint")}</span>
       </label>
-      <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} />
+      {!fixedBots && <LoginBotPicker value={who} onChange={setWho} bots={bots} disabled={pending} />}
       {done !== null && <p role="status" className="text-[12px] text-ink-secondary">{t("settings.vault.env.done", { count: String(done) })}</p>}
     </Shell>
   );
