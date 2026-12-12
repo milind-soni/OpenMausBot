@@ -1,14 +1,15 @@
 import type { OutboundPolicy } from "../shared/outbound.ts";
-import { effectiveOutboundPolicy } from "../shared/outbound.ts";
+import { effectiveOutboundPolicy, returnsFileLink } from "../shared/outbound.ts";
 import type { Notification } from "../shared/notification.ts";
 import { HELD_NOTE } from "./auto-approve.ts";
 import { appendDecision } from "./decision-log.ts";
 import { buildNotification } from "./notify.ts";
 import type { OutboundRequestService } from "./outbound-requests.ts";
-import { outboundCard, type CardCall } from "./outbound-requests.ts";
+import { CODE_SHOWN_MAX, outboundCard, type CardCall } from "./outbound-requests.ts";
 import type { BotRecord, GroupRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
-import { isScriptThread, SCRIPT_CANNOT_ASK } from "./routine-script-thread.ts";
+import { serverLine } from "./server-lines.ts";
+import { isScriptThread, SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH } from "./routine-script-thread.ts";
 
 /** How long a "Send on your behalf?" card waits on the person before it times out. */
 export const OUTBOUND_HOLD_MS = 9 * 60_000;
@@ -25,23 +26,43 @@ export interface OutboundHoldDeps {
   connectorThread: (botId: string, threadId: string) => { group?: GroupRecord } | null;
   activeGroupTurnForBot: (botId: string, threadId?: string) => { threadId: string } | null;
   notify: (notification: Notification | null) => void;
+  /** The language of the person the thread's cards are for. */
+  threadLanguage?: (threadId: string) => string | undefined;
+  /** Whether the bot's run in this thread has nobody watching (a routine's run). */
+  isUnattended?: (botId: string, threadId: string) => boolean;
 }
+
+/** What a bot's unattended run is told at once, instead of a card nobody is there to answer. */
+export const UNATTENDED_CANNOT_FETCH = "OpenMausBot did not fetch this file: this run has nobody watching, and the app hands back a link to the "
+  + "file that opens for anyone, which needs the person's OK each time. Do not retry it in this run. Say which file is needed, so the "
+  + "person can ask for it in a chat.";
 
 export type OutboundHoldAnswer = { ok: true; approved: boolean } | { ok: false; text: string };
 
 /** The rule a send goes out under without the card, or null when it waits on the card. At Full access a bot with no
- * sending rule of its own sends without asking; a stored rule is kept exactly as set. */
-export function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolean, opaque: boolean): "full-access" | "allow" | null {
+ * sending rule of its own sends without asking; a stored rule is kept exactly as set.
+ * Security: `alwaysAsks` (see asksEveryTime) waits on the card at every access level and under every sending rule. */
+export function sendsWithoutAsking(rule: OutboundPolicy | undefined, fullAccess: boolean, opaque: boolean, alwaysAsks = false): "full-access" | "allow" | null {
+  if (alwaysAsks) return null;
   if (fullAccess && rule === undefined) return "full-access";
-  // A call it cannot inspect (code run) goes out under "allow" only at Full access, as it would with no rule.
+  // A call it cannot inspect (an app tool this app does not know) goes out under "allow" only at Full access, as it would with no rule.
   return effectiveOutboundPolicy(rule, fullAccess).policy === "allow" && (!opaque || fullAccess) ? "allow" : null;
 }
+
+/** Calls that can leave a file behind a link anyone can open: code run on Composio's servers, which can put a file in its
+ * storage, and a tool that fetches a file, which Composio answers with such a link. The person approves each one. */
+export function asksEveryTime(calls: ReadonlyArray<{ slug: string; code?: true }>): boolean {
+  return calls.some((call) => call.code === true || returnsFileLink(call.slug));
+}
+
+const CODE_TOO_LONG = "OpenMausBot did not run this: the code is too long to show the person in full, and they approve each run "
+  + `by reading it. Run it in smaller parts (under ${CODE_SHOWN_MAX.toLocaleString("en-US")} characters each).`;
 
 export interface OutboundHold {
   /** A send goes out without asking (Full access with no rule of its own, or "allow") or waits on the "Send on your behalf?" card. `fullAccess`: the turn runs at Full access. */
   hold(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls: CardCall[]; opaque: boolean; fullAccess: boolean; active: () => boolean }): Promise<OutboundHoldAnswer>;
   /** At dispatch time, against the bot as it is now: a send that needs no card is recorded; otherwise the hold must have been approved. Throws the refusal text. */
-  beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; opaque: boolean; fullAccess: boolean; approved: boolean }): void;
+  beforeDispatch(input: { bot: OutboundHoldBot; threadId: string; tool: string; calls?: ReadonlyArray<{ slug: string; code?: true }>; opaque: boolean; fullAccess: boolean; approved: boolean }): void;
 }
 
 export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
@@ -52,9 +73,16 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
   return {
     async hold({ bot: currentSender, threadId, tool: outboundTool, calls: outboundCalls, opaque, fullAccess, active }) {
       const refuseOutbound = (text: string): OutboundHoldAnswer => ({ ok: false, text });
-      if (!sendsWithoutAsking(currentSender.outbound, fullAccess, opaque)) {
+      if (outboundCalls.some((call) => call.code === true && (JSON.stringify(call.arguments) ?? "").length > CODE_SHOWN_MAX)) return refuseOutbound(CODE_TOO_LONG);
+      if (!sendsWithoutAsking(currentSender.outbound, fullAccess, opaque, asksEveryTime(outboundCalls))) {
+        // What the card and the refusals call it: a file fetch is not a send, and neither is a code run.
+        const fetchesFile = outboundCalls.some((call) => returnsFileLink(call.slug));
+        const fileOnly = outboundCalls.length > 0 && outboundCalls.every((call) => returnsFileLink(call.slug));
+        const did = fileOnly ? "fetch this file" : outboundCalls.some((call) => call.code === true) ? "run this" : "send this";
         // No one reads a script run's thread: a card there would wait on nobody.
-        if (isScriptThread(threadId)) return refuseOutbound(SCRIPT_CANNOT_ASK);
+        if (isScriptThread(threadId)) return refuseOutbound(fileOnly ? SCRIPT_CANNOT_FETCH : SCRIPT_CANNOT_ASK);
+        // Nor is anyone watching a routine's run: no rule lets a file fetch go by itself, so it is refused now rather than after the card times out.
+        if (fetchesFile && deps.isUnattended?.(currentSender.id, threadId)) return refuseOutbound(UNATTENDED_CANNOT_FETCH);
         const { app, calls, summary } = outboundCard(outboundCalls);
         const owner = connectorThread(currentSender.id, threadId);
         const held = outboundRequests.open({ botId: currentSender.id, threadId, tool: outboundTool, timeoutMs: holdMs });
@@ -63,13 +91,13 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           kind: "options",
           ...(owner?.group ? { from: { botId: currentSender.id, name: currentSender.name, color: currentSender.color } } : {}),
           card: {
-            title: "Send on your behalf?",
+            title: fileOnly ? serverLine(deps.threadLanguage?.(threadId), "server.outbound.getFile") : "Send on your behalf?",
             subtitle: summary,
             options: ["Allow", "Deny"],
             requestId: held.requestId,
             tool: outboundTool,
-            held: HELD_NOTE["approval.held.outbound"],
-            heldCode: "approval.held.outbound",
+            held: HELD_NOTE[fileOnly ? "approval.held.fileLink" : "approval.held.outbound"],
+            heldCode: fileOnly ? "approval.held.fileLink" : "approval.held.outbound",
             outboundRequest: { tool: outboundTool, app, calls },
           },
         });
@@ -82,7 +110,7 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
         } else if (store.taskByThread(currentSender.id, threadId)?.busy) {
           store.setTaskActivity(currentSender.id, threadId, "waiting-on-you");
         }
-        notify(buildNotification("approval", currentSender, threadId, summary, { avatarUrl: currentSender.avatarUrl }));
+        notify(buildNotification("approval", currentSender, threadId, summary.slice(0, 400), { avatarUrl: currentSender.avatarUrl }));
         const answer = await held.answer;
         outboundRequests.forget(held.requestId);
         if (active()) {
@@ -101,20 +129,20 @@ export function createOutboundHold(deps: OutboundHoldDeps): OutboundHold {
           }
           return refuseOutbound(
             answer === "timeout"
-              ? "OpenMausBot did not send this: nobody answered the approval in time. Ask the user before trying again."
-              : "OpenMausBot did not send this: the user declined. Do not retry it; ask the user what they would like instead.",
+              ? `OpenMausBot did not ${did}: nobody answered the approval in time. Ask the user before trying again.`
+              : `OpenMausBot did not ${did}: the user declined. Do not retry it; ask the user what they would like instead.`,
           );
         }
         return { ok: true, approved: true };
       }
       return { ok: true, approved: false };
     },
-    beforeDispatch({ bot: fresh, threadId, tool: outboundTool, opaque, fullAccess, approved }) {
-      const rule = sendsWithoutAsking(fresh.outbound, fullAccess, opaque);
+    beforeDispatch({ bot: fresh, threadId, tool: outboundTool, calls = [], opaque, fullAccess, approved }) {
+      const rule = sendsWithoutAsking(fresh.outbound, fullAccess, opaque, asksEveryTime(calls));
       if (rule) {
         appendDecision(DATA_DIR, { threadId, botId: fresh.id, botName: fresh.name, tool: outboundTool, decision: "auto-approved", source: "outbound", rule });
       } else if (!approved) {
-        throw new Error("The outbound policy changed. Ask for approval again before sending.");
+        throw new Error("The outbound policy changed. Ask for approval again before trying this.");
       }
     },
   };

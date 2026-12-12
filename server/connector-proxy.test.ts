@@ -411,6 +411,55 @@ describe("connector MCP bridge", () => {
     expect(sessionHeaders).toEqual(["", "transport-1"]);
   });
 
+  it("opens a fresh transport and asks once more when the service no longer knows the transport id", async () => {
+    const seen: string[] = [];
+    let live = "transport-1";
+    const upstream = await listen((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const message = JSON.parse(body);
+        const sent = String(request.headers["mcp-session-id"] ?? "");
+        seen.push(`${message.method}:${sent}`);
+        if (message.method !== "initialize" && sent !== live) {
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, error: { code: -32001, message: "Session not found" } }));
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json", "mcp-session-id": live });
+        response.end(message.id === undefined ? "" : JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: message.method === "initialize" ? { protocolVersion: "2025-06-18" } : { content: [{ type: "text", text: "schemas" }] },
+        }));
+      });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    const call = (id: number) => `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "COMPOSIO_GET_TOOL_SCHEMAS", arguments: { tool_slugs: ["GMAIL_FETCH_EMAILS"] } } })}\n`;
+    child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } })}\n`);
+    await nextJson(lines);
+    child!.stdin.write(call(2));
+    expect((await nextJson(lines)).result.content[0].text).toBe("schemas");
+
+    // The service replaces the Session behind the transport while the turn is still running.
+    live = "transport-2";
+    child!.stdin.write(call(3));
+    const recovered = await nextJson(lines);
+    expect(recovered.id).toBe(3);
+    expect(recovered.result.content[0].text).toBe("schemas");
+    expect(seen).toEqual([
+      "initialize:",
+      "tools/call:transport-1",
+      "tools/call:transport-1",
+      "initialize:",
+      "notifications/initialized:transport-2",
+      "tools/call:transport-2",
+    ]);
+    child!.stdin.write(call(4));
+    expect((await nextJson(lines)).result.content[0].text).toBe("schemas");
+    expect(seen.at(-1)).toBe("tools/call:transport-2");
+  });
+
   it("relays tools/list without exposing upstream headers on stdout", async () => {
     let upstreamAuthorization = "";
     const upstream = await listen((request, response) => {

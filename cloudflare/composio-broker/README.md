@@ -30,6 +30,30 @@ server with a Composio project key remains the no-Cloudflare self-host path.
 Set `REGISTRATION_MODE` to `closed` to stop issuing new installation tokens
 without affecting existing users.
 
+## The apps' sandbox is never available here
+
+Composio's code tools (`COMPOSIO_REMOTE_WORKBENCH`, `COMPOSIO_REMOTE_BASH_TOOL`) run on Composio's servers, reach
+every connected app, and can put a file in Composio's storage behind a link anyone can open. This service has no way
+to turn them on:
+
+- Every Session is created with `workbench: { enable: false }`.
+- `POST /v1/mcp` parses each request and answers a sandbox call itself, never forwarding it: a code tool called
+  directly in any spelling of its name, a code-interpreter toolkit tool, or either named anywhere inside another
+  tool's arguments. No header, token or request field changes this. It holds even on a Session that still has the
+  sandbox.
+- A batch of requests (a JSON array) and a body that is not JSON are answered 400. What is forwarded is the request
+  as parsed and written out again, never the caller's bytes.
+- Existing installations: `installations.sandbox_off_session_id` records the Session known to be made without the
+  sandbox. Any other `session_id` (every one from before) is replaced the next time the installation makes a request,
+  unless Composio's own answer says that Session has no sandbox.
+- If Composio cannot make the replacement, the old Session keeps serving ordinary calls and the replacement is tried
+  again ten minutes later; the name check above still refuses the sandbox meanwhile. A new Session that Composio says
+  has the sandbox on is logged as an error (`sandbox on though it was asked off`) and not replaced again and again.
+
+Deploy order: apply `0007_app_sandbox.sql` first (additive), then the code; the CI deploy stops until it is applied.
+On a database without it the sandbox is refused all the same, and each Worker instance replaces an installation's
+Session at most once. The first request of each installation after the deploy makes one new Session.
+
 ## App events (Composio triggers)
 
 The broker also receives Composio trigger events for every installation and

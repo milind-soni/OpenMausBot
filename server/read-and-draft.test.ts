@@ -160,11 +160,11 @@ describe("the account a checked run reads and drafts in", () => {
     expect(draft).not.toHaveBeenCalled();
   });
 
-  it("matches tool names in any case, so a lower-case name meets the same rules", () => {
-    expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_other"), never, accounts)).toBe("gmail_fetch_emails");
+  it("matches tool names in any case, so a lower-case name meets the same rules (and is named as Composio reads it)", () => {
+    expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_other"), never, accounts)).toBe("GMAIL_FETCH_EMAILS");
     expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_mail"), never, accounts)).toBeNull();
-    expect(refusedConnectorCall(named("googlecalendar_events_list"), never, accounts)).toBe("googlecalendar_events_list");
-    expect(refusedConnectorCall(named("gmail_send_email", "ca_mail"), never, accounts)).toBe("gmail_send_email");
+    expect(refusedConnectorCall(named("googlecalendar_events_list"), never, accounts)).toBe("GOOGLECALENDAR_EVENTS_LIST");
+    expect(refusedConnectorCall(named("gmail_send_email", "ca_mail"), never, accounts)).toBe("GMAIL_SEND_EMAIL");
     expect(readAppOf("Gmail_Fetch_Emails")).toBe("gmail");
   });
 
