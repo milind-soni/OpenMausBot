@@ -278,7 +278,9 @@ describe("control-omb ui drives the real renderer", () => {
     // The picker sets this chat's model only; the bot's own model stays for its other chats.
     const threadModel = async () => (await savedBot()).tasks.find((task: any) => task.threadId === originalBot.threadId).modelSelection.model;
     // Simple's header on a computer names the model beside the AI's mark, so the button is found by its place, not its words.
+    // Its menu opens on the AI, the model and thinking; the Model row opens the list of models.
     await ui("eval", info.ui, "--js", "document.querySelector('[data-tour=\"model\"]').click(); true");
+    await expect.poll(async () => (await ui("eval", info.ui, "--js", "(() => { const go = document.querySelector('[data-simple-go=\"model\"]'); go?.click(); return Boolean(go); })()")).result, { timeout: 10_000 }).toBe(true);
     await expect.poll(async () => (await ui("snapshot", info.ui)).snapshot, { timeout: 10_000 }).toContain("Pepper's model");
     mkdirSync(evidenceDir, { recursive: true });
     await ui("screenshot", info.ui, "--out", join(evidenceDir, "model-picker.png"));
