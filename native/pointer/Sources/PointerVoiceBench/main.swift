@@ -56,7 +56,7 @@ for path in args[3...] {
     let audio = try samples(URL(fileURLWithPath: path))
     let seconds = Double(audio.count) / PcmAudio.sampleRate
     let started = Date()
-    let heard = SpeechGate.kept(try await engine.hear(audio), samples: audio)
+    let heard = SpeechGate.anySpeech(audio) ? SpeechGate.kept(try await engine.hear(audio), samples: audio) : Heard(text: "", words: [])
     let took = ms(since: started)
     peak = max(peak, footprintMB())
     files.append([

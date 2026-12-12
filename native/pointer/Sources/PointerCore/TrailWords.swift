@@ -56,8 +56,9 @@ public enum TrailWords {
         return SpokenTrail(text: heard.text, words: words, marks: path.count >= 2 && duration > 0 ? marks(words, path: path, duration: duration) : [])
     }
 
+    /** Only words said while the trail was drawn, or just after, can name a part of it. */
     static func moments(_ words: [SpokenTrail.Word]) -> [Moment] {
-        words.flatMap { word in
+        words.filter { $0.point != nil }.flatMap { word in
             letterRuns(word.text).filter(pointingWords.contains).map { Moment(word: $0, startMs: word.startMs, endMs: max(word.endMs, word.startMs)) }
         }.sorted { $0.midMs < $1.midMs }
     }

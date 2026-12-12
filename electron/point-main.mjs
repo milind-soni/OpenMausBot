@@ -11,7 +11,7 @@ import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
-import { createPointVoice } from "./point-voice.mjs";
+import { createPointVoice, fileRecorder } from "./point-voice.mjs";
 import { createVoiceModels } from "./voice-models.mjs";
 
 export const POINT_PAGE = "/point";
@@ -140,7 +140,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
   const voice = modelsDir && speech ? createPointVoice({
-    models: createVoiceModels({ dir: modelsDir, log }), helper: { send: (type, fields) => helper.send(type, fields) }, speech, voiceInUse, log, setTimer, clearTimer,
+    models: createVoiceModels({ dir: modelsDir, log }), helper: { send: (type, fields) => helper.send(type, fields) }, voiceInUse, log, setTimer, clearTimer,
+    speech: devArgs.includes("--dev-simulated") && env.OMB_POINT_VOICE_FILE ? fileRecorder(env.OMB_POINT_VOICE_FILE, speech) : speech,
     folder: pictureDir, onWords: (id, said) => route.words({ id, said }),
   }) : null;
   const helper = createPointerHelper({

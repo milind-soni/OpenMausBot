@@ -86,6 +86,11 @@ public enum SpeechGate {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Whether there is any speech at all: an engine is not asked to hear silence, which it can take many seconds over.
+    public static func anySpeech(_ samples: [Float]) -> Bool {
+        voicedFrames(samples).contains(true)
+    }
+
     /// What was heard, kept only where there was speech. The engine's own text stands when every word stood.
     public static func kept(_ heard: Heard, samples: [Float]) -> Heard {
         let frames = voicedFrames(samples)

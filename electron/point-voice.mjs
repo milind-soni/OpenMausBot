@@ -2,7 +2,7 @@
 // records (it owns the microphone), and at the let-go the Pointer helper hears the recording and ties its words to the
 // trail. The same model hears the app's mics once it is the one in use. Audio never leaves this Mac and is deleted once
 // heard.
-import { existsSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_VOICE_MODEL } from "./voice-models.mjs";
 
@@ -77,7 +77,7 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
   }
 
   /** A trail began: record from now, unless the mic is someone else's or there is no model to hear it. */
-  function trailStarted() {
+  function trailStarted(at) {
     if (closed || !available || hold || speech.busy() || voiceInUse()) return;
     const installing = ref() ? null : firstUse();
     if (!ref() && !installing) return;
@@ -97,7 +97,7 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
       if (mic === "denied" || mic === "restricted") { current.dropped = current.ended = true; settle(current); return; }
       const model = ref();
       if (model) helper.send("voice-load", model);
-      speech.start(current.owner, { record: current.file, recordOnly: true });
+      speech.start(current.owner, { record: current.file, recordOnly: true, at });
     });
   }
 
@@ -110,7 +110,7 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
           reported = true;
           return true;
         case "trail":
-          trailStarted();
+          trailStarted(event.at);
           return true;
         case "voice-model":
           if (event.state === "failed") log(`voice model ${event.model} did not load`);
@@ -207,6 +207,33 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
       if (hold) { speech.stop(hold.owner); hold.dropped = hold.ended = true; settle(hold); }
       for (const done of [...waiting.values()]) done(null);
       models.close();
+    },
+  };
+}
+
+/** Development only, with holds simulated (OMB_POINT_VOICE_FILE): a recording is a copy of `source`, audio in the Speech
+ * helper's own format, and the mic is never opened. A trail's recording starts when the helper said the trail did, on
+ * the helpers' own clock; Node has no reading of that clock. */
+export function fileRecorder(source, speech) {
+  const open = new Map();
+  return {
+    ...speech,
+    busy: () => false,
+    micStatus: async () => "authorized",
+    start(owner, options) {
+      if (!options?.record) return speech.start(owner, options);
+      open.set(owner, { file: options.record, at: options.at ?? 0 });
+    },
+    stop(owner) {
+      if (!open.delete(owner)) speech.stop(owner);
+    },
+    finish(owner) {
+      const recording = open.get(owner);
+      if (!recording) return speech.finish(owner);
+      open.delete(owner);
+      copyFileSync(source, recording.file);
+      owner.recording({ recorded: recording.file, start: recording.at, seconds: statSync(source).size / 64_000 });
+      owner.end({ code: 0, reason: "completed" });
     },
   };
 }

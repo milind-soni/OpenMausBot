@@ -61,7 +61,7 @@ final class Voice {
             let engine = try await engine(for: ref)
             let samples = try PcmAudio.read(URL(fileURLWithPath: file))
             let began = Date()
-            let heard = SpeechGate.kept(try await engine.hear(samples), samples: samples)
+            let heard = SpeechGate.anySpeech(samples) ? SpeechGate.kept(try await engine.hear(samples), samples: samples) : Heard(text: "", words: [])
             let trail = capture.flatMap { trails[$0] }
             let offset = trail.map { Int(((start - $0.startedAt) * 1000).rounded()) } ?? 0
             let spoken = TrailWords.align(heard, audioOffsetMs: offset, path: trail?.path ?? [])

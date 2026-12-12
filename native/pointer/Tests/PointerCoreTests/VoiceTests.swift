@@ -57,7 +57,9 @@ final class TrailWordsTests: XCTestCase {
 
     func testWordsLongAfterTheHoldEndedAreNotTiedToIt() {
         let late = Heard(text: "and there", words: [HeardWord(text: "there", start: 4, end: 4.3)])
-        XCTAssertNil(TrailWords.align(late, audioOffsetMs: 0, path: path).words[0].point)
+        let spoken = TrailWords.align(late, audioOffsetMs: 0, path: path)
+        XCTAssertNil(spoken.words[0].point)
+        XCTAssertTrue(spoken.marks.isEmpty, "a pointing word said after the trail names no part of it")
     }
 }
 
