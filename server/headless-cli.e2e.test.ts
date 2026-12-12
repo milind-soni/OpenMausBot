@@ -223,12 +223,18 @@ rooms:
     expect((await cli(["team", "apply", next, "--check"])).code).toBe(0);
 
     const before = JSON.stringify(await botsNow());
+    const everyNative = join(dir, "every-native.yaml");
+    writeFileSync(everyNative, readFileSync(next, "utf8").replace('tools: { deny: ["mcp:mail:*"] }', 'tools: { deny: ["native:*"] }'));
+    const refused = await cli(["team", "apply", everyNative]);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('bot "Priya": claudeAgent: this engine excludes native tools by name only');
+    expect(JSON.stringify(await botsNow())).toBe(before);
+
     const native = join(dir, "native.yaml");
     writeFileSync(native, readFileSync(next, "utf8").replace('tools: { deny: ["mcp:mail:*"] }', 'tools: { deny: ["native:Bash"] }'));
-    const refused = await cli(["team", "apply", native]);
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain('bot "Priya": claudeAgent: native tool selection is not supported by this engine');
-    expect(JSON.stringify(await botsNow())).toBe(before);
+    const applied = await cli(["team", "apply", native]);
+    expect(applied.code, applied.stderr).toBe(0);
+    expect(applied.stdout).toContain('bot "Priya": update tools changed');
   }, 120_000);
 
   it("stops a job whose teammate hangs when its time runs out, the teammate included", async () => {

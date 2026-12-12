@@ -2,8 +2,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { JsonlLocalAgentStore, type AgentOptions, type ModelListItem, type SDKAgent, type SendOptions } from "@cursor/sdk";
+import { JsonlLocalAgentStore, type AgentOptions, type LocalAgentStore, type ModelListItem, type SDKAgent, type SendOptions } from "@cursor/sdk";
 
+import { ensureDirs } from "../../config.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { AgentHost, type GrokBuildSdk } from "./agent-host.ts";
 
@@ -128,4 +129,54 @@ describe("AgentHost model selection", () => {
 
     expect(fake.listKeys).toEqual(["key_plus_1234", "key_other_5678"]);
   });
+});
+
+it("gives a resumed session the selection it is loaded with, not the one it was created with", async () => {
+  ensureDirs();
+  const created: unknown[] = [];
+  const resumed: unknown[] = [];
+  let closed = 0;
+  const agent = (agentId: string): SDKAgent => ({
+    agentId,
+    model: { id: "composer-2.5" },
+    close() { closed += 1; },
+    async reload() {},
+    async send() { throw new Error("unused in unit test"); },
+  } as unknown as SDKAgent);
+  const sdk: GrokBuildSdk = {
+    JsonlLocalAgentStore,
+    Agent: {
+      async create(options) {
+        const agentId = "agent-selection";
+        const store = options.local!.store as unknown as LocalAgentStore;
+        const now = Date.now();
+        await store.agents.create({ agent: { agentId, cwd: scratch, status: "idle", createdAt: now, updatedAt: now } });
+        created.push(options);
+        return agent(agentId);
+      },
+      async resume(agentId, options) {
+        resumed.push(options);
+        return agent(agentId);
+      },
+    },
+  };
+  const agents = new AgentHost({
+    sdk,
+    policy: { sandbox: false, autoReview: false, settingSources: [] },
+    storeDir: join(scratch, "agents"),
+    defaultModel: "composer-2.5",
+    notify: () => {},
+  });
+  agents.authenticate("key_test_1234");
+
+  const sessionId = await agents.newSession(scratch, [], { disallowedTools: ["generateImage"] });
+  expect(created.at(-1)).toMatchObject({ disallowedTools: ["generateImage"] });
+
+  await agents.loadSession(sessionId, scratch, [], { disallowedTools: ["generateImage"] });
+  expect(resumed).toEqual([]);
+  expect(closed).toBe(0);
+  await agents.loadSession(sessionId, scratch, [], { tools: ["read", "mcp"] });
+  expect(resumed).toHaveLength(1);
+  expect(resumed[0]).toMatchObject({ tools: ["read", "mcp"] });
+  expect(closed).toBe(1);
 });

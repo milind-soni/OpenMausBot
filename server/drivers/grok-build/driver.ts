@@ -4,6 +4,7 @@ import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, ProviderSnapshot, SendTurnInput } from "../../contracts.ts";
+import { parseToolScope, type ToolScope } from "../../../shared/tool-scope.ts";
 import { DATA_DIR } from "../../config.ts";
 import { duckdbDirectory } from "../../data/engine.ts";
 import { resolveProxy } from "../../proxy-paths.ts";
@@ -93,6 +94,26 @@ export function grokBuildSpawnArgs(config: AcpConfig, turn: SendTurnInput, catal
     "--settings", grokBuildSettings(turn, config.fullAuto).join(","),
     "--model", turn.model || catalog.default,
   ];
+}
+
+/** The SDK's own tool options for a selection. `disallowedTools` removes the built-in tools the selection names;
+ * `tools` lists what stays once a selection narrows built-ins at all, with the `mcp` group for the servers this turn
+ * mounts, which the harness gates itself. The SDK rejects a name it does not know (Cursor SDK 1.5.3), so a wrong name
+ * stops the turn instead of passing. */
+export function grokBuildToolOptions(scope: unknown, hasMcp: boolean): { tools?: string[]; disallowedTools?: string[] } {
+  const parsed = parseToolScope(scope);
+  if (!parsed.ok) throw new Error(parsed.error);
+  const selected: ToolScope | undefined = parsed.scope;
+  if (selected === undefined) return {};
+  const native = (selector: string) => selector.startsWith("native:") ? selector.slice("native:".length) : undefined;
+  const named = (selectors: readonly string[]) => selectors.map(native).filter((name): name is string => name !== undefined && name !== "*");
+  const deniesEvery = selected.deny?.includes("native:*") === true;
+  const narrows = deniesEvery || (selected.allow !== undefined && !selected.allow.includes("native:*"));
+  const disallowedTools = named(selected.deny ?? []);
+  return {
+    ...(narrows ? { tools: [...(deniesEvery ? [] : named(selected.allow ?? [])), ...(hasMcp ? ["mcp"] : [])] } : {}),
+    ...(disallowedTools.length ? { disallowedTools } : {}),
+  };
 }
 
 function loginFailure(output: string): string {
@@ -229,6 +250,10 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
     } catch (error) {
       throw new LiveSwitchRefused(`Grok Build did not switch to ${turn.model}: ${(error as Error).message}`);
     }
+  },
+  toolScopeSessionParams: (turn, _init, hasMcp) => {
+    const options = grokBuildToolOptions(turn.toolScope, hasMcp);
+    return Object.keys(options).length ? { _meta: { grokBuild: options } } : {};
   },
 };
 
