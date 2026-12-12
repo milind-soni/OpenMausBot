@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
+import { readRegistry } from "./testing/registry.ts";
 import { openSse } from "./testing/sse.ts";
 
 async function launch(boat?: string, enterprise?: { dir: string; licenseKey: string }, env: NodeJS.ProcessEnv = {}) {
@@ -100,7 +101,7 @@ it("reports a crashed run to the Chief, who retries it from the incidents thread
     writeFileSync(fixedFlag, "fixed");
     const retry = { fromBotId: chief.id, fromThreadId: incidents.threadId, toBotId: ada.id, toThreadId: ada.activeTaskId };
     const beforePreview = await messages(ada.activeTaskId);
-    const registryOutsideCallerActivity = () => JSON.stringify(JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))
+    const registryOutsideCallerActivity = () => JSON.stringify(readRegistry(dataDir).bots
       .map((bot: any) => bot.id !== chief.id ? bot : { ...bot, tasks: bot.tasks.map((task: any) => {
         if (task.threadId !== incidents.threadId) return task;
         const { updatedAt: _updatedAt, ...record } = task;
