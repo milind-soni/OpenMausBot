@@ -17,7 +17,7 @@ import { EmailError, LASTING_SENDING_FAULTS, LIST_MAX, listMailboxes, MAX_FILE_A
 import { EMAIL_CANT_SEND_PROMPT, EMAIL_CANT_SEND_TEXT, EMAIL_INSTRUCTIONS, EMAIL_NOT_CONNECTED_TEXT, EMAIL_NOT_SENT_TEXT, EMAIL_PROMPT, EMAIL_TO_CONNECT_PROMPT } from "./instructions.ts";
 import { sendingProblem, type EmailService } from "./service.ts";
 import type { EmailAccount } from "./store.ts";
-import { EMAIL_TOOLS, emailError, emailText, emailToolCallProblem, isEmailRead, isEmailToolName, type EmailTool, type EmailToolResult } from "./tools.ts";
+import { EMAIL_TOOLS, emailError, emailText, emailToolCallProblem, isEmailToolName, type EmailTool, type EmailToolResult } from "./tools.ts";
 import { serverTurnedOff } from "../drivers/agents-tool-groups.ts";
 
 export const EMAIL_INTERNAL_MCP_PATH = "/api/internal/email/mcp";
@@ -38,8 +38,6 @@ export interface EmailHostDeps {
   bot(id: string): EmailBot | undefined | null;
   inRoom(threadId: string): boolean;
   appendMessage(threadId: string, message: Record<string, unknown>): void;
-  /** Mail is outside text: the conversation that read some is outside work from then on (server/host/outside-lineage.ts). */
-  markOutside(threadId: string): void;
   /** An organisation's policy can keep this app off. */
   appAllowed?(): boolean;
   /** Calls back on what the store changes. */
@@ -197,8 +195,6 @@ export function createEmailHost(deps: EmailHostDeps) {
       if ("content" in mailbox) return mailbox;
       const cantSend = name === "EMAIL_SEND_MESSAGE" ? sendingProblem(mailbox) : undefined;
       if (cantSend) return emailError(EMAIL_CANT_SEND_TEXT(mailbox.address, cantSend));
-      // Before anything comes back: a failure halfway must not leave mail in a conversation not marked as outside work.
-      if (isEmailRead(name)) deps.markOutside(capability.threadId);
       let outcome: { result: EmailToolResult; activity?: string };
       try {
         outcome = await call(name, args, mailbox, capability, assertActive, openFile);

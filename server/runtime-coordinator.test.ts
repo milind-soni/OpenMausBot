@@ -166,7 +166,7 @@ describe("view: an Assignment as the legacy node", () => {
     ["a person without a quote has no origin", { kind: "person", source: "chat" }, undefined],
     ["an empty quote has no origin", { kind: "person", source: "chat", quote: "" }, undefined],
     ["a routine is outside", { kind: "routine", source: "routine" }, { kind: "outside" }],
-    ["a webhook is outside", { kind: "outside", source: "webhook" }, { kind: "outside" }],
+    ["a webhook is an outside event", { kind: "outside", source: "webhook" }, { kind: "outside", event: true }],
     ["an outside chat line with a quote is still outside", { kind: "outside", source: "chat", quote: "Ship it" }, { kind: "outside" }],
   ])("origin: %s", (_name, origin, expected) => {
     const projected = view(row({ origin }));

@@ -3,6 +3,8 @@
 import type { AskQuestion } from "./ask-question.ts";
 import type { ServerText, ServerTextParams } from "./server-text.ts";
 import type { LiveStep, TurnProgressFields } from "./turn-progress.ts";
+import type { SubagentEntry, SubagentUsage } from "./subagents.ts";
+export type { SubagentRecord } from "./subagents.ts";
 
 export type DriverKind = string;
 export type InstanceId = string;
@@ -135,6 +137,25 @@ export type RuntimeEvent = RuntimeEventBase &
      * returned the image to the engine; the bot did not make or send it. */
     | { type: "item.completed"; itemType: "assistant_image"; data: string; alt?: string; fromTool?: true }
     | { type: "content.delta"; streamKind: "assistant_text" | "reasoning_text"; delta: string; /** A room reply as it goes out: the member speaking. */ botId?: string }
+    | {
+        type: "subagent.started";
+        agentId: string;
+        parentItemId: string;
+        description: string;
+        subagentType?: string;
+        model?: string;
+        prompt?: string;
+      }
+    | {
+        type: "subagent.updated";
+        agentId: string;
+        model?: string;
+        entries?: SubagentEntry[];
+        usage?: SubagentUsage;
+        /** Text the child has streamed since its last complete assistant frame; replaced by that frame's entries. */
+        liveText?: string;
+      }
+    | { type: "subagent.completed"; agentId: string; status: "done" | "failed"; output?: string }
     | {
         type: "request.opened";
         requestType: "permission" | "question";

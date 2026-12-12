@@ -1,6 +1,7 @@
 // What a conversation waits on the person for: the one reading behind the sidebar's Waiting, the inbox, the phone's
 // Updates, what a "done" notification may say and what other bots are told.
 import { liveCardKind } from "./live-approval.ts";
+import { isMentionBoundary, isMentionNameContinuation } from "./mention-boundary.ts";
 import { signInWaits } from "./sign-in-request.ts";
 import type { WireMessage } from "./wire.ts";
 
@@ -58,24 +59,54 @@ export function openPersonWait(path: readonly WaitRow[], skip?: ReadonlySet<stri
 export const outlivesTurn = (wait: Pick<PersonWait, "kind">): boolean => wait.kind !== "approval";
 
 type SpokenRow = Pick<WireMessage, "role" | "peerAsk" | "relayed" | "via" | "automated" | "replyToId">;
-type PathRow = WaitRow & SpokenRow;
+type PathRow = WaitRow & SpokenRow & Pick<WireMessage, "text" | "turnSucceeded" | "digest">;
 
 /** A line the person wrote themselves, not one another bot, a relay, the API or an automation put in the conversation. */
 export const personWrote = (row: SpokenRow): boolean =>
   row.role === "user" && !row.peerAsk && !row.relayed && row.via !== "api" && !row.automated;
 
+function mentionsBot(text: string | undefined, botName: string | undefined): boolean {
+  const name = botName?.trim();
+  if (!text || !name) return false;
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    if (!isMentionBoundary(text, at)) continue;
+    const after = text.slice(at + 1);
+    if (after.slice(0, name.length).toLowerCase() === name.toLowerCase() && !isMentionNameContinuation(after.slice(name.length))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The questions on this branch the person has written past: they no longer wait on them. In a room the person talks to
- * the others too, so only a reply to the question itself passes it. */
+ * others too, so a question is passed only when the person replied to it, @-tagged that bot, or that bot spoke/finished
+ * a turn after the person wrote. */
 export function overtakenQuestions(path: readonly PathRow[], room: boolean): Set<string> {
   const passed = new Set<string>();
   const repliedTo = new Set<string>();
+  const personTexts: string[] = [];
+  const botsAfterLatest = new Set<string>();
+  const botsAfterPerson = new Set<string>();
   let spoke = false;
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const row = path[index]!;
     if (personWrote(row)) {
       spoke = true;
       if (row.replyToId) repliedTo.add(row.replyToId);
-    } else if (personWait(row)?.kind === "question" && (room ? repliedTo.has(row.id) : spoke)) passed.add(row.id);
+      if (row.text) personTexts.push(row.text);
+      for (const botId of botsAfterLatest) botsAfterPerson.add(botId);
+      botsAfterLatest.clear();
+      continue;
+    }
+    const actorBotId = row.kind === "digest"
+      ? (row.turnSucceeded === true ? (row.digest?.botId ?? row.from?.botId) : undefined)
+      : (row.role === "bot" && row.kind === "text" ? row.from?.botId : undefined);
+    if (actorBotId) botsAfterLatest.add(actorBotId);
+    if (personWait(row)?.kind === "question" && (room
+      ? (repliedTo.has(row.id)
+        || (row.from?.botId !== undefined && botsAfterPerson.has(row.from.botId))
+        || (row.from?.name !== undefined && personTexts.some((text) => mentionsBot(text, row.from!.name))))
+      : spoke)) passed.add(row.id);
   }
   return passed;
 }

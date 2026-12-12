@@ -19,6 +19,7 @@ import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, CUT_REPLY_NOTE,
 import { ContinuedReply, MaskedDeltas, maskSecretHalves } from "./cut-reply-text.ts";
 import { CORRECTIVE_ROUND, NUDGE_ANNOUNCED_ACTION, TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE, UNREADABLE_CALL } from "./openai-chat-prompts.ts";
 import { ChatHttpError, completionError, httpErrorDetail, refusedToolCall, refusedToolCallFailure, rejectsReasoningReplay, rejectsToolsParameter, RejectedToolCallError, sseData, StreamTruncatedError, UnsupportedChatToolsError, UnsupportedReasoningReplayError, type ProviderBody } from "./openai-chat-refusals.ts";
+import { SseFrames } from "./sse-frames.ts";
 import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
@@ -27,13 +28,13 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { plainFailure } from "./engine-errors.ts";
 import { noticeFailure } from "../chat-notices.ts";
 import { toolFailureMessage } from "./tool-failure.ts";
-import { refusedWindow, refusesRequestSize, RequestTooLargeError, resendsAllowed, shareThatFits, sizeChange, smallerResend } from "./chat-size-limit.ts";
+import { refusedWindow, refusesRequestSize, RequestTooLargeError, resendsAllowed, shareThatFits, sizeChange, smallerResend, type TextHistoryTrim } from "./chat-size-limit.ts";
 import { requestTooLargeMessage } from "../../shared/request-too-large.ts";
 import { toolSchemaProfileFor } from "../tool-schema-profile.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
-import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { dispatchToolBatch } from "./chat-parallel-tools.ts"; import { localServerTurn } from "./local-server-queue.ts";
+import { createContextRoom, createTextTrimTracker, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { dispatchToolBatch } from "./chat-parallel-tools.ts"; import { localServerTurn } from "./local-server-queue.ts";
 import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -332,7 +333,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const details = new ChatReasoningDetails();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      const frames = new SseFrames(2_000_000);
       const consumeDataLine = (line: string, atEof = false): boolean => {
         const data = sseData(line, failure);
         if (data === undefined) return false;
@@ -374,28 +375,24 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         readLoop: for (;;) {
           const { done, value } = await reader.read();
           if (done) {
-            buffer += decoder.decode();
-            const line = buffer.trim();
-            if (line && line !== "data: [DONE]") consumeDataLine(line, true);
+            let finished = frames.push(decoder.decode()).some((frame) => consumeDataLine(frame));
+            const rest = frames.tail.trim();
+            const held = frames.end();
+            finished ||= held.some((frame, index) => consumeDataLine(frame.trim(), index === held.length - 1));
             // MiniMax's api.minimax.io/v1 closes the connection after the
             // finish_reason chunk and never sends `[DONE]`.
-            if (buffer.trim() === "data: [DONE]" || finishReason) break;
+            if (finished || finishReason) break;
             if (!sawChoice) {
               let body: CompletionJson | undefined;
-              try { body = JSON.parse(buffer) as CompletionJson; } catch { body = undefined; }
+              try { body = JSON.parse(rest) as CompletionJson; } catch { body = undefined; }
               const bodyError = body ? completionError(body, "completion error") : null;
               if (bodyError) throw bodyError;
             }
             throw new StreamTruncatedError("Stream ended before completion");
           }
           resetIdleTimer();
-          buffer += decoder.decode(value, { stream: true });
-          if (buffer.length > 2_000_000) throw new ChatProtocolError("provider stream frame exceeded the size limit");
-          let newline: number;
-          while ((newline = buffer.indexOf("\n")) !== -1) {
-            const line = buffer.slice(0, newline).trim();
-            buffer = buffer.slice(newline + 1);
-            if (consumeDataLine(line)) break readLoop;
+          for (const frame of frames.push(decoder.decode(value, { stream: true }))) {
+            if (consumeDataLine(frame)) break readLoop;
           }
         }
       } finally {
@@ -442,7 +439,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     options.imageInput?.(turn.model || options.models().default) ?? true;
   /** Thread ids may coincide across bots, so what one bot sent is never replayed to another. */
   const conversationKey = (turn: SendTurnInput) => JSON.stringify([turn.threadId, turn.botId ?? null]);
-  const messagesFor = (turn: SendTurnInput, model: string): { messages: OpenAIChatMessage[]; record: DeliveredUserMessage } => {
+  const messagesFor = (turn: SendTurnInput, model: string): { messages: OpenAIChatMessage[]; record: DeliveredUserMessage; trim?: TextHistoryTrim } => {
     const halves = promptHalves(turn);
     const transcript = turn.transcript ?? [];
     const replay = conversations.replay(conversationKey(turn), transcript, model);
@@ -456,7 +453,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     const kept = turn.recalled ? turn.text.replace(`${turn.recalled}\n\n`, "") : turn.text;
     const record = replay.record({ text: kept, sent: textOnly(userTurn.text), ...(note ? { volatile } : {}) });
     const system = halves.stable ?? turn.system;
-    return { messages: [...(system ? [{ role: "system" as const, content: system }] : []), ...replay.history, { role: "user", content }], record };
+    return { messages: [...(system ? [{ role: "system" as const, content: system }] : []), ...replay.history, { role: "user", content }], record, trim: replay.trim };
   };
 
   const sendTurn = async (turn: SendTurnInput) => {
@@ -468,6 +465,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     let messages: OpenAIChatMessage[] = [];
     let request: OpenAIChatMessage | undefined;
     let record: DeliveredUserMessage | undefined;
+    const textTrim = createTextTrimTracker(turn.ephemeral === true);
     const replies: string[] = [];
     const serversKey = turn.botId ?? turn.threadId;
     const retainImages = chatImageBudget();
@@ -551,7 +549,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (preparation) { await preparation; model = turn.model || options.models().default; }
         abort.signal.throwIfAborted();
         if (options.computerUse && turn.images?.length && seesImages(turn)) assertImageTransport(options.apiUrl);
-        ({ messages, record } = messagesFor(turn, model));
+        ({ messages, record, trim: textTrim.previous } = messagesFor(turn, model));
         request = messages.at(-1)!;
         const room = options.localModel ? createContextRoom(() => windowOf(model), request) : undefined;
         for (const message of messages) retainImages(message.content);
@@ -591,7 +589,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           let resends = 0;
           let completion: Completion, prefix = "", willContinue = false, cutOff = false, busyRetries = 0;
           for (;;) {
-            const trimmed = resends ? null : room?.fit(messages, tools.definitions);
+            const trimmed = textTrim.fit(resends ? undefined : room, messages, request, tools.definitions, [model, windowOf(model), turn.variant, turn.toolScope, turn.guestConfined, turn.linkLimited, turn.approvalMode]);
             if (trimmed) native("out", { trimmed: "reply_room", tokensBefore: trimmed.before, tokensAfter: trimmed.after });
             let streamed = false;
             let answerStreamed = false;
@@ -884,7 +882,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         }
         if (abort.signal.aborted) { ok = false; stopReason = "interrupted"; }
         const asked = request ? messages.indexOf(request) : -1;
-        if (ok && record && asked >= 0) conversations.keepTurn(record, model, messages.slice(asked + 1), replies);
+        if (ok && record && asked >= 0) {
+          const tail = messages.slice(asked + 1);
+          conversations.keepTurn(record, model, tail, replies); record.trim = textTrim.remember(messages, tail, replies);
+        }
         if (!ok && (unread.length || turnEntry.asides.length)) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", ...noticeFailure("chat.notice.unreadMessage") });
         if (failure && (!abort.signal.aborted || cleanupFailed)) {
           // "upstream" (an OpenAI-compatible URL) names no provider, and the Cloud trial credit reads its raw line.

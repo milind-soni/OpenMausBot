@@ -39,7 +39,8 @@ export function deriveSidebarPhoneStatus(
   if (snapshot === undefined) {
     return { kind: "checking", label: t("sidebar.phone.checking"), pairedCount: 0, connectedCount: 0 };
   }
-  if (snapshot === null) {
+  // An answer without its device list (a sidecar that does not know the question) reads as no answer.
+  if (snapshot === null || !Array.isArray(snapshot.devices)) {
     return { kind: "unavailable", label: t("sidebar.phone.unavailable"), pairedCount: 0, connectedCount: 0 };
   }
 

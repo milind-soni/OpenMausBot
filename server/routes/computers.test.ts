@@ -94,3 +94,96 @@ describe("POST /api/computers/vps/:name/remove", () => {
     expect(remove).toHaveBeenCalledWith(cfg, [], CONTAINER, CONTAINER);
   });
 });
+
+describe("per-bot Local VM routes for signed-in members", () => {
+  const memberAuth = (email?: string): RequestAuth => ({
+    kind: "session",
+    session: { id: "s1", tokenHash: "0".repeat(64), label: "Laptop", scopes: ["client"], createdAt: 0, lastSeenAt: 0, expiresAt: 1e15, ...(email ? { email } : {}) },
+    via: "cookie",
+    scopes: ["client"],
+  });
+
+  function vmFixture(mode: "per-bot" | "shared" | "pool", hidden = false, level?: "view" | "chat" | "edit") {
+    const bot = { id: "bot-1", threadId: "t-1", computer: "vm", ...(hidden ? { hidden: true } : {}) } as unknown as BotRecord;
+    const localVmPayload = vi.fn(async () => ({ ready: true, mode, viewer_url: "/desktop-viewer#target=local%2Fbot-abc" }));
+    const deps = {
+      store: { bot: (id: string) => (id === "bot-1" ? bot : null), bots: [bot], sections: [] },
+      cfg: { localVm: { mode } } as AppConfig,
+      computerPreviewBot: (id: string) => (id === "bot-1" ? bot : null),
+      localVmTargetForStatus: () => ({ key: "bot:abc", containerName: "c", workspacePath: "/tmp/w", viewerPort: 0, botId: "bot-1" }),
+      localVmTargetForBot: () => ({ key: "bot:abc", containerName: "c", workspacePath: "/tmp/w", viewerPort: 0, botId: "bot-1" }),
+      localVmPayload,
+      boatLifecycleBusyBots: new Set(),
+      computerProviderConfigTransitions: new Set(),
+      managedBoatOwners: () => [],
+      claimManagedVpsMutation: () => () => {},
+      teamComputers: { list: () => [] },
+      routines: () => null,
+      ...(level ? { levelOf: () => level } : {}),
+    } as unknown as ComputerRouteDeps;
+    const handler = createComputerRoutes(deps);
+    const call = async (method: string, path: string, auth: RequestAuth, body?: Record<string, unknown>) => {
+      const sent: Array<{ status: number; body: any }> = [];
+      const out = await handler({
+        req: { headers: body ? { "content-type": "application/json" } : {} } as unknown as IncomingMessage,
+        res: { setHeader: () => {} } as unknown as ServerResponse,
+        url: new URL(`http://localhost${path}`),
+        path: new URL(`http://localhost${path}`).pathname,
+        method,
+        auth,
+        json: ((_res: ServerResponse, status: number, response: unknown) => {
+          sent.push({ status, body: response });
+        }) as RouteContext["json"],
+        readBody: (async () => body ?? {}) as RouteContext["readBody"],
+      });
+      expect(out).not.toBe(PASS);
+      return sent[0]!;
+    };
+    return { call, localVmPayload };
+  }
+
+  it("allows a signed-in member to read their bot's Local VM status in per-bot mode, and refuses shared/pool/chat-only", async () => {
+    const perBot = vmFixture("per-bot");
+    expect((await perBot.call("GET", "/api/bots/bot-1/local-computer", memberAuth("member@example.test"))).status).toBe(200);
+    expect(perBot.localVmPayload).toHaveBeenCalledTimes(1);
+    expect((await perBot.call("GET", "/api/bots/bot-1/local-computer", memberAuth())).status).toBe(403);
+
+    for (const mode of ["shared", "pool"] as const) {
+      const nonIsolated = vmFixture(mode);
+      expect((await nonIsolated.call("GET", "/api/bots/bot-1/local-computer", memberAuth("member@example.test"))).status, mode).toBe(403);
+      expect((await nonIsolated.call("POST", "/api/bots/bot-1/local-computer/screenshot", memberAuth("member@example.test"), {})).status, mode).toBe(403);
+      expect((await nonIsolated.call("POST", "/api/bots/bot-1/local-computer/join?controlLeaseId=lease-0123456789ab", memberAuth("member@example.test"), {})).status, mode).toBe(403);
+      expect((await nonIsolated.call("POST", "/api/bots/bot-1/local-computer/start", memberAuth("member@example.test"), {})).status, mode).toBe(403);
+    }
+  });
+
+  it("keeps container creation, stop, and removal admin-only even in per-bot mode", async () => {
+    const perBot = vmFixture("per-bot");
+    for (const action of ["run", "stop", "remove"] as const) {
+      expect((await perBot.call("POST", `/api/bots/bot-1/local-computer/${action}`, memberAuth("member@example.test"), {})).status, action).toBe(403);
+    }
+  });
+
+  it("refuses hidden bots for signed-in members across all per-bot Local VM routes", async () => {
+    const hiddenBot = vmFixture("per-bot", true);
+    const caller = memberAuth("member@example.test");
+    expect((await hiddenBot.call("GET", "/api/bots/bot-1/local-computer", caller)).status).toBe(403);
+    expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/start", caller, {})).status).toBe(403);
+    expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/screenshot", caller, {})).status).toBe(403);
+    expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/join?controlLeaseId=lease-0123456789ab", caller, {})).status).toBe(403);
+    expect(hiddenBot.localVmPayload).not.toHaveBeenCalled();
+  });
+
+  it("opens a bot's Local VM only to a member who may chat with it or edit it, as its viewer does", async () => {
+    const caller = memberAuth("member@example.test");
+    const viewOnly = vmFixture("per-bot", false, "view");
+    expect((await viewOnly.call("GET", "/api/bots/bot-1/local-computer", caller)).status).toBe(403);
+    expect((await viewOnly.call("POST", "/api/bots/bot-1/local-computer/start", caller, {})).status).toBe(403);
+    expect((await viewOnly.call("POST", "/api/bots/bot-1/local-computer/screenshot", caller, {})).status).toBe(403);
+    expect((await viewOnly.call("POST", "/api/bots/bot-1/local-computer/join?controlLeaseId=lease-0123456789ab", caller, {})).status).toBe(403);
+    expect(viewOnly.localVmPayload).not.toHaveBeenCalled();
+    for (const level of ["chat", "edit"] as const) {
+      expect((await vmFixture("per-bot", false, level).call("GET", "/api/bots/bot-1/local-computer", caller)).status, level).toBe(200);
+    }
+  });
+});

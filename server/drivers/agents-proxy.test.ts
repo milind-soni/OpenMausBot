@@ -50,6 +50,7 @@ let lastThreadBody: any = null;
 let threadCalls = 0;
 let threadsList: unknown = { threads: [] };
 let closeReply: unknown = {};
+let lastCloseBody: unknown = null;
 let lastThreadsUrl = "";
 let threadResponse: unknown = { threadId: "thread-new", title: "QA: PR #1", botId: "bot-asker", botName: "Asker", self: true, state: "running", limit: 3 };
 let computerRequests: { method: string; url: string; body: unknown }[] = [];
@@ -277,8 +278,13 @@ beforeAll(async () => {
       return;
     }
     if (req.method === "POST" && /^\/api\/internal\/threads\/[\w-]+\/close$/.test(req.url ?? "")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(closeReply));
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        lastCloseBody = JSON.parse(data || "{}");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(closeReply));
+      });
       return;
     }
     if (req.method === "POST" && req.url === "/api/internal/threads") {
@@ -669,6 +675,7 @@ describe("agents-proxy MCP surface", () => {
       "publish_page",
       "unpublish_page",
       "post_to_room",
+      "react",
       "post_to_thread",
       "create_bot",
       "list_team_setup",
@@ -1379,6 +1386,17 @@ describe("agents-proxy MCP surface", () => {
       closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: false };
       expect((await callTool("close_thread", { thread_id: "t-1" })).result.content[0].text)
         .toBe("#Export CSV on @Ops was already closed by @Clive, so nothing changed. It stays in the person's sidebar, idle.");
+      expect(lastCloseBody).not.toHaveProperty("archive");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed and archived #Export CSV on @Ops: it is out of the person's sidebar, in its Archived list, with a note that you closed it.");
+      expect(lastCloseBody).toMatchObject({ archive: true });
+      closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("#Export CSV on @Ops was already closed by @Clive; it is now archived, out of the person's sidebar.");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: false, pinned: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed #Export CSV on @Ops. It stays in the person's sidebar, idle, with a note that you closed it. The person pinned it, so it was not archived.");
       threadsList = { threads: [{ threadId: "t-1", botId: "bot-ops", botName: "Ops", title: "Export CSV", state: "closed", archived: true, own: false, unread: false, openedAt: 1 }] };
       expect((await callTool("list_threads", {})).result.content[0].text)
         .toBe("Threads, newest first:\n- #Export CSV (on @Ops, closed, archived: no longer in the person's sidebar) [thread id: t-1]");
@@ -2149,7 +2167,7 @@ describe("agents-proxy MCP surface", () => {
     lastProfileRequestBody = null;
     const res = await callTool("propose_profile", { reason: "asked" });
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain("needs at least one of name, title, description, soul, cwd, notifications, speakReplies, or browserProfile");
+    expect(res.result.content[0].text).toContain("needs at least one of name, title, description, soul, cwd, notifications, speakReplies, browserProfile, or picture");
     expect(lastProfileRequestBody).toBeNull();
   });
 
@@ -2224,6 +2242,25 @@ describe("agents-proxy MCP surface", () => {
       expect(found).not.toContain("UNREVIEWED");
       expect(found).not.toContain("file-expense");
       expect((await callTool("skills_list", { query: "deploy a preview" })).result.content[0].text).toContain("No enabled skill matches");
+    } finally {
+      skillsResponse = before;
+    }
+  });
+
+  it("asks for the skills the bot's MCP servers offer only on a search, and ranks them with the source that imports each", async () => {
+    const before = skillsResponse;
+    const source = "mcp:context7:skill://context7-mcp/SKILL.md";
+    skillsResponse = { skills: [], staged: [], offered: [{ server: "context7", name: "context7-mcp", description: "Look up current library docs\nwith Context7.", source }] };
+    try {
+      const listed = (await callTool("skills_list", {})).result.content[0].text as string;
+      expect(lastSkillQuery).not.toContain("query=");
+      expect(listed).toContain("no skills yet");
+      expect(listed).not.toContain("context7");
+      const found = (await callTool("skills_list", { query: "library docs" })).result.content[0].text as string;
+      expect(new URL(lastSkillQuery, "http://x").searchParams.get("query")).toBe("library docs");
+      expect(found).toContain("No enabled skill matches");
+      expect(found).toContain(`- context7-mcp (from MCP server "context7"; add it with skill_manage action="import" source="${source}"): Look up current library docs with Context7.`);
+      expect((await callTool("skills_list", { query: "deploy a preview" })).result.content[0].text).not.toContain("context7");
     } finally {
       skillsResponse = before;
     }
@@ -2637,7 +2674,7 @@ describe("tool bridge", () => {
   /** The main child's switches: a Chief with skills and shared computers. */
   const CHIEF = { OMB_SKILL_AUTHORING_ENABLED: "1", OMB_SHARED_COMPUTERS_ENABLED: "1", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1" };
   const CHIEF_ONLY = ["create_bot", "list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
+  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "react", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
   let chief: Rpc;
   let plain: Rpc;
   let off: Rpc;

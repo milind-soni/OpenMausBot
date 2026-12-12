@@ -141,7 +141,7 @@ describe("Upgrade", () => {
     const elsewhere = bridge({ upgradePreview: vi.fn(async () => ({ outcome: "settled" as const, status: "upgraded" as const, tier: "pro" })) });
     expect(await previewUpgrade(elsewhere, usage(), "app_usage", "max")).toEqual({ note: { tone: "good", text: "You're on Pro now. Your new allowances are ready." }, upgraded: "pro" });
     const declined = bridge({ upgrade: vi.fn(async () => ({ outcome: "refused" as const, code: "payment_failed" as const })) });
-    expect(await confirmUpgrade(declined, PREVIEW, "app_usage")).toEqual({ tone: "bad",
+    expect(await confirmUpgrade(declined, PREVIEW, "app_usage")).toEqual({ tone: "bad", fix: "plan",
       text: "Your payment didn't go through, so your plan hasn't changed. Update your card on your Plan page, then try again." });
     const changed = bridge({ upgrade: vi.fn(async () => ({ outcome: "refused" as const, code: "price_changed" as const })) });
     expect((await confirmUpgrade(changed, PREVIEW, "app_usage")).text).toBe("The price changed since you looked, so nothing was charged. Choose Upgrade to see the new price.");

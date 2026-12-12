@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Target, X } from "lucide-react";
+import { AudioLines, Check, ListChecks, MousePointerClick, Paperclip, Phone, Plus, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -25,6 +25,7 @@ import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { nextMenuIndex, SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import type { ApprovalChoice } from "./thread-approval";
 import { SIMPLE_CONTROL } from "./composer-simple";
+import { ShowAndTellHint, useShowAndTell } from "./ShowAndTell";
 
 /** Finish together (Work until done for one bot), shown while it is on: its name and a × that turns it off. */
 export function GoalToggle({ onToggle, solo = false }: { on: boolean; onToggle: () => void; solo?: boolean }) {
@@ -86,6 +87,10 @@ function approvalMenu(choice: ApprovalChoice, simple: boolean) {
   };
 }
 
+export function simpleApprovalLabel(choice: ApprovalChoice): string {
+  return approvalMenu(choice, true).current.label;
+}
+
 function approvalItem(name: string, choice: ApprovalChoice, simple: boolean): SidebarMenuItem {
   const { current, note, items } = approvalMenu(choice, simple);
   const CurrentIcon = current.Icon;
@@ -129,14 +134,15 @@ export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice
 }
 
 /**
- * The composer's round +: attach files, Work until done (Finish together in a group) and Teach a task. A phone's + and
+ * The composer's round +: attach files, Work until done (Finish together in a group) and, on this Mac's own app, Show
+ * and tell for the conversation's bot. A phone's + and
  * Advanced mode's also hold the thread's approval level, the call mode and where the bot works.
  * With attaching the only choice, the + opens the file picker.
  */
-export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, extraItems = [], circle = false, quiet = false }: {
+export function ComposerPlusMenu({ onAttach, goal, showAndTellBotId, approval, callBotId, extraItems = [], circle = false, quiet = false }: {
   onAttach: () => void;
-  /** Starts a /learn draft in the field, where the composer offers /learn. */
-  teach?: () => void;
+  /** The bot Show and tell points for: one bot's own conversation, never a room's. */
+  showAndTellBotId?: string;
   /** Entries a phone composer moves here from its hidden buttons, such as where the bot works. */
   extraItems?: SidebarMenuItem[];
   /** The phone dock: a round button of its own beside the field, not a small chip inside it. */
@@ -161,6 +167,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
   const lineHeldElsewhere = callMode === "live" && liveLineHeldElsewhere(media, liveCall);
   const calling = callBotId !== undefined && (onCall === callBotId || isLiveCallRunning(media.phase) || lineHeldElsewhere);
   const simple = !useAdvancedMode();
+  const showAndTell = useShowAndTell(showAndTellBotId);
   const items: SidebarMenuItem[] = [
     { key: "attach", label: t("composer.attachFiles"), icon: <Paperclip size={16} />, onSelect: onAttach },
     ...(goal ? [{
@@ -171,7 +178,14 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
       trailing: goal.on ? check : undefined,
       onSelect: goal.onToggle,
     } satisfies SidebarMenuItem] : []),
-    ...(teach ? [{ key: "teach", label: t("composer.teachTask"), icon: <GraduationCap size={16} />, onSelect: teach } satisfies SidebarMenuItem] : []),
+    ...(showAndTell ? [{
+      key: "show-and-tell",
+      label: t("composer.showAndTell"),
+      icon: <MousePointerClick size={16} />,
+      active: showAndTell.on,
+      trailing: showAndTell.on ? check : undefined,
+      onSelect: showAndTell.select,
+    } satisfies SidebarMenuItem] : []),
     ...extraItems,
     ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),
     ...(callBotId === undefined ? [] : CALL_MODES.map((entry, index): SidebarMenuItem => {
@@ -223,8 +237,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
       </button>
     );
   }
-  if (!circle && !quiet) return <ComposerMenu items={items} renderTrigger={trigger} />;
-  return (
+  const menu = !circle && !quiet ? <ComposerMenu items={items} renderTrigger={trigger} /> : (
     <SidebarPopoverMenu
       items={items}
       ariaLabel={t("common.add")}
@@ -233,6 +246,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
       renderTrigger={({ open }) => trigger(open)}
     />
   );
+  return showAndTell?.hint ? <span className="relative flex shrink-0">{menu}<ShowAndTellHint /></span> : menu;
 }
 
 /** The composer's own + menu: a short list just above the +, in the app's large menu style. Escape or a click
