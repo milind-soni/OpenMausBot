@@ -90,6 +90,16 @@ describe("buildForkedContextExcerpt", () => {
     expect(excerpt.match(/<\/forked-context>/g)).toHaveLength(1);
   });
 
+  it("keeps a voice note whose words live on its attachment", () => {
+    const messages = [
+      message("1", "user", "typed line"),
+      message("2", "user", "", { attachments: [{ kind: "audio", path: "/attachments/note.m4a", mime: "audio/mp4", text: "spoken line" }] }),
+    ];
+    const excerpt = buildForkedContextExcerpt({ messages, botId: "b", limit: 1 });
+    expect(excerpt).toContain("spoken line");
+    expect(excerpt).not.toContain("typed line");
+  });
+
   it("bounds each message and the whole excerpt", () => {
     const excerpt = buildForkedContextExcerpt({ messages: Array.from({ length: 30 }, (_, index) => message(String(index + 1), "user", `${index}:${"x".repeat(2_500)}`)), botId: "b", limit: 30 });
     expect(excerpt.length).toBeLessThan(17_000);
