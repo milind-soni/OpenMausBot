@@ -18,7 +18,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 import { rankSkills } from "../shared/skill-fit.ts";
-import { isSkillName } from "../shared/skill-md.ts";
+import { disableModelInvocationFromSkillMd, isSkillName } from "../shared/skill-md.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
@@ -346,6 +346,7 @@ export interface ImportedSkillView {
   /** Its folder, which native skill folders link to. */
   folder: string;
   file: string;
+  disableModelInvocation?: true;
 }
 
 function enabledFor(name: string, entry: ImportedSkillEntry, choices: Choices): boolean {
@@ -382,7 +383,9 @@ export function importedSkillsFor(botId: string, shadowed: ReadonlySet<string>, 
     const entry = index[name]!;
     if (!enabledFor(name, entry, choices) || loadedInPlace(entry, native) || !importedSkillIntact(name, entry)) return [];
     const folder = join(IMPORTED_SKILLS_DIR, name);
-    return [{ name, description: entry.description, folder, file: join(folder, "SKILL.md") }];
+    const file = join(folder, "SKILL.md");
+    const disableModelInvocation = disableModelInvocationFromSkillMd(readFileNoFollow(file)?.toString("utf8") ?? null);
+    return [{ name, description: entry.description, folder, file, ...(disableModelInvocation ? { disableModelInvocation } : {}) }];
   });
 }
 
@@ -401,13 +404,15 @@ export function importedSkillListings(botId: string, shadowed: ReadonlySet<strin
     const entry = index[name]!;
     const intact = importedSkillIntact(name, entry);
     const enabled = intact && enabledFor(name, entry, choices);
+    const file = join(IMPORTED_SKILLS_DIR, name, "SKILL.md");
+    const disableModelInvocation = intact ? disableModelInvocationFromSkillMd(readFileNoFollow(file)?.toString("utf8") ?? null) : undefined;
     return {
       name,
       description: entry.description,
       enabled,
       listed: false,
       sourceGone: sourceFolderGone(entry),
-      ...(enabled ? { file: join(IMPORTED_SKILLS_DIR, name, "SKILL.md") } : {}),
+      ...(enabled ? { file } : {}),
       editable: false,
       source: entry.label,
       sha256: entry.sha256,
@@ -417,6 +422,7 @@ export function importedSkillListings(botId: string, shadowed: ReadonlySet<strin
       warnings: intact ? entry.warnings : [...entry.warnings, IMPORTED_CHANGED_WARNING],
       skippedFiles: [],
       origin: "imported" as const,
+      ...(disableModelInvocation ? { disableModelInvocation } : {}),
     };
   });
   const listed = new Set(listedImportedSkills(botId, listings.filter((skill) => skill.enabled), about).map((skill) => skill.name));

@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import type { RoutineRequestOperation } from "../shared/routine-request.ts";
-import { ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineCheckAccounts, type RoutineCheckApp } from "../shared/routines.ts";
+import { ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineCheckAccounts, type RoutineCheckApp, type RoutineScript, type RoutineScriptRun } from "../shared/routines.ts";
 import { isEffortLevel, type ModelSelection } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.ts";
@@ -11,8 +11,10 @@ import { loadAttachments, loadTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots } from "./routine-lanes.ts";
 import { isRoutineHoldCause } from "./routine-holds.ts";
+import { routinePushLine } from "./routine-push-line.ts";
 import { MAX_DATE_MS } from "./routine-intervals.ts";
 import { loadSchedule } from "./routine-schedules.ts";
+import { SCRIPT_USES_MAX } from "./routine-script.ts";
 import { loadSkips } from "./routine-skips.ts";
 import { loadWakeRetries } from "./routine-wake-retry.ts";
 import type { Routine, RoutineGoalStatus, RoutinePackageStamp, RoutineRequestCommit, RoutineRequestReceipt, RoutineRun, RoutineTarget } from "./routines.ts";
@@ -20,6 +22,8 @@ import type { Routine, RoutineGoalStatus, RoutinePackageStamp, RoutineRequestCom
 const persistedSourceThreadId = z.string().trim().min(1).optional().catch(undefined);
 
 const HASH = /^[a-f0-9]{64}$/;
+/** The hash a saved script that can't be read is given: no code has it. */
+const UNREADABLE_SCRIPT = "0".repeat(64);
 export function loadInstalledPackage(value: unknown): RoutinePackageStamp | undefined {
   if (!value || typeof value !== "object") return undefined;
   const stamp = value as Partial<RoutinePackageStamp>;
@@ -133,6 +137,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     lastReportedThreadId: persistedSourceThreadId.parse(routine.lastReportedThreadId),
     overlap: routine.overlap === "queue" ? "queue" : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
+    pushLine: routinePushLine(routine.pushLine),
     modelSelection: routine.target === "room-goal" ? undefined : loadModelSelection(routine.modelSelection),
     skippedRuns: Number.isSafeInteger(routine.skippedRuns) && routine.skippedRuns! > 0 ? routine.skippedRuns : undefined,
     lastSkippedAt: Number.isSafeInteger(routine.lastSkippedAt) && routine.lastSkippedAt! >= 0 && routine.lastSkippedAt! <= MAX_DATE_MS ? routine.lastSkippedAt : undefined,
@@ -143,10 +148,35 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     wakeAt: instant(routine.wakeAt),
     heldFor: isRoutineHoldCause(routine.heldFor) ? routine.heldFor : undefined,
     computer: routineComputer(routine.computer, { target, runOn: routine.runOn }),
+    script: target === "bot" ? loadScript(routine.script) : undefined,
+    scriptRun: target === "bot" && routine.script ? loadScriptRun(routine.scriptRun) : undefined,
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+}
+
+const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);
+const count = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0);
+
+/** A saved script as it was approved: a hand edit to its code no longer matches its hash, and the runner refuses it. A
+ * script that can't be read at all stays a script that never matches, so the routine fails where the person sees it
+ * instead of starting the AI on every tick. */
+function loadScript(value: unknown): RoutineScript | undefined {
+  if (value === undefined || value === null) return undefined;
+  const script = (typeof value === "object" ? value : {}) as Partial<RoutineScript>;
+  const code = typeof script.code === "string" ? script.code : "";
+  const uses = Array.isArray(script.uses) ? script.uses.filter((use): use is string => typeof use === "string" && use.length <= 200).slice(0, SCRIPT_USES_MAX) : [];
+  const sha256 = code && typeof script.sha256 === "string" && HASH.test(script.sha256) ? script.sha256 : UNREADABLE_SCRIPT;
+  return { code, ...(script.args === undefined ? {} : { args: script.args }), sha256, uses };
+}
+
+function loadScriptRun(value: unknown): RoutineScriptRun | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const run = value as Partial<RoutineScriptRun>;
+  const at = instant(run.at);
+  if (at === undefined || !SCRIPT_OUTCOMES.has(run.outcome as RoutineScriptRun["outcome"])) return undefined;
+  return { ...(run.state === undefined ? {} : { state: run.state }), runs: count(run.runs), failures: count(run.failures), outcome: run.outcome!, ...(typeof run.output === "string" ? { output: run.output } : {}), at };
 }
 
 export function loadRun(run: RoutineRun): RoutineRun {
@@ -164,6 +194,7 @@ export function loadRun(run: RoutineRun): RoutineRun {
     resultsThreadId: persistedSourceThreadId.parse(run.resultsThreadId),
     access: run.access === "read-and-draft" ? "read-and-draft" : undefined,
     deliver: run.deliver === "brief" ? "brief" : undefined,
+    pushLine: routinePushLine(run.pushLine),
     computer: routineComputer(run.computer, { target, runOn: run.runOn }),
     laneId: typeof run.laneId === "string" && run.laneId.startsWith(run.routineId) && run.laneId.length <= run.routineId.length + 17 ? run.laneId : undefined,
     checkKey: typeof run.checkKey === "string" && /^[\w-]{1,128}$/.test(run.checkKey) ? run.checkKey : undefined,
@@ -173,7 +204,7 @@ export function loadRun(run: RoutineRun): RoutineRun {
     wakeRetries: loadWakeRetries(run.wakeRetries),
     wakeRetryUntil: instant(run.wakeRetryUntil),
   };
-  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
+  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
 }
 
 const REQUEST_ACTIONS = new Set<RoutineRequestOperation["action"]>(["create", "update", "pause", "resume", "run_now", "delete"]);

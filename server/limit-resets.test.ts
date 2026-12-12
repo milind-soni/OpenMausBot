@@ -684,4 +684,69 @@ describe("LimitResetClock and the turns that follow a refusal", () => {
     expect(instance.blockedUntil("codex")).toBeNull();
     instance.stop();
   });
+  it("ends a hold once a window that refused is emptied early, though it keeps its reset time or names none, and not while it is still near its limit", () => {
+    const weekly = NOW + 3 * 24 * HOUR;
+    const held = (fiveHour: [number, number | null], week: [number, number | null]) => {
+      const { instance } = clock();
+      instance.noteRefusal("claude", weekly);
+      instance.noteUsage(report(claude(fiveHour, week)));
+      return instance.blockedUntil("claude");
+    };
+    expect(held([3, NOW + 4 * HOUR], [95, weekly]), "the window that refused, still near its limit").toBe(weekly);
+    expect(held([3, NOW + 4 * HOUR], [0, weekly]), "the same window emptied by a reset used early").toBeNull();
+    expect(held([0, null], [2, weekly + 60_000]), "an empty window with no reset yet").toBeNull();
+    expect(held([95, null], [2, NOW + 6 * 24 * HOUR]), "a window near its limit with no reset named").toBe(weekly);
+  });
+
+  it("tells the failovers when Try again now or a turn that works ends a hold before its reset", () => {
+    const released: Array<[string, number]> = [];
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, onHoldReleased: (engine, heldUntil) => released.push([engine, heldUntil]) });
+    instance.noteRefusal("claude", NOW + 3 * HOUR);
+    expect(instance.release("claude")).toBe(true);
+    instance.noteRefusal("claude", NOW + 4 * HOUR);
+    instance.noteRuntimeEvent("claude", started("t1"));
+    instance.noteRuntimeEvent(undefined, completed("t1", true));
+    expect(released).toEqual([["claude", NOW + 3 * HOUR], ["claude", NOW + 4 * HOUR]]);
+    expect(instance.blockedUntil("claude")).toBeNull();
+    instance.stop();
+  });
+
+  it("shows room since a conversation moved only from usage read after the move, while nothing holds the engine", () => {
+    let now = NOW;
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => now });
+    instance.noteRefusal("claude", NOW + 3 * HOUR);
+    const room = claude([4, NOW + 4.5 * HOUR], [20, NOW + 5 * 24 * HOUR]);
+    expect(instance.roomSince("claude", undefined, NOW), "never read").toBe(false);
+    now = NOW + 6 * 60_000;
+    instance.noteUsage({ fetchedAt: iso(NOW - 60_000), providers: [room] });
+    expect(instance.roomSince("claude", undefined, NOW), "a cached read from before the move keeps the hold").toBe(false);
+    instance.noteUsage({ fetchedAt: iso(now), providers: [room] });
+    expect(instance.roomSince("claude", undefined, NOW)).toBe(true);
+    expect(instance.roomSince("claude", undefined, now + 1), "a move after that read").toBe(false);
+    instance.noteUsage({ fetchedAt: iso(now), providers: [claude([100, NOW + 4.5 * HOUR], [20, NOW + 5 * 24 * HOUR])] });
+    expect(instance.roomSince("claude", undefined, NOW), "usage at its limit again").toBe(false);
+    instance.stop();
+  });
+
+  it("stops ending a hold on usage once the engine refused again for the same reset, so a backup is not given up on every message", () => {
+    let now = NOW;
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => now });
+    const room = () => ({ fetchedAt: iso(now), providers: [claude([4, NOW + 4.5 * HOUR], [20, NOW + 5 * 24 * HOUR])] });
+    instance.noteRefusal("claude", NOW + 3 * HOUR);
+    now += 60_000;
+    instance.noteUsage(room());
+    expect(instance.blockedUntil("claude"), "usage shows room: the hold ends").toBeNull();
+    now += 60_000;
+    instance.noteRefusal("claude", NOW + 3 * HOUR + 30_000);
+    now += 60_000;
+    instance.noteUsage(room());
+    expect(instance.blockedUntil("claude"), "refused again for that reset: usage does not show this limit").toBe(NOW + 3 * HOUR + 30_000);
+    expect(instance.roomSince("claude", undefined, NOW)).toBe(false);
+    expect(instance.release("claude"), "Try again now still ends it").toBe(true);
+    instance.noteRefusal("claude", NOW + 9 * HOUR);
+    now += 60_000;
+    instance.noteUsage(room());
+    expect(instance.blockedUntil("claude"), "a later stretch with another reset is read from usage again").toBeNull();
+    instance.stop();
+  });
 });

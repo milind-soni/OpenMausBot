@@ -137,14 +137,16 @@ describe("a step the bot handed to the person", () => {
 describe("the connect suggestion", () => {
   it("answers the request as done with a note that the app was connected instead", async () => {
     const bot = { id: "scout", name: "Scout", color: "teal", threadId: "t1", messages: [], tasks: [] } as unknown as Bot;
+    const onSettled = vi.fn();
     const value = { state: { ...initialState, bots: [bot] }, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
     await act(async () => root.render(createElement(StoreContext.Provider, { value }, createElement(HandoffSuggestion, {
       app: { slug: "github", label: "GitHub", blurb: "", logo: null, domain: null }, status: { connected: true },
-      request: { botId: "scout", threadId: "t1", messageId: "m1", place: "browser" }, botName: "Scout",
+      request: { botId: "scout", threadId: "t1", messageId: "m1", place: "browser" }, botName: "Scout", onSettled,
     }))));
     await act(async () => { button("Connect")!.click(); await new Promise((done) => setTimeout(done, 0)); });
     expect(calls.find((call) => call.url.endsWith("/sign-in-cards/m1/done"))?.body).toEqual({ threadId: "t1", note: "connected GitHub instead" });
     expect(container.querySelector("[data-handoff-suggestion]")?.getAttribute("data-handoff-suggestion")).toBe("connected");
+    expect(onSettled).toHaveBeenCalledOnce();
   });
 
   it("can be dismissed", async () => {

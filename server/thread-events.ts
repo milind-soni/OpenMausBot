@@ -98,7 +98,12 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
       const start = Math.max(0, position - Math.min(READ_CHUNK, remaining));
       const length = position - start;
       const chunk = Buffer.allocUnsafe(length);
-      const read = readSync(fd, chunk, 0, length, start);
+      let read = 0;
+      while (read < length) {
+        const next = readSync(fd, chunk, read, length - read, start + read);
+        if (next <= 0) break;
+        read += next;
+      }
       if (read <= 0) break;
       bytes = Buffer.concat([chunk.subarray(0, read), bytes]);
       position = start;
@@ -122,6 +127,12 @@ const stringOrMissing = (value: unknown) => value === undefined || typeof value 
 const stringOrNullOrMissing = (value: unknown) => value === undefined || value === null || typeof value === "string";
 const numberOrNullOrMissing = (value: unknown) => value === undefined || value === null || typeof value === "number";
 const stringsOrMissing = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((item) => typeof item === "string"));
+const subagentEntriesOrMissing = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((entry) =>
+  isRecord(entry) && (entry.kind === "text"
+    ? typeof entry.text === "string"
+    : entry.kind === "tool" && typeof entry.itemId === "string" && stringOrMissing(entry.name) && stringOrMissing(entry.input) && stringOrMissing(entry.output) && (entry.ok === undefined || typeof entry.ok === "boolean"))));
+const subagentUsageOrMissing = (value: unknown) => value === undefined || (isRecord(value) &&
+  typeof value.input === "number" && typeof value.output === "number" && (value.cachedInput === undefined || typeof value.cachedInput === "number"));
 const computerHolderOrMissing = (value: unknown) =>
   value === undefined ||
   (isRecord(value) && typeof value.name === "string" && stringOrMissing(value.task));
@@ -197,6 +208,13 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":
       return (value.streamKind === "assistant_text" || value.streamKind === "reasoning_text") && typeof value.delta === "string";
+    case "subagent.started":
+      return typeof value.agentId === "string" && typeof value.parentItemId === "string" && typeof value.description === "string" && stringOrMissing(value.subagentType) && stringOrMissing(value.model) && stringOrMissing(value.prompt);
+    case "subagent.updated":
+      return typeof value.agentId === "string" && stringOrMissing(value.model) && stringOrMissing(value.liveText) &&
+        subagentEntriesOrMissing(value.entries) && subagentUsageOrMissing(value.usage);
+    case "subagent.completed":
+      return typeof value.agentId === "string" && (value.status === "done" || value.status === "failed") && stringOrMissing(value.output);
     case "request.opened":
       return (
         (value.requestType === "permission" || value.requestType === "question") &&

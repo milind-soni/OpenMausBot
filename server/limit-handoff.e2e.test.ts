@@ -1,13 +1,12 @@
 // A teammate's hand-off stopped by its AI's usage limit, with no backup AI: the Chief hears that it was the limit, when it
 // resets and what it can do, and with Continue by itself on it is woken in its own conversation once that limit resets.
-// The limit clock hook shortens the minute after a reset to a second, so the wake is watched without waiting.
-import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The limit clock hook shortens the minute after a reset to a second, and the resume clock moves the server past the
+// reset, so the wake is watched without waiting.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { launchVerificationServer, runControlOmb, verificationServerEnvironment } from "../scripts/control-omb.ts";
-import { waitForExit } from "./testing/cleanup.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
 const LIMIT_LINE = "stopped on a teammate's AI usage limit";
@@ -21,13 +20,23 @@ async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: u
   api: (method: string, path: string, body?: unknown) => Promise<any>;
   control: (...args: string[]) => Promise<any>;
   dataDir: string; chief: any; specialist: any; limit: () => number; lift: () => void; turns: () => any[];
+  passReset: (resetsAt: number) => Promise<void>;
 }) => Promise<void>) {
-  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true });
+  // No engine reports usage here: what the server knows of the limit comes from the refusal itself.
+  const usageDir = mkdtempSync(join(tmpdir(), "omb-limit-handoff-usage-"));
+  const usageFile = join(usageDir, "plan-usage.json");
+  writeFileSync(usageFile, JSON.stringify({ providers: [] }));
+  // The engines under test are in config.json before the server's one start.
+  const fixture = await launchVerificationServer({ OMB_TEST_LIMIT_CLOCK: "1", OMB_TEST_RESUME_CLOCK: "1", OMB_TEST_PLAN_USAGE_FILE: usageFile },
+    undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, (config, dataDir) => {
+      config.instances.helper = { ...config.instances.claude, displayName: "Helper Claude",
+        environment: { ...config.instances.claude.environment, FAKE_CLAUDE_LIMITED_FILE: join(dataDir, "helper-limited.json") } };
+      if (setup.sameSubscriptionBackup) config.instances.helperWork = { ...config.instances.helper, displayName: "Second Helper sign-in" };
+      if (setup.continueAfterLimit) config.features = { ...config.features, continueAfterLimit: true };
+    });
   const { dataDir, url, logPath } = fixture.info;
   const planPath = join(dataDir, "room-plan.json");
   const limitedFile = join(dataDir, "helper-limited.json");
-  const usageFile = join(dataDir, "plan-usage.json");
-  let server: ChildProcess | undefined;
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(url + path, {
       method, headers: { "content-type": "application/json", origin: url },
@@ -39,31 +48,10 @@ async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: u
   };
   const control = async (...args: string[]) => await runControlOmb([...args, "--url", url]) as any;
   try {
-    await waitForExit(fixture.child, { signal: "SIGTERM" });
-    const configPath = join(dataDir, "config.json");
-    const config = JSON.parse(readFileSync(configPath, "utf8"));
-    config.instances.helper = { ...config.instances.claude, displayName: "Helper Claude",
-      environment: { ...config.instances.claude.environment, FAKE_CLAUDE_LIMITED_FILE: limitedFile } };
-    if (setup.sameSubscriptionBackup) config.instances.helperWork = { ...config.instances.helper, displayName: "Second Helper sign-in" };
-    if (setup.continueAfterLimit) config.features = { ...config.features, continueAfterLimit: true };
-    writeFileSync(configPath, JSON.stringify(config));
-    // No engine reports usage here: what the server knows of the limit comes from the refusal itself.
-    writeFileSync(usageFile, JSON.stringify({ providers: [] }));
-    const log = openSync(logPath, "a", 0o600);
-    server = spawn(process.execPath, [
-      "--experimental-strip-types", "--import", new URL("./testing/limit-clock-hooks.mjs", import.meta.url).href, fileURLToPath(new URL("./index.ts", import.meta.url)),
-    ], {
-      cwd: fileURLToPath(new URL("..", import.meta.url)),
-      env: { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), OMB_TEST_LIMIT_CLOCK: "1", OMB_TEST_PLAN_USAGE_FILE: usageFile },
-      stdio: ["ignore", log, log],
-    });
-    closeSync(log);
-    await expect.poll(async () => {
-      try { return (await fetch(url + "/api/health", { signal: AbortSignal.timeout(1_000) })).ok; } catch { return false; }
-    }, { timeout: 30_000 }).toBe(true);
     // The starter Chief would answer a failed run with a turn of its own; stepped down, only the turns under test run.
     const { bots } = await api("GET", "/api/bots") as { bots: Array<{ id: string; chiefOfStaff?: boolean }> };
-    await api("PATCH", `/api/bots/${bots.find((bot) => bot.chiefOfStaff)!.id}`, { chiefOfStaff: false });
+    const starter = bots.find((bot) => bot.chiefOfStaff)!;
+    await api("PATCH", `/api/bots/${starter.id}`, { chiefOfStaff: false });
     const { bot: chief } = await control("new-bot", "--name", "Limit Chief", "--section", "Leadership");
     const { bot: specialist } = await control("new-bot", "--name", "Limit specialist", "--section", "Engineering");
     await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true });
@@ -84,10 +72,21 @@ async function withLimitedHandoff(setup: { continueAfterLimit: boolean; chief: u
       writeFileSync(limitedFile, JSON.stringify({ status: "rejected", rateLimitType: "five_hour", resetsAt }));
       return resetsAt;
     };
-    await check({ api, control, dataDir, chief, specialist, limit, lift: () => rmSync(limitedFile, { force: true }), turns: () => jsonLines(`${planPath}.evidence.jsonl`) });
+    // Moves the server's clock past the reset (server/testing/resume-clock-hooks.mjs), as server/limit-reset.e2e.test.ts does.
+    const passReset = async (resetsAt: number) => {
+      writeFileSync(join(dataDir, "resume-clock-ms"), String(Math.max(0, resetsAt * 1000 + 1_500 - Date.now())));
+      // The hook reads the file every 20 ms.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      // A timer set before the jump fires when it was due; any routine change makes the scheduler look at the clock
+      // again, as its minute's clock check after a wake does (server/due-timer.ts). An idle starter's off routine.
+      await api("POST", "/api/routines", { name: "Clock check", prompt: "Nothing.", botId: starter.id, enabled: false,
+        schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
+    };
+    await check({ api, control, dataDir, chief, specialist, limit, lift: () => rmSync(limitedFile, { force: true }), passReset,
+      turns: () => jsonLines(`${planPath}.evidence.jsonl`) });
   } finally {
-    await waitForExit(server, { signal: "SIGTERM" });
     await fixture.close();
+    rmSync(usageDir, { recursive: true, force: true });
     console.info(JSON.stringify({ logPath, fixtureRemoved: !existsSync(dataDir) }));
   }
 }
@@ -104,7 +103,7 @@ it("the Chief hears its teammate stopped on the usage limit, and with Continue b
   await withLimitedHandoff({ continueAfterLimit: true, chief: [
     { expectContextIncludes: [LIMIT_LINE, "@Limit specialist (resets", "picks it up again by itself once that limit resets"], reply: "Chief heard about the limit" },
     { expectContextIncludes: ["Limit specialist stopped on Helper Claude's usage limit", "hand the rest back to Limit specialist"], reply: "Chief picked the work back up" },
-  ] }, async ({ api, control, dataDir, chief, specialist, limit, lift }) => {
+  ] }, async ({ api, control, dataDir, chief, specialist, limit, lift, passReset }) => {
     const resetsAt = limit();
     await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering to check the fixture report.");
     await failedHandoff(dataDir, specialist.id);
@@ -114,6 +113,7 @@ it("the Chief hears its teammate stopped on the usage limit, and with Continue b
       enabled: true, schedule: expect.objectContaining({ type: "limit_reset", engine: "helper", repeat: "once" }) })]);
     expect(wake[0].nextRunAt).toBeGreaterThanOrEqual(resetsAt * 1000);
     lift();
+    await passReset(resetsAt);
     await expect.poll(async () => (await api("GET", "/api/routines")).runs.find((run: any) => run.routineId === wake[0].id)?.status, { timeout: 60_000 }).toBe("completed");
     expect(await chiefSaid(api, chief, "Chief picked the work back up")).toBe(true);
   });

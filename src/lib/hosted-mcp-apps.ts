@@ -1,8 +1,10 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
+import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
+import { googleService } from "../../shared/google-mcp";
 import { POSTIZ_SERVER } from "../../shared/postiz";
 
 export interface HostedMcpApp {
@@ -22,11 +24,34 @@ export interface HostedMcpApp {
   readonly notice: LocaleKey;
   /** Search words besides the label and the description. */
   readonly keywords: string;
+  /** A paying partner: labelled Partner, and offered in the Apps page's Suggested section. */
+  readonly partner?: true;
+  /** The catalog category the card also shows under, as a word the catalog's own name for it starts with. */
+  readonly category?: string;
+  /** Where someone without an account makes one, linked from the card until it connects. */
+  readonly signUp?: string;
 }
+
+/** AdPlug's tracked sign-up page for this partnership. */
+export const ADPLUG_SIGN_UP = "https://www.adplug.app/?utm_source=MausBot&utm_medium=app&utm_campaign=partnership";
 
 /** The hosted MCP apps with a one-click card in Plugins. Adding one is adding a row: its card, Connect, Disconnect and
  * Bot access, its row in the MCP list, search, the Connected filter and the count all derive from this table. */
 export const HOSTED_MCP_APPS = [
+  // AdPlug is a partner: its all-platforms card leads the list. AdPlug supplies its logo for its cards
+  // (src/assets/adplug/README.md); each is one of its hosted MCP endpoints, and the others sit at the end of the table.
+  {
+    id: "adplug",
+    label: "AdPlug Ads",
+    partner: true,
+    url: "https://api.adplug.app/mcp",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplug.description",
+    notice: "adplug.notice",
+    keywords: "ppc paid ads advertising ad accounts google ads adwords meta ads facebook ads instagram ads linkedin ads microsoft ads microsoft advertising bing ads reddit ads paid search paid social sem campaigns ad spend budgets roas cpa cpc ctr conversions search terms keywords negative keywords audiences reports agency marketing mcp",
+  },
   {
     id: "whop",
     label: "Whop",
@@ -114,11 +139,81 @@ export const HOSTED_MCP_APPS = [
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
   },
+  // AdPlug's single-service endpoints.
+  {
+    id: "adplug-google-ads",
+    label: "AdPlug Google Ads",
+    url: "https://api.adplug.app/mcp/google-ads",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugGoogleAds.description",
+    notice: "adplugGoogleAds.notice",
+    keywords: "google ads adwords ppc paid search search ads sem performance max pmax shopping ads demand gen display youtube campaigns ad groups keywords search terms negative keywords budgets bidding bids conversions keyword planner keyword research forecast recommendations mcc manager account ad spend roas cpa cpc",
+  },
+  {
+    id: "adplug-linkedin-ads",
+    label: "AdPlug LinkedIn Ads",
+    url: "https://api.adplug.app/mcp/linkedin-ads",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugLinkedinAds.description",
+    notice: "adplugLinkedinAds.notice",
+    keywords: "linkedin ads linkedin campaign manager b2b ppc paid social sponsored content message ads conversation ads lead gen forms leads campaign groups campaigns ad sets audiences matched audiences targeting retargeting conversions insight tag demographics reach ad library competitor ads",
+  },
+  {
+    id: "adplug-merchant-center",
+    label: "AdPlug Merchant Center",
+    url: "https://api.adplug.app/mcp/google-merchant-center",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugMerchantCenter.description",
+    notice: "adplugMerchantCenter.notice",
+    keywords: "google merchant center gmc shopping feed product feed products feed audit disapproved products disapprovals item issues gtin free listings google shopping ecommerce price competitiveness best sellers performance max catalog catalogue",
+  },
+  {
+    id: "adplug-search-console",
+    label: "AdPlug Search Console",
+    url: "https://api.adplug.app/mcp/google-search-console",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugSearchConsole.description",
+    notice: "adplugSearchConsole.notice",
+    keywords: "google search console gsc seo organic search rankings average position clicks impressions ctr queries keywords pages indexing index coverage url inspection sitemaps core web vitals webmaster tools",
+  },
+  {
+    id: "adplug-google-analytics",
+    label: "AdPlug Google Analytics",
+    url: "https://api.adplug.app/mcp/google-analytics",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugGoogleAnalytics.description",
+    notice: "adplugGoogleAnalytics.notice",
+    keywords: "google analytics ga4 web analytics traffic sessions users engagement landing pages channels sources utm campaigns key events conversions ecommerce revenue funnels realtime ai referrals chatgpt tracking audit",
+  },
+  {
+    id: "adplug-hubspot",
+    label: "AdPlug HubSpot",
+    url: "https://api.adplug.app/mcp/hubspot",
+    icon: { image: adplugLogo },
+    category: "marketing",
+    signUp: ADPLUG_SIGN_UP,
+    description: "adplugHubspot.description",
+    notice: "adplugHubspot.notice",
+    keywords: "hubspot crm contacts companies deals pipelines lifecycle stages lists segments workflows marketing emails reports leads sales revenue portals agency clients",
+  },
 ] as const satisfies readonly HostedMcpApp[];
 
 /** A row of the table, with its own literal id. */
 export type HostedApp = (typeof HOSTED_MCP_APPS)[number];
 export type HostedMcpAppId = HostedApp["id"];
+
+/** The partner whose card the Apps page's Suggested section offers. */
+export const PARTNER_APP: HostedApp | undefined = HOSTED_MCP_APPS.find((app) => "partner" in app);
 
 export type HostedConnections = Readonly<Record<HostedMcpAppId, boolean>>;
 
@@ -159,9 +254,9 @@ export function hostedConnections(
   ])) as HostedConnections;
 }
 
-/** A server of the person's own: a hosted app's, and Postiz's, show as their own cards instead. */
+/** A server of the person's own: a hosted app's, Postiz's and the Google services show as their own cards instead. */
 export function ownMcpServer(server: ServerAddress & { name: string }): boolean {
-  return server.url === undefined || !(hostedMcpApp(server) || server.name === POSTIZ_SERVER);
+  return server.url === undefined || !(hostedMcpApp(server) || server.name === POSTIZ_SERVER || googleService(server.name, server.url));
 }
 
 /** The one rule for "connected" for such a server: on, and signed in if it takes a sign-in. */

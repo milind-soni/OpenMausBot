@@ -80,6 +80,19 @@ describe("Grok Build account", () => {
     });
   });
 
+  it("lists a model offered at standard speed and Fast as two models, so standard can be picked", async () => {
+    const variants = [
+      { displayName: "Composer 2.5", isDefault: true, params: [{ id: "fast", value: "true" }] },
+      { displayName: "Composer 2.5", params: [{ id: "fast", value: "false" }] },
+    ];
+    const fetch = vi.fn(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ items: [{ id: "composer-2.5", displayName: "Composer 2.5", variants }, { id: "grok-4.7", displayName: "Grok 4.7", variants: [{ params: [{ id: "fast", value: "false" }] }] }] }) }));
+    expect(await readGrokBuildModels("key_x", fetch)).toEqual([
+      { id: "composer-2.5", label: "Composer 2.5" },
+      { id: "composer-2.5-fast", label: "Composer 2.5 Fast" },
+      { id: "grok-4.7", label: "Grok 4.7" },
+    ]);
+  });
+
   it("says a refused key is a sign-out", async () => {
     const fetch = vi.fn(async () => ({ ok: false, status: 401, text: async () => "{}" }));
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });

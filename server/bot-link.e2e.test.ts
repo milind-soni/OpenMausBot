@@ -213,7 +213,9 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     const turnsBefore = atlasTurns();
     home.plan(atlas.id, { reply: "Atlas here: 42 orders this week. @Writer please confirm." });
     computer.plan(writer.id, { reply: "Writer confirms: 42." });
-    await computer.cli("send-channel", "--channel", launch.id, "--text", "@Atlas how many orders this week?");
+    // Typed by the person in the app (a browser origin): a line the local API stamps is not theirs, and stays here.
+    const say = (text: string) => computer.api("POST", `/api/groups/${launch.id}/messages`, { text, threadId: launch.activeTaskId }, { status: 202 });
+    await say("@Atlas how many orders this week?");
     const fromAtlas = async () => (await computer.messages(launch.activeTaskId)).filter((message) => message.kind === "text" && message.from?.botId === standIn.id);
     await expect.poll(async () => (await fromAtlas()).map((message) => message.text), { timeout: 40_000 }).toEqual(["Atlas here: 42 orders this week. @Writer please confirm."]);
     await expect.poll(async () => (await computer.messages(launch.activeTaskId)).some((message) => message.kind === "text" && message.from?.botId === writer.id && message.text === "Writer confirms: 42."), { timeout: 40_000 }).toBe(true);
@@ -242,7 +244,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     const resaved = (await computer.api("PATCH", `/api/groups/${launch.id}`, { memberIds: [writer.id, standIn.id, "link-0000abcd-nobody"] })).group;
     expect(resaved.memberIds).toEqual([writer.id, standIn.id]);
     expect(resaved.farMembers).toEqual([{ id: standIn.id, name: "Atlas", place: "My server", state: "off" }]);
-    await computer.cli("send-channel", "--channel", launch.id, "--text", "@Atlas are you there?");
+    await say("@Atlas are you there?");
     await expect.poll(async () => (await computer.messages(launch.activeTaskId)).some((message) => message.kind === "activity" && /The link to My server is off now/u.test(message.tool?.name ?? "")), { timeout: 20_000 }).toBe(true);
     expect(atlasTurns()).toBe(turnsBefore + 1);
     // The person removes it: then nothing of it is left here.
@@ -364,6 +366,36 @@ it("with the link on, an ordinary bot's roster has the other place's bots and a 
     expect(said).toHaveLength(1);
     expect(said[0]).toContain(`Ziggy here (id ${ziggyHere.id})`);
     expect(said[0]).toContain(`Ziggy on My server (id ${linkedAddress(paired.place.id, ziggyThere.id)})`);
+  } finally {
+    await Promise.all(fixtures.map((fixture) => fixture.close()));
+  }
+}, 180_000);
+
+it("a server reads its own saved link at start, and not a record another place wrote that names this server as that place's peer", async () => {
+  // Coming home from My Cloud restored the Cloud's backup on the computer: that record names the computer as the Cloud's
+  // peer, so the computer's bots were told their own computer was another place, offline for good.
+  const COMPUTER = "11111111-1111-4111-8111-111111111111", CLOUD = "22222222-2222-4222-8222-222222222222", OTHER = "33333333-3333-4333-8333-333333333333";
+  const record = (self: { id: string; name: string }, ...computers: Array<{ id: string; name: string }>) => JSON.stringify({ v: 2, role: "acceptor", self, threads: {}, work: {},
+    peers: Object.fromEntries(computers.map((computer, index) => [`${index}`.repeat(8), { place: computer, bots: [{ id: "writer", name: "Writer" }], sessionId: `s${index}`, seenAt: Date.now() }])) });
+  const seeded = (id: string, text: string) => (_config: Record<string, any>, dataDir: string) => {
+    writeFileSync(join(dataDir, "environment-id"), `${id}\n`, { mode: 0o600 });
+    writeFileSync(join(dataDir, "bot-link.json"), text, { mode: 0o600 });
+  };
+  // The Cloud links this computer and a third one: this computer must not take the Cloud's place for that one either.
+  const foreign = record({ id: CLOUD, name: "My Cloud" }, { id: COMPUTER, name: "Sam's Mac" }, { id: OTHER, name: "Studio" }), own = record({ id: CLOUD, name: "My Cloud" }, { id: OTHER, name: "Studio" });
+  const fixtures = await Promise.all([
+    launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, seeded(COMPUTER, foreign)),
+    launchVerificationServer({}, undefined, undefined, undefined, undefined, { scripted: true }, [], undefined, undefined, seeded(CLOUD, own)),
+  ]);
+  const computer = place(fixtures[0]!), cloud = place(fixtures[1]!);
+  try {
+    expect((await computer.api("GET", "/.well-known/openmausbot/environment")).environmentId).toBe(COMPUTER);
+    expect(await computer.api("GET", "/api/bot-link")).toEqual({ on: false });
+    expect((await computer.api("GET", "/api/bot-link/bots")).bots).toEqual([]);
+    expect(readFileSync(join(computer.dataDir, "bot-link.json"), "utf8"), "the record is left as it is").toBe(foreign);
+
+    expect((await cloud.api("GET", "/.well-known/openmausbot/environment")).environmentId).toBe(CLOUD);
+    expect(await cloud.api("GET", "/api/bot-link")).toMatchObject({ on: true, role: "acceptor" });
   } finally {
     await Promise.all(fixtures.map((fixture) => fixture.close()));
   }
