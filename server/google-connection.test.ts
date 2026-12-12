@@ -15,7 +15,7 @@ import { isRemoteMcpServer, listMcpServers, parseMcpServerMutation, parseStoredM
 import { createGoogleRoutes } from "./routes/google-mcp.ts";
 import { PASS } from "./routes/table.ts";
 import { startFakeGoogle, type FakeGoogle, type FakeGoogleOptions } from "./testing/fake-google.ts";
-import { RELAY_SERVICES } from "./testing/fake-google-relay.ts";
+import { FAKE_CLOUD, RELAY_SERVICES } from "./testing/fake-google-relay.ts";
 import type { BuiltInGoogleApp } from "./google-sign-in-relay.ts";
 import { startFakeOAuth, type FakeOAuth } from "./testing/fake-oauth-server.ts";
 import { withFreeSignInPort } from "./testing/ports.ts";
@@ -27,8 +27,13 @@ const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
 const RELAY_APP: BuiltInGoogleApp = {
   clientId: BUILT_IN.clientId, issuer: "https://accounts.google.com", start: "https://cloud.example/api/google-sign-in/start",
   tokenEndpoint: "https://cloud.example/api/google-sign-in/token", revocationEndpoint: "https://oauth2.googleapis.com/revoke",
-  identityScopes: ["openid", "email"], services: RELAY_SERVICES, cloudReturn: false,
+  identityScopes: ["openid", "email"], services: RELAY_SERVICES, returnTo: `${FAKE_CLOUD.origin}/mcp-oauth/callback`,
 };
+/** A relay source that always says `app`, and is never asked to sign anything in. */
+const fixedSource = (app: BuiltInGoogleApp | null): GoogleSignIn["builtIn"] => ({
+  current: () => app, fresh: async () => app,
+  start: async () => { throw new Error("no relay here"); }, token: async () => ({ status: 503, body: { error: "not_set_up" }, retryAfter: null }),
+});
 
 let dir: string;
 let google: FakeGoogle;
@@ -79,13 +84,27 @@ async function settled(name: string, started: McpSignInStatus): Promise<McpSignI
   throw new Error("sign-in never settled");
 }
 
+/** The person's browser approves: Google, then for MausBot's own app the relay and the Cloud's own public callback, or for
+ * the person's own app this server's loopback listener. */
+async function approve(url: string): Promise<void> {
+  let next = url;
+  for (let hop = 0; hop < 6; hop++) {
+    const answer = await fetch(next, { redirect: "manual" });
+    const location = answer.headers.get("location");
+    if (!location) return;
+    const target = new URL(location, next);
+    if (target.origin === FAKE_CLOUD.origin) { await manager.publicCallback(target.host, target.search); return; }
+    next = target.toString();
+  }
+}
+
 /** Turn services on through the card, then sign in on the first that needs it and approve in the "browser". */
 async function connect(ids: string[], app: GoogleAppInput | null = OWN) {
   const chosen = await connection.choose(ids, app);
   if (!chosen.ok) throw new Error(chosen.error);
   const first = chosen.status.services.find((each) => each.on && !each.signedIn)!;
   const started = await manager.start(first.name, service(first.id).url);
-  await fetch(started.authorizationUrl!, { redirect: "follow" });
+  await approve(started.authorizationUrl!);
   return settled(first.name, started);
 }
 
@@ -233,7 +252,7 @@ describe("which Google app signs in", () => {
     expect(connection.status().app).toEqual({ source: "own", clientId: OWN.clientId });
     await connection.choose(["drive"], null);
     expect(connection.status().app).toEqual({ source: "built-in" });
-    expect(googleClient({ ...signIn, builtIn: { current: () => null, fresh: async () => null } }, clients)).toBeNull();
+    expect(googleClient({ ...signIn, builtIn: fixedSource(null) }, clients)).toBeNull();
   });
 
   it("signs in with OpenMausBot's app with no setup once it exists", async () => {
@@ -587,7 +606,7 @@ describe("the built-in Google app", () => {
     const real = (id: string) => GOOGLE_SERVICES.find((each) => each.id === id)!;
     // Gmail left on from the person's own app, who is now on the built-in one.
     const entries: Record<string, { scopes: string[] }> = { "google-gmail": { scopes: [...real("gmail").scopes] }, "google-drive": { scopes: [...real("drive").scopes] } };
-    const fake: GoogleSignIn = { ...GOOGLE_SIGN_IN, builtIn: { current: () => RELAY_APP, fresh: async () => RELAY_APP } };
+    const fake: GoogleSignIn = { ...GOOGLE_SIGN_IN, builtIn: fixedSource(RELAY_APP) };
     const request = googleRequest(fake, (name) => entries[name], undefined);
     expect("error" in request).toBe(false);
     if (!("error" in request)) {
@@ -603,7 +622,7 @@ describe("the built-in Google app", () => {
     // Calendar turned on later, keeping the app as it is.
     expect((await connection.choose(["drive", "calendar"], undefined)).ok).toBe(true);
     const started = await manager.start("google-calendar", service("calendar").url);
-    await fetch(started.authorizationUrl!, { redirect: "follow" });
+    await approve(started.authorizationUrl!);
     expect((await settled("google-calendar", started)).phase).toBe("succeeded");
     const added = google.authorizations[1]!;
     expect(added.get("client_id")).toBe(BUILT_IN.clientId);

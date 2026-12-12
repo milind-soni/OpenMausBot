@@ -13,7 +13,7 @@ import type { AddressInfo } from "node:net";
 import { GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../../shared/google-mcp.ts";
 import { createBuiltInGoogleSource } from "../google-sign-in-relay.ts";
 import type { GoogleSignIn } from "../mcp-oauth-google.ts";
-import { fakeRelay, RELAY_SERVICES, type FakeRelayState } from "./fake-google-relay.ts";
+import { FAKE_CLOUD, fakeRelay, RELAY_SERVICES, type FakeRelayState } from "./fake-google-relay.ts";
 
 export interface FakeGoogleOptions {
   /** Apps registered in Google Cloud: client id → secret. */
@@ -28,6 +28,8 @@ export interface FakeGoogleOptions {
   builtIn?: { clientId: string; clientSecret: string };
   /** Where the app keeps the relay's last good config; none by default. */
   relayCache?: string;
+  /** false: the app runs off a personal Cloud (desktop, self-hosted), which never asks the relay. */
+  onCloud?: boolean;
   /** The revocation endpoint is down. */
   revokeFails?: boolean;
 }
@@ -74,7 +76,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
   const grants = new Map<string, Grant>();
   const fake: Pick<FakeGoogle, "authorizations" | "tokenRequests" | "counts" | "calls" | "options" | "account" | "endGrant" | "relay"> = {
     authorizations: [], tokenRequests: [], counts: { token: 0, refresh: 0, revoke: 0 }, calls: [], options, account: "ada@example.com",
-    relay: { ready: true, down: false, services: { ...RELAY_SERVICES }, failToken: null, starts: [], browserHeaders: [], tokenRequests: [], configAsks: 0 },
+    relay: { ready: true, down: false, cloud: "personal", services: { ...RELAY_SERVICES }, failToken: null, starts: [], refused: 0, browserHeaders: [], tokenRequests: [], configAsks: 0 },
     endGrant(clientId: string, account = fake.account) { const grant = grants.get(`${clientId} ${account}`); if (grant) grant.alive = false; },
   };
   let origin = "";
@@ -213,7 +215,9 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
     signIn: {
       services,
       accountUrl: GOOGLE_ACCOUNT_URL,
-      builtIn: createBuiltInGoogleSource({ origin: () => origin, file: options.relayCache ?? null, known: GOOGLE_SERVICES.map((service) => service.id) }),
+      // As on a personal Cloud (FAKE_CLOUD) whose Admin is this fake; `onCloud: false` is the desktop or a self-hosted server.
+      builtIn: createBuiltInGoogleSource({ access: () => options.onCloud === false ? null : { admin: origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret },
+        file: options.relayCache ?? null, known: GOOGLE_SERVICES.map((service) => service.id) }),
       issuer: (issuer: string | undefined) => issuer?.replace(/\/+$/, "") === origin,
     },
     close: () => new Promise<void>((resolve) => {

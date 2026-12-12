@@ -3,7 +3,7 @@
 // entries share one sign-in, kept under GOOGLE_ACCOUNT_KEY, and a service counts as signed in only when Google granted
 // every scope it needs. Turning on another service later asks Google for that service's scopes alone.
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
-import { builtInGoogleCacheFile, createBuiltInGoogleSource, relayOrigin, type BuiltInGoogleApp, type BuiltInGoogleSource } from "./google-sign-in-relay.ts";
+import { builtInGoogleCacheFile, cloudRelayAccess, createBuiltInGoogleSource, type BuiltInGoogleApp, type BuiltInGoogleSource, type RelayAccess } from "./google-sign-in-relay.ts";
 import type { McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
@@ -31,10 +31,17 @@ export function isGoogleIdentityIssuer(issuer: string | undefined): boolean {
   }
 }
 
+let relayAccess: RelayAccess | null | undefined;
+function onPersonalCloud(): RelayAccess | null {
+  if (relayAccess === undefined) relayAccess = cloudRelayAccess();
+  return relayAccess;
+}
+
 export const GOOGLE_SIGN_IN: GoogleSignIn = {
   services: GOOGLE_SERVICES,
   accountUrl: GOOGLE_ACCOUNT_URL,
-  builtIn: createBuiltInGoogleSource({ origin: () => relayOrigin(), file: builtInGoogleCacheFile(), known: GOOGLE_SERVICES.map((service) => service.id) }),
+  // Only a personal MausBot Cloud has it: everywhere else this never asks the relay, and the person's own app is the way in.
+  builtIn: createBuiltInGoogleSource({ access: onPersonalCloud, file: builtInGoogleCacheFile(), known: GOOGLE_SERVICES.map((service) => service.id) }),
   issuer: isGoogleIdentityIssuer,
 };
 
