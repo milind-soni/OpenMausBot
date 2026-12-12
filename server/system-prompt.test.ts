@@ -168,6 +168,14 @@ describe("buildSystemPrompt", () => {
     expect(built.stable).toBe(`You are Kiwi. Set yourself up.${WEBHOOK_PROMPT}${REPLY_HABITS_PROMPT}`);
   });
 
+  it("keeps the room's changing plan out of the cached stable prefix", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "room-plan", label: "Room plan", text: " Summary: ship it. Pages: Goal [goal]." },
+    ]);
+    expect(built.stable).not.toContain("ship it");
+    expect(built.volatile).toContain("Pages: Goal [goal].");
+  });
+
   it("keeps the phone part and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
     const at = (device: string, place: string) => buildSystemPrompt("You are Kiwi.", "", [
       { id: "device", label: "Phone", text: device },
