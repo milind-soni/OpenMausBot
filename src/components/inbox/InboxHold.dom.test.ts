@@ -25,7 +25,7 @@ import { closeInbox, currentInbox, openInbox, replyToInboxRow, setInboxView } fr
 import { setTeamPeople } from "@/state/team-people";
 import { approvalRow, inboxView, messageRow, questionRow, reportRow } from "@/testing/inbox-fixture";
 import type { InboxView } from "../../../shared/inbox";
-import { SidebarInboxRow } from "../SidebarInboxRow";
+import { SidebarInboxButton, SidebarInboxRow } from "../SidebarInboxRow";
 import { InboxPanel } from "./InboxPanel";
 import { READ_AFTER_MS } from "./use-inbox-hold";
 
@@ -194,7 +194,7 @@ describe("the sidebar's Inbox row", () => {
   });
 
   it("as Simple's round button, lights its icon for new activity instead of a dot", async () => {
-    await mount(createElement(SidebarInboxRow, { icons: false, large: true, running: false, round: true }));
+    await mount(createElement(SidebarInboxButton, { className: "size-9 text-ink-secondary", iconSize: 16, running: false }));
     const button = () => document.querySelector<HTMLElement>("[data-sidebar-inbox]")!;
     await act(async () => { shown(inboxView([])); });
     expect(button().classList.contains("text-ink-secondary")).toBe(true);

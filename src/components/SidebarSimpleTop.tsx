@@ -2,7 +2,7 @@ import { Search, X } from "lucide-react";
 import { useRef } from "react";
 
 import { t } from "@/lib/i18n";
-import { ELEVATED_CONTROL } from "./elevated";
+import { ELEVATED_CONTROL, ELEVATED_HOVER } from "./elevated";
 
 /** Keyboard focus on a Simple row or tile: the focus ring drawn inside its edge. */
 export const SIMPLE_ROW_FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-focus";
