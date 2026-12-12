@@ -227,7 +227,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
             </div>
           )} />
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="flex w-(--point-pill-w) flex-col gap-2">
           <PointPill wide={captures.length > 0 || words.length > 34} chips={chips} picture={picture}
             avatar={<button type="button" onClick={() => setMenu((open) => !open)} aria-expanded={menu} aria-label={t("point.chat.askBot")} title={name}
               className="block rounded-full">{avatar(bot, 28)}</button>}

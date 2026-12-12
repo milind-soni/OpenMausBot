@@ -28,12 +28,13 @@ export function PointField({ value, placeholder, onChange, onKeyDown, label, aut
   onChange: (value: string) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  // Every render: the pill widens when a capture lands, and a field measured narrower would keep a second line.
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
     node.style.height = "0px";
     node.style.height = `${Math.min(node.scrollHeight, 120)}px`;
-  }, [value]);
+  });
   return (
     <textarea ref={field} value={value} rows={1} dir="auto" autoFocus={autoFocus} aria-label={label} placeholder={placeholder} data-point-field=""
       onChange={(event) => onChange(event.target.value)} onKeyDown={onKeyDown}
