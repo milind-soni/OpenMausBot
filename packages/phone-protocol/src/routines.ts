@@ -206,6 +206,8 @@ export interface Routine {
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
+  /** The person's own line, shown after the bot's name by the phone push of a finished run. Missing keeps the usual one. */
+  pushLine?: string;
   checks?: RoutineCheck[];
   /** The account its checks read in an app with several, kept only with `checks`. */
   accounts?: RoutineCheckAccounts;
@@ -306,6 +308,8 @@ export interface RoutineRun {
   report?: RoutineRunReport;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
+  /** The routine's push line as it stood before the run started. */
+  pushLine?: string;
   /** The items its routine's checks handed this run, so they are kept or released once it ends. */
   checkKey?: string;
   /** On a missed row that stands for occurrences skipped for one cause: how many, the first and last scheduled time,
@@ -314,6 +318,9 @@ export interface RoutineRun {
   createdAt: number;
   seenAt?: number;
 }
+
+/** How many characters of a routine's push line are kept. */
+export const ROUTINE_PUSH_LINE_MAX = 100;
 
 export interface RoutineInput {
   name: string;
@@ -337,6 +344,8 @@ export interface RoutineInput {
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
+  /** `null` or an empty line removes it; omission preserves it on updates. */
+  pushLine?: string | null;
   /** `null` explicitly removes them on updates; omission preserves them. */
   checks?: RoutineCheck[] | null;
   /** `null` removes the choice, so every app reads the account its checks pick; omission preserves it. */

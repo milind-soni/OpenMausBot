@@ -41,6 +41,9 @@ async function readAllDirectoryEntries(entry: FsEntryLike): Promise<FsEntryLike[
   return out;
 }
 
+/** Hidden, but they say that a folder is a plugin and which servers it brings. */
+const PLUGIN_ENTRIES = new Set([".claude-plugin", ".mcp.json"]);
+
 async function walkEntry(
   entry: FsEntryLike,
   prefix: string,
@@ -48,7 +51,7 @@ async function walkEntry(
   depth = 0,
 ): Promise<void> {
   if (depth > 8 || out.length > 400) return;
-  if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "__pycache__") return;
+  if ((entry.name.startsWith(".") && !PLUGIN_ENTRIES.has(entry.name)) || entry.name === "node_modules" || entry.name === "__pycache__") return;
   const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
   if (entry.isFile) {
     const file = await readEntryFile(entry);

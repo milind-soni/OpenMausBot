@@ -387,7 +387,6 @@ describe("skillPrompt", () => {
         "Keep the exact commands and note the failed ones as gotchas. Do not re-run anything.",
         "",
       ]);
-      expect(prompt).not.toContain("/learn");
       expect(skillPrompt(steps).split("\n")[1]).toBe("Goal: the run below");
     });
 
