@@ -10,7 +10,7 @@ import type { Socket } from "node:net";
 
 import { guardedHandler, trimmedHeaderValues, unsendableHeader, unusableCredentialBody } from "./broker-headers.ts";
 import { MAX_REFUSABLE_CALL_BYTES, refusedCallAnswer } from "./broker-mcp-refusal.ts";
-import { MCP_SSE_POST_PREFIX, rewriteMcpSseEndpoint } from "./broker-mcp-sse.ts";
+import { MCP_SSE_POST_PREFIX, McpSseEndpointError, rewriteMcpSseEndpoint } from "./broker-mcp-sse.ts";
 import type { McpServerApp } from "../mcp-server-app.ts";
 
 export const BROKER_TOKEN_PREFIX = "omb_t0_";
@@ -131,6 +131,11 @@ export function upstreamUrl(upstream: string, path: string, query: string): URL 
   return url;
 }
 
+/** Same scheme, host and port as the grant's configured upstream. */
+function sameOrigin(url: URL, upstream: string): boolean {
+  try { return url.origin === new URL(upstream).origin; } catch { return false; }
+}
+
 const hashToken = (token: string) => createHash("sha256").update(token).digest();
 
 export function openCredentialBroker(options: CredentialBrokerOptions): Promise<CredentialBroker> {
@@ -183,6 +188,8 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
     const upstream = ssePost ? sseEndpoints.get(verdict.grant)?.get(path) : upstreamUrl(verdict.grant.upstream, path, query);
     if (ssePost && (!upstream || query || req.method !== "POST")) return refuse(404, "not_found");
     if (!upstream) return refuse(502, "bad_upstream");
+    // Security: an announced POST address was checked when it was registered; check again before any header goes on.
+    if (ssePost && !sameOrigin(upstream, verdict.grant.upstream)) return refuse(404, "not_found");
     // A saved key Node cannot put in a header (a control character, a character beyond Latin-1) fails this request
     // with words naming it, never the process: the request would throw where it is built.
     const unsendable = unsendableHeader(verdict.grant.headers);
@@ -202,7 +209,11 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
       const rewrite = sseOpening && answer.statusCode === 200 && answer.headers["content-type"]?.toLowerCase().startsWith("text/event-stream");
       const responseHeaders = relayableHeaders(answer.headers);
       if (rewrite) delete responseHeaders["content-length"];
-      try { res.writeHead(answer.statusCode ?? 502, responseHeaders); } catch { answer.resume(); res.destroy(); return; }
+      try {
+        // A rewritten stream sends its head with the checked announcement, so a refused one still answers 502.
+        if (!rewrite) res.writeHead(answer.statusCode ?? 502, responseHeaders);
+        else for (const [name, value] of Object.entries(responseHeaders)) res.setHeader(name, value);
+      } catch { answer.resume(); res.destroy(); return; }
       if (rewrite) {
         let endpoints = sseEndpoints.get(verdict.grant);
         if (!endpoints) { endpoints = new Map(); sseEndpoints.set(verdict.grant, endpoints); }
@@ -213,7 +224,15 @@ export function openCredentialBroker(options: CredentialBrokerOptions): Promise<
           return `${prefix}${registered}`;
         });
         res.once("close", () => { if (registered) endpoints.delete(registered); rewritten.destroy(); answer.destroy(); });
-        rewritten.once("error", () => { answer.destroy(); res.destroy(); });
+        rewritten.once("error", (error) => {
+          answer.destroy();
+          if (!(error instanceof McpSseEndpointError) || res.headersSent) { res.destroy(); return; }
+          stats.refused += 1;
+          console.warn(`credential broker: refused the MCP server ${verdict.grant.mcpServer ?? grant}: ${error.message}`);
+          for (const name of res.getHeaderNames()) res.removeHeader(name);
+          res.writeHead(502, { "content-type": "application/json", "cache-control": "no-store" })
+            .end(JSON.stringify({ error: "mcp_sse_endpoint_refused", message: error.message }));
+        });
         answer.once("error", () => { rewritten.destroy(); res.destroy(); });
         answer.pipe(rewritten).pipe(res);
         return;

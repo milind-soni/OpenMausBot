@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 
-import { rewriteMcpSseEndpoint } from "./broker-mcp-sse.ts";
+import { McpSseEndpointError, rewriteMcpSseEndpoint } from "./broker-mcp-sse.ts";
 
 async function rewrite(chunks: Buffer[], upstream = "https://mcp.example/service/sse") {
   const endpoints: string[] = [];
@@ -40,6 +40,22 @@ describe("legacy MCP SSE endpoint rewriting", () => {
   it("only registers an endpoint on the configured origin without embedded credentials", async () => {
     for (const endpoint of ["", "https://different.example/messages", "https://user:password@mcp.example/messages"]) {
       await expect(rewrite([Buffer.from(`event: endpoint\ndata: ${endpoint}\n\n`)])).rejects.toThrow("Invalid MCP SSE endpoint");
+    }
+  });
+
+  it("holds what comes before the announcement until the address is checked", () => {
+    const stream = rewriteMcpSseEndpoint(new URL("https://mcp.example/sse"), () => "/b/test-token/mcp-orders/.mcp-sse/session");
+    stream.write(Buffer.from(": ready\n\n"));
+    expect(stream.read()).toBeNull();
+    stream.write(Buffer.from("event: endpoint\ndata: /messages\n\n"));
+    expect(String(stream.read())).toBe(": ready\n\nevent: endpoint\ndata: /b/test-token/mcp-orders/.mcp-sse/session\n\n");
+  });
+
+  it("refuses an address on another scheme, host or port with a named error", async () => {
+    for (const endpoint of ["http://mcp.example/messages", "https://mcp.example:8443/messages", "//other.example/messages", "\\\\other.example/messages"]) {
+      const result = rewrite([Buffer.from(`event: endpoint\ndata: ${endpoint}\n\n`)]);
+      await expect(result).rejects.toBeInstanceOf(McpSseEndpointError);
+      await expect(result).rejects.toThrow("not on its own origin https://mcp.example");
     }
   });
 
