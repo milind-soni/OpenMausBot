@@ -67,15 +67,21 @@ const webLink = (link) => {
   }
 };
 
-export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, capturable = false, takesFocus = true, log = () => {} }) {
-  let win = null, loaded = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
-  let mode = { chat: false, busy: false }, dragged = false;
-  const outbox = [];
+/** How long an open input may stay undrawn before its page is loaded again. */
+export const POINT_DRAW_WAIT_MS = 5_000;
+
+export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, capturable = false, takesFocus = true, log = () => {},
+  setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
+  let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null;
+  /** What the open input was told: a page that loads again (it crashed, or development reloaded it) is told again. */
+  let told = [];
   const live = () => win && !win.isDestroyed();
 
   const send = (channel, value) => {
+    if (channel === "point-card:access") access = [channel, value];
+    else told.push([channel, value]);
     if (live() && loaded) win.webContents.send(channel, value);
-    else outbox.push([channel, value]);
   };
 
   function place() {
@@ -90,8 +96,10 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     win.setBounds(placed.bounds);
   }
 
+  /** Shown once the page has drawn (it says its size), so an open input is never an empty window. */
   function present() {
-    if (!live() || !loaded || !shown) return;
+    if (!live() || !loaded || !drawn || !shown) return;
+    if (drawWatch) { clearTimer(drawWatch); drawWatch = null; }
     if (!win.isVisible()) {
       win.showInactive();
       if (takesFocus) win.focus();
@@ -100,6 +108,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
 
   function create() {
     loaded = false;
+    drawn = false;
     const target = new BrowserWindow({
       type: "panel",
       width: POINT_CARD.width,
@@ -136,10 +145,15 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     // A web link in a reply opens in the person's browser; the page itself never goes anywhere.
     target.webContents.setWindowOpenHandler(({ url: link }) => { if (webLink(link)) openExternal(link); return { action: "deny" }; });
     target.webContents.on("will-navigate", (event, link) => { event.preventDefault(); if (webLink(link)) openExternal(link); });
+    target.webContents.on("did-start-loading", () => {
+      if (win !== target) return;
+      loaded = false;
+      drawn = false;
+    });
     target.webContents.on("did-finish-load", () => {
       if (win !== target) return;
       loaded = true;
-      for (const [channel, value] of outbox.splice(0)) target.webContents.send(channel, value);
+      for (const [channel, value] of [...(access ? [access] : []), ...told]) target.webContents.send(channel, value);
       present();
     });
     const drop = () => {
@@ -175,6 +189,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
         const width = Number(value?.width), height = Number(value?.height);
         if (!Number.isFinite(width) || !Number.isFinite(height)) return;
         size = { width: Math.round(Math.min(Math.max(width, 120), POINT_CARD.maxWidth)), height: Math.round(Math.min(Math.max(height, 40), POINT_CARD.maxHeight)) };
+        drawn = true;
         place();
         present();
       } else onMessage(channel, value);
@@ -196,6 +211,8 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     side = null;
     dragged = false;
     mode = { chat: false, busy: false };
+    told = [];
+    if (drawWatch) { clearTimer(drawWatch); drawWatch = null; }
     if (live() && win.isVisible()) win.hide();
     if (live() && loaded) win.webContents.send("point-card:reset");
     if (wasOpen) onClose();
@@ -218,6 +235,16 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
       }
       send("point-card:capture", view);
       present();
+      // A page that has not drawn by now is stuck (a development server that reloaded under it): it loads again and is
+      // told everything again.
+      if (!drawn && !drawWatch) {
+        drawWatch = setTimer(() => {
+          drawWatch = null;
+          if (!live() || !shown || drawn) return;
+          log("point input did not draw; loading it again");
+          win.webContents.reload();
+        }, POINT_DRAW_WAIT_MS);
+      }
     },
     send,
     close,

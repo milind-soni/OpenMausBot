@@ -229,7 +229,7 @@ function harness({ flag = true, available = true, trusted = false } = {}) {
     constructor(options) {
       Object.assign(this, { options, destroyed: false, visible: false, bounds: null, focused: 0, protectedContent: false, shown: 0 });
       this.events = new EventEmitter();
-      this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler: handler => { this.webContents.windowOpen = handler; } });
+      this.webContents = Object.assign(new EventEmitter(), { sent: [], send: (...message) => this.webContents.sent.push(message), setWindowOpenHandler: handler => { this.webContents.windowOpen = handler; }, reloads: 0, reload: () => { this.webContents.reloads += 1; } });
       h.windows.push(this);
     }
     on(...args) { this.events.on(...args); }
@@ -367,6 +367,7 @@ test("a capture lands in the input under it in the app's own session; more captu
   assert.deepEqual(card.top, [true, "screen-saver"]);
   assert.equal(isTalkPanel(card), true);
   card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
   assert.equal(card.visible, false, "nothing shows before a capture");
 
   h.helper().say({ ...CAPTURE, icon: "data:image/png;base64,AAAA" });
@@ -453,6 +454,7 @@ test("with the app's own window in front, its message box takes the capture and 
   await settle();
   const card = h.card();
   card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
   const sent = [];
   const main = { isDestroyed: () => false, webContents: Object.assign(new EventEmitter(), { getURL: () => "http://127.0.0.1:8799/?bot=scout", send: (...message) => sent.push(message) }) };
   h.front = main;
@@ -494,6 +496,7 @@ test("every capture says where it went and why; one the window cannot show, or t
   await settle();
   const card = h.card();
   card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
   const sent = [];
   const main = { isDestroyed: () => false, webContents: Object.assign(new EventEmitter(), { getURL: () => "http://127.0.0.1:8799/", send: (...message) => sent.push(message) }) };
 
@@ -538,6 +541,7 @@ test("captures keep counting across helper restarts; the input's window is left 
   await settle();
   const card = h.card();
   card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
   assert.ok(h.helper().written.some(text => text === '{"windows":[4821],"type":"exclude"}\n'));
   h.helper().say(CAPTURE);
   assert.equal(card.webContents.sent.at(-1)[1].id, 1);
@@ -558,6 +562,27 @@ test("captures keep counting across helper restarts; the input's window is left 
   card.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, "http://example.org/b");
   assert.equal(prevented, true);
   assert.deepEqual(h.external, ["https://example.com/a", "http://example.org/b"]);
+  h.point.close();
+});
+
+test("an input whose page has not drawn stays hidden, and a page stuck that way loads again and is told everything again", async () => {
+  const h = harness();
+  h.point.start();
+  await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  h.helper().say({ type: "ready", protocol: 2, accessibility: true, screenRecording: false });
+  h.helper().say(CAPTURE);
+  assert.equal(card.visible, false, "an empty window is never shown");
+  h.clock.timers.find(timer => timer.ms === 5_000).run();
+  assert.equal(card.webContents.reloads, 1);
+  assert.ok(h.logs.includes("point input did not draw; loading it again"));
+  card.webContents.emit("did-start-loading");
+  card.webContents.sent.length = 0;
+  card.webContents.emit("did-finish-load");
+  assert.deepEqual(card.webContents.sent.map(([channel]) => channel), ["point-card:access", "point-card:capture"]);
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 320, height: 90 });
+  assert.equal(card.visible, true);
   h.point.close();
 });
 

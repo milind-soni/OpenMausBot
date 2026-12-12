@@ -69,7 +69,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     void api<{ bots?: PointBot[] }>("/api/bots?messages=0", { timeoutMs: 8_000 }).then((listing) => {
       const list = (listing.bots ?? []).filter((each) => !each.hidden || each.defaultBot);
       setBots(list);
-      setBot((current) => (current && list.some((each) => each.id === current.id) ? current : pointBot(list)));
+      setBot((current) => (current && list.find((each) => each.id === current.id)) ?? pointBot(list));
     }, () => {});
   }, []);
 
