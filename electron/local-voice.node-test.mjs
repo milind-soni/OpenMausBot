@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createLocalVoice } from "./local-voice.mjs";
+import { mkdirSync, readdirSync } from "node:fs";
+import { createLocalVoice, sweepVoiceFolders } from "./local-voice.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -101,5 +102,16 @@ test("Settings says an Intel Mac cannot run a local model, and changes nothing t
     assert.deepEqual(h.life, []);
   } finally {
     h.done();
+  }
+});
+
+test("recording folders of a run that is gone are swept; a live run's and other folders are left", () => {
+  const dir = mkdtempSync(join(tmpdir(), "voice-sweep-"));
+  try {
+    for (const name of ["omb-point-11-voice-a", "omb-point-22-voice-b", "omb-point-33-pictures", "other"]) mkdirSync(join(dir, name));
+    sweepVoiceFolders(dir, { alive: (pid) => pid === 22, own: 44 });
+    assert.deepEqual(readdirSync(dir).sort(), ["omb-point-22-voice-b", "omb-point-33-pictures", "other"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

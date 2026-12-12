@@ -1,7 +1,7 @@
 // Speech heard on this Mac by a local model, for every mic in the app and for Show and tell: the models (Settings'
 // Voice page), the Pointer helper started with --voice-only only while there is something to hear, and the app's mics
 // through the model in use. Audio never leaves this Mac and is deleted once heard.
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 
 /** A transcript that has not come back by then is given up, and its audio deleted. */
@@ -11,7 +11,20 @@ const IDLE_MS = 10 * 60_000;
 const SHORTEST_SECONDS = 0.3;
 const PAGE_GONE = ["render-process-gone", "did-navigate"];
 
-export const remove = (file) => { try { rmSync(file, { force: true }); } catch {} };
+export const remove = (file) => { try { rmSync(file, { force: true, recursive: true }); } catch {} };
+
+const FOLDER = /^omb-point-(\d+)-voice-/;
+const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; } };
+
+/** Recording folders a run that crashed or was killed left behind: only those whose app process is gone. */
+export function sweepVoiceFolders(tmpdir, { alive = running, own = process.pid } = {}) {
+  let names = [];
+  try { names = readdirSync(tmpdir); } catch { return; }
+  for (const name of names) {
+    const pid = Number(FOLDER.exec(name)?.[1]);
+    if (pid && pid !== own && !alive(pid)) remove(path.join(tmpdir, name));
+  }
+}
 
 /**
  * `models`: voice-models.mjs. `helper`: a point-helper.mjs helper started with --voice-only. `speech`: speech.mjs's
@@ -43,7 +56,10 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
 
   /** A recording's path, in a folder only this user can read. */
   function newFile() {
-    folder ??= mkdtempSync(path.join(tmpdir, `omb-point-${pid}-voice-`));
+    if (!folder) {
+      sweepVoiceFolders(tmpdir, { own: pid });
+      folder = mkdtempSync(path.join(tmpdir, `omb-point-${pid}-voice-`));
+    }
     return path.join(folder, `voice-${++recordings}.pcm`);
   }
 
