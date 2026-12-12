@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { keyOnlyEngine } from "../../shared/engine-sign-in.ts";
 import { recordEvents } from "../testing/events.ts";
+import { BUILT_IN_DRIVERS } from "./builtIn.ts";
 import { decodeMinimaxConfig, loadLocalMiniMaxConfig, MinimaxDriver } from "./minimax.ts";
 
 describe("MinimaxDriver", () => {
@@ -45,7 +47,6 @@ describe("MinimaxDriver", () => {
           id: "MiniMax-M4",
           label: "MiniMax M4",
           contextWindow: 1_000_000,
-          custom: true,
           variants: [
             { id: "low", label: "Low" },
             { id: "medium", label: "Medium" },
@@ -58,7 +59,6 @@ describe("MinimaxDriver", () => {
           id: "MiniMax-M3.1-Flash",
           label: "MiniMax M3.1 Flash",
           contextWindow: 1_000_000,
-          custom: true,
           variants: [
             { id: "low", label: "Low" },
             { id: "medium", label: "Medium" },
@@ -71,11 +71,10 @@ describe("MinimaxDriver", () => {
           id: "MiniMax-M3",
           label: "MiniMax M3",
           contextWindow: 1_000_000,
-          custom: true,
           variants: [{ id: "off", label: "No thinking" }],
         },
-        { id: "MiniMax-M2.7", label: "MiniMax M2.7", contextWindow: 204_800, custom: true },
-        { id: "MiniMax-M2.7-highspeed", label: "MiniMax M2.7 Highspeed", contextWindow: 204_800, custom: true },
+        { id: "MiniMax-M2.7", label: "MiniMax M2.7", contextWindow: 204_800 },
+        { id: "MiniMax-M2.7-highspeed", label: "MiniMax M2.7 Highspeed", contextWindow: 204_800 },
       ],
     });
   });
@@ -91,9 +90,16 @@ describe("MinimaxDriver", () => {
       ]);
   });
 
-  it("flags every catalog model custom so the picker's custom-access pane lists them", () => {
-    expect(MinimaxDriver.metadata.access).toBe("custom");
-    expect(MinimaxDriver.models.options.every((option) => option.custom === true)).toBe(true);
+  it("is an API-key engine like Mistral, so Settings keeps its row and key after a key is saved", () => {
+    expect(MinimaxDriver.metadata.access).toBe("api");
+    expect(keyOnlyEngine({ access: MinimaxDriver.metadata.access, driverKind: "minimax", snapshot: {} })).toBe(true);
+    expect(MinimaxDriver.models.options.some((option) => option.custom)).toBe(false);
+  });
+
+  it("every built-in engine set up only by a Settings key row is an API-key engine", () => {
+    const keyRowOnly = BUILT_IN_DRIVERS.filter((driver) => driver.install?.settings === "connections" && !driver.install.command);
+    expect(keyRowOnly.map((driver) => driver.driverKind)).toContain("minimax");
+    expect(keyRowOnly.filter((driver) => driver.metadata.access !== "api").map((driver) => driver.driverKind)).toEqual([]);
   });
 
   it("normalizes custom API roots", () => {

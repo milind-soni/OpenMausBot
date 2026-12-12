@@ -18,13 +18,11 @@ const M3_MODEL = "MiniMax-M3";
 const THINKING_DEPTHS = ["low", "medium", "high", "xhigh", "max"];
 const MODELS: ModelCatalog = {
   default: M3_MODEL,
-  // `custom: true` is load-bearing: a custom-access engine's picker pane lists only custom-flagged models.
   options: [
     {
       id: M4_MODEL,
       label: "MiniMax M4",
       contextWindow: 1_000_000,
-      custom: true,
       // MiniMax-M4 always thinks; only its depth is a choice.
       variants: THINKING_DEPTHS.map((id) => ({ id, label: titleCaseModelId(id, /[-_ ]+/) })),
     },
@@ -32,7 +30,6 @@ const MODELS: ModelCatalog = {
       id: FLASH_MODEL,
       label: "MiniMax M3.1 Flash",
       contextWindow: 1_000_000,
-      custom: true,
       // MiniMax-M3.1-Flash always thinks; only its depth is a choice.
       variants: THINKING_DEPTHS.map((id) => ({ id, label: titleCaseModelId(id, /[-_ ]+/) })),
     },
@@ -40,12 +37,11 @@ const MODELS: ModelCatalog = {
       id: M3_MODEL,
       label: "MiniMax M3",
       contextWindow: 1_000_000,
-      custom: true,
       // MiniMax-M3 answers straight when its thinking is off; its depth is not a choice.
       variants: [{ id: "off", label: "No thinking" }],
     },
-    { id: "MiniMax-M2.7", label: "MiniMax M2.7", contextWindow: 204_800, custom: true },
-    { id: "MiniMax-M2.7-highspeed", label: "MiniMax M2.7 Highspeed", contextWindow: 204_800, custom: true },
+    { id: "MiniMax-M2.7", label: "MiniMax M2.7", contextWindow: 204_800 },
+    { id: "MiniMax-M2.7-highspeed", label: "MiniMax M2.7 Highspeed", contextWindow: 204_800 },
   ],
 };
 
@@ -114,7 +110,7 @@ export function decodeMinimaxConfig(raw: unknown): MinimaxConfig {
 
 export const MinimaxDriver: ProviderDriver<MinimaxConfig> = {
   driverKind: DRIVER_KIND,
-  metadata: { displayName: "MiniMax (API)", supportsMultipleInstances: true, access: "custom" },
+  metadata: { displayName: "MiniMax (API)", supportsMultipleInstances: true, access: "api" },
   models: MODELS,
   install: {
     docsUrl: "https://platform.minimax.io/api-key",
