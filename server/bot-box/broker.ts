@@ -133,7 +133,7 @@ export function upstreamUrl(upstream: string, path: string, query: string): URL 
 
 /** Same scheme, host and port as the grant's configured upstream. */
 function sameOrigin(url: URL, upstream: string): boolean {
-  try { return url.origin === new URL(upstream).origin; } catch { return false; }
+  try { const configured = new URL(upstream); return url.protocol === configured.protocol && url.origin === configured.origin; } catch { return false; }
 }
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest();

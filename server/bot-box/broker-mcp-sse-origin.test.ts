@@ -28,13 +28,19 @@ function call(socketPath: string, method: string, path: string, body?: string) {
   });
 }
 
-/** Opens the SSE GET and resolves with the status and the first chunk; the stream stays open until `close`. */
+/** Opens the SSE GET and resolves with the status and the first whole event; the stream stays open until `close`. */
 function openStream(socketPath: string, path: string) {
   let close = () => {};
   const opened = new Promise<{ status: number; first: string }>((resolve, reject) => {
     const req = request({ socketPath, path, method: "GET", headers: { accept: "text/event-stream" } }, (res) => {
-      res.once("data", (chunk) => resolve({ status: res.statusCode ?? 0, first: String(chunk) }));
-      res.once("end", () => resolve({ status: res.statusCode ?? 0, first: "" }));
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        text += chunk;
+        const end = text.indexOf("\n\n");
+        if (end !== -1) resolve({ status: res.statusCode ?? 0, first: text.slice(0, end + 2) });
+      });
+      res.once("end", () => resolve({ status: res.statusCode ?? 0, first: text }));
     });
     req.on("error", reject);
     close = () => req.destroy();
@@ -94,7 +100,7 @@ describe.skipIf(process.platform === "win32")("a legacy SSE endpoint on another 
     const opened = await call(socketPath, "GET", base);
     expect(opened.status).toBe(502);
     expect(JSON.parse(opened.body)).toMatchObject({ error: "mcp_sse_endpoint_refused" });
-    expect(JSON.parse(opened.body).message).toContain(`not on its own origin ${mcpOrigin}`);
+    expect(JSON.parse(opened.body).message).toContain(`not its own origin ${mcpOrigin}`);
     expect(opened.body).not.toContain("fixture-only-key");
     expect(warn.mock.calls.flat().join("\n")).toContain("refused the MCP server orders");
     expect(warn.mock.calls.flat().join("\n")).not.toContain("fixture-only-key");

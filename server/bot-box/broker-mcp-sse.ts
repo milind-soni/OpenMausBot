@@ -69,8 +69,10 @@ function checkedEndpoint(address: string, upstream: URL): URL {
   if (!address) throw new McpSseEndpointError("Invalid MCP SSE endpoint: the server announced an empty address");
   let endpoint: URL;
   try { endpoint = new URL(address, upstream); } catch { throw new McpSseEndpointError("Invalid MCP SSE endpoint: the server announced an address that is not a URL"); }
-  if (endpoint.origin !== upstream.origin) {
-    throw new McpSseEndpointError(`Invalid MCP SSE endpoint: the server announced an address on ${endpoint.origin}, not on its own origin ${upstream.origin}; its saved headers are only sent to ${upstream.origin}`);
+  // A blob: URL reports the origin it wraps, so the scheme is compared on its own as well.
+  const announced = endpoint.protocol === upstream.protocol ? endpoint.origin : `a ${endpoint.protocol} address`;
+  if (endpoint.protocol !== upstream.protocol || endpoint.origin !== upstream.origin) {
+    throw new McpSseEndpointError(`Invalid MCP SSE endpoint: the server announced ${announced}, not its own origin ${upstream.origin}; its saved headers are only sent to ${upstream.origin}`);
   }
   if (endpoint.username || endpoint.password) throw new McpSseEndpointError("Invalid MCP SSE endpoint: the announced address carries credentials of its own");
   return endpoint;

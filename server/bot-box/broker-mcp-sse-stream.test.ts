@@ -52,10 +52,10 @@ describe("legacy MCP SSE endpoint rewriting", () => {
   });
 
   it("refuses an address on another scheme, host or port with a named error", async () => {
-    for (const endpoint of ["http://mcp.example/messages", "https://mcp.example:8443/messages", "//other.example/messages", "\\\\other.example/messages"]) {
+    for (const endpoint of ["http://mcp.example/messages", "https://mcp.example:8443/messages", "//other.example/messages", "\\\\other.example/messages", "blob:https://mcp.example/123"]) {
       const result = rewrite([Buffer.from(`event: endpoint\ndata: ${endpoint}\n\n`)]);
       await expect(result).rejects.toBeInstanceOf(McpSseEndpointError);
-      await expect(result).rejects.toThrow("not on its own origin https://mcp.example");
+      await expect(result).rejects.toThrow("not its own origin https://mcp.example");
     }
   });
 
