@@ -88,4 +88,36 @@ describe("a bot's chat page pinned to the sidebar", () => {
       { id: "e", name: "Web", url: "https://e.example/" },
     ]);
   });
+
+  describe("a pinned page's name is cut between characters", () => {
+    const lone = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+
+    it("keeps an emoji whole when it straddles the 40-character limit", () => {
+      const name = pinnedPageName(`${"x".repeat(39)}😀 launch plan`);
+      expect(lone(name)).toBe(false);
+      expect(name).toBe("x".repeat(39));
+    });
+
+    it("keeps a joined emoji sequence whole when it straddles the limit", () => {
+      const name = pinnedPageName(`${"x".repeat(38)}👨‍👩‍👧 family calendar`);
+      expect(name).not.toContain("👨");
+      expect(lone(name)).toBe(false);
+    });
+
+    it("keeps a decomposed accent with its letter", () => {
+      const name = pinnedPageName(`${"x".repeat(39)}e\u0301clair menu`);
+      expect(name).toBe("x".repeat(39));
+    });
+
+    it("keeps a stored pinned page name whole when it is read back", () => {
+      const stored = [{ id: "a", name: `${"y".repeat(39)}😀 release board`, page }];
+      const [panel] = parseWebPanels(JSON.stringify(stored));
+      expect(lone(panel!.name)).toBe(false);
+    });
+
+    it("still cuts plain text at 40 characters", () => {
+      expect(pinnedPageName("a".repeat(60))).toBe("a".repeat(40));
+      expect(pinnedPageName(`${"word ".repeat(7)}tail`)).toBe(`${"word ".repeat(7)}tail`.slice(0, 40).trim());
+    });
+  });
 });
