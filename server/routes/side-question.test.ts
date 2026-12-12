@@ -6,7 +6,7 @@ import type { TextGenerationOptions } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createSideConversations, type SideConversation } from "../side-conversations.ts";
 import { createSideJobs, type SideJobBot, type SideJobInstance } from "../side-jobs.ts";
-import { createSideQuestionRoutes, type SideQuestionDeps } from "./side-question.ts";
+import { createSideQuestionRoutes, sideQuestionOwnerName, type SideQuestionDeps } from "./side-question.ts";
 import { PASS, type RouteContext } from "./table.ts";
 
 const auth = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
@@ -219,6 +219,50 @@ describe("POST /api/side-question", () => {
     await answered;
     expect(signal?.aborted).toBe(true);
     expect(sent.status).toBeUndefined();
+  });
+});
+
+describe("who may answer a side question", () => {
+  const bots: Record<string, { name: string; threadId: string; hidden?: boolean }> = {
+    atlas: { name: "Atlas", threadId: "atlas-main" }, quill: { name: "Quill", threadId: "quill-main" }, ghost: { name: "Ghost", threadId: "ghost-main", hidden: true },
+  };
+  const rooms: Record<string, { dm?: boolean; memberIds: string[] }> = {
+    "room-thread": { memberIds: ["atlas", "ghost"] }, "room-task": { memberIds: ["atlas", "ghost"] }, "pair-thread": { dm: true, memberIds: ["atlas", "quill"] },
+  };
+  const store = {
+    bot: (id: string) => bots[id],
+    taskByThread: (botId: string, threadId: string) => (botId === "atlas" && threadId === "atlas-task" ? {} : undefined),
+    groupByThread: (threadId: string) => rooms[threadId],
+  };
+
+  it("is the bot in its own conversations", () => {
+    expect(sideQuestionOwnerName(store, "atlas", "atlas-main")).toBe("Atlas");
+    expect(sideQuestionOwnerName(store, "atlas", "atlas-task")).toBe("Atlas");
+    expect(sideQuestionOwnerName(store, "quill", "atlas-main")).toBeNull();
+    expect(sideQuestionOwnerName(store, "nobody", "atlas-main")).toBeNull();
+  });
+
+  it("is a member in a room's threads, not a bot outside it, a hidden member or a bot-to-bot channel", () => {
+    expect(sideQuestionOwnerName(store, "atlas", "room-thread")).toBe("Atlas");
+    expect(sideQuestionOwnerName(store, "atlas", "room-task")).toBe("Atlas");
+    expect(sideQuestionOwnerName(store, "quill", "room-thread")).toBeNull();
+    expect(sideQuestionOwnerName(store, "ghost", "room-thread")).toBeNull();
+    expect(sideQuestionOwnerName(store, "atlas", "pair-thread")).toBeNull();
+  });
+
+  it("answers in a room with the other members' lines named as theirs", async () => {
+    const claude = engine("claude", "claudeAgent");
+    const room: SideContextRow[] = [
+      { id: "u1", role: "user", kind: "text", text: "Plan the launch" },
+      { id: "b1", role: "bot", kind: "text", text: "Ship on Friday", from: { botId: "claude", name: "Atlas" } },
+      { id: "b2", role: "bot", kind: "text", text: "Docs are ready", from: { botId: "quill", name: "Quill" } },
+    ];
+    const route = createSideQuestionRoutes(deps("claude", sideJobs([claude.instance]), { messages: () => room }));
+    const { context, sent } = request({ botId: "claude", threadId: "room-thread", text: "Who wrote the docs?" });
+    await route(context);
+    expect(sent.status).toBe(200);
+    expect(claude.calls[0]!.prompt).toContain("<assistant>\nShip on Friday\n</assistant>");
+    expect(claude.calls[0]!.prompt).toContain("<other-bot>\nQuill: Docs are ready\n</other-bot>");
   });
 });
 
