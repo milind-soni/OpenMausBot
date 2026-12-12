@@ -313,12 +313,6 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       },
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
       marker: () => local.json("/api/move/freeze"),
-      async forget() {
-        // The MCP link's secret stays only while My Cloud holds that link: the way to hand it over again, or bring it home.
-        const keepLink = link.handedTo() === cloudOrigin();
-        const got = await onOwnCopy(() => local.call("POST", "/api/move/forget", keepLink ? { keepLink: true } : undefined));
-        if (!got.ok) throw Object.assign(new Error("This computer's copy could not be deleted."), { status: got.status });
-      },
     },
     gone: createGoneCheck({ ask: async (origin) => (await account()?.movedTo?.(origin)) ?? null, account: () => account()?.state()?.account?.id ?? null }),
     session: () => moveSession.open(target()),

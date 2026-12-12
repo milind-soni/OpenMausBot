@@ -1,5 +1,7 @@
 import type { ServerText } from "../../shared/server-text.ts";
+import { routineRunNeedsReview } from "../automation-reports.ts";
 import { fittedLine } from "../routine-lines.ts";
+import { isScheduledRun } from "../routine-occurrences.ts";
 // The goal run card: one receipt per run in the conversation it runs in, a room's or a one-on-one chat's.
 import type { GroupGoalRunCardData, GroupGoalRunStatus } from "../../shared/group-goal-run.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
@@ -131,7 +133,10 @@ export function createGoalCards(deps: GoalCardDeps) {
           notificationBot,
           deps.routineSourceThread(routineRun) ?? routineRun.threadId ?? threadId,
           safeDetail || routineRun.routineName,
-          { avatarUrl: notificationBot.avatarUrl },
+          {
+            avatarUrl: notificationBot.avatarUrl, routine: isScheduledRun(routineRun),
+            pushLine: routineRunNeedsReview(routineRun, detail) ? undefined : routineRun.pushLine,
+          },
         ));
       }
     }
