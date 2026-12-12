@@ -63,7 +63,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const openThread = useRef<PointThread | null>(null);
   const stream = useRef<{ source: EventSource; threadId: string; ready: Promise<void> } | null>(null);
   useEffect(() => { openThread.current = thread; }, [thread]);
-  const voice = usePointVoice({ bridge, setWords, setCaptures });
+  const voice = usePointVoice({ bridge, captures, setWords, setCaptures });
   const colorMine = useColorUserBubbles();
   // The chat opens with the person's own line, before the conversation is known.
   const chat = Boolean(thread) || talk.lines.length > 0;

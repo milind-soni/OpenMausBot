@@ -11,7 +11,7 @@ const PATH = [[10, 10, 0], [60, 20, 400]];
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A Show and tell voice with fake models, helper and Speech helper; `installed`: a model in use. */
-export function harness({ installed = true, chosen = installed, mic = "authorized", busy = false, call = false } = {}) {
+export function harness({ installed = true, chosen = installed, mic = "authorized", busy = false, call = false, micStatus = async () => mic } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "point-voice-"));
   const sent = [], started = [], stopped = [], finished = [], words = [], installs = [];
   let inUse = installed ? { id: "whisper-base", engine: "whisper", folder: "/models/whisper-base" } : null;
@@ -25,7 +25,7 @@ export function harness({ installed = true, chosen = installed, mic = "authorize
     stop: (owner) => stopped.push(owner),
     finish: (owner) => finished.push(owner),
     busy: () => busy,
-    micStatus: async () => mic,
+    micStatus,
   };
   const setTimer = (run, ms) => setTimeout(run, ms).unref();
   const local = createLocalVoice({
@@ -136,3 +136,35 @@ test("the first use with nothing ever chosen fetches only the default model, and
   }
 });
 
+
+test("a hold let go before the mic could open records nothing", async () => {
+  let answer;
+  const h = harness({ micStatus: () => new Promise((resolve) => { answer = resolve; }) });
+  try {
+    h.voice.event({ type: "trail", at: 1, startedAt: 0.9 });
+    h.voice.captured({ id: 1, what: "trail", path: PATH }, 1);
+    answer("authorized");
+    await tick();
+    assert.equal(h.started.length, 0);
+    h.voice.event({ type: "trail", at: 2, startedAt: 1.9 });
+    await tick();
+    assert.equal(h.started.length, 1, "the next trail records");
+    assert.deepEqual(h.started[0].options.finishOnRelease, ["control", "option"]);
+  } finally {
+    h.done();
+  }
+});
+
+test("a recording another mic took over ends the hold, so the next trail records", async () => {
+  const h = harness();
+  try {
+    h.voice.event({ type: "trail", at: 1, startedAt: 0.9 });
+    await tick();
+    h.started[0].owner.replaced();
+    h.voice.event({ type: "trail", at: 2, startedAt: 1.9 });
+    await tick();
+    assert.equal(h.started.length, 2);
+  } finally {
+    h.done();
+  }
+});

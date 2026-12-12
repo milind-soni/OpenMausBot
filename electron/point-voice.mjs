@@ -52,17 +52,20 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
       transcript: () => {},
       recording: (line) => { if (typeof line.recorded === "string") current.recorded = line; },
       end: () => { current.ended = true; settle(current); },
-      replaced: () => { current.dropped = true; },
+      replaced: () => { current.dropped = current.ended = true; settle(current); },
     };
     hold = current;
     // Once allowed, the mic is not asked about again: each ask costs a launch before the recording can start.
     void (micAllowed ? Promise.resolve("authorized") : Promise.resolve(speech.micStatus?.())).then((mic) => {
       if (hold !== current || current.dropped) return;
       if (mic === "authorized") micAllowed = true;
+      // Let go before the mic could open: nothing records after the keys are up.
+      if (current.capture !== undefined) { current.dropped = current.ended = true; settle(current); return; }
       // Denied or restricted: nothing is asked again; a first use asks through the Speech helper's own dialog.
       if (mic === "denied" || mic === "restricted") { current.dropped = current.ended = true; settle(current); return; }
       voice.warm();
-      speech.start(current.owner, { record: current.file, recordOnly: true, at });
+      // The helper that owns the mic also closes it when the keys are let go, whatever Electron hears.
+      speech.start(current.owner, { record: current.file, recordOnly: true, finishOnRelease: ["control", "option"], at });
     });
   }
 

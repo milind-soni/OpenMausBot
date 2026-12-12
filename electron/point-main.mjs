@@ -154,6 +154,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         log(`point pictures have no folder: ${error?.message ?? error}`);
       }
       card.prepare();
+      // A helper that started again forgets the hold it had: a recording for it is dropped.
+      voice?.cancelled();
     },
     onEvent: event => {
       if (voice?.event(event)) return;

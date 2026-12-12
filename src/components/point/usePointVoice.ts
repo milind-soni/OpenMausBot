@@ -6,18 +6,23 @@ const joined = (base: string, more: string) => (base.trim() ? `${base.replace(/\
 
 /** The input's voice: the words said while a capture was drawn land on its chip and in the field, and the mic button
  * dictates into the field. */
-export function usePointVoice({ bridge, setWords, setCaptures }: {
+export function usePointVoice({ bridge, captures, setWords, setCaptures }: {
   bridge: PointCardBridge;
+  captures: readonly PointCapture[];
   setWords: Dispatch<SetStateAction<string>>;
   setCaptures: Dispatch<SetStateAction<PointCapture[]>>;
 }) {
   const [listening, setListening] = useState(false);
   const base = useRef<string | null>(null);
+  const shown = useRef(captures);
+  shown.current = captures;
 
   const heard = useCallback((message: PointCardMessage): boolean => {
     switch (message.kind) {
       case "words": {
         const { id, said } = message.value;
+        // Words heard after their capture was sent, taken off or closed belong to no message.
+        if (!shown.current.some((each) => each.id === id)) return true;
         setCaptures((list) => list.map((each) => (each.id === id ? { ...each, pick: { ...each.pick, said } } : each)));
         setWords((now) => joined(now, said.text));
         return true;

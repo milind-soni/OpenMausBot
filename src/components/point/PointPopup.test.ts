@@ -138,6 +138,14 @@ describe("the Show and tell input", () => {
     expect(body.pointed[0]!.said).toEqual({ text: "make this bigger", words: [["make", 0, 100, null]] });
   });
 
+  it("drops words heard after their capture was taken off", async () => {
+    await settle();
+    await capture(1);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-chip] button")!.click(); });
+    await say({ kind: "words", value: { id: 1, said: { text: "too late" } } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("");
+  });
+
   it("dictates into the field with its mic: the words follow what was typed, and stop with the mic", async () => {
     await settle();
     await capture(1);

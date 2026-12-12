@@ -115,3 +115,17 @@ test("recording folders of a run that is gone are swept; a live run's and other 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a stopped local dictation is let go: a later stop, with the model switched off, reaches the mic", () => {
+  const h = harness();
+  try {
+    h.voice.start(h.win, {});
+    const owner = h.started[0].owner;
+    h.voice.stop(h.win);
+    assert.deepEqual(h.stopped, [owner]);
+    h.voice.stop(h.win);
+    assert.deepEqual(h.stopped, [owner, h.win], "the window itself, not the old recording");
+  } finally {
+    h.done();
+  }
+});

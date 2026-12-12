@@ -153,7 +153,12 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
     start(win, options) {
       if (!this.dictate(win, options)) speech.start(win, options);
     },
-    stop: (win) => speech.stop(dictations.get(win) ?? win),
+    stop(win) {
+      // A stopped session never says it ended: the page's mic is let go here.
+      const owner = dictations.get(win);
+      dictations.delete(win);
+      speech.stop(owner ?? win);
+    },
     finish: (win) => speech.finish(dictations.get(win) ?? win),
     busy: () => speech.busy(),
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
