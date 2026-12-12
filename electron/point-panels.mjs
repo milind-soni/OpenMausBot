@@ -71,9 +71,9 @@ const webLink = (link) => {
 export const POINT_DRAW_WAIT_MS = 5_000;
 
 export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, capturable = false, takesFocus = true, log = () => {},
-  setTimer = setTimeout, clearTimer = clearTimeout }) {
+  setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
   let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
-  let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null;
+  let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
   /** What the open input was told: a page that loads again (it crashed, or development reloaded it) is told again. */
   let told = [];
   const live = () => win && !win.isDestroyed();
@@ -103,6 +103,8 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     if (!win.isVisible()) {
       win.showInactive();
       if (takesFocus) win.focus();
+      if (openedAt !== null) log(`point input shown ${now() - openedAt} ms after its capture arrived`);
+      openedAt = null;
     }
   }
 
@@ -228,6 +230,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
       if (!live()) win = create();
       if (!shown) {
         shown = true;
+        openedAt = now();
         anchor = captureAnchor(capture);
         side = null;
         dragged = false;

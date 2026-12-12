@@ -112,7 +112,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => helper.send("clear"), capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {

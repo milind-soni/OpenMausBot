@@ -25,10 +25,7 @@ final class Overlay {
 
     /// The pointer at `point` (global top-left points) and, once it is one, the trail drawn so far.
     func draw(pointer point: CGPoint, trail: [CGPoint]) {
-        for panel in panels {
-            panel.draw(pointer: point, trail: trail)
-            if !panel.isVisible { panel.orderFrontRegardless() }
-        }
+        for panel in panels { panel.draw(pointer: point, trail: trail) }
     }
 
     /// The hold ended: what was drawn fades away.
@@ -39,7 +36,12 @@ final class Overlay {
     private func rebuild() {
         for panel in panels { panel.orderOut(nil) }
         panels = NSScreen.screens.map { OverlayPanel(screen: $0, capturable: capturable) }
-        for panel in panels { panel.setLook(look) }
+        // Kept in front and empty between holds (click-through, nothing drawn), so a hold's first frame never waits on
+        // the window server to bring a window on screen.
+        for panel in panels {
+            panel.setLook(look)
+            panel.orderFrontRegardless()
+        }
     }
 }
 
@@ -157,7 +159,6 @@ final class OverlayPanel: NSPanel {
             self.glow.show([])
             self.trail.show([])
             self.canvas.alphaValue = 1
-            self.orderOut(nil)
         }
         pointer.opacity = 0
         pill.opacity = 0
@@ -194,7 +195,7 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// One part of the live trail, the soft wide glow or the narrower line over it with the dot where it began, both
+/// One part of the live trail, the soft wide glow or the narrower line over it, both
 /// fading in from there. Top-left coordinates.
 final class TrailView: NSView {
     private let part: TrailPainter.Part
@@ -226,7 +227,9 @@ final class TrailView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard points.count > 1, let context = NSGraphicsContext.current?.cgContext else { return }
+        let started = HoldTiming.measuring ? CACurrentMediaTime() : 0
         TrailPainter.paint(points, in: context, style: .live, part: part)
+        if HoldTiming.measuring { HoldTiming.slowestDraw = max(HoldTiming.slowestDraw, CACurrentMediaTime() - started) }
     }
 }
 
@@ -239,16 +242,15 @@ enum TrailPainter {
         var lineWidth: CGFloat
         var lineOpacity: Double
         var lineBands: Int
-        var dot: CGFloat
 
-        static let live = Style(glowWidth: 30, glowOpacity: 0.18, glowBands: 10, lineWidth: 15, lineOpacity: 0.68, lineBands: 12, dot: 13)
+        static let live = Style(glowWidth: 30, glowOpacity: 0.18, glowBands: 10, lineWidth: 15, lineOpacity: 0.68, lineBands: 12)
 
         static func picture(scale: CGFloat) -> Style {
-            Style(glowWidth: 32 * scale, glowOpacity: 0.26, glowBands: 28, lineWidth: 18 * scale, lineOpacity: 0.72, lineBands: 28, dot: 15 * scale)
+            Style(glowWidth: 32 * scale, glowOpacity: 0.26, glowBands: 28, lineWidth: 18 * scale, lineOpacity: 0.72, lineBands: 28)
         }
     }
 
-    /// glow: the wide band alone, for a view that blurs it; line: the line and its dot; all: both, the glow's blur
+    /// glow: the wide band alone, for a view that blurs it; line: the line alone; all: both, the glow's blur
     /// stood in for by the wide line a few times, each a little narrower (a picture has no layer to blur).
     enum Part { case glow, line, all }
 
@@ -269,15 +271,6 @@ enum TrailPainter {
             break
         }
         stroke(segments, in: context, width: style.lineWidth, opacity: style.lineOpacity, bands: style.lineBands)
-        if let first = points.first {
-            let size = style.dot
-            let dot = CGRect(x: first.x - size / 2, y: first.y - size / 2, width: size, height: size)
-            context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9))
-            context.fillEllipse(in: dot.insetBy(dx: -1.5, dy: -1.5))
-            let start = TrailInk.start
-            context.setFillColor(CGColor(srgbRed: start.red, green: start.green, blue: start.blue, alpha: 0.96))
-            context.fillEllipse(in: dot)
-        }
     }
 
     private static func stroke(_ segments: [TrailInk.Segment], in context: CGContext, width: CGFloat, opacity: Double, bands count: Int) {

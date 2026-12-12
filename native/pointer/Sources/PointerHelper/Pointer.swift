@@ -47,6 +47,9 @@ final class Pointer {
     }
 
     func start() {
+        // The display link is made ahead and left paused.
+        clock.start(on: NSScreen.main) { _ in }
+        clock.stop()
         let trusted = AXIsProcessTrusted()
         Pipe.send(.ready(accessibility: trusted, screenRecording: CGPreflightScreenCaptureAccess()))
         if simulated { return }
@@ -237,17 +240,24 @@ final class FrameClock: NSObject {
     private var link: CADisplayLink?
     private var tick: ((CFTimeInterval) -> Void)?
 
+    private var screen: NSScreen?
+
+    /// Made once per screen and paused between holds, so a hold's first frame is the display's next one.
     func start(on screen: NSScreen?, _ tick: @escaping (CFTimeInterval) -> Void) {
         self.tick = tick
-        guard link == nil, let screen else { return }
-        let link = screen.displayLink(target: self, selector: #selector(step(_:)))
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        guard let screen else { return }
+        if link == nil || self.screen != screen {
+            link?.invalidate()
+            let made = screen.displayLink(target: self, selector: #selector(step(_:)))
+            made.add(to: .main, forMode: .common)
+            link = made
+            self.screen = screen
+        }
+        link?.isPaused = false
     }
 
     func stop() {
-        link?.invalidate()
-        link = nil
+        link?.isPaused = true
         tick = nil
     }
 
@@ -272,10 +282,14 @@ struct HoldTiming {
     private var slowest: CFTimeInterval = 0
     private var frames = 0
     private var releasedAt: CFTimeInterval?
+    /// The slowest trail draw of the hold, in seconds, noted by the overlay.
+    static var slowestDraw: CFTimeInterval = 0
+    static var measuring: Bool { on }
 
     mutating func began(at time: CFTimeInterval) {
         guard Self.on else { return }
         self = HoldTiming()
+        Self.slowestDraw = 0
         began = time
     }
 
@@ -301,7 +315,7 @@ struct HoldTiming {
     mutating func captureSent(at time: CFTimeInterval) {
         guard Self.on, let began else { return }
         let ms = { (value: CFTimeInterval?) in value.map { String(format: "%.1f", ($0) * 1000) } ?? "-" }
-        Pipe.send(.log("timing pointer-shows \(ms(firstFrame.map { $0 - began })) trail-shows-after-threshold \(ms(trailFrame.flatMap { frame in trailAt.map { frame - $0 } })) frames \(frames) slowest-frame \(ms(slowest)) release-to-capture \(ms(releasedAt.map { time - $0 }))"))
+        Pipe.send(.log("timing pointer-shows \(ms(firstFrame.map { $0 - began })) trail-shows-after-threshold \(ms(trailFrame.flatMap { frame in trailAt.map { frame - $0 } })) frames \(frames) slowest-frame \(ms(slowest)) slowest-draw \(ms(Self.slowestDraw)) release-to-capture \(ms(releasedAt.map { time - $0 }))"))
         self.began = nil
     }
 }

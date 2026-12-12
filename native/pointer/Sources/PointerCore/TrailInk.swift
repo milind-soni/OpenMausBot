@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// How a trail is drawn, live and on the picture: a red-to-amber line that fades in from where it began, over a soft
-/// glow, with a dot where it started.
+/// glow. Its colour says which way it went: red where it began, amber where it was let go.
 public enum TrailInk {
     public struct Color: Equatable, Sendable {
         public var red: Double
