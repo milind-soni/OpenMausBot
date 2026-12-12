@@ -11,6 +11,7 @@ import type { RequestAuth } from "./request-auth.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createWorkspaceSkillsRoutes } from "./routes/workspace-skills.ts";
 import { zipFolder } from "./share-zip.ts";
+import { SKILL_FOLDER_LIMITS } from "./skill-folder.ts";
 import { createWorkspaceSkill, duplicateWorkspaceSkill, listWorkspaceSkillsSnapshot, updateWorkspaceSkill, workspaceSkillsForBot } from "./workspace-skills.ts";
 
 type Files = Record<string, string>;
@@ -195,6 +196,16 @@ describe("importing a plugin folder", () => {
       expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("release-kit/hooks/hooks.json") });
       expect(answer.plugin).toBeUndefined();
     }
+    expect(names()).toEqual([]);
+  });
+
+  it("refuses a zip with more files than it reads, instead of reviewing only the first ones", async () => {
+    const { ".claude-plugin/plugin.json": last, ...rest } = PLUGIN;
+    const extra = Object.fromEntries(Array.from({ length: SKILL_FOLDER_LIMITS.files * 4 }, (_, i) => [`skills/tagger/assets/${i}.txt`, "x"]));
+    const answer = await send("/import", "POST", asZip({ ...rest, ...extra, ".claude-plugin/plugin.json": last! }));
+
+    expect(answer).toMatchObject({ status: 422, error: expect.stringContaining("too many files") });
+    expect(answer.plugin).toBeUndefined();
     expect(names()).toEqual([]);
   });
 
