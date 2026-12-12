@@ -25,6 +25,10 @@ describe("PageBoundary", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(host.textContent).toContain("This page hit an error.");
     expect(host.textContent).toContain("desktop.shown is not a function");
+    // Where it broke: the fixed area and the failing component's name, and no address of its file.
+    const where = host.querySelector("[data-crash-where]")?.textContent ?? "";
+    expect(where).toMatch(/^Where: \S+ · Broken$/);
+    expect(where).not.toMatch(/[/\\:]\S/);
     expect(host.querySelector("button")?.textContent).toBe("Reload");
     root.unmount();
     host.remove();

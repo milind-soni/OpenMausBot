@@ -152,7 +152,7 @@ function resolveDay(day: DayWord | null, clock: [number, number] | null, now: nu
   return candidate > now ? candidate : on(addDays(today, ahead + 7));
 }
 
-const EXACT = /^(\d{4})-(\d{2})-(\d{2})[t ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(z|[+-]\d{2}:?\d{2})?$/;
+const EXACT = /^(\d{4})-(\d{2})-(\d{2})[t ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(z|[+-]\d{2}:?\d{2})?$/;
 
 /** The time `when` names, in `zone` where it names a wall-clock time; an error the bot can act on otherwise. */
 export function parseWhen(when: string, now: number, zone: string): WhenResult {
@@ -160,11 +160,12 @@ export function parseWhen(when: string, now: number, zone: string): WhenResult {
   if (!text) return { ok: false, error: WHEN_HELP };
   const exact = EXACT.exec(text);
   if (exact) {
-    const [, y, mo, d, h, mi, s, offset] = exact;
+    const [, y, mo, d, h, mi, s, fraction, offset] = exact;
     if (!realDate(Number(y), Number(mo), Number(d)) || Number(h) > 23 || Number(mi) > 59 || Number(s ?? 0) > 59) return { ok: false, error: WHEN_HELP };
+    const milliseconds = Number((fraction ?? "").padEnd(3, "0").slice(0, 3));
     const at = offset
-      ? Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s ?? "00"}${offset === "z" ? "Z" : offset.length === 5 ? `${offset.slice(0, 3)}:${offset.slice(3)}` : offset}`)
-      : zonedInstant({ year: Number(y), month: Number(mo), day: Number(d), hour: Number(h), minute: Number(mi) }, zone);
+      ? Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s ?? "00"}${fraction ? `.${fraction}` : ""}${offset === "z" ? "Z" : offset.length === 5 ? `${offset.slice(0, 3)}:${offset.slice(3)}` : offset}`)
+      : zonedInstant({ year: Number(y), month: Number(mo), day: Number(d), hour: Number(h), minute: Number(mi) }, zone) + Number(s ?? 0) * 1_000 + milliseconds;
     return Number.isFinite(at) ? { ok: true, at } : { ok: false, error: WHEN_HELP };
   }
   const relative = /^(?:in |after )(.+)$/.exec(text)?.[1] ?? (/\bfrom now$/.test(text) ? text : null);
