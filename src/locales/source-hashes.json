@@ -12941,7 +12941,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -36203,7 +36205,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -50188,7 +50206,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -63208,7 +63242,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -76954,7 +77004,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -89376,7 +89442,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -96396,7 +96464,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -104614,7 +104684,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -112884,7 +112956,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -126564,7 +126638,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -135301,7 +135391,9 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -148339,7 +148431,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -151025,7 +151133,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -164838,7 +164962,23 @@
       "native.placeMove.unreachableHere": "8985c245281b22b3abd6cd7ff09fc1c7b4854047fa75da97af54c889d5386525",
       "placeMove.relay.carries": "d0c165ad7b959bc85ff854038bf0dcb86a7be8867c664c704f84aa221be7f9f6",
       "placeMove.relay.webhooksOff": "32080af20796638602227b86320b216d13a081282c568c33251ae7b4eab7aad7",
-      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf"
+      "placeMove.line.failedRelay": "576ca5ae8f0033d0f62d82e6b6ca388d98bd28024670495d7a6282c057a55ddf",
+      "hostedMcp.partner": "29035e784f9305c0eb62aa33662b296306f6a77bedaca7c67f2e3432dd43ace2",
+      "hostedMcp.signUp": "df493ebd414dd34c89f65714bed085cf124dfd7e6bb96ad608cb4b386c37fad8",
+      "adplug.description": "4479dac59e3a20a627b5d48df7ef2931d6ae08952ce0bf0ef55a2bd0b053c2e6",
+      "adplug.notice": "72e4f57ea714f2978edb12f1e959258b758a658b07e5ec3c813204c81c401ecf",
+      "adplugGoogleAds.description": "c37346345eed1366add6ccc14062778e22c98e587e02cc2008eca55807cb2c99",
+      "adplugGoogleAds.notice": "5663285b540c5bf7fed92d64dbd61f181ec72c06c2d85f79daa3e06189fd8f79",
+      "adplugLinkedinAds.description": "644b6126427a73067ebb187678de8ede2728b090093f8c46c55481456ad382cf",
+      "adplugLinkedinAds.notice": "1d2fffc4d18870cd44ce2a2747ea9912e44f89bc6d2f7677c85dad8e73cc7592",
+      "adplugMerchantCenter.description": "9245e10e2301af12f9da2283566d7765d4be1e89d2c78d0d282d8ce2a805c405",
+      "adplugMerchantCenter.notice": "356ab4eea7da2b96b50d2cc42675bac1c99680b3e09d2c2ad45395743d036e9a",
+      "adplugSearchConsole.description": "41f5a17b53c9ae1275090746838806a1c7685c97db2f908f2769df9f81851a77",
+      "adplugSearchConsole.notice": "d68b3ee79ab3a7f358eb1aaa775eb35771f05de5d4c596560f1369c4ceb78af4",
+      "adplugGoogleAnalytics.description": "54a287f83ca1a2a4ff0de90b96fe631b5b419a5ac3f300b6e357843cb81dfe90",
+      "adplugGoogleAnalytics.notice": "5860289875b5eb69f5ad8a512829cfea4a51744ed77e50e5681529afbd21db52",
+      "adplugHubspot.description": "379fdb0b244723256745062373bbfb596367444b1c0cb814fa677fdf4eafe631",
+      "adplugHubspot.notice": "2bd89562d52f98aa78960cd933a86c0faaf7c83d6299103a1c3d9bed304afa9c"
     }
   }
 }

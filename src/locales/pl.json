@@ -55,6 +55,8 @@
   "hostedMcp.setupFailed": "Nie udało się dodać {service}. Odśwież i spróbuj ponownie.",
   "hostedMcp.testFailed": "Zalogowano, ale nie udało się wczytać narzędzi {service}: {reason} Połącz ponownie, aby spróbować jeszcze raz.",
   "hostedMcp.loadingTools": "Zalogowano. Wczytywanie narzędzi {service}…",
+  "hostedMcp.partner": "Partner",
+  "hostedMcp.signUp": "Nie masz konta? Zarejestruj się",
   "postiz.description": "Twórz szkice, planuj i publikuj posty w mediach społecznościowych z Postiz.",
   "postiz.connect": "Połącz Postiz",
   "postiz.reconnect": "Połącz Postiz ponownie",
