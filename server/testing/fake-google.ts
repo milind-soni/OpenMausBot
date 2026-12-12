@@ -11,6 +11,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 
 import { GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../../shared/google-mcp.ts";
+import { GOOGLE_APP_SCOPES } from "../../shared/google-mcp-app.ts";
 import type { GoogleSignIn } from "../mcp-oauth-google.ts";
 
 export interface FakeGoogleOptions {
@@ -205,6 +206,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       services,
       accountUrl: GOOGLE_ACCOUNT_URL,
       app: options.builtIn ?? { clientId: "", clientSecret: "" },
+      appScopes: GOOGLE_APP_SCOPES,
       issuer: (issuer: string | undefined) => issuer?.replace(/\/+$/, "") === origin,
     },
     close: () => new Promise<void>((resolve) => {
