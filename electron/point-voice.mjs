@@ -59,8 +59,11 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
     const recorded = current.recorded;
     if (!recorded || current.dropped || recorded.seconds < SHORTEST_SECONDS || current.capture === null) { remove(current.file); return; }
     if (current.installing) {
-      const timeout = new Promise((resolve) => setTimer(() => resolve(false), INSTALL_WAIT_MS));
-      if (!(await Promise.race([current.installing, timeout])) && !models.inUse()) { remove(current.file); return; }
+      let timer;
+      const timeout = new Promise((resolve) => { timer = setTimer(() => resolve(false), INSTALL_WAIT_MS); });
+      const installed = await Promise.race([current.installing, timeout]);
+      clearTimer(timer);
+      if (!installed && !models.inUse()) { remove(current.file); return; }
     }
     const said = await hear(current.file, recorded.start, current.capture.helperId);
     if (said?.text && !closed) onWords(current.capture.number, said);

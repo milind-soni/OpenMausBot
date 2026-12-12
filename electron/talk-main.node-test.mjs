@@ -86,7 +86,7 @@ test("every list of the app's windows leaves the talk box out", () => {
 });
 
 test("main hands the talk wiring its speech sinks, this computer's own server and window, and closes it first on quit", () => {
-  assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy \},/);
+  assert.match(main, /const talk = installTalk\(\{ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech: nativeActions\.appleSpeech,\s*windowsSpeech: nativeActions\.windowsSpeech,\s*speech: \{ start: startSpeech, stop: stopSpeech, finish: finishSpeech, busy: speechBusy, micStatus: speechMicStatus \}, userData: app\.getPath\("userData"\),/);
   assert.match(main, /packaged: app\.isPackaged, devUrl: DEV_URL, nativeImage, iconPath: APP_ICON, openLink: queueChatLink, reveal: revealForLink, log: slog, t: nativeT, privacySettings, openExternal: url => void shell\.openExternal\(url\), systemPreferences \}\);/);
   assert.match(main, /talk\.start\(\{ globalShortcut, screen, prefs: desktopPrefs, remote: \(\) => Boolean\(desktopRemoteAccess\), away: \(\) => homeWindow\.current\(\)\.kind !== "computer", starting: \(\) => !serverReady, localRequest: localServerRequest, dataDir: \(\) => runningDataDir, origin: rendererOrigin \}\);/);
   assert.match(main, /app\.on\("before-quit", \(e\) => \{\s*talk\.close\(\);/);
@@ -110,7 +110,7 @@ test("every microphone channel answers only this computer's page; a call can be 
   const { guards, handlers } = harness();
   assert.deepEqual(Object.fromEntries(guards), {
     "speech:start": "localOnly", "speech:stop": "localOnly", "speech:finish": "localOnly",
-    "talk-shortcut:state": "localOnly", "talk-shortcut:set": "localOnly", "point-and-ask:state": "localOnly", "point-and-ask:set": "localOnly", "call:active": "localOrHome",
+    "talk-shortcut:state": "localOnly", "talk-shortcut:set": "localOnly", "point-and-ask:state": "localOnly", "point-and-ask:set": "localOnly", "point-voice": "localOnly", "call:active": "localOrHome",
   });
   assert.deepEqual([...handlers.keys()], [...guards.keys()]);
 });

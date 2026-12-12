@@ -23,7 +23,7 @@ const CAPTURE = {
 };
 
 test("the helper's lines become events; anything else is dropped", () => {
-  assert.deepEqual(parsePointerLine(line({ type: "ready", protocol: 2, accessibility: true, screenRecording: false })), { type: "ready", accessibility: true, screenRecording: false });
+  assert.deepEqual(parsePointerLine(line({ type: "ready", protocol: 3, accessibility: true, screenRecording: false })), { type: "ready", accessibility: true, screenRecording: false });
   assert.equal(parsePointerLine(line({ type: "ready", protocol: 1, accessibility: true })), null, "a helper from before captures is not spoken to");
   assert.deepEqual(parsePointerLine(line({ type: "triple-tap" })), { type: "triple-tap" });
   assert.deepEqual(parsePointerLine(line({ type: "cancel", reason: "key" })), { type: "cancel", reason: "key" });
@@ -353,7 +353,7 @@ test("a capture lands in the input under it in the app's own session; more captu
   const h = harness();
   h.point.start();
   await settle();
-  h.helper().say({ type: "ready", protocol: 2, accessibility: true, screenRecording: true });
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
   assert.equal(h.point.state().accessibility, true);
   const card = h.card();
   assert.equal(card.url, "http://127.0.0.1:8799/point");
@@ -571,7 +571,7 @@ test("an input whose page has not drawn stays hidden, and a page stuck that way 
   await settle();
   const card = h.card();
   card.webContents.emit("did-finish-load");
-  h.helper().say({ type: "ready", protocol: 2, accessibility: true, screenRecording: false });
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: false });
   h.helper().say(CAPTURE);
   assert.equal(card.visible, false, "an empty window is never shown");
   h.clock.timers.find(timer => timer.ms === 5_000).run();
