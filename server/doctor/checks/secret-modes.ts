@@ -16,6 +16,8 @@ export const SECRET_FILES = [
   EMAIL_KEY_FILE, EMAIL_FILE,
   // Plaintext OAuth tokens for the MCP servers a person signed in to.
   "mcp-oauth.json",
+  // The same sign-ins sealed by the packaged desktop app.
+  "mcp-oauth.sealed",
   // A "Sign in with Boat" connection, where the app is run from source.
   "boat-sign-in.json",
 ] as const;

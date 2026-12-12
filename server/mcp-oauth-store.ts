@@ -1,9 +1,7 @@
 // Kept apart from config.json so a pasted or exported config never carries a token; a token never follows its entry to another URL.
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { z } from "zod";
 
-import { writeFileAtomic } from "./atomic.ts";
+import { DESKTOP_SIGN_IN_SEAL, signInBacking, type SignInBacking, type SignInSeal } from "./mcp-oauth-sealed.ts";
 
 const tokensSchema = z.object({
   access: z.string().min(1),
@@ -54,10 +52,13 @@ export function parseMcpOAuthRecord(value: unknown): McpOAuthRecord | null {
 }
 
 export class McpOAuthStore {
-  private readonly file: string;
+  private readonly backing: SignInBacking<StoreFile>;
 
-  constructor(file: string) {
-    this.file = file;
+  constructor(file: string, seal: SignInSeal = DESKTOP_SIGN_IN_SEAL) {
+    this.backing = signInBacking(file, seal, (raw) => {
+      const parsed = fileSchema.safeParse(raw);
+      return parsed.success ? parsed.data : null;
+    });
   }
 
   get(name: string, url: string): McpOAuthRecord | undefined {
@@ -108,18 +109,12 @@ export class McpOAuthStore {
     this.write(data);
   }
 
-  // Read through on every call: another process may have changed the file.
+  // Read through on every call: the file is the only copy, so no store over it ever acts on a stale one.
   private read(): StoreFile {
-    try {
-      const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
-      if (parsed.success) return parsed.data;
-    } catch {
-    }
-    return { servers: {}, spentRefresh: {} };
+    return this.backing.load() ?? { servers: {}, spentRefresh: {} };
   }
 
   private write(data: StoreFile): void {
-    mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(this.file, JSON.stringify(data, null, 2), { mode: 0o600 });
+    this.backing.save(data);
   }
 }
