@@ -5,7 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_ROOM_CSS, TABS_ROOM_MAX_HEIGHT, TABS_ROOM_MIN_WIDTH, collapsedTabsRoom, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_LOADING_GRACES, TABS_ROOM_CSS, TABS_ROOM_MAX_HEIGHT, TABS_ROOM_MIN_WIDTH, collapsedTabsRoom, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
 import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
@@ -597,8 +597,8 @@ test("a switch of place never blinks the tabs: the next document's bar, squeezed
     w.ask("rail:draws-frame", true, 40);
     w.ask("rail:tabs", { x: 80, width: 1, height: 40 });
     w.ask("rail:tabs", { x: 80, width: 0, height: 40 });
-    t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
-    assert.deepEqual(w.rail.tabs(), { x: 80, width: 440, height: 40 }, "its bar said it has a room: no few seconds run out, and no rail at the edge");
+    t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+    assert.deepEqual(w.rail.tabs(), { x: 80, width: 440, height: 40 }, "its bar said it has a room: the tabs wait for it to hear of the places");
     w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
   }
   assert.deepEqual([...new Set(bounds.map((b) => JSON.stringify(b)))], [JSON.stringify({ x: 80, y: 0, width: 440, height: 40 })], "ten switches, and the tabs never moved");
@@ -635,21 +635,74 @@ test("a room squeezed to nothing is taken as it is with one place, and in a wind
   first.win.emit("closed");
 });
 
-test("a document still loading has said nothing yet: the tabs and the traffic lights wait for it, then have its few seconds", (t) => {
+test("a document still loading gets its few seconds again, at most TABS_LOADING_GRACES times in all: tabs left over a page that never says take no clicks", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(TABS_LOADING_GRACES, 3);
+  const w = world();
+  w.rail.attach(w.win);
+  w.ask("rail:draws-frame", true, 40);
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.isLoadingMainFrame = () => true;
+  w.page.emit("did-navigate");
+  w.ask("rail:draws-frame", true, 40);
+  const lights = w.win.lights.length;
+  for (let i = 1; i < TABS_LOADING_GRACES; i++) t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+  assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.win.lights.length], [{ x: 80, width: 440, height: 40 }, true, lights], "a slow page: nothing moves while it loads");
+  t.mock.timers.tick(1);
+  assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.rail.shown(), w.page.told.at(-1)], [null, true, true, CHROME_RAIL_WIDTH], "a page that drew its bar but never its room, still loading at the cap (one request never answers): the rail at the edge");
+  w.win.emit("closed");
+  const quiet = world();
+  quiet.rail.attach(quiet.win);
+  quiet.ask("rail:draws-frame", true, 40);
+  quiet.page.isLoadingMainFrame = () => true;
+  quiet.page.emit("did-navigate");
+  for (let i = 1; i < TABS_LOADING_GRACES; i++) t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.equal(quiet.rail.framed(), true, "a page that has said nothing, still loading: framed meanwhile");
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.equal(quiet.rail.framed(), false, "and at the cap, the traffic lights go back where an older page left room for them");
+  quiet.win.emit("closed");
+  const loaded = world();
+  loaded.rail.attach(loaded.win);
+  loaded.ask("rail:draws-frame", true, 40);
+  loaded.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  let loading = true;
+  loaded.page.isLoadingMainFrame = () => loading;
+  loaded.page.emit("did-navigate");
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  loading = false;
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.deepEqual([loaded.rail.tabs(), loaded.rail.framed()], [null, false], "loaded, and its few seconds passed with nothing said: an older page's window");
+  loaded.win.emit("closed");
+});
+
+test("the tabs leave stale bounds at once: for the room a loading page says, or a bar it says has none", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const w = world();
   w.rail.attach(w.win);
   w.ask("rail:draws-frame", true, 40);
   w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
-  let loading = true;
-  w.page.isLoadingMainFrame = () => loading;
+  w.page.isLoadingMainFrame = () => true;
   w.page.emit("did-navigate");
-  const lights = w.win.lights.length;
-  t.mock.timers.tick(RAIL_OFFER_GRACE_MS * 3);
-  assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.win.lights.length], [{ x: 80, width: 440, height: 40 }, true, lights], "a slow page: nothing moves while it loads");
-  loading = false;
-  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
-  assert.deepEqual([w.rail.tabs(), w.rail.framed()], [null, false], "loaded, and its few seconds passed with nothing said: an older page's window");
+  w.ask("rail:tabs", { x: 96, width: 300, height: 40 });
+  assert.deepEqual(w.made[0].bounds, { x: 96, y: 0, width: 300, height: 40 }, "a real room, still loading: taken at once");
+  for (const height of [undefined, 28]) {
+    w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+    w.page.emit("did-navigate");
+    w.ask("rail:draws-frame", true, height);
+    assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.page.told.at(-1)], [null, true, CHROME_RAIL_WIDTH], `a bar of a release before the tabs (height ${height}): the rail at the edge at once`);
+  }
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.emit("did-navigate");
+  w.ask("rail:tabs", null);
+  assert.deepEqual([w.rail.tabs(), w.page.told.at(-1)], [null, CHROME_RAIL_WIDTH], "a page that says it has no room: at once");
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.emit("did-navigate");
+  w.ask("rail:tabs", { x: 80, width: 1, height: 40 });
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+  assert.deepEqual(w.rail.tabs(), { x: 80, width: 440, height: 40 }, "a bar squeezed to nothing: held while it hears of the places");
+  t.mock.timers.tick(1);
+  assert.deepEqual([w.rail.tabs(), w.page.told.at(-1)], [null, CHROME_RAIL_WIDTH], "one that never widens: the rail at the edge, not dead tabs over its bar");
   w.win.emit("closed");
 });
 

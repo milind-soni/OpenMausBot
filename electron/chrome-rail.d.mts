@@ -1,6 +1,7 @@
 export declare const CHROME_RAIL_WIDTH: number;
 export declare const CHROME_RAIL_PATH: string;
 export declare const RAIL_OFFER_GRACE_MS: number;
+export declare const TABS_LOADING_GRACES: number;
 export declare const TABS_ROOM_CSS: string;
 export declare const TABS_ROOM_MAX_HEIGHT: number;
 /** Where the places sit as tabs in the top bar of the page beside the rail: from its left, how wide and how tall. The page
