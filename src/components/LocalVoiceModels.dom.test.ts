@@ -19,7 +19,8 @@ let state: VoiceState;
 let asked: Array<[string, string | null | undefined]>;
 
 async function render(advanced: boolean) {
-  await act(async () => { root.render(createElement(SettingsLook.Provider, { value: true }, createElement(SettingsGroup, { label: "Speech to text" }, createElement(SettingsRows, null, createElement(LocalVoiceModels, { advanced }))))); });
+  await act(async () => { root.render(createElement(SettingsLook.Provider, { value: true },
+    createElement(SettingsGroup, { label: "Speech to text", children: createElement(SettingsRows, { children: createElement(LocalVoiceModels, { advanced }) }) }))); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 const rows = () => [...host.querySelectorAll("[data-setting-row]")].map((row) => (row as HTMLElement).textContent ?? "");
