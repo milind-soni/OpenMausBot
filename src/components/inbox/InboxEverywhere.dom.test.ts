@@ -120,13 +120,14 @@ describe("the Inbox row", () => {
     expect(document.querySelector("[data-inbox-running]")).toBeNull();
   });
 
-  it("marks unread activity alone with the accent dot on the Simple icon, no count", async () => {
+  it("marks unread activity alone by lighting the Simple icon in full ink, no count and no dot", async () => {
     const result: InboxRow = { id: "line-result", kind: "result", tab: "info", unread: true, at: AT - 2, from: news.from, origin: news.origin, text: "The report is ready." };
     setInboxView(placeView([result]));
     await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: false }));
     expect(inboxButton()!.hasAttribute("data-inbox-activity")).toBe(true);
     expect(document.querySelector("[data-inbox-count]")).toBeNull();
-    expect(inboxButton()!.querySelector(".bg-accent")).not.toBeNull();
+    expect(inboxButton()!.classList.contains("text-ink")).toBe(true);
+    expect(inboxButton()!.querySelector(".bg-accent")).toBeNull();
   });
 
   it("keeps the row's green working dot on the Simple icon while any bot is at work", async () => {
