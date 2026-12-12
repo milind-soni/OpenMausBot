@@ -103,8 +103,6 @@ export const isWorking = (task: Pick<Task, "activity" | "busy">): boolean => tas
 const isWaitingOnTeammate = (task: Pick<Task, "waitingForTeammates">): boolean =>
   task.waitingForTeammates === true;
 
-/** A start_thread helper reports back to the conversation that opened it, so its own work never lifts it out of the helper
- * group: only being open, asking the person, or being unread does. */
 const needsPerson = (task: ThreadRowTask, activeId: string) =>
   task.threadId === activeId || task.activity === "waiting-on-you" || Boolean(task.unread);
 

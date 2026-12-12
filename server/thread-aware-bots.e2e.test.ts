@@ -452,7 +452,11 @@ describe("start_thread on another model, reporting back", () => {
     try {
       const token = await heldTurn(pm, "Research lenses in the background.");
       const bare = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", helper: true }, token);
-      expect([bare.status, bare.body.error]).toEqual([400, "helper works only with report_back true, on yourself. Add report_back, or leave helper out."]);
+      const refusal = "helper works only with report_back true, on yourself, outside folders. Add report_back and leave folder out, or leave helper out.";
+      expect([bare.status, bare.body.error]).toEqual([400, refusal]);
+      expect((await api("POST", `/api/bots/${pm.id}/projects`, { name: "Lenses" })).status).toBe(201);
+      const filed = await api("POST", "/api/internal/threads", { title: "Research: lenses", message: "go", reportBack: true, helper: true, folder: "lenses" }, token);
+      expect([filed.status, filed.body.error]).toEqual([400, refusal]);
       expect((await botState(pm.id)).tasks).toHaveLength(1);
 
       const opened = await api("POST", "/api/internal/threads",
