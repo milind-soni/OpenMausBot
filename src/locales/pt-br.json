@@ -11144,6 +11144,8 @@
   "serverError.mcp.addressAsText": "Envie o endereço do servidor MCP como texto.",
   "serverError.mcp.addressChanged": "O endereço do servidor MCP mudou. Recarregue o servidor e tente novamente.",
   "serverError.attachment.alreadyInMessage": "Este arquivo já está em uma mensagem, então ele será mantido.",
+  "serverError.attachment.storageFull": "o armazenamento de anexos está cheio (limite de {limit})",
+  "serverError.attachment.storageFullClear": "o armazenamento de anexos está cheio (limite de {limit}). Apague anexos antigos em Configurações → Dados → Armazenamento (aparece no Modo avançado; a opção fica no fim das Configurações).",
   "routines.server.backupSignedOut": "Começando novamente na IA reserva: a IA deste bot está sem login",
   "routines.server.busyTooLong": "Não rodou: o bot ficou ocupado por mais de {minutes} minutos",
   "routines.server.overLimit": "Interrompida: esta execução passou do limite de {hours} horas",
