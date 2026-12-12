@@ -25,7 +25,8 @@ export function recentlySettledText(r: Json): string {
     const who = typeof row.botName === "string" && row.botName ? `@${peerName(row.botName)}` : String(row.botId ?? "a teammate");
     const finished = typeof row.finishedAt === "number" ? `, finished ${new Date(row.finishedAt).toISOString()}` : "";
     const preview = typeof row.resultPreview === "string" && row.resultPreview ? ` — ${row.resultPreview}` : "";
-    return `- ${String(row.id)} → ${who}: ${String(row.status)}${finished}${preview}`;
+    const outcome = typeof row.outcome === "string" && row.outcome ? ` (${row.outcome})` : "";
+    return `- ${String(row.id)} → ${who}: ${String(row.status)}${outcome}${finished}${preview}`;
   });
   return `\n\nRecently settled assignments (${rows.length}):\n${lines.join("\n")}\nUse assignment_status with an id for the full result.`;
 }
