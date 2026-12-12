@@ -63,6 +63,8 @@ const workspaceEntrySchema = z.object({
   scope: scopeSchema.default({ allBots: true, departments: [], bots: [] }),
   botOff: z.array(z.string()).default([]),
   warnings: z.array(z.string()).default([]),
+  // An older version drops this field and keeps the skill as a loose one.
+  plugin: z.object({ name: z.string(), version: z.string().optional() }).optional().catch(undefined),
 });
 
 type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
@@ -227,6 +229,7 @@ function workspaceItemFromEntry(entry: WorkspaceEntry, dataDir: string, usage?: 
     files: files.includes("SKILL.md") ? files : ["SKILL.md", ...files],
     diskPath: dir,
     importedAt: entry.importedAt,
+    ...(entry.plugin ? { plugin: entry.plugin } : {}),
     ...(usage ? { usageCount: usage.uses, lastUsedAt: usage.lastUsedAt } : {}),
   };
 }
@@ -348,6 +351,7 @@ export function installWorkspaceSkillFolder(input: {
   scope?: Partial<SkillScope>;
   autoEnableClean?: boolean;
   renameOnCollision?: boolean;
+  plugin?: { name: string; version?: string };
   dataDir?: string;
 }): WorkspaceSkillItem | { error: string } {
   const dataDir = input.dataDir ?? DATA_DIR;
@@ -389,6 +393,7 @@ export function installWorkspaceSkillFolder(input: {
       enabled: (input.autoEnableClean ?? true) && warnings.length === 0,
       scope: normalizeSkillScope(input.scope ?? ALL_BOTS_SCOPE),
       botOff: [],
+      ...(input.plugin ? { plugin: input.plugin } : {}),
       warnings,
     };
     index[name] = entry;
@@ -492,6 +497,7 @@ export function duplicateWorkspaceSkill(
       sha256: sha256Hex(nextMd),
       scope: targetScope ? normalizeSkillScope(targetScope) : normalizeSkillScope(entry.scope),
       botOff: [],
+      plugin: undefined,
       importedAt: new Date().toISOString(),
     };
     index[nextName] = nextEntry;
@@ -510,6 +516,35 @@ export function deleteWorkspaceSkill(name: string, dataDir: string = DATA_DIR): 
   writeWorkspaceIndex(index, dataDir);
   rmSync(workspaceSkillDir(name, dataDir), { recursive: true, force: true });
   return { ok: true };
+}
+
+const pluginSkillNames = (index: Record<string, WorkspaceEntry>, plugin: string): string[] =>
+  Object.keys(index).filter((name) => index[name]!.plugin?.name === plugin);
+
+export function isPluginInstalled(plugin: string, dataDir: string = DATA_DIR): boolean {
+  return pluginSkillNames(readWorkspaceIndex(dataDir), plugin).length > 0;
+}
+
+/** Every skill a plugin brought, off or back on for one bot. A skill that is off for every bot stays off. */
+export function togglePluginForBot(plugin: string, botId: string, enabled: boolean, dataDir: string = DATA_DIR): boolean {
+  const index = readWorkspaceIndex(dataDir);
+  const names = pluginSkillNames(index, plugin);
+  for (const name of names) {
+    const others = index[name]!.botOff.filter((id) => id !== botId);
+    index[name]!.botOff = enabled ? others : [...others, botId].sort();
+  }
+  if (names.length) writeWorkspaceIndex(index, dataDir);
+  return names.length > 0;
+}
+
+/** Removes the skills the plugin brought, and no others. */
+export function deletePlugin(plugin: string, dataDir: string = DATA_DIR): boolean {
+  const index = readWorkspaceIndex(dataDir);
+  const names = pluginSkillNames(index, plugin);
+  for (const name of names) delete index[name];
+  if (names.length) writeWorkspaceIndex(index, dataDir);
+  for (const name of names) rmSync(workspaceSkillDir(name, dataDir), { recursive: true, force: true });
+  return names.length > 0;
 }
 
 function safeRelativeFilePath(filePath: string): string | null {

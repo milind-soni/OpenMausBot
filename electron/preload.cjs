@@ -418,6 +418,10 @@ const bridge = {
       ...(typeof change?.key === "string" ? { key: change.key } : {}),
     }),
   },
+  ...(process.platform === "darwin" ? { pointAndAsk: {
+    state: () => ipcRenderer.invoke("point-and-ask:state"),
+    set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
+  } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);
@@ -981,6 +985,11 @@ const bridge = {
       return () => { languageListeners.delete(listener); };
     },
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
+  },
+  /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
+  pointCaptures: (cb) => { if (!isLocalPage) return () => {};
+    const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
+    ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },
 };
 

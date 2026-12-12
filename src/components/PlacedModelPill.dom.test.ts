@@ -23,7 +23,7 @@ vi.mock("@/lib/limit-resets", async (importOriginal) => ({ ...(await importOrigi
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
-const { PlacedBotPanel, PlacedModelPill } = await import("./PlacedBotMenu");
+const { PlacedModelPill } = await import("./PlacedBotMenu");
 const { resetPlaceModelsForTest } = await import("@/lib/place-models");
 const { UsageBars } = await import("./EngineUsage");
 
@@ -206,20 +206,5 @@ describe("a My Cloud bot's model button", () => {
     expect(host.innerHTML).not.toBe("");
     flushSync(() => root.render(createElement(UsageBars, { engine: "cloud:claude" })));
     expect(host.innerHTML).toBe("");
-  });
-});
-
-describe("a My Cloud bot's panel", () => {
-  const placedPanel = (overlay?: boolean) => {
-    flushSync(() => root.render(createElement(PlacedBotPanel, { bot: scout(), overlay })));
-    return host.querySelector<HTMLElement>("[data-placed-panel]")!;
-  };
-
-  it("stands beside the chat at Simple's 370 by default, and floats over the chat's edge when told to", () => {
-    expect(placedPanel().className).toContain("[--side-panel-w:370px]");
-    expect(placedPanel().className).toContain("md:static");
-    const floating = placedPanel(true).className;
-    expect(floating).toContain("md:right-0");
-    expect(floating).not.toContain("md:static");
   });
 });

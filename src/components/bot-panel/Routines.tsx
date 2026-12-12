@@ -7,6 +7,7 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { routineFinished, routineScheduleState } from "@/lib/routine-display";
 import type { Routine } from "@/lib/routines";
 import { scheduleLabel } from "@/lib/schedule-label";
+import { isPlaceId } from "@/lib/place-chat";
 import type { Bot } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { RoutineEditor } from "../RoutinesPage";
@@ -21,7 +22,7 @@ type Editing = Routine | "new" | null;
 
 function BotRoutineEditor({ bot, editing, onClose }: { bot: Bot; editing: Editing; onClose: () => void }) {
   if (!editing) return null;
-  return <RoutineEditor key={bot.id} routine={editing === "new" ? undefined : editing} bots={[bot]} lockedBotId={bot.id} onClose={onClose} />;
+  return <RoutineEditor key={bot.id} routine={editing === "new" ? undefined : editing} bots={[bot]} lockedBotId={bot.id} routinesOnly={isPlaceId(bot.id)} onClose={onClose} />;
 }
 
 function useToggleRoutine() {
@@ -130,7 +131,7 @@ export function RoutinesPage({ bot, derived, adding = false, onAdding }: {
             error={state.routinesLoadState === "error"}
             unreadable={state.config?.routinesUnreadable}
             onOpen={setEditing}
-            onLogs={(routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
+            onLogs={isPlaceId(bot.id) ? undefined : (routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
             onToggle={toggle}
           />}
       <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>

@@ -32,6 +32,11 @@ import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 export const CHROME_RAIL_WIDTH = 36;
 export const CHROME_RAIL_PATH = "/rail";
+/** The tabs' view lies over the page's top bar, which drags the window, and macOS gives a press there to the drag, not
+ * to the view. A page from 0.1.203 on leaves its tabs' room out of the drag itself; a Cloud or server still on 0.1.202
+ * doesn't, so the window does it for every document beside the rail. */
+export const TABS_ROOM_CSS = "[data-window-drag] [data-frame-tabs-room] { -webkit-app-region: no-drag !important; }";
+
 /** The tallest room for the tabs a page may ask for, in its own pixels: a top bar, never a cover for the page. */
 export const TABS_ROOM_MAX_HEIGHT = 48;
 
@@ -222,7 +227,10 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       win.on("resize", layout);
       const contents = win.webContents;
       // Each new document is told again, once it is ready.
-      contents.on("dom-ready", () => { if (shown) tellPage(); });
+      contents.on("dom-ready", () => {
+        void contents.insertCSS?.(TABS_ROOM_CSS)?.catch?.((error) => log(`chrome rail: ${error?.message ?? error}`));
+        if (shown) tellPage();
+      });
       contents.on("did-navigate", nextDocument);
       contents.on("render-process-gone", nextDocument);
       // Electron 43 reports an error page that replaced the document here, not as did-navigate.

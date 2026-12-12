@@ -310,6 +310,23 @@ describe("routine editor", () => {
     expect(html).toMatch(/<input type="checkbox" aria-label="Also run when MausBot starts"[^>]*checked[^>]*>/);
   });
 
+  it("shows a saved phone alert line when the simple editor opens, saves a changed one, and clears an emptied one", () => {
+    const withLine = { ...routine, pushLine: "Morning brief is ready" };
+    expect(editor(routine)).toContain('aria-expanded="false"');
+    expect(editor(withLine)).toMatch(/Words for the phone alert<input[^>]*value="Morning brief is ready"/);
+    expect(editor({ ...withLine, deliver: "brief" })).not.toContain("Words for the phone alert");
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine: withLine }, bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn() };
+    fixture.values = [];
+    for (const [typed, sent] of [[" Brief is in ", "Brief is in"], ["  ", null]] as const) {
+      const input = capture(() => EventEditor(props)).find(named("RoutinePushLineField"))!;
+      (input.props.onChange as (value: string) => void)(typed);
+      click(buttons(capture(() => EventEditor(props))).get("Save"));
+      const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+      expect(JSON.parse(init.body).pushLine).toBe(sent);
+      fixture.values = [];
+    }
+  });
+
   it("offers Remember the last run for a repeating routine, off unless the routine has it", () => {
     expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="Remember the last run"(?![^>]*checked)[^>]*>/);
     expect(editor({ ...routine, continuity: true })).toMatch(/<input type="checkbox" aria-label="Remember the last run"[^>]*checked[^>]*>/);

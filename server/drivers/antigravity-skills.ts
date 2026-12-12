@@ -22,7 +22,7 @@ function rememberStagedSource(staged: string, source: string): void {
   if (stagedSources.size > STAGED_SOURCES_MAX) stagedSources.delete(stagedSources.keys().next().value!);
 }
 
-function stagedSkillMatches(target: string, paths: string[], hash: string): boolean {
+export function stagedSkillMatches(target: string, paths: string[], hash: string): boolean {
   const expected = new Set(paths);
   const folders = new Set(paths.flatMap((path) => path.split("/").slice(0, -1).map((_, index) => path.split("/").slice(0, index + 1).join("/"))));
   const visit = (folder: string, prefix = ""): boolean => {
@@ -40,7 +40,11 @@ function stagedSkillMatches(target: string, paths: string[], hash: string): bool
 
 /** Antigravity c57db0a9 permits GEMINI_HOME. Stage in its server-owned profile, never in a replaceable task directory.
  * The staging folder sits under antigravity-acp, which Antigravity's pre-tool hook already lets the agent read. */
-export function stageAntigravitySkills(turn: SendTurnInput, profile: string): SendTurnInput {
+export interface StagedSkillSnapshot {
+  source: string; target: string; hash: string; files: Array<{ path: string; content: Buffer; executable: boolean }>;
+}
+
+export function stageAntigravitySkills(turn: SendTurnInput, profile: string, selected?: (snapshot: StagedSkillSnapshot) => void): SendTurnInput {
   const result: SendTurnInput = { ...turn, skillFiles: [] };
   const stagedFiles: string[] = [];
   for (const file of new Set(turn.skillFiles ?? [])) {
@@ -94,6 +98,7 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string): Se
     if (!stagedSkillMatches(target, files.map((entry) => entry.path), hash)) {
       throw new Error("Antigravity staged skill files changed.");
     }
+    selected?.({ source: file, target, hash, files });
     stagedFiles.push(join(target, "SKILL.md"));
     rememberStagedSource(join(target, "SKILL.md"), file);
     for (const field of PROMPT_FIELDS) {

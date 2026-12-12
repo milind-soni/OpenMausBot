@@ -3,7 +3,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { dirname } from "node:path";
-import { stageAntigravitySkills } from "./antigravity-skills.ts";
+import { namedAntigravitySkills } from "./antigravity-skill-reader.ts";
 import { antigravityProfileBox, antigravitySessionOutputDirectory } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
@@ -208,6 +208,8 @@ const support: AcpSupport = {
   // session/resume in a live process keeps the MCP registrations it opened first, so a rotated
   // app bearer is still sent (HTTP 401) alongside the new one until the process is replaced.
   restartOnMcpChange: true,
+  // A new process resuming a session opened under an older bearer still gets 401s from it: rebuild that session instead.
+  freshSessionOnBearerChange: true,
   // The packaged runtime unpacks and loads a ~1 GB Python bundle before it answers initialize (STARTUP_TIMEOUT_MS).
   coldStartCost: "expensive",
   // The startup model read is a second runtime process and a thinking-level survey: a saved list stands in for it.
@@ -365,6 +367,11 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     // A rebuilt instance may run another CLI, or the same one after a sign-in made outside MausBot.
     nativeSignIn.forget(input.instanceId);
     const base = await AcpAntigravityDriver.create(input);
+    const readers = new Map<string, () => void>();
+    const forgetReader = (threadId: string) => { readers.get(threadId)?.(); readers.delete(threadId); };
+    const unsubscribeReader = base.adapter.onEvent(event => {
+      if (event.type === "turn.completed") forgetReader(event.threadId);
+    });
     scheduleAntigravityTempSweep(input.instanceId);
     scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
     // A stopped runtime's unpacked folder can be removed only once it has ended.
@@ -439,7 +446,21 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          if (readers.has(turn.threadId)) throw new Error("a turn is already running on this thread");
+          const pending = () => {};
+          readers.set(turn.threadId, pending);
+          try {
+            const reader = await namedAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId));
+            if (readers.get(turn.threadId) !== pending) { reader.close(); throw new Error("Skill reader setup was cancelled."); }
+            readers.set(turn.threadId, reader.close);
+            return await base.adapter.sendTurn(reader.turn);
+          } catch (error) { forgetReader(turn.threadId); throw error; }
+        },
+        stopAll: async () => {
+          try { await base.adapter.stopAll(); }
+          finally { for (const threadId of readers.keys()) forgetReader(threadId); }
+        },
       },
       get models() {
         return base.models;
@@ -511,7 +532,11 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       dispose: async () => {
         auth.cancel();
         await login.cancel();
-        await base.dispose();
+        try { await base.dispose(); }
+        finally {
+          unsubscribeReader();
+          for (const threadId of readers.keys()) forgetReader(threadId);
+        }
       },
     };
   },

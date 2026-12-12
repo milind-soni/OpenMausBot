@@ -17,12 +17,11 @@ The process matrix uses scripted ACP and synthetic MCP, not a model. It covers J
 
 ## Qualification limits
 
-A separately packaged stable-base candidate was exercised with actual native CLI 1.5.28 and 1.5.29, Hydrogen/high, against synthetic actions only. The 1.5.29 uncertainty run retained one synthetic effect, a successful read sibling, an explicit uncertain answer and an unsuccessful turn. There was no duplicate uncertain-write attempt in that run.
-
-An initially shared 1.5.29 fixture audit was incorrectly attributed to a single native thread. Follow-up inspection found a preparatory request that had failed before inference, then resumed through the existing sign-in recovery path while a new qualification thread ran the same synthetic operation. Each thread had its own native call identity; the shared fixture guard refused the second write attempt. This was qualification overlap, not a demonstrated single-call duplicate dispatch. The earlier unresolved-duplicate interpretation is retracted.
-
-A bounded metadata-only relay trace matched one request ID and gate parent process to one backend attempt. A subsequent run of the exact uninstrumented package admitted no pending preparatory sign-in work and recorded one native call, one backend attempt and one synthetic effect. The qualification harness now refuses active sibling work, pending sign-in recovery and reused audit files. Its five checks include two processes reusing the same connection-local RPC ID; the existing sign-in resume suite passes 35 tests. No product runtime change or repack was needed.
-
-No credential, account, transcript, host receipt or private test identifier is included here. No universal exactly-once, real-account or rendered-UI qualification is claimed. These package observations are not native runs of this publication branch.
-
-Native call IDs are not proven causal approval-to-egress identities. Forwarded metadata is untrusted; missing replies never establish no effects. Do not replay an uncertain mutation. Guidance does not guarantee all model envelopes are valid.
+This publication now includes upstream stable v0.1.205 and the turn-selected
+approved skill reader. Application runtime source matches the private maintained
+fork; package suffix and artifact-specific package harness stay in the fork.
+Historical actual-model observations refer to earlier separately pinned candidates,
+not this source. Current checks and exact heads are recorded in PR #9202.
+No universal native transport fix, real-account action, full-catalog qualification,
+rendered-UI proof or deployment is claimed. No experimental queue, journal,
+sandbox or recovery framework is included.

@@ -1,3 +1,5 @@
+import * as skillReaders from "./antigravity-skill-reader.ts";
+import { stagedSkillSources } from "./antigravity-skills.ts";
 import { markCaptureTurn } from "../discovery-capture.ts";
 import type { SendTurnInput } from "../contracts.ts";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -881,7 +883,7 @@ describe("Antigravity driver over shared ACP", () => {
       vi.spyOn(child.stdin, "write").mockImplementation((...writeArgs) => {
         const message = JSON.parse(String(writeArgs[0]));
         if (message.method === "session/prompt") {
-          const path = JSON.parse(message.params.prompt[0].text.slice(5)) as string;
+          const path = [...stagedSkillSources()].find(([, source]) => source.includes("skill-bot") && source.endsWith("SKILL.md"))![0];
           const calls = [
             { id: "skill-read", method: "fs/read_text_file", path },
             { id: "reference-read", method: "fs/read_text_file", path: join(dirname(path), "references", "guide.md") },
@@ -933,6 +935,14 @@ describe("Antigravity driver over shared ACP", () => {
       config: { cli: fake.executable, fullAuto: false },
     });
     recorder = recordEvents(instance.adapter);
+    const openedReaders: Array<{ turn: SendTurnInput; close: ReturnType<typeof vi.fn> }> = [];
+    const openReader = skillReaders.namedAntigravitySkills;
+    vi.spyOn(skillReaders, "namedAntigravitySkills").mockImplementation(async (...args) => {
+      const reader = await openReader(...args);
+      const tracked = { ...reader, close: vi.fn(reader.close) };
+      openedReaders.push(tracked);
+      return tracked;
+    });
     const skillDirectory = join(DATA_DIR, "workspaces", "skill-bot", "skills", ".revisions", "a".repeat(64));
     mkdirSync(join(skillDirectory, "references"), { recursive: true });
     const skillFile = join(skillDirectory, "SKILL.md");
@@ -956,9 +966,16 @@ describe("Antigravity driver over shared ACP", () => {
     const events = recorder.events.filter((event) => event.turnId === turnId);
     expect(events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toBe(true);
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+    expect(openedReaders).toHaveLength(1);
+    expect(openedReaders[0]!.close).toHaveBeenCalledOnce();
+    const revoked = openedReaders[0]!.turn.integrations!.custom!.approved_skills;
+    expect(revoked).toHaveProperty("url");
+    if ("url" in revoked!) await expect(fetch(revoked.url)).rejects.toThrow();
     const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
     expect(prompt.at(-1)).toEqual({ type: "text", text: ANTIGRAVITY_WAIT_NOTE });
-    const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
+    expect(prompt[0].text).toContain('read_skill({"name":"skill@');
+    expect(prompt[0].text).not.toContain('omb-skills');
+    const stagedFile = [...stagedSkillSources()].find(([, source]) => source === skillFile)![0];
     expect(stagedFile.startsWith(join(realpathSync.native(tokenDirectory), "omb-skills") + sep)).toBe(true);
     expect(readFileSync(stagedFile, "utf8")).toBe("Read references/guide.md.");
     expect(readFileSync(join(dirname(stagedFile), "references", "guide.md"), "utf8")).toBe("Reviewed instructions");
@@ -987,6 +1004,7 @@ describe("Antigravity driver over shared ACP", () => {
     ]);
     const mcp = JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8")) as Array<{ name: string; command: string; args: string[]; env: Array<{ name: string; value: string }> }>;
     // Under a schema profile (the Gemini engine) the person's stdio server goes through the MCP gate.
+    expect(mcp.some(server => server.name === "approved_skills")).toBe(true);
     const docs = mcp.find((server) => server.name === "docs");
     expect(docs).toBeDefined();
     expect(docs!.command).toBe(process.execPath);
@@ -1518,6 +1536,55 @@ describe("Antigravity driver over shared ACP", () => {
     expect(Number(readFileSync(launches, "utf8"))).toBe(afterFirst + 1);
     await turn("same bearer", "token-two", true);
     expect(Number(readFileSync(launches, "utf8"))).toBe(afterFirst + 1);
+  });
+
+  it.each([
+    { change: "the app bearer", agentsToken: (turn: number) => `bearer-${turn}`, computerToken: () => "pc-stable", fresh: true },
+    { change: "only a lent PC's per-turn key", agentsToken: () => "bearer-stable", computerToken: (turn: number) => `pc-${turn}`, fresh: false },
+  ])("after $change changes, rebuilds the Antigravity session from history: $fresh", async ({ agentsToken, computerToken, fresh }) => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const rpcDump = join(fake.directory, "rpc.json");
+    const instanceId = `antigravity-bearer-rebuild-${fresh}`;
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_RPC_DUMP: rpcDump,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    await instance.startupModelRefresh;
+    recorder = recordEvents(instance.adapter);
+    const turn = async (index: number) => {
+      const { turnId } = await instance!.adapter.sendTurn({
+        threadId: "thread-bearer-rebuild",
+        text: `turn ${index}`,
+        approvalMode: "ask",
+        model: "gemini-3.8-flash-high",
+        cwd: fake.directory,
+        ...(index ? { resumeCursor: "fake-acp-session", recoveryText: "user: turn 0\nassistant: done" } : {}),
+        integrations: {
+          agents: { command: "agents-mcp", args: [], env: { OMB_COMMS_TOKEN: agentsToken(index) } },
+          localComputer: { command: "computer-mcp", args: [], env: { CUA_KEY: computerToken(index) } },
+        },
+      });
+      const started = await recorder!.until((event) => event.type === "session.started" && event.turnId === turnId);
+      expect(await recorder!.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      return started;
+    };
+    await turn(0);
+    const second = await turn(1);
+    const methods = JSON.parse(readFileSync(rpcDump, "utf8")) as string[];
+    expect(methods.includes("session/resume")).toBe(!fresh);
+    expect((second as { rebuilt?: boolean }).rebuilt === true).toBe(fresh);
   });
 
   it.each(["empty", "error"] as const)(
