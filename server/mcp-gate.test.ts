@@ -235,6 +235,21 @@ describe("mcp-gate", () => {
     expect(kept.nextOffset).toBe("1");
   });
 
+  it("masks a credential before saving the whole result for the bot to read", async () => {
+    const secret = "sk-ant-api03-AbCdEfGhIjKlMnOpQrSt";
+    const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Bar ${i}`, blurb: "x".repeat(300) }));
+    const full = JSON.stringify({ nextOffset: "1", products, header: `Authorization: Bearer ${secret}` });
+    start({ content: [{ type: "text", text: full }] });
+
+    await call("search_products");
+    const spillDir = join(scratch, "spill");
+    const [file] = readdirSync(spillDir);
+    const spilled = readFileSync(join(spillDir, file), "utf8");
+    expect(spilled).not.toContain(secret);
+    expect(spilled).toContain("«redacted");
+    expect(JSON.parse(spilled).products).toHaveLength(300);
+  });
+
   it("trims structuredContent alongside the text it duplicates when an outputSchema is declared", async () => {
     const products = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, blurb: "x".repeat(300) }));
     start({
