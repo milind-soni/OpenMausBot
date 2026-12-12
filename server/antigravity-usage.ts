@@ -8,6 +8,8 @@ import { parseVersionTriple, versionAtLeast } from "./drivers/acp/version-probe.
 import { prepareAntigravityProfile } from "./drivers/antigravity-acp.ts";
 import { ANTIGRAVITY_APP_DATA_DIR } from "./drivers/antigravity-profile-paths.ts";
 import { resolveAntigravityRuntime } from "./drivers/antigravity-runtime.ts";
+import { antigravityCliProcessGate } from "./drivers/antigravity.ts";
+import { augmentedPath } from "./env-path.ts";
 
 const USAGE_TIMEOUT_MS = 20_000;
 const USAGE_MAX_BUFFER = 1_000_000;
@@ -28,7 +30,7 @@ export function antigravityUsageArgs(version: string | null): string[] | null {
 
 /** The CLI has no `--gemini-dir` outside `acp` and keeps its data in `~/.gemini/antigravity-cli`, so the usage read gets
  * a home of its own inside the profile whose data folder is the one `acp` uses there. */
-async function usageHome(profileDirectory: string): Promise<string> {
+export async function antigravityUsageHome(profileDirectory: string): Promise<string> {
   const home = join(profileDirectory, "usage-home");
   const gemini = join(home, ".gemini");
   await mkdir(gemini, { recursive: true, mode: 0o700 });
@@ -36,21 +38,27 @@ async function usageHome(profileDirectory: string): Promise<string> {
     const link = join(gemini, name);
     if (await lstat(link).then(() => true, () => false)) continue;
     await mkdir(join(profileDirectory, target), { recursive: true, mode: 0o700 });
-    await symlink(join(profileDirectory, target), link, "junction");
+    // Two reads at once can both find the link missing: the one that loses finds it made.
+    await symlink(join(profileDirectory, target), link, "junction").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
   }
   return home;
 }
 
 /** The parsed JSON report, or null when the account runs the retired Classic runtime or a CLI too old to report usage. */
-export async function readAntigravityUsage(instanceId: string, cli: string | undefined, env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
+export async function readAntigravityUsage(instanceId: string, cli: string | undefined, baseEnv: NodeJS.ProcessEnv = process.env): Promise<unknown> {
+  // The same PATH turns search, so an agy from Homebrew or ~/.local/bin is found when the app was opened from the Dock.
+  const env = { ...baseEnv, PATH: augmentedPath() };
   const runtime = await resolveAntigravityRuntime(cli, env);
   if (runtime.harnessPath !== null) return null;
   const args = antigravityUsageArgs(runtime.version);
   if (!args) return null;
   const profile = await prepareAntigravityProfile({ instanceId, runtime, baseEnv: env });
-  const home = await usageHome(profile.directory);
+  const home = await antigravityUsageHome(profile.directory);
+  const track = await antigravityCliProcessGate(instanceId);
   const stdout = await new Promise<string>((resolve, reject) => {
-    execFile(runtime.executablePath, args, {
+    const child = execFile(runtime.executablePath, args, {
       env: { ...profile.environment, HOME: home, USERPROFILE: home },
       cwd: profile.directory,
       timeout: USAGE_TIMEOUT_MS,
@@ -60,6 +68,7 @@ export async function readAntigravityUsage(instanceId: string, cli: string | und
       if (error) reject(/sign in/iu.test(String(err)) ? new AntigravityUsageSignedOut(String(err).trim()) : error);
       else resolve(String(out));
     });
+    track(child);
   });
   return JSON.parse(stdout) as unknown;
 }

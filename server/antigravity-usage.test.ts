@@ -1,5 +1,8 @@
+import { mkdtemp, readlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { antigravityUsageArgs, AntigravityUsageSignedOut } from "./antigravity-usage.ts";
+import { antigravityUsageArgs, antigravityUsageHome, AntigravityUsageSignedOut } from "./antigravity-usage.ts";
 import { fetchPlanUsage, parseAntigravityUsage, planAccountsFromInstances, type PlanAccount } from "./plan-usage.ts";
 
 // Trimmed from `agy usage --json` (1.5.30).
@@ -54,6 +57,17 @@ describe("Antigravity usage", () => {
     expect(antigravityUsageArgs("1.5.21")).toEqual(["-p", "/usage", "--output-format", "json"]);
     expect(antigravityUsageArgs("1.5.16")).toEqual(["-p", "/usage", "--output-format", "json"]);
     expect(antigravityUsageArgs("1.5.15")).toBeNull();
+  });
+
+  it("sets up the read's home once when two reads start together", async () => {
+    const profile = await mkdtemp(join(tmpdir(), "agy-usage-"));
+    try {
+      const [first, second] = await Promise.all([antigravityUsageHome(profile), antigravityUsageHome(profile)]);
+      expect(first).toBe(second);
+      expect(await readlink(join(first, ".gemini", "antigravity-cli"))).toBe(join(profile, "antigravity-acp"));
+    } finally {
+      await rm(profile, { recursive: true, force: true });
+    }
   });
 
   it("lists an Antigravity account with its saved CLI", () => {
