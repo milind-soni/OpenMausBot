@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { McpServerSpec } from "./contracts.ts";
 import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
-import { RelayBackoff, relayRefusal } from "./google-sign-in-relay.ts";
+import { RelayBackoff, RelayError, relayRefusal } from "./google-sign-in-relay.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { neverSent, postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
@@ -416,7 +416,7 @@ export class McpOAuthManager {
     const token = record?.tokens?.refresh ?? record?.tokens?.access;
     if (!record?.revocationEndpoint || !token) return true;
     // Google's revocation takes the token alone; MausBot's own app has no secret here to prove anyway.
-    const answer = await postForm(record.revocationEndpoint, { token }, isRelayRecord(record) ? undefined : this.recordClient(name, record) ?? undefined).catch(() => null);
+    const answer = await postForm(record.revocationEndpoint, { token }, isRelayRecord(this.google, name, record) ? undefined : this.recordClient(name, record) ?? undefined).catch(() => null);
     // A token the server no longer knows has nothing left to end (RFC 7009 section 2.2).
     return answer !== null && (answer.status < 300 || answer.body.error === "invalid_token");
   }
@@ -520,8 +520,9 @@ export class McpOAuthManager {
     // whole grant when it sees one of them a second time. A token this server already sent is therefore spent, whatever
     // the answer was, and the sign-in ends rather than being refreshed a second time with it.
     // The mark lives in the store, not in memory: a restart must not present the token either.
-    // A server that asked to wait (429 or 503 with Retry-After, as the Google sign-in relay does) is not asked again yet.
-    if (this.backoff.waiting(name)) return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+    // MausBot's sign-in relay, when it asked to wait (Retry-After), is not asked again yet.
+    const relay = isRelayRecord(this.google, name, record);
+    if (relay && this.backoff.waiting(name)) return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
     if (this.store.spentRefreshFor(name) === tokens.refresh) {
       this.markNeedsSignIn(name, record.url);
       return { token: null, outcome: "expired" };
@@ -532,15 +533,16 @@ export class McpOAuthManager {
     this.store.markSpentRefresh(name, sent);
     let answer: Awaited<ReturnType<typeof postForm>>;
     try {
-      answer = await this.post(record.tokenEndpoint, {
+      answer = await this.post(name, record.tokenEndpoint, {
         grant_type: "refresh_token",
         refresh_token: tokens.refresh,
         ...resourceField(record.issuer, record.url, name),
       }, client);
     } catch (error) {
       // A connection that never opened sent nothing, so the token is still good. Any other lost answer keeps it spent,
-      // because the server may have rotated it.
-      if (neverSent(error)) this.store.clearSpentRefresh(name, sent);
+      // because the server may have rotated it; but not through the relay, which keeps a replaced refresh token valid for
+      // ten minutes, with Google that rarely rotates: there one dropped connection must not end the sign-in.
+      if (relay || neverSent(error)) this.store.clearSpentRefresh(name, sent);
       if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
       return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
     }
@@ -549,13 +551,13 @@ export class McpOAuthManager {
     if (!next) {
       // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant, and the relay's wrong_cloud (a sign-in
       // another Cloud received, which no retry can use here). Its other refusals are about this Cloud for now.
-      const dead = isRelayRecord(record) ? answer.body.error === "invalid_grant" || answer.body.error === "wrong_cloud" : (answer.status === 400 || answer.status === 401)
+      const dead = relay ? answer.body.error === "invalid_grant" || answer.body.error === "wrong_cloud" : (answer.status === 400 || answer.status === 401)
         && (answer.body.error === "invalid_grant" || answer.body.error === "invalid_client");
       // The server answered without a token (busy, rate-limited, down for a moment): it issued nothing, so the token is
       // still good and the next attempt may present it.
       if (!dead) {
         this.store.clearSpentRefresh(name, sent);
-        this.backoff.note(name, answer.status, answer.retryAfter, isRelayRecord(record));
+        if (relay) this.backoff.note(name, answer.retryAfter);
         return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
       }
       this.markNeedsSignIn(name, record.url);
@@ -668,7 +670,7 @@ export class McpOAuthManager {
     }
 
     // MausBot's own Google app (only on a personal Cloud): the relay sends the browser on to this Cloud's own public callback.
-    if (google?.relay) return this.relayed(this.open(name, url, starting, meta, google.relay.app.returnTo, { id: google.client.clientId, method: "none" }, null, scopes), google.relay);
+    if (google?.relay) return this.relayed(name, url, starting, meta, google.client.clientId, scopes, google.relay);
     if (!registered && starting.browser.remote && starting.browser.origin) {
       const redirectUri = `${starting.browser.origin}${CALLBACK_PATH}`;
       let client: ClientAuth | null = null;
@@ -698,23 +700,23 @@ export class McpOAuthManager {
   }
 
   /** MausBot's own Google app: Google's address comes from the relay's start, for this sign-in's own state and challenge,
-   * and the relay names the return: this Cloud's own callback. */
-  private async relayed(flow: Flow, relay: NonNullable<GoogleRequest["relay"]>): Promise<McpSignInStatus> {
+   * returning to this Cloud's own callback. The flow is opened only with that address. */
+  private async relayed(name: string, url: string, starting: StartingFlow, meta: McpAuthMetadata, clientId: string, scopes: string[] | undefined,
+    relay: NonNullable<GoogleRequest["relay"]>): Promise<McpSignInStatus> {
+    const prepared = { state: randomBytes(32).toString("base64url"), verifier: randomBytes(32).toString("base64url"), url: "" };
     try {
-      const started = await this.google.builtIn.start(relay.app, { services: relay.services, state: flow.state,
-        codeChallenge: createHash("sha256").update(flow.verifier).digest("base64url"), consent: relay.consent, ...(relay.loginHint ? { loginHint: relay.loginHint } : {}) });
-      flow.status.authorizationUrl = started.url;
-      flow.redirectUri = started.returnTo;
-      return { ...flow.status };
+      const started = await this.google.builtIn.start({ services: relay.services, state: prepared.state,
+        codeChallenge: createHash("sha256").update(prepared.verifier).digest("base64url"), consent: relay.consent, ...(relay.loginHint ? { loginHint: relay.loginHint } : {}) });
+      return { ...this.open(name, url, starting, meta, started.returnTo, { id: clientId, method: "none" }, null, scopes, { ...prepared, url: started.url }).status };
     } catch (error) {
-      this.finish(flow, "cancelled");
-      throw new McpSignInError(error instanceof Error ? error.message : "MausBot's sign-in service can't be reached right now.", 409);
+      if (!(error instanceof RelayError)) throw error;
+      throw Object.assign(new McpSignInError(USER_ERROR[error.errorKey], 409), { errorKey: error.errorKey });
     }
   }
 
   /** A token request: through MausBot's sign-in relay, signed by this Cloud, for its own Google app; to the server otherwise. */
-  private post(endpoint: string, form: Record<string, string>, client?: ClientAuth) {
-    return isRelayEndpoint(endpoint) ? this.google.builtIn.token(endpoint, form) : postForm(endpoint, form, client);
+  private post(key: string, endpoint: string, form: Record<string, string>, client?: ClientAuth) {
+    return key === GOOGLE_ACCOUNT_KEY && isRelayEndpoint(this.google, endpoint) ? this.google.builtIn.token(endpoint, form) : postForm(endpoint, form, client);
   }
 
   /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
@@ -788,11 +790,11 @@ export class McpOAuthManager {
 
   private open(
     name: string, url: string, starting: StartingFlow, meta: McpAuthMetadata, redirectUri: string,
-    client: ClientAuth, listener: Listener | null, scopes: string[] | undefined,
+    client: ClientAuth, listener: Listener | null, scopes: string[] | undefined, prepared?: { state: string; verifier: string; url: string },
   ): Flow {
     if (starting.cancelled || !this.isOwnerLive(starting.owner)) throw new McpSignInError("Sign-in cancelled because the session or server changed.", 409);
-    const state = randomBytes(32).toString("base64url");
-    const verifier = randomBytes(32).toString("base64url");
+    const state = prepared?.state ?? randomBytes(32).toString("base64url");
+    const verifier = prepared?.verifier ?? randomBytes(32).toString("base64url");
     const authorize = new URL(meta.authorizationEndpoint);
     authorize.searchParams.set("response_type", "code");
     authorize.searchParams.set("client_id", client.id);
@@ -807,7 +809,7 @@ export class McpOAuthManager {
     const status: McpSignInStatus = {
       phase: "waiting",
       flowId: randomUUID(),
-      authorizationUrl: authorize.toString(),
+      authorizationUrl: prepared?.url ?? authorize.toString(),
       expiresAt: new Date(Date.now() + this.lifetimeMs).toISOString(),
       ...(listener && starting.browser.remote ? { pasteBack: true } : {}),
     };
@@ -884,7 +886,7 @@ export class McpOAuthManager {
     const code = params.get("code");
     if (!code || code.length > 4096) return "The sign-in did not return a code. Start again.";
     try {
-      const answer = await this.post(flow.meta.tokenEndpoint, {
+      const answer = await this.post(flow.name, flow.meta.tokenEndpoint, {
         grant_type: "authorization_code",
         code,
         redirect_uri: flow.redirectUri,
@@ -896,7 +898,7 @@ export class McpOAuthManager {
       const kept = google?.kept;
       const issued = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, kept) : null;
       const tokens = issued && flow.name === GOOGLE_ACCOUNT_KEY ? { ...issued, scope: googleGranted(answer.body.scope, kept?.scope, flow.scopes ?? []) } : issued;
-      if (!tokens) return isRelayEndpoint(flow.meta.tokenEndpoint) ? relayRefusal(answer.status, answer.body.error, "token") : "The server did not accept this sign-in. Start again.";
+      if (!tokens) return flow.name === GOOGLE_ACCOUNT_KEY && isRelayEndpoint(this.google, flow.meta.tokenEndpoint) ? USER_ERROR[relayRefusal(answer.status, answer.body.error, "token")] : "The server did not accept this sign-in. Start again.";
       // Ended while the code was being spent: hand the tokens back rather than resurrect a sign-in. Never the sign-in this
       // one was adding to: Google would end that grant as well.
       if (!this.isOwnerLive(flow.owner)) this.finish(flow, "cancelled", "Your session ended. Start again.");

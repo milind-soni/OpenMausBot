@@ -31,7 +31,7 @@ const RELAY_APP: BuiltInGoogleApp = {
 };
 /** A relay source that always says `app`, and is never asked to sign anything in. */
 const fixedSource = (app: BuiltInGoogleApp | null): GoogleSignIn["builtIn"] => ({
-  current: () => app, fresh: async () => app,
+  admin: () => (app ? "https://cloud.example" : null), current: () => app, fresh: async () => app, refused: () => false,
   start: async () => { throw new Error("no relay here"); }, token: async () => ({ status: 503, body: { error: "not_set_up" }, retryAfter: null }),
 });
 
@@ -562,7 +562,9 @@ describe("the built-in Google app", () => {
     await connect(["drive"], null);
     const record = manager.signInRecord("google-drive", service("drive").url)!;
     expect(googleServiceGranted(signIn, service("gmail"), { ...record, tokens: { ...record.tokens!, scope: service("gmail").scopes.join(" ") } })).toBe(false);
-    expect(googleServiceGranted(signIn, service("drive"), { ...record, clientId: OWN.clientId })).toBe(false);
+    expect(googleServiceGranted(signIn, service("drive"), { ...record, clientId: OWN.clientId, tokenEndpoint: `${google.origin}/token` })).toBe(false);
+    // A relay sign-in stays the built-in app's after the relay's client id changed: it still refreshes there.
+    expect(googleServiceGranted(signIn, service("drive"), { ...record, clientId: "rotated.apps.googleusercontent.com" })).toBe(true);
   });
 
   it("says a call the built-in app can't make needs the person's own app, only when Google names the missing scope", () => {

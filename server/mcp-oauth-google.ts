@@ -3,7 +3,7 @@
 // entries share one sign-in, kept under GOOGLE_ACCOUNT_KEY, and a service counts as signed in only when Google granted
 // every scope it needs. Turning on another service later asks Google for that service's scopes alone.
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
-import { builtInGoogleCacheFile, cloudRelayAccess, createBuiltInGoogleSource, type BuiltInGoogleApp, type BuiltInGoogleSource, type RelayAccess } from "./google-sign-in-relay.ts";
+import { builtInGoogleCacheFile, cloudRelayAccess, createBuiltInGoogleSource, GOOGLE_SIGN_IN_TOKEN_PATH, type BuiltInGoogleApp, type BuiltInGoogleSource, type RelayAccess } from "./google-sign-in-relay.ts";
 import type { McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
@@ -45,12 +45,19 @@ export const GOOGLE_SIGN_IN: GoogleSignIn = {
   issuer: isGoogleIdentityIssuer,
 };
 
-/** The relay's token address: a sign-in that refreshes there is the built-in app's, whatever the relay says today. */
-const RELAY_TOKEN_PATH = "/api/google-sign-in/token";
-export const isRelayEndpoint = (endpoint: string | undefined): boolean => {
-  try { return endpoint !== undefined && new URL(endpoint).pathname === RELAY_TOKEN_PATH; } catch { return false; }
-};
-export const isRelayRecord = (record: { tokenEndpoint?: string }): boolean => isRelayEndpoint(record.tokenEndpoint);
+/** Whether this sign-in is MausBot's own app's, made here through the relay: the one Google sign-in, refreshing at exactly
+ * this Cloud's own Admin's token route. Only the relay's config puts that address on a record (relayMetadata), so an MCP
+ * server's own discovery can never make a sign-in of its own look like one. */
+export function isRelayRecord(google: GoogleSignIn, key: string, record: { tokenEndpoint?: string }): boolean {
+  return key === GOOGLE_ACCOUNT_KEY && isRelayEndpoint(google, record.tokenEndpoint);
+}
+
+/** This Cloud's own Admin's token route, exactly; never on the desktop or a self-hosted server. */
+export function isRelayEndpoint(google: GoogleSignIn, endpoint: string | undefined): boolean {
+  const admin = google.builtIn.admin();
+  if (!admin || !endpoint) return false;
+  try { return new URL(endpoint).toString() === new URL(`${admin}${GOOGLE_SIGN_IN_TOKEN_PATH}`).toString(); } catch { return false; }
+}
 
 /** The relay's config, standing in for discovery: Google's own issuer, the relay's start and token routes, Google's revoke. */
 export function relayMetadata(app: BuiltInGoogleApp, resource: string): McpAuthMetadata {
@@ -96,12 +103,14 @@ export function googleScopesFor(google: GoogleSignIn, service: GoogleService, cl
 }
 
 /** Whether Google granted every scope this service asks for with the client that signed in. A person may untick some on
- * the consent screen; a service the built-in app does not offer is never signed in with it. A built-in sign-in made while
- * the relay can't say what it offers (a Cloud it moved to, before its first answer) counts with what it was granted. */
+ * the consent screen; a service the built-in app does not offer is never signed in with it. A built-in sign-in counts as the
+ * built-in app's even after the relay's client id changed (it still refreshes there); while the relay can't say what the
+ * app offers (a Cloud before its first answer, or one the relay stopped serving), it counts with what it was granted. */
 export function googleServiceGranted(google: GoogleSignIn, service: GoogleService, record: { clientId?: string; tokenEndpoint?: string; tokens?: { scope?: string } }): boolean {
   const held = scopeSet(record.tokens?.scope);
-  const unknown = !google.builtIn.current() && isRelayRecord(record);
-  const needed = unknown ? service.scopes.filter((scope) => held.has(scope)) : googleScopesFor(google, service, record.clientId);
+  const app = google.builtIn.current();
+  const needed = !isRelayRecord(google, GOOGLE_ACCOUNT_KEY, record) ? googleScopesFor(google, service, record.clientId)
+    : app ? app.services[service.id] ?? null : service.scopes.filter((scope) => held.has(scope));
   return needed !== null && needed.length > 0 && needed.every((scope) => held.has(scope));
 }
 

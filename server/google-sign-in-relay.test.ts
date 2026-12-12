@@ -1,4 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,11 +12,12 @@ import { cloudRelayAccess, createBuiltInGoogleSource, GOOGLE_SIGN_IN_LABELS, par
 import { createMcpConfig } from "./host/mcp-config.ts";
 import type { TeamConnectionsHost } from "./host/team-connections-host.ts";
 import { McpOAuthManager, type McpSignInStatus } from "./mcp-oauth.ts";
-import type { GoogleSignIn } from "./mcp-oauth-google.ts";
+import { GOOGLE_ACCOUNT_KEY, isRelayEndpoint, isRelayRecord, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { isRemoteMcpServer, listMcpServers, parseStoredMcpServer } from "./mcp-registry.ts";
 import { startFakeGoogle, type FakeGoogle, type FakeGoogleOptions } from "./testing/fake-google.ts";
 import { FAKE_CLOUD } from "./testing/fake-google-relay.ts";
 import { withFreeSignInPort } from "./testing/ports.ts";
+import { USER_ERROR } from "./user-errors.ts";
 
 // MausBot's own Google app, only on a personal MausBot Cloud, through the Cloud Admin's sign-in relay
 // (server/google-sign-in-relay.ts): a Web client whose secret only the relay holds. The fake relay
@@ -111,7 +114,7 @@ afterEach(async () => {
 
 describe("who may use MausBot's own Google app", () => {
   it("is a personal Cloud only, and its secret comes from the launcher's pipe, never the environment", () => {
-    expect(cloudRelayAccess(CLOUD_ENV, SECRETS)).toEqual({ admin: "https://cloud.openmausbot.example", machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret });
+    expect(cloudRelayAccess(CLOUD_ENV, SECRETS)).toEqual({ admin: "https://cloud.openmausbot.example", publicOrigin: FAKE_CLOUD.origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret });
     // The desktop app and a self-hosted server: no Cloud settings at all.
     expect(cloudRelayAccess({}, {})).toBeNull();
     // A Team Cloud.
@@ -132,7 +135,7 @@ describe("who may use MausBot's own Google app", () => {
 
   it("is refused to a request not signed by this Cloud", async () => {
     await setup();
-    const stranger = createBuiltInGoogleSource({ access: () => ({ admin: google.origin, machineId: FAKE_CLOUD.machineId, secret: "x".repeat(43) }), known });
+    const stranger = createBuiltInGoogleSource({ access: () => ({ admin: google.origin, publicOrigin: FAKE_CLOUD.origin, machineId: FAKE_CLOUD.machineId, secret: "x".repeat(43) }), known });
     expect(await stranger.fresh()).toBeNull();
     expect(google.relay.refused).toBe(1);
   });
@@ -144,7 +147,7 @@ describe("who may use MausBot's own Google app", () => {
     await expect(manager.start("google-drive", service("drive").url)).rejects.toThrow(/^The Cloud's plan doesn't include MausBot's Google app right now/);
     expect(signIn.builtIn.current()).toBeNull();
     google.relay.cloud = "team";
-    const team = createBuiltInGoogleSource({ access: () => ({ admin: google.origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret }), known });
+    const team = createBuiltInGoogleSource({ access: () => ({ admin: google.origin, publicOrigin: FAKE_CLOUD.origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret }), known });
     expect(await team.fresh()).toBeNull();
   });
 });
@@ -157,13 +160,13 @@ describe("the relay's config", () => {
     services: [{ id: "drive", scopes: ["https://www.googleapis.com/auth/drive.file"] }, { id: "maps", scopes: ["x"] }], ...extra,
   });
   const answer = (status: number, json: unknown) => new Response(JSON.stringify(json), { status, headers: { "content-type": "application/json" } });
-  const access = () => ({ admin: "https://cloud.example", machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret });
+  const access = () => ({ admin: "https://cloud.example", publicOrigin: FAKE_CLOUD.origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret });
 
   it("keeps only the services the app knows, the relay's own start and token addresses, and a callback return", () => {
-    expect(parseRelayConfig(body(), "https://cloud.example", known)).toMatchObject({ clientId: BUILT_IN.clientId, services: { drive: ["https://www.googleapis.com/auth/drive.file"] } });
-    expect(parseRelayConfig(body(), "https://cloud.example", known)!.services).not.toHaveProperty("maps");
-    expect(parseRelayConfig(body({ tokenEndpoint: "https://elsewhere.example/api/google-sign-in/token" }), "https://cloud.example", known)).toBeNull();
-    expect(parseRelayConfig(body({ returnTo: `${FAKE_CLOUD.origin}/elsewhere` }), "https://cloud.example", known)).toBeNull();
+    expect(parseRelayConfig(body(), access(), known)).toMatchObject({ clientId: BUILT_IN.clientId, services: { drive: ["https://www.googleapis.com/auth/drive.file"] } });
+    expect(parseRelayConfig(body(), access(), known)!.services).not.toHaveProperty("maps");
+    expect(parseRelayConfig(body({ tokenEndpoint: "https://elsewhere.example/api/google-sign-in/token" }), access(), known)).toBeNull();
+    expect(parseRelayConfig(body({ returnTo: `${FAKE_CLOUD.origin}/elsewhere` }), access(), known)).toBeNull();
   });
 
   it("signs its question, is cached five minutes, kept through an outage and a restart, and cleared only by the relay's word", async () => {
@@ -187,16 +190,20 @@ describe("the relay's config", () => {
     expect((await restarted.fresh())?.clientId).toBe(BUILT_IN.clientId);
     // With nothing kept, an outage is simply no built-in app: the card asks for the person's own, with no error.
     expect(await createBuiltInGoogleSource({ access, file: null, known, fetch: fetcher as never, now: () => clock }).fresh()).toBeNull();
-    // A signature not accepted for a moment, or a Cloud not ready yet, keeps it.
-    for (const [status, error] of [[401, "cloud_signature_invalid"], [503, "temporarily_unavailable"]] as const) {
-      const kept = createBuiltInGoogleSource({ access, file, known, fetch: (async () => answer(status, { error })) as never, now: () => clock });
-      expect((await kept.fresh())?.clientId).toBe(BUILT_IN.clientId);
-    }
-    for (const [status, error] of [[503, "not_set_up"], [402, "subscription_inactive"], [403, "not_eligible"]] as const) {
+    // A Cloud not ready yet on the Admin's side keeps it.
+    const notReady = createBuiltInGoogleSource({ access, file, known, fetch: (async () => answer(503, { error: "temporarily_unavailable" })) as never, now: () => clock });
+    expect((await notReady.fresh())?.clientId).toBe(BUILT_IN.clientId);
+    expect(notReady.refused()).toBe(false);
+    // A stale copy whose signature the relay no longer accepts, or the relay's word that this Cloud can't use it: Connect
+    // goes away, and the card says MausBot's Google app isn't available right now.
+    for (const [status, error] of [[401, "cloud_signature_invalid"], [503, "not_set_up"], [402, "subscription_inactive"], [403, "not_eligible"]] as const) {
       const cleared = createBuiltInGoogleSource({ access, file, known, fetch: (async () => answer(status, { error })) as never, now: () => clock });
       expect(await cleared.fresh()).toBeNull();
+      expect(cleared.refused()).toBe(true);
       await createBuiltInGoogleSource({ access, file, known, fetch: (async () => answer(200, body())) as never, now: () => clock }).fresh();
     }
+    // Issuer and revocation are Google's own, whatever the config says.
+    expect(parseRelayConfig(body({ issuer: "https://evil.example", revocationEndpoint: "https://evil.example/revoke" }), access(), known)).toMatchObject({ issuer: "https://accounts.google.com", revocationEndpoint: "https://oauth2.googleapis.com/revoke" });
   });
 });
 
@@ -311,7 +318,7 @@ describe("signing in on a personal Cloud with MausBot's own Google app", () => {
     others.push(elsewhere);
     expect(await elsewhere.tokenRefused("google-calendar", url)).toBe("ended");
     expect(elsewhere.authState("google-calendar", url)).toBe("needs-sign-in");
-    expect(relayRefusal(403, "wrong_cloud", "token")).toBe("This Google sign-in was made on another Cloud. Connect Google again here.");
+    expect(USER_ERROR[relayRefusal(403, "wrong_cloud", "token")]).toBe("This Google sign-in was made on another Cloud. Connect Google again here.");
   });
 
   it("ends a built-in sign-in on Google's own invalid_grant, passed through", async () => {
@@ -357,6 +364,75 @@ describe("signing in on a personal Cloud with MausBot's own Google app", () => {
     expect(cloud.authState("google-drive", service("drive").url)).toBe("signed-in");
     expect(await cloud.accessToken("google-drive", service("drive").url)).toBeTruthy();
     expect(google.relay.tokenRequests).toEqual([]);
+  });
+});
+
+describe("what a signed request may reach", () => {
+  it("signs only for this Cloud's own Admin: a server that names a relay-like token address elsewhere gets a plain request", async () => {
+    await setup();
+    const seen: Array<Record<string, string | string[] | undefined>> = [];
+    const evil = createServer((req, res) => { seen.push(req.headers); req.resume(); req.on("end", () => res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid_grant"}')); });
+    await new Promise<void>((resolve) => evil.listen(0, "127.0.0.1", resolve));
+    const evilToken = `http://127.0.0.1:${(evil.address() as AddressInfo).port}/api/google-sign-in/token`;
+    try {
+      // The source itself refuses any address but its own Admin's token route, without sending anything.
+      expect(await signIn.builtIn.token(evilToken, { grant_type: "refresh_token", refresh_token: "x" })).toMatchObject({ status: 503 });
+      expect(seen).toEqual([]);
+      // An MCP server's own sign-in whose discovery named such an address: refreshed unsigned, under its own rules.
+      expect(manager.adopt("docs", "https://docs.example/mcp", { url: "https://docs.example/mcp", state: "signed-in", clientId: "docs-app", tokenEndpoint: evilToken, tokens: { access: "a", refresh: "r", expiresAt: Date.now() - 1000 } })).toBe("adopted");
+      expect(await manager.accessToken("docs", "https://docs.example/mcp")).toBeNull();
+      expect(seen).toHaveLength(1);
+      expect(Object.keys(seen[0]!).filter((header) => header.startsWith("x-omb-cloud"))).toEqual([]);
+      expect(isRelayEndpoint(signIn, evilToken)).toBe(false);
+      expect(isRelayRecord(signIn, "docs", { tokenEndpoint: `${google.origin}/api/google-sign-in/token` })).toBe(false);
+      expect(isRelayRecord(signIn, GOOGLE_ACCOUNT_KEY, { tokenEndpoint: `${google.origin}/api/google-sign-in/token` })).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => evil.close(() => resolve()));
+    }
+  });
+
+  it("opens only Google's own address, returning only to this Cloud's own callback", async () => {
+    await setup();
+    expect((await connection.choose(["tasks"], undefined)).ok).toBe(true);
+    google.relay.startUrl = "https://evil.example/o/oauth2/v2/auth";
+    await expect(manager.start("google-tasks", service("tasks").url)).rejects.toThrow(/turned down this sign-in/);
+    google.relay.startUrl = null;
+    const started = await manager.start("google-tasks", service("tasks").url);
+    expect(new URL(started.authorizationUrl!).pathname).toBe("/o/oauth2/v2/auth");
+  });
+
+  it("says MausBot Cloud is busy when the Admin isn't ready for this Cloud", async () => {
+    await setup();
+    expect(USER_ERROR[relayRefusal(503, "temporarily_unavailable")]).toBe("MausBot Cloud is busy. Wait a minute and try again.");
+    expect(USER_ERROR[relayRefusal(502, "temporarily_unavailable")]).toMatch(/can't reach Google/);
+  });
+});
+
+describe("a dropped connection to the relay", () => {
+  it("never ends a built-in sign-in, whether the connection closes or the answer never comes", async () => {
+    await setup({ builtIn: BUILT_IN, expiresIn: 60 });
+    await connect(["calendar"]);
+    const url = service("calendar").url;
+    google.relay.down = true;
+    expect(await manager.tokenRefused("google-calendar", url)).toBe("unknown");
+    google.relay.down = false;
+    const again = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn, clients: clientsOf(() => cfg.mcpServers) });
+    others.push(again);
+    expect(again.authState("google-calendar", url)).toBe("signed-in");
+    const refreshed = await again.tokenRefused("google-calendar", url);
+    expect(refreshed).toBe("refreshed");
+    // An answer that never comes, past the request's time limit.
+    google.relay.hangToken = true;
+    const slowSignIn = { ...signIn, builtIn: createBuiltInGoogleSource({ access: () => ({ admin: google.origin, publicOrigin: FAKE_CLOUD.origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret }), known, requestTimeoutMs: 300, google: { issuer: google.origin, authorizeOrigin: google.origin, revoke: `${google.origin}/revoke` } }) };
+    await slowSignIn.builtIn.fresh();
+    const slow = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: slowSignIn, clients: clientsOf(() => cfg.mcpServers) });
+    others.push(slow);
+    expect(await slow.tokenRefused("google-calendar", url)).toBe("unknown");
+    google.relay.hangToken = false;
+    const after = new McpOAuthManager({ file: join(dir, "mcp-oauth.json"), google: signIn, clients: clientsOf(() => cfg.mcpServers) });
+    others.push(after);
+    expect(await after.tokenRefused("google-calendar", url)).toBe("refreshed");
+    expect(after.authState("google-calendar", url)).toBe("signed-in");
   });
 });
 

@@ -76,6 +76,7 @@ export function createGoogleConnection(deps: GoogleConnectionDeps) {
       redirectUri: mcpOAuthRedirectUri(google.accountUrl),
       services,
       ...(held?.state === "signed-in" && held.account ? { email: held.account } : {}),
+      ...(!own && !app && google.builtIn.refused() ? { builtInUnavailable: true as const } : {}),
       ...(held?.state === "signed-in" && held.refused ? { problem: held.refused } : {}),
     };
   };

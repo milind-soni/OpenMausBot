@@ -36,6 +36,10 @@ export interface FakeRelayState {
   services: Record<string, string[]>;
   /** The next token requests get this answer instead of Google's. */
   failToken: { status: number; error: string; retryAfter?: string } | null;
+  /** The token route takes the request and never answers. */
+  hangToken: boolean;
+  /** The start answers with this Google address instead of its own. */
+  startUrl: string | null;
   starts: Array<Record<string, unknown>>;
   /** Requests whose signature didn't hold (401). */
   refused: number;
@@ -123,7 +127,7 @@ export function fakeRelay(origin: () => string, app: { clientId: string; clientS
         state: sign({ v: 1, r: returnTo, s: body.state, x: Date.now() + 15 * 60_000, m: FAKE_CLOUD.machineId }),
         ...(body.consent ? { prompt: "consent" } : {}), ...(body.loginHint ? { login_hint: body.loginHint } : {}),
       })) google.searchParams.set(name, value);
-      return json(res, 200, { url: google.toString(), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(), returnTo }), true;
+      return json(res, 200, { url: relay.startUrl ?? google.toString(), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(), returnTo }), true;
     }
     if (url.pathname === "/api/google-sign-in/callback" && req.method === "GET") {
       const state = verify(url.searchParams.get("state") ?? "");
@@ -143,6 +147,7 @@ export function fakeRelay(origin: () => string, app: { clientId: string; clientS
       relay.tokenRequests.push(form);
       if (form.has("client_secret")) return json(res, 400, { error: "invalid_request" }), true;
       if (form.has("client_id") && form.get("client_id") !== app!.clientId) return json(res, 400, { error: "invalid_request" }), true;
+      if (relay.hangToken) return true;
       if (relay.failToken) {
         const { status, error, retryAfter } = relay.failToken;
         return json(res, status, { error }, retryAfter ? { "retry-after": retryAfter } : {}), true;
