@@ -2389,7 +2389,7 @@
     },
     {
       "name": "propose_profile",
-      "description": "Change your own name, title, description, standing instructions (SOUL.md), working folder (cwd), notifications or speakReplies, as the person asked. Keep SOUL.md short: who you are and the rules you never break; put step-by-step procedure in a skill. A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Change your own name, title, description, picture (image file), standing instructions (SOUL.md), working folder (cwd), notifications or speakReplies, as the person asked. Keep SOUL.md short: who you are and the rules you never break; put step-by-step procedure in a skill. A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2420,6 +2420,9 @@
           "speakReplies": {
             "type": "boolean",
             "description": "Speak replies aloud as they settle."
+          },
+          "picture": {
+            "type": "string"
           },
           "browserProfile": {
             "type": "string",

@@ -364,6 +364,99 @@ describe("propose_profile", () => {
   });
 });
 
+describe("propose_profile picture", () => {
+  const recorder = (settings: { ok: boolean; status: number; body: Record<string, unknown> } = { ok: true, status: 200, body: { text: "Done: Give Narain the picture narain.png." } }) => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const client: ToolCallContext["client"] = {
+      api: async (path, init) => {
+        calls.push({ path, body: JSON.parse(String(init?.body)) });
+        return { state: "applied" };
+      },
+      apiResponse: async (path, init) => {
+        calls.push({ path, body: JSON.parse(String(init?.body)) });
+        return settings;
+      },
+    };
+    return { calls, client };
+  };
+
+  it("sets a teammate's picture through the bot picture setting, with its Undo card", async () => {
+    const { calls, client } = recorder();
+    const result = await callTool("propose_profile", { picture: " art/narain.png ", for_bot_id: "bot-narain", reason: "The person asked for avatars." }, context({ client }));
+    expect(result).toEqual({ text: "Done: Give Narain the picture narain.png." });
+    expect(calls).toEqual([
+      { path: "/api/internal/profile-requests", body: { fromBotId: "bot-voice", fromThreadId: expect.any(String), forBotId: "bot-narain", changes: {}, reason: "The person asked for avatars.", targetCheck: true } },
+      { path: "/api/internal/app-settings", body: { action: "set", id: "bots.picture", value: JSON.stringify({ botId: "bot-narain", path: "art/narain.png" }) } },
+    ]);
+  });
+
+  it("refuses another bot's picture when the Chief rule refuses that bot, without touching the picture", async () => {
+    const { calls, client } = recorder();
+    client.apiResponse = async (path, init) => {
+      calls.push({ path, body: JSON.parse(String(init?.body)) });
+      return { ok: false, status: 403, body: { error: "only a section's Chief of Staff can change another bot's profile" } };
+    };
+    const result = await callTool("propose_profile", { picture: "art/narain.png", for_bot_id: "bot-narain", reason: "Avatars." }, context({ client }));
+    expect(result).toEqual({ text: "only a section's Chief of Staff can change another bot's profile", isError: true });
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests"]);
+  });
+
+  it("leaves the picture alone while the profile change waits for its card", async () => {
+    const { calls, client } = recorder();
+    client.api = async (path, init) => {
+      calls.push({ path, body: JSON.parse(String(init?.body)) });
+      return { state: "pending", requestId: "req-1" };
+    };
+    const result = await callTool("propose_profile", { title: "Designer", picture: "me.png", for_bot_id: "bot-narain", reason: "New look." }, context({ client }));
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests"]);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("The picture was not changed, because the profile change waits for that card.");
+  });
+
+  it("sets its own picture without for_bot_id, and an empty picture brings back the mascot face", async () => {
+    const { calls, client } = recorder();
+    await callTool("propose_profile", { picture: "", reason: "Back to the mascot." }, context({ client }));
+    expect(calls[0]?.body.value).toBe(JSON.stringify({ botId: "bot-voice", path: "" }));
+  });
+
+  it("applies the profile change first and the picture after it", async () => {
+    const { calls, client } = recorder();
+    const result = await callTool("propose_profile", { title: "Designer", picture: "me.png", reason: "New look." }, context({ client }));
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests", "/api/internal/app-settings"]);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Give Narain the picture narain.png");
+  });
+
+  it("returns the setting's refusal as an error", async () => {
+    const { client } = recorder({ ok: false, status: 409, body: { error: "notes.txt is not a PNG, JPEG, GIF or WebP picture." } });
+    expect(await callTool("propose_profile", { picture: "notes.txt", reason: "Avatar." }, context({ client })))
+      .toEqual({ text: "notes.txt is not a PNG, JPEG, GIF or WebP picture.", isError: true });
+  });
+
+  it("keeps the profile change's result when only the picture is refused", async () => {
+    const { calls, client } = recorder({ ok: false, status: 409, body: { error: "notes.txt is not a PNG, JPEG, GIF or WebP picture." } });
+    const result = await callTool("propose_profile", { title: "Designer", picture: "notes.txt", reason: "New look." }, context({ client }));
+    expect(calls.map((call) => call.path)).toEqual(["/api/internal/profile-requests", "/api/internal/app-settings"]);
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Only the picture was not changed: notes.txt is not a PNG, JPEG, GIF or WebP picture.");
+    expect(result.text.split("Only the picture")[0]!.trim()).not.toBe("");
+  });
+
+  it("keeps the profile change's result when the picture request fails outright", async () => {
+    const { client } = recorder();
+    client.apiResponse = async () => { throw new Error("connect ECONNREFUSED"); };
+    const result = await callTool("propose_profile", { title: "Designer", picture: "me.png", reason: "New look." }, context({ client }));
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("The picture change could not be confirmed: connect ECONNREFUSED");
+    expect(result.text.split("The picture change")[0]!.trim()).not.toBe("");
+  });
+
+  it("offers picture in the schema", () => {
+    const tool = availableTools(catalogProfileFromEnv({})).find((one) => one.name === "propose_profile");
+    expect(tool?.inputSchema.properties).toHaveProperty("picture");
+  });
+});
+
 describe("memory_update", () => {
   // The harness route, in process: the real write behind the tool, and an About me held in memory.
   const profile = { aboutMe: "" };

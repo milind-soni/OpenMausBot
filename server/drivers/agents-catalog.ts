@@ -675,7 +675,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "propose_profile",
     description:
-      "Change your own name, title, description, standing instructions (SOUL.md), working folder (cwd), notifications or speakReplies, as the person asked. Keep SOUL.md short: who you are and the rules you never break; put step-by-step procedure in a skill." + CHIEF_PROFILE_TARGET + APPLIES_OUTCOME,
+      "Change your own name, title, description, picture (image file), standing instructions (SOUL.md), working folder (cwd), notifications or speakReplies, as the person asked. Keep SOUL.md short: who you are and the rules you never break; put step-by-step procedure in a skill." + CHIEF_PROFILE_TARGET + APPLIES_OUTCOME,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -687,6 +687,7 @@ const TOOL_DEFINITIONS = [
         cwd: { type: "string", maxLength: 1024, description: "An existing absolute folder for your tools; \"\" = your private workspace." },
         notifications: { type: "boolean", description: "Completion and attention alerts on the host and paired clients." },
         speakReplies: { type: "boolean", description: "Speak replies aloud as they settle." },
+        picture: { type: "string" },
         browserProfile: { type: "string", maxLength: 100, description: "With for_bot_id, only when the person asked: an idle teammate's browser profile, an existing one's name or id; \"\" = its own browser." },
         reason: { type: "string", minLength: 1, maxLength: 500, description: "One sentence the person sees: why." },
         for_bot_id: { type: "string", description: "Chief of Staff only: another bot in your section; omit for yourself." },
