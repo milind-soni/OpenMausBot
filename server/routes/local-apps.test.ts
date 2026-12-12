@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APP_DOCS_SWEEP_GRACE_MS } from "../app-docs.ts";
 import { createChatApps, type ChatApps } from "../chat-apps.ts";
@@ -175,6 +175,33 @@ describe("local apps", () => {
     expect((await call("DELETE", `/api/local-apps/${id}`)).body).toEqual({ ok: true });
     expect(JSON.parse(readFileSync(localAppsFile(DATA_DIR), "utf8")).apps).toEqual([]);
     expect(chatApps.docs.sweep([...appDocRefs(), ...localAppDocRefs(DATA_DIR)], later)).toBeGreaterThan(0);
+    expect((await call("GET", `/api/local-apps/${id}`)).status).toBe(404);
+  });
+
+  it("sweeps nothing while the saved-app catalog cannot be read, so restoring it keeps the app", async () => {
+    const { store, bot, page, save, call, chatApps } = await fixture();
+    const thread = store.createTask(bot.id, "Kept")!.threadId!;
+    const id = (await save(page("<p>kept</p>", "Kept", thread), undefined, thread)).body.app.id;
+    store.deleteTask(bot.id, thread);
+    // Past the sweep's grace, so an unreadable catalog is the only thing between the app and the sweep.
+    const then = new Date(Date.now() - APP_DOCS_SWEEP_GRACE_MS - 1_000);
+    const docsDir = join(DATA_DIR, "app-docs");
+    for (const kind of ["html", "data", "doc", "file"]) {
+      try { for (const name of readdirSync(join(docsDir, kind))) utimesSync(join(docsDir, kind, name), then, then); } catch { /* a page without that kind has no folder */ }
+    }
+    const original = readFileSync(localAppsFile(DATA_DIR), "utf8");
+    writeFileSync(localAppsFile(DATA_DIR), "{corrupted");
+    const errors: unknown[] = [];
+    const log = vi.spyOn(console, "error").mockImplementation((line, error) => { errors.push(error); void line; });
+    expect(chatApps.sweep()).toBe(0);
+    log.mockRestore();
+    expect(errors.some((error) => error instanceof Error && /saved-app catalog/.test(error.message))).toBe(true);
+    // The unreadable catalog said nothing, and the sweep deleted nothing: restoring it keeps the app readable.
+    writeFileSync(localAppsFile(DATA_DIR), original);
+    expect((await call("GET", `/api/local-apps/${id}/app`)).status).toBe(200);
+    // Deleting the app is the one way out: then its documents are unreferenced and the sweep takes them.
+    expect((await call("DELETE", `/api/local-apps/${id}`)).body).toEqual({ ok: true });
+    expect(chatApps.sweep()).toBeGreaterThan(0);
     expect((await call("GET", `/api/local-apps/${id}`)).status).toBe(404);
   });
 

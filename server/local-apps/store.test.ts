@@ -28,11 +28,20 @@ describe("local apps store", () => {
     expect(pinned?.pinnedRev).toBeUndefined();
   });
 
-  it("starts empty on a file it can't read", () => {
+  it("starts empty on a file it can't read, and refuses to name documents from an unreadable catalog: the sweep must not treat saved apps' documents as unreferenced", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-local-apps-"));
     writeFileSync(localAppsFile(dir), "{not json");
     expect(new LocalAppsStore(dir).list()).toEqual([]);
+    expect(() => localAppDocRefs(dir)).toThrow(/saved-app catalog/);
+    // A version this build doesn't read is unreadable too; records it drops keep the file readable.
+    writeFileSync(localAppsFile(dir), JSON.stringify({ version: 2, apps: [] }));
+    expect(() => localAppDocRefs(dir)).toThrow(/saved-app catalog/);
     writeFileSync(localAppsFile(dir), JSON.stringify({ version: 1, apps: [{ id: "la_short", name: "x" }] }));
+    expect(localAppDocRefs(dir)).toEqual([]);
+  });
+
+  it("names no documents on a fresh install without a catalog file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-local-apps-"));
     expect(localAppDocRefs(dir)).toEqual([]);
   });
 });
