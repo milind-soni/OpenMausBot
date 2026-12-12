@@ -11,54 +11,64 @@ final class HoldMachineTests: XCTestCase {
         machine.handle(.modifiers(modifiers, at: time, point: here))
     }
 
-    func testAQuickTapOpensNothing() {
+    func testThePointerShowsTheMomentThePairIsDown() {
         var machine = HoldMachine()
         XCTAssertEqual(press(&machine, [.control], at: 0), [])
-        XCTAssertEqual(press(&machine, gesture, at: 0.01), [])
-        XCTAssertEqual(machine.handle(.tick(at: 0.2)), [])
-        XCTAssertEqual(press(&machine, [], at: 0.25), [])
-        XCTAssertEqual(machine.handle(.tick(at: 0.5)), [])
-        XCTAssertNil(machine.dwellEndsAt)
+        XCTAssertEqual(press(&machine, gesture, at: 0.01), [.began(here)])
+        XCTAssertTrue(machine.wantsMoves)
     }
 
-    func testTheOutlineShowsAfterTheDwellAndTheInputOpensOnRelease() {
+    func testAQuickStillTapCapturesNothing() {
         var machine = HoldMachine()
-        _ = press(&machine, gesture, at: 1)
-        XCTAssertEqual(machine.dwellEndsAt, 1.4)
-        XCTAssertEqual(machine.handle(.tick(at: 1.39)), [])
-        XCTAssertEqual(machine.handle(.tick(at: 1.4)), [.began(here)])
-        let moved = CGPoint(x: 300, y: 40)
-        XCTAssertEqual(machine.handle(.moved(moved, at: 1.5)), [.moved(moved)])
-        XCTAssertEqual(machine.handle(.modifiers([.control], at: 2, point: moved)), [.released(moved)])
-        XCTAssertEqual(press(&machine, [], at: 2.05), [])
+        _ = press(&machine, gesture, at: 0)
+        XCTAssertEqual(press(&machine, [], at: 0.25), [.cancelled(.modifier)])
         XCTAssertFalse(machine.isHolding)
     }
 
-    func testAPointerMoveAfterTheDwellAlsoStartsTheOutline() {
+    func testAStillHoldOfTheLimitIsASpot() {
+        var machine = HoldMachine()
+        _ = press(&machine, gesture, at: 1)
+        XCTAssertEqual(machine.handle(.moved(CGPoint(x: 103, y: 202), at: 1.2)), [.moved(CGPoint(x: 103, y: 202))])
+        XCTAssertEqual(press(&machine, [.control], at: 1.4), [.released(CGPoint(x: 103, y: 202))])
+        XCTAssertEqual(press(&machine, [], at: 1.45), [])
+    }
+
+    func testMovingTheDistanceMakesAQuickReleaseATrailFromTheFirstSample() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        XCTAssertEqual(machine.handle(.moved(here, at: 0.45)), [.began(here)])
+        var outputs: [HoldOutput] = []
+        for step in 1...4 { outputs += machine.handle(.moved(CGPoint(x: here.x + CGFloat(step * 3), y: here.y), at: Double(step) * 0.008)) }
+        XCTAssertEqual(outputs.count, 4, "every sample from the pair going down is passed on")
+        XCTAssertEqual(outputs.first, .moved(CGPoint(x: 103, y: 200)))
+        XCTAssertEqual(press(&machine, [], at: 0.1), [.released(CGPoint(x: 112, y: 200))])
+    }
+
+    func testMovingLessThanTheDistanceIsStillATap() {
+        var machine = HoldMachine()
+        _ = press(&machine, gesture, at: 0)
+        _ = machine.handle(.moved(CGPoint(x: 105, y: 204), at: 0.05))
+        XCTAssertEqual(press(&machine, [], at: 0.1), [.cancelled(.modifier)])
+    }
+
+    func testMovesOutsideAHoldAreIgnored() {
+        var machine = HoldMachine()
+        XCTAssertEqual(machine.handle(.moved(here, at: 0)), [])
     }
 
     func testAKeyDuringTheHoldCancelsQuietlyUntilEveryModifierIsLetGo() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        _ = machine.handle(.tick(at: 0.5))
         XCTAssertEqual(machine.handle(.key(code: space, at: 0.6)), [.cancelled(.key)])
-        XCTAssertEqual(machine.handle(.tick(at: 2)), [])
         XCTAssertEqual(press(&machine, [.control], at: 3), [])
-        XCTAssertEqual(press(&machine, gesture, at: 3.1), [])
-        XCTAssertEqual(machine.handle(.tick(at: 4)), [])
+        XCTAssertEqual(press(&machine, gesture, at: 3.1), [], "still latched while a modifier stays down")
         XCTAssertEqual(press(&machine, [], at: 4.1), [])
-        _ = press(&machine, gesture, at: 5)
-        XCTAssertEqual(machine.handle(.tick(at: 5.4)), [.began(here)])
+        XCTAssertEqual(press(&machine, gesture, at: 5), [.began(here)])
     }
 
-    func testTalkingWithControlOptionSpaceNeverOpensTheInput() {
+    func testTalkingWithControlOptionSpaceNeverCaptures() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        XCTAssertEqual(machine.handle(.key(code: space, at: 0.1)), [])
-        XCTAssertEqual(machine.handle(.tick(at: 3)), [])
+        XCTAssertEqual(machine.handle(.key(code: space, at: 0.1)), [.cancelled(.key)])
         XCTAssertEqual(press(&machine, [.option], at: 6), [])
         XCTAssertEqual(press(&machine, [], at: 6.1), [])
     }
@@ -66,7 +76,6 @@ final class HoldMachineTests: XCTestCase {
     func testEscapeCancelsAHoldAndClosesTheInputOtherwise() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        _ = machine.handle(.tick(at: 0.4))
         XCTAssertEqual(machine.handle(.key(code: HoldMachine.escapeKeyCode, at: 0.5)), [.cancelled(.escape)])
         XCTAssertEqual(press(&machine, [], at: 0.6), [])
         XCTAssertEqual(machine.handle(.key(code: HoldMachine.escapeKeyCode, at: 1)), [.escape])
@@ -77,10 +86,8 @@ final class HoldMachineTests: XCTestCase {
     func testAnotherModifierJoiningTheHoldCancelsIt() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        _ = machine.handle(.tick(at: 0.4))
         XCTAssertEqual(press(&machine, [.control, .option, .command], at: 0.5), [.cancelled(.modifier)])
         XCTAssertEqual(press(&machine, gesture, at: 0.6), [])
-        XCTAssertEqual(machine.handle(.tick(at: 2)), [])
     }
 
     func testTripleTapOfControl() {
@@ -127,7 +134,7 @@ final class HoldMachineTests: XCTestCase {
         XCTAssertEqual(outputs, [.tripleTap])
     }
 
-    func testThreeQuickHoldTapsAreNeitherATripleTapNorAPoint() {
+    func testThreeQuickHoldTapsShowThePointerButNeitherTripleTapNorCapture() {
         var machine = HoldMachine()
         var outputs: [HoldOutput] = []
         for start in [0.0, 0.25, 0.5] {
@@ -135,9 +142,8 @@ final class HoldMachineTests: XCTestCase {
             outputs += press(&machine, gesture, at: start + 0.02)
             outputs += press(&machine, [.control], at: start + 0.1)
             outputs += press(&machine, [], at: start + 0.12)
-            outputs += machine.handle(.tick(at: start + 0.2))
         }
-        XCTAssertEqual(outputs, [])
+        XCTAssertEqual(outputs, Array(repeating: [HoldOutput.began(here), .cancelled(.modifier)], count: 3).flatMap { $0 })
     }
 
     func testControlShortcutsAreNotTaps() {
@@ -151,13 +157,12 @@ final class HoldMachineTests: XCTestCase {
         XCTAssertEqual(outputs, [])
     }
 
-    func testATripleTapDuringTheDwellNeverStartsAHold() {
+    func testATripleTapOfControlAloneNeverStartsAHold() {
         var machine = HoldMachine()
         var outputs: [HoldOutput] = []
         for start in [0.0, 0.3, 0.6] {
             outputs += press(&machine, [.control], at: start)
             outputs += press(&machine, [], at: start + 0.1)
-            outputs += machine.handle(.tick(at: start + 0.2))
         }
         XCTAssertEqual(outputs, [.tripleTap])
         XCTAssertFalse(machine.wantsMoves)
@@ -166,7 +171,6 @@ final class HoldMachineTests: XCTestCase {
     func testResetEndsAShowingHold() {
         var machine = HoldMachine()
         _ = press(&machine, gesture, at: 0)
-        _ = machine.handle(.tick(at: 0.4))
         XCTAssertEqual(machine.reset(), [.cancelled(.modifier)])
         XCTAssertEqual(machine.reset(), [])
     }
@@ -175,29 +179,19 @@ final class HoldMachineTests: XCTestCase {
         XCTAssertEqual(Modifiers(eventFlags: 0x40000 | 0x80000 | 0x100 | 0x10000), [.control, .option])
         XCTAssertEqual(Modifiers(eventFlags: 0x20000 | 0x100000), [.shift, .command])
     }
+
     func testAnotherShortcutTakingTheKeysEndsAHoldUntilEverythingIsLetGo() {
         var machine = HoldMachine()
-        _ = press(&machine, gesture, at: 0)
-        XCTAssertEqual(machine.handle(.tick(at: 0.4)), [.began(here)])
+        XCTAssertEqual(press(&machine, gesture, at: 0), [.began(here)])
         XCTAssertEqual(machine.cancel(), [.cancelled(.key)])
         XCTAssertFalse(machine.isHolding)
         XCTAssertFalse(machine.wantsMoves)
         XCTAssertEqual(press(&machine, [.control], at: 0.6), [], "letting Option go after a cancel opens nothing")
-        XCTAssertEqual(machine.handle(.tick(at: 1.2)), [])
         XCTAssertEqual(press(&machine, gesture, at: 1.3), [], "still latched while Control is down")
-        XCTAssertEqual(machine.handle(.tick(at: 1.8)), [])
         XCTAssertEqual(press(&machine, [], at: 1.9), [])
-        XCTAssertEqual(press(&machine, gesture, at: 2), [])
-        XCTAssertEqual(machine.handle(.tick(at: 2.4)), [.began(here)], "a fresh hold works again")
-    }
-
-    func testACancelDuringTheDwellShowsNothing() {
-        var machine = HoldMachine()
-        _ = press(&machine, gesture, at: 0)
-        XCTAssertEqual(machine.cancel(), [])
-        XCTAssertNil(machine.dwellEndsAt)
-        XCTAssertEqual(machine.handle(.tick(at: 0.5)), [])
-        XCTAssertEqual(press(&machine, [], at: 0.6), [])
+        XCTAssertEqual(press(&machine, gesture, at: 2), [.began(here)], "a fresh hold works again")
+        XCTAssertEqual(machine.cancel(), [.cancelled(.key)])
+        XCTAssertEqual(press(&machine, [], at: 2.1), [])
         XCTAssertEqual(machine.cancel(), [], "nothing to cancel when idle")
     }
 }

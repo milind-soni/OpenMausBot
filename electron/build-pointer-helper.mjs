@@ -27,17 +27,24 @@ export function pointerHelperStale() {
   return !existsSync(pointerHelperBinary) || statSync(pointerHelperBinary).mtimeMs < newestSource();
 }
 
-/** `development`: this Mac's own architecture, unoptimised; otherwise universal, like the speech helper, since it
- * rides in both the arm64 and the x64 app. */
-export function buildPointerHelper({ development = false } = {}) {
-  const arches = development ? [] : ["--arch", "arm64", "--arch", "x86_64"];
-  const args = ["build", "--package-path", packageDir, "-c", development ? "debug" : "release", ...arches, "--product", "pointer-helper"];
+/** One build of the helper; the path of the binary it made. */
+function built(args) {
   execFileSync("swift", args, { stdio: "inherit", timeout: 900_000 });
-  const built = execFileSync("swift", [...args, "--show-bin-path"], { timeout: 120_000 }).toString().trim();
+  return path.join(execFileSync("swift", [...args, "--show-bin-path"], { timeout: 120_000 }).toString().trim(), "pointer-helper");
+}
+
+/** `development`: this Mac's own architecture, unoptimised; otherwise universal, like the speech helper, since it
+ * rides in both the arm64 and the x64 app. Each architecture is built on its own and the two are joined: SwiftPM's
+ * multi-architecture build refuses the speech package, which names one target in two products. */
+export function buildPointerHelper({ development = false } = {}) {
+  // A release builds exactly the package versions Package.resolved pins.
+  const base = ["build", "--package-path", packageDir, "-c", development ? "debug" : "release", "--product", "pointer-helper", ...(development ? [] : ["--only-use-versions-from-resolved-file"])];
+  const slices = development ? [built(base)] : ["arm64", "x86_64"].map((arch) => built([...base, "--arch", arch]));
   rmSync(pointerHelperBundle, { recursive: true, force: true });
   mkdirSync(path.dirname(pointerHelperBinary), { recursive: true });
   copyFileSync(path.join(packageDir, "Info.plist"), path.join(pointerHelperBundle, "Contents", "Info.plist"));
-  copyFileSync(path.join(built, "pointer-helper"), pointerHelperBinary);
+  if (development) copyFileSync(slices[0], pointerHelperBinary);
+  else execFileSync("lipo", ["-create", ...slices, "-output", pointerHelperBinary], { stdio: "inherit", timeout: 60_000 });
   if (!development) {
     const archs = execFileSync("lipo", ["-archs", pointerHelperBinary], { timeout: 60_000 }).toString();
     if (!archs.includes("arm64") || !archs.includes("x86_64")) throw new Error(`pointer helper is not universal: ${archs.trim()}`);
