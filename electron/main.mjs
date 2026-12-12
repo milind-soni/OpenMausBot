@@ -115,7 +115,7 @@ import { createHomePlaces } from "./home-places.mjs"; import { openStartPlace } 
 import { createWindowStateFile } from "./window-state-file.mjs"; import { createSystemProxyCache } from "./system-proxy.mjs"; import { createBootHeadStart } from "./boot-head-start.mjs";
 import { createEnvironmentsFile, ENVIRONMENTS_SAVE_FAILED } from "./environments-file.mjs";
 import { createOrgLibrary } from "./org-library.mjs";
-import { createCompanyBackups } from "./company-backups.mjs"; import { boatSignInEnv, createBoatSignInStore } from "./boat-sign-in-store.mjs";
+import { createCompanyBackups } from "./company-backups.mjs"; import { boatSignInEnv, createBoatSignInStore } from "./boat-sign-in-store.mjs"; import { createMcpSignInKey } from "./mcp-sign-in-key.mjs";
 import { createCompanyBackupSchedule } from "./company-backup-schedule.mjs";
 import { installServerSessions, reportOwnListeners } from "./server-session.mjs";
 
@@ -1076,7 +1076,7 @@ const savePhoneSecretOnce = createPhoneSecretSaveCoordinator((target, value) =>
 );
 
 const boatSignInStore = createBoatSignInStore({ packaged: app.isPackaged, read: () => secureCredentialState?.read() ?? secureCredentials, update: (derive) => updateSecureCredentialDocument(derive), log: slog });
-const receivePhoneSecretSave = createPhoneSecretSaveReceiver(savePhoneSecretOnce, slog);
+const mcpSignInKey = createMcpSignInKey({ packaged: app.isPackaged, available: cloudEncryption.available, unreadable: () => credentialStoreUnavailable, read: () => secureCredentialState?.read() ?? secureCredentials, update: (derive) => updateSecureCredentialDocument(derive), log: slog }); const receivePhoneSecretSave = createPhoneSecretSaveReceiver(savePhoneSecretOnce, slog);
 
 async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmentDir(environmentsState, desktopDataDir())) {
   if (desktopShutdownStarted) return { proc: null, abort: true };
@@ -1102,7 +1102,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
       ? { COMPOSIO_API_KEY: secureCredentials.composioApiKey }
       : {}),
     OMB_CREDENTIAL_STORE: credentialStoreUnavailable ? "unavailable" : "ok",
-    ...workspaceCredentialEnv(secureCredentials), ...boatSignInEnv(secureCredentials, app.isPackaged),
+    ...workspaceCredentialEnv(secureCredentials), ...boatSignInEnv(secureCredentials, app.isPackaged), ...mcpSignInKey.env(),
   });
   registryRecovery.childEnv(childEnv, dataDir); // never a choice inherited from the shell; a person's own, once
   delete childEnv.OMB_BROWSER_CONNECTION; if (app.isPackaged) delete childEnv.OMB_TEST_COOKIE_KEY; // a live test's fixture key; never a packaged app's
@@ -2852,7 +2852,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
     writable: !credentialStoreUnavailable,
   });
   secureCredentials = secureCredentialState.read();
-  if (app.isPackaged) await ensurePhoneSecretIdentity();
+  if (app.isPackaged) await ensurePhoneSecretIdentity(); await mcpSignInKey.ensure();
   companionE2E = createDesktopCompanionE2E({ isPackaged: app.isPackaged, appVersion: app.getVersion(), readCredentials: () => secureCredentialState?.read() ?? secureCredentials, updateCredentials: updateSecureCredentialDocument, powerMonitor, log: slog, onState: phoneLinkFact.observe });
   void companionE2E.start();
   desktopRemoteAccess = desktopCompanionAccess(secureCredentials);

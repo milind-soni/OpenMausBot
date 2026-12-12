@@ -19,6 +19,7 @@ import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, CUT_REPLY_NOTE,
 import { ContinuedReply, MaskedDeltas, maskSecretHalves } from "./cut-reply-text.ts";
 import { CORRECTIVE_ROUND, NUDGE_ANNOUNCED_ACTION, TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE, UNREADABLE_CALL } from "./openai-chat-prompts.ts";
 import { ChatHttpError, completionError, httpErrorDetail, refusedToolCall, refusedToolCallFailure, rejectsReasoningReplay, rejectsToolsParameter, RejectedToolCallError, sseData, StreamTruncatedError, UnsupportedChatToolsError, UnsupportedReasoningReplayError, type ProviderBody } from "./openai-chat-refusals.ts";
+import { SseFrames } from "./sse-frames.ts";
 import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
@@ -332,7 +333,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const details = new ChatReasoningDetails();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
+      const frames = new SseFrames(2_000_000);
       const consumeDataLine = (line: string, atEof = false): boolean => {
         const data = sseData(line, failure);
         if (data === undefined) return false;
@@ -374,28 +375,24 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         readLoop: for (;;) {
           const { done, value } = await reader.read();
           if (done) {
-            buffer += decoder.decode();
-            const line = buffer.trim();
-            if (line && line !== "data: [DONE]") consumeDataLine(line, true);
+            let finished = frames.push(decoder.decode()).some((frame) => consumeDataLine(frame));
+            const rest = frames.tail.trim();
+            const held = frames.end();
+            finished ||= held.some((frame, index) => consumeDataLine(frame.trim(), index === held.length - 1));
             // MiniMax's api.minimax.io/v1 closes the connection after the
             // finish_reason chunk and never sends `[DONE]`.
-            if (buffer.trim() === "data: [DONE]" || finishReason) break;
+            if (finished || finishReason) break;
             if (!sawChoice) {
               let body: CompletionJson | undefined;
-              try { body = JSON.parse(buffer) as CompletionJson; } catch { body = undefined; }
+              try { body = JSON.parse(rest) as CompletionJson; } catch { body = undefined; }
               const bodyError = body ? completionError(body, "completion error") : null;
               if (bodyError) throw bodyError;
             }
             throw new StreamTruncatedError("Stream ended before completion");
           }
           resetIdleTimer();
-          buffer += decoder.decode(value, { stream: true });
-          if (buffer.length > 2_000_000) throw new ChatProtocolError("provider stream frame exceeded the size limit");
-          let newline: number;
-          while ((newline = buffer.indexOf("\n")) !== -1) {
-            const line = buffer.slice(0, newline).trim();
-            buffer = buffer.slice(newline + 1);
-            if (consumeDataLine(line)) break readLoop;
+          for (const frame of frames.push(decoder.decode(value, { stream: true }))) {
+            if (consumeDataLine(frame)) break readLoop;
           }
         }
       } finally {
