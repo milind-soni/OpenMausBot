@@ -50,6 +50,10 @@ export function useComposerDictation({ draftId, text, onText }: {
     };
     cancel.current = cancelSession;
     finish.current = recordsClips(bridge) ? () => void bridge.speechFinish?.() : null;
+    // A local speech model hears the recording once it ends, so the mic's stop finishes it rather than dropping it.
+    if (!finish.current) void globalThis.window?.ogb?.pointAndAsk?.voice?.("state").then((voice) => {
+      if (active && voice?.available && voice.inUse && cancel.current === cancelSession) finish.current = () => void bridge.speechFinish?.();
+    }, () => {});
     const offTranscript = bridge.onSpeechTranscript((line) => {
       if (!active || draft.current.id !== draftId) return;
       if (draft.current.text !== lastText) {

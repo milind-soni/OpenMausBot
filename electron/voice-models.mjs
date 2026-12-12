@@ -135,6 +135,7 @@ export async function downloadFile(file, target, { fetch = globalThis.fetch, sig
 /** The models folder: each model in a folder of its own id, written under `<id>.part` until every file is in. */
 export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = () => {}, log = () => {} }) {
   const installs = new Map();
+  const failures = new Set();
   const settingsFile = () => path.join(dir, "voice.json");
 
   const installed = (model) => {
@@ -168,7 +169,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
           id: model.id, engine: model.engine, size: model.size, bytes: model.bytes, languages: model.languages, licence: model.licence,
           installed: installed(model),
           ...(job ? { installing: { done: job.done, total: job.total } } : {}),
-          ...(job?.error ? { error: job.error } : {}),
+          ...(!job && failures.has(model.id) ? { error: "failed" } : {}),
         };
       }),
     };
@@ -213,8 +214,9 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
       if (!model || !ID.test(id)) return Promise.reject(new Error("unknown model"));
       const running = installs.get(id);
       if (running) return running.promise;
+      failures.delete(id);
       let last = 0;
-      const job = { done: 0, total: model.bytes, abort: new AbortController(), error: null,
+      const job = { done: 0, total: model.bytes, abort: new AbortController(),
         tick: () => { const now = Date.now(); if (now - last > 250) { last = now; onChange(); } } };
       job.promise = run(model, job).then(() => {
         installs.delete(id);
@@ -225,7 +227,7 @@ export function createVoiceModels({ dir, fetch = globalThis.fetch, onChange = ()
       }, (error) => {
         installs.delete(id);
         const cancelled = job.abort.signal.aborted;
-        if (!cancelled) log(`voice model ${id} did not install: ${error?.message ?? error}`);
+        if (!cancelled) { failures.add(id); log(`voice model ${id} did not install: ${error?.message ?? error}`); }
         onChange();
         if (!cancelled) throw error;
         return false;

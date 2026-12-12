@@ -5,6 +5,7 @@ import { slotColors } from "../composer-simple";
 import { PointChips } from "./PointChips";
 import { PointAddHint, PointChat, PointMenu } from "./PointChat";
 import { PointField, PointPill, PointSendControls } from "./PointPill";
+import { usePointVoice } from "./usePointVoice";
 import { t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
@@ -62,6 +63,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const openThread = useRef<PointThread | null>(null);
   const stream = useRef<{ source: EventSource; threadId: string; ready: Promise<void> } | null>(null);
   useEffect(() => { openThread.current = thread; }, [thread]);
+  const voice = usePointVoice({ bridge, setWords, setCaptures });
   const colorMine = useColorUserBubbles();
   // The chat opens with the person's own line, before the conversation is known.
   const chat = Boolean(thread) || talk.lines.length > 0;
@@ -117,6 +119,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   }, [bots, stopListening]);
 
   useEffect(() => bridge.listen((message: PointCardMessage) => {
+    if (voice.heard(message)) return;
     switch (message.kind) {
       case "capture":
         loadBots();
@@ -144,7 +147,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
         reset();
         break;
     }
-  }), [bridge, loadBots, reset]);
+  }), [bridge, loadBots, reset, voice.heard]);
 
   useEffect(() => { loadBots(); }, [loadBots]);
 
@@ -171,6 +174,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const send = async () => {
     const said = words.trim();
     if (!said || !bot || sending) return;
+    voice.stop();
     const mine = generation.current;
     const live = () => generation.current === mine;
     const sendId = randomUuid();
@@ -237,7 +241,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const field = (placeholder: string, focus: boolean) => (
     <PointField value={words} onChange={setWords} onKeyDown={keys} autoFocus={focus} placeholder={placeholder} label={t("point.card.inputAria")} />
   );
-  const controls = <PointSendControls canSend={canSend} onSend={() => void send()} button={button} />;
+  const controls = <PointSendControls canSend={canSend} onSend={() => void send()} button={button} listening={voice.listening} onMic={() => voice.toggle(words)} />;
   const menuView = (
     <PointMenu bots={bots ?? []} current={bot?.id ?? null} avatarOf={(each) => avatar(each, 22)} canOpen={chat}
       onPick={chooseBot} onOpenInApp={() => { if (thread) bridge.openInApp(thread.botId, thread.threadId); }} />

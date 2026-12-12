@@ -20,6 +20,7 @@ const PICK: ScreenPick = { kind: "screen", what: "spot", app: { name: "Notes" },
 const BOTS = { bots: [{ id: "scout", name: "Scout", tasks: [] }] };
 
 let hear: ((message: PointCardMessage) => void) | null;
+let dictate: ReturnType<typeof vi.fn<(on: boolean) => void>>;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -66,7 +67,7 @@ beforeEach(() => {
   localStorage.clear();
   const bridge: PointCardBridge = {
     listen: (callback) => { hear = callback; return () => { hear = null; }; },
-    close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(),
+    close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(), dictate: dictate = vi.fn(),
   };
   host = document.createElement("div");
   document.body.append(host);
@@ -119,6 +120,38 @@ describe("the Show and tell input", () => {
     await send();
     expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
     expect(posts("/tasks")).toHaveLength(1);
+  });
+
+  it("puts what was said while drawing on the capture's chip and in the field, and sends it with the pick", async () => {
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-3" } });
+      return Promise.resolve({});
+    };
+    await settle();
+    await capture(1);
+    await say({ kind: "words", value: { id: 1, said: { text: "make this bigger", words: [["make", 0, 100, null]] } } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("make this bigger");
+    expect(host.querySelector("[data-point-said]")?.textContent).toBe("“make this bigger”");
+    await send();
+    const body = JSON.parse(String(posts("/messages")[0]!.init!.body)) as { pointed: Array<{ said?: unknown }> };
+    expect(body.pointed[0]!.said).toEqual({ text: "make this bigger", words: [["make", 0, 100, null]] });
+  });
+
+  it("dictates into the field with its mic: the words follow what was typed, and stop with the mic", async () => {
+    await settle();
+    await capture(1);
+    await type("look at");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
+    expect(dictate).toHaveBeenLastCalledWith(true);
+    await say({ kind: "dictation", value: { text: "the second row", partial: true } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("look at the second row");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
+    expect(dictate).toHaveBeenLastCalledWith(false);
+    await say({ kind: "dictation", value: { text: "the second row, please", partial: false } });
+    await say({ kind: "dictation-end", value: { code: 0, reason: "completed" } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("look at the second row, please");
+    expect(host.querySelector("[data-point-mic]")!.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("says in one line when this server has no bot to ask", async () => {

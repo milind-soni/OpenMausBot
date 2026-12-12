@@ -21,7 +21,7 @@ const remove = (file) => { try { rmSync(file, { force: true }); } catch {} };
  * first use. `onWords(number, said)`: a capture's words, by this side's capture number.
  */
 export function createPointVoice({ models, helper, speech, voiceInUse = () => false, folder, onWords = () => {}, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let available = false, recordings = 0, jobs = 0, hold = null, closed = false, micAllowed = false;
+  let available = false, reported = false, recordings = 0, jobs = 0, hold = null, closed = false, micAllowed = false;
   const waiting = new Map();
   const dictations = new Map();
 
@@ -104,6 +104,7 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
       switch (event.type) {
         case "voice":
           available = event.available === true;
+          reported = true;
           return true;
         case "trail":
           trailStarted();
@@ -184,7 +185,7 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
     finish: (win) => speech.finish(dictations.get(win) ?? win),
     busy: () => speech.busy(),
     /** Settings: whether this Mac can run a local model, which one is in use, and each model's state. */
-    state: () => ({ available, ...models.state() }),
+    state: () => ({ available: reported ? available : null, ...models.state() }),
     act(action, id) {
       if (!available) return this.state();
       if (action === "install") void models.install(id, { use: true }).catch(() => {});
@@ -195,7 +196,7 @@ export function createPointVoice({ models, helper, speech, voiceInUse = () => fa
     },
     /** The helper stopped: whatever it was hearing is given up. */
     helperStopped() {
-      available = false;
+      available = reported = false;
       for (const done of [...waiting.values()]) done(null);
     },
     close() {
