@@ -6,19 +6,20 @@ import { rememberPointBot } from "@/lib/point-chat";
 const HINT_MS = 6_000;
 
 /**
- * Show and tell in the composer's +: on this Mac app's own page, where Point and ask can run (the bridge says so; a
- * remote page, another system or a computer whose bots moved has no such entry). Choosing it turns Point and ask on
- * when it is off, as the Settings switch does, makes this conversation's bot the one a point asks, and shows the
- * gesture once. Null where it cannot run.
+ * Show and tell in the composer's +: on this Mac app's own page, where it can run (the bridge says so; a remote page,
+ * another system or a computer whose bots moved has no such entry). Choosing it while it is off turns it on, as the
+ * Settings switch does, makes this conversation's bot the one a point asks, and shows the gesture once; choosing it
+ * while it is on turns it off. Null where it cannot run.
  */
-export function useShowAndTell(botId: string | undefined): { select: () => void; hint: boolean } | null {
+export function useShowAndTell(botId: string | undefined): { select: () => void; hint: boolean; on: boolean } | null {
   const bridge = typeof window === "undefined" ? undefined : window.ogb?.pointAndAsk;
   const [available, setAvailable] = useState(false);
+  const [on, setOn] = useState(false);
   const [hint, setHint] = useState(false);
   useEffect(() => {
     if (!bridge || !botId) return;
     let live = true;
-    bridge.state().then((state) => { if (live) setAvailable(state.available); }, () => {});
+    bridge.state().then((state) => { if (live) { setAvailable(state.available); setOn(state.enabled); } }, () => {});
     return () => { live = false; };
   }, [bridge, botId]);
   useEffect(() => {
@@ -28,12 +29,20 @@ export function useShowAndTell(botId: string | undefined): { select: () => void;
   }, [hint]);
   const select = useCallback(() => {
     if (!bridge || !botId) return;
-    rememberPointBot(botId);
     void bridge.state()
-      .then((state) => (state.available && !state.enabled ? bridge.set(true) : state))
-      .then((state) => { setAvailable(state.available); if (state.available && state.enabled) setHint(true); }, () => {});
+      .then((state) => {
+        if (!state.available) return state;
+        if (state.enabled) return bridge.set(false);
+        rememberPointBot(botId);
+        return bridge.set(true);
+      })
+      .then((state) => {
+        setAvailable(state.available);
+        setOn(state.enabled);
+        setHint(state.available && state.enabled);
+      }, () => {});
   }, [bridge, botId]);
-  return bridge && botId && available ? { select, hint } : null;
+  return bridge && botId && available ? { select, hint, on } : null;
 }
 
 /** The gesture, said once just above the + after Show and tell is chosen. */

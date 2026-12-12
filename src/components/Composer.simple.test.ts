@@ -80,7 +80,7 @@ function expectBotButton(button: HTMLElement | null, color: Bot["color"]) {
 }
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
 
-/** This Mac app's own Point and ask bridge, as the Settings switch uses it. */
+/** This Mac app's own Show and tell bridge, as the Settings switch uses it. */
 function pointBridge(start: { available: boolean; enabled: boolean }) {
   let now = { ...start, accessibility: true };
   const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
@@ -120,7 +120,7 @@ afterEach(() => {
 });
 
 describe("the Simple composer in a bot chat", () => {
-  it("offers Show and tell where Work until done is, on this Mac's own app: it turns Point and ask on for this bot and shows the gesture once", async () => {
+  it("offers Show and tell where Work until done is, on this Mac's own app: it turns Show and tell on for this bot and shows the gesture once", async () => {
     const bridge = pointBridge({ available: true, enabled: false });
     render({ bot });
     await settle();
@@ -134,7 +134,7 @@ describe("the Simple composer in a bot chat", () => {
     expect(document.body.querySelector("[role=dialog]")).toBeNull();
   });
 
-  it("leaves Show and tell out where Point and ask cannot run, and in a room", async () => {
+  it("leaves Show and tell out where it cannot run, and in a room", async () => {
     pointBridge({ available: false, enabled: false });
     render({ bot });
     await settle();

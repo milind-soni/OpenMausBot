@@ -83,7 +83,7 @@ const type = (value: string) => {
   });
 };
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
-/** This Mac app's own Point and ask bridge, as the Settings switch uses it. */
+/** This Mac app's own Show and tell bridge, as the Settings switch uses it. */
 function pointBridge(start: { available: boolean; enabled: boolean }) {
   let now = { ...start, accessibility: true };
   const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
@@ -162,17 +162,17 @@ describe("the Advanced composer in a bot chat", () => {
     expect(item("place")!.textContent).toContain("Works on");
   });
 
-  it("holds Show and tell after Work until done on this Mac's own app; choosing it keeps Point and ask on and shows the gesture", async () => {
+  it("holds Show and tell after Work until done on this Mac's own app, shown as on while it is, and choosing it then turns it off", async () => {
     const bridge = pointBridge({ available: true, enabled: true });
     render({ bot });
     await settle();
     openPlus();
     expect(keys()).toEqual(["attach", "goal", "show-and-tell", "place", "approval", "call:turns", "call:live"]);
+    expect(item("show-and-tell")!.className).toContain("bg-menu-active");
     click(item("show-and-tell"));
     await settle();
-    expect(bridge.set).not.toHaveBeenCalled();
-    expect(localStorage.getItem("openmausbot.pointBot.v1")).toBe(bot.id);
-    expect(container.querySelector("[data-show-and-tell-hint]")?.textContent).toBe("Hold ⌃⌥ and point at anything");
+    expect(bridge.set).toHaveBeenCalledWith(false);
+    expect(container.querySelector("[data-show-and-tell-hint]")).toBeNull();
   });
 
   it("attaches through the file picker", () => {

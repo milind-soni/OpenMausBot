@@ -178,7 +178,14 @@ export function ComposerPlusMenu({ onAttach, goal, showAndTellBotId, approval, c
       trailing: goal.on ? check : undefined,
       onSelect: goal.onToggle,
     } satisfies SidebarMenuItem] : []),
-    ...(showAndTell ? [{ key: "show-and-tell", label: t("composer.showAndTell"), icon: <MousePointerClick size={16} />, onSelect: showAndTell.select } satisfies SidebarMenuItem] : []),
+    ...(showAndTell ? [{
+      key: "show-and-tell",
+      label: t("composer.showAndTell"),
+      icon: <MousePointerClick size={16} />,
+      active: showAndTell.on,
+      trailing: showAndTell.on ? check : undefined,
+      onSelect: showAndTell.select,
+    } satisfies SidebarMenuItem] : []),
     ...extraItems,
     ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),
     ...(callBotId === undefined ? [] : CALL_MODES.map((entry, index): SidebarMenuItem => {
