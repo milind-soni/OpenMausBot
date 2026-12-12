@@ -50,13 +50,18 @@ export function createServerMenuPlaces({ places, folder, openListed, openFolder,
       rebuild();
     },
     /** A row's click, as the tab's: a place of another account that needs its sign-in opens the accounts sheet there,
-     * and a switch that didn't go through says why there. */
+     * and a switch that didn't go through says why there. The menu checks a row the moment it is chosen, so it is built
+     * again once the switch is over, however it ended: its check is the place on screen then, not the one chosen. */
     async open(id) {
-      if (folder(id)) return openFolder(id);
-      const place = places().find((entry) => entry.id === id) ?? null;
-      const said = await openListed(id);
-      if (said?.outcome === "sign-in") openSheet({ adding: said.email ?? place?.email ?? "" });
-      else if (SAID.includes(said?.outcome)) openSheet({ outcome: said.outcome });
+      try {
+        if (folder(id)) return await openFolder(id);
+        const place = places().find((entry) => entry.id === id) ?? null;
+        const said = await openListed(id);
+        if (said?.outcome === "sign-in") openSheet({ adding: said.email ?? place?.email ?? "" });
+        else if (SAID.includes(said?.outcome)) openSheet({ outcome: said.outcome });
+      } finally {
+        rebuild();
+      }
     },
   };
 }
