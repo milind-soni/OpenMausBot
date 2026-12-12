@@ -84,7 +84,7 @@ export interface GoogleConnectionStatus {
     taken?: true;
     /** The built-in Google app doesn't offer it: it needs the person's own app. */
     ownAppOnly?: true;
-    /** The built-in Google app offers it in part (shared/google-mcp-app.ts): the card says what it can't do. */
+    /** The built-in Google app offers it in part (the relay says what): the card says what it can't do. */
     limited?: true;
   }>;
   /** The services MausBot's own Google app offers, when there is one. */
@@ -95,6 +95,8 @@ export interface GoogleConnectionStatus {
   problem?: "agent-app";
   /** Signed out here, but Google could not be told to end the grant: the person removes it themselves. */
   revokeFailed?: true;
+  /** On a personal Cloud, MausBot's own Google app isn't available right now (the relay said so): only the own app works. */
+  builtInUnavailable?: true;
 }
 
 /** Why the Google card is not offered on a Team Cloud: each service would sign in as one person for every member. */
