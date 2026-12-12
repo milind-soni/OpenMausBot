@@ -38,7 +38,7 @@ export function loadInstalledPackage(value: unknown): RoutinePackageStamp | unde
 }
 
 function loadTarget(value: unknown): RoutineTarget {
-  return value === "room-goal" ? "room-goal" : "bot";
+  return value === "room-goal" || value === "room-message" ? value : "bot";
 }
 
 const ROUTINE_GOAL_STATUSES = new Set<RoutineGoalStatus>([
@@ -58,7 +58,7 @@ function loadGoalStatus(value: unknown, target: RoutineTarget): RoutineGoalStatu
 }
 
 function loadGroupId(value: unknown, target: RoutineTarget): string | undefined {
-  if (target !== "room-goal" || typeof value !== "string") return undefined;
+  if (target === "bot" || typeof value !== "string") return undefined;
   return value.trim() || undefined;
 }
 
@@ -138,7 +138,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     overlap: routine.overlap === "queue" ? "queue" : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
     pushLine: routinePushLine(routine.pushLine),
-    modelSelection: routine.target === "room-goal" ? undefined : loadModelSelection(routine.modelSelection),
+    modelSelection: target === "bot" ? loadModelSelection(routine.modelSelection) : undefined,
     skippedRuns: Number.isSafeInteger(routine.skippedRuns) && routine.skippedRuns! > 0 ? routine.skippedRuns : undefined,
     lastSkippedAt: Number.isSafeInteger(routine.lastSkippedAt) && routine.lastSkippedAt! >= 0 && routine.lastSkippedAt! <= MAX_DATE_MS ? routine.lastSkippedAt : undefined,
     installedPackage: loadInstalledPackage(routine.installedPackage),

@@ -14,6 +14,7 @@ import {
   FileText,
   Laptop,
   Loader2,
+  MessageSquareText,
   Paperclip,
   Pause, Play,
   Repeat2,
@@ -105,6 +106,8 @@ export type EventSeed = {
   name?: string;
   description?: string;
   resultsThreadId?: string | null;
+  target?: RoutineTarget;
+  groupId?: string;
   /** Dropped on an engine's reset marker: it runs when that limit resets, not at `at`. */
   limitReset?: { engine: string };
   anchor?: { x: number; y: number };
@@ -255,6 +258,7 @@ export function EventEditor({
   routinesOnly = false,
   plain = false, onClose,
   onSavedCall,
+  onSavedRoutine,
 }: {
   seed: EventSeed;
   bots: Bot[];
@@ -263,6 +267,7 @@ export function EventEditor({
   routinesOnly?: boolean; plain?: boolean;
   onClose: () => void;
   onSavedCall: (call: CalendarCall) => void;
+  onSavedRoutine?: (routine: Routine) => void;
 }) {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, groups: s.groups, bots: s.bots, routineRunLimits: s.routineRunLimits }), sameFields); const store = useStoreRef(); const dispatch = useStoreDispatch();
   const existingRoutine = seed.routine;
@@ -319,11 +324,11 @@ export function EventEditor({
     if (ids[0] !== botIds[0]) { setResultsThreadId(resultsOfPlace(store.state(), ids[0]) ?? null); if (!existingRoutine) setModelSelection(null); }
     setBotIds(ids);
   };
-  const [routineTarget, setRoutineTarget] = useState<RoutineTarget>(existingRoutine?.target ?? "bot");
-  const [groupId, setGroupId] = useState(existingRoutine?.groupId ?? "");
+  const [routineTarget, setRoutineTarget] = useState<RoutineTarget>(existingRoutine?.target ?? seed.target ?? "bot");
+  const [groupId, setGroupId] = useState(existingRoutine?.groupId ?? seed.groupId ?? "");
   const [runOn, setRunOn] = useState<RoutineRunOn>(existingRoutine?.runOn ?? defaultRunOn ?? "maus"); const [computer, setComputer] = useState<RoutineComputer | null>(existingRoutine?.computer ?? null);
   const [attachments, setAttachments] = useState<Array<RoutineContextAttachment | CalendarCallAttachment>>(
-    existingRoutine?.target === "room-goal" ? [] : existingRoutine?.attachments ?? existingCall?.attachments ?? [],
+    existingRoutine && existingRoutine.target !== "bot" ? [] : existingRoutine?.attachments ?? existingCall?.attachments ?? [],
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -333,7 +338,7 @@ export function EventEditor({
   const fileInput = useRef<HTMLInputElement>(null);
   const modelEditable = !creatingBot && !existingRoutine?.botIds?.length;
   const modelAllowed = kind === "routine" && routineTarget === "bot" && recurrence !== "limit_reset" && modelEditable;
-  const convertingType = existingRoutine?.target === "bot" && existingRoutine.schedule.type !== "limit_reset" && (routineTarget === "room-goal" || recurrence === "limit_reset");
+  const convertingType = existingRoutine?.target === "bot" && existingRoutine.schedule.type !== "limit_reset" && (routineTarget !== "bot" || recurrence === "limit_reset");
   // Hiding the field does not mean the person chose default. Only a change to an incompatible routine type clears it.
   const selectedModel = modelAllowed ? modelSelection : modelEditable && convertingType ? null : existingRoutine?.modelSelection ?? null;
   const modelChanged = modelEditable && !sameRoutineModel(existingRoutine?.modelSelection, selectedModel);
@@ -341,11 +346,11 @@ export function EventEditor({
   const rooms = state.groups.filter(roomCanRunGoal);
   const selectedRoom = rooms.find((group) => group.id === groupId);
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;
-  const isRoomGoal = kind === "routine" && routineTarget === "room-goal";
+  const isRoomGoal = kind === "routine" && routineTarget === "room-goal"; const isRoomMessage = kind === "routine" && routineTarget === "room-message", isRoomTarget = isRoomGoal || isRoomMessage;
   const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset";
   const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
-  const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && !isRoomGoal && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
+  const sameConversationOn = showSameConversation && sameConversation, lendAllowed = !sameConversationOn && recurrence !== "limit_reset", showLend = kind === "routine" && routineTarget === "bot" && !creatingBot && existingRoutine?.sourceThreadId === undefined && (state.config?.routineLending === true || existingRoutine?.useLentComputer === true);
   const cloudHome = state.config?.cloudHome === true;
   const at = fromLocalDateAndTime(date, startTime, existingRoutine || existingCall ? initialAt : undefined);
   const endAt = at + durationMinutes * 60_000;
@@ -414,7 +419,7 @@ export function EventEditor({
     setRunOn("maus");
     setAttachments([]);
     setAttachmentNotice("");
-    const room = selectedRoom ?? rooms[0];
+    const room = rooms.find((candidate) => candidate.id === groupId) ?? selectedRoom ?? rooms[0];
     setGroupId(room?.id ?? "");
     const lead = preferredRoomLead(room, state.bots, botIds[0]);
     selectBots(lead ? [lead.id] : []);
@@ -428,7 +433,7 @@ export function EventEditor({
   };
 
   const pickFiles = async (files: FileList | null) => {
-    if (!files?.length || isRoomGoal) return;
+    if (!files?.length || isRoomTarget) return;
     setAttachmentPendingCount((count) => count + 1);
     try {
       const result = await intakeFilesWithNotice(Array.from(files), {
@@ -472,8 +477,8 @@ export function EventEditor({
           prompt: description,
           target: routineTarget,
           botId: lockedBotId ?? botIds[0] ?? "",
-          groupId: routineTarget === "room-goal" && groupId ? groupId : null,
-          runOn: routineTarget === "room-goal" ? "maus" : runOn,
+          groupId: routineTarget !== "bot" && groupId ? groupId : null,
+          runOn: routineTarget !== "bot" ? "maus" : runOn,
           ...(modelChanged ? { modelSelection: selectedModel } : {}),
           enabled: existingRoutine && (existingRoutine.enabled || !isDone(existingRoutine, savedAt)) ? undefined : true,
           schedule: nextSchedule,
@@ -484,11 +489,11 @@ export function EventEditor({
           sameConversation: showSameConversation ? sameConversation
             : !allowsSameConversation && existingRoutine?.sameConversation ? false : undefined,
           runOnStartup: recurrence !== "none" && runOnStartup, ...(creatingBot ? {} : { pushLine: pushLine.trim() || null }), ...(showLend ? { useLentComputer: routineTarget === "bot" && lendAllowed && lendComputer } : {}),
-          attachments: routineTarget === "room-goal" ? [] : attachments as RoutineContextAttachment[],
+          attachments: routineTarget !== "bot" ? [] : attachments as RoutineContextAttachment[],
           ...(routineTarget === "bot" ? { resultsThreadId, computer: runOn === "cloud" ? null : computer } : {}),
         };
         const response = await editorRequest(existingRoutine ? `/api/routines/${existingRoutine.id}` : "/api/routines", { method: existingRoutine ? "PATCH" : "POST", body: JSON.stringify(input) });
-        dispatch({ type: "routinePatched", routine: response.routine });
+        dispatch({ type: "routinePatched", routine: response.routine }); onSavedRoutine?.(response.routine);
       } else {
         if (recurrence === "interval" || recurrence === "limit_reset" || isCronChoice(recurrence)) throw new Error(t("routines.error.callSchedule"));
         const nextSchedule = makeCalendarSchedule(recurrence, at, weekdays);
@@ -520,8 +525,8 @@ export function EventEditor({
     && (!lockedBotId || botIds[0] === lockedBotId)
     && (kind === "call"
       ? botIds.length > 0
-      : routineTarget === "room-goal"
-        ? (!groupId || selectedRoom) && botIds[0] && roomMembers.some((bot) => bot.id === botIds[0])
+      : routineTarget !== "bot"
+        ? (isRoomGoal ? !groupId || selectedRoom : Boolean(selectedRoom)) && botIds[0] && roomMembers.some((bot) => bot.id === botIds[0])
         : botIds.length > 0)
     && !intervalInvalid
     && !intervalDaysInvalid
@@ -532,7 +537,7 @@ export function EventEditor({
   const canSwitchKind = !routinesOnly && !existingRoutine && !existingCall && !lockedBotId;
   const advanced = useAdvancedMode() && !plain;
   const [moreOpen, setMoreOpen] = useState(() => !(["none", "daily", "weekdays", "weekly"] as RecurrenceChoice[]).includes(recurrence)
-    || routineTarget === "room-goal"
+    || routineTarget !== "bot"
     || attachments.length > 0
     || runOn === "cloud"
     || timeoutMinutes != null
@@ -551,7 +556,7 @@ export function EventEditor({
   const routineTypeControl = kind === "routine" && !lockedBotId && (
             <div className={cn(advanced && "ml-10")}>
               <div className="mb-2 text-[11px] font-medium uppercase tracking-wider text-ink-secondary">{t("routines.editor.type")}</div>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2 sm:grid-cols-3">
                 <button
                   type="button"
                   onClick={() => selectRoutineTarget("bot")}
@@ -567,6 +572,10 @@ export function EventEditor({
                 >
                   <Target size={17} className={cn("mt-0.5 shrink-0", routineTarget === "room-goal" ? "text-accent" : "text-ink-secondary")} />
                   <span><span className="block text-[13px] font-medium text-ink">{t("routines.editor.teamGoal")}</span><span className="mt-1 block text-[11px] leading-relaxed text-ink-secondary">{t("routines.editor.teamGoalHelp")}</span></span>
+                </button>
+                <button type="button" aria-pressed={isRoomMessage} onClick={() => selectRoutineTarget("room-message")} className={cn("flex items-start gap-3 rounded-xl border p-3 text-start transition", routineTarget === "room-message" ? "border-accent/60 bg-accent/10" : "border-hairline/50 bg-inset hover:bg-raised")}>
+                  <MessageSquareText aria-hidden="true" size={16} className={cn("mt-0.5 shrink-0", routineTarget === "room-message" ? "text-accent" : "text-ink-secondary")} />
+                  <span><span className="block text-[13px] font-medium text-ink">{t("routines.editor.roomMessage")}</span><span className="mt-1 block text-[12px] leading-relaxed text-ink-secondary">{t("routines.editor.roomMessageHelp")}</span></span>
                 </button>
               </div>
             </div>
@@ -747,7 +756,7 @@ export function EventEditor({
               )}
     </>
   );
-  const defaultRunLimit = durationLabel(isRoomGoal ? (state.routineRunLimits?.goalMinutes ?? ROUTINE_GOAL_RUN_LIMIT_MINUTES) : (state.routineRunLimits?.runMinutes ?? ROUTINE_RUN_LIMIT_MINUTES)), runLimitControls = kind === "routine" && (
+  const defaultRunLimit = durationLabel(isRoomTarget ? (state.routineRunLimits?.goalMinutes ?? ROUTINE_GOAL_RUN_LIMIT_MINUTES) : (state.routineRunLimits?.runMinutes ?? ROUTINE_RUN_LIMIT_MINUTES)), runLimitControls = kind === "routine" && (
                 <details className="rounded-xl border border-hairline/40 bg-inset/40 px-3 py-2.5">
                   <summary className="cursor-pointer select-none text-[12px] font-medium text-ink-secondary hover:text-ink">
                     {timeoutMinutes == null ? t("routines.runLimit.none", { duration: defaultRunLimit }) : t("routines.runLimit.some", { duration: durationLabel(timeoutMinutes) })}
@@ -781,7 +790,7 @@ export function EventEditor({
                   </div>
                 </details>
               );
-  const resultsControl = kind === "routine" && !isRoomGoal && <div className={cn(advanced && "ml-8")}>
+  const resultsControl = kind === "routine" && routineTarget === "bot" && <div className={cn(advanced && "ml-8")}>
             <ResultsDestination bot={bots.find((bot) => bot.id === botIds[0])} value={resultsThreadId} allowCurrent={Boolean(existingRoutine)} lastReportedThreadId={existingRoutine?.lastReportedThreadId} onChange={setResultsThreadId} />
           </div>; const pushLineControl = kind === "routine" && !creatingBot && existingRoutine?.deliver !== "brief" && <RoutinePushLineField value={pushLine} onChange={setPushLine} indented={advanced} />;
   const modelControl = modelAllowed && <div className={cn(advanced && "ml-8")}>
@@ -790,10 +799,10 @@ export function EventEditor({
   const attachmentsRow = (
           <div className="flex items-start gap-4">
             <Paperclip size={18} className="mt-2.5 shrink-0 text-ink-secondary" />
-            {isRoomGoal ? (
+            {isRoomTarget ? (
               <div className="min-w-0 flex-1 rounded-xl border border-hairline/50 bg-inset px-3.5 py-3">
                 <div className="text-[13px] font-medium text-ink">{t("routines.editor.groupContext")}</div>
-                <div className="mt-1 text-[11px] leading-relaxed text-ink-secondary">{t("routines.editor.teamGoalAttachments")}</div>
+                <div className="mt-1 text-[11px] leading-relaxed text-ink-secondary">{t(isRoomMessage ? "routines.editor.roomMessageAttachments" : "routines.editor.teamGoalAttachments")}</div>
               </div>
             ) : <div className="min-w-0 flex-1 space-y-2">
               <input ref={fileInput} type="file" multiple className="hidden" onChange={(event) => { void pickFiles(event.target.files); event.target.value = ""; }} />
@@ -810,7 +819,7 @@ export function EventEditor({
             </div>}
           </div>
   );
-  const runOnRow = kind === "routine" && (
+  const runOnRow = kind === "routine" && !isRoomMessage && (
             <div className="flex items-start gap-4">
               {isRoomGoal ? <Target size={18} className="mt-2.5 shrink-0 text-ink-secondary" /> : runOn === "cloud" ? <Cloud size={18} className="mt-2.5 shrink-0 text-ink-secondary" /> : <Laptop size={18} className="mt-2.5 shrink-0 text-ink-secondary" />}
               <div className="min-w-0 flex-1">
@@ -890,18 +899,18 @@ export function EventEditor({
           )}
 
           <div className="flex items-start gap-4">
-            {isRoomGoal ? <UsersRound size={18} className="mt-2.5 shrink-0 text-ink-secondary" /> : <UserRoundPlus size={18} className="mt-2.5 shrink-0 text-ink-secondary" />}
+            {isRoomTarget ? <UsersRound size={18} className="mt-2.5 shrink-0 text-ink-secondary" /> : <UserRoundPlus size={18} className="mt-2.5 shrink-0 text-ink-secondary" />}
             <div className="min-w-0 flex-1">
-              {isRoomGoal ? (
+              {isRoomTarget ? (
                 <div className="space-y-3">
                   <div>
-                    <label htmlFor="routine-goal-room" className="mb-2 block text-[13px] font-medium text-ink">{t("routines.editor.goalWhere")}</label>
+                    <label htmlFor="routine-goal-room" className="mb-2 block text-[13px] font-medium text-ink">{t(isRoomMessage ? "routines.editor.roomMessageWhere" : "routines.editor.goalWhere")}</label>
                     <Select id="routine-goal-room" value={groupId} onChange={(event) => selectRoom(event.target.value)} className="w-full">
-                      {groupId && !selectedRoom && <option value={groupId} disabled>{t("routines.editor.roomMissing")}</option>}<option value="">{t("routines.editor.goalOneOnOne")}</option>
+                      {groupId && !selectedRoom && <option value={groupId} disabled>{t("routines.editor.roomMissing")}</option>}{isRoomGoal ? <option value="">{t("routines.editor.goalOneOnOne")}</option> : !groupId && <option value="" disabled>{t("routines.editor.roomMessageWhere")}</option>}
                       {rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
                     </Select>
                   </div>
-                  <div>
+                  {isRoomMessage ? <div className="text-[12px] leading-relaxed text-ink-secondary">{t("routines.editor.roomMessageRouting")}</div> : <div>
                     <div className="mb-2 text-[13px] font-medium text-ink">{selectedRoom ? t("routines.goal.chooseLead") : t("routines.editor.who")}</div>
                     {roomMembers.length > 0 ? (
                       <>
@@ -911,7 +920,7 @@ export function EventEditor({
                     ) : (
                       <div className="rounded-xl border border-warning/30 bg-warning/10 px-3.5 py-3 text-[12px] text-warning">{t("routines.goal.noMembers")}</div>
                     )}
-                  </div>
+                  </div>}
                 </div>
               ) : (
                 <>
@@ -936,14 +945,14 @@ export function EventEditor({
           {advanced && resultsControl}{advanced && pushLineControl}
           <div className="flex items-start gap-4">
             <FileText size={18} className="mt-2.5 shrink-0 text-ink-secondary" />
-            <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
+            <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomMessage ? t("routines.editor.roomMessagePlaceholder") : isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
           </div>
           {kind === "routine" && existingRoutine?.checks && <RoutineCheckAccountsField checks={existingRoutine.checks} scopes={bots.find((bot) => bot.id === botIds[0])?.connectorScopes} value={checkAccounts} onChange={setCheckAccounts} />}
-          {kind === "routine" && !isRoomGoal && recurrence !== "none" && <RoutineOptionCheckbox label={t("routines.continuityLabel")} help={t("routines.continuityHelp")} checked={continuity} onChange={setContinuity} indented={advanced} />}
+          {kind === "routine" && routineTarget === "bot" && recurrence !== "none" && <RoutineOptionCheckbox label={t("routines.continuityLabel")} help={t("routines.continuityHelp")} checked={continuity} onChange={setContinuity} indented={advanced} />}
           {showSameConversation && <RoutineOptionCheckbox label={t("routines.sameConversationLabel")} help={t("routines.sameConversationHelp")} checked={sameConversation} onChange={setSameConversation} indented={advanced} />}
           {showLend && lendAllowed && <RoutineOptionCheckbox label={t("routines.editor.lentComputerLabel")} help={t("routines.editor.lentComputerHelp")} checked={lendComputer} onChange={setLendComputer} indented={advanced} />}
 
-          {advanced && attachmentsRow}
+          {advanced && !isRoomMessage && attachmentsRow}
 
           {advanced && runOnRow}
 
@@ -984,7 +993,7 @@ export function EventEditor({
 
         <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-hairline/40 bg-panel/95 px-5 py-3.5 backdrop-blur">
           <button onClick={onClose} className="rounded-lg px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink">{t("common.cancel")}</button>
-          <button onClick={save} disabled={saving || attachmentPending || !valid} className="flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-40">{(saving || attachmentPending) && <Loader2 size={14} className="animate-spin" />}{attachmentPending ? t("routines.attachment.attaching") : existingRoutine || existingCall || (kind === "routine" && !isRoomGoal) ? t("automations.editor.app.save") : t(kind === "call" ? "routines.event.scheduleCall" : "routines.goal.schedule")}</button>
+          <button onClick={save} disabled={saving || attachmentPending || !valid} className="flex items-center gap-2 rounded-lg bg-accent px-5 py-2 text-[13px] font-semibold text-white hover:brightness-110 disabled:opacity-40">{(saving || attachmentPending) && <Loader2 size={14} className="animate-spin" />}{attachmentPending ? t("routines.attachment.attaching") : existingRoutine || existingCall || (kind === "routine" && !isRoomTarget) ? t("automations.editor.app.save") : t(kind === "call" ? "routines.event.scheduleCall" : isRoomMessage ? "routines.message.schedule" : "routines.goal.schedule")}</button>
         </div>
       </div>
     </div>
@@ -1171,13 +1180,14 @@ export function EventDetails({
     : submittedRun && (state.routineRuns.find((candidate) => candidate.id === submittedRun.id) ?? submittedRun);
   const call = item.kind === "call" ? item.call : null;
   const isRoomGoal = !isCall && (run?.target ?? routine?.target) === "room-goal";
-  const goalGroupId = isRoomGoal ? (run ? run.groupId : routine?.groupId) : undefined;
+  const isRoomTarget = !isCall && (run?.target ?? routine?.target) !== "bot", isRoomMessage = !isCall && (run?.target ?? routine?.target) === "room-message";
+  const goalGroupId = isRoomTarget ? (run ? run.groupId : routine?.groupId) : undefined;
   const goalGroup = state.groups.find((group) => group.id === goalGroupId);
   const executionThreadId = run?.executionThreadId ?? run?.threadId;
   const botIds = call?.botIds ?? [run?.botId ?? routine?.botId ?? ""];
   const invited = botIds.flatMap((id) => bots.find((bot) => bot.id === id) ?? []);
   const primary = invited[0];
-  const executionOwner = isRoomGoal && goalGroupId ? goalGroup : primary;
+  const executionOwner = isRoomTarget && goalGroupId ? goalGroup : primary;
   const canOpenExecution = Boolean(executionThreadId && (executionOwner?.threadId === executionThreadId || executionOwner?.tasks?.some((task) => task.threadId === executionThreadId)));
   const resultsThreadId = run ? (run.report?.state === "posted" ? run.report.threadId : run.resultsThreadId ?? run.sourceThreadId) : routine?.resultsThreadId ?? previousResultsThread(primary, !state.config?.team ? routine?.lastReportedThreadId : undefined);
   const openResultsId = resultsThreadId ?? (!run && routine?.target === "bot" ? primary?.mainThreadId : undefined);
@@ -1190,7 +1200,7 @@ export function EventDetails({
 
   const openRunTask = () => {
     if (!executionThreadId) return;
-    if (isRoomGoal && goalGroupId) {
+    if (isRoomTarget && goalGroupId) {
       openRoomThreadThen(dispatch, store.state(), goalGroupId, executionThreadId, onOpenRoom);
     } else if (primary) {
       openBotThread(dispatch, primary, executionThreadId, showThreads);
@@ -1267,7 +1277,7 @@ export function EventDetails({
       .slice(0, 3)
     : [];
   const runOn = run?.runOn ?? routine?.runOn;
-  const runsOn = routineRunsOn({ roomGoal: isRoomGoal, runOn, computer: primary?.computer, kept: (run ?? routine)?.computer, cloudHome: state.config?.cloudHome === true });
+  const runsOn = routineRunsOn({ roomGoal: isRoomTarget, runOn, computer: primary?.computer, kept: (run ?? routine)?.computer, cloudHome: state.config?.cloudHome === true });
   const resultsOwner = resultsThreadId
     ? [...state.bots, ...state.groups].find((owner) => owner.threadId === resultsThreadId || owner.tasks?.some((task) => task.threadId === resultsThreadId))
     : undefined;
@@ -1298,13 +1308,13 @@ export function EventDetails({
         {run?.attention && <div className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-warning"><CircleAlert size={15} className="mt-0.5 shrink-0" /><div className="min-w-0 whitespace-pre-wrap text-[12px] leading-relaxed">{routineRunText(run, "attention")}</div></div>}
         {run?.status === "waiting" && !run.attention && <div className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5 text-[12px] text-warning">{t("routines.drawer.runWaiting")}</div>}
 
-        <DrawerField label={isCall ? t("routines.drawer.guests") : isRoomGoal ? t("routines.drawer.lead") : t("routines.drawer.bot")}>
+        <DrawerField label={isCall ? t("routines.drawer.guests") : isRoomMessage ? t("routines.drawer.roomMessage") : isRoomGoal ? t("routines.drawer.lead") : t("routines.drawer.bot")}>
           <div className="flex flex-wrap gap-1.5">
             {invited.map((bot) => <div key={bot.id} className="flex items-center gap-1.5 rounded-full border border-hairline/50 bg-inset py-0.5 pl-0.5 pr-2.5"><BotAvatar bot={bot} state="idle" size={22} animated={false} /><span className="text-[12px] text-ink">{bot.name}</span></div>)}
             {invited.length === 0 && <span className="text-[13px] text-ink-secondary">{t("routines.unavailableBot")}</span>}
           </div>
         </DrawerField>
-        {isRoomGoal && goalGroupId && <DrawerField label={t("routines.drawer.group")}><div className="text-[13px] text-ink">{goalGroup?.name ?? t("routines.drawer.groupUnavailable")}</div></DrawerField>}
+        {isRoomTarget && goalGroupId && <DrawerField label={t("routines.drawer.group")}><div className="text-[13px] text-ink">{goalGroup?.name ?? t("routines.drawer.groupUnavailable")}</div></DrawerField>}
         {(routine || call) && (
           <DrawerField label={t("routines.drawer.schedule")}>
             <div className="text-[13px] text-ink">{scheduleLabel((routine ?? call)!.schedule)}</div>
@@ -1323,9 +1333,9 @@ export function EventDetails({
             <div className="flex items-start gap-2 text-[13px] text-ink"><Laptop size={14} className="mt-0.5 shrink-0 text-ink-secondary" aria-hidden="true" /><span>{t(run ? "routines.lentComputer.run" : "routines.lentComputer.card")}</span></div>
           </DrawerField>
         )}
-        {!isCall && !isRoomGoal && <DrawerField label={t("routines.results.label")}><div className="text-[13px] text-ink">{resultsTitle}</div></DrawerField>}
+        {!isCall && !isRoomTarget && <DrawerField label={t("routines.results.label")}><div className="text-[13px] text-ink">{resultsTitle}</div></DrawerField>}
         {attachments.length > 0 && <DrawerField label={t("routines.drawer.attachments")}><AttachmentChips attachments={attachments} />{call && <div className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">{t(call.botIds.length > 1 ? "routines.drawer.callSharedHelp" : "routines.drawer.callKeptHelp")}</div>}</DrawerField>}
-        {advanced && !isCall && <DrawerField label={t("routines.drawer.runLimit")}><div className="text-[13px] text-ink">{safetyLimit == null ? t("routines.drawer.noTimeLimit", { duration: durationLabel(isRoomGoal ? (state.routineRunLimits?.goalMinutes ?? ROUTINE_GOAL_RUN_LIMIT_MINUTES) : (state.routineRunLimits?.runMinutes ?? ROUTINE_RUN_LIMIT_MINUTES)) }) : t("routines.drawer.stopsAfter", { duration: durationLabel(safetyLimit) })}</div></DrawerField>}
+        {advanced && !isCall && <DrawerField label={t("routines.drawer.runLimit")}><div className="text-[13px] text-ink">{safetyLimit == null ? t("routines.drawer.noTimeLimit", { duration: durationLabel(isRoomTarget ? (state.routineRunLimits?.goalMinutes ?? ROUTINE_GOAL_RUN_LIMIT_MINUTES) : (state.routineRunLimits?.runMinutes ?? ROUTINE_RUN_LIMIT_MINUTES)) }) : t("routines.drawer.stopsAfter", { duration: durationLabel(safetyLimit) })}</div></DrawerField>}
         {!isCall && (
           <DrawerField label={t("routines.logs")} action={routine && <button type="button" onClick={() => { dispatch({ type: "showRoutines", section: "logs", routineId: routine.id, botId: routine.botId }); onClose(); }} className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-accent-text hover:bg-raised"><FileText size={11} />{t("routines.drawer.allRuns")}</button>}>
             {recentRuns.length === 0
@@ -1346,8 +1356,8 @@ export function EventDetails({
         <div className="flex flex-wrap items-center gap-1">
           {roomId && <button onClick={() => onOpenRoom(roomId)} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-[12px] font-semibold text-accent-ink hover:brightness-110"><ExternalLink size={13} />{t("routines.drawer.joinGroup")}</button>}
           {call && call.botIds.length > 1 && <button onClick={joinRoom} disabled={working} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-[12px] font-semibold text-accent-ink hover:brightness-110 disabled:opacity-50"><ExternalLink size={13} />{t("routines.drawer.joinGroup")}</button>}
-          {isRoomGoal && goalGroup && !executionThreadId && <button onClick={() => { onOpenRoom(goalGroup.id); onClose(); }} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t("routines.drawer.openGroup")}</button>}
-          {canOpenExecution && <button onClick={openRunTask} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t(isRoomGoal && goalGroupId ? "routines.drawer.openGroupThread" : "routines.drawer.openThread")}</button>}
+          {isRoomTarget && goalGroup && !executionThreadId && <button onClick={() => { onOpenRoom(goalGroup.id); onClose(); }} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t("routines.drawer.openGroup")}</button>}
+          {canOpenExecution && <button onClick={openRunTask} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t(isRoomTarget && goalGroupId ? "routines.drawer.openGroupThread" : "routines.drawer.openThread")}</button>}
           {canOpenResults && openResultsId && <button type="button" onClick={() => { openThread(dispatch, { botId: botIds[0], threadId: openResultsId }, store.state(), showThreads); onClose(); }} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink"><ExternalLink size={13} />{t("routines.results.open")}</button>}
           {run && ["queued", "running", "waiting"].includes(run.status) && <button onClick={() => void invoke(`/api/routine-runs/${run.id}/cancel`)} disabled={working} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-raised hover:text-ink disabled:opacity-40"><X size={13} />{t("routines.drawer.cancelRun")}</button>}
           <div className="ml-auto flex items-center gap-1">
@@ -1397,7 +1407,7 @@ export function PausedList({
         <div className="max-h-[55vh] space-y-1 overflow-y-auto p-3">
           {routines.map((routine) => {
             const bot = bots.find((candidate) => candidate.id === routine.botId);
-            const room = routine.target === "room-goal"
+            const room = routine.target !== "bot"
               ? groups.find((candidate) => candidate.id === routine.groupId)
               : undefined;
             return (
@@ -1405,7 +1415,7 @@ export function PausedList({
                 {room ? <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent/12 text-accent"><UsersRound size={17} /></span> : bot && <BotAvatar bot={bot} state="sleeping" size={36} animated={false} />}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-medium text-ink">{routine.name}</div>
-                  <div className="mt-0.5 truncate text-[11px] text-ink-secondary">{room ? `${t("routines.editor.teamGoal")} · ${room.name} · ` : ""}{scheduleLabel(routine.schedule)}</div>
+                  <div className="mt-0.5 truncate text-[11px] text-ink-secondary">{room ? `${t(routine.target === "room-message" ? "routines.editor.roomMessage" : "routines.editor.teamGoal")} · ${room.name} · ` : ""}{scheduleLabel(routine.schedule)}</div>
                 </div>
                 {room && <button onClick={() => { onOpenRoom(room.id); onClose(); }} className="rounded-lg px-2 py-1.5 text-[11px] text-ink-secondary hover:bg-inset">{t("routines.group")}</button>}
                 <button onClick={() => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: true } })} className="rounded-lg bg-accent/15 px-2.5 py-1.5 text-[11px] font-medium text-accent">{t("routines.resume")}</button>
@@ -1419,27 +1429,16 @@ export function PausedList({
   );
 }
 
-export function RoutineEditor({
-  routine,
-  bots,
-  lockedBotId, initialBotId,
+export function RoutineEditor({ routine, bots, lockedBotId, initialBotId, initialTarget, initialGroupId, initialDescription, onSavedRoutine,
   defaultRunOn, plain, routinesOnly,
   onClose,
 }: {
-  routine?: Routine;
-  bots: Bot[];
-  lockedBotId?: string; initialBotId?: string;
+  routine?: Routine; bots: Bot[];
+  lockedBotId?: string; initialBotId?: string; initialTarget?: RoutineTarget; initialGroupId?: string; initialDescription?: string;
   defaultRunOn?: RoutineRunOn; plain?: boolean; routinesOnly?: boolean;
   onClose: () => void;
+  onSavedRoutine?: (routine: Routine) => void;
 }) {
-  const at = routine?.schedule.type === "once"
-    ? routine.schedule.at
-    : routine?.schedule.type === "daily"
-      ? atLocalTime(Date.now(), routine.schedule.time)
-      : routine?.schedule.type === "interval"
-        ? routine.schedule.anchorAt
-      : routine?.schedule.type === "cron"
-        ? routine.nextRunAt ?? nextHour()
-      : nextHour();
-  return <EventEditor seed={{ kind: "routine", at, durationMinutes: routine?.durationMinutes ?? 30, botIds: lockedBotId ? [lockedBotId] : routine ? [routine.botId] : initialBotId ? [initialBotId] : bots.length === 1 ? [bots[0]!.id] : [], routine }} bots={bots} lockedBotId={lockedBotId} defaultRunOn={defaultRunOn} plain={plain} routinesOnly={routinesOnly} onClose={onClose} onSavedCall={() => {}} />;
+  const at = routine?.schedule.type === "once" ? routine.schedule.at : routine?.schedule.type === "daily" ? atLocalTime(Date.now(), routine.schedule.time) : routine?.schedule.type === "interval" ? routine.schedule.anchorAt : routine?.schedule.type === "cron" ? routine.nextRunAt ?? nextHour() : nextHour();
+  return <EventEditor seed={{ kind: "routine", at, durationMinutes: routine?.durationMinutes ?? 30, botIds: lockedBotId ? [lockedBotId] : routine ? [routine.botId] : initialBotId ? [initialBotId] : bots.length === 1 ? [bots[0]!.id] : [], routine, target: initialTarget, groupId: initialGroupId, description: initialDescription }} bots={bots} lockedBotId={lockedBotId} defaultRunOn={defaultRunOn} plain={plain} routinesOnly={routinesOnly} onClose={onClose} onSavedCall={() => {}} onSavedRoutine={onSavedRoutine} />;
 }

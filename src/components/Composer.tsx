@@ -4,7 +4,8 @@ import { FollowConversationSide } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { createPortal } from "react-dom";
 import { Mic, Square } from "lucide-react";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { visibleMessages, currentTaskBot, type Action, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
@@ -100,7 +101,7 @@ import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@
 import {
   composerSlashTrigger,
   goalTextFromComposer,
-  builtInCommandText, SIDE_QUESTION_ALIASES,
+  builtInCommandText, SIDE_QUESTION_ALIASES, scheduleTextFromComposer,
   replaceComposerSlashTrigger,
   skillSlashCommands,
   slashCommandMatches,
@@ -108,7 +109,7 @@ import {
 } from "@/lib/composer-commands";
 import { useSlashSkills } from "@/lib/use-slash-skills";
 import { randomUuid } from "@/lib/random-uuid";
-import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command";
+import { conversationCommands, useComposerThreadCommand } from "./use-composer-thread-command"; import { RoomMessageSchedule } from "./RoomMessageSchedule";
 
 const supportsAgents = (instances: InstanceInfo[], candidate?: Bot) =>
   Boolean(candidate && instances.find((instance) => instance.instanceId === candidate.modelSelection.instanceId)?.capabilities?.agentsMcp);
@@ -308,7 +309,7 @@ export function Composer({
     const route = roomRouteForComposer(message, members ?? [], group, picks.ids(message));
     return route.ambiguous || (route.responders.length > 0 && route.responders.every(botSupportsImages));
   };
-  const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null;
+  const typedGoalText = !group?.dm ? goalTextFromComposer(text) : null; const typedScheduleText = group && !group.dm ? scheduleTextFromComposer(text) : null; const [scheduleOpen, setScheduleOpen] = useState(false);
   const effectiveText = typedGoalText ?? text;
   const threadCommandAvailable = !group && Boolean(composerTask);
   const startedThread = Boolean(bot && threadCommandAvailable && !isNewChatThread(threadId) && visibleMessages(bot).length > 0);
@@ -335,6 +336,7 @@ export function Composer({
       label: "/goal",
       description: t(group ? "composer.command.goalDesc" : "composer.command.goalBotDesc"),
     });
+    if (builtIns && group && !group.dm) available.push({ kind: "command", id: "schedule", label: "/schedule", description: t("composer.command.scheduleDesc") });
     if (builtIns && !group && supportsAgents(state.instances, bot)) available.push({
       kind: "command",
       id: "setup",
@@ -563,6 +565,11 @@ export function Composer({
     if (fork.command || side.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       (fork.command ? fork : side).submit();
+      return;
+    }
+    if (typedScheduleText !== null) {
+      if (attachments.length > 0) dispatch({ type: "error", message: t("routines.editor.roomMessageAttachments") });
+      else setScheduleOpen(true);
       return;
     }
     if (
@@ -974,10 +981,7 @@ export function Composer({
         </div>
         </div>
       </div>
-      <div className="pointer-events-auto">
-      {approvalDialogs}
-      </div>
-      {threadCommandDialog}
+      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && createPortal(<Suspense fallback={null}><RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); setScheduleOpen(false); }} /></Suspense>, document.body)}
     </div>
   );
 }

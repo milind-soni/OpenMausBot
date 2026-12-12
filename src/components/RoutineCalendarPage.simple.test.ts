@@ -1,7 +1,7 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppState, Bot } from "@/state/store";
+import type { AppState, Bot, Group } from "@/state/store";
 import type { Routine, RoutineRun } from "@/lib/routines";
 
 // Hook-by-call-order harness: the page's own state survives between captures, so a click then a fresh capture shows
@@ -41,6 +41,7 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 
 const { initialState } = await import("@/state/store");
 const { EventDetails, EventEditor, RoutineEditor, QuickComposer } = await import("./RoutineCalendarPage");
+const { RoomMessageSchedule } = await import("./RoomMessageSchedule");
 const { TriggersPage: RoutinesPage } = await import("./TriggersPage");
 const { scheduleLabel } = await import("@/lib/schedule-label");
 
@@ -51,6 +52,11 @@ const bot: Bot = {
   notifications: true, unread: false, busy: false, messages: [],
   modelSelection: { instanceId: "test", model: "test" },
   tasks: [{ threadId: "brief-thread", title: "Morning briefs", createdAt: 1 }],
+};
+const other = { ...bot, id: "other", name: "Other", threadId: "other-main" };
+const room: Group = {
+  id: "room", threadId: "room-main", name: "Launch", memberIds: [bot.id, other.id], messages: [],
+  defaultResponder: { kind: "everyone" }, bulletin: "", unread: false, createdAt: 1,
 };
 const routine: Routine = {
   id: "brief", name: "Morning brief", prompt: "Summarise my inbox and calendar.", target: "bot", botId: bot.id,
@@ -347,6 +353,49 @@ describe("routine editor", () => {
     click(buttons(capture(() => EventEditor(props))).get("Save"));
     const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
     expect(JSON.parse(init.body)).toMatchObject({ target: "room-goal", botId: bot.id, groupId: null });
+  });
+
+  it("prefills and saves a scheduled room message without a one-on-one destination", async () => {
+    fixture.state = { ...fixture.state!, bots: [bot, other], groups: [room] };
+    const saved = { ...routine, target: "room-message" as const, groupId: room.id, runOn: "maus" as const };
+    fixture.api.mockResolvedValueOnce({ routine: saved });
+    const onClose = vi.fn(), onSavedRoutine = vi.fn();
+    const props = {
+      bots: [bot, other], initialBotId: bot.id, initialTarget: "room-message" as const,
+      initialGroupId: room.id, initialDescription: "@everyone Share today's plan", plain: true, onClose, onSavedRoutine,
+    };
+    const editorProps = () => (RoutineEditor(props) as ReactElement<Parameters<typeof EventEditor>[0]>).props;
+    let tree = capture(() => EventEditor(editorProps()));
+    const title = tree.find((node) => node.props["aria-label"] === "Title")!;
+    (title.props.onChange as (event: unknown) => void)({ target: { value: "Daily standup" } });
+    tree = capture(() => EventEditor(editorProps()));
+    const destination = tree.find((node) => node.props.id === "routine-goal-room")!;
+    expect(textOf(destination.props.children)).toBe("Launch");
+    expect(textOf(destination.props.children)).not.toContain("Just the bot");
+    expect(tree.some((node) => textOf(node.props.children).includes("responder settings"))).toBe(true);
+    click(buttons(tree).get("Schedule message"));
+    await vi.waitFor(() => expect(onSavedRoutine).toHaveBeenCalledWith(saved));
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect([path, init.method]).toEqual(["/api/routines", "POST"]);
+    expect(JSON.parse(init.body)).toMatchObject({
+      name: "Daily standup", target: "room-message", groupId: room.id, botId: bot.id,
+      runOn: "maus", prompt: "@everyone Share today's plan", attachments: [], continuity: false,
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the /schedule draft on cancel and clears it through the save callback", () => {
+    const onClose = vi.fn(), onSaved = vi.fn();
+    const element = RoomMessageSchedule({ group: room, members: [bot, other], bots: [bot, other], description: "@everyone Share today's plan", onClose, onSaved });
+    expect(element.props).toMatchObject({
+      initialBotId: bot.id, initialTarget: "room-message", initialGroupId: room.id,
+      initialDescription: "@everyone Share today's plan", plain: true,
+    });
+    element.props.onClose();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onSaved).not.toHaveBeenCalled();
+    element.props.onSavedRoutine(routine);
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("hides Remember the last run for a one-time routine", () => {

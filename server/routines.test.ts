@@ -48,6 +48,7 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
     coordinatorBotId: string;
     runId: string;
     onDispatchError: (message: string) => void;
+    target: "room-goal" | "room-message";
   }> = [];
   const runOns: string[] = [];
   const triggerSources: string[] = [];
@@ -84,8 +85,8 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
       triggerSources.push(triggerSource);
       runIds.push(runId);
     },
-    startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError) => {
-      startedGoals.push({ groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError });
+    startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target) => {
+      startedGoals.push({ groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target: target as "room-goal" | "room-message" });
     },
     interruptTurn: async (botId, threadId) => {
       interruptedTurns.push({ botId, threadId });
@@ -262,7 +263,7 @@ describe("bounded scheduled overlap and run health", () => {
     expect(h.manager.listRoutines()[0].nextRunAt).toBe(start + 10 * 60_000);
   });
 
-  it.each(["bot", "room-goal"] as const)("keeps a %s run queued on its task when the write that starts it fails, and starts it there at the next tick", async (target) => {
+  it.each(["bot", "room-goal", "room-message"] as const)("keeps a %s run queued on its task when the write that starts it fails, and starts it there at the next tick", async (target) => {
     const h = harness(start);
     h.manager.create(target === "bot" ? input() : { ...input(), target, botId: "chief-1", groupId: "room-1" });
     const manager = h.manager as unknown as { save(): void };
@@ -2950,6 +2951,79 @@ describe("RoutineManager", () => {
     const botRoutine = h.manager.update(routine.id, { target: "bot", groupId: null });
     expect(botRoutine).toMatchObject({ target: "bot", botId: "chief-1" });
     expect(botRoutine?.groupId).toBeUndefined();
+  });
+
+  it("requires a room for scheduled messages and keeps them local and attachment-free", () => {
+    const h = harness();
+    const base = { name: "Standup", prompt: "@everyone Share today's plan", target: "room-message" as const, botId: "chief-1", groupId: "room-1", schedule: { type: "daily" as const, time: "09:00", weekdays: [1] } };
+    expect(() => h.manager.create({ ...base, groupId: null })).toThrow(/Choose a room/);
+    expect(() => h.manager.create({ ...base, runOn: "cloud" })).toThrow(/only run on this computer/i);
+    expect(() => h.manager.create({ ...base, attachments: [{ id: "brief", kind: "file", name: "brief.txt", path: "/tmp/brief.txt", size: 10 }] })).toThrow(/do not support attachments/i);
+    expect(h.manager.create(base)).toMatchObject({ target: "room-message", groupId: "room-1", runOn: "maus" });
+  });
+
+  it("settles a scheduled room message only after the whole room round", async () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Standup", prompt: "@everyone Share today's plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    h.manager.runNow(routine.id); await h.manager.tick();
+    const run = h.manager.listRuns()[0]!;
+    expect(h.startedGoals[0]).toMatchObject({ groupId: "room-1", threadId: "goal-thread-1", prompt: "@everyone Share today's plan", target: "room-message" });
+    const base = { provider: "fake", threadId: "goal-thread-1", createdAt: new Date().toISOString() } as const;
+    h.manager.handleRuntimeEvent({ ...base, eventId: "one", type: "item.completed", itemType: "assistant_text", text: "One reply" } as Parameters<typeof h.manager.handleRuntimeEvent>[0]);
+    h.manager.handleRuntimeEvent({ ...base, eventId: "two", type: "turn.completed", ok: true, cost: 0.25 });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running", cost: 0.25, output: "One reply" });
+    h.manager.handleRuntimeEvent({ ...base, eventId: "three", type: "turn.completed", ok: true, cost: 0.5 });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running", cost: 0.75 });
+    expect(h.manager.finishRoomMessageRun(run.id)).toMatchObject({ status: "completed", cost: 0.75 });
+    expect(new RoutineManager(h.options).listRoutines()[0]).toMatchObject({ target: "room-message", groupId: "room-1" });
+  });
+
+  it("settles a scheduled room message failure after its members finish", async () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Standup", prompt: "Share the plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    h.manager.runNow(routine.id); await h.manager.tick();
+    const run = h.manager.listRuns()[0]!;
+    h.manager.handleRuntimeEvent({ eventId: "failed", provider: "fake", threadId: "goal-thread-1", createdAt: new Date().toISOString(), type: "turn.completed", ok: false, stopReason: "refusal" });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
+    expect(h.manager.finishRoomMessageRun(run.id)).toMatchObject({ status: "failed" });
+  });
+
+  it("queues a timed room message behind a busy room, then starts exactly one round", async () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Standup", prompt: "@everyone Share the plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "once", at: new Date(2026, 7, 17, 8, 1).getTime() } });
+    h.setGoal("busy"); h.setNow(routine.nextRunAt!); await h.manager.tick();
+    expect(h.manager.listRuns()).toEqual([expect.objectContaining({ status: "queued", target: "room-message", triggerSource: "schedule" })]);
+    expect(h.startedGoals).toHaveLength(0);
+    h.setGoal("ready"); await h.manager.tick(); await h.manager.tick();
+    expect(h.startedGoals).toHaveLength(1);
+    expect(h.startedGoals[0]).toMatchObject({ target: "room-message", groupId: "room-1", prompt: routine.prompt });
+    const run = h.manager.listRuns()[0]!;
+    expect(h.manager.finishRoomMessageRun(run.id)).toMatchObject({ status: "completed" });
+    expect(h.manager.finishRoomMessageRun(run.id)).toBeNull();
+  });
+
+  it.each(["cancel", "pause", "delete-room", "round-stop"] as const)("keeps a scheduled room message stopped after %s, even if a member finishes later", async (action) => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Standup", prompt: "Share the plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const run = h.manager.runNow(routine.id)!; await h.manager.tick();
+    if (action === "cancel") await h.manager.cancelRun(run.id);
+    else if (action === "pause") h.manager.update(routine.id, { enabled: false });
+    else if (action === "delete-room") h.manager.disableForGroup("room-1");
+    else h.manager.finishRoomMessageRun(run.id, true);
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "cancelled", target: "room-message" });
+    expect(h.manager.listRuns()[0]).not.toHaveProperty("goalStatus");
+    expect(h.manager.finishRoomMessageRun(run.id)).toBeNull();
+    if (action === "cancel" || action === "pause") expect(h.interruptedGoals).toContainEqual({ groupId: "room-1", threadId: "goal-thread-1" });
+  });
+
+  it("fails a scheduled room message when dispatch or the room round fails", async () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Standup", prompt: "Share the plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const run = h.manager.runNow(routine.id)!; await h.manager.tick();
+    expect(h.manager.finishRoomMessageRun(run.id, false, "The member could not start")).toMatchObject({ status: "failed", error: "The member could not start" });
+    const refused = h.manager.runNow(routine.id)!; await h.manager.tick();
+    h.startedGoals.at(-1)!.onDispatchError("The room has no available responder");
+    expect(h.manager.listRuns().find((candidate) => candidate.id === refused.id)).toMatchObject({ status: "failed", error: "The room has no available responder" });
   });
 
   it("rejects malformed or unbounded attachment metadata", () => {

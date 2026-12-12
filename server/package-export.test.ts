@@ -107,6 +107,21 @@ describe("package export", () => {
           updatedAt: 1,
         },
         {
+          id: "private-room-message-id",
+          name: "Scheduled standup",
+          prompt: "@everyone Share today's plan.",
+          target: "room-message",
+          groupId: "private-room-id",
+          botId: "private-id",
+          runOn: "maus",
+          enabled: true,
+          schedule: { type: "daily", time: "10:30", weekdays: [1] },
+          durationMinutes: 30,
+          nextRunAt: 457,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
           id: "private-interval-routine-id",
           name: "Frequent release check",
           prompt: "Watch release readiness.",
@@ -273,6 +288,7 @@ describe("whole-team export (package v2)", () => {
     const routines = [
       routine("digest", "Daily digest", "scout", { continuity: true, runOnStartup: true, attachments: [{ id: "a", kind: "file", name: "x.txt", path: "/private/x.txt", size: 1 }] }),
       routine("review", "Weekly review", "lead", { target: "room-goal", groupId: "desk", enabled: false }),
+      routine("standup", "Scheduled standup", "lead", { target: "room-message", groupId: "desk" }),
       routine("elsewhere", "Support digest", "other"),
     ];
     return {

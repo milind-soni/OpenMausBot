@@ -10,6 +10,7 @@ import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
 const announceArchiveNotice = vi.hoisted(() => vi.fn());
+const scheduled = vi.hoisted(() => ({ current: undefined as unknown }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("./bot-archive", () => ({ announceArchiveNotice }));
 vi.mock("@/state/store", async (importOriginal) => {
@@ -30,6 +31,7 @@ vi.mock("@/lib/use-slash-skills", () => ({
     active && botIds?.length ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
+vi.mock("./RoomMessageSchedule", () => ({ RoomMessageSchedule: (props: unknown) => { scheduled.current = props; return createElement("div", { role: "dialog", "data-schedule-fixture": true }); } }));
 const sideApi = vi.hoisted(() => vi.fn());
 // Only side-question calls go to the mock; the conversation commands (/compact) still reach the stubbed fetch.
 vi.mock("@/state/api", async (importOriginal) => {
@@ -56,6 +58,7 @@ describe("the / menu in the composer", () => {
     sideApi.mockResolvedValue({});
     dispatch.mockClear();
     announceArchiveNotice.mockClear();
+    scheduled.current = undefined;
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
@@ -362,6 +365,49 @@ describe("the / menu in the composer", () => {
     const roomDraft = `group:${room.id}:${room.threadId}`;
     fill("/", 1, roomDraft);
     expect(labels()).toEqual(expect.arrayContaining(["/fork-release", "/standup"]));
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("opens /schedule with the room message, keeping its draft on cancel and clearing it only on save", () => {
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    const text = "/schedule @everyone Share today's plan";
+    const input = fill(text, text.length, roomDraft);
+    press(input, "Enter");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(input.value).toBe(text);
+    expect(document.body.querySelector('[data-schedule-fixture]')?.parentElement).toBe(document.body);
+    expect(container.querySelector('[data-schedule-fixture]')).toBeNull();
+    const dialog = () => scheduled.current as { description: string; onClose: () => void; onSaved: () => void };
+    expect(dialog().description).toBe("@everyone Share today's plan");
+    flushSync(() => dialog().onClose());
+    expect(document.body.querySelector('[data-schedule-fixture]')).toBeNull();
+    expect(input.value).toBe(text);
+    expect(getDraft(localStorage, roomDraft)).toBe(text);
+    press(input, "Enter");
+    flushSync(() => dialog().onSaved());
+    expect(input.value).toBe("");
+    expect(getDraft(localStorage, roomDraft)).toBe("");
+    expect(dispatch).not.toHaveBeenCalled();
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("refuses scheduled room attachments without losing the draft or sending immediately", () => {
+    const room: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id], defaultResponder: { kind: "everyone" }, bulletin: "", unread: false, createdAt: 1, messages: [] };
+    const roomDraft = `group:${room.id}:${room.threadId}`, text = "/schedule Share the plan";
+    const file = { id: "file", kind: "file" as const, name: "plan.txt", path: "/fixture/plan.txt", size: 10 };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    flushSync(() => restoreComposerDraft(roomDraft, { text, attachments: [file] }));
+    press(container.querySelector("textarea")!, "Enter");
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    expect(scheduled.current).toBeUndefined();
+    expect(getDraft(localStorage, roomDraft)).toBe(text);
+    expect(getDraftAttachments(localStorage, roomDraft)).toEqual([file]);
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 
