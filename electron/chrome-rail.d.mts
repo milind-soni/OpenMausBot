@@ -8,6 +8,9 @@ export declare const TABS_ROOM_MAX_HEIGHT: number;
 export interface TabsRoom { x: number; width: number; height: number }
 /** A room a page asked for, in the window's points at its zoom, if it is a thin strip along the window's top. */
 export declare function readTabsRoom(value: unknown, zoom?: number): TabsRoom | null;
+export declare const TABS_ROOM_MIN_WIDTH: number;
+/** Whether a page's room for the tabs is squeezed to nothing: its bar before it heard there are several places. */
+export declare function collapsedTabsRoom(value: unknown, zoom?: number): boolean;
 export type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about";
 export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never

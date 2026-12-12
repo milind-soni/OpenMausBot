@@ -173,3 +173,14 @@ it("zoomed out, the strip still reads as the strip: the tabs stay at its left, n
     if (inner) Object.defineProperty(window, "innerHeight", inner);
   }
 });
+
+it("a switch moves no tab: each name keeps the room it takes in the chosen tab's weight, chosen or not", async () => {
+  await mount();
+  for (const id of ["local", "home"]) {
+    const name = tab(id)!.querySelector("[data-place-tab-name]")!, twin = name.nextElementSibling!;
+    expect([twin.getAttribute("aria-hidden"), twin.textContent], id).toEqual(["true", name.textContent]);
+    expect(twin.className.split(" "), "as wide as the chosen tab's name, and unseen").toEqual(expect.arrayContaining(["invisible", "h-0", "font-medium", "col-start-1", "row-start-1"]));
+    expect(name.className.split(" ")).toEqual(expect.arrayContaining(["col-start-1", "row-start-1"]));
+  }
+  expect(tab("home")!.getAttribute("aria-label"), "a screen reader hears the name once").toBe("My Cloud: needs you, Cloud");
+});

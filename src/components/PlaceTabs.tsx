@@ -62,7 +62,11 @@ export function PlaceTabs({ places, pending, label, width, acts, divides, tabLab
                 : fadesMark ? <span className="opacity-55 grayscale"><PlaceMark place={place} size={16} /></span> : <PlaceMark place={place} size={16} />}
               {(place.attention || place.update) && <span aria-hidden="true" data-place-tab-dot className={cn("absolute -end-1 -top-1 size-2 rounded-full border border-(--rail-surface)", place.attention ? "bg-danger" : "bg-accent")} />}
             </span>
-            {named && <span data-place-tab-name className={cn("min-w-0 truncate", quiet && "opacity-55")}>{tabName(place)}</span>}
+            {/* The name's place is as wide as it is in the chosen tab's weight, chosen or not, so a switch never moves a tab. */}
+            {named && <span className="grid min-w-0">
+              <span data-place-tab-name className={cn("col-start-1 row-start-1 min-w-0 truncate", quiet && "opacity-55")}>{tabName(place)}</span>
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1 h-0 min-w-0 truncate font-medium">{tabName(place)}</span>
+            </span>}
           </button>,
         ];
       })}
