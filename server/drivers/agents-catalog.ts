@@ -560,7 +560,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "retry_thread",
     description:
-      "Chief of Staff only. Resume a teammate's thread whose last run failed, stalled or could not start — the one an incident report named — exactly where it stopped, keeping its conversation and files. The teammate gets a line saying you asked for the retry and why. Use it when the cause looks transient (a crash, a timeout, a busy service). Use coordinate_bots with a corrected brief instead when the request itself needs to change, and tell the person instead when only they can fix the cause (a sign-in, a missing credential, an unanswered question). Never retry the same thread more than twice.",
+      "Chief of Staff only. Resume a teammate's thread whose last run failed, stalled or could not start — the one an incident report named — exactly where it stopped, keeping its conversation and files. The teammate gets a line saying you asked for the retry and why. Use for transient causes (a crash, a timeout, a busy service). Use coordinate_bots with a corrected brief instead when the request itself needs to change, and tell the person instead when only they can fix the cause (a sign-in, a missing credential, an unanswered question). Retry at most twice per thread.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -568,6 +568,7 @@ const TOOL_DEFINITIONS = [
         bot_id: { type: "string", description: "The teammate's id, from the incident report or list_bots." },
         thread_id: { type: "string", description: "The failed thread's id, from the incident report." },
         note: { type: "string", description: "Optional: one sentence for the teammate about what to watch for this time." },
+        dry_run: { type: "boolean" },
       },
       required: ["bot_id", "thread_id"],
     },

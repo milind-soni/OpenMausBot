@@ -1200,6 +1200,9 @@
           },
           "note": {
             "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
           }
         },
         "required": [

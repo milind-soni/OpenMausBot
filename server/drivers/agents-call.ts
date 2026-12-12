@@ -728,13 +728,15 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const botId = String(args.bot_id ?? "").trim();
     const threadId = String(args.thread_id ?? "").trim();
     const note = typeof args.note === "string" ? args.note.trim() : "";
+    const dryRun = args.dry_run === true;
+    if (args.dry_run !== undefined && typeof args.dry_run !== "boolean") return { text: "retry_thread was not run: dry_run must be true or false. Nothing was resumed or changed.", isError: true };
     if (!botId || !threadId) return { text: "retry_thread needs bot_id and thread_id — both are in the incident report.", isError: true };
     const r = await api("/api/internal/retry-thread", {
       method: "POST",
-      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, toBotId: botId, toThreadId: threadId, ...(note ? { note } : {}) }),
+      body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, toBotId: botId, toThreadId: threadId, ...(note ? { note } : {}), ...(dryRun ? { dryRun: true } : {}) }),
     });
-    if (r.error) return { text: `Couldn't retry that thread: ${String(r.error)}`, isError: true };
-    return { text: typeof r.message === "string" ? r.message : "The thread is running again. Its result stays in that thread; you are not woken for it — check it later with session_search or list_threads if you need to." };
+    if (r.error) return { text: dryRun ? `Couldn't preview that retry: ${String(r.error)}` : `Couldn't retry that thread: ${String(r.error)}`, isError: true };
+    return { text: typeof r.message === "string" ? r.message : dryRun ? "Dry run complete. Nothing was resumed or changed." : "The thread is running again. Its result stays in that thread; you are not woken for it — check it later with session_search or list_threads if you need to." };
   }
   if (member === "memory_log") {
     if (typeof args.text !== "string" || !args.text.trim()) {
