@@ -442,13 +442,15 @@ export async function cuaPermissionsStatus() {
   }
 }
 
-export async function stopCua() {
+export async function stopCua({ restarting = false } = {}) {
   helperRestarts.reset();
   clearTimeout(retryTimer);
   retryTimer = null;
   driverWatch?.stop();
   driverWatch = null;
   lifecycleGeneration++;
+  // A later Stop supersedes this one; only a stop that is still current may publish.
+  const generation = lifecycleGeneration;
   startupAbort?.abort();
   startupAbort = null;
   if (linuxRuntime) {
@@ -469,8 +471,8 @@ export async function stopCua() {
     } catch {
     }
   }
-  if (!startupAbort && connectionStore.get()) {
-    persistAndNotify({ mode: "unavailable", reason: "desktop-host-stopped" });
+  if (generation === lifecycleGeneration && !startupAbort && connectionStore.get()) {
+    persistAndNotify({ mode: "unavailable", reason: restarting ? "desktop-host-restarting" : "desktop-host-stopped" });
   }
 }
 
@@ -480,7 +482,7 @@ function restartCua() {
   const platformLabel = process.platform === "darwin" ? "macOS" : "Windows";
   macRetry ??= (async () => {
     try {
-      const stopping = stopCua();
+      const stopping = stopCua({ restarting: true });
       const generation = lifecycleGeneration;
       await stopping;
       if (generation !== lifecycleGeneration) throw new Error("Computer use restart cancelled");

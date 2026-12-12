@@ -84,6 +84,13 @@
       "owner": "milind-soni",
       "reason": "Failed under parallel load locally (Dec 4, 1 of 7 runs) and earlier under 5 workers; passes alone.",
       "since": "2026-12-04"
+    },
+    {
+      "file": "server/grok-link.test.ts",
+      "test": "the MCP link on My Cloud > never takes back a link turned off here, handed over again or kept by a restored copy",
+      "owner": "milind-soni",
+      "reason": "Failed once in a PR run (vitest shard 5/8) on Dec 10; same commit green on retry elsewhere; keyFile removal raced the assertion.",
+      "since": "2026-12-10"
     }
   ]
 }
