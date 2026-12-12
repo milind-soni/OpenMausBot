@@ -47,8 +47,9 @@ export async function connectDesktop(screen: HTMLElement, target: string, option
 const DECODER_PROBE_MS = 2_000;
 let noVNCLoading: Promise<typeof RFB> | undefined;
 
-/** noVNC 1.7 awaits a WebCodecs H.264 decode probe at the top of its module, and on some phones the probe's
- * `VideoDecoder.flush()` never settles, so the module never finishes loading. It therefore loads with the first
+/** noVNC 1.7 awaits a WebCodecs H.264 decode probe at the top of its module. The probe declares its 16×16 test frame
+ * as 1920×1080, so on some Android phones Chromium hands it to a hardware decoder that cannot take a frame that small,
+ * and `VideoDecoder.flush()` never settles: the module never finishes loading. It therefore loads with the first
  * desktop rather than with the app, and each WebCodecs answer the probe waits on gets `DECODER_PROBE_MS`, past which
  * noVNC goes on without H.264 and keeps its other encodings. */
 export function loadNoVNC(): Promise<typeof RFB> {
@@ -66,24 +67,39 @@ export function loadNoVNC(): Promise<typeof RFB> {
   return noVNCLoading;
 }
 
-/** Until the returned restore, a WebCodecs answer slower than `ms` counts as no H.264: `flush()` fails and closes its
- * decoder, and `isConfigSupported()` reports the config unsupported. */
+/** Until the returned restore, noVNC's probe gets `ms` per WebCodecs answer: past it, the probe's `flush()` fails and
+ * closes its decoder, and `isConfigSupported()` reports the probe's config unsupported. Every other decoder and support
+ * query, such as a phone stream's, is left alone. */
 export function limitDecoderProbe(ms: number): () => void {
   if (typeof VideoDecoder !== "function") return () => {};
-  const { flush } = VideoDecoder.prototype;
+  const { configure, flush } = VideoDecoder.prototype;
   const { isConfigSupported } = VideoDecoder;
+  const probes = new WeakSet<VideoDecoder>();
+  VideoDecoder.prototype.configure = function (this: VideoDecoder, config: VideoDecoderConfig) {
+    if (isNoVNCProbe(config)) probes.add(this);
+    configure.call(this, config);
+  };
   VideoDecoder.prototype.flush = function (this: VideoDecoder) {
+    if (!probes.has(this)) return flush.call(this);
     return answerWithin(flush.call(this), ms, (_resolve, reject) => {
       reject(new DOMException("VideoDecoder.flush() did not finish", "TimeoutError"));
       if (this.state !== "closed") this.close();
     });
   };
   VideoDecoder.isConfigSupported = (config) =>
-    answerWithin(isConfigSupported.call(VideoDecoder, config), ms, (resolve) => resolve({ supported: false, config }));
+    isNoVNCProbe(config)
+      ? answerWithin(isConfigSupported.call(VideoDecoder, config), ms, (resolve) => resolve({ supported: false, config }))
+      : isConfigSupported.call(VideoDecoder, config);
   return () => {
+    VideoDecoder.prototype.configure = configure;
     VideoDecoder.prototype.flush = flush;
     VideoDecoder.isConfigSupported = isConfigSupported;
   };
+}
+
+/** The fixed config noVNC 1.7's probe asks about and configures with. */
+function isNoVNCProbe(config: VideoDecoderConfig): boolean {
+  return config.codec === "avc1.42401f" && config.codedWidth === 1920 && config.codedHeight === 1080 && config.optimizeForLatency === true;
 }
 
 function answerWithin<T>(answer: Promise<T>, ms: number, late: (resolve: (value: T) => void, reject: (reason: Error) => void) => void): Promise<T> {

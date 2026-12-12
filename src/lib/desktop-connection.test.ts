@@ -238,9 +238,12 @@ describe("noVNC's H.264 probe", () => {
     static isConfigSupported(): Promise<VideoDecoderSupport> {
       return FakeDecoder.support;
     }
-    state: CodecState = "configured";
+    state: CodecState = "unconfigured";
     constructor(private readonly init: VideoDecoderInit) {
       FakeDecoder.made.push(this);
+    }
+    configure(): void {
+      this.state = "configured";
     }
     flush(): Promise<void> {
       return FakeDecoder.flushes ? Promise.resolve().then(() => this.init.output({} as VideoFrame)) : new Promise<void>(() => {});
@@ -256,6 +259,7 @@ describe("noVNC's H.264 probe", () => {
     if (!(await VideoDecoder.isConfigSupported(config)).supported) return false;
     let frame = false;
     const decoder = new VideoDecoder({ output: () => { frame = true; }, error: () => {} });
+    decoder.configure(config);
     try {
       await decoder.flush();
     } catch {
@@ -299,10 +303,28 @@ describe("noVNC's H.264 probe", () => {
     restore();
   });
 
+  it("leaves every other decoder alone meanwhile, such as a phone stream's", async () => {
+    FakeDecoder.flushes = false;
+    FakeDecoder.support = new Promise((resolve) => setTimeout(() => resolve({ supported: true }), 2_100));
+    const restore = limitDecoderProbe(2_000);
+    const stream = { codec: "avc1.64002a", optimizeForLatency: true };
+    const asked = VideoDecoder.isConfigSupported(stream);
+    const decoder = new VideoDecoder({ output: () => {}, error: () => {} });
+    decoder.configure(stream);
+    let settled = false;
+    void decoder.flush().finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(2_100);
+    await expect(asked).resolves.toEqual({ supported: true });
+    expect(settled).toBe(false);
+    expect(FakeDecoder.made[0]!.state).toBe("configured");
+    restore();
+  });
+
   it("puts WebCodecs back as it was", () => {
-    const { flush } = FakeDecoder.prototype;
+    const { configure, flush } = FakeDecoder.prototype;
     const { isConfigSupported } = FakeDecoder;
     limitDecoderProbe(2_000)();
+    expect(FakeDecoder.prototype.configure).toBe(configure);
     expect(FakeDecoder.prototype.flush).toBe(flush);
     expect(FakeDecoder.isConfigSupported).toBe(isConfigSupported);
   });
