@@ -34,6 +34,8 @@ export const USER_ERROR = {
   "serverError.email.unavailable": "the sign-in service could not be reached ({detail}); try again in a moment",
   "serverError.email.notSetUp": "email sign-in is not set up on this server; use a pairing code",
   "serverError.signIn.tooMany": "too many failed sign-in attempts from your address; try again in {seconds}s",
+  "serverError.mcp.signInsLocked":
+    "Sign-ins are locked because the app couldn't read its saved keys this launch. Restart the app. If this keeps happening, use Reset saved keys and sign in again.",
   "serverError.cloud.personal": "My Cloud is personal: only your own devices can connect.",
   "serverError.seats.full": "This server's plan has {seats} seats, and {used} people can already sign in. Add seats from your MausBot account, then invite again.",
   "serverError.model.botBusy": "the bot is working — stop it before changing models",

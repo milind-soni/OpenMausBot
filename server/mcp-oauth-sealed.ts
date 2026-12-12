@@ -3,39 +3,61 @@
 //    key the app keeps in the operating system's encrypted credential document. The key arrives in OMB_MCP_SIGN_IN_KEY
 //    at start and is dropped from the environment at once. It never changes, so the server still writes every change
 //    itself, synchronously, and a spent refresh token is marked on disk before it is sent.
-//  - Anywhere else (from source, a server install, a Cloud, or a Linux desktop without a keyring): mcp-oauth.json,
-//    owner-only (0600), in plain text.
+//  - Anywhere else (from source, a server install, a Cloud, a Team Cloud member's own sign-ins, or a Linux desktop
+//    without a keyring): mcp-oauth.json, owner-only (0600), in plain text.
 //  - A packaged app that could not read its credential document this launch (empty OMB_MCP_SIGN_IN_KEY), in a folder
-//    whose sign-ins are already sealed: nothing is read or written on disk. Sign-ins show signed out and a new one is
+//    whose sign-ins are already sealed: nothing is read or written on disk. Sign-ins show locked and a new one is
 //    refused, never kept in plain text. A folder never sealed keeps using its plain file.
 // Neither file is in a backup, and the key never leaves the credential document.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { USER_ERROR } from "./user-errors.ts";
 
 export const MCP_SIGN_IN_KEY_ENV = "OMB_MCP_SIGN_IN_KEY";
-export const MCP_SIGN_INS_LOCKED = "The operating system's credential store could not be read this launch, so this sign-in cannot be saved. Restart the app and try again.";
+export const MCP_SIGN_INS_LOCKED_KEY = "serverError.mcp.signInsLocked";
+export const MCP_SIGN_INS_LOCKED = USER_ERROR[MCP_SIGN_INS_LOCKED_KEY];
+/** How many sealed files another key wrote are kept aside, newest first, should that key come back. */
+const KEPT_ASIDE = 3;
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
 
 export type SignInSeal = { kind: "plain" } | { kind: "sealed"; key: Buffer } | { kind: "locked" };
 
-export interface SignInDocument {
-  servers: Record<string, { tokens?: unknown; clientSecret?: string }>;
+export interface SignInRecord {
+  tokens?: { refresh?: string; expiresAt?: number };
+  clientSecret?: string;
+}
+
+export interface SignInDocument<R extends SignInRecord = SignInRecord> {
+  servers: Record<string, R>;
   spentRefresh: Record<string, string>;
 }
 
-export interface SignInBacking<T extends SignInDocument> {
-  /** The kept document, or null when there is none or it cannot be read. */
-  load(): T | null;
-  save(document: T): void;
+export interface SignInParsers<R extends SignInRecord> {
+  /** The whole document, or null when it is not one. */
+  document: (raw: unknown) => SignInDocument<R> | null;
+  /** One server's record, or null when it is not one. */
+  record: (raw: unknown) => R | null;
 }
+
+export interface SignInBacking<R extends SignInRecord> {
+  /** True when nothing may be kept this launch: sign-ins show locked and a new one is refused. */
+  readonly locked: boolean;
+  /** The kept document, or null when there is none or it cannot be read. */
+  load(): SignInDocument<R> | null;
+  save(document: SignInDocument<R>): void;
+}
+
+export const PLAIN_SIGN_INS: SignInSeal = { kind: "plain" };
 
 export function takeSignInSeal(env: NodeJS.ProcessEnv = process.env): SignInSeal {
   const value = env[MCP_SIGN_IN_KEY_ENV];
   delete env[MCP_SIGN_IN_KEY_ENV];
-  if (value === undefined) return { kind: "plain" };
+  if (value === undefined) return PLAIN_SIGN_INS;
   const key = Buffer.from(value, "base64");
   return key.length === 32 ? { kind: "sealed", key } : { kind: "locked" };
 }
@@ -53,9 +75,10 @@ const readJson = (file: string): unknown => {
   }
 };
 
-function plainBacking<T extends SignInDocument>(file: string, parse: (raw: unknown) => T | null): SignInBacking<T> {
+function plainBacking<R extends SignInRecord>(file: string, parsers: SignInParsers<R>): SignInBacking<R> {
   return {
-    load: () => parse(readJson(file)),
+    locked: false,
+    load: () => parsers.document(readJson(file)),
     save(document) {
       mkdirSync(dirname(file), { recursive: true });
       writeFileAtomic(file, JSON.stringify(document, null, 2), { mode: 0o600 });
@@ -63,9 +86,10 @@ function plainBacking<T extends SignInDocument>(file: string, parse: (raw: unkno
   };
 }
 
-function lockedBacking<T extends SignInDocument>(): SignInBacking<T> {
-  let held: T | null = null;
+function lockedBacking<R extends SignInRecord>(): SignInBacking<R> {
+  let held: SignInDocument<R> | null = null;
   return {
+    locked: true,
     load: () => (held ? structuredClone(held) : null),
     save(document) {
       const secret = Object.keys(document.spentRefresh).length > 0
@@ -78,61 +102,156 @@ function lockedBacking<T extends SignInDocument>(): SignInBacking<T> {
 
 interface Sealed { store: unknown; migrated?: string }
 
-function seal(key: Buffer, content: Sealed): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
+/** Bound into every seal, so a sealed file only opens as the kind of file it was written as. */
+const purposeOf = (sealedFile: string) => Buffer.from(`openmausbot mcp sign-ins v1 ${basename(sealedFile)}`);
+
+function seal(key: Buffer, purpose: Buffer, content: Sealed): string {
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_BYTES });
+  cipher.setAAD(purpose);
   const data = Buffer.concat([cipher.update(JSON.stringify(content), "utf8"), cipher.final()]);
   return JSON.stringify({ v: 1, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64") });
 }
 
-function unseal(key: Buffer, text: string): Sealed {
-  const { v, iv, tag, data } = JSON.parse(text) as Record<string, unknown>;
+/** Throws when the text is not a seal this key and purpose wrote (another key, a changed or damaged file). */
+function unseal(key: Buffer, purpose: Buffer, text: string): Sealed {
+  const { v, iv, tag, data } = Object(JSON.parse(text)) as Record<string, unknown>;
   if (v !== 1 || typeof iv !== "string" || typeof tag !== "string" || typeof data !== "string") throw new Error("not a sealed sign-in file");
-  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
-  decipher.setAuthTag(Buffer.from(tag, "base64"));
-  const opened = JSON.parse(Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]).toString("utf8")) as Sealed;
-  if (!opened || typeof opened !== "object" || !("store" in opened)) throw new Error("not a sealed sign-in file");
+  const nonce = Buffer.from(iv, "base64");
+  const authTag = Buffer.from(tag, "base64");
+  if (nonce.length !== IV_BYTES || authTag.length !== TAG_BYTES) throw new Error("not a sealed sign-in file");
+  const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG_BYTES });
+  decipher.setAAD(purpose);
+  decipher.setAuthTag(authTag);
+  const opened = Object(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]).toString("utf8"))) as Sealed;
+  if (!("store" in opened)) throw new Error("not a sealed sign-in file");
   return opened;
 }
 
-function sealedBacking<T extends SignInDocument>(file: string, key: Buffer, parse: (raw: unknown) => T | null): SignInBacking<T> {
+/** What reading the sealed file found: nothing there, a seal this key opens, one it cannot open, or a read that failed. */
+type Found = { kind: "absent" } | { kind: "open"; sealed: Sealed } | { kind: "foreign" } | { kind: "failed"; error: Error };
+
+const markFor = (sealedMark: string | undefined, plainMark: string | undefined, refresh: string | undefined) =>
+  // Either side's mark that names the refresh token kept is the one that guards it.
+  [sealedMark, plainMark].find((mark) => mark !== undefined && mark === refresh) ?? sealedMark ?? plainMark;
+
+/** The sealed record stays unless the plain one is demonstrably newer: it holds tokens the sealed one lacks, or tokens
+ * that expire later. The spent mark kept is the one that guards the refresh token kept. */
+export function mergeSignIns<R extends SignInRecord>(sealedDoc: SignInDocument<R> | null, plain: SignInDocument<R>): SignInDocument<R> {
+  const servers: Record<string, R> = { ...sealedDoc?.servers };
+  const spentRefresh = { ...sealedDoc?.spentRefresh };
+  for (const [name, record] of Object.entries(plain.servers)) {
+    const held = servers[name];
+    const newer = !held || (record.tokens !== undefined && (held.tokens === undefined
+      || (record.tokens.expiresAt ?? -Infinity) > (held.tokens.expiresAt ?? Infinity)));
+    if (newer) servers[name] = record;
+  }
+  for (const name of new Set([...Object.keys(spentRefresh), ...Object.keys(plain.spentRefresh)])) {
+    const mark = markFor(spentRefresh[name], plain.spentRefresh[name], servers[name]?.tokens?.refresh);
+    if (mark !== undefined) spentRefresh[name] = mark;
+  }
+  return { servers, spentRefresh };
+}
+
+let toldPlainLeft = false;
+
+function sealedBacking<R extends SignInRecord>(file: string, key: Buffer, parsers: SignInParsers<R>): SignInBacking<R> {
   const sealedFile = sealedFileOf(file);
+  const purpose = purposeOf(sealedFile);
+  const folder = dirname(sealedFile);
+  const asidePrefix = `${basename(sealedFile)}.unreadable-`;
   // The digest of the plain file last moved in: a plain file that could not be removed is never merged a second time,
   // where its refresh tokens would replace ones rotated since.
   let migrated: string | undefined;
-  // A sealed file this key cannot open (another key, damage) is set aside before the first write, never overwritten.
-  let unreadable = false;
+  // What the last load found: a document derived from a failed or foreign read must never be written over the file.
+  let lastLoad: Found["kind"] = "absent";
+  let plainLeft = false;
+  let plainUnparsed = false;
 
-  const open = (): Sealed | null => {
+  const find = (path = sealedFile): Found => {
     let text: string;
     try {
-      text = readFileSync(sealedFile, "utf8");
+      text = readFileSync(path, "utf8");
     } catch (error) {
-      unreadable = (error as NodeJS.ErrnoException).code !== "ENOENT";
-      return null;
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "absent" } : { kind: "failed", error: error as Error };
     }
     try {
-      const opened = unseal(key, text);
-      unreadable = false;
-      return opened;
+      return { kind: "open", sealed: unseal(key, purpose, text) };
     } catch {
-      unreadable = true;
-      return null;
+      return { kind: "foreign" };
     }
   };
 
-  const write = (store: T): void => {
-    mkdirSync(dirname(sealedFile), { recursive: true });
-    if (unreadable) {
-      try { renameSync(sealedFile, `${sealedFile}.unreadable-${Date.now()}`); } catch {}
-      unreadable = false;
+  const asides = (): string[] => {
+    try {
+      return readdirSync(folder).filter((name) => name.startsWith(asidePrefix) && /^\d+$/.test(name.slice(asidePrefix.length)))
+        .sort((a, b) => Number(b.slice(asidePrefix.length)) - Number(a.slice(asidePrefix.length)));
+    } catch {
+      return [];
     }
-    writeFileAtomic(sealedFile, seal(key, { store, ...(migrated ? { migrated } : {}) }), { mode: 0o600 });
   };
+
+  /** Moves a sealed file this key cannot open out of the way, keeping the newest few; throws when it cannot. */
+  const setAside = (): void => {
+    let at = Date.now();
+    while (existsSync(join(folder, `${asidePrefix}${at}`))) at += 1;
+    renameSync(sealedFile, join(folder, `${asidePrefix}${at}`));
+    for (const old of asides().slice(KEPT_ASIDE)) rmSync(join(folder, old), { force: true });
+  };
+
+  const removePlain = (): void => {
+    try {
+      if (plainUnparsed) {
+        let at = Date.now();
+        while (existsSync(`${file}.unparsed-${at}`)) at += 1;
+        renameSync(file, `${file}.unparsed-${at}`);
+      }
+      else rmSync(file, { force: true });
+      plainLeft = false;
+      plainUnparsed = false;
+    } catch (error) {
+      plainLeft = true;
+      if (!toldPlainLeft) console.warn(`[mcp sign-in] could not remove the plain sign-in file yet; trying again on each change: ${(error as NodeJS.ErrnoException).code ?? "error"}`);
+      toldPlainLeft = true;
+    }
+  };
+
+  const write = (store: SignInDocument<R>): void => {
+    if (lastLoad === "failed") throw new Error("the sealed sign-ins could not be read just now, so nothing was saved");
+    const now = find();
+    if (now.kind === "failed") throw new Error("the sealed sign-ins could not be read just now, so nothing was saved");
+    if (now.kind === "open" && lastLoad === "foreign") throw new Error("the sealed sign-ins changed while they were being saved");
+    mkdirSync(folder, { recursive: true });
+    if (now.kind === "foreign") setAside();
+    writeFileAtomic(sealedFile, seal(key, purpose, { store, ...(migrated ? { migrated } : {}) }), { mode: 0o600 });
+    lastLoad = "open";
+    if (plainLeft || plainUnparsed) removePlain();
+  };
+
+  const load = (): SignInDocument<R> | null => {
+    const found = find();
+    lastLoad = found.kind;
+    if (found.kind !== "open") return null;
+    migrated = found.sealed.migrated;
+    return parsers.document(found.sealed.store);
+  };
+
+  // A file another key wrote may be set aside here earlier and this key's own one with it: when the key that opens an
+  // aside copy comes back, that copy is the current one again.
+  let current = find();
+  if (current.kind === "failed") throw current.error;
+  if (current.kind !== "open") {
+    const own = asides().find((name) => find(join(folder, name)).kind === "open");
+    if (own) {
+      if (current.kind === "foreign") setAside();
+      renameSync(join(folder, own), sealedFile);
+      current = find();
+    }
+  }
 
   // Seal what the plain file holds, read it back, and only then remove the plain file: a crash at any step leaves a
-  // sign-in in one place or both. When both hold one for a server, the plain one wins if it carries tokens (only an
-  // older or a from-source run can have written it after a move); one without tokens never replaces a sealed sign-in.
+  // sign-in in one place or both. A plain file that does not parse is never removed, only set aside at the first write;
+  // a record in it that does not parse keeps the file aside too, and the others move in.
   const plain = (() => {
     try {
       return readFileSync(file, "utf8");
@@ -142,47 +261,61 @@ function sealedBacking<T extends SignInDocument>(file: string, key: Buffer, pars
   })();
   if (plain !== null) {
     const digest = createHash("sha256").update(plain).digest("hex");
-    const before = open();
-    if (before?.migrated !== digest) {
-      const sealedDoc = before ? parse(before.store) : null;
-      const plainDoc = parse(readJson(file));
-      const merged = {
-        ...(sealedDoc ?? plainDoc ?? { servers: {}, spentRefresh: {} }),
-        servers: { ...sealedDoc?.servers, ...Object.fromEntries(Object.entries(plainDoc?.servers ?? {})
-          .filter(([name, record]) => record.tokens !== undefined || sealedDoc?.servers[name]?.tokens === undefined)) },
-        spentRefresh: { ...sealedDoc?.spentRefresh, ...plainDoc?.spentRefresh },
-      } as T;
+    const before = current.kind === "open" ? current.sealed : null;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(plain);
+    } catch {
+      raw = undefined;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      plainUnparsed = true;
+    } else if (before?.migrated === digest) {
+      removePlain();
+    } else {
+      const { servers: rawServers, spentRefresh: rawSpent } = raw as Record<string, unknown>;
+      const servers: Record<string, R> = {};
+      let lost = rawServers !== undefined && (!rawServers || typeof rawServers !== "object" || Array.isArray(rawServers));
+      for (const [name, value] of Object.entries(lost ? {} : rawServers ?? {})) {
+        const record = parsers.record(value);
+        if (record) servers[name] = record;
+        else lost = true;
+      }
+      const spentRefresh = Object.fromEntries(Object.entries(rawSpent && typeof rawSpent === "object" && !Array.isArray(rawSpent) ? rawSpent : {})
+        .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0));
+      const merged = mergeSignIns(before ? parsers.document(before.store) : null, { servers, spentRefresh });
       migrated = digest;
       write(merged);
-      const after = open();
-      if (after?.migrated !== digest || !isDeepStrictEqual(parse(after.store), parse(merged))) throw new Error("the sealed sign-ins did not read back");
-    }
-    try {
-      rmSync(file, { force: true });
-    } catch (error) {
-      console.warn(`[mcp sign-in] sealed the sign-ins but could not remove the plain file: ${(error as Error).message}`);
+      const after = find();
+      if (after.kind !== "open" || after.sealed.migrated !== digest || !isDeepStrictEqual(parsers.document(after.sealed.store), parsers.document(merged))) {
+        throw new Error("the sealed sign-ins did not read back");
+      }
+      plainUnparsed = lost;
+      removePlain();
     }
   }
 
   return {
-    load() {
-      const opened = open();
-      migrated = opened?.migrated;
-      return opened ? parse(opened.store) : null;
-    },
+    locked: false,
+    load,
     save: write,
   };
 }
 
-export function signInBacking<T extends SignInDocument>(file: string, how: SignInSeal, parse: (raw: unknown) => T | null): SignInBacking<T> {
-  if (how.kind === "plain") return plainBacking(file, parse);
+export function signInBacking<R extends SignInRecord>(file: string, how: SignInSeal, parsers: SignInParsers<R>): SignInBacking<R> {
+  if (how.kind === "plain") return plainBacking(file, parsers);
   // Only sign-ins already sealed in this folder wait for the credential store; a plain file stays in use as before.
-  if (how.kind === "locked") return existsSync(sealedFileOf(file)) ? lockedBacking() : plainBacking(file, parse);
+  if (how.kind === "locked") return existsSync(sealedFileOf(file)) ? lockedBacking() : plainBacking(file, parsers);
   try {
-    return sealedBacking(file, how.key, parse);
+    return sealedBacking(file, how.key, parsers);
   } catch (error) {
+    if (!existsSync(file)) {
+      // Nothing in plain text to fall back on: keep nothing this launch rather than start a plain file.
+      console.warn(`[mcp sign-in] the sealed sign-ins could not be read this launch: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
+      return lockedBacking();
+    }
     // The plain file is still there and still owner-only: use it this launch, and move it on the next.
-    console.warn(`[mcp sign-in] could not seal sign-ins, kept in the owner-only file this launch: ${(error as Error).message}`);
-    return plainBacking(file, parse);
+    console.warn(`[mcp sign-in] could not seal sign-ins, kept in the owner-only file this launch: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`);
+    return plainBacking(file, parsers);
   }
 }

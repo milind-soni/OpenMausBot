@@ -1,10 +1,13 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { redactSecretsInLine } from "../electron/diagnostics.mjs";
 import { createMcpSignInKey } from "../electron/mcp-sign-in-key.mjs";
+import { stripWorkspaceCredentialEnv } from "./credential-env.ts";
 import { boxEnvironmentAllows } from "./bot-box/env.ts";
 import { MCP_SIGN_IN_KEY_ENV, sealedFileOf, takeSignInSeal, type SignInSeal } from "./mcp-oauth-sealed.ts";
 import { McpOAuthStore } from "./mcp-oauth-store.ts";
@@ -110,11 +113,92 @@ describe("sealed MCP sign-ins", () => {
     expect(existsSync(file)).toBe(false);
   });
 
-  it("the plain file wins over the sealed one for the same server when it holds tokens", () => {
+  it("a plain record replaces a sealed one only when its tokens expire later", () => {
     const store = new McpOAuthStore(file, seal);
-    store.put("docs", signedIn("at-sealed", "rt-sealed"));
-    writeFileSync(file, JSON.stringify({ servers: { docs: signedIn("at-plain", "rt-plain") } }), { mode: 0o600 });
+    store.put("docs", { ...signedIn("at-sealed", "rt-sealed"), tokens: { access: "at-sealed", refresh: "rt-sealed", expiresAt: 100 } });
+    writeFileSync(file, JSON.stringify({ servers: { docs: { ...signedIn(), tokens: { access: "at-plain", refresh: "rt-plain", expiresAt: 200 } } } }), { mode: 0o600 });
     expect(new McpOAuthStore(file, seal).get("docs", URL_A)?.tokens?.access).toBe("at-plain");
+  });
+
+  it("a stale plain copy never replaces a newer sealed sign-in, nor erases the mark of the token it holds", () => {
+    const store = new McpOAuthStore(file, seal);
+    // Sealed: rotated from R1 to R3, so R1 is marked spent.
+    store.put("docs", { ...signedIn(), tokens: { access: "at-3", refresh: "R3", expiresAt: 300 } });
+    store.markSpentRefresh("docs", "R1");
+    // An older run's copy still holds R1, with a mark of its own for an even older token.
+    writeFileSync(file, JSON.stringify({ servers: { docs: { ...signedIn(), tokens: { access: "at-1", refresh: "R1", expiresAt: 100 } } }, spentRefresh: { docs: "R0" } }), { mode: 0o600 });
+    const reopened = new McpOAuthStore(file, seal);
+    expect(reopened.get("docs", URL_A)?.tokens?.refresh).toBe("R3");
+    expect(reopened.spentRefreshFor("docs")).toBe("R1");
+    // Should the stale copy win after all (it expires later), its token's spent mark from the sealed side still guards it.
+    reopened.put("docs", { ...signedIn(), tokens: { access: "at-3", refresh: "R3", expiresAt: 50 } });
+    writeFileSync(file, JSON.stringify({ servers: { docs: { ...signedIn(), tokens: { access: "at-1", refresh: "R1", expiresAt: 101 } } }, spentRefresh: { docs: "R0" } }), { mode: 0o600 });
+    const again = new McpOAuthStore(file, seal);
+    expect(again.get("docs", URL_A)?.tokens?.refresh).toBe("R1");
+    expect(again.spentRefreshFor("docs")).toBe("R1");
+  });
+
+  it("never removes a plain file that does not parse: it stays until the first write, then is set aside", () => {
+    writeFileSync(file, "{not json", { mode: 0o600 });
+    const store = new McpOAuthStore(file, seal);
+    expect(store.get("docs", URL_A)).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe("{not json");
+    store.put("docs", { url: URL_A, state: "needs-sign-in" });
+    expect(store.get("docs", URL_A)?.state).toBe("needs-sign-in");
+    expect(existsSync(file)).toBe(false);
+    const aside = readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.json.unparsed-"));
+    expect(aside.map((name) => readFileSync(join(dir, name), "utf8"))).toEqual(["{not json"]);
+    expect(excludedWorkspaceAuthPath(aside[0]!)).toBe(true);
+  });
+
+  it("moves in every record that parses and sets the plain file aside for the one that does not", () => {
+    writeFileSync(file, JSON.stringify({ servers: { docs: signedIn(), broken: { url: 7 } }, spentRefresh: { docs: "rt-spent" } }), { mode: 0o600 });
+    const store = new McpOAuthStore(file, seal);
+    expect(store.get("docs", URL_A)).toEqual(signedIn());
+    expect(store.spentRefreshFor("docs")).toBe("rt-spent");
+    expect(existsSync(file)).toBe(false);
+    expect(readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.json.unparsed-"))).toHaveLength(1);
+  });
+
+  it("a read that fails is never mistaken for another key: nothing is saved over the file", () => {
+    const store = new McpOAuthStore(file, seal);
+    store.put("docs", signedIn());
+    const kept = `${sealedFile}.kept`;
+    renameSync(sealedFile, kept);
+    // A path that cannot be read as a file stands in for EMFILE or a Windows EBUSY.
+    mkdirSync(sealedFile);
+    expect(store.get("docs", URL_A)).toBeUndefined();
+    expect(() => store.put("other", { url: URL_B, state: "needs-sign-in" })).toThrow(/could not be read/);
+    expect(readdirSync(dir).filter((name) => name.includes("unreadable"))).toEqual([]);
+    rmSync(sealedFile, { recursive: true });
+    renameSync(kept, sealedFile);
+    expect(store.get("docs", URL_A)).toEqual(signedIn());
+    store.put("other", { url: URL_B, state: "needs-sign-in" });
+    expect(store.get("docs", URL_A)).toEqual(signedIn());
+  });
+
+  it("keeps only the newest few sealed files other keys wrote", () => {
+    new McpOAuthStore(file, seal).put("docs", signedIn());
+    for (let round = 0; round < 5; round += 1) new McpOAuthStore(file, sealedWith()).put("docs", { url: URL_A, state: "needs-sign-in" });
+    const aside = readdirSync(dir).filter((name) => name.startsWith("mcp-oauth.sealed.unreadable-"));
+    expect(aside).toHaveLength(3);
+  });
+
+  it("the old key, back, finds its own sign-ins aside and uses them again", () => {
+    const first = sealedWith();
+    new McpOAuthStore(file, first).put("docs", signedIn());
+    const second = sealedWith();
+    new McpOAuthStore(file, second).put("other", { url: URL_B, state: "signed-in", tokens: { access: "at-other" } });
+    const restored = new McpOAuthStore(file, first);
+    expect(restored.get("docs", URL_A)).toEqual(signedIn());
+    expect(new McpOAuthStore(file, second).get("other", URL_B)?.tokens?.access).toBe("at-other");
+  });
+
+  it("a sealed file only opens as the file it was written as", () => {
+    new McpOAuthStore(file, seal).put("docs", signedIn());
+    const otherFile = join(dir, "elsewhere.json");
+    copyFileSync(sealedFile, sealedFileOf(otherFile));
+    expect(new McpOAuthStore(otherFile, seal).get("docs", URL_A)).toBeUndefined();
   });
 
   it("shows signed out under another key, and sets the unreadable file aside instead of overwriting it", () => {
@@ -146,8 +230,8 @@ describe("sealed MCP sign-ins", () => {
     expect(store.get("docs", URL_A)).toBeUndefined();
     store.put("docs", { url: URL_A, state: "needs-sign-in" });
     expect(store.get("docs", URL_A)?.state).toBe("needs-sign-in");
-    expect(() => store.put("docs", signedIn())).toThrow(/credential store/);
-    expect(() => store.markSpentRefresh("docs", "rt")).toThrow(/credential store/);
+    expect(() => store.put("docs", signedIn())).toThrow(/locked/);
+    expect(() => store.markSpentRefresh("docs", "rt")).toThrow(/locked/);
     expect(store.get("sealed", URL_B)).toBeUndefined();
     expect(readFileSync(sealedFile, "utf8")).toBe(sealedBefore);
     expect(JSON.parse(readFileSync(file, "utf8")).servers.docs.tokens.access).toBe("at-secret");
@@ -217,5 +301,48 @@ describe("the desktop server's sign-ins, from its environment", () => {
     expect(manager.authState("docs", URL_A)).toBe("none");
     noSecretIn(sealedFile);
     expect(new McpOAuthManager({ file }).authState("docs", URL_A)).toBe("none");
+  });
+
+  it("keeps a Team Cloud member's own sign-ins in their plain .json file, where the team code finds and removes them", async () => {
+    process.env[MCP_SIGN_IN_KEY_ENV] = randomBytes(32).toString("base64");
+    vi.resetModules();
+    const { PeopleConnections } = await import("./team-connections.ts");
+    const people = new PeopleConnections({ dataDir: dir, brokerUrl: () => null, clients: () => undefined, isOwnerLive: () => true });
+    const person = "p_0123456789abcdefghijkl";
+    people.oauth(person).adopt("docs", URL_A, signedIn());
+    const folder = join(dir, "people-connections", "mcp-oauth");
+    expect(readdirSync(folder)).toEqual([`${person}.json`]);
+    expect(people.signedInPeople("docs", URL_A).map((one) => one.person)).toEqual([person]);
+    await people.forgetPerson(person);
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it("refuses a sign-in before it starts when sign-ins are locked, in words that say why", async () => {
+    new McpOAuthStore(file, seal).put("docs", signedIn());
+    process.env[MCP_SIGN_IN_KEY_ENV] = "";
+    vi.resetModules();
+    const { McpOAuthManager, McpSignInError } = await import("./mcp-oauth.ts");
+    const { userErrorFields } = await import("./user-errors.ts");
+    const manager = new McpOAuthManager({ file });
+    expect(manager.signInsLocked).toBe(true);
+    const refused = await manager.start("docs", URL_A).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(McpSignInError);
+    expect((refused as Error).message).toMatch(/saved keys/);
+    expect(userErrorFields(refused)).toEqual({ errorKey: "serverError.mcp.signInsLocked" });
+    expect(new McpOAuthManager({ file: join(dir, "elsewhere", "mcp-oauth.json") }).signInsLocked).toBe(false);
+  });
+
+  it("no process the server starts gets the key, and a diagnostics dump never shows it", async () => {
+    const key = randomBytes(32).toString("base64");
+    process.env[MCP_SIGN_IN_KEY_ENV] = key;
+    vi.resetModules();
+    await import("./mcp-oauth.ts");
+    const seen = execFileSync(process.execPath, ["-e", `process.stdout.write(process.env.${MCP_SIGN_IN_KEY_ENV} ?? "none")`], { encoding: "utf8" });
+    expect(seen).toBe("none");
+    const env: Record<string, string | undefined> = { [MCP_SIGN_IN_KEY_ENV]: key, PATH: "/usr/bin" };
+    stripWorkspaceCredentialEnv(env);
+    expect(env).toEqual({ PATH: "/usr/bin" });
+    const dumped = redactSecretsInLine(`${MCP_SIGN_IN_KEY_ENV}=${key} and ${MCP_SIGN_IN_KEY_ENV}: "${key}"`);
+    expect(dumped).not.toContain(key);
   });
 });

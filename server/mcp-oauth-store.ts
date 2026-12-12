@@ -52,13 +52,21 @@ export function parseMcpOAuthRecord(value: unknown): McpOAuthRecord | null {
 }
 
 export class McpOAuthStore {
-  private readonly backing: SignInBacking<StoreFile>;
+  private readonly backing: SignInBacking<McpOAuthRecord>;
 
   constructor(file: string, seal: SignInSeal = DESKTOP_SIGN_IN_SEAL) {
-    this.backing = signInBacking(file, seal, (raw) => {
-      const parsed = fileSchema.safeParse(raw);
-      return parsed.success ? parsed.data : null;
+    this.backing = signInBacking(file, seal, {
+      document: (raw) => {
+        const parsed = fileSchema.safeParse(raw);
+        return parsed.success ? parsed.data : null;
+      },
+      record: parseMcpOAuthRecord,
     });
+  }
+
+  /** True when no sign-in can be kept this launch (the desktop app could not read its saved keys). */
+  get locked(): boolean {
+    return this.backing.locked;
   }
 
   get(name: string, url: string): McpOAuthRecord | undefined {
