@@ -1,4 +1,4 @@
-import RFB from "@novnc/novnc";
+import type RFB from "@novnc/novnc";
 import { DESKTOP_VIEWER_TARGET } from "../../shared/desktop-viewer";
 import { isMacPlatform } from "./keyboard-shortcuts";
 import { serverFetch } from "./relay-server";
@@ -39,8 +39,58 @@ export async function connectDesktop(screen: HTMLElement, target: string, option
   const response = await serverFetch(path, { signal, credentials: "same-origin", cache: "no-store" });
   if (!response.ok) throw new DesktopUnreachable();
   const config = await response.json();
+  const NoVNC = await loadNoVNC();
   cancelled.throwIfAborted();
-  return openDesktop(screen, socketUrl(`${path}/websockify`), { password: config.password ?? "", signal: cancelled, events });
+  return openDesktop(NoVNC, screen, socketUrl(`${path}/websockify`), { password: config.password ?? "", signal: cancelled, events });
+}
+
+const DECODER_PROBE_MS = 2_000;
+let noVNCLoading: Promise<typeof RFB> | undefined;
+
+/** noVNC 1.7 awaits a WebCodecs H.264 decode probe at the top of its module, and on some phones the probe's
+ * `VideoDecoder.flush()` never settles, so the module never finishes loading. It therefore loads with the first
+ * desktop rather than with the app, and each WebCodecs answer the probe waits on gets `DECODER_PROBE_MS`, past which
+ * noVNC goes on without H.264 and keeps its other encodings. */
+export function loadNoVNC(): Promise<typeof RFB> {
+  noVNCLoading ??= (async () => {
+    const restore = limitDecoderProbe(DECODER_PROBE_MS);
+    try {
+      return (await import("@novnc/novnc")).default;
+    } finally {
+      restore();
+    }
+  })().catch((error: unknown) => {
+    noVNCLoading = undefined;
+    throw error;
+  });
+  return noVNCLoading;
+}
+
+/** Until the returned restore, a WebCodecs answer slower than `ms` counts as no H.264: `flush()` fails and closes its
+ * decoder, and `isConfigSupported()` reports the config unsupported. */
+export function limitDecoderProbe(ms: number): () => void {
+  if (typeof VideoDecoder !== "function") return () => {};
+  const { flush } = VideoDecoder.prototype;
+  const { isConfigSupported } = VideoDecoder;
+  VideoDecoder.prototype.flush = function (this: VideoDecoder) {
+    return answerWithin(flush.call(this), ms, (_resolve, reject) => {
+      reject(new DOMException("VideoDecoder.flush() did not finish", "TimeoutError"));
+      if (this.state !== "closed") this.close();
+    });
+  };
+  VideoDecoder.isConfigSupported = (config) =>
+    answerWithin(isConfigSupported.call(VideoDecoder, config), ms, (resolve) => resolve({ supported: false, config }));
+  return () => {
+    VideoDecoder.prototype.flush = flush;
+    VideoDecoder.isConfigSupported = isConfigSupported;
+  };
+}
+
+function answerWithin<T>(answer: Promise<T>, ms: number, late: (resolve: (value: T) => void, reject: (reason: Error) => void) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => late(resolve, reject), ms);
+    void answer.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 /** A same-origin WebSocket address for `path`. */
@@ -52,12 +102,12 @@ export function socketUrl(path: string): string {
 
 /** The app's noVNC client on an RFB WebSocket the server proxies, scaled into `screen`, with the local paste shortcut
  * carried over. A bot's computer and a bot's browser window on a Cloud both show through it. */
-export function openDesktop(screen: HTMLElement, socket: string | WebSocket, { password = "", signal: cancelled, events }: {
+export function openDesktop(NoVNC: typeof RFB, screen: HTMLElement, socket: string | WebSocket, { password = "", signal: cancelled, events }: {
   password?: string;
   signal: AbortSignal;
   events: DesktopConnectionEvents;
 }): RFB {
-  const client = new RFB(screen, socket, {
+  const client = new NoVNC(screen, socket, {
     credentials: { password, username: "", target: "" },
   });
   client.scaleViewport = true;
