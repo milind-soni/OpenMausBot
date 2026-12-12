@@ -84,7 +84,7 @@ export interface GoogleConnectionStatus {
     taken?: true;
     /** The built-in Google app doesn't offer it: it needs the person's own app. */
     ownAppOnly?: true;
-    /** The built-in Google app offers it in part (shared/google-mcp-app.ts): the card says what it can't do. */
+    /** The built-in Google app offers it in part (the relay says what): the card says what it can't do. */
     limited?: true;
   }>;
   /** The services MausBot's own Google app offers, when there is one. */

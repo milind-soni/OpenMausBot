@@ -15,12 +15,20 @@ import { isRemoteMcpServer, listMcpServers, parseMcpServerMutation, parseStoredM
 import { createGoogleRoutes } from "./routes/google-mcp.ts";
 import { PASS } from "./routes/table.ts";
 import { startFakeGoogle, type FakeGoogle, type FakeGoogleOptions } from "./testing/fake-google.ts";
+import { RELAY_SERVICES } from "./testing/fake-google-relay.ts";
+import type { BuiltInGoogleApp } from "./google-sign-in-relay.ts";
 import { startFakeOAuth, type FakeOAuth } from "./testing/fake-oauth-server.ts";
 import { withFreeSignInPort } from "./testing/ports.ts";
 
 const OWN = { clientId: "own-app.apps.googleusercontent.com", clientSecret: "GOCSPX-own-secret" };
 const BUILT_IN = { clientId: "builtin.apps.googleusercontent.com", clientSecret: "GOCSPX-builtin" };
 const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
+/** MausBot's own app as a relay describes it, for checks that need no relay running. */
+const RELAY_APP: BuiltInGoogleApp = {
+  clientId: BUILT_IN.clientId, issuer: "https://accounts.google.com", start: "https://cloud.example/api/google-sign-in/start",
+  tokenEndpoint: "https://cloud.example/api/google-sign-in/token", revocationEndpoint: "https://oauth2.googleapis.com/revoke",
+  identityScopes: ["openid", "email"], services: RELAY_SERVICES, cloudReturn: false,
+};
 
 let dir: string;
 let google: FakeGoogle;
@@ -35,6 +43,7 @@ async function setup(options: FakeGoogleOptions = { clients: { [OWN.clientId]: O
   google = await startFakeGoogle(options);
   // The account's address fixes its loopback port: a free one, so suites side by side never share it.
   signIn = { ...google.signIn, accountUrl: await withFreeSignInPort(GOOGLE_ACCOUNT_URL) };
+  await signIn.builtIn.fresh();
   cfg = { mcpServers: {} };
   settledNames = [];
   // As server/index.ts reads an entry's app: only for that name at that address.
@@ -215,14 +224,16 @@ describe("which Google app signs in", () => {
   it("prefers the person's own app, then OpenMausBot's, and has none with both empty", async () => {
     await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, builtIn: BUILT_IN });
     const clients = (name: string, url: string) => (cfg.mcpServers[name] as { url?: string; oauth?: never } | undefined)?.url === url ? (cfg.mcpServers[name] as { oauth?: never }).oauth : undefined;
-    expect(googleClient(signIn, clients)).toEqual(BUILT_IN);
+    // MausBot's own app has no secret in the app: the relay holds it.
+    expect(googleClient(signIn, clients)).toMatchObject({ clientId: BUILT_IN.clientId });
+    expect(googleClient(signIn, clients)).not.toHaveProperty("clientSecret");
     expect(connection.status().app).toEqual({ source: "built-in" });
     await connection.choose(["drive"], OWN);
     expect(googleClient(signIn, clients)).toEqual(OWN);
     expect(connection.status().app).toEqual({ source: "own", clientId: OWN.clientId });
     await connection.choose(["drive"], null);
     expect(connection.status().app).toEqual({ source: "built-in" });
-    expect(googleClient({ ...signIn, app: { clientId: "", clientSecret: "" } }, clients)).toBeNull();
+    expect(googleClient({ ...signIn, builtIn: { current: () => null, fresh: async () => null } }, clients)).toBeNull();
   });
 
   it("signs in with OpenMausBot's app with no setup once it exists", async () => {
@@ -542,8 +553,8 @@ describe("the built-in Google app", () => {
     const missing = "Request had insufficient authentication scopes.";
     const refused = "HTTP 403 dialing https://drivemcp.googleapis.com/mcp/v1";
     const scopeLine = /^Drive can’t do that with the built-in Google app\./;
-    const problem = (output: string, configured: Record<string, unknown>, builtInId = BUILT_IN.clientId) =>
-      mcpToolProblem("mcp__google-drive__search_files", false, output, configured, "en", builtInId).problem;
+    const problem = (output: string, configured: Record<string, unknown>, app: BuiltInGoogleApp | null = RELAY_APP) =>
+      mcpToolProblem("mcp__google-drive__search_files", false, output, configured, "en", app).problem;
     expect(problem(missing, builtIn)).toMatch(scopeLine);
     expect(problem("Error: insufficient_scope", { "google-drive": { ...builtIn["google-drive"], oauth: { clientId: BUILT_IN.clientId, scopes: [] } } })).toMatch(scopeLine);
     // A bare 403 may be an API turned off, and a 401 the AI-agent refusal: neither is a missing scope.
@@ -551,10 +562,10 @@ describe("the built-in Google app", () => {
     expect(problem("HTTP 401 dialing https://drivemcp.googleapis.com/mcp/v1", builtIn)).toMatch(/AI-powered agent/);
     // The person's own app, or no built-in app at all: never the built-in app's line.
     expect(problem(missing, own)).toBeUndefined();
-    expect(problem(missing, builtIn, "")).toBeUndefined();
+    expect(problem(missing, builtIn, null)).toBeUndefined();
     // Calendar gets its whole list from the built-in app.
     const calendar = { "google-calendar": { url: GOOGLE_SERVICES.find((each) => each.id === "calendar")!.url, oauth: { scopes: [] } } };
-    expect(mcpToolProblem("mcp__google-calendar__list_events", false, missing, calendar, "en", BUILT_IN.clientId).problem).toBeUndefined();
+    expect(mcpToolProblem("mcp__google-calendar__list_events", false, missing, calendar, "en", RELAY_APP).problem).toBeUndefined();
   });
 
   it("lets the person's own app take Gmail alone, and never takes the built-in client as their own", async () => {
@@ -576,7 +587,7 @@ describe("the built-in Google app", () => {
     const real = (id: string) => GOOGLE_SERVICES.find((each) => each.id === id)!;
     // Gmail left on from the person's own app, who is now on the built-in one.
     const entries: Record<string, { scopes: string[] }> = { "google-gmail": { scopes: [...real("gmail").scopes] }, "google-drive": { scopes: [...real("drive").scopes] } };
-    const fake: GoogleSignIn = { ...GOOGLE_SIGN_IN, app: BUILT_IN };
+    const fake: GoogleSignIn = { ...GOOGLE_SIGN_IN, builtIn: { current: () => RELAY_APP, fresh: async () => RELAY_APP } };
     const request = googleRequest(fake, (name) => entries[name], undefined);
     expect("error" in request).toBe(false);
     if (!("error" in request)) {

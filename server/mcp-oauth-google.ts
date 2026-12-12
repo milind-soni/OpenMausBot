@@ -3,7 +3,8 @@
 // entries share one sign-in, kept under GOOGLE_ACCOUNT_KEY, and a service counts as signed in only when Google granted
 // every scope it needs. Turning on another service later asks Google for that service's scopes alone.
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../shared/google-mcp.ts";
-import { GOOGLE_APP_CLIENT_ID, GOOGLE_APP_CLIENT_SECRET, GOOGLE_APP_SCOPES } from "../shared/google-mcp-app.ts";
+import { builtInGoogleCacheFile, createBuiltInGoogleSource, relayOrigin, type BuiltInGoogleApp, type BuiltInGoogleSource } from "./google-sign-in-relay.ts";
+import type { McpAuthMetadata } from "./mcp-oauth-discovery.ts";
 import type { McpOAuthRecord, McpOAuthTokens } from "./mcp-oauth-store.ts";
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 
@@ -11,10 +12,10 @@ export interface GoogleSignIn {
   services: readonly GoogleService[];
   /** The address the one sign-in is bound to; it also fixes the loopback port Google returns to. */
   accountUrl: string;
-  /** OpenMausBot's own Google app: empty until it exists. */
-  app: { clientId: string; clientSecret: string };
-  /** What that app may ask for, per service: a service left out is offered only with the person's own app. */
-  appScopes: Readonly<Partial<Record<string, readonly string[]>>>;
+  /** MausBot's own Google app, as the sign-in relay describes it (google-sign-in-relay.ts): null while there is none. Its
+   * services are the ones Google approved for it, each with the scopes approved; a service left out is offered only with
+   * the person's own app. */
+  builtIn: BuiltInGoogleSource;
   /** Whether an authorization server is Google's: it hands out a refresh token only when asked in its own words. */
   issuer(issuer: string | undefined): boolean;
 }
@@ -33,10 +34,21 @@ export function isGoogleIdentityIssuer(issuer: string | undefined): boolean {
 export const GOOGLE_SIGN_IN: GoogleSignIn = {
   services: GOOGLE_SERVICES,
   accountUrl: GOOGLE_ACCOUNT_URL,
-  app: { clientId: GOOGLE_APP_CLIENT_ID, clientSecret: GOOGLE_APP_CLIENT_SECRET },
-  appScopes: GOOGLE_APP_SCOPES,
+  builtIn: createBuiltInGoogleSource({ origin: () => relayOrigin(), file: builtInGoogleCacheFile(), known: GOOGLE_SERVICES.map((service) => service.id) }),
   issuer: isGoogleIdentityIssuer,
 };
+
+/** The relay's token address: a sign-in that refreshes there is the built-in app's, whatever the relay says today. */
+const RELAY_TOKEN_PATH = "/api/google-sign-in/token";
+export const isRelayEndpoint = (endpoint: string | undefined): boolean => {
+  try { return endpoint !== undefined && new URL(endpoint).pathname === RELAY_TOKEN_PATH; } catch { return false; }
+};
+export const isRelayRecord = (record: { tokenEndpoint?: string }): boolean => isRelayEndpoint(record.tokenEndpoint);
+
+/** The relay's config, standing in for discovery: Google's own issuer, the relay's start and token routes, Google's revoke. */
+export function relayMetadata(app: BuiltInGoogleApp, resource: string): McpAuthMetadata {
+  return { issuer: app.issuer, authorizationEndpoint: app.start, tokenEndpoint: app.tokenEndpoint, revocationEndpoint: app.revocationEndpoint, resource, source: "protected-resource" };
+}
 
 type Clients = (name: string, url: string) => McpOAuthClientConfig | undefined;
 
@@ -54,32 +66,36 @@ export function chosenGoogleServices(google: GoogleSignIn, clients: Clients): Go
   return google.services.filter((service) => (clients(service.name, service.url)?.scopes?.length ?? 0) > 0);
 }
 
-/** Which Google app signs in: the person's own, kept on the service entries like any MCP server's app, else OpenMausBot's. */
-export function googleClient(google: GoogleSignIn, clients: Clients): { clientId: string; clientSecret?: string } | null {
+/** Which Google app signs in: the person's own, kept on the service entries like any MCP server's app, else MausBot's own
+ * through the relay, which holds its secret: the app never has one. */
+export function googleClient(google: GoogleSignIn, clients: Clients): { clientId: string; clientSecret?: string; relay?: BuiltInGoogleApp } | null {
   for (const service of google.services) {
     const configured = clients(service.name, service.url);
     if (configured?.clientId) return { clientId: configured.clientId, ...(configured.clientSecret ? { clientSecret: configured.clientSecret } : {}) };
   }
-  return google.app.clientId ? { clientId: google.app.clientId, clientSecret: google.app.clientSecret } : null;
+  const app = google.builtIn.current();
+  return app ? { clientId: app.clientId, relay: app } : null;
 }
 
 const scopeSet = (scope: string | undefined): Set<string> => new Set((scope ?? "").split(/\s+/).filter(Boolean));
 
 /** Whether a sign-in made with this client is the built-in app's: it asks only for what Google approved for that app. */
-export const isBuiltInApp = (google: GoogleSignIn, clientId: string | undefined): boolean => Boolean(google.app.clientId) && clientId === google.app.clientId;
+export const isBuiltInApp = (google: GoogleSignIn, clientId: string | undefined): boolean => clientId !== undefined && clientId === google.builtIn.current()?.clientId;
 
 /** What a service asks for with this client: its full list with the person's own app, the approved part with the built-in
  * one, and null when the built-in app does not offer it at all. */
 export function googleScopesFor(google: GoogleSignIn, service: GoogleService, clientId: string | undefined): readonly string[] | null {
-  return isBuiltInApp(google, clientId) ? google.appScopes[service.id] ?? null : service.scopes;
+  return isBuiltInApp(google, clientId) ? google.builtIn.current()?.services[service.id] ?? null : service.scopes;
 }
 
 /** Whether Google granted every scope this service asks for with the client that signed in. A person may untick some on
- * the consent screen; a service the built-in app does not offer is never signed in with it. */
-export function googleServiceGranted(google: GoogleSignIn, service: GoogleService, record: { clientId?: string; tokens?: { scope?: string } }): boolean {
-  const needed = googleScopesFor(google, service, record.clientId);
+ * the consent screen; a service the built-in app does not offer is never signed in with it. A built-in sign-in made while
+ * the relay can't say what it offers (a Cloud it moved to, before its first answer) counts with what it was granted. */
+export function googleServiceGranted(google: GoogleSignIn, service: GoogleService, record: { clientId?: string; tokenEndpoint?: string; tokens?: { scope?: string } }): boolean {
   const held = scopeSet(record.tokens?.scope);
-  return needed !== null && needed.every((scope) => held.has(scope));
+  const unknown = !google.builtIn.current() && isRelayRecord(record);
+  const needed = unknown ? service.scopes.filter((scope) => held.has(scope)) : googleScopesFor(google, service, record.clientId);
+  return needed !== null && needed.length > 0 && needed.every((scope) => held.has(scope));
 }
 
 export interface GoogleRequest {
@@ -88,6 +104,8 @@ export interface GoogleRequest {
   client: McpOAuthClientConfig & { clientId: string };
   /** Added to the authorization request. */
   authorize: Array<[string, string]>;
+  /** MausBot's own app: the relay builds the authorize address from these services, and adds Google's own words. */
+  relay?: { app: BuiltInGoogleApp; services: string[]; consent: boolean; loginHint?: string };
 }
 
 /** What a sign-in asks Google for. Without a refresh token for this app, everything that is on, with consent asked again
@@ -104,10 +122,13 @@ export function googleRequest(
   const continuing = Boolean(held?.refresh) && held?.clientId === app.clientId;
   const granted = continuing ? scopeSet(held?.scope) : new Set<string>();
   const missing = wanted.filter((scope) => !granted.has(scope));
+  const adding = chosen.filter((service) => googleScopesFor(google, service, app.clientId)!.some((scope) => !granted.has(scope)));
   return {
+    ...(app.relay ? { relay: { app: app.relay, services: (adding.length ? adding : chosen).map((service) => service.id),
+      consent: !continuing, ...(continuing && held?.account ? { loginHint: held.account } : {}) } } : {}),
     discoveryUrl: chosen[0]!.url,
     // openid and email name the account, so a sign-in that comes back for another one is never joined to this one.
-    client: { ...app, scopes: [...(missing.length ? missing : wanted), ...IDENTITY] },
+    client: { clientId: app.clientId, ...(app.clientSecret ? { clientSecret: app.clientSecret } : {}), scopes: [...(missing.length ? missing : wanted), ...IDENTITY] },
     authorize: [
       ["access_type", "offline"],
       ["include_granted_scopes", "true"],
