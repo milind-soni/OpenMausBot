@@ -4,6 +4,7 @@ import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
+import { routinePushLine } from "./routine-push-line.ts";
 import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
 import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
 import { scriptsRefused } from "./routine-script-place.ts";
@@ -72,9 +73,25 @@ export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSe
   return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
 }
 
+/** A routine that keeps one conversation unless the person turns it off: a bot's own repeating routine on one bot that
+ * borrows no lent computer and reports to no daily brief. */
+export function keepsOneConversationByDefault(routine: { schedule: Parameters<typeof runsOnce>[0]; target?: Routine["target"]; useLentComputer?: boolean; botIds?: readonly string[]; deliver?: string | null }): boolean {
+  return (routine.target ?? "bot") === "bot" && !runsOnce(routine.schedule) && routine.schedule.type !== "limit_reset"
+    && routine.useLentComputer !== true && !routine.botIds?.length && routine.deliver == null;
+}
+
+/** Turns on keeping one conversation for routines saved before it was the default; returns how many. Off is saved as
+ * absent, so the caller runs this once per routines.json and saves a mark: a routine turned off afterwards stays off. */
+export function turnOnOneConversation(routines: Routine[]): number {
+  const kept = routines.filter((routine) => routine.sameConversation === undefined && keepsOneConversationByDefault(routine));
+  for (const routine of kept) routine.sameConversation = true;
+  return kept.length;
+}
+
 /** `kept`: the script an update leaves as it is, kept exactly as saved and approved: never read again from its code, so
- * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. */
-export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
+ * a rename or a pause neither approves code edited on disk nor fails on a script that can't be read. `creating`: a left-out
+ * sameConversation takes the default; an edit's never does, as a routine saved without it may be one the person turned off. */
+export function sanitizeInput(input: RoutineInput, after: number, kept?: RoutineScript, creating = false): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
   const botId = String(input.botId ?? "").trim();
@@ -106,7 +123,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (continuity && target === "room-goal") {
     throw new Error("Room goals do not carry continuity yet");
   }
-  const sameConversation = input.sameConversation === true;
+  let sameConversation = input.sameConversation === true;
   if (sameConversation && target === "room-goal") throw new Error("Room goals do not keep one conversation");
   if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
@@ -132,6 +149,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   const botIds = cleanRoutineBots(botId, input.botIds);
   if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   if (script && botIds) throw userErrorThrown("serverError.routine.script");
+  if (creating && input.sameConversation === undefined) sameConversation = keepsOneConversationByDefault({ target, schedule, useLentComputer, botIds, deliver: input.deliver });
   return {
     name,
     prompt,
@@ -151,6 +169,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     ...(modelSelection ? { modelSelection } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
+    pushLine: routinePushLine(input.pushLine),
     ...(checks ? { checks } : {}),
     ...(accounts ? { accounts } : {}),
     ...(script ? { script } : {}),

@@ -278,6 +278,28 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.listRuns()).toMatchObject([{ routineId: routine.id, status: "failed", error: "Scout is paused." }]);
   });
 
+  it("leaves the row a plain routine does for an interval's last occurrence due while its bot is paused, and none before it", async () => {
+    const h = harness();
+    const end = h.now() + CHECK_BOOT_HOLD_MS + 10 * MINUTE;
+    const schedule = { type: "interval" as const, everyMinutes: 5, anchorAt: end, endsAt: end };
+    const scripted = h.create(CI_CHECK, { schedule: { ...schedule, anchorAt: end - 5 * MINUTE } });
+    const plain = h.create("", { script: undefined, schedule: { ...schedule, anchorAt: end - 5 * MINUTE } });
+    h.pause.text = "Scout is paused.";
+    h.advance(CHECK_BOOT_HOLD_MS + 5 * MINUTE);
+    await h.tick();
+    await h.drain();
+    const rows = (id: string) => h.manager.listRuns().filter((run) => run.routineId === id).map((run) => ({ status: run.status, error: run.error }));
+    expect(rows(scripted.id), "a tick with another after it").toEqual([]);
+    h.advance(5 * MINUTE);
+    await h.tick();
+    await h.drain();
+    await h.tick();
+    expect(h.calls).toEqual([]);
+    expect(h.manager.routineById(scripted.id)?.enabled).toBe(false);
+    expect(rows(scripted.id)).toEqual([{ status: "failed", error: "Scout is paused." }]);
+    expect(rows(plain.id).at(-1)).toEqual(rows(scripted.id)[0]);
+  });
+
   it("keeps the result of an interval's last occurrence, which switched the routine off before the script ran", async () => {
     const h = harness();
     const end = h.now() + CHECK_BOOT_HOLD_MS + 5 * MINUTE;

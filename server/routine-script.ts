@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { Runtime } from "psychoscript";
 
 import type { RoutineScriptJson } from "../shared/routines.ts";
-import { NEVER, NO_AI, toolRunsInApp, type ScriptTools } from "./routine-script-globals.ts";
+import { connectorMetaTool, META_TOOL_REFUSAL, NEVER, NO_AI, toolkitOfTool, type ScriptTools } from "./routine-script-globals.ts";
 
 export const SCRIPT_TIMEOUT_MS = 30_000;
 export const SCRIPT_OUTPUT_BYTES = 32 * 1024;
@@ -105,7 +105,8 @@ function toolUse(node: Node, parent: Node | null, root: Node, uses: Set<string>)
   const first = call ? literal(call.arguments[0]) : undefined;
   const tool = call ? literal(call.arguments[1]) : undefined;
   if (tool && ROUTINE_TOOLS.has(tool.toLowerCase())) return NO_ROUTINES;
-  if (first && tool && !toolRunsInApp(tool, first)) return `tools.app("${first}", "${tool}") names a tool of another app: the tool's own app is the one the person approves.`;
+  if (connectorMetaTool(first ?? "", tool ?? "")) return META_TOOL_REFUSAL;
+  if (first && tool && toolkitOfTool(tool, first) !== first.trim().toLowerCase()) return `tools.app("${first}", "${tool}") names a tool of another app: the tool's own app is the one the person approves.`;
   uses.add(`${family}:${first ? first.toLowerCase() : "*"}`);
   return undefined;
 }
@@ -143,6 +144,8 @@ export interface ScriptInput {
   runs: number;
   tools: ScriptTools;
   timeoutMs?: number;
+  /** The bot whose script it is: one bot runs at most SCRIPTS_PER_BOT at once (routine-script-runner.ts). */
+  owner?: string;
 }
 
 export type ScriptOutcome =

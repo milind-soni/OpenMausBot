@@ -1,9 +1,7 @@
 // Kept apart from config.json so a pasted or exported config never carries a token; a token never follows its entry to another URL.
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
 import { z } from "zod";
 
-import { writeFileAtomic } from "./atomic.ts";
+import { DESKTOP_SIGN_IN_SEAL, signInBacking, type SignInBacking, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts";
 
 const tokensSchema = z.object({
   access: z.string().min(1),
@@ -25,6 +23,11 @@ const recordSchema = z.object({
   tokenEndpoint: z.string().optional(),
   revocationEndpoint: z.string().optional(),
   tokens: tokensSchema.optional(),
+  /** The Google account the shared Google sign-in is for (its email): shown on the card, and Google's login_hint. */
+  account: z.string().optional(),
+  /** Google refused every call made with this sign-in after renewing it: its app was not made for an AI agent. Kept so
+   * the card keeps saying so until a call works or the person signs in again (a new sign-in replaces the record). */
+  refused: z.literal("agent-app").optional(),
 });
 
 const fileSchema = z.object({
@@ -49,10 +52,22 @@ export function parseMcpOAuthRecord(value: unknown): McpOAuthRecord | null {
 }
 
 export class McpOAuthStore {
-  private readonly file: string;
+  private readonly backing: SignInBacking<McpOAuthRecord>;
 
-  constructor(file: string) {
-    this.file = file;
+  constructor(file: string, seal: SignInSeal = DESKTOP_SIGN_IN_SEAL) {
+    this.backing = signInBacking(file, seal, {
+      document: (raw) => {
+        const parsed = fileSchema.safeParse(raw);
+        return parsed.success ? parsed.data : null;
+      },
+      record: parseMcpOAuthRecord,
+    });
+  }
+
+  /** Set when no sign-in can be kept now: the desktop app could not read its saved keys, or the sealed sign-ins could
+   * not be read just now. */
+  get lock(): SignInLock | null {
+    return this.backing.lock;
   }
 
   get(name: string, url: string): McpOAuthRecord | undefined {
@@ -103,18 +118,12 @@ export class McpOAuthStore {
     this.write(data);
   }
 
-  // Read through on every call: another process may have changed the file.
+  // Read through on every call: the file is the only copy, so no store over it ever acts on a stale one.
   private read(): StoreFile {
-    try {
-      const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
-      if (parsed.success) return parsed.data;
-    } catch {
-    }
-    return { servers: {}, spentRefresh: {} };
+    return this.backing.load() ?? { servers: {}, spentRefresh: {} };
   }
 
   private write(data: StoreFile): void {
-    mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(this.file, JSON.stringify(data, null, 2), { mode: 0o600 });
+    this.backing.save(data);
   }
 }

@@ -213,6 +213,18 @@ function connectionLost(error: unknown): boolean {
   return !(error instanceof McpRpcError);
 }
 
+function withAppSignal<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new McpHttpError("network", "aborted"));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+    void pending.then(
+      (value) => { signal.removeEventListener("abort", abort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", abort); reject(error); },
+    );
+  });
+}
+
 export class AppConnections {
   private readonly slots = new Map<string, Slot>();
   private readonly idleMs: number;
@@ -277,15 +289,7 @@ export class AppConnections {
   }
 
   private client(slot: Slot, signal: AbortSignal): Promise<AppClient> {
-    return new Promise<AppClient>((resolve, reject) => {
-      const abort = () => reject(new McpHttpError("network", "aborted"));
-      if (signal.aborted) abort();
-      else signal.addEventListener("abort", abort, { once: true });
-      void slot.client.then(
-        (opened) => { signal.removeEventListener("abort", abort); resolve(opened); },
-        (error) => { signal.removeEventListener("abort", abort); reject(error); },
-      );
-    });
+    return withAppSignal(slot.client, signal);
   }
 
   /** A connection that failed (not a JSON-RPC error answer) is closed, so the next request opens a new one. */
@@ -303,9 +307,10 @@ export class AppConnections {
     }
   }
 
-  tools(name: string, server: McpServerSpec, signal: AbortSignal, extension = true): Promise<Json[]> {
+  async tools(name: string, server: McpServerSpec, signal: AbortSignal, extension = true): Promise<Json[]> {
+    if (signal.aborted) throw new McpHttpError("network", "aborted");
     const slot = this.slot(name, server, extension);
-    if (slot.tools && this.now() - slot.tools.at < APP_TOOLS_CACHE_MS) return slot.tools.list;
+    if (slot.tools && this.now() - slot.tools.at < APP_TOOLS_CACHE_MS) return withAppSignal(slot.tools.list, signal);
     const list = (async () => {
       const tools: Json[] = [];
       const cursors = new Set<string>();

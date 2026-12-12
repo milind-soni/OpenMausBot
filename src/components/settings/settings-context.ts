@@ -7,6 +7,7 @@ export { useSettingsPlace, type PlaceKind, type SettingsPlace } from "./settings
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { railShown, usePlaces, type RailPlace } from "@/lib/places";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useLocalVoiceAvailable } from "@/lib/speech-models";
 import { useStorageReport } from "@/lib/use-storage-report";
 import { useStoreSelector } from "@/state/store-select";
 import { workspacesAvailable } from "../WorkspacesSection";
@@ -32,8 +33,10 @@ export function useSettingsContext(): SettingsContext {
   const installations = workspacesAvailable(config);
   const skills = skillsLibraryEnabled(config), savedSteps = savedStepsHere(config);
   const storage = useStorageReport({ enabled: admin && !client }).status === "ready";
-  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps }),
-    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps]);
+  const ownSignIn = useStoreSelector((state) => state.instances.some((instance) => instance.readOnly && instance.ownSignIn));
+  const voice = useLocalVoiceAvailable();
+  return useMemo(() => ({ desktop, here, home, cloud, team, client, admin, places: placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps, ownSignIn, voice }),
+    [desktop, here, home, cloud, team, client, admin, placesShown, plan, organization, environments, installations, skills, advanced, storage, savedSteps, ownSignIn, voice]);
 }
 
 /** How many places this app knows (a hidden rail's included), from main's environments list. */

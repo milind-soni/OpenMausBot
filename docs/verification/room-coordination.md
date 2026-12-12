@@ -1,5 +1,44 @@
 # In-chat team coordination
 
+## Shared room plan pages
+
+Room turns receive a bounded shared summary and page index, and can read or
+update pages through `room_plan`. Direct chats and DMs do not mount this tool,
+and a guest-driven turn gets neither the section nor the tool. An empty plan
+contributes no prompt unless a handoff is due. Page writes use the revision
+read as `base_revision`; a stale write returns the current text for merging.
+Appends need no revision. Plan pages cap at 4,096 UTF-8 bytes, handoffs at
+2,048, with linked continuations and a separately versioned summary.
+
+The store commits revision-specific page content before publishing its
+manifest, so a failed manifest write leaves the previous content readable and
+removes the revision it never published. Titles and content are redacted, a
+slug that redaction would change is refused rather than rewritten, and a
+deleted room's files are removed. A room at its 24 plan pages still takes a
+handoff: it replaces the least recently updated handoff page, or takes the one
+reserved slot when there is none. An explicitly requested room reset waits for
+one turn's handoff write when the turn has the agents tool, then resets whether
+or not that handoff was written. Automatic threshold resets retain their
+existing behavior, and their handoff instruction follows the configured
+`roomCompactAt`. This server-side feature adds no room-header interface.
+
+```sh
+pnpm exec vitest run server/room-plan-store.test.ts server/routes/room-plan.test.ts server/drivers/agents-room-plan-tool.test.ts
+pnpm exec vitest run server/room-plan.e2e.test.ts server/room-context.e2e.test.ts
+pnpm exec vitest run server/drivers/agents-catalog-wire.test.ts server/drivers/agents-bridge-wire.test.ts
+pnpm exec vitest run server/index-webhook-port.e2e.test.ts server/index-14.test.ts
+```
+
+The room-plan fixture uses `launchVerificationServer` and the mapped
+`runControlOmb` commands to create a room on a fake engine, write through its
+mounted agents MCP, and inspect the next turn's prompt. The compaction fixture
+checks that a handoff precedes a requested reset. The HTTP fixture probes the
+harness and webhook ports together, checks its own child PID and receiver
+availability, and restarts on a receiver port collision without contacting
+the user's app.
+
+## Coordination and restart recovery
+
 Independent bot conversations now dispatch as soon as a handoff is accepted;
 speakers in the same group chat still serialize (and say so); room jobs sent to several members run side by side by default, see below. A Chief waiting for returned
 results exposes `waitingForTeammates: true`, not a fake active `busy` turn.
