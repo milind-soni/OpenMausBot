@@ -1,5 +1,5 @@
 import { activeRoomMembers, roomCanRunGoal, preferredRoomLead } from "@/lib/routine-room";
-import { RoutineModelPicker, sameRoutineModel } from "@/components/routines/RoutineModelPicker";
+import { RoutineModelPicker, sameRoutineModel } from "@/components/routines/RoutineModelPicker"; import { RoutinePushLineField } from "@/components/routines/RoutinePushLineField";
 import type { ModelSelection } from "@/state/store";
 import { boatCapableEngine } from "@/lib/remote-desktop";
 import { isPlaceId } from "@/lib/place-chat";
@@ -294,7 +294,7 @@ export function EventEditor({
   const [overlap, setOverlap] = useState<"skip" | "queue">(existingRoutine?.overlap ?? "skip"); const [checkAccounts, setCheckAccounts] = useState(existingRoutine?.accounts ?? {});
   const [continuity, setContinuity] = useState(Boolean(existingRoutine?.continuity));
   const [sameConversation, setSameConversation] = useState(existingRoutine ? existingRoutine.sameConversation === true : true);
-  const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup)); const [lendComputer, setLendComputer] = useState(Boolean(existingRoutine?.useLentComputer));
+  const [runOnStartup, setRunOnStartup] = useState(Boolean(existingRoutine?.runOnStartup)); const [pushLine, setPushLine] = useState(existingRoutine?.pushLine ?? ""); const [lendComputer, setLendComputer] = useState(Boolean(existingRoutine?.useLentComputer));
   const [recurrence, setRecurrence] = useState<RecurrenceChoice>(seed.limitReset ? "limit_reset" : recurrenceFor(schedule, initialAt));
   const [limitReset, setLimitReset] = useState<LimitResetChoice>(schedule.type === "limit_reset" ? schedule : { engine: seed.limitReset?.engine ?? "", repeat: "once" });
   const [cronDraft, setCronDraft] = useState(() => cronDraftFor(schedule.type === "cron" ? schedule : undefined, initialAt));
@@ -483,7 +483,7 @@ export function EventEditor({
           continuity: routineTarget === "bot" && recurrence !== "none" && continuity,
           sameConversation: showSameConversation ? sameConversation
             : !allowsSameConversation && existingRoutine?.sameConversation ? false : undefined,
-          runOnStartup: recurrence !== "none" && runOnStartup, ...(showLend ? { useLentComputer: routineTarget === "bot" && lendAllowed && lendComputer } : {}),
+          runOnStartup: recurrence !== "none" && runOnStartup, ...(creatingBot ? {} : { pushLine: pushLine.trim() || null }), ...(showLend ? { useLentComputer: routineTarget === "bot" && lendAllowed && lendComputer } : {}),
           attachments: routineTarget === "room-goal" ? [] : attachments as RoutineContextAttachment[],
           ...(routineTarget === "bot" ? { resultsThreadId, computer: runOn === "cloud" ? null : computer } : {}),
         };
@@ -536,7 +536,7 @@ export function EventEditor({
     || attachments.length > 0
     || runOn === "cloud"
     || timeoutMinutes != null
-    || runOnStartup
+    || runOnStartup || Boolean(pushLine)
     || overlap === "queue"
     || (modelAllowed && modelSelection != null));
 
@@ -783,7 +783,7 @@ export function EventEditor({
               );
   const resultsControl = kind === "routine" && !isRoomGoal && <div className={cn(advanced && "ml-8")}>
             <ResultsDestination bot={bots.find((bot) => bot.id === botIds[0])} value={resultsThreadId} allowCurrent={Boolean(existingRoutine)} lastReportedThreadId={existingRoutine?.lastReportedThreadId} onChange={setResultsThreadId} />
-          </div>;
+          </div>; const pushLineControl = kind === "routine" && !creatingBot && existingRoutine?.deliver !== "brief" && <RoutinePushLineField value={pushLine} onChange={setPushLine} indented={advanced} />;
   const modelControl = modelAllowed && <div className={cn(advanced && "ml-8")}>
             <RoutineModelPicker bot={bots.find((bot) => bot.id === botIds[0])} value={modelSelection} onChange={setModelSelection} />
           </div>;
@@ -933,7 +933,7 @@ export function EventEditor({
           </div>
 
           {advanced && modelControl}
-          {advanced && resultsControl}
+          {advanced && resultsControl}{advanced && pushLineControl}
           <div className="flex items-start gap-4">
             <FileText size={18} className="mt-2.5 shrink-0 text-ink-secondary" />
             <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={5} aria-label={t("routines.editor.descriptionLabel")} placeholder={isRoomGoal ? t("routines.goal.instructionsPlaceholder") : kind === "routine" ? (advanced ? t("routines.event.instructionsPlaceholder") : t("routines.editor.instructionsPlaceholder")) : t("routines.event.agendaPlaceholder")} className="min-w-0 flex-1 resize-y rounded-xl border border-hairline/50 bg-inset px-3.5 py-3 text-[13px] leading-relaxed text-ink outline-none placeholder:text-ink-tertiary focus:border-accent" />
@@ -970,7 +970,7 @@ export function EventEditor({
                     {runLimitControls}
                   </div>
                   {modelControl}
-                  {resultsControl}
+                  {resultsControl}{pushLineControl}
                   {attachmentsRow}
                   {runOnRow}
                 </div>

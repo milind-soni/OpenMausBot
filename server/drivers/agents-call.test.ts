@@ -951,3 +951,16 @@ describe("list_bots", () => {
     expect((await list({ bots: [] })).text).toBe("No other bots you can reach yet.");
   });
 });
+
+describe("list_rooms", () => {
+  const elsewhere = "Rooms on another of the person's places (Work laptop) are not synced or reachable from here.";
+  const list = (answer: Record<string, unknown>) => callTool("list_rooms", {}, context({ client: { api: async () => answer, apiResponse: async () => ({ ok: true, status: 200, body: answer }) } }));
+
+  it("does not turn an empty local list into a claim that a room on another place does not exist", async () => {
+    expect((await list({ rooms: [], elsewhere })).text).toContain("on this place.");
+    expect((await list({ rooms: [], elsewhere })).text).toContain(elsewhere);
+    expect((await list({ rooms: [] })).text).not.toContain("not synced");
+    expect((await list({ rooms: [{ id: "room-1", name: "Local room" }], elsewhere })).text).toContain(`Local room [id: room-1]`);
+    expect((await list({ rooms: [{ id: "room-1", name: "Local room" }], elsewhere })).text).toContain(elsewhere);
+  });
+});

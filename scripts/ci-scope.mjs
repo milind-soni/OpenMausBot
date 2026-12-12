@@ -305,7 +305,7 @@ const AREAS = [
   [/^companion\/src\/e2e\/vectors\//, "e2e-vectors"],
   [/^(?:server|shared|packages\/phone-protocol|enterprise|companion|evals|skills|deploy|cloudflare\/composio-broker)\/|^(?:Dockerfile|\.dockerignore|compose\.yaml)$/, "server"],
   [/^electron\/(?:cua|cua-failure|cua-connection|capabilities|screen-status|shared-cua-connection|shared-computer-access|lent-screen-tools|lent-screen-failures|paced-typing)\.[cm]js$/, "windows-computer-control"],
-  [/^(?:electron|build)\/|^(?:electron-builder\.yml|index\.html|rail\.html)$/, "desktop"],
+  [/^(?:electron|build|native)\/|^(?:electron-builder\.yml|index\.html|rail\.html|point\.html)$/, "desktop"],
   [/^cloudflare\/control-plane\//, "control-plane"],
   [/^announcements\//, "announcements"],
   [/^relay\//, "relay"],
