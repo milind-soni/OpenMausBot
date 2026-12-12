@@ -1,29 +1,33 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as tar from "tar";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { distrustHomePrograms } from "../bot-box/program-trust.ts";
-import { ensureDirs } from "../config.ts";
+import { DATA_DIR, ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { antigravityRuntimesRoot } from "../engine-roots.ts";
+import * as procs from "../procs.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import {
   antigravityCliSessionMode,
   antigravityLaunchArgs,
+  antigravityProfileDirectory,
   antigravitySteersWithPrompt,
   isValidAntigravityInitializeResult,
   prepareAntigravityProfile,
   validateAntigravityRuntime,
 } from "./antigravity-acp.ts";
+import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import { activeAntigravityCli, isAntigravityCliName } from "./antigravity-cli-install.ts";
 import type { AntigravityCliReleaseAsset } from "./antigravity-cli-release.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
-import { antigravityCliUpdate, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import * as antigravityFoundCli from "./antigravity-found-cli.ts";
+import { antigravityCliUpdate, antigravityPathRunsNativeCli, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
 import { antigravityManagedRuntime } from "../engine-updates-host.ts";
 import { createEngineUpdater } from "../engine-updates.ts";
 import { ANTIGRAVITY_WAIT_NOTE, AntigravityDriver } from "./antigravity.ts";
@@ -645,5 +649,195 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
     expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
+  }, 90_000);
+
+
+  it("stages skills in sibling omb-skills, preserves clientReadRoots, and keeps antigravity-acp protected", async () => {
+    ensureDirs();
+    const fake = cli();
+    const instanceId = "antigravity-cli-staged-skills";
+    const profileDirectory = antigravityProfileDirectory(instanceId);
+    const tokenDirectory = join(profileDirectory, "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const replies = new Map<string, any>();
+    let received!: () => void;
+    const fileRequestsFinished = new Promise<void>((resolve) => { received = resolve; });
+    const spawn = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args) => {
+      const child = spawn(...args);
+      const write = child.stdin.write.bind(child.stdin);
+      vi.spyOn(child.stdin, "write").mockImplementation((...writeArgs) => {
+        const message = JSON.parse(String(writeArgs[0]));
+        if (message.method === "session/prompt") {
+          const path = JSON.parse(message.params.prompt[0].text.slice(5)) as string;
+          const calls = [
+            { id: "skill-read", method: "fs/read_text_file", path },
+            { id: "reference-read", method: "fs/read_text_file", path: join(dirname(path), "references", "guide.md") },
+            { id: "skill-write", method: "fs/write_text_file", path, content: "unreviewed" },
+            { id: "token-read", method: "fs/read_text_file", path: join(tokenDirectory, "acp_token.json") },
+          ];
+          for (const call of calls) child.stdout.emit("data", Buffer.from(JSON.stringify({
+            jsonrpc: "2.0", id: call.id, method: call.method, params: { sessionId: message.params.sessionId, path: call.path, content: call.content },
+          }) + "\n"));
+        } else if (["skill-read", "reference-read", "skill-write", "token-read"].includes(message.id)) {
+          replies.set(message.id, message);
+          if (replies.size === 4) received();
+        }
+        return write(...writeArgs);
+      });
+      return child;
+    });
+    try {
+      const instance = await create(instanceId, fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: fake.dump, FAKE_ACP_DUMP_PROMPT: "1",
+      });
+      const recorder = recordEvents(instance.adapter);
+      const skillDirectory = join(DATA_DIR, "workspaces", "native-skill-bot", "skills", ".revisions", "a".repeat(64));
+      mkdirSync(join(skillDirectory, "references"), { recursive: true });
+      const skillFile = join(skillDirectory, "SKILL.md");
+      writeFileSync(skillFile, "Read references/guide.md.");
+      writeFileSync(join(skillDirectory, "references", "guide.md"), "Reviewed native instructions");
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "cli-staged-skills",
+        text: "Read " + JSON.stringify(skillFile),
+        skillFiles: [skillFile],
+        approvalMode: "ask",
+        cwd: fake.directory,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      const prompt = JSON.parse(readFileSync(`${fake.dump}.prompt.json`, "utf8"));
+      const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
+      expect(stagedFile.startsWith(join(realpathSync.native(profileDirectory), "omb-skills") + sep)).toBe(true);
+      expect(existsSync(join(tokenDirectory, "omb-skills"))).toBe(false);
+      await fileRequestsFinished;
+      expect(replies.get("skill-read").result).toEqual({ content: "Read references/guide.md." });
+      expect(replies.get("reference-read").result).toEqual({ content: "Reviewed native instructions" });
+      expect(replies.get("skill-write").error.message).toContain("outside");
+      expect(replies.get("token-read").error.message).toContain("outside");
+      const turnSpawn = spawnSpy.mock.calls.find((call) => call[2].cwd === fake.directory);
+      const box = turnSpawn?.[2].box;
+      expect(box && typeof box === "object" ? { ro: box.ro, rw: box.rw } : box).toEqual({
+        ro: [join(profileDirectory, "omb-skills")],
+        rw: undefined,
+      });
+      const launch = JSON.parse(readFileSync(fake.dump, "utf8"));
+      expect(launch.argv).toEqual(["acp", "--gemini-dir", profileDirectory, "--app-data-dir", "antigravity-acp"]);
+    } finally {
+      spawnSpy.mockRestore();
+    }
+  }, 90_000);
+
+  it("stages skills in sibling omb-skills when an absolute agy native CLI has a localharness_external sibling", async () => {
+    ensureDirs();
+    const directory = folder();
+    const executable = join(directory, "agy");
+    const harness = join(directory, "localharness_external");
+    const dump = join(directory, "dump.json");
+    writeFileSync(executable, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.5.7; exit 0; fi\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"\n`);
+    writeFileSync(harness, "#!/bin/sh\nexit 0\n");
+    chmodSync(executable, 0o755);
+    chmodSync(harness, 0o755);
+    const instanceId = "antigravity-native-agy-with-harness-sibling";
+    const profileDirectory = antigravityProfileDirectory(instanceId);
+    const tokenDirectory = join(profileDirectory, "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const compiledSpy = vi.spyOn(antigravityFoundCli, "compiledProgramOutsideApp").mockImplementation(async (path) => path === executable);
+    const spawn = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args) => spawn(...args));
+    try {
+      await expect(antigravityPathRunsNativeCli(executable, { PATH: "" })).resolves.toBe(false);
+      await expect(resolveAntigravityRuntime(executable, { PATH: "" }, directory)).resolves.toMatchObject({
+        executablePath: executable,
+        harnessPath: null,
+        source: "override",
+        version: "1.5.7",
+      });
+      const instance = await create(instanceId, executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_DUMP: dump, FAKE_ACP_DUMP_PROMPT: "1",
+      });
+      const recorder = recordEvents(instance.adapter);
+      const skillDirectory = join(DATA_DIR, "workspaces", "native-agy-sibling-bot", "skills", ".revisions", "e".repeat(64));
+      mkdirSync(join(skillDirectory, "references"), { recursive: true });
+      const skillFile = join(skillDirectory, "SKILL.md");
+      writeFileSync(skillFile, "Read references/guide.md.");
+      writeFileSync(join(skillDirectory, "references", "guide.md"), "Native agy instructions");
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: "native-agy-sibling",
+        text: "Read " + JSON.stringify(skillFile),
+        skillFiles: [skillFile],
+        approvalMode: "ask",
+        cwd: directory,
+      });
+      expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
+      const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
+      expect(stagedFile.startsWith(join(realpathSync.native(profileDirectory), "omb-skills") + sep)).toBe(true);
+      expect(existsSync(join(tokenDirectory, "omb-skills"))).toBe(false);
+      const turnSpawn = spawnSpy.mock.calls.find((call) => call[2].cwd === directory);
+      const box = turnSpawn?.[2].box;
+      expect(box && typeof box === "object" ? { ro: box.ro, rw: box.rw } : box).toEqual({
+        ro: [join(profileDirectory, "omb-skills")],
+        rw: undefined,
+      });
+      const launch = JSON.parse(readFileSync(dump, "utf8"));
+      expect(launch.argv).toEqual(["acp", "--gemini-dir", profileDirectory, "--app-data-dir", "antigravity-acp"]);
+    } finally {
+      compiledSpy.mockRestore();
+      spawnSpy.mockRestore();
+    }
+  }, 90_000);
+
+  it("auto-allows reads only for this turn's staged skill files and still asks for other skills, tokens, edits, or commands", async () => {
+    ensureDirs();
+    const skillDirectory = join(DATA_DIR, "workspaces", "native-read-bot", "skills", ".revisions", "c".repeat(64));
+    mkdirSync(join(skillDirectory, "references"), { recursive: true });
+    const skillFile = join(skillDirectory, "SKILL.md");
+    writeFileSync(skillFile, "Read references/guide.md.");
+    writeFileSync(join(skillDirectory, "references", "guide.md"), "Reviewed guide");
+
+    async function askWithSkill(name: string, approvalMode: "ask" | "edits", buildToolCall: (stagedFile: string, profileDir: string) => object) {
+      const fake = cli();
+      const instanceId = `antigravity-cli-skill-perm-${name}`;
+      const profileDir = antigravityProfileDirectory(instanceId);
+      const pre = stageAntigravitySkills({ threadId: "pre", text: "Read " + JSON.stringify(skillFile), skillFiles: [skillFile] }, profileDir, { nativeCli: true });
+      const stagedFile = pre.skillFiles![0]!;
+      rmSync(join(profileDir, "omb-skills"), { recursive: true, force: true });
+      mkdirSync(join(profileDir, "antigravity-acp"), { recursive: true });
+      writeFileSync(join(profileDir, "antigravity-acp", "acp_token.json"), "{}", { mode: 0o600 });
+      const otherSkillDir = join(profileDir, "omb-skills", "b".repeat(64));
+      mkdirSync(otherSkillDir, { recursive: true });
+      writeFileSync(join(otherSkillDir, "SKILL.md"), "Unselected skill");
+      const answer = join(fake.directory, "answer");
+      const instance = await create(instanceId, fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "permission", FAKE_ACP_PERMISSION_ANSWER: answer,
+        FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify(buildToolCall(stagedFile, profileDir)),
+      });
+      const recorder = recordEvents(instance.adapter);
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId: name, text: "Read " + JSON.stringify(skillFile), skillFiles: [skillFile], approvalMode, cwd: fake.directory,
+      });
+      const first = await recorder.until((event) => event.turnId === turnId && (event.type === "request.opened" || event.type === "turn.completed"));
+      if (first.type === "request.opened") await instance.adapter.respondToRequest(name, (first as { requestId: string }).requestId, { behavior: "deny" });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      const opened = recorder.events.find((event) => event.type === "request.opened") as { commandLine?: string } | undefined;
+      return { card: opened !== undefined, answer: readFileSync(answer, "utf8") };
+    }
+
+    expect(await askWithSkill("staged-ask", "ask", (stagedFile) => ({ kind: "read", locations: [{ path: stagedFile }] })))
+      .toEqual({ card: false, answer: "allow-once" });
+    expect(await askWithSkill("staged-ref-edits", "edits", (stagedFile) => ({ kind: "read", locations: [{ path: join(dirname(stagedFile), "references", "guide.md") }] })))
+      .toEqual({ card: false, answer: "allow-once" });
+    expect(await askWithSkill("other-skill", "edits", (_stagedFile, profileDir) => ({ kind: "read", locations: [{ path: join(profileDir, "omb-skills", "b".repeat(64), "SKILL.md") }] })))
+      .toEqual({ card: true, answer: "reject" });
+    expect(await askWithSkill("token-read", "edits", (_stagedFile, profileDir) => ({ kind: "read", locations: [{ path: join(profileDir, "antigravity-acp", "acp_token.json") }] })))
+      .toEqual({ card: true, answer: "reject" });
+    expect(await askWithSkill("staged-edit", "edits", (stagedFile) => ({ kind: "edit", locations: [{ path: stagedFile }] })))
+      .toEqual({ card: true, answer: "reject" });
+    expect(await askWithSkill("staged-cmd", "edits", (stagedFile) => ({ kind: "read", rawInput: { CommandLine: "rm -rf ~" }, locations: [{ path: stagedFile }] })))
+      .toEqual({ card: true, answer: "reject" });
+    expect(await askWithSkill("staged-mixed", "edits", (stagedFile, profileDir) => ({ kind: "read", locations: [{ path: stagedFile }, { path: join(profileDir, "antigravity-acp", "acp_token.json") }] })))
+      .toEqual({ card: true, answer: "reject" });
   }, 90_000);
 });

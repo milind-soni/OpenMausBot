@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 
 import { bindSafetyFloor } from "../safety-floor-gate.ts";
 
-import { acpAnswersAlone, acpCarriesCommand, acpFileEditWithin, acpPermissionCommand, acpShellRequest, answersAlone, permissionCommand } from "./permission-command.ts";
+import { acpAnswersAlone, acpCarriesCommand, acpFileEditWithin, acpFileReadWithin, acpPermissionCommand, acpShellRequest, answersAlone, permissionCommand } from "./permission-command.ts";
 
 const CWD = "/home/user/work";
 
@@ -130,6 +131,85 @@ describe("the never-list on an ACP request", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("takes a request for a file read only for existing regular files inside real directories in roots", () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "omb-read-within-")));
+    const root = join(base, "skill-a");
+    const sibling = join(base, "skill-a-other");
+    const outside = join(base, "outside");
+    mkdirSync(join(root, "references"), { recursive: true });
+    mkdirSync(sibling, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    onTestFinished(() => rmSync(base, { recursive: true, force: true }));
+
+    const skillFile = join(root, "SKILL.md");
+    const refFile = join(root, "references", "guide.md");
+    const otherFile = join(sibling, "SKILL.md");
+    const outsideFile = join(outside, "secret.txt");
+    writeFileSync(skillFile, "skill");
+    writeFileSync(refFile, "guide");
+    writeFileSync(otherFile, "other");
+    writeFileSync(outsideFile, "secret");
+
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: skillFile }] }, [root])).toBe(true);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: skillFile }, { path: refFile }] }, [root])).toBe(true);
+    expect(acpFileReadWithin({ kind: "edit", locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: skillFile }] }, [])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read" }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: "SKILL.md" }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: `${root}/../skill-a/SKILL.md` }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: `${root}/a\0b` }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { command: "cat" }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { CommandLine: "rm -rf ~" }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(root, "missing.md") }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: root }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(root, "references") }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: otherFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", locations: [{ path: skillFile }, { path: outsideFile }] }, [root])).toBe(false);
+
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Path: skillFile, StartLine: 1, EndLine: 20, ByteOffset: 0 }, locations: [{ path: skillFile }] }, [root])).toBe(true);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { path: refFile, line: 1, limit: 10 }, locations: [{ path: refFile }] }, [root])).toBe(true);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Path: skillFile, cwd: outside }, locations: [{ path: skillFile }] }, [root])).toBe(true);
+    for (const key of ["Path", "path", "filePath", "file_path", "AbsolutePath", "TargetFile"] as const) {
+      expect(acpFileReadWithin({ kind: "read", rawInput: { [key]: outsideFile }, locations: [{ path: skillFile }] }, [root]), key).toBe(false);
+    }
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Path: "SKILL.md" }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Path: `${root}/../outside/secret.txt` }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Path: 42 }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { Path: null }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { paths: [skillFile, outsideFile] }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: { paths: skillFile }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: outsideFile, locations: [{ path: skillFile }] }, [root])).toBe(false);
+    expect(acpFileReadWithin({ kind: "read", rawInput: [outsideFile], locations: [{ path: skillFile }] }, [root])).toBe(false);
+
+    if (process.platform !== "win32") {
+      symlinkSync(outsideFile, join(root, "link.md"));
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(root, "link.md") }] }, [root])).toBe(false);
+      expect(acpFileReadWithin({ kind: "read", rawInput: { Path: join(root, "link.md") }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: "/dev/null" }] }, ["/dev"])).toBe(false);
+      const fifo = join(root, "pipe.fifo");
+      execFileSync("mkfifo", [fifo]);
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: fifo }] }, [root])).toBe(false);
+      expect(acpFileReadWithin({ kind: "read", rawInput: { Path: fifo }, locations: [{ path: skillFile }] }, [root])).toBe(false);
+      symlinkSync(outside, join(root, "linked-dir"));
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(root, "linked-dir", "secret.txt") }] }, [root])).toBe(false);
+      const linkedRoot = join(base, "linked-root");
+      symlinkSync(outside, linkedRoot);
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(linkedRoot, "secret.txt") }] }, [linkedRoot])).toBe(false);
+
+      const parent = join(base, "parent");
+      const nestedRoot = join(parent, "skill-b");
+      mkdirSync(nestedRoot, { recursive: true });
+      writeFileSync(join(nestedRoot, "SKILL.md"), "skill-b");
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(nestedRoot, "SKILL.md") }] }, [nestedRoot])).toBe(true);
+      mkdirSync(join(outside, "skill-b"), { recursive: true });
+      writeFileSync(join(outside, "skill-b", "SKILL.md"), "swapped");
+      renameSync(parent, join(base, "parent-original"));
+      symlinkSync(outside, parent);
+      expect(acpFileReadWithin({ kind: "read", locations: [{ path: join(nestedRoot, "SKILL.md") }] }, [nestedRoot])).toBe(false);
     }
   });
 });

@@ -56,7 +56,7 @@ import {
   AntigravitySetupError,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { acpFileEditWithin } from "./permission-command.ts";
+import { acpFileEditWithin, acpFileReadWithin } from "./permission-command.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
@@ -249,7 +249,7 @@ const support: AcpSupport = {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
       env: profile.environment,
-      ...antigravityProfileBox(profile.directory),
+      ...antigravityProfileBox(profile.directory, runtime.harnessPath === null),
     };
   },
 
@@ -296,10 +296,12 @@ const support: AcpSupport = {
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
-  // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
-  allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
-    && (turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd),
+  // In `default` the native CLI asks before every edit and every read outside the session folder; Auto-accept edits
+  // answers workspace edits, while reads inside this turn's staged skill folders are answered on every level when no command is named.
+  allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true && (
+    ((turn.approvalModeNow?.() ?? turn.approvalMode) === "edits" && acpFileEditWithin(toolCall, turn.cwd))
+    || acpFileReadWithin(toolCall, (turn.skillFiles ?? []).map(dirname))
+  ),
   promptOutcome: (instanceId, sessionId) => watchAntigravityPromptOutcome(support.displayName, antigravityProfileDirectory(instanceId), sessionId),
   requireAuthenticationBeforeSpawn: true,
   // Before a native turn only a refusal the CLI gave recently stops it: otherwise the turn's own session/new is the
@@ -441,7 +443,16 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       ...base,
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => {
+          let nativeCli = true;
+          if (turn.skillFiles?.length) {
+            const env = environmentNow();
+            nativeCli = await resolveAntigravityRuntime(input.config.cli, env)
+              .then((runtime) => runtime.harnessPath === null)
+              .catch(() => antigravityPathRunsNativeCli(input.config.cli, env));
+          }
+          return base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId), { nativeCli }));
+        },
       },
       get models() {
         return base.models;

@@ -137,7 +137,7 @@ export class AntigravityCliLogin {
     const child = spawnCli(
       runtime.executablePath,
       antigravityLoginArgs(profile.directory),
-      { cwd: profile.directory, env, stdio: ["pipe", "pipe", "pipe"], box: antigravityProfileBox(profile.directory) },
+      { cwd: profile.directory, env, stdio: ["pipe", "pipe", "pipe"], box: antigravityProfileBox(profile.directory, true) },
       "bot",
     );
     child.stdin.on("error", () => {});

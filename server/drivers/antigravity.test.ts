@@ -1,6 +1,6 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { delimiter, dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -35,7 +35,8 @@ import {
   ANTIGRAVITY_RELEASE_VERSION,
   resolveAntigravityReleaseAsset,
 } from "./antigravity-release.ts";
-import { resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { antigravityProfileBox } from "./antigravity-profile-paths.ts";
+import { antigravityPathRunsNativeCli, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
 import * as antigravityTemp from "./antigravity-temp.ts";
 import { VERIFICATION_TEMP_KEY, antigravityTempDir, sweepAntigravityTemp } from "./antigravity-temp.ts";
 import {
@@ -552,6 +553,77 @@ describe("official Antigravity runtime", () => {
       .resolves.toMatchObject({ executablePath: custom, source: "override" });
   });
 
+  it("matches resolveAntigravityRuntime in antigravityPathRunsNativeCli without spawning programs", async () => {
+    const fake = fakeRuntime();
+    const customAgy = join(fake.directory, "agy");
+    const customAgyExe = join(fake.directory, "agy.exe");
+    copyFileSync(fake.executable, customAgy);
+    copyFileSync(fake.executable, customAgyExe);
+    if (process.platform !== "win32") {
+      chmodSync(customAgy, 0o755);
+      chmodSync(customAgyExe, 0o755);
+    }
+
+    await expect(antigravityPathRunsNativeCli(customAgy, { PATH: "" })).resolves.toBe(false);
+    await expect(resolveAntigravityRuntime(customAgy, { PATH: "" }, fake.directory))
+      .resolves.toMatchObject({ executablePath: customAgy, harnessPath: fake.harness, source: "override" });
+    await expect(antigravityPathRunsNativeCli(customAgyExe, { PATH: "" })).resolves.toBe(false);
+    await expect(antigravityPathRunsNativeCli("agy.exe", { PATH: fake.directory })).resolves.toBe(false);
+    await expect(antigravityPathRunsNativeCli("agy", { PATH: fake.directory })).resolves.toBe(true);
+
+    if (process.platform !== "win32") {
+      const shimDir = join(fake.directory, "shim-only");
+      const legacyDir = join(fake.directory, "legacy-dir");
+      mkdirSync(shimDir, { recursive: true });
+      mkdirSync(legacyDir, { recursive: true });
+      const shimAgy = join(shimDir, "agy");
+      const started = join(shimDir, "started");
+      writeFileSync(shimAgy, `#!/bin/sh\ntouch ${JSON.stringify(started)}\necho 1.5.7\n`);
+      chmodSync(shimAgy, 0o755);
+      await expect(antigravityPathRunsNativeCli(shimAgy, { PATH: "" })).resolves.toBe(true);
+      expect(existsSync(started)).toBe(false);
+
+      const upperShim = join(shimDir, "AGY");
+      const upperLegacy = join(legacyDir, "AGY");
+      const upperHarness = join(legacyDir, "localharness_external");
+      writeFileSync(upperShim, "#!/bin/sh\nexit 0\n");
+      copyFileSync(fake.executable, upperLegacy);
+      copyFileSync(fake.harness, upperHarness);
+      chmodSync(upperShim, 0o755);
+      chmodSync(upperLegacy, 0o755);
+      chmodSync(upperHarness, 0o755);
+      const shadowedEnv = { PATH: `${shimDir}${delimiter}${legacyDir}` };
+      await expect(antigravityPathRunsNativeCli("AGY", shadowedEnv)).resolves.toBe(false);
+      await expect(resolveAntigravityRuntime("AGY", shadowedEnv, fake.directory))
+        .resolves.toMatchObject({ executablePath: upperLegacy, harnessPath: upperHarness, source: "override" });
+    }
+
+    for (const cli of [undefined, "", "antigravity", "agy_acp_server", join(fake.directory, "missing", "agy"), "agy.cmd"]) {
+      await expect(antigravityPathRunsNativeCli(cli, { PATH: "" })).resolves.toBe(true);
+    }
+
+    const customNativeDir = join(fake.directory, "custom-native");
+    const customLegacyDir = join(fake.directory, "custom-legacy-name");
+    mkdirSync(customNativeDir, { recursive: true });
+    mkdirSync(customLegacyDir, { recursive: true });
+    const namedNative = join(customNativeDir, "antigravity");
+    const namedWithHarness = join(customLegacyDir, "antigravity");
+    const namedHarness = join(customLegacyDir, process.platform === "win32" ? "localharness_external.exe" : "localharness_external");
+    copyFileSync(fake.executable, namedNative);
+    copyFileSync(fake.executable, namedWithHarness);
+    copyFileSync(fake.harness, namedHarness);
+    if (process.platform !== "win32") {
+      chmodSync(namedNative, 0o755);
+      chmodSync(namedWithHarness, 0o755);
+      chmodSync(namedHarness, 0o755);
+    }
+    await expect(antigravityPathRunsNativeCli(namedNative, { PATH: "" })).resolves.toBe(true);
+    await expect(antigravityPathRunsNativeCli(join(customNativeDir, "missing", "antigravity"), { PATH: "" })).resolves.toBe(true);
+    await expect(antigravityPathRunsNativeCli(namedWithHarness, { PATH: "" })).resolves.toBe(false);
+    await expect(antigravityPathRunsNativeCli(fake.executable, { PATH: "" })).resolves.toBe(false);
+    await expect(antigravityPathRunsNativeCli(join(fake.directory, "custom-acp"), { PATH: "" })).resolves.toBe(false);
+  });
+
   it("does not silently replace an unrecognized custom executable", async () => {
     const fake = fakeRuntime();
     await expect(resolveAntigravityRuntime(join(fake.directory, "custom-acp"), { PATH: "" }, fake.directory))
@@ -576,6 +648,23 @@ describe("official Antigravity runtime", () => {
     expect(readdirSync(acpDirectory).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
+  it("prepares sibling omb-skills outside antigravity-acp for the native CLI", async () => {
+    const fake = fakeRuntime();
+    const profileDirectory = join(fake.directory, "native-profile");
+    const profile = await prepareAntigravityProfile({
+      instanceId: "native-shared",
+      runtime: { executablePath: "/cli/antigravity", harnessPath: null, source: "managed", version: "1.5.26" },
+      baseEnv: {},
+      profileDirectory,
+    });
+    const acpDirectory = join(profile.directory, "antigravity-acp");
+    expect(JSON.parse(readFileSync(join(acpDirectory, "settings.json"), "utf8"))).toEqual({
+      auth: { type: "oauth-personal" },
+    });
+    expect(readdirSync(join(profile.directory, "omb-skills"))).toEqual([]);
+    expect(existsSync(join(acpDirectory, "omb-skills"))).toBe(false);
+  });
+
   it.each(["antigravity-acp", "antigravity-acp/omb-skills"])("refuses a link at %s during profile preparation", async (path) => {
     const fake = fakeRuntime();
     const runtime = await resolveAntigravityRuntime(fake.executable);
@@ -587,6 +676,23 @@ describe("official Antigravity runtime", () => {
     symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
     await expect(prepareAntigravityProfile({ instanceId: "linked-staging", runtime, baseEnv: {}, profileDirectory }))
       .rejects.toThrow("Antigravity staging path must be a real directory.");
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it.each(["antigravity-acp", "omb-skills"])("refuses a link at %s during native CLI profile preparation", async (path) => {
+    const fake = fakeRuntime();
+    const profileDirectory = join(fake.directory, "native-linked-profile");
+    const outside = join(fake.directory, "outside");
+    const link = join(profileDirectory, path);
+    mkdirSync(dirname(link), { recursive: true });
+    mkdirSync(outside);
+    symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+    await expect(prepareAntigravityProfile({
+      instanceId: "native-linked-staging",
+      runtime: { executablePath: "/cli/antigravity", harnessPath: null, source: "managed", version: "1.5.26" },
+      baseEnv: {},
+      profileDirectory,
+    })).rejects.toThrow("Antigravity staging path must be a real directory.");
     expect(readdirSync(outside)).toEqual([]);
   });
 
@@ -994,6 +1100,59 @@ describe("Antigravity driver over shared ACP", () => {
     // Checked on every OS, so the macOS and Linux runs prove the dump carries TEMP.
     const expectedTemp = process.platform === "win32" ? antigravityTempDir(DATA_DIR, instanceId) : fake.directory;
     expect([dumpState.env.TEMP, dumpState.env.TMP]).toEqual([expectedTemp, expectedTemp]);
+  });
+
+  it.skipIf(process.platform === "win32")("stages skills under antigravity-acp and uses the legacy box for a custom agy runtime with localharness_external", async () => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const customAgy = join(fake.directory, "agy");
+    writeFileSync(customAgy, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"\n`);
+    chmodSync(customAgy, 0o755);
+    const dump = join(fake.directory, "dump.json");
+    const instanceId = "antigravity-legacy-agy-harness";
+    const profileDirectory = antigravityProfileDirectory(instanceId);
+    const tokenDirectory = join(profileDirectory, "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const spawn = procs.spawnCli;
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation((...args) => spawn(...args));
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash",
+        FAKE_ACP_MODES: "default,yolo,auto_edit",
+        FAKE_ACP_DUMP: dump,
+        FAKE_ACP_DUMP_PROMPT: "1",
+      },
+      enabled: true,
+      config: { cli: customAgy, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+    const skillDirectory = join(DATA_DIR, "workspaces", "legacy-agy-skill-bot", "skills", ".revisions", "d".repeat(64));
+    mkdirSync(join(skillDirectory, "references"), { recursive: true });
+    const skillFile = join(skillDirectory, "SKILL.md");
+    writeFileSync(skillFile, "Read references/guide.md.");
+    writeFileSync(join(skillDirectory, "references", "guide.md"), "Legacy agy instructions");
+    const { turnId } = await instance.adapter.sendTurn({
+      threadId: "thread-legacy-agy",
+      text: "Read " + JSON.stringify(skillFile),
+      skillFiles: [skillFile],
+      approvalMode: "ask",
+      resumeCursor: "fake-acp-session",
+      cwd: fake.directory,
+    });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+    const prompt = JSON.parse(readFileSync(`${dump}.prompt.json`, "utf8"));
+    const stagedFile = JSON.parse(prompt[0].text.slice(5)) as string;
+    expect(stagedFile.startsWith(join(realpathSync.native(tokenDirectory), "omb-skills") + sep)).toBe(true);
+    expect(existsSync(join(profileDirectory, "omb-skills"))).toBe(false);
+    const turnSpawn = spawnSpy.mock.calls.find((call) => call[2].cwd === fake.directory);
+    expect(turnSpawn?.[2].box).toMatchObject(antigravityProfileBox(profileDirectory, false));
+    const dumpState = JSON.parse(readFileSync(dump, "utf8"));
+    expect(dumpState.argv).toEqual(process.platform === "linux" ? ["--uid="] : []);
+    expect(dumpState.env.ANTIGRAVITY_HARNESS_PATH).toBe(fake.harness);
   });
 
   const legacyPickTurn = async (instanceId: string, sessionModels: string, model: string) => {
