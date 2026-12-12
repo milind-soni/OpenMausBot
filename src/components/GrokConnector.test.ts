@@ -131,8 +131,22 @@ describe("Settings → Import & export: MausBot MCP", () => {
   });
 
   it.each([
+    ["inside the app", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
+    ["in a browser", () => vi.stubGlobal("ogb", undefined)],
+  ])("on My Cloud's page %s, makes the link on My Cloud itself", async (_where, place) => {
+    place();
+    f.state = { ...f.state, config: { cloudHome: true } };
+    await render();
+    await act(async () => button("Get the link")!.click());
+    await tick();
+    expect(calls.at(-1)).toBe("POST /api/setup-import/grok/connector");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Your MCP link"]')!.value).toBe(LINK);
+    expect(host.querySelector("[data-settings-inert]")).toBeNull();
+  });
+
+  it.each([
     ["a browser", () => vi.stubGlobal("ogb", undefined)],
-    ["My Cloud's page", () => { f.state = { ...f.state, config: { cloudHome: true } }; }],
+    ["a team's Cloud", () => { f.state = { ...f.state, config: { cloudHome: true, team: { name: "Acme" } } }; }],
     ["another computer it drives", () => vi.stubGlobal("ogb", { remoteClient: { active: true } })],
   ])("on %s, keeps the row and says where to get the link, without asking this server", async (_where, place) => {
     place();

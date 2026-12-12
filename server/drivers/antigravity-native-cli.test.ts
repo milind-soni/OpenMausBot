@@ -541,7 +541,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(recorder.events.some((event) => event.type === "runtime.error" && /did not report its permission mode/u.test(event.message))).toBe(true);
   }, 90_000);
 
-  const RULES = "Rules. If the user sends /learn or asks you to save a procedure, use skill_manage.";
+  const RULES = "Rules. If the user sends /goal, keep working until the task is done.";
   const MEMORY = " Memory: likes /plan mode.";
 
   /** Turns on one thread, each returning the prompt the CLI received, with the thread's session/new and session/resume calls. */
@@ -568,8 +568,8 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
 
   it("gives the session its system prompt where the CLI takes one, so no /word in it runs as a command", async () => {
     const thread = await systemThread("system-prompt", { FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }) });
-    expect(await thread.send("/learn what we did", RULES, MEMORY)).toEqual([
-      { type: "text", text: "/learn what we did" },
+    expect(await thread.send("/goal finish what we did", RULES, MEMORY)).toEqual([
+      { type: "text", text: "/goal finish what we did" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
       WAIT_NOTE,
     ]);

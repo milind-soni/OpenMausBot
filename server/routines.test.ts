@@ -206,13 +206,20 @@ describe("bounded scheduled overlap and run health", () => {
     expect(new RoutineManager(h.options).listRoutines()[0].overlap).toBeUndefined();
   });
 
-  it("leaves explicit manual requests independent of the scheduled queue", async () => {
+  it("leaves explicit manual requests independent of the scheduled queue, unless the routine keeps one conversation", async () => {
     const h = harness(start);
-    const routine = h.manager.create({ ...input(), overlap: "queue" });
+    const routine = h.manager.create({ ...input(), overlap: "queue", sameConversation: false });
     h.setNow(start + 5 * 60_000); await h.manager.tick();
     h.manager.runNow(routine.id); await h.manager.tick();
     expect(h.started).toHaveLength(2);
     expect(h.manager.listRuns().map(run => run.triggerSource).sort()).toEqual(["manual", "schedule"]);
+
+    const kept = harness(start);
+    const one = kept.manager.create({ ...input(), overlap: "queue" });
+    kept.setNow(start + 5 * 60_000); await kept.manager.tick();
+    const manual = kept.manager.runNow(one.id)!; await kept.manager.tick();
+    expect(kept.started).toHaveLength(1);
+    expect(kept.manager.listRuns().find((run) => run.id === manual.id)?.status).toBe("queued");
   });
 
   it("rolls the skip counter and scheduler cursor back together on a failed write", async () => {
@@ -4433,6 +4440,19 @@ describe("runs that report into a chat", () => {
     }
   });
 
+  it("keeps that a wait's follow-up may use the lent computer only on a wait's run", () => {
+    const h = harness();
+    const event = { prompt: "[Wait finished: the build] Deploy.", botId: "maus-1", runOn: "maus" as const, receivedAt: Date.now() };
+    const lent = h.manager.enqueueWebhook({ ...event, webhookId: "wait:w1", webhookName: "the build", deliveryId: "w1", eventSource: "wait", waitLends: true });
+    const app = h.manager.enqueueWebhook({ ...event, webhookId: "trigger-1", webhookName: "Mail", deliveryId: "m1", eventSource: "app", waitLends: true });
+    const hook = h.manager.enqueueWebhook({ ...event, webhookId: "hook", webhookName: "Hook", deliveryId: "d1", waitLends: true });
+    for (const manager of [h.manager, new RoutineManager(h.options)]) {
+      const run = (id: string) => manager.listRuns().find((one) => one.id === id)!;
+      expect(run(lent.id)).toMatchObject({ eventSource: "wait", waitLends: true });
+      for (const other of [app, hook]) expect(run(other.id)).not.toHaveProperty("waitLends");
+    }
+  });
+
   it("finds a conversation's live run before an older finished one", async () => {
     const h = harness();
     h.options.joinConversation = () => "chat";
@@ -4577,16 +4597,72 @@ describe("schedule automations that keep one conversation", () => {
     expect(new RoutineManager(h.options).listRoutines()[0]).toMatchObject({ sameConversation: true, continuity: true });
   });
 
-  it("opens a new conversation for every run by default and once turned off", async () => {
+  it("keeps one conversation by default for a new repeating routine, and opens a new one for every run once turned off", async () => {
     const h = harness();
     const routine = h.manager.create(daily);
-    expect(routine.sameConversation).toBeUndefined();
-    expect(await twoRuns(h, routine.id)).toEqual(["thread-1", "thread-2"]);
+    expect(routine.sameConversation).toBe(true);
+    expect(await twoRuns(h, routine.id)).toEqual(["thread-1", "thread-1"]);
 
     const other = harness();
-    const on = other.manager.create({ ...daily, sameConversation: true });
+    const on = other.manager.create(daily);
     expect(other.manager.update(on.id, { sameConversation: false })?.sameConversation).toBeUndefined();
+    expect(other.manager.update(on.id, { name: "Renamed brief" })?.sameConversation).toBeUndefined();
     expect(await twoRuns(other, on.id)).toEqual(["thread-1", "thread-2"]);
+  });
+
+  it("is off by default for a one-time, limit-reset, room-goal, lent-computer or several-bot routine, and when asked off", () => {
+    const h = harness();
+    const created = [
+      h.manager.create({ ...daily, schedule: { type: "once", at: Date.now() + 3_600_000 } }),
+      h.manager.create({ ...daily, schedule: { type: "limit_reset", engine: "claude", repeat: "every_reset" } as never }),
+      h.manager.create({ ...daily, target: "room-goal", botId: "chief-1", groupId: "room-1" }),
+      h.manager.create({ ...daily, useLentComputer: true }),
+      h.manager.create({ ...daily, botIds: ["maus-1", "maus-2"] }),
+      h.manager.create({ ...daily, sameConversation: false }),
+    ];
+    expect(created.map((routine) => routine.sameConversation)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it("leaves a routine as it is when an edit leaves the setting out", () => {
+    const h = harness();
+    const on = h.manager.create(daily), off = h.manager.create({ ...daily, name: "Off", sameConversation: false });
+    expect(h.manager.update(on.id, { prompt: "Write a shorter brief" })?.sameConversation).toBe(true);
+    expect(h.manager.update(off.id, { prompt: "Write a shorter brief" })?.sameConversation).toBeUndefined();
+    expect(h.manager.update(off.id, { schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } })?.sameConversation).toBeUndefined();
+  });
+
+  it("turns it on once for routines saved before it was the default, and a routine turned off afterwards stays off", () => {
+    const file = tempFile(), at = new Date(2026, 7, 17, 8, 0, 0).getTime();
+    const saved = (id: string, extra: Record<string, unknown> = {}) => ({
+      id, name: id, prompt: "Write the brief", target: "bot", botId: "maus-1", runOn: "maus", enabled: true, schedule: daily.schedule,
+      durationMinutes: 30, attachments: [], nextRunAt: at + 3_600_000, createdAt: at - 1000, updatedAt: at - 1000, ...extra,
+    });
+    writeFileSync(file, JSON.stringify({ version: 1, routines: [
+      saved("repeating"), saved("chosen-on", { sameConversation: true }), saved("once", { schedule: { type: "once", at: at + 3_600_000 } }),
+      saved("limit-reset", { schedule: { type: "limit_reset", engine: "claude", repeat: "every_reset", at: at + 3_600_000 } }),
+      saved("room-goal", { target: "room-goal", botId: "chief-1", groupId: "room-1" }), saved("lent", { useLentComputer: true }),
+      saved("several", { botIds: ["maus-1", "maus-2"] }), saved("brief", { checks: ["mail"], access: "read-and-draft", deliver: "brief" }),
+      saved("continuity", { continuity: true }),
+    ], runs: [] }));
+    const h = harness(at);
+    h.options.file = file;
+    h.manager = new RoutineManager(h.options);
+    const kept = () => Object.fromEntries(h.manager.listRoutines().map((routine) => [routine.id, routine.sameConversation]));
+    expect(kept()).toEqual({ repeating: true, "chosen-on": true, once: undefined, "limit-reset": undefined, "room-goal": undefined, lent: undefined, several: undefined, brief: undefined, continuity: true });
+    expect(h.manager.listRoutines().find((routine) => routine.id === "repeating")?.updatedAt).toBe(at - 1000);
+
+    h.manager.update("repeating", { sameConversation: false });
+    h.manager.close();
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ oneConversationDefaulted: true });
+    h.manager = new RoutineManager(h.options);
+    expect(kept()).toMatchObject({ repeating: undefined, "chosen-on": true });
+  });
+
+  it("does not turn on a routine made off on a new install once it restarts", () => {
+    const h = harness();
+    const off = h.manager.create({ ...daily, sameConversation: false });
+    h.manager.close();
+    expect(new RoutineManager(h.options).listRoutines().find((routine) => routine.id === off.id)?.sameConversation).toBeUndefined();
   });
 
   it("is refused for room goals and limit-reset routines", () => {

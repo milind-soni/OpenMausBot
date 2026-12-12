@@ -150,6 +150,23 @@ describe("acpPromptSteering", () => {
     expect(steering.replies).toEqual([{ stopReason: "end_turn" }]);
   });
 
+  it("takes another steer while a steered prompt is still running, and waits for every one", async () => {
+    const answers: Array<(reply: unknown) => void> = [];
+    const steering = acpPromptSteering(() => true, () => new Promise((resolve) => { answers.push(resolve); }));
+    expect(await steering.steer("one")).toBe("steered");
+    const ended = steering.promptAnswered();
+    expect(await steering.steer("two")).toBe("steered");
+    let settled = false;
+    void ended!.then(() => { settled = true; });
+    answers[0]({ stopReason: "end_turn", answer: 1 });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    answers[1]({ stopReason: "end_turn", answer: 2 });
+    await ended;
+    expect(steering.replies).toEqual([{ stopReason: "end_turn", answer: 1 }, { stopReason: "end_turn", answer: 2 }]);
+    expect(await steering.steer("late")).toBe("refused");
+  });
+
   it("refuses after the turn's own prompt is answered, and keeps a failed steer's error", async () => {
     const failing = acpPromptSteering(() => true, () => Promise.reject(new Error("boom")));
     expect(await failing.steer("x")).toBe("steered");

@@ -13,6 +13,8 @@ import { RefusedHandoffChip } from "./RefusedHandoffChip";
 import { TeammateChip } from "./TeammateChip";
 import { ThreadChip } from "./ThreadChip";
 import { ToolActivity } from "./ToolActivity";
+import { TaskPlanCard } from "./TaskPlanCard";
+import { isPlanStep } from "@/lib/task-plan";
 import type { SubagentRecord } from "../../shared/subagents";
 
 export interface ChatRows {
@@ -47,6 +49,7 @@ export const ActivityChip = memo(function ActivityChip({ message, place = "auto"
   if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />; if (message.handoffRefused) return <RefusedHandoffChip message={message} />; if (message.checkBack) return <CheckBackLine line={message.checkBack} />;
   const comm = message.comm;
   if (comm) return <RoomHandoffChip message={message} comm={comm} bots={bots} dispatch={dispatch} threadId={threadId} />;
+  if (isPlanStep(message)) return <TaskPlanCard message={message} />;
   return <ToolActivity tool={tool} live={liveTools.has(message.id)} place={toolPlace(tool.name, place)} source={{ threadId, messageId: message.id }} subagents={subagents} />;
 });
 

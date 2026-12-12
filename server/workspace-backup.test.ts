@@ -147,6 +147,15 @@ describe("encrypted full workspace backups", () => {
     expect(readFileSync(join(result.safetyCopyPath!, "data", "waits.json"), "utf8")).toBe(here);
   });
 
+  it("stops the export's worker when its signal does, leaving no backup behind", async () => {
+    const source = directory();
+    writeFileSync(join(source, "notes.md"), "kept");
+    const stop = new AbortController();
+    stop.abort();
+    await expect(createWorkspaceBackup(source, { password: PASSWORD }, stop.signal)).rejects.toThrow("The backup worker stopped before completing. Try again.");
+    expect(existsSync(join(source, ".backups")) ? readdirSync(join(source, ".backups")) : []).toEqual([]);
+  });
+
   it("leaves Sync with My Cloud's own records out of a backup", async () => {
     const source = directory();
     mkdirSync(join(source, "sync", "trash"), { recursive: true });

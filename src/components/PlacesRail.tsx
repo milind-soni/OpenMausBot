@@ -9,6 +9,8 @@
 // never paid for (asked first; main takes it off their list on the Admin), and Make … my home for a server of theirs that
 // main says this computer's bots may move to (one tap: main starts the move). With several accounts signed in here, the tiles
 // are grouped by account with a thin divider, and a click on another account's tile switches to it first (main does that).
+// Where main puts the window's own rail in the top bar of the page beside it, the same places are tabs there (PlaceTabs),
+// with ⋯ and ＋ at their end and no foot; menus and sheets open under the bar.
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, Cloud, House, Laptop, Loader2, MoreHorizontal, Plus, Search, Server } from "lucide-react";
 import type { CloudSwatch } from "../../electron/cloud-list.mjs";
@@ -20,7 +22,7 @@ import { localizedRelativeTime } from "@/lib/relative-time";
 import { REACH_SHORT } from "@/lib/place-reach";
 import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { useBesideFramed } from "@/lib/chrome-rail";
+import { useBesideFramed, useRailTabs } from "@/lib/chrome-rail";
 import { computerName, editLocal, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
@@ -28,6 +30,7 @@ import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
 import { PlaceMark, TILE, tileRadius } from "./PlaceMark";
+import { PLACE_TAB_BUTTON, PlaceTabs } from "./PlaceTabs";
 import { RailFoot } from "./rail-foot-lazy";
 import { SwatchRadios } from "./SwatchRadios";
 
@@ -128,14 +131,17 @@ const menuOpener = (place: RailPlace, onMenu: (at: MenuAt) => void) => (event: R
   if (place.paint || place.removable || place.together !== undefined) onMenu({ place, from: event.currentTarget });
 };
 
-/** How far down the rail an element of it sits, in the rail's own units (offsets, not the screen's: the rail's page
- * takes out the zoom it shares with this app's page). */
-export function topWithin(element: HTMLElement, rail: HTMLElement): number {
-  let top = 0;
-  for (let at: HTMLElement | null = element; at && at !== rail; at = at.offsetParent as HTMLElement | null) top += at.offsetTop;
-  for (let up = element.parentElement; up && up !== rail; up = up.parentElement) top -= up.scrollTop;
-  return top;
+/** How far down (or along) the rail an element of it sits, in the rail's own units (offsets, not the screen's: the rail's
+ * page takes out the zoom it shares with this app's page). */
+export function topWithin(element: HTMLElement, rail: HTMLElement, along = false): number {
+  let at = 0;
+  for (let node: HTMLElement | null = element; node && node !== rail; node = node.offsetParent as HTMLElement | null) at += along ? node.offsetLeft : node.offsetTop;
+  for (let up = element.parentElement; up && up !== rail; up = up.parentElement) at -= along ? up.scrollLeft : up.scrollTop;
+  return at;
 }
+
+/** The rail's view's height in the window's points: its page takes this app's zoom back out on its root (electron/preload.cjs). */
+const viewPoints = () => window.innerHeight / (Number(document.documentElement.style.zoom) || 1);
 
 /** A place's tile: its mark, with a pill on the rail's edge for the place on screen (a short one on hover), and its dots,
  * badge and progress round it, all inside the rail. */
@@ -221,12 +227,15 @@ function MakeHomeRow({ place, onAsk }: { place: RailPlace; onAsk: (place: RailPl
 /** A place's own menu on the window's rail: its name and its colour, in the six swatches, saved by main for every place
  * whatever its server runs (on the Admin for a Cloud), and Remove from list for a Cloud its owner may take off their list.
  * A team member sees who may change its colour. The sidebar's place headers open it too (PlaceGroupHeader.tsx). */
-export function PlaceMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
-  if (place.profile) return <LocalMenu place={place} top={top} onClose={onClose} />;
-  return <ListedMenu place={place} top={top} onClose={onClose} onMakeHome={onMakeHome} />;
+export function PlaceMenu({ place, top, left, onClose, onMakeHome }: { place: RailPlace; top: number; left?: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
+  if (place.profile) return <LocalMenu place={place} top={top} left={left} onClose={onClose} />;
+  return <ListedMenu place={place} top={top} left={left} onClose={onClose} onMakeHome={onMakeHome} />;
 }
 
-function ListedMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
+/** Where a place's menu opens: beside the rail at `top`, or with `left` under a tab, at that point of the window. */
+const menuAt = (top: number, left: number | undefined) => ({ className: cn("z-50 w-72", MENU_SHEET, left === undefined ? "absolute left-full ml-2" : "fixed"), style: { top, left } });
+
+function ListedMenu({ place, top, left, onClose, onMakeHome }: { place: RailPlace; top: number; left?: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
   const paint = place.paint;
   const [pending, setPending] = useState<CloudSwatch | null>(null);
   const [outcome, setOutcome] = useState<PlaceColorOutcome | null>(null);
@@ -241,7 +250,7 @@ function ListedMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top
   };
   const note = paint?.locked === "member" || outcome === "refused" ? t("placeLook.member") : paint?.locked === "signed-out" ? t("placeLook.signedOut")
     : outcome === "unsupported" ? t("placeLook.unsupported") : null;
-  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 w-72", MENU_SHEET)} style={{ top }}
+  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} {...menuAt(top, left)}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
       <PlaceMark place={place} size={22} />
@@ -329,7 +338,7 @@ function RemoveLocalRow({ place, onRemoved }: { place: RailPlace; onRemoved: () 
 }
 
 /** A workspace of this computer's own: its name (Rename), its colour in the six swatches, and Remove. */
-function LocalMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+function LocalMenu({ place, top, left, onClose }: { place: RailPlace; top: number; left?: number; onClose: () => void }) {
   const [pending, setPending] = useState<CloudSwatch | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -341,7 +350,7 @@ function LocalMenu({ place, top, onClose }: { place: RailPlace; top: number; onC
     setPending(value); setFailed(false);
     void editLocal(place.id, { color: value }).then((outcome) => { setPending(undefined); if (outcome === "saved") onClose(); else setFailed(true); });
   };
-  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} className={cn("absolute left-full z-50 ml-2 w-72", MENU_SHEET)} style={{ top }}
+  return <div ref={ref} role="dialog" aria-label={name} data-rail-menu={place.id} {...menuAt(top, left)}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="flex items-center gap-2 px-2 pt-1">
       <PlaceMark place={place} size={22} />
@@ -359,11 +368,11 @@ function LocalMenu({ place, top, onClose }: { place: RailPlace; top: number; onC
 }
 
 /** Every place, searchable: ⋯ once there are more than RAIL_SHOWN. */
-function MorePlaces({ places, canPair, onOpen, onMenu, onClose }: { places: RailPlace[]; canPair: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void; onClose: () => void }) {
+function MorePlaces({ places, canPair, below = false, onOpen, onMenu, onClose }: { places: RailPlace[]; canPair: boolean; below?: boolean; onOpen: (place: RailPlace) => void; onMenu: (at: MenuAt) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const found = matchingPlaces(places, query);
   const search = t(places.some((place) => place.profile) ? "rail.searchAny" : "rail.search");
-  return <div role="dialog" aria-label={search} data-rail-more className={cn("absolute bottom-0 left-full z-50 ml-2 w-64", MENU_SHEET)}
+  return <div role="dialog" aria-label={search} data-rail-more className={cn("absolute z-50 w-64", below ? "end-0 top-full mt-1" : "bottom-0 left-full ml-2", MENU_SHEET)}
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <label className="flex h-8 items-center gap-2 rounded-md bg-ink/[0.05] px-2">
       <Search size={14} aria-hidden="true" className="shrink-0 text-ink-secondary" />
@@ -402,7 +411,11 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const [more, setMore] = useState(false);
   const [adding, setAdding] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ place: RailPlace; top: number } | null>(null);
+  const [menu, setMenu] = useState<{ place: RailPlace; top: number; left?: number } | null>(null);
+  const railTabs = useRailTabs(), strip = chrome ? railTabs : null;
+  // While a sheet is open the view covers the window: the tabs stay where they were, from the moment main widened it.
+  const [viewHeight, setViewHeight] = useState(viewPoints);
+  useEffect(() => { const measure = () => setViewHeight(viewPoints()); window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); }, []);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
   const [footMenu, setFootMenu] = useState(false);
   const [homeAsk, setHomeAsk] = useState<RailPlace | null>(null);
@@ -468,12 +481,49 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   // The menu opens next to the tile or row it was asked from (measured now, while that row is there), within the rail.
   const openMenu = ({ place, from }: MenuAt) => {
     const nav = navRef.current;
-    setMenu({ place, top: nav ? Math.max(8, Math.min(topWithin(from, nav) - 6, nav.clientHeight - 200)) : 8 });
+    if (strip) setMenu({ place, top: strip.height + 4, left: strip.x + (nav ? Math.max(0, topWithin(from, nav, true)) : 0) });
+    else setMenu({ place, top: nav ? Math.max(8, Math.min(topWithin(from, nav) - 6, nav.clientHeight - 200)) : 8 });
   };
   // The window's own rail paints nothing behind it: the page beside paints its frame colour there, or its sidebar's while
   // it draws no frame (electron/preload.cjs), so the rail and that page are one surface whatever look either wears.
   const surface = chrome ? (besideFramed ? "[--rail-surface:var(--color-frame)]" : "[--rail-surface:var(--color-panel)]")
     : framed ? "bg-frame [--rail-surface:var(--color-frame)]" : "bg-panel [--rail-surface:var(--color-panel)]";
+  const sheets = <>
+    {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
+    {menu && <div ref={menuRef} style={noDrag}>
+      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} left={menu.left} onClose={() => setMenu(null)}
+        onMakeHome={(place) => { setMenu(null); setHomeAsk(place); }} />
+    </div>}
+    <MakeHomeConfirm id={homeAsk?.id ?? null} name={homeAsk?.name ?? ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
+    {adding && <PlaceAddSheet choices={state.add} places={state.places} onClose={() => setAdding(false)} onAccount={() => { setAdding(false); setAccounts({ adding: "", note: null }); }} />}
+    {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
+    {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}
+  </>;
+  const opening = veil && (state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name }));
+  const moreLabel = t("rail.more", { count: state.places.length });
+  const addPlace = () => { track("rail_add", { step: "opened" }); setAdding(true); };
+  if (strip) {
+    const spread = viewHeight > strip.height + 1;
+    return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-tabs data-look="rail" style={{ ...drag, height: strip.height, width: strip.width, left: spread ? strip.x : 0 }}
+      className="fixed top-0 flex items-center [--rail-surface:var(--color-frame)]">
+      {places.length > 1 && <PlaceTabs places={shown} pending={going?.id ?? null} label={t("rail.label")} width={strip.width} style={noDrag}
+        acts={(place) => placeActs(place, canPair)} divides={(at) => startsGroup(shown, at)} tabLabel={tileLabel} tabTitle={placeLabel}
+        onOpen={open} onMenu={(place) => menuOpener(place, openMenu)}
+        end={<div ref={moreRef} className="relative flex shrink-0 items-center gap-1">
+          {state.places.length > RAIL_SHOWN && <button type="button" aria-label={moreLabel} title={moreLabel} aria-haspopup="dialog" aria-expanded={more} data-rail-more-button
+            onClick={() => setMore(!more)} className={PLACE_TAB_BUTTON}><MoreHorizontal size={15} aria-hidden="true" /></button>}
+          {more && <MorePlaces places={places} canPair={canPair} below onOpen={open} onMenu={openMenu} onClose={() => setMore(false)} />}
+          {canAdd && <button type="button" aria-label={addLabel} title={addLabel} aria-haspopup="dialog" data-rail-add onClick={addPlace} className={PLACE_TAB_BUTTON}>
+            <Plus size={15} aria-hidden="true" />
+          </button>}
+        </div>} />}
+      {sheets}
+      {veil && <div role="status" data-rail-veil className="fixed bottom-0 z-40 flex flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary" style={{ top: strip.height, left: 0, right: 0 }}>
+        <PlaceMark place={veil} size={40} />
+        <span>{opening}</span>
+      </div>}
+    </nav>;
+  }
   return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-look="rail" style={drag}
     className={cn("relative w-9 shrink-0 flex-col items-center", chrome ? "flex h-full" : "hidden md:flex", surface,
       !framed && cn("border-r", calm ? "border-r-[0.5px] border-edge" : "border-hairline/50"))}>
@@ -486,30 +536,22 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
       </li>)}
     </ul>
     <div className="relative mt-2 flex flex-col items-center gap-2 pb-3" style={noDrag} ref={moreRef}>
-      {state.places.length > RAIL_SHOWN && <button type="button" aria-label={t("rail.more", { count: state.places.length })} title={t("rail.more", { count: state.places.length })}
+      {state.places.length > RAIL_SHOWN && <button type="button" aria-label={moreLabel} title={moreLabel}
         aria-haspopup="dialog" aria-expanded={more} data-rail-more-button onClick={() => setMore(!more)}
         className="grid size-6 place-items-center rounded-[8px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.06]">
         <MoreHorizontal size={13} aria-hidden="true" />
       </button>}
       {more && <MorePlaces places={places} canPair={canPair} onOpen={open} onMenu={openMenu} onClose={() => setMore(false)} />}
-      {canAdd && <button type="button" aria-label={addLabel} title={addLabel} aria-haspopup="dialog" data-rail-add onClick={() => { track("rail_add", { step: "opened" }); setAdding(true); }}
+      {canAdd && <button type="button" aria-label={addLabel} title={addLabel} aria-haspopup="dialog" data-rail-add onClick={addPlace}
         className="grid size-6 place-items-center rounded-[8px] border border-dashed border-ink/25 text-ink-secondary hover:border-ink/40 hover:bg-ink/[0.04] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
         <Plus size={13} aria-hidden="true" />
       </button>}
     </div>
     {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}><RailFoot onMenu={setFootMenu} /></div>}
-    {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
-    {menu && <div ref={menuRef} style={noDrag}>
-      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)}
-        onMakeHome={(place) => { setMenu(null); setHomeAsk(place); }} />
-    </div>}
-    <MakeHomeConfirm id={homeAsk?.id ?? null} name={homeAsk?.name ?? ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
-    {adding && <PlaceAddSheet choices={state.add} places={state.places} onClose={() => setAdding(false)} onAccount={() => { setAdding(false); setAccounts({ adding: "", note: null }); }} />}
-    {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
-    {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}
+    {sheets}
     {veil && <div role="status" data-rail-veil style={drag} className="absolute inset-y-0 left-full z-40 flex w-[calc(100vw-2.25rem)] flex-col items-center justify-center gap-3 bg-panel text-[13px] text-ink-secondary">
       <PlaceMark place={veil} size={40} />
-      <span>{state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name })}</span>
+      <span>{opening}</span>
     </div>}
   </nav>;
 }

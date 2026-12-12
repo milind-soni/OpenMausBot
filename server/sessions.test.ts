@@ -937,6 +937,28 @@ describe("whether someone other than the server's own person has signed in", () 
     pair({ scopes: ["client"], label: "Guest", audience: "guest" });
     expect(registry.hasOtherPeople()).toBe(true);
   });
+
+  it("says a guest may sign in while a link made for one is open, but not for the person's own link", () => {
+    registry.openPairing({ scopes: ["client"], label: "Ada's phone", audience: "own" });
+    expect(registry.guestMaySignIn()).toBe(false);
+    registry.openPairing({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasGuests(), "nobody has signed in yet").toBe(false);
+    expect(registry.guestMaySignIn()).toBe(true);
+  });
+
+  it("says a guest may sign in through a chat-only code or device not marked as the person's own", () => {
+    registry.openPairing({ scopes: ["admin", "client"], label: "Ada's laptop" });
+    expect(registry.guestMaySignIn(), "a full-access code is the person's own").toBe(false);
+    const opened = registry.openPairing({ scopes: ["client"], label: "CLI client" });
+    expect(registry.guestMaySignIn(), "an open chat-only code").toBe(true);
+    registry.exchange({ code: opened.code, label: "CLI client", source: "cli" });
+    expect(registry.guestMaySignIn(), "a chat-only device that signed in").toBe(true);
+  });
+
+  it("does not count a team member's chat-only code as a guest", () => {
+    registry.openPairing({ scopes: ["client"], label: "Ben's phone", member: { email: "ben@acme.test", role: "member" } });
+    expect(registry.guestMaySignIn()).toBe(false);
+  });
 });
 
 describe("a copy of MausBot (an installation)", () => {

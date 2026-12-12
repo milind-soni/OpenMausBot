@@ -137,15 +137,20 @@ const upstreamErrorSchema = z.object({
   ]).optional(),
 });
 
-export async function upstreamError(response: Response, fallback: string) {
+/** What Composio said, in full; `upstreamError` is the length a caller is shown. */
+export async function upstreamMessage(response: Response, fallback: string) {
   const text = await response.text().catch(() => "");
   try {
     const body = upstreamErrorSchema.parse(JSON.parse(text));
     const nested = body.error instanceof Object ? body.error.message ?? body.error.error : body.error;
-    return String(body.message ?? nested ?? fallback).slice(0, 240);
+    return String(body.message ?? nested ?? fallback);
   } catch {
-    return text.trim().slice(0, 240) || fallback;
+    return text.trim() || fallback;
   }
+}
+
+export async function upstreamError(response: Response, fallback: string) {
+  return (await upstreamMessage(response, fallback)).slice(0, 240);
 }
 
 export function composioRequest(env: Env, path: string, init?: RequestInit) {

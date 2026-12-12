@@ -771,7 +771,7 @@ describe.sequential("Composio Sessions", () => {
       manage_connections: {
         enable: true,
         enable_wait_for_connections: true,
-        enable_connection_removal: true,
+        enable_connection_removal: false,
       },
       multi_account: {
         enable: true,

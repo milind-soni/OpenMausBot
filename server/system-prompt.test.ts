@@ -168,6 +168,14 @@ describe("buildSystemPrompt", () => {
     expect(built.stable).toBe(`You are Kiwi. Set yourself up.${WEBHOOK_PROMPT}${REPLY_HABITS_PROMPT}`);
   });
 
+  it("keeps the room's changing plan out of the cached stable prefix", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [
+      { id: "room-plan", label: "Room plan", text: " Summary: ship it. Pages: Goal [goal]." },
+    ]);
+    expect(built.stable).not.toContain("ship it");
+    expect(built.volatile).toContain("Pages: Goal [goal].");
+  });
+
   it("keeps the phone part and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
     const at = (device: string, place: string) => buildSystemPrompt("You are Kiwi.", "", [
       { id: "device", label: "Phone", text: device },
@@ -626,6 +634,11 @@ describe("how every bot replies", () => {
       "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
       "Quick answers skip it.",
       "Answer first (verdict, result or answer), then support.",
+      "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
+      "When they list several steps or tests, do them all, in order, before you reply, and report each; the length guide above is for that one report, never a reason to stop and wait for \"next\".",
+      "Only a step that cannot be undone, or that needs something only they have, waits for them.",
+      "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
+      "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
       "say so if a promised look-up did not happen.",
       "Use and convert to their units, currency, time zone and numbers",
