@@ -169,3 +169,25 @@ it.each([true, false])("the join is told the lease its take owns (owned: %s), so
   await openProviderDesktop({ botId: "scout", title: "Scout's live desktop", request, current: () => true, join });
   expect(join).toHaveBeenCalledWith(expect.any(AbortSignal), owned ? requests[0]!.lease : null);
 });
+
+describe("a join link that is not a web address", () => {
+  it("is refused before any branch opens it, and the computer goes back", async () => {
+    await expect(openProviderDesktop({
+      botId: "scout", title: "Scout's live desktop", request, current: () => true,
+      join: async () => ({ joinUrl: "javascript:alert(1)" }),
+    })).rejects.toThrow();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+    expect(tab.closed).toBe(true);
+    expect(requests.map((entry) => entry.action)).toEqual(["take", "release"]);
+  });
+
+  it("is refused before the host's own browser is asked to open it", async () => {
+    const openExternal = vi.fn(async () => true);
+    vi.stubGlobal("ogb", { openExternal });
+    await expect(openProviderDesktop({
+      botId: "scout", title: "Scout's live desktop", request, current: () => true,
+      join: async () => ({ joinUrl: "javascript:alert(1)" }),
+    })).rejects.toThrow();
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});
