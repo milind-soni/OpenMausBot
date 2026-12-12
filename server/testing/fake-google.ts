@@ -11,7 +11,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 
 import { GOOGLE_ACCOUNT_URL, GOOGLE_SERVICES, type GoogleService } from "../../shared/google-mcp.ts";
+import { createBuiltInGoogleSource } from "../google-sign-in-relay.ts";
 import type { GoogleSignIn } from "../mcp-oauth-google.ts";
+import { FAKE_CLOUD, fakeRelay, RELAY_SERVICES, type FakeRelayState } from "./fake-google-relay.ts";
 
 export interface FakeGoogleOptions {
   /** Apps registered in Google Cloud: client id → secret. */
@@ -22,8 +24,12 @@ export interface FakeGoogleOptions {
   withhold?: string[];
   /** Access token lifetime in seconds (default 3600). */
   expiresIn?: number;
-  /** OpenMausBot's own app, as the shared constants would name it. */
+  /** MausBot's own app: a Web client whose secret only the fake relay holds (fake-google-relay.ts). */
   builtIn?: { clientId: string; clientSecret: string };
+  /** Where the app keeps the relay's last good config; none by default. */
+  relayCache?: string;
+  /** false: the app runs off a personal Cloud (desktop, self-hosted), which never asks the relay. */
+  onCloud?: boolean;
   /** The revocation endpoint is down. */
   revokeFails?: boolean;
 }
@@ -47,6 +53,8 @@ export interface FakeGoogle {
   account: string;
   /** The person removes the app at Google: its grant for that account ends, behind the sign-in manager's back. */
   endGrant(clientId: string, account?: string): void;
+  /** The Cloud Admin's sign-in relay, and what reached it. */
+  relay: FakeRelayState;
   close(): Promise<void>;
 }
 
@@ -66,8 +74,9 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
   const refresh = new Map<string, Grant>();
   /** One grant per app: Google joins every consent of one person to one app. */
   const grants = new Map<string, Grant>();
-  const fake: Pick<FakeGoogle, "authorizations" | "tokenRequests" | "counts" | "calls" | "options" | "account" | "endGrant"> = {
+  const fake: Pick<FakeGoogle, "authorizations" | "tokenRequests" | "counts" | "calls" | "options" | "account" | "endGrant" | "relay"> = {
     authorizations: [], tokenRequests: [], counts: { token: 0, refresh: 0, revoke: 0 }, calls: [], options, account: "ada@example.com",
+    relay: { ready: true, down: false, cloud: "personal", services: { ...RELAY_SERVICES }, failToken: null, hangToken: false, startUrl: null, starts: [], refused: 0, browserHeaders: [], tokenRequests: [], configAsks: 0 },
     endGrant(clientId: string, account = fake.account) { const grant = grants.get(`${clientId} ${account}`); if (grant) grant.alive = false; },
   };
   let origin = "";
@@ -118,8 +127,10 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
     return json(res, 200, { jsonrpc: "2.0", id: body.id, result });
   };
 
+  const relay = fakeRelay(() => origin, options.builtIn, fake.relay);
   const server = createServer((req, res) => void (async () => {
     const url = new URL(req.url ?? "/", origin);
+    if (await relay(req, res, url)) return;
     const service = services.find((each) => url.pathname === new URL(each.url).pathname);
     if (req.method === "POST" && service) return mcp(service, req, res);
     if (service) return res.writeHead(405, { allow: "POST" }).end();
@@ -204,7 +215,9 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
     signIn: {
       services,
       accountUrl: GOOGLE_ACCOUNT_URL,
-      app: options.builtIn ?? { clientId: "", clientSecret: "" },
+      // As on a personal Cloud (FAKE_CLOUD) whose Admin is this fake; `onCloud: false` is the desktop or a self-hosted server.
+      builtIn: createBuiltInGoogleSource({ access: () => options.onCloud === false ? null : { admin: origin, publicOrigin: FAKE_CLOUD.origin, machineId: FAKE_CLOUD.machineId, secret: FAKE_CLOUD.secret },
+        file: options.relayCache ?? null, known: GOOGLE_SERVICES.map((service) => service.id), google: { issuer: origin, authorizeOrigin: origin, revoke: `${origin}/revoke` } }),
       issuer: (issuer: string | undefined) => issuer?.replace(/\/+$/, "") === origin,
     },
     close: () => new Promise<void>((resolve) => {

@@ -10,17 +10,30 @@ import { createMcpConfig } from "./host/mcp-config.ts";
 import { createTeamConnectionsHost, type TeamConnectionsHost } from "./host/team-connections-host.ts";
 import { mcpToolProblem } from "./mcp-failure.ts";
 import { McpOAuthError, McpOAuthManager, type McpSignInStatus, withMcpSignIn } from "./mcp-oauth.ts";
-import { googleClient, isGoogleIdentityIssuer, type GoogleSignIn } from "./mcp-oauth-google.ts";
+import { GOOGLE_SIGN_IN, googleClient, googleRequest, googleServiceGranted, isGoogleIdentityIssuer, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { isRemoteMcpServer, listMcpServers, parseMcpServerMutation, parseStoredMcpServer } from "./mcp-registry.ts";
 import { createGoogleRoutes } from "./routes/google-mcp.ts";
 import { PASS } from "./routes/table.ts";
 import { startFakeGoogle, type FakeGoogle, type FakeGoogleOptions } from "./testing/fake-google.ts";
+import { FAKE_CLOUD, RELAY_SERVICES } from "./testing/fake-google-relay.ts";
+import type { BuiltInGoogleApp } from "./google-sign-in-relay.ts";
 import { startFakeOAuth, type FakeOAuth } from "./testing/fake-oauth-server.ts";
 import { withFreeSignInPort } from "./testing/ports.ts";
 
 const OWN = { clientId: "own-app.apps.googleusercontent.com", clientSecret: "GOCSPX-own-secret" };
 const BUILT_IN = { clientId: "builtin.apps.googleusercontent.com", clientSecret: "GOCSPX-builtin" };
 const scope = (name: string) => `https://www.googleapis.com/auth/${name}`;
+/** MausBot's own app as a relay describes it, for checks that need no relay running. */
+const RELAY_APP: BuiltInGoogleApp = {
+  clientId: BUILT_IN.clientId, issuer: "https://accounts.google.com", start: "https://cloud.example/api/google-sign-in/start",
+  tokenEndpoint: "https://cloud.example/api/google-sign-in/token", revocationEndpoint: "https://oauth2.googleapis.com/revoke",
+  identityScopes: ["openid", "email"], services: RELAY_SERVICES, returnTo: `${FAKE_CLOUD.origin}/mcp-oauth/callback`,
+};
+/** A relay source that always says `app`, and is never asked to sign anything in. */
+const fixedSource = (app: BuiltInGoogleApp | null): GoogleSignIn["builtIn"] => ({
+  admin: () => (app ? "https://cloud.example" : null), current: () => app, fresh: async () => app, refused: () => false,
+  start: async () => { throw new Error("no relay here"); }, token: async () => ({ status: 503, body: { error: "not_set_up" }, retryAfter: null }),
+});
 
 let dir: string;
 let google: FakeGoogle;
@@ -35,6 +48,7 @@ async function setup(options: FakeGoogleOptions = { clients: { [OWN.clientId]: O
   google = await startFakeGoogle(options);
   // The account's address fixes its loopback port: a free one, so suites side by side never share it.
   signIn = { ...google.signIn, accountUrl: await withFreeSignInPort(GOOGLE_ACCOUNT_URL) };
+  await signIn.builtIn.fresh();
   cfg = { mcpServers: {} };
   settledNames = [];
   // As server/index.ts reads an entry's app: only for that name at that address.
@@ -70,13 +84,27 @@ async function settled(name: string, started: McpSignInStatus): Promise<McpSignI
   throw new Error("sign-in never settled");
 }
 
+/** The person's browser approves: Google, then for MausBot's own app the relay and the Cloud's own public callback, or for
+ * the person's own app this server's loopback listener. */
+async function approve(url: string): Promise<void> {
+  let next = url;
+  for (let hop = 0; hop < 6; hop++) {
+    const answer = await fetch(next, { redirect: "manual" });
+    const location = answer.headers.get("location");
+    if (!location) return;
+    const target = new URL(location, next);
+    if (target.origin === FAKE_CLOUD.origin) { await manager.publicCallback(target.host, target.search); return; }
+    next = target.toString();
+  }
+}
+
 /** Turn services on through the card, then sign in on the first that needs it and approve in the "browser". */
 async function connect(ids: string[], app: GoogleAppInput | null = OWN) {
   const chosen = await connection.choose(ids, app);
   if (!chosen.ok) throw new Error(chosen.error);
   const first = chosen.status.services.find((each) => each.on && !each.signedIn)!;
   const started = await manager.start(first.name, service(first.id).url);
-  await fetch(started.authorizationUrl!, { redirect: "follow" });
+  await approve(started.authorizationUrl!);
   return settled(first.name, started);
 }
 
@@ -215,14 +243,16 @@ describe("which Google app signs in", () => {
   it("prefers the person's own app, then OpenMausBot's, and has none with both empty", async () => {
     await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, builtIn: BUILT_IN });
     const clients = (name: string, url: string) => (cfg.mcpServers[name] as { url?: string; oauth?: never } | undefined)?.url === url ? (cfg.mcpServers[name] as { oauth?: never }).oauth : undefined;
-    expect(googleClient(signIn, clients)).toEqual(BUILT_IN);
+    // MausBot's own app has no secret in the app: the relay holds it.
+    expect(googleClient(signIn, clients)).toMatchObject({ clientId: BUILT_IN.clientId });
+    expect(googleClient(signIn, clients)).not.toHaveProperty("clientSecret");
     expect(connection.status().app).toEqual({ source: "built-in" });
-    await connection.choose(["gmail"], OWN);
+    await connection.choose(["drive"], OWN);
     expect(googleClient(signIn, clients)).toEqual(OWN);
     expect(connection.status().app).toEqual({ source: "own", clientId: OWN.clientId });
-    await connection.choose(["gmail"], null);
+    await connection.choose(["drive"], null);
     expect(connection.status().app).toEqual({ source: "built-in" });
-    expect(googleClient({ ...signIn, app: { clientId: "", clientSecret: "" } }, clients)).toBeNull();
+    expect(googleClient({ ...signIn, builtIn: fixedSource(null) }, clients)).toBeNull();
   });
 
   it("signs in with OpenMausBot's app with no setup once it exists", async () => {
@@ -480,6 +510,129 @@ describe("a refusal that signing in again won't fix", () => {
     google.options.notForAgents = [];
     expect(await connection.check(new AbortController().signal)).toEqual({ ok: true });
     expect(connection.status().problem).toBeUndefined();
+  });
+});
+
+describe("the built-in Google app", () => {
+  const asked = (index: number) => new Set(google.authorizations[index]!.get("scope")!.split(" "));
+
+  it("asks only for what Google approved for it, and counts a service signed in with that part", async () => {
+    await setup({ builtIn: BUILT_IN });
+    await connect(["drive", "docs", "calendar"], null);
+    expect(asked(0)).toEqual(new Set([scope("drive.file"), scope("documents.readonly"), scope("documents"), ...service("calendar").scopes, "openid", "email"]));
+    for (const id of ["drive", "docs", "calendar"]) expect(manager.authState(`google-${id}`, service(id).url)).toBe("signed-in");
+    const status = connection.status();
+    expect(status.account).toBe("signed-in");
+    expect(status.services.find((each) => each.id === "drive")).toMatchObject({ limited: true, signedIn: true });
+    expect(status.services.find((each) => each.id === "calendar")!.limited).toBeUndefined();
+    expect(status.services.find((each) => each.id === "chat")!.limited).toBe(true);
+  });
+
+  it("doesn't offer Gmail at all: the card says it needs the person's own app", async () => {
+    await setup({ builtIn: BUILT_IN });
+    expect(connection.status().services.find((each) => each.id === "gmail")).toMatchObject({ ownAppOnly: true });
+    expect(await connection.choose(["gmail", "tasks"], null)).toMatchObject({ ok: false, status: 409, error: expect.stringMatching(/^Gmail needs your own Google app/) });
+    expect(cfg.mcpServers).toEqual({});
+  });
+
+  it("signs in again with the full lists when the person's own app takes over, and with the approved part when it goes", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, builtIn: BUILT_IN });
+    await connect(["drive"], null);
+    expect(manager.authState("google-drive", service("drive").url)).toBe("signed-in");
+    // The person's own app: the built-in sign-in ends, and Drive is not shown signed in with a part of its scopes.
+    const own = await connection.choose(["drive", "gmail"], OWN);
+    expect(own.ok && own.status.services.find((each) => each.id === "drive")).toMatchObject({ signedIn: false });
+    expect(own.ok && own.status.services.some((each) => each.limited || each.ownAppOnly)).toBe(false);
+    expect(google.counts.revoke).toBe(1);
+    await connect(["drive", "gmail"], { clientId: OWN.clientId, clientSecret: true });
+    expect(asked(1)).toEqual(new Set([...service("drive").scopes, ...service("gmail").scopes, "openid", "email"]));
+    expect(manager.authState("google-drive", service("drive").url)).toBe("signed-in");
+    // Back to the built-in app: Gmail must go off first, and Drive signs in again with its approved part.
+    expect(await connection.choose(["drive", "gmail"], null)).toMatchObject({ ok: false, status: 409 });
+    const back = await connection.choose(["drive"], null);
+    expect(back.ok && back.status.services.find((each) => each.id === "drive")).toMatchObject({ signedIn: false, limited: true });
+    expect(google.counts.revoke).toBe(2);
+    await connect(["drive"], null);
+    expect(asked(2)).toEqual(new Set([scope("drive.file"), "openid", "email"]));
+    expect(manager.authState("google-drive", service("drive").url)).toBe("signed-in");
+  });
+
+  it("never counts a built-in sign-in for a service it doesn't offer, nor a part list for the person's own app", async () => {
+    await setup({ builtIn: BUILT_IN });
+    await connect(["drive"], null);
+    const record = manager.signInRecord("google-drive", service("drive").url)!;
+    expect(googleServiceGranted(signIn, service("gmail"), { ...record, tokens: { ...record.tokens!, scope: service("gmail").scopes.join(" ") } })).toBe(false);
+    expect(googleServiceGranted(signIn, service("drive"), { ...record, clientId: OWN.clientId, tokenEndpoint: `${google.origin}/token` })).toBe(false);
+    // A relay sign-in stays the built-in app's after the relay's client id changed: it still refreshes there.
+    expect(googleServiceGranted(signIn, service("drive"), { ...record, clientId: "rotated.apps.googleusercontent.com" })).toBe(true);
+  });
+
+  it("says a call the built-in app can't make needs the person's own app, only when Google names the missing scope", () => {
+    const drive = service("drive");
+    const builtIn = { "google-drive": { url: GOOGLE_SERVICES.find((each) => each.id === "drive")!.url, oauth: { scopes: [...drive.scopes] } } };
+    const own = { "google-drive": { ...builtIn["google-drive"], oauth: { clientId: OWN.clientId, scopes: [...drive.scopes] } } };
+    const missing = "Request had insufficient authentication scopes.";
+    const refused = "HTTP 403 dialing https://drivemcp.googleapis.com/mcp/v1";
+    const scopeLine = /^Drive can’t do that with the built-in Google app\./;
+    const problem = (output: string, configured: Record<string, unknown>, app: BuiltInGoogleApp | null = RELAY_APP) =>
+      mcpToolProblem("mcp__google-drive__search_files", false, output, configured, "en", app).problem;
+    expect(problem(missing, builtIn)).toMatch(scopeLine);
+    expect(problem("Error: insufficient_scope", { "google-drive": { ...builtIn["google-drive"], oauth: { clientId: BUILT_IN.clientId, scopes: [] } } })).toMatch(scopeLine);
+    // A bare 403 may be an API turned off, and a 401 the AI-agent refusal: neither is a missing scope.
+    expect(problem(refused, builtIn)).not.toMatch(scopeLine);
+    expect(problem("HTTP 401 dialing https://drivemcp.googleapis.com/mcp/v1", builtIn)).toMatch(/AI-powered agent/);
+    // The person's own app, or no built-in app at all: never the built-in app's line.
+    expect(problem(missing, own)).toBeUndefined();
+    expect(problem(missing, builtIn, null)).toBeUndefined();
+    // Calendar gets its whole list from the built-in app.
+    const calendar = { "google-calendar": { url: GOOGLE_SERVICES.find((each) => each.id === "calendar")!.url, oauth: { scopes: [] } } };
+    expect(mcpToolProblem("mcp__google-calendar__list_events", false, missing, calendar, "en", RELAY_APP).problem).toBeUndefined();
+  });
+
+  it("lets the person's own app take Gmail alone, and never takes the built-in client as their own", async () => {
+    await setup({ clients: { [OWN.clientId]: OWN.clientSecret }, builtIn: BUILT_IN });
+    expect(connection.status().builtInOffers).not.toContain("gmail");
+    expect(await connection.choose(["gmail"], { clientId: BUILT_IN.clientId, clientSecret: BUILT_IN.clientSecret })).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/^That's MausBot's own Google app/) });
+    const done = await connect(["gmail"], OWN);
+    expect(done.phase).toBe("succeeded");
+    expect(asked(0)).toEqual(new Set([...service("gmail").scopes, "openid", "email"]));
+    expect(connection.status()).toMatchObject({ account: "signed-in", app: { source: "own", clientId: OWN.clientId } });
+    // An entry naming the built-in client by hand is the built-in app, as the sign-in itself decides.
+    cfg.mcpServers["google-gmail"] = { ...(cfg.mcpServers["google-gmail"] as object), oauth: { clientId: BUILT_IN.clientId, clientSecret: BUILT_IN.clientSecret, scopes: [...service("gmail").scopes] } };
+    const status = connection.status();
+    expect(status.app).toEqual({ source: "built-in" });
+    expect(status.services.find((each) => each.id === "gmail")).toMatchObject({ ownAppOnly: true });
+  });
+
+  it("leaves a service the built-in app doesn't offer out of its sign-in, even when it is still on", () => {
+    const real = (id: string) => GOOGLE_SERVICES.find((each) => each.id === id)!;
+    // Gmail left on from the person's own app, who is now on the built-in one.
+    const entries: Record<string, { scopes: string[] }> = { "google-gmail": { scopes: [...real("gmail").scopes] }, "google-drive": { scopes: [...real("drive").scopes] } };
+    const fake: GoogleSignIn = { ...GOOGLE_SIGN_IN, builtIn: fixedSource(RELAY_APP) };
+    const request = googleRequest(fake, (name) => entries[name], undefined);
+    expect("error" in request).toBe(false);
+    if (!("error" in request)) {
+      expect(request.client.clientId).toBe(BUILT_IN.clientId);
+      expect(new Set(request.client.scopes)).toEqual(new Set([scope("drive.file"), "openid", "email"]));
+    }
+    expect(googleRequest(fake, (name) => name === "google-gmail" ? entries[name] : undefined, undefined)).toEqual({ error: "nothing-on" });
+  });
+
+  it("asks only for an added service's approved scopes under the built-in app", async () => {
+    await setup({ builtIn: BUILT_IN });
+    await connect(["drive"], null);
+    // Calendar turned on later, keeping the app as it is.
+    expect((await connection.choose(["drive", "calendar"], undefined)).ok).toBe(true);
+    const started = await manager.start("google-calendar", service("calendar").url);
+    await approve(started.authorizationUrl!);
+    expect((await settled("google-calendar", started)).phase).toBe("succeeded");
+    const added = google.authorizations[1]!;
+    expect(added.get("client_id")).toBe(BUILT_IN.clientId);
+    expect(new Set(added.get("scope")!.split(" "))).toEqual(new Set([...service("calendar").scopes, "openid", "email"]));
+    expect(added.has("prompt")).toBe(false);
+    expect(added.get("login_hint")).toBe("ada@example.com");
+    expect(manager.authState("google-calendar", service("calendar").url)).toBe("signed-in");
+    expect(manager.authState("google-drive", service("drive").url)).toBe("signed-in");
   });
 });
 

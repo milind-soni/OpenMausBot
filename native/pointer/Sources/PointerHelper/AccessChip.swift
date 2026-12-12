@@ -4,7 +4,7 @@ import PointerCore
 /// Shown at the pointer when a hold is made before Accessibility is allowed: what is missing and an Allow button.
 /// It never takes the keyboard and never brings an app forward.
 final class AccessChip {
-    private static let visibleFor: TimeInterval = 8
+    static let visibleFor: TimeInterval = 8
     private var panel: NSPanel?
     private var hideTimer: Timer?
 

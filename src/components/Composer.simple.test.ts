@@ -80,6 +80,15 @@ function expectBotButton(button: HTMLElement | null, color: Bot["color"]) {
 }
 const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
 
+/** This Mac app's own Show and tell bridge, as the Settings switch uses it. */
+function pointBridge(start: { available: boolean; enabled: boolean }) {
+  let now = { ...start, accessibility: true };
+  const bridge = { state: vi.fn(async () => now), set: vi.fn(async (enabled: boolean) => (now = { ...now, enabled })) };
+  vi.stubGlobal("ogb", { pointAndAsk: bridge });
+  return bridge;
+}
+const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+
 function openPlus() {
   click(plus());
   expect(menu()).not.toBeNull();
@@ -111,6 +120,32 @@ afterEach(() => {
 });
 
 describe("the Simple composer in a bot chat", () => {
+  it("offers Show and tell where Work until done is, on this Mac's own app: it turns Show and tell on for this bot and shows the gesture once", async () => {
+    const bridge = pointBridge({ available: true, enabled: false });
+    render({ bot });
+    await settle();
+    openPlus();
+    expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.textContent)).toEqual(["Attach files", "Work until done", "Show and tell"]);
+    click(item("show-and-tell"));
+    await settle();
+    expect(bridge.set).toHaveBeenCalledWith(true);
+    expect(localStorage.getItem("openmausbot.pointBot.v1")).toBe(bot.id);
+    expect(container.querySelector("[data-show-and-tell-hint]")?.textContent).toBe("Hold ⌃⌥ and point at anything");
+    expect(document.body.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("leaves Show and tell out where it cannot run, and in a room", async () => {
+    pointBridge({ available: false, enabled: false });
+    render({ bot });
+    await settle();
+    openPlus();
+    expect(item("show-and-tell")).toBeNull();
+    pointBridge({ available: true, enabled: true });
+    render({ group: room, members: [bot, peer] });
+    await settle();
+    expect(item("show-and-tell")).toBeNull();
+  });
+
   it("is one pill: a round + with two rows, the field, and one round button in the bot's tone", () => {
     render({ bot });
     expect(plus()?.getAttribute("aria-label")).toBe("Add");

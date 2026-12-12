@@ -12,12 +12,12 @@ export { isTalkPanel } from "./talk-panel.mjs";
 /**
  * The microphone's IPC for this app's pages (dictation, calls, the talk setting), then the talk shortcut once the app
  * is ready. `speech`: speech.mjs's start/stop/finish/busy. `packaged`: asks go to `localRequest`, this computer's own
- * server; in development to `devUrl`, whose Vite /api proxy reaches `pnpm dev:server`. Point and ask starts here too, on
- * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `systemPreferences` is
- * Electron's.
+ * server; in development to `devUrl`, whose Vite /api proxy reaches `pnpm dev:server`. Show and tell starts here too, on
+ * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
+ * link in the person's browser, `systemPreferences` is Electron's.
  */
 export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
-  privacySettings = () => false, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null }) {
+  privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null }) {
   const callPresence = createCallPresence();
   let point = null;
   // The page's microphone listens through the Mac's or Windows' own speech helper; the talk shortcut stays Mac only.
@@ -66,11 +66,11 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       if (platform === "darwin" && pointerSupported(systemVersion())) {
         try {
-          point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log,
+          point = createPointAndAsk({ BrowserWindow, screen, request, origin, t, log, packaged, openLink,
             available: () => !remote() && !away(),
             helperPath: pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper }),
             isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
-            openAccessibility: () => privacySettings("accessibility") });
+            openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal });
           point.start();
         } catch (error) {
           point = null;
