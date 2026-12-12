@@ -1,25 +1,27 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-// What arrives before the page listens is kept, in order, for its first listener.
+// What arrives while nothing listens is kept, in order, for the next listener. Each listener stops only itself: React
+// can end an earlier subscription after a newer one began, which must not leave the page deaf.
 const CHANNELS = ["point-card:capture", "point-card:picture", "point-card:access", "point-card:reset"];
 const waiting = [];
-let listener = null;
+const listeners = new Set();
 for (const channel of CHANNELS) {
   ipcRenderer.on(channel, (_event, value) => {
     const message = { kind: channel.slice("point-card:".length), value };
-    if (listener) listener(message);
+    if (listeners.size) for (const listener of listeners) listener(message);
     else waiting.push(message);
   });
 }
 
 const number = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 
-/** The Point and ask input's bridge (src/point.tsx): captures and their pictures in, and what the input asks of the app. */
+/** The Show and tell input's bridge (src/point.tsx): captures and their pictures in, and what the input asks of the app. */
 contextBridge.exposeInMainWorld("pointCard", {
   listen: (callback) => {
-    listener = (message) => callback(message);
+    const listener = (message) => callback(message);
+    listeners.add(listener);
     for (const message of waiting.splice(0)) listener(message);
-    return () => { listener = null; };
+    return () => { listeners.delete(listener); };
   },
   close: () => ipcRenderer.send("point-card:close"),
   size: (width, height) => ipcRenderer.send("point-card:size", { width: number(width), height: number(height) }),
