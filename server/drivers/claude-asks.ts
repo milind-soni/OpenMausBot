@@ -113,14 +113,24 @@ async function answerNativeQuestions(asks: ClaudeAsks, input: Record<string, unk
   return { behavior: "allow", updatedInput: { ...input, answers } };
 }
 
+/** Tools that run any command they are given: "Allow for this session" never widens them past the CLI's own rules. */
+const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+
 /** The SDK's permission callback: every tool call the CLI does not allow on its own becomes an approval card. */
 export function claudeCanUseTool(asks: ClaudeAsks): CanUseTool {
   return async (toolName, input, options) => {
     if (toolName === ASK_USER_QUESTION_TOOL) return answerNativeQuestions(asks, input, options.signal, options.toolUseID);
     const answer = await asks.ask("permission", toolName, input, options.signal, options.toolUseID);
     if (answer.behavior === "allow") {
-      // "Always" hands the CLI's own suggested rules back, so Claude, not OpenMausBot, remembers the allow.
-      const updatedPermissions: PermissionUpdate[] | undefined = answer.always && options.suggestions?.length ? options.suggestions : undefined;
+      // "Allow for this session" hands back the CLI's own suggestions and, for a tool that is not a shell, allows the
+      // whole tool for the session. A shell keeps only the CLI's suggestions (one command prefix, or none): one yes to
+      // `npm test` is not a yes to every command, and a later command still opens a card with its own checks.
+      // Claude, not OpenMausBot, remembers the allow.
+      const rules: PermissionUpdate[] = [
+        ...(options.suggestions ?? []),
+        ...(SHELL_TOOLS.has(toolName) ? [] : [{ type: "addRules", rules: [{ toolName }], behavior: "allow", destination: "session" } satisfies PermissionUpdate]),
+      ];
+      const updatedPermissions: PermissionUpdate[] | undefined = answer.always && rules.length ? rules : undefined;
       return { behavior: "allow", updatedInput: input, ...(updatedPermissions ? { updatedPermissions } : {}) };
     }
     return { behavior: "deny", message: (answer.message || "Denied from OpenMausBot") + (answer.source === "user" ? REFUSED_NEXT_STEP : "") };
