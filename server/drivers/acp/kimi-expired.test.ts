@@ -49,7 +49,7 @@ describe("a Kimi turn whose sign-in no longer works", () => {
     signIn({ access_token: "", refresh_token: "" });
     expect(signedIn(env)).toBe(false);
     expect(endTurn(emptyTurn(), true, null, "Kimi", lost)).toEqual({
-      ok: false, stopReason: "auth_required", error: { message: EXPIRED, text: { key: "chat.notice.kimiSignInExpired" }, setup: true },
+      ok: false, stopReason: "auth_required", error: { message: EXPIRED, text: { key: "chat.notice.kimiSignInExpired" }, setup: true }, finalText: null,
     });
   });
 });

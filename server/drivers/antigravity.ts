@@ -250,8 +250,10 @@ const support: AcpSupport = {
       args: antigravityLaunchArgs(runtime, profile.directory),
       env: profile.environment,
       ...antigravityProfileBox(profile.directory),
+      ...(runtime.harnessPath === null ? { compactCommand: "compact" } : {}),
     };
   },
+  inPlaceCompaction: true,
 
   resolveModels: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);

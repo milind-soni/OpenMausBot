@@ -2,7 +2,8 @@ import type { AcpAskFinish } from "./turn-state.ts";
 
 export interface AcpTurnOwner {
   stop(): void;
-  interrupt(): void;
+  /** A compaction in place answers once it has settled; a turn's interrupt returns at once. */
+  interrupt(): void | Promise<void>;
   turnId: string;
   asks: Map<string, AcpAskFinish>;
 }
