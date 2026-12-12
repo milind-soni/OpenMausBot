@@ -76,6 +76,9 @@ final class OverlayPanel: NSPanel {
         contentView = trail
         let scale = screen.backingScaleFactor
         pointer.path = Self.pointerPath(size: Self.pointerSize)
+        // The panel's view is flipped, so its layers count from the top left; the glyph's path counts from the bottom.
+        pointer.bounds = CGRect(x: 0, y: 0, width: Self.pointerSize, height: Self.pointerSize)
+        pointer.setAffineTransform(CGAffineTransform(scaleX: 1, y: -1))
         pointer.lineWidth = 1.5
         pointer.strokeColor = NSColor.white.cgColor
         pointer.lineJoin = .round
@@ -118,15 +121,14 @@ final class OverlayPanel: NSPanel {
         trail.show(points.map { CGPoint(x: $0.x - display.minX, y: $0.y - display.minY) })
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // Layer coordinates count from the bottom left.
-        let height = frame.height
-        let tip = CGPoint(x: local.x + Self.pointerOffset.x, y: height - (local.y + Self.pointerOffset.y))
-        pointer.frame = CGRect(x: tip.x - Self.pointerSize * 4 / 24, y: tip.y - Self.pointerSize * 20 / 24, width: Self.pointerSize, height: Self.pointerSize)
+        let tip = CGPoint(x: local.x + Self.pointerOffset.x, y: local.y + Self.pointerOffset.y)
+        let glyphTip = Self.pointerSize * 4 / 24
+        pointer.position = CGPoint(x: tip.x - glyphTip + Self.pointerSize / 2, y: tip.y - glyphTip + Self.pointerSize / 2)
         pointer.opacity = shown ? 1 : 0
         let name = look.bot
         let textWidth = min(160, ceil((name as NSString).size(withAttributes: [.font: Self.pillFont]).width))
         let pillWidth = textWidth + 16
-        pill.frame = CGRect(x: tip.x + 14, y: tip.y - 30 - Self.pillHeight / 2 + 8, width: pillWidth, height: Self.pillHeight)
+        pill.frame = CGRect(x: tip.x + 14, y: tip.y + 12, width: pillWidth, height: Self.pillHeight)
         pillText.frame = CGRect(x: 8, y: (Self.pillHeight - 15) / 2, width: textWidth, height: 15)
         pill.opacity = shown && !name.isEmpty ? 1 : 0
         CATransaction.commit()
