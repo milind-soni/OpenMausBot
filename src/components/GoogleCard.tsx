@@ -286,6 +286,7 @@ export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
         {(error || (status?.problem === "agent-app" && !waiting)) && <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-danger">{error || agentAppAdvice(status!.app)}</p>}
         {status && !waiting && (showOwnForm ? (
           <form data-google-own-app className="mt-2 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void save(picked, true); }}>
+            {status.builtInUnavailable && <p data-google-built-in-unavailable className="text-[12px] leading-relaxed text-ink-secondary">{t("google.builtInUnavailable")}</p>}
             <p className="text-[12px] leading-relaxed text-ink">{t(needsApp ? "google.ownApp.needed" : "google.ownApp.intro")}</p>
             <ol className="list-decimal space-y-0.5 ps-4 text-[12px] leading-relaxed text-ink-secondary">
               {SETUP_STEPS.map((key) => <li key={key}>{t(key)}</li>)}

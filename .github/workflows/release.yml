@@ -157,6 +157,9 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      - name: Use Xcode 26
+        # The Pointer helper's speech packages need Swift 6.2; this image's default Xcode is 16.
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:

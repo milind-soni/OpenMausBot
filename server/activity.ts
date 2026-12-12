@@ -302,7 +302,8 @@ function foldDecisions(rows: DecisionRow[]): ActivityRow[] {
 }
 
 function readToolRuns(eventsDir: string, threadId: string): ActivityRow[] {
-  const { lines } = readRecentLines(join(eventsDir, `${threadId}.ndjson`), EVENTS_PER_THREAD, isRuntimeEvent);
+  // Rows come from the tail; the whole-file count scan would read every old event before it.
+  const { lines } = readRecentLines(join(eventsDir, `${threadId}.ndjson`), EVENTS_PER_THREAD, isRuntimeEvent, { total: false });
   const runs = new Map<string, ActivityRow>();
   for (const event of lines) {
     if (event.type === "item.started" && event.itemType === "tool") {

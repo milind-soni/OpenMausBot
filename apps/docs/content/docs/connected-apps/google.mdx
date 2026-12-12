@@ -21,7 +21,11 @@ The Google card is separate from the Gmail and Google Calendar tiles that connec
 
 ## What the built-in Google app can and can't do
 
-If your copy of MausBot has a Google app built in, you can connect without setting up anything in Google Cloud. Google checks every permission an app asks for, so the built-in app asks only for the ones Google has approved for it:
+One-click sign-in with MausBot's own Google app is for **personal MausBot Clouds**. On the Cloud, choose **Connect**, allow access on Google's page, then choose **Continue** on MausBot's page, and you're back on the Cloud. There's nothing to set up in Google Cloud. The desktop app, self-hosted servers and Team Clouds use your own Google app instead, as described below.
+
+Signing in with MausBot's Google app passes through MausBot's sign-in service, which keeps none of your tokens and only remembers which Cloud each sign-in belongs to. Your own Google app talks to Google directly. If the service can't serve the Cloud right now, the card says MausBot's Google app isn't available and offers your own Google app instead.
+
+Google checks every permission an app asks for, so the built-in app asks only for the ones Google has approved for it:
 
 - **Calendar, Tasks and Contacts** work in full.
 - **Drive** reaches only the files the bot made.
