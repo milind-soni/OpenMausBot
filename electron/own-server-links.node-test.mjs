@@ -19,9 +19,9 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Main's link wiring between a fake of this computer's server (its link switch, as server/routes/bot-link.ts answers it)
  * and fakes of the places: My Cloud, and servers of the person's own at their saved addresses. */
-function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remote", name: "Box", origin: SERVER }], servers = { [SERVER]: { environmentId: ID_A } }, places, tunnels = null, lent = {}, admin = false } = {}) {
+function harness({ cloud = null, entries = [{ id: "a", kind: "remote", name: "Box", origin: SERVER }], servers = { [SERVER]: { environmentId: ID_A } }, places, tunnels = null, lent = {}, admin = false } = {}) {
   const the = {
-    flag, list: true, switch: true, cloud, entries, servers, tunnels, lent, clock: 1_000_000, localFails: false,
+    switch: true, cloud, entries, servers, tunnels, lent, clock: 1_000_000, localFails: false,
     places: places ?? [{ key: KEY_A, kind: "own-server", name: "Box", environmentId: ID_A, state: "ready" }],
     /** The link switch of this computer's server: My Cloud's link, and one per server. */
     cloudLink: null, links: new Map(),
@@ -39,7 +39,6 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     switchedOff: () => !the.switch,
     chosen: () => the.switch,
     localRequest: async (route, init = {}) => {
-      if (route === "/api/config") { localCalls.push({ method: "GET", route }); if (the.flag === null) throw new Error("not answering"); return answer(200, { features: { placesWorkTogether: the.flag, allPlaces: the.list } }); }
       if (route === IDENTITY) return answer(200, { environmentId: SELF, label: "Sam's Mac" });
       const sent = init.body ? JSON.parse(init.body) : undefined;
       localCalls.push({ method: init.method ?? "GET", route, ...(sent ? { body: sent } : {}) });
@@ -97,7 +96,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     now: () => the.clock,
     servers: {
       own: () => ({
-        places: () => (the.list ? the.places : null),
+        places: () => the.places,
         place: (key) => { const place = the.places.find((one) => one.key === key && !one.off); const entry = place && the.entries[0]; return place && entry ? { id: entry.id, origin: entry.origin, name: place.name, environmentId: place.environmentId, state: place.state } : null; },
       }),
       environments: () => the.entries,
@@ -109,23 +108,14 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
   return { the, main, asked, toServers, localCalls, status, look: async () => { await main.look(); await settle(); } };
 }
 
-test("with the flag off no server is asked anything and this computer's server is sent nothing new", async (t) => {
-  const h = harness({ flag: false });
+test("with no server listed no server is asked anything and this computer's server is sent nothing new", async (t) => {
+  const h = harness({ places: [] });
   t.after(() => h.main.close());
   await h.look();
   h.the.clock += 2 * 60_000;
   await h.look();
   assert.deepEqual(h.toServers(), []);
   assert.deepEqual(h.localCalls.filter((call) => call.method !== "GET"), []);
-  assert.equal(h.the.links.size, 0);
-});
-
-test("with no server listed the flag is not even read", async (t) => {
-  const h = harness({ places: [] });
-  t.after(() => h.main.close());
-  await h.look();
-  assert.deepEqual(h.localCalls.filter((call) => call.route === "/api/config"), []);
-  assert.deepEqual(h.toServers(), []);
 });
 
 test("a listed server is asked who it is with no sign-in, then paired as a computer's link over this window's, and linked here as a server", async (t) => {
@@ -238,12 +228,11 @@ test("My Cloud first, then a server: the server joins beside it", async (t) => {
   assert.equal(h.the.cloudLink?.origin, CLOUD);
 });
 
-test("a server turned off, no longer listed, or the switch or the flag off: its link ends here, and it is told over this window's sign-in once it said who it is", async (t) => {
+test("a server turned off, no longer listed, or the switch off: its link ends here, and it is told over this window's sign-in once it said who it is", async (t) => {
   const cases = {
     "turned off": (the) => { the.places = [{ ...the.places[0], off: true }]; },
     "no longer listed": (the) => { the.places = []; },
     "switch off": (the) => { the.switch = false; },
-    "flag off": (the) => { the.flag = false; },
   };
   for (const [name, change] of Object.entries(cases)) {
     const h = harness();
@@ -364,18 +353,6 @@ test("a link to a server that needs pairing again is paired again over this wind
   assert.equal(h.asked.length, refused);
 });
 
-test("the switch off ends a server's link even while the flag cannot be read just now", async (t) => {
-  const h = harness();
-  t.after(() => h.main.close());
-  await h.look();
-  assert.equal(h.the.links.size, 1);
-  h.the.flag = null;
-  h.the.switch = false;
-  h.the.clock += 2 * 60_000;
-  await h.look();
-  assert.equal(h.the.links.size, 0);
-});
-
 test("a server whose saved entry went while the app was closed is unlinked at the first look that lists the places", async (t) => {
   const h = harness();
   t.after(() => h.main.close());
@@ -403,16 +380,7 @@ test("a link that needs pairing again is not paired while its place is not ready
   assert.equal(h.the.links.size, 1);
 });
 
-test("the one list's flag turned off ends a server's link: nothing it proved still holds", async (t) => {
-  const h = harness();
-  t.after(() => h.main.close());
-  await h.look();
-  assert.equal(h.the.links.size, 1);
-  h.the.list = false;
-  h.the.clock += 2 * 60_000;
-  await h.look();
-  assert.equal(h.the.links.size, 0);
-  // While the list is only not read yet (its flag on), a link is left as it is.
+test("while the one list is only not read yet, a server's link is left as it is", async (t) => {
   const again = harness();
   t.after(() => again.main.close());
   await again.look();
@@ -472,10 +440,10 @@ test("My Cloud not seen for a moment ends nothing a server links; signing out en
   assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
 });
 
-test("Settings reads how each server's links stand, only while both flags are on, and never an address", async (t) => {
+test("Settings reads how each server's links stand, and never an address", async (t) => {
   const h = harness({ cloud: CLOUD, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false } } } });
   t.after(() => h.main.close());
-  assert.equal(h.main.placeLink(KEY_A, ID_A), null, "nothing read yet");
+  assert.deepEqual(h.main.placeLink(KEY_A, ID_A), { link: null }, "nothing asked yet");
   await h.look();
   h.the.clock += 60_000;
   await h.look();
@@ -483,11 +451,6 @@ test("Settings reads how each server's links stand, only while both flags are on
   await h.look();
   assert.deepEqual(h.main.placeLink(KEY_A, ID_A), { link: "linked", cloud: "linked" });
   assert.equal(JSON.stringify(h.main.placeLink(KEY_A, ID_A)).includes(SERVER), false);
-  h.the.flag = false;
-  h.the.clock += 2 * 60_000;
-  await h.look();
-  assert.equal(h.main.placeLink(KEY_A, ID_A), null);
-  assert.equal(h.main.commands(), null);
 
   // On a version that does not link yet, or one that refuses this computer: said so, until a pairing links it.
   const old = harness({ servers: { [SERVER]: { environmentId: ID_A, botLink: 2 } } });

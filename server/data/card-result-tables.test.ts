@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -86,4 +86,29 @@ describe("explicit data_sql result names", () => {
     }
     expect(await call("data_sql", { sql: "SELECT 1" })).toMatchObject({ structuredContent: { table: "omb_results.q_1" } });
   });
+});
+
+it("trims an ordered card's already evaluated rows without shadowing a source rowid column", async () => {
+  const { call, database, sheet, rows } = await harness();
+  await database.run("CREATE SEQUENCE visits START 1", { connection: "bot" });
+  const shown = await call("data_show", {
+    kind: "table", limit: 4097,
+    sql: `WITH stamp AS MATERIALIZED (SELECT nextval('visits') AS value)
+SELECT range::INTEGER AS rowid, value AS "stamp ""number""" FROM range(4100), stamp ORDER BY rowid DESC`,
+  });
+  expect(shown).toMatchObject({ structuredContent: { id: "c_1", rowCount: 4097, truncated: true } });
+  const card = sheet.card("c_1")!;
+  expect(card.columns?.map((column) => column.name)).toEqual(["rowid", 'stamp "number"']);
+  const kept = await rows(card.result!);
+  expect(kept).toHaveLength(4097);
+  expect(kept.map(([rowid]) => rowid).sort((left, right) => Number(right) - Number(left)))
+    .toEqual(Array.from({ length: 4097 }, (_, index) => 4099 - index));
+  expect(new Set(kept.map(([, stamp]) => stamp))).toEqual(new Set(["1"]));
+  expect((await database.run("SELECT nextval('visits')", { connection: "bot" })).rows).toEqual([["2"]]);
+
+  const exported = await call("data_export", { id: card.id, format: "csv" });
+  if (!("structuredContent" in exported) || !exported.structuredContent) throw new Error(JSON.stringify(exported));
+  expect(exported.structuredContent.rowCount).toBe(4097);
+  expect(readFileSync(String(exported.structuredContent.path), "utf8").trim().split(/\r?\n/))
+    .toEqual(['rowid,"stamp ""number"""', ...Array.from({ length: 4097 }, (_, index) => `${4099 - index},1`)]);
 });

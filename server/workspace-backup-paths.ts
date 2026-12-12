@@ -127,7 +127,8 @@ const homeOf = (dataDir: string) => /^(.+)[\\/]\.openmausbot$/.exec(dataDir)?.[1
 export function movedHome(source: string, destination: string): [string, string] | null {
   const from = homeOf(source), to = homeOf(destination);
   if (!from || !to || !USER_HOMES.some((home) => home.test(from) && home.test(to))) return null;
-  return from.toLowerCase() === to.toLowerCase() ? null : [from, to];
+  const sameHome = from.startsWith("/home/") ? from === to : from.toLowerCase() === to.toLowerCase();
+  return sameHome ? null : [from, to];
 }
 
 /** restorePaths, and then paths in the old home folder outside the data folder (working folders) move to the new one. */

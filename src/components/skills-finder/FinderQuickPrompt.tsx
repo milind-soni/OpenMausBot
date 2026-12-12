@@ -47,7 +47,7 @@ export function FinderQuickPrompt({
 
   return (
     <div
-      className="ui-scrim fixed inset-0 z-[100] flex items-center justify-center p-6"
+      className="ui-scrim fixed inset-0 z-[90] flex items-center justify-center p-6"
       onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}
     >
       <div
