@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, Gauge, GraduationCap, List, ListChecks, Monitor, MoreHorizontal, RotateCcw, Search, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { skillReviewEnabled } from "@/lib/feature-flags";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -131,7 +131,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       key: "threads",
       ...(side === "team" ? { heading: t("task.list"), separatorBefore: true } : {}),
       label: t("task.switch"),
-      icon: <MessagesSquare size={16} />,
+      icon: <List size={16} />,
       value: String(threads.length),
       submenu: threads.map((task) => ({
         key: `thread:${task.threadId}`,

@@ -348,7 +348,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
         )}
         {back && !opening ? (
           <button type="button" data-pair-this-computer onClick={() => void back().catch(() => {})} className="ui-button ui-button-md mt-5 w-full">
-            {t("pair.backTo", { place: t("place.local") })}
+            {t("pair.backTo", { place: t("rail.thisComputer") })}
           </button>
         ) : null}
       </div>
