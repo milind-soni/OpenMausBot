@@ -2427,8 +2427,8 @@ const ownCloudPage = event => {
 };
 /** The page of the self-hosted server this app made its own home ("Make it my home"): the one place that can update the app besides My Cloud. */
 const ownHomePage = event => {
-  const env = activeEnvironment(environmentsState), origin = env?.origin;
-  return Boolean(origin && ownHome?.owns(env) && cloudPageSenderAllowed(event, { contents: placePage(), homeOrigin: origin, activeOrigin: origin }));
+  const origin = ownHome?.home?.()?.origin;
+  return Boolean(origin && cloudPageSenderAllowed(event, { contents: placePage(), homeOrigin: origin, activeOrigin: activeEnvironment(environmentsState)?.origin }));
 };
 const updaterPageAllowed = event => cloudPageAsking(event) !== null || ownCloudPage(event) !== null || ownHomePage(event); const activePageOrigin = event => { const origin = activeEnvironment(environmentsState)?.origin, contents = placePage(); return origin && cloudPageSenderAllowed(event, { contents, homeOrigin: origin, activeOrigin: origin }) ? origin : null; }; const confirmTeamMove = async words => mainWindow && !mainWindow.isDestroyed() && (await dialog.showMessageBox(mainWindow, { type: "warning", ...words, defaultId: 1, cancelId: 1, noLink: true })).response === 0;
 const updaterPageOffered = event => {
