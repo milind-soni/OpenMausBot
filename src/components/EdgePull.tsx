@@ -3,7 +3,7 @@ import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import {
-  armEdge, closeEdges, disarmEdge, dismissEdges, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
+  armEdge, disarmEdge, dismissEdges, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
 } from "@/lib/edge-pull";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
