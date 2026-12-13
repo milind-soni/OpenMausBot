@@ -309,3 +309,41 @@ test("from the offline screen, Use this computer instead opens this computer's o
   assert.deepEqual(moving.asked, []);
   moving.own.close();
 });
+
+test("a move's journal left without its server, with this computer's own copy open, is let go of; a frozen copy keeps it", async () => {
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const moved = () => ({ v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+  const make = ({ frozen = false, choice = memory() } = {}) => {
+    const journal = memory(moved());
+    const localRequest = async (route, init) => (route === "/api/move/freeze" && (init?.method ?? "GET") === "GET" ? Response.json({ frozen }) : Response.json({}));
+    const own = installOwnHome({
+      localRequest, fetch: async () => new Response("", { status: 502 }), environments: () => [garage], handoff: async () => ({}), journal, choice,
+      sendState: memory(), cloudJournal: () => null, now: () => 5_000,
+    });
+    return { own, journal };
+  };
+
+  const restarted = make();
+  await restarted.own.kick();
+  assert.equal(restarted.journal.read(), null, "a journal write that failed after the choice was let go of is finished at the next start");
+  restarted.own.close();
+
+  const frozen = make({ frozen: true });
+  await frozen.own.kick();
+  assert.deepEqual(frozen.journal.read(), moved(), "a frozen copy keeps its move's journal");
+  frozen.own.close();
+
+  const late = make({ choice: memory(kept) });
+  const write = late.journal.write;
+  let wroteBack = false;
+  late.journal.write = (value) => {
+    write(value);
+    if (value === null && !wroteBack) { wroteBack = true; queueMicrotask(() => write(moved())); }
+  };
+  assert.equal(await late.own.useHere(), true);
+  for (let i = 0; i < 100 && (!wroteBack || late.journal.read() !== null); i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(wroteBack);
+  assert.equal(late.journal.read(), null, "a run in flight that writes the journal back after Use this computer instead is let go of too");
+  late.own.close();
+});

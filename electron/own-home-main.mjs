@@ -211,13 +211,26 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
   // Home in a profile (one-home-stayed.mjs) counts too: its frozen copy is no copy to move from.
   const cloudMoving = () => { const kept = parseJournal(cloudJournal()); return Boolean(kept) && (kept.phase !== "back" || typeof kept.profile === "string"); };
   let retry = null;
+  /** A move's journal with no server chosen, while this computer's own copy is open, is what Use this computer instead
+   * left behind: a journal write that failed, or a run in flight that wrote it back. It is let go of, so no move counts
+   * as under way. A frozen copy keeps its journal. */
+  async function letGoOfLeftover() {
+    if (chosen() || !moving() || home.busy()) return;
+    const open = await local.json("/api/move/freeze").then((said) => said?.frozen !== true, () => false);
+    if (!open || chosen() || !moving() || home.busy()) return;
+    journal.write(null);
+    log("own home: let go of a move's journal left without its server");
+    onChange();
+  }
   /** Goes on with the move; a choice whose server was forgotten here before anything ran there is let go of, and one whose
    * move could not begin yet begins once it can. */
   async function kick() {
     if (retry) { clearTimeout(retry); retry = null; }
+    await letGoOfLeftover();
     await home.kick();
     const picked = chosen();
-    if (!picked || moving()) return;
+    if (!picked) return void await letGoOfLeftover();
+    if (moving()) return;
     if (!placeOf(picked)) { choice.write(null); onChange(); return; }
     retry = setTimeout(() => { retry = null; void kick().catch((error) => log(`own home: ${error?.message ?? error}`)); }, START_RETRY_MS);
     retry.unref?.();
@@ -286,6 +299,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       journal.write(null);
       log("own home: this computer's own copy is open again, with every automation off");
       onChange();
+      void kick().catch((error) => log(`own home: ${error?.message ?? error}`));
       return true;
     },
     close() { if (retry) clearTimeout(retry); retry = null; home.close(); },
