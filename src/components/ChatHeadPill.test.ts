@@ -63,7 +63,7 @@ it("gives way on a narrow header in order: working first, then the conversation,
   const conversation = markup.match(/<span class="([^"]*)"><span data-chathead-conversation/)![1]!.split(" ");
   expect(conversation).toEqual(expect.arrayContaining(["basis-12", "grow-[999]", "max-w-max", "min-w-0"]));
   const name = markup.match(/<span dir="auto" title="Rooms" class="([^"]*)"/)![1]!.split(" ");
-  expect(name).toEqual(expect.arrayContaining(["min-w-0", "max-w-[200px]", "truncate"]));
+  expect(name).toEqual(expect.arrayContaining(["min-w-[3ch]", "max-w-[200px]", "truncate"]));
   expect(name.some((token) => token.startsWith("grow") || token.startsWith("basis"))).toBe(false);
   expect(markup.indexOf("Quarter numbers")).toBeLessThan(markup.indexOf("· Working"));
 });
@@ -92,6 +92,8 @@ it("offers a rename pencil beside the pill only when it may rename", () => {
   const markup = pill(bot("main"), null, undefined, false, { onRename: vi.fn() });
   const pencil = markup.match(/<button[^>]*data-chathead-rename[^>]*>/)![0];
   expect(pencil).toContain('aria-label="Rename Rooms"');
+  // A phone has no room for it; the bot panel's name renames there.
+  expect(classesOf(pencil)).toContain("max-md:hidden");
   // Beside the pill, never inside its menu button.
   expect(markup.indexOf("data-chathead-rename")).toBeGreaterThan(markup.lastIndexOf("lucide-chevron-down"));
 });

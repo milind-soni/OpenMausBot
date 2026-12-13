@@ -143,12 +143,14 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   };
 
   const face = <BotAvatar bot={bot} size={28} {...avatar} glance={glance} />;
+  // At its narrowest the pill keeps the face, three letters of the name and the chevron: the disc (39px with its margin),
+  // the menu button's padding (4px and 12px), the gap and the chevron (8px and 14px) make the 77px.
   // What the pill says after the face, in the order it gives way on a narrow header: "working" first, then the
   // conversation's name, the bot's name last. The two that give way first start from no width (the conversation from
   // 3rem) and grow into the room the name leaves, the conversation before "working"; tooltips keep both names.
   const details = (
     <>
-      <span dir="auto" title={bot.name} className="min-w-0 max-w-[200px] truncate text-[14px] font-medium leading-5">{bot.name}</span>
+      <span dir="auto" title={bot.name} className="min-w-[3ch] max-w-[200px] truncate text-[14px] font-medium leading-5">{bot.name}</span>
       {conversation && (
         <>
           <ChevronRight size={12} aria-hidden="true" className="shrink-0 text-ink-tertiary rtl:-scale-x-100" />
@@ -168,9 +170,10 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
       {elsewhere > 0 && <span data-chathead-elsewhere aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />}
     </>
   );
+  // A phone's header has no room beside the pill: there the bot panel's name, which renames too, stands in.
   const pencil = onRename && !renaming && (
     <button type="button" data-chathead-rename onClick={() => setRenaming(true)} aria-label={t("rename.named", { name: bot.name })} title={t("rename.agent")}
-      className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-secondary opacity-70 transition-opacity hover:bg-raised hover:text-ink hover:opacity-100 motion-reduce:transition-none">
+      className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-secondary opacity-70 transition-opacity hover:bg-raised hover:text-ink hover:opacity-100 motion-reduce:transition-none max-md:hidden">
       <Pencil size={12} aria-hidden="true" />
     </button>
   );
@@ -192,7 +195,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
           <button type="button" data-chathead-pill data-tour="bot-pill" onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")}
             aria-label={[profileLabel, conversation, working, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
             aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
-            className={cn("group flex h-[39px] min-w-0 max-w-full items-center rounded-full ps-[3.5px] pe-3 text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
+            className={cn("group flex h-[39px] min-w-[calc(55px+3ch)] max-w-full items-center rounded-full ps-[3.5px] pe-3 text-[14px] text-ink/85 hover:text-ink", ELEVATED_FLOAT, ELEVATED_HOVER)}>
             <span data-chathead-avatar className={cn(DISC, "group-hover:bg-ink/[0.13] group-aria-expanded:bg-ink/[0.13]")}>{face}</span>
             <span className="flex min-w-0 items-center gap-2 ps-[7.5px]">{details}</span>
           </button>
@@ -255,7 +258,7 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
   return (
     <>
       <div ref={pill} data-chathead-pill data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
-        className={cn("flex h-[39px] min-w-0 max-w-full items-center rounded-full [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
+        className={cn("flex h-[39px] min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
         {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. */}
         <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
           aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}

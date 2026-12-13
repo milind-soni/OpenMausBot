@@ -22,9 +22,10 @@ const THREADS = [task("sales", "Weekly sales", 5, { busy: true }), task("launch"
 let root: Root | null = null;
 const onToggle = vi.fn();
 /** Simple mode's header pill, with the app's Ctrl+Tab keys listening as they do in the app. */
+let onRename: ((name: string) => void) | undefined;
 function Header({ bot }: { bot: Bot }) {
   useThreadCycleKeys();
-  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true });
+  return createElement(ChatHeadPill, { bot, avatar: {} as never, privacy: null, onToggle, switcher: true, onRename });
 }
 const render = (bot: Bot, settingsOpen = false) => {
   store.state = { settingsOpen, pendingQueued: {}, bots: [bot], selectedId: bot.id, activeView: "chat", shortcutsOpen: false, newChat: null };
@@ -38,7 +39,7 @@ const sent = () => dispatch.mock.calls.map(([action]) => action as Action);
 const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
 const press = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 
-beforeEach(() => { dispatch.mockClear(); onToggle.mockClear(); });
+beforeEach(() => { dispatch.mockClear(); onToggle.mockClear(); onRename = undefined; });
 afterEach(() => { act(() => root?.unmount()); root = null; document.body.innerHTML = ""; });
 
 describe("the pill's conversations menu", () => {
@@ -198,12 +199,12 @@ describe("the pill's conversations menu", () => {
     expect(visited).toEqual([...order.slice(1), order[0]]);
   });
 
-  it("lets the menu button shrink inside the pill, and tooltips keep both names", () => {
+  it("lets the menu button shrink inside the pill down to the face, three letters and the chevron; tooltips keep both names", () => {
     render(pepper(THREADS, "launch"));
     const pill = q("[data-chathead-pill]")!;
     expect(q("[data-chathead-conversation]")!.title).toBe("Launch plan");
     expect(q('[data-chathead-pill] span[title="Pepper"]')).not.toBeNull();
-    expect(pill.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "[&>div]:min-w-0", "[&>div]:flex"]));
+    expect(pill.className.split(" ")).toEqual(expect.arrayContaining(["min-w-[calc(77px+3ch)]", "[&>div]:min-w-0", "[&>div]:flex"]));
     expect(trigger().className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "max-w-full"]));
   });
 
@@ -271,5 +272,41 @@ describe("the pill's conversations menu", () => {
     expect(intend).toHaveBeenCalledWith("pepper", "trip");
     intend.mockRestore();
     leave.mockRestore();
+  });
+
+  it("renames the bot in place from the pencil beside the pill (Advanced), then gives the menu back", () => {
+    onRename = vi.fn();
+    render(pepper(THREADS, "launch"));
+    const pencil = () => q<HTMLButtonElement>("[data-chathead-rename]");
+    expect(pencil()!.getAttribute("aria-label")).toBe("Rename Pepper");
+    expect(q("[data-chathead-pill]")!.contains(pencil())).toBe(false);
+    // Started with the menu open: the field takes the menu button's place, so the menu goes with it.
+    act(() => trigger().click());
+    expect(q("[role=menu]")).not.toBeNull();
+    act(() => pencil()!.click());
+    const field = q<HTMLInputElement>("[data-chathead-pill] input")!;
+    expect(field.value).toBe("Pepper");
+    expect(document.activeElement).toBe(field);
+    expect(q("[data-chathead-pill] [aria-haspopup=menu]")).toBeNull();
+    expect(pencil(), "no pencil while the name is a field").toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Peppa");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    expect(onRename).toHaveBeenCalledWith("Peppa");
+    expect(q("[data-chathead-pill] input")).toBeNull();
+    expect(trigger()).not.toBeNull();
+    expect(pencil()).not.toBeNull();
+    // Escape keeps the name.
+    act(() => pencil()!.click());
+    act(() => { q("[data-chathead-pill] input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(onRename).toHaveBeenCalledOnce();
+    expect(q("[data-chathead-pill] input")).toBeNull();
+  });
+
+  it("has no pencil where the bot is not renamed from the header (Simple)", () => {
+    render(pepper(THREADS, "launch"));
+    expect(q("[data-chathead-rename]")).toBeNull();
   });
 });
