@@ -16,6 +16,8 @@ export const ARM_MS = 150;
 export const LEAVE_MS = 220;
 
 const NONE: EdgeFlags = { top: false, left: false, right: false };
+/** Before the person picks: the sidebar is docked, as in the apps people know; the top bar and bot panel pull in. */
+export const DEFAULT_PINS: EdgeFlags = { top: false, left: true, right: false };
 
 export const edgeShown = (state: EdgePull, edge: Edge): boolean => state.open[edge] || state.pinned[edge];
 
@@ -40,14 +42,16 @@ export function pinSet(state: EdgePull, edge: Edge, on: boolean): EdgePull {
   return { ...state, pinned: { ...state.pinned, [edge]: on }, open: { ...state.open, [edge]: false } };
 }
 
+/** The person's saved Keep open choices; an edge they never chose (or a value that isn't yes or no) keeps its default. */
 export function readPins(value: string | null): EdgeFlags {
   try {
     const parsed: unknown = value ? JSON.parse(value) : null;
-    if (!parsed || typeof parsed !== "object") return NONE;
+    if (!parsed || typeof parsed !== "object") return DEFAULT_PINS;
     const pins = parsed as Partial<Record<Edge, unknown>>;
-    return { top: pins.top === true, left: pins.left === true, right: pins.right === true };
+    const pick = (edge: Edge) => (typeof pins[edge] === "boolean" ? pins[edge] as boolean : DEFAULT_PINS[edge]);
+    return { top: pick("top"), left: pick("left"), right: pick("right") };
   } catch {
-    return NONE;
+    return DEFAULT_PINS;
   }
 }
 
@@ -122,6 +126,12 @@ export function toggleEdgePin(edge: Edge): void {
 }
 
 /** Esc: every panel goes and none is kept open. */
+/** Esc: every panel pulled in from an edge goes; a docked (Keep open) panel stays, and its pin with it. */
+export function dismissEdges(): void {
+  for (const key of timers.keys()) stop(key);
+  set({ open: NONE, pinned: state.pinned, arming: null });
+}
+
 export function closeEdges(): void {
   for (const key of timers.keys()) stop(key);
   set({ open: NONE, pinned: NONE, arming: null });

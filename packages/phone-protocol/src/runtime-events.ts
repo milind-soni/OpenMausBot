@@ -123,7 +123,19 @@ export type RuntimeEvent = RuntimeEventBase &
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
       }
-    | { type: "item.updated"; itemType: "tool" | "reasoning"; tokens?: number | null }
+    | {
+        type: "item.updated";
+        itemType: "tool" | "reasoning";
+        tokens?: number | null;
+        title?: string;
+        /** The shell command the call runs, on one redacted line of at most
+         * 200 characters, when a tool call update refines the call. */
+        summary?: string;
+        /** Bounded, redacted display preview; never raw tool arguments. */
+        input?: string;
+        /** What the call works on, read from `summary` and `input` as the event passes the bus. */
+        step?: LiveStep;
+      }
     /** Output a running call printed, as its engine streams it: a chunk to append, or with `whole` all of it so far.
      * Live only: the bus folds it into the status line's `tail` and never logs or forwards it. */
     | { type: "item.output"; itemType: "tool"; text: string; whole?: boolean }
@@ -238,6 +250,8 @@ export type RuntimeEvent = RuntimeEventBase &
     // and keeps the failed step in its error line.
     | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
+        /** the model never received this turn's prompt */
+        unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
         text?: ServerText }
     /** Something the person should know that did not fail the turn — for

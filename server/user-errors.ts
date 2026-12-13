@@ -26,6 +26,12 @@ export const USER_ERROR = {
   "serverError.pair.tooMany": "Too many wrong codes. Try again at {time}.",
   ...PAIRING_INPUT_PROBLEM_TEXT,
   "serverError.pair.linkExpired": "this sign-in link has expired or was already used",
+  "serverError.memory.undoDeletedLater": "This file was deleted later. Undo the deletion first.",
+  "serverError.memory.undoInseparable":
+    "This file has changed since, and this change can no longer be separated from the newer ones. Edit the file instead.",
+  "serverError.memory.undoChangedAgain": "These lines were changed again later. Undo the newer change first, or edit the file.",
+  "serverError.memory.undoAlreadyBack": "This line is already back in the file, so Undo would repeat it. Edit the file instead.",
+  "serverError.memory.undoNothingLeft": "There is nothing left to undo: this change is no longer in the file.",
   "serverError.email.invalid": "enter a valid email address",
   "serverError.email.codeFormat": "enter the 8-digit code from the email",
   "serverError.email.tooMany": "too many attempts; wait a minute and request a new code",

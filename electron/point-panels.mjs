@@ -52,8 +52,8 @@ export function cardBounds(anchor, displays, size = POINT_CARD, side = null) {
 /**
  * The Show and tell input and its little chat: a panel that takes typing without bringing this app forward
  * (Electron/macOS: a "panel" window is an NSPanel that does not activate its app, so focus() makes it key and leaves the
- * front app in front). It loads `url()` in the default session, the one the app's own page uses, and is kept out of
- * screenshots unless `capturable` (development only). `takesFocus`: false only for simulated holds in development, so a
+ * front app in front). It loads `url()` in the default session, the one the app's own page uses. Screen recordings and
+ * screen sharing see it; the helper's own pictures leave it out by its number (`onWindow`). `takesFocus`: false only for simulated holds in development, so a
  * check never takes the keys from whoever is typing. `onMessage(channel, value)`: the page's other messages.
  * `onWindow(id)`: the window's number, each time one is made, to leave it out of pictures. `openExternal(url)`: a reply's
  * web link.
@@ -70,7 +70,7 @@ const webLink = (link) => {
 /** How long an open input may stay undrawn before its page is loaded again. */
 export const POINT_DRAW_WAIT_MS = 5_000;
 
-export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, capturable = false, takesFocus = true, log = () => {},
+export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage = () => {}, onWindow = () => {}, openExternal = () => {}, takesFocus = true, log = () => {},
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
   let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
@@ -140,7 +140,6 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     });
     addTalkPanel(target);
     target.excludedFromShownWindowsMenu = true;
-    target.setContentProtection(!capturable);
     target.setAlwaysOnTop(true, "screen-saver");
     // Electron/macOS: skipTransformProcessType keeps the Dock icon.
     target.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
@@ -237,6 +236,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
         place();
       }
       send("point-card:capture", view);
+      // macOS can take the panel off screen while Electron still calls it visible (a screen recorder, a Space change):
+      // each capture puts it back in front.
+      if (live() && loaded && drawn && win.isVisible()) { win.showInactive(); win.moveTop(); }
       present();
       // A page that has not drawn by now is stuck (a development server that reloaded under it): it loads again and is
       // told everything again.
