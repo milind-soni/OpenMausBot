@@ -60,16 +60,24 @@ export const itemKey = Object.freeze({
 });
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,512}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
+const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,1024}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
 const PART = /^[a-z]{1,20}$/u;
 const HASH = /^[\w:.-]{1,80}$/u;
 
-/** A server's answer, kept only in the shape main and the page rely on; anything else is dropped, never guessed. */
+/** At most this many items of a server's answer are read. */
+const SUMMARY_ITEMS = 200_000;
+
+/** A server's answer, kept only in the shape main and the page rely on; anything else is dropped, never guessed. What is
+ * dropped is never taken for "My Cloud has none": the kinds of the items that could not be read are kept (`unread`), and
+ * an item read without some of its parts is marked (`garbled`), so a copy holds back what it cannot rule out
+ * (`holdUnsaid`). An item of a kind this computer does not know stands for none of its own. `made`: what My Cloud made a
+ * bot with, when a send asked for that bot by its id (server/cloud-copy-made.ts). */
 export function parseSendSummary(value) {
   if (!record(value) || value.v !== 1 || !Array.isArray(value.items)) return null;
-  const items = [];
-  for (const item of value.items.slice(0, 200_000)) {
-    if (!record(item) || typeof item.key !== "string" || !KEY.test(item.key) || !KINDS.includes(item.kind) || !record(item.parts)) continue;
+  const items = [], unread = new Set(value.items.length > SUMMARY_ITEMS ? KINDS : []);
+  for (const item of value.items.slice(0, SUMMARY_ITEMS)) {
+    if (!record(item) || !KINDS.includes(item.kind)) continue;
+    if (typeof item.key !== "string" || !KEY.test(item.key) || !record(item.parts)) { unread.add(item.kind); continue; }
     const parts = Object.fromEntries(Object.entries(item.parts).filter(([part, hash]) => PART.test(part) && typeof hash === "string" && HASH.test(hash)));
     items.push({
       key: item.key, kind: item.kind, label: typeof item.label === "string" ? item.label.slice(0, 200) : "",
@@ -78,9 +86,29 @@ export function parseSendSummary(value) {
       ...(typeof item.bot === "string" && /^[\w-]{1,128}$/u.test(item.bot) ? { bot: item.bot } : {}),
       parts,
       ...(item.returning === true ? { returning: true } : {}),
+      ...(Object.keys(parts).length < Object.keys(item.parts).length ? { garbled: true } : {}),
+      ...(record(item.made) ? { made: Object.fromEntries(Object.entries(item.made).filter(([part, hash]) => PART.test(part) && typeof hash === "string" && HASH.test(hash))) } : {}),
     });
   }
-  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}) };
+  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}),
+    ...(unread.size ? { unread: [...unread] } : {}) };
+}
+
+/** What a copy cannot rule out My Cloud holds, because its summary had items of that kind it could not read (`unread`),
+ * or this item read only in part (`garbled`): the row is not sent, and is returned to be named. A login is held whether
+ * new there or already there (My Cloud saves over any login of its account); a kind kept by id only when new there. */
+export function holdUnsaid(planned, theirs) {
+  const unread = new Set(theirs?.unread ?? []), garbled = new Set((theirs?.items ?? []).filter((item) => item.garbled).map((item) => item.key));
+  if (!unread.size && !garbled.size) return [];
+  const held = [];
+  for (const row of planned.rows) {
+    if (row.state !== "only-here" && row.state !== "to-update") continue;
+    if (!garbled.has(row.key) && !(unread.has(row.kind) && (row.state === "only-here" || row.kind === "login"))) continue;
+    row.state = "unsaid";
+    delete row.parts;
+    held.push(row);
+  }
+  return held;
 }
 
 /**

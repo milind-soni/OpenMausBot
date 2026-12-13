@@ -15,7 +15,7 @@
 // redeemed at that Cloud alone, signed out after, as Copy does. A secret reaches main only over the server's private
 // port (server/login-handoff.ts) and goes only to that session.
 import { createHash } from "node:crypto";
-import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, holdSameAccount, itemKey, parseSendSummary, pendingRows, agree, planSend, prove, resultKey, settleDiffering } from "./cloud-send-parts.mjs";
+import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, holdSameAccount, holdUnsaid, itemKey, parseSendSummary, pendingRows, agree, planSend, prove, resultKey, settleDiffering } from "./cloud-send-parts.mjs";
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { createCredentialSends } from "./cloud-send-credentials.mjs";
@@ -41,6 +41,8 @@ const OWN_KINDS = new Set(["login", "secret", "1password", "skill", "library-ski
 /** My Cloud has a key, an MCP server or a mailbox of its own (its connected-apps account comes with it); unknown counts as yes. */
 const ownConnections = (session) => session.call("GET", "/api/cloud-connections").then((answer) => !answer.ok || !Array.isArray(answer.body?.connections)
   || answer.body.connections.some((item) => item?.kind !== "composio") || (Array.isArray(answer.body?.heldKeys) && answer.body.heldKeys.length > 0), () => true);
+/** A copy's word for what it held back because My Cloud's answer did not say whether it has it. */
+export const UNSAID = "My Cloud did not say whether it has this already.";
 const OUTDATED = "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -376,6 +378,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       settleCreating(origin, theirs);
       const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy });
       if (job.copy && holdSameAccount(planned, entry(origin), mine, theirs)) persist();
+      // What My Cloud's summary did not let this computer read is never taken for something it lacks.
+      if (job.copy) for (const row of holdUnsaid(planned, theirs)) result.failed.push({ key: row.key, kind: row.kind, label: row.label, error: UNSAID });
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
         .filter((row) => row.kind !== "app-event" || job.final || job.copy);

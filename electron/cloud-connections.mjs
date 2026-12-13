@@ -38,14 +38,18 @@ export class ConnectionMoveError extends Error {
   }
 }
 
-/** A server's answer to GET /api/cloud-connections, kept to its known shape; null when it is not one. */
+/** A server's answer to GET /api/cloud-connections, kept to its known shape; null when it is not one. `heldKeys`: every
+ * provider it has a key for, also an empty list ("none"); absent when the server does not say. `unsaidKeys`: it listed a
+ * key this computer could not read, so its list does not rule any key out. */
 export function parseConnections(value) {
   if (!record(value) || !Array.isArray(value.connections) || !record(value.computer)) return null;
   const { environmentId, label } = value.computer;
   if (typeof environmentId !== "string" || !ENVIRONMENT.test(environmentId) || typeof label !== "string" || !label.trim()) return null;
   const strings = (list, pattern, max) => (Array.isArray(list) ? [...new Set(list.filter((entry) => typeof entry === "string" && pattern.test(entry)))].slice(0, max) : []);
-  const connections = value.connections.filter((item) => record(item) && typeof item.id === "string" && ID.test(item.id) && KINDS.has(item.kind)
-    && item.id.split(":")[0] === item.kind && typeof item.label === "string" && item.label.trim())
+  const readable = (item) => record(item) && typeof item.id === "string" && ID.test(item.id) && KINDS.has(item.kind)
+    && item.id.split(":")[0] === item.kind && typeof item.label === "string" && item.label.trim();
+  const unsaidKeys = value.connections.length > 200 || value.connections.some((item) => !readable(item) && (!record(item) || item.kind === "key" || String(item.id ?? "").startsWith("key:")));
+  const connections = value.connections.filter(readable)
     .slice(0, 200).map((item) => ({
       id: item.id, kind: item.kind, label: item.label.trim().slice(0, 120),
       ...(item.runsHere === true ? { runsHere: true } : {}),
@@ -58,7 +62,8 @@ export function parseConnections(value) {
     }));
   return { computer: { environmentId, label: label.trim().slice(0, 120) }, connections, engines: strings(value.engines, ENGINE, 200), commands: strings(value.commands, LAUNCHER, 40),
     ...(value.managedApps === false ? { managedApps: false } : {}), ...(value.vaultKeys === true ? { vaultKeys: true } : {}),
-    ...(strings(value.heldKeys, /^key:[\w-]{1,40}$/u, 50).length ? { heldKeys: strings(value.heldKeys, /^key:[\w-]{1,40}$/u, 50) } : {}) };
+    ...(Array.isArray(value.heldKeys) ? { heldKeys: strings(value.heldKeys, /^key:[\w-]{1,40}$/u, 50) } : {}),
+    ...(unsaidKeys || (Array.isArray(value.heldKeys) && value.heldKeys.some((id) => typeof id !== "string" || !/^key:[\w-]{1,40}$/u.test(id))) ? { unsaidKeys: true } : {}) };
 }
 
 /** This computer's connections, by name only, and the computer they are on. */
@@ -185,6 +190,9 @@ export async function sendConnections(collected, target, { local, release = true
   const steps = {
     async key(item) {
       if (theirs(item)) return true;
+      // A copy writes no key to a Cloud that cannot say which it holds: one it does not list may be its own.
+      if (keepTheirs && !cloud.heldKeys) throw new ConnectionMoveError("outdated", "My Cloud needs an update before it can take this computer's apps and keys. It updates by itself.");
+      if (keepTheirs && cloud.unsaidKeys) throw new ConnectionMoveError("unsaid", "My Cloud did not say whether it has this already.");
       const { connection } = await secrets(local, item);
       if (!record(connection.config)) throw new ConnectionMoveError("local", `${item.label} could not be read on this computer.`);
       const holding = await target.call("PUT", "/api/cloud-connections/held-keys", { for: item.for ?? [] }).catch(() => null);

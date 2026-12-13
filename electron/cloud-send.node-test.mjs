@@ -66,7 +66,12 @@ test("a server's answer is kept only in the shape main relies on", () => {
     { key: "evil", kind: "bot", parts: {} },
     { key: "bot:x", kind: "spaceship", parts: {} },
   ] });
-  assert.deepEqual(parsed.items, [{ key: "bot:ember", kind: "bot", label: "Ember", id: "ember", parts: { soul: "abc" } }]);
+  // What it could not read is kept as such, never as "My Cloud has none": the item read in part, and the kind of the one it dropped.
+  assert.deepEqual(parsed.items, [{ key: "bot:ember", kind: "bot", label: "Ember", id: "ember", parts: { soul: "abc" }, garbled: true }]);
+  assert.deepEqual(parsed.unread, ["bot"]);
+  const long = `login:ex.test|${"u".repeat(500)}|app.ex3.test`;
+  assert.deepEqual(parseSendSummary({ v: 1, items: [{ key: long, kind: "login", label: "app.ex3.test", parts: { saved: "abc" } }] }).items.map((item) => item.key), [long], "a username of 500 characters is read");
+  assert.deepEqual(parseSendSummary({ v: 1, items: [{ key: `login:ex.test|${"u".repeat(1100)}`, kind: "login", parts: {} }] }), { v: 1, appVersion: null, items: [], unread: ["login"] });
   assert.equal(parseSendSummary({ v: 2, items: [] }), null);
   assert.equal(parseSendSummary(null), null);
 });
