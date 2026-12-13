@@ -84,7 +84,7 @@ describe("postForm", () => {
     }));
 
     const result = await postForm("https://auth.example/token", { a: "1" }, undefined, fetchMock);
-    expect(result).toEqual({ status: 429, body: {}, retryAfter: "12" });
+    expect(result).toEqual({ status: 429, body: {}, retryAfter: "12", tooLarge: true });
     expect(pull).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledTimes(1);
   });
@@ -106,9 +106,22 @@ describe("postForm", () => {
     }));
 
     const result = await postForm("https://auth.example/token", { a: "1" }, undefined, fetchMock);
-    expect(result).toEqual({ status: 200, body: {}, retryAfter: "60" });
+    expect(result).toEqual({ status: 200, body: {}, retryAfter: "60", tooLarge: true });
     expect(pulled).toBe(3);
     expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("strips a leading UTF-8 BOM from JSON responses", async () => {
+    const payload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from('{"access_token":"bom-tok"}', "utf8"),
+    ]);
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(payload, { status: 200 }));
+    expect(await postForm("https://auth.example/token", { a: "1" }, undefined, fetchMock)).toEqual({
+      status: 200,
+      body: { access_token: "bom-tok" },
+      retryAfter: null,
+    });
   });
 });
 

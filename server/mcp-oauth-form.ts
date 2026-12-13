@@ -18,19 +18,20 @@ const MAX_TOKEN_RESPONSE_BYTES = 256 * 1024;
 /** RFC 6749 §2.3.1: Basic credentials are form-encoded first. */
 const formEncoded = (value: string) => new URLSearchParams({ v: value }).toString().slice(2);
 
-async function readBoundedJson(response: Response): Promise<Record<string, unknown>> {
+async function readBoundedJson(response: Response): Promise<{ body: Record<string, unknown>; tooLarge?: true }> {
   try {
     const lengthHeader = response.headers.get("content-length");
     const declared = lengthHeader === null ? NaN : Number(lengthHeader);
     if (Number.isFinite(declared) && declared > MAX_TOKEN_RESPONSE_BYTES) {
       await response.body?.cancel().catch(() => {});
-      return {};
+      return { body: {}, tooLarge: true };
     }
     const reader = response.body?.getReader();
     let raw: string;
     if (!reader) {
-      raw = await response.text();
-      if (Buffer.byteLength(raw, "utf8") > MAX_TOKEN_RESPONSE_BYTES) return {};
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > MAX_TOKEN_RESPONSE_BYTES) return { body: {}, tooLarge: true };
+      raw = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
     } else {
       const chunks: Uint8Array[] = [];
       let size = 0;
@@ -40,18 +41,18 @@ async function readBoundedJson(response: Response): Promise<Record<string, unkno
           if (done) break;
           if (!value) continue;
           size += value.byteLength;
-          if (size > MAX_TOKEN_RESPONSE_BYTES) return {};
+          if (size > MAX_TOKEN_RESPONSE_BYTES) return { body: {}, tooLarge: true };
           chunks.push(value);
         }
       } finally {
         await reader.cancel().catch(() => {});
       }
-      raw = Buffer.concat(chunks).toString("utf8");
+      raw = new TextDecoder().decode(Buffer.concat(chunks));
     }
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    return { body: parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {} };
   } catch {
-    return {};
+    return { body: {} };
   }
 }
 
@@ -61,7 +62,7 @@ export async function postForm(
   form: Record<string, string>,
   client?: ClientAuth,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ status: number; body: Record<string, unknown>; retryAfter: string | null }> {
+): Promise<{ status: number; body: Record<string, unknown>; retryAfter: string | null; tooLarge?: true }> {
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
   const fields = { ...form };
   if (client?.method === "client_secret_basic" && client.secret) {
@@ -77,8 +78,8 @@ export async function postForm(
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const body = await readBoundedJson(response);
-  return { status: response.status, body, retryAfter: response.headers.get("retry-after") };
+  const { body, tooLarge } = await readBoundedJson(response);
+  return { status: response.status, body, retryAfter: response.headers.get("retry-after"), ...(tooLarge ? { tooLarge } : {}) };
 }
 
 /** Failures before the connection opened: the request never left, so nothing was presented. */
