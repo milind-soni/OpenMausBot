@@ -6701,24 +6701,35 @@ bus.subscribe((event: RuntimeEvent) => {
           ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined });
         const promptBytes = turnPromptBytes.get(event.threadId);
         turnPromptBytes.delete(event.threadId);
-        bookTurnUsage({
+        const booked = {
           botId: bot.id,
           botName: bot.name,
           threadId: event.threadId,
           instanceId: selection.instanceId,
           driverKind: registry.get(selection.instanceId)?.driverKind ?? "unknown",
-          model: routedModel ?? selection.model,
-          input: tokens?.input ?? 0,
-          output: tokens?.output ?? 0,
-          ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
           ...(promptBytes ? { promptBytes } : {}),
-          costUsd: event.cost ?? null,
           trigger: routineRun
             ? { kind: "routine", routineId: routineRun.routineId, label: routineRun.routineName, runId: routineRun.id }
             : internal
               ? { kind: "bot", ...(settledTask?.openedBy?.botId ? { botId: settledTask.openedBy.botId } : {}) }
               : turnTriggers.get(event.threadId) ?? { kind: "owner" },
-        }, Boolean(tokens));
+        } satisfies Omit<UsageRow, "at" | "costSource" | "model" | "input" | "output" | "costUsd">;
+        // One turn that ran several models is a row each, so a model's spend is its own; the trace settles once for all of them.
+        const trace = usageTrace.settle(event.threadId);
+        if (event.modelUsage) {
+          for (const [model, share] of Object.entries(event.modelUsage)) {
+            bookTurnUsage({ ...booked, model, input: share.input, output: share.output, cachedInput: share.cachedInput, costUsd: share.costUsd }, true, undefined, trace);
+          }
+        } else {
+          bookTurnUsage({
+            ...booked,
+            model: routedModel ?? selection.model,
+            input: tokens?.input ?? 0,
+            output: tokens?.output ?? 0,
+            ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
+            costUsd: event.cost ?? null,
+          }, Boolean(tokens), undefined, trace);
+        }
         const digestSettled = completedTurnId ? scheduleTurnDigest({
             botId: bot.id,
             botName: bot.name,

@@ -88,6 +88,17 @@ posixOnly("usage attribution e2e", () => {
             environment: { FAKE_CLAUDE_COST_STATE: costState },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
+          // every result also counts a native subagent's own usage and cost for another model
+          claudeSubagent: {
+            driver: "claudeAgent",
+            environment: { FAKE_CLAUDE_SUBAGENT_MODEL: "claude-haiku-5-5" },
+            config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
+          },
+          claudeSubagentResumed: {
+            driver: "claudeAgent",
+            environment: { FAKE_CLAUDE_SUBAGENT_MODEL: "claude-haiku-5-5", FAKE_CLAUDE_COST_STATE: costState },
+            config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
+          },
           claudeSlow: {
             driver: "claudeAgent",
             environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate },
@@ -234,6 +245,41 @@ posixOnly("usage attribution e2e", () => {
     expect(JSON.parse(readFileSync(join(costState, session!), "utf8")).total).toBe(0.02);
     expect(ledger(bot.id).map((row) => [row.costUsd, row.costSource])).toEqual([[0.01, "reported"], [0.01, "reported"]]);
     await waitFor(async () => (await getBot(bot.id)).busy === false, "the second turn to settle");
+  }, 40_000);
+
+  it("books a Claude turn that ran two models as one row for each model", async () => {
+    const bot = await newBot("claudeSubagent", "claude-fake");
+    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "run a subagent" })).status).toBe(202);
+    await waitFor(() => ledger(bot.id).length === 2, "both models' rows to be booked");
+    const rows = ledger(bot.id);
+    const byModel = Object.fromEntries(rows.map((row) => [row.model, row]));
+    expect(Object.keys(byModel).sort()).toEqual(["claude-fake", "claude-haiku-5-5"]);
+    expect(byModel["claude-fake"]).toMatchObject({ input: 12, output: 5, cachedInput: 2, costUsd: 0.01, costSource: "reported" });
+    expect(byModel["claude-haiku-5-5"]).toMatchObject({ input: 120, output: 20, cachedInput: 20, costUsd: 0.02, costSource: "reported" });
+    // The turn's own totals: the rows add up to what one row booked before the split.
+    expect(rows.reduce((sum, row) => sum + row.costUsd, 0)).toBeCloseTo(0.03, 10);
+    expect(rows.reduce((sum, row) => sum + row.input, 0)).toBe(132);
+    expect(rows.reduce((sum, row) => sum + row.output, 0)).toBe(25);
+    await waitFor(async () => (await getBot(bot.id)).busy === false, "the bot to go idle");
+  }, 40_000);
+
+  it("books a resumed turn's models from that turn alone, not the session's earlier turns", async () => {
+    const bot = await newBot("claudeSubagentResumed", "claude-fake");
+    const send = async (text: string) => {
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text })).status).toBe(202);
+      await waitFor(async () => (await getBot(bot.id)).busy === false, `${text} to settle`);
+    };
+    await send("first turn");
+    await waitFor(() => ledger(bot.id).length === 2, "the first turn's rows to be booked");
+    await send("second turn");
+    await waitFor(() => ledger(bot.id).length === 4, "the second turn's rows to be booked");
+    const turns = [ledger(bot.id).slice(0, 2), ledger(bot.id).slice(2, 4)];
+    for (const rows of turns) {
+      const byModel = Object.fromEntries(rows.map((row) => [row.model, row]));
+      expect(Object.keys(byModel).sort()).toEqual(["claude-fake", "claude-haiku-5-5"]);
+      expect(byModel["claude-fake"]).toMatchObject({ input: 12, output: 5, cachedInput: 2, costUsd: 0.01 });
+      expect(byModel["claude-haiku-5-5"]).toMatchObject({ input: 120, output: 20, cachedInput: 20, costUsd: 0.02 });
+    }
   }, 40_000);
 
   it("pressing Steer on a queued message does not re-book the running turn", async () => {
