@@ -601,7 +601,6 @@ describe("DeepSeek Harness config update while no turn runs", () => {
   const flash = '["deepseek-official","deepseek-v4-flash"]';
   const pro = '["deepseek-official","deepseek-v4-pro"]';
   const flashPicker = "deepseek-official/deepseek-v4-flash";
-  const proPicker = "deepseek-official/deepseek-v4-pro";
   const fixtures: Array<{ scratch: string; instance: ProviderInstance; recorder: ReturnType<typeof recordEvents> }> = [];
   afterEach(async () => {
     for (const entry of fixtures.splice(0)) {
