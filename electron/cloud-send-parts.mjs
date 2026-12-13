@@ -102,6 +102,7 @@ export function holdUnsaid(planned, theirs) {
   if (!unread.size && !garbled.size) return [];
   const held = [];
   for (const row of planned.rows) {
+    if (row.state === "unsaid") { held.push(row); continue; }
     if (row.state !== "only-here" && row.state !== "to-update") continue;
     if (!garbled.has(row.key) && !(unread.has(row.kind) && (row.state === "only-here" || row.kind === "login"))) continue;
     row.state = "unsaid";
@@ -123,12 +124,12 @@ export function holdUnsaid(planned, theirs) {
  * bots My Cloud holds though its summary leaves them out (cloud-send.mjs `unlisted`).
  *
  * @returns {{ rows: Array<{ key: string, kind: string, label: string, detail?: string, id?: string, bot?: string,
- *   state: "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off", parts?: string[], differs?: string[] }>,
+ *   state: "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off" | "unsaid", parts?: string[], differs?: string[] }>,
  *   cloudOnly: Array<{ key: string, kind: string, label: string, detail?: string, bot?: string }>,
  *   baseline: Record<string, Record<string, [string, string]>>, removed: string[] }}
  */
 export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs: left = {}, made = [], held = [] }) {
-  const forced = new Set(force), fresh = new Set(made), unlisted = new Set(held);
+  const forced = new Set(force), fresh = new Set(made), unlisted = new Set(held), unread = new Set(cloud?.unread ?? []);
   const there = new Map((cloud?.items ?? []).map((item) => [item.key, item]));
   const here = new Set();
   const rows = [], baseline = {}, removed = [];
@@ -148,6 +149,9 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs
     if (!theirs) {
       // My Cloud holds the bot and leaves it out of its list (one nobody used there): not removed, and not made again.
       if (item.kind === "bot" && unlisted.has(item.id)) settled({ ...base, state: "on-both" });
+      // Gone from a summary that had items of its kind this computer could not read is not known to be gone, nor what
+      // belongs to it (parseSendSummary): neither removed nor sent (`unsaid`).
+      else if (last && (unread.has(item.kind) || parent?.state === "unsaid")) settled({ ...base, state: "unsaid" });
       else if (last && !(parent && parent.state === "only-here")) {
         removed.push(item.key);
         settled({ ...base, state: "removed" });

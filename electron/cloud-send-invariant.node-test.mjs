@@ -22,7 +22,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { EMPTY, itemKey } from "./cloud-send-parts.mjs";
+import { EMPTY, holdSameAccount, itemKey, planSend } from "./cloud-send-parts.mjs";
 import { createCloudSend } from "./cloud-send.mjs";
 
 const CLOUD = "https://omb-u-1.fly.dev";
@@ -67,7 +67,7 @@ const FAULTS = ["408", "429", "503", "no answer", "answer lost", "app killed"];
  */
 function world(seed, { preset = null, only = null, older = false } = {}) {
   const rng = random(seed);
-  const here = new Map(), cloud = new Map(), owner = new Map(), madeWith = new Map(), unsure = new Set(), wrote = [], made = new Set(), known = new Set(), glimpsed = new Set(), deleted = new Set(), unlisted = new Set(), hidden = new Set(), blind = new Set();
+  const here = new Map(), cloud = new Map(), owner = new Map(), madeWith = new Map(), unsure = new Set(), wrote = [], made = new Set(), known = new Set(), glimpsed = new Set(), deleted = new Set(), unlisted = new Set(), hidden = new Set(), blind = new Set(), garbled = new Set();
   const steps = [], faults = [];
   let mode = null, edits = 0, calls = 0, fault = null, dead = false, readback = null, outcome = null, hook = null, killAt = null;
   /** When each side last changed a routine's definition: a move takes the one changed last. */
@@ -76,13 +76,15 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
   const item = (side, hash) => (key) => ({ key, kind: kindOf(key), label: label(key), id: idOf(key), ...(OF_EMBER.has(kindOf(key)) ? { bot: "ember" } : {}),
     ...(kindOf(key) === "login" ? { detail: "ops" } : {}), parts: Object.fromEntries(Object.entries(side.get(key)).map(([part, text]) => [part, hash(key, text)])) });
   const listed = (side, key) => side !== cloud || !(unlisted.has(key) || hidden.has(key));
+  /** An entry My Cloud lists in a shape this computer cannot read (a key longer than it reads, say). */
+  const unreadable = (entry) => (side) => (side === cloud && garbled.has(entry.key) ? { ...entry, key: `${entry.key}|${"x".repeat(1100)}` } : entry);
   const summary = (side, hash, { move, keep = null }) => ({ v: 1, appVersion: "0.1.205", chats: 1,
-    items: [...side.keys()].filter((key) => (move || !MOVE_ONLY.has(kindOf(key))) && (listed(side, key) || (key === keep && unlisted.has(key)))).map(item(side, hash)) });
+    items: [...side.keys()].filter((key) => (move || !MOVE_ONLY.has(kindOf(key))) && (listed(side, key) || (key === keep && unlisted.has(key)))).map(item(side, hash)).map((entry) => unreadable(entry)(side)) });
   /** The send looked at both sides: what they hold alike is agreed, whoever wrote it. A look that does not ask for the
    * move's kinds sees none of them. */
   const looked = (move) => {
     for (const [key, parts] of cloud) {
-      if ((!move && MOVE_ONLY.has(kindOf(key))) || !listed(cloud, key)) continue;
+      if ((!move && MOVE_ONLY.has(kindOf(key))) || !listed(cloud, key) || garbled.has(key)) continue;
       // Known to this computer, and agreed, once the send kept what it saw (`noted`, at its next save).
       glimpsed.add(key);
       if (kindOf(key) === "login" || !here.has(key)) continue;
@@ -224,6 +226,8 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
   // A look keeps what it saw when it saves. A send's saves are weighed when it ends: a send that stopped saves its
   // failure last, maybe before it planned, and the app killed kept only what it saved before then.
   const store = stored(preset, () => { if (!saves) { noted(); glimpsed.clear(); agreed.length = 0; } else saves.push({ seen: [...glimpsed], alike: [...agreed], after: Boolean(fault?.fired || dead) }); });
+  // A record kept from before says, by what it sent, what this computer already knew My Cloud held.
+  for (const key of Object.keys(preset?.clouds?.[CLOUD]?.sent ?? {})) known.add(key);
   const deps = {
     local: async (route, init) => {
       if (init?.method && init.method !== "GET") return json({ v: 1 });
@@ -295,6 +299,8 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
    * computer last put there (or than both sides were seen holding alike), and anything My Cloud holds without listing
    * it, or that a send made and could not read back. */
   const inTheWay = (key) => {
+    // An entry of its kind My Cloud listed unreadably: nothing new of that kind, and no login at all, can be ruled out.
+    if ([...garbled].some((other) => other === key || (kindOf(other) === kindOf(key) && (kindOf(key) === "login" || !cloud.has(key))))) return true;
     if (blind.has(key) || hidden.has(key) || [...unsure].some((id) => id.startsWith(`${key}#`)) || (kindOf(key) === "login" && LOGINS.some((other) => other !== key && cloud.has(other)))) return true;
     if (!cloud.has(key)) return false;
     const theirs = cloud.get(key);
@@ -316,7 +322,7 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
       cloud.get(key)[name] = here.get(key)[name]; if (kindOf(key) === "routine") changed.cloud.set(key, ++edits); return `${key} ${name}`; },
     "removed on My Cloud": () => { const key = rng.pick(on(cloud).filter((entry) => entry !== "setting:profile")); if (!key) return null;
       // A bot's automations go with it.
-      for (const gone of key === "bot:ember" ? [key, "webhook:w1", "routine:r1"] : [key]) if (cloud.delete(gone)) { owner.delete(gone); unlisted.delete(gone); hidden.delete(gone); deleted.add(gone); }
+      for (const gone of key === "bot:ember" ? [key, "webhook:w1", "routine:r1"] : [key]) if (cloud.delete(gone)) { owner.delete(gone); unlisted.delete(gone); hidden.delete(gone); garbled.delete(gone); deleted.add(gone); }
       return key; },
     "My Cloud stops or starts listing a bot": () => { const bots = on(cloud).filter((key) => kindOf(key) === "bot"); if (!bots.length) return null; const key = rng.pick(bots); if (!unlisted.delete(key)) unlisted.add(key); return key; },
     "My Cloud saves the same login under its other key": () => {
@@ -325,6 +331,13 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
       if (cloud.has(other)) return null;
       add(cloud, other, { saved: text() });
       return other;
+    },
+    "My Cloud lists something unreadably": () => {
+      const keys = on(cloud).filter((key) => ["login", "webhook", "bot"].includes(kindOf(key)));
+      if (!keys.length) return null;
+      const key = rng.pick(keys);
+      if (!garbled.delete(key)) garbled.add(key);
+      return key;
     },
     "My Cloud holds its own, unlisted": () => {
       // Of an id this computer has too, that this computer never sent: an automation of a bot it does not list, or a
@@ -342,8 +355,8 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     "copy, failing": async () => said(await run("copy", true)),
     "send, failing": async () => said(await run("button", true)),
     move: async () => {
-      // What a move must carry: a part only this computer changed, of something My Cloud lists.
-      const owed = [...cloud.keys()].filter((key) => here.has(key) && listed(cloud, key) && ["bot", "setting", "webhook", "routine"].includes(kindOf(key)))
+      // What a move must carry: a part only this computer changed, of something My Cloud lists so it can be read.
+      const owed = [...cloud.keys()].filter((key) => here.has(key) && listed(cloud, key) && !garbled.has(key) && ["bot", "setting", "webhook", "routine"].includes(kindOf(key)))
         .flatMap((key) => Object.keys(cloud.get(key)).filter((name) => !history(key, name) && owner.get(key)[name] === cloud.get(key)[name] && !unsure.has(`${key}#${name}`)).map((name) => [key, name]));
       const ran = await run("move", false);
       if (ran.done && !ran.done.result.failed.length) for (const [key, name] of owed) {
@@ -369,7 +382,7 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     },
   };
   const weights = { "edit here": 6, "add here": 2, "edit on My Cloud": 5, "empty on My Cloud": 1, "made the same on My Cloud": 2, "removed on My Cloud": 1, "My Cloud stops or starts listing a bot": 1,
-    "My Cloud saves the same login under its other key": 1, "My Cloud holds its own, unlisted": 1, look: 3, send: 1, copy: 6, "copy, failing": 4, "send, failing": 1, move: 2, "move, failing": 1,
+    "My Cloud saves the same login under its other key": 1, "My Cloud holds its own, unlisted": 1, "My Cloud lists something unreadably": 1, look: 3, send: 1, copy: 6, "copy, failing": 4, "send, failing": 1, move: 2, "move, failing": 1,
     "app restarted, the move's journal gone": 1, "copy twice, nothing failing": 2 };
   const bag = Object.entries(weights).flatMap(([name, weight]) => Array(weight).fill(name));
 
@@ -534,6 +547,36 @@ test("a copy the app was killed in, between making a bot and filling it, leaves 
     assert.equal(w.cloud.get("bot:fresh").title, "t");
     if (edited) assert.ok(theirs(w).includes("fresh"), "named");
   }
+});
+
+test("a part a copy left as My Cloud's own is this computer's again once a move wrote this computer's there, even when the move was cut before it looked again", async () => {
+  const w = world(7, { only: ["bot:ember"] });
+  w.add(w.here, "bot:ember", { soul: "a" });
+  w.add(w.cloud, "bot:ember", { soul: "a" });
+  await w.step("look");
+  w.cloud.get("bot:ember").soul = "b";
+  w.here.get("bot:ember").soul = "c";
+  await w.step("copy");
+  assert.equal(w.cloud.get("bot:ember").soul, "b", "held as My Cloud's own");
+  await w.step("move");
+  w.here.get("bot:ember").soul = "d";
+  // The move writes "d" and the app is killed as it asks My Cloud what it holds after.
+  let summaries = 0;
+  w.killAt = (method, route) => method === "GET" && route === "/api/cloud-send?move=1" && ++summaries === 2;
+  await w.step("move");
+  assert.equal(w.cloud.get("bot:ember").soul, "d", "the move wrote this computer's");
+  w.here.get("bot:ember").soul = "e";
+  await w.step("copy");
+  assert.equal(w.cloud.get("bot:ember").soul, "e", "no longer My Cloud's own: a change made here goes");
+});
+
+test("a login of the same account whose username differs only in case is My Cloud's own all the same", async () => {
+  const mine = { v: 1, items: [{ key: "login:ex.test|ops", kind: "login", label: "ex.test", detail: "OPS", id: "l1", parts: { saved: "l1" } }] };
+  const theirs = { v: 1, items: [{ key: "login:ex.test|ops|app.ex.test", kind: "login", label: "app.ex.test", detail: "ops", id: "l2", parts: { saved: "c1" } }] };
+  const planned = planSend({ local: mine, cloud: theirs });
+  const kept = { proof: {}, theirs: {} };
+  assert.equal(holdSameAccount(planned, kept, mine, theirs).held, true);
+  assert.deepEqual(kept.theirs, { "login:ex.test|ops": ["saved"] });
 });
 
 test("the app killed between making a bot and reading it back: a newer My Cloud's record of what it made completes it; an older one's is left and named; deleted there, it stays deleted", async () => {
