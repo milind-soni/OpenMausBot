@@ -446,6 +446,7 @@ export class Runtime {
     let delivered: string[];
     let carrying: string[];
     let carried: Set<string>;
+    let reported: Assignment[];
     let interruption: boolean;
     try {
       const children = this.store.children(n.id);
@@ -460,6 +461,11 @@ export class Runtime {
       const names = this.names(n, parent);
       const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
         : n.continuation ? "continued" : "first";
+      reported = turn === "resume" ? settled : [];
+      for (const child of reported) {
+        const withheld = this.runner.validate(child, n);
+        child.delivered = { at: now, ...(withheld ? { withheld } : {}) };
+      }
       input = {
         turn,
         resumed: turn !== "first",
@@ -488,6 +494,7 @@ export class Runtime {
         this.store.update(n, { kind: "admitted", at: now, detail: "admitted" });
         this.store.update(n, { kind: "started", at: now, detail: `running: turn ${n.executions}${resumed ? " (resume)" : ""}, level ${n.level}` });
         if (root.id !== n.id) this.store.update(root);
+        for (const child of reported) this.store.update(child);
         this.store.markDelivered(delivered, now);
       });
     } catch (error) {

@@ -544,6 +544,34 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     expect(() => send(w, chief, "gen-2", undefined, tester, "Test it")).toThrow("The recipient is not an allowed peer of the sender");
   });
 
+  it("withholds a finished teammate's words at resume when its route closed afterwards, exactly as recorded on its assignment", async () => {
+    const w = world();
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(node.id)?.status).toBe("completed");
+    w.host.validate = (target) => target.botId === "builder" ? "The recipient is not an allowed peer of the sender" : undefined;
+    ended(w, "gen-1");
+    w.coordinator.tick();
+    const resume = w.host.runs.find(run => run.node.id === "gen-1" && run.resumed)!;
+    expect(resume.text).toContain("Result withheld: The recipient is not an allowed peer of the sender");
+    expect(resume.text).not.toContain("builder done");
+    expect(w.coordinator.status(node.id)?.assignment.delivered).toMatchObject({ withheld: "The recipient is not an allowed peer of the sender" });
+  });
+
+  it("composes the resume from the recorded verdict even when access changes before the turn is written", async () => {
+    const w = world();
+    const { node } = send(w, chief, "gen-1", undefined, builder, "Build it");
+    w.coordinator.tick(); await flush();
+    let checks = 0;
+    w.host.validate = (target) => target.botId === "builder" && checks++ === 0 ? "The recipient is not an allowed peer of the sender" : undefined;
+    ended(w, "gen-1");
+    w.coordinator.tick();
+    const resume = w.host.runs.find(run => run.node.id === "gen-1" && run.resumed)!;
+    expect(resume.text).toContain("Result withheld: The recipient is not an allowed peer of the sender");
+    expect(resume.text).not.toContain("builder done");
+    expect(w.coordinator.status(node.id)?.assignment.delivered).toMatchObject({ withheld: "The recipient is not an allowed peer of the sender" });
+  });
+
   it("returns the existing request for a repeat, and runs a finished one again only with rework", async () => {
     const w = world();
     const first = send(w, chief, "gen-1", undefined, builder, "Build it");

@@ -729,7 +729,7 @@ export class RuntimeCoordinator implements Coordinator {
     })));
     const body = resumed
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
-        settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
+        settled.map(child => composeReport(child.delivered ? withheldAs(child, child.delivered.withheld) : this.readable(child, a, node), this.host.names(view(child, a), node))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []),
         limits)
@@ -818,17 +818,20 @@ export class RuntimeCoordinator implements Coordinator {
     return a.assignee.destination.groupId === undefined && a.assignee.destination.threadId === threadId;
   }
 
-  /** A route or membership that no longer admits the child withholds its words; only the reason travels. */
   private readable(child: Assignment, parent: Assignment, parentView: HandoffView): Assignment {
-    const problem = this.host.validate(view(child, parent), parentView);
-    if (!problem) return child;
-    const { evidence: _evidence, question: _question, ...rest } = child;
-    return { ...rest, result: `${child.question === undefined ? "Result" : "Question"} withheld: ${problem}` };
+    return withheldAs(child, this.host.validate(view(child, parent), parentView));
   }
 
   private project(a: Assignment): HandoffView {
     return view(a, a.parentId ? this.store.get(a.parentId) : undefined);
   }
+}
+
+/** A route or membership that no longer admits the child withholds its words; only the reason travels. */
+function withheldAs(child: Assignment, problem: string | undefined): Assignment {
+  if (!problem) return child;
+  const { evidence: _evidence, question: _question, ...rest } = child;
+  return { ...rest, result: `${child.question === undefined ? "Result" : "Question"} withheld: ${problem}` };
 }
 
 /** Parked on a question or a card for the person, not on teammates. */
