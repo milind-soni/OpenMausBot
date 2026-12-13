@@ -127,7 +127,6 @@ function client(info: VerificationServer["info"]) {
   return { ok, profile, task, mint, newBot };
 }
 
-/** Stop the fixture, rewrite bots.json, and listen again on the same port and data. */
 async function restart(fixture: VerificationServer, rewrite: (bots: any[]) => void): Promise<ChildProcess> {
   const { url, dataDir, logPath } = fixture.info;
   await waitForExit(fixture.child, { signal: "SIGTERM" });
@@ -148,7 +147,7 @@ async function restart(fixture: VerificationServer, rewrite: (bots: any[]) => vo
         const response = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(1_000) });
         const body = response.ok ? await response.json() as { app?: string } : null;
         if (body?.app === "openmausbot") return child;
-      } catch { /* not listening yet */ }
+      } catch {}
       if (Date.now() >= deadline) throw new Error(`restarted server did not become ready; see ${logPath}${tail()}`);
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
@@ -216,7 +215,7 @@ describe("a saved effort the live engine no longer offers", () => {
   }, hostTimeout(60_000));
 });
 
-describe("a Full Chief's fresh consult on a Codex pick", () => {
+describe("a Chief's fresh consult on a Codex pick", () => {
   let fixture: VerificationServer;
   const use = () => client(fixture.info);
 
@@ -228,26 +227,32 @@ describe("a Full Chief's fresh consult on a Codex pick", () => {
   }, hostTimeout(90_000));
   afterAll(async () => { await fixture?.close(); });
 
-  it("stays at Ask after delegated approval when Auto-accept edits cannot carry onto Codex", async () => {
+  it.each([
+    { chiefMode: "full", helperMode: "edits" },
+    { chiefMode: "edits", helperMode: "ask" },
+  ])("stays at Ask with a Chief on $chiefMode and a helper on $helperMode", async ({ chiefMode, helperMode }) => {
     const { ok, profile, task, mint, newBot } = use();
-    const chief = await newBot("Full chief");
+    const chief = await newBot("Consult chief");
     const helper = await newBot("Codex consult");
     await ok("PATCH", `/api/bots/${chief}`, { chiefOfStaff: true });
-    await ok("PATCH", `/api/bots/${helper}`, { approvalMode: "edits" });
+    const chiefThread = (await profile(chief)).threadId as string;
+    if (chiefMode === "edits") await ok("PATCH", `/api/bots/${chief}/tasks/${chiefThread}`, { approvalMode: chiefMode });
+    await ok("PATCH", `/api/bots/${helper}`, { approvalMode: helperMode });
     const codex = {
       instanceId: "codex",
       model: (await ok("GET", "/api/instances")).instances.find((entry: { instanceId: string }) => entry.instanceId === "codex").models.default as string,
     };
     await ok("PATCH", `/api/bots/${helper}/tasks/${(await profile(helper)).threadId}`, { modelSelection: codex, resetApprovalToAsk: true });
     expect(await profile(chief)).toMatchObject({ chiefOfStaff: true, approvalMode: "full" });
-    expect(await profile(helper)).toMatchObject({ modelSelection: sonnet, approvalMode: "edits", newThreadModel: codex });
+    if (chiefMode === "edits") expect(await task(chief, chiefThread)).toMatchObject({ approvalMode: chiefMode });
+    expect(await profile(helper)).toMatchObject({ modelSelection: sonnet, approvalMode: helperMode, newThreadModel: codex });
 
     const fresh = await ok("POST", "/api/internal/coordinate-bots", {
       botIds: [helper], message: "Which format should a new thread on the picked Codex model use?", thread: "new", consult: true,
-    }, await mint(chief, (await profile(chief)).threadId));
+    }, await mint(chief, chiefThread));
     expect(await task(helper, fresh.receipts[0].threadId)).toMatchObject({
       modelSelection: codex, followsBotModel: false, approvalMode: "ask", alwaysAllow: [],
     });
-    expect(await profile(helper)).toMatchObject({ approvalMode: "edits", modelSelection: sonnet, newThreadModel: codex });
+    expect(await profile(helper)).toMatchObject({ approvalMode: helperMode, modelSelection: sonnet, newThreadModel: codex });
   }, hostTimeout(60_000));
 });
