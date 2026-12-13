@@ -115,6 +115,8 @@ describe("reading what a Bot wrote", () => {
     expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens/);
     expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
     for (const prompt of [GROK_EXPORT_PROMPT, GROK_EXPORT_ALL_PROMPT]) expect(prompt).toContain("Save each part as its own file, with -part-2, -part-3");
+    expect(GROK_EXPORT_PROMPT).toContain("If you cannot attach files, put the whole document in a single ```json code block instead, or, when it is split into parts (see below), each part in its own ```json code block, at most 3.5 MB of them in one reply");
+    expect(GROK_EXPORT_PROMPT).toContain("tell me to save every reply that holds a part as its own file and choose all of those files together");
   });
 
   it("asks one Bot for a file per Bot it can read, in the same shape and rules, naming the Bots it could not read", () => {

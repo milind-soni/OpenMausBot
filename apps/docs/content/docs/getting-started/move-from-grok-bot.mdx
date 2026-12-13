@@ -53,7 +53,7 @@ Choose **Copy the message**, then paste it into your Bot's chat in Grok Bot and 
 
 The message asks the Bot to write its whole setup as one file named `grok-bot-export-<its name>.json`: in your Downloads folder if it can write to your computer, otherwise attached to its reply, or as a JSON block in the reply. It also asks the Bot for a handover note, saying what it is working on and where each piece stands, and asks it to change nothing, to leave out keys and passwords, and to say what it couldn't read instead of guessing.
 
-If the setup is too long for one message, the Bot splits it into several parts. Bring back all of them: MausBot puts them together.
+If the setup is too long for one message, the Bot splits it into several parts. Bring back all of them: MausBot puts them together. When a Bot that can't attach files sends its parts over several replies, write to it after each one to get the next, then save each reply that holds a part as its own `.txt` file and choose all of them at once: pasting the replies one by one does not put the parts together.
 
 **Moving several Bots?** Choose **Copy the message for all Bots** instead, and send it to any one of your Bots. It asks that Bot to write the same file for itself and for each other Bot in your account whose setup it can read, one file per Bot, and to end its reply with the names of any Bots it couldn't read. Send each of those the message for one Bot. Which Bots one Bot can read is up to Grok Bot, so check the names under *Found in Downloads* or *What would come over* against your list of Bots.
 
@@ -62,7 +62,7 @@ If the setup is too long for one message, the Bot splits it into several parts. 
 Any of these works:
 
 - **Paste** the Bot's whole reply into the box. Text around the JSON is fine, and so are the curly quotes and trailing commas a chat window adds.
-- **Choose a file**, or drop it on the dialog: the `.json`, `.md` or `.txt` file the Bot made, up to 4 MB. For the message for all Bots, choose or drop all its files at once.
+- **Choose a file**, or drop it on the dialog: the `.json`, `.md` or `.txt` file the Bot made, up to 4 MB. For the message for all Bots, or a Bot whose parts came over several replies, choose or drop all its files at once.
 - **On the desktop app, with your bots on this computer:** MausBot looks in your Downloads folder for files named `grok-bot-export…` and shows *Found in Downloads* with the Bots' names. Choose **Use these**. It looks again whenever you come back to the window, so you can send the message to several Bots, then bring them all in at once.
 
 Then choose **Continue**.

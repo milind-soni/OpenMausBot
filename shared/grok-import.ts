@@ -66,7 +66,7 @@ Put title, description and instructions in the first document only: the later do
 
 export const GROK_EXPORT_PROMPT = `I'm moving to another assistant and need a complete, machine-readable copy of your setup. Do not change, pause or delete anything.
 
-Write one JSON document with exactly this shape, then save it as grok-bot-export-<your name>.json (your name in lowercase, spaces as hyphens): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach it to your reply. If you cannot attach files, put the whole document in a single \`\`\`json code block instead.
+Write one JSON document with exactly this shape, then save it as grok-bot-export-<your name>.json (your name in lowercase, spaces as hyphens): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach it to your reply. If you cannot attach files, put the whole document in a single \`\`\`json code block instead, or, when it is split into parts (see below), each part in its own \`\`\`json code block, at most 3.5 MB of them in one reply: when they don't fit, end the reply there, say how many parts are left, and send the next ones each time I write to you. Then tell me to save every reply that holds a part as its own file and choose all of those files together when I bring them back, so the parts come over as one Bot.
 
 ${EXPORT_SHAPE}
 
