@@ -8125,7 +8125,6 @@
   "memory.enableHelp": "Desligar interrompe os prompts de memória, a busca na memória, as ferramentas nativas de memória, a manutenção e os registros automáticos de sessões. Os arquivos existentes continuam disponíveis para revisão.",
   "memory.notesHelp": "Notas que este bot guarda entre tarefas. São arquivos markdown em uma pasta neste computador. Abra em qualquer editor ou no Obsidian.",
   "memory.backToIndex": "Voltar para MEMORY.md",
-  "memory.logsReadOnly": "Os registros diários são o relato do próprio bot sobre o que fez. Não são carregados nas conversas e não podem ser editados aqui.",
   "memory.discard": "Descartar alterações",
   "memory.unsavedDraft": "Rascunho ainda não salvo, guardado para você não perder nada:",
   "memory.dismissDraft": "Dispensar rascunho",

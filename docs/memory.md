@@ -401,8 +401,12 @@ editing.* **Reload** shows the bot's version and keeps your draft under the
 editor so nothing you typed is lost; **Overwrite with mine** saves yours over it.
 Either way the change is in the journal and can be undone.
 
-Daily logs are read-only in the panel (they are the bot's own record) but can
-be deleted. `MEMORY.md` can be emptied but never deleted — the bot expects it
+Daily logs can be edited and deleted too. A bot adds to its log after every
+turn, so lines that arrived while you were editing are kept and saved with your
+edit. If anything else in the log changed, nothing is saved and there is no
+overwrite. A log that grew past the 256 KB cap can be saved once your edit makes
+it smaller; a request is still limited to about 1 MB, and Undo cannot put a log
+back over the cap. `MEMORY.md` can be emptied but never deleted — the bot expects it
 to exist. Topic names are one file name under `memory/`: letters, numbers,
 spaces, dots and dashes, ending in `.md`. Nothing nested, nothing starting
 with a dot.

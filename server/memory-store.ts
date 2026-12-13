@@ -246,14 +246,16 @@ export function writeMemoryDoc(
   const absolute = resolveMemoryPath(botId, path);
   const after = redactSecretsInText(text, botId);
   const bytes = Buffer.byteLength(after, "utf8");
-  if (bytes > MEMORY_FILE_MAX_BYTES) {
+  const current = readMemoryDoc(botId, path);
+  // Appends are not capped, so a log already over the cap has to be trimmable in steps.
+  const trimsLog = ref.kind === "log" && bytes < Buffer.byteLength(current.text, "utf8");
+  if (bytes > MEMORY_FILE_MAX_BYTES && !trimsLog) {
     throw new MemoryStoreError(
       "too-large",
       413,
       `memory files are capped at ${Math.round(MEMORY_FILE_MAX_BYTES / 1024)}KB — move longer notes into memory/<topic>.md files`,
     );
   }
-  const current = readMemoryDoc(botId, path);
   if (opts.expectedHash !== undefined && opts.expectedHash !== current.hash) {
     throw new MemoryStoreError(
       "conflict",

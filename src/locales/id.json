@@ -8412,7 +8412,6 @@
   "memory.enableHelp": "Jika nonaktif, prompt memori, pengingatan kembali, alat memori bawaan, pemeliharaan, dan log giliran otomatis akan berhenti. File yang sudah ada tetap tersedia untuk ditinjau.",
   "memory.notesHelp": "Catatan yang disimpan bot ini di antara tugas. Catatan ini berupa file markdown biasa di sebuah folder di komputer ini. Buka dengan editor apa pun, atau di Obsidian.",
   "memory.backToIndex": "Kembali ke MEMORY.md",
-  "memory.logsReadOnly": "Log harian adalah catatan bot sendiri tentang apa yang telah dilakukannya; log ini tidak dimuat ke dalam percakapan dan hanya dapat dibaca di sini.",
   "memory.discard": "Buang perubahan",
   "memory.unsavedDraft": "Draf Anda yang belum disimpan, disimpan agar tidak ada yang hilang:",
   "memory.dismissDraft": "Tutup draf",
