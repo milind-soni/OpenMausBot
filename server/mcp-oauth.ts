@@ -548,7 +548,8 @@ export class McpOAuthManager {
     }
     if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
     if (answer.tooLarge && answer.status >= 200 && answer.status < 300) {
-      return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+      const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
+      return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
     }
     const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
     if (!next) {
