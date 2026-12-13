@@ -2,12 +2,13 @@
 // it failed, a stable code, and the journal's sentence with anything that could be the person's own words taken out.
 import { unanswered } from "./cloud-send.mjs";
 
-/** The phases a pass can fail in: one-home.mjs's own, before and at the switch. */
-export const FAILURE_PHASES = Object.freeze(["copy", "freeze", "final", "check", "switch"]);
+/** The phases a pass can fail in: one-home.mjs's own, before and at the switch, and its bots' way home (`home_again`: the
+ * journal's `home-again`, in the Admin's lowercase-and-underscore words). */
+export const FAILURE_PHASES = Object.freeze(["copy", "freeze", "final", "check", "switch", "keeping", "home_again"]);
 export const FAILURE_CODES = Object.freeze(["rate_limited", "unanswered", "session", "local", "freeze", "no_cloud", "unreachable", "refused", "incomplete",
-  "not_ready", "other_account", "switch_refused", "error"]);
+  "not_ready", "other_account", "switch_refused", "stopped", "error"]);
 /** The codes one-home.mjs tags its own failures with. */
-const TAGGED = new Set(["incomplete", "not_ready", "other_account", "switch_refused"]);
+const TAGGED = new Set(["incomplete", "not_ready", "other_account", "switch_refused", "stopped"]);
 const SENT = new Map([["local", "local"], ["no_cloud", "no_cloud"], ["unreachable", "unreachable"], ["refused", "refused"], ["invalid", "refused"]]);
 
 /** The Admin's "too many requests" (429) anywhere in an error's causes, as an owner session's pairing refuses it. */

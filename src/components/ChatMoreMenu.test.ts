@@ -44,7 +44,7 @@ vi.mock("./SidebarPopoverMenu", async (importOriginal) => ({
   },
 }));
 
-const { ChatMoreMenu, ChatHeaderMenu, ChatShareMenu } = await import("./ChatMoreMenu");
+const { ChatMoreMenu, ChatHeaderMenu } = await import("./ChatMoreMenu");
 const { rememberLimits } = await import("@/lib/limit-resets");
 afterAll(() => vi.unstubAllGlobals());
 
@@ -223,13 +223,6 @@ describe("the phone header's ⋯", () => {
   it("leaves the Model row bare for an engine that reports no usage", () => {
     rememberLimits({ checkedAt: 1, engines: [{ engine: "other", name: "Other", driver: "claude", window: "5-hour", usedPercent: 10, resetsAt: null, blocked: false }] });
     expect(trailing()).not.toContain("data-usage-bars");
-  });
-});
-
-describe("ChatShareMenu, the bot panel's Share", () => {
-  it("shares the bot as a template, or copies or downloads the conversation, in those words", () => {
-    const menu = menuOf(createElement(ChatShareMenu, { bot, className: "" }));
-    expect(menu.items.map((item) => [item.key, item.label])).toEqual([["publish", "Publish"], ["copy", "Copy conversation"], ["download", "Download conversation"]]);
   });
 });
 

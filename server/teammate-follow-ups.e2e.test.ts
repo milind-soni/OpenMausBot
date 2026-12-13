@@ -14,6 +14,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { ownTurnText } from "./testing/room-handoff-agent.ts";
+import { spareServers } from "./testing/spare-server.ts";
 
 const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
@@ -34,8 +35,11 @@ function assignments(dataDir: string): Row[] {
   }
 }
 
+// Each test still gets its own server; the next one boots while this one runs.
+const takeServer = spareServers();
+
 async function scenario(test: (f: any) => Promise<void>) {
-  const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
+  const session = await takeServer("", () => launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true }));
   const { url, dataDir } = session.info;
   try {
     const api = async (method: string, path: string, body?: unknown) => {

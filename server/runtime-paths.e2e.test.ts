@@ -273,7 +273,12 @@ it("R5 an external runtime delegates, long-polls assignment_status for the settl
   expect(again.status).toBe(200);
   expect(again.body.inbox[0].deliveredAt).toEqual(expect.any(Number));
   expect((await f.api("GET", `/api/internal/assignment-status?id=${requestId}`, undefined, TOKEN)).body.assignment.status).toBe("completed");
-  expect((await f.api("GET", "/api/internal/assignment-status", undefined, TOKEN)).body.outstanding).toEqual([]);
+  const recovered = await f.api("GET", "/api/internal/assignment-status", undefined, TOKEN);
+  expect(recovered.body.outstanding).toEqual([]);
+  expect(recovered.body.recentlySettled).toEqual([expect.objectContaining({
+    id: requestId, botId: f.peer.id, botName: "Peer", status: "completed", finishedAt: expect.any(Number), resultPreview: "R5-RESULT: 7 open tickets.",
+  })]);
+  expect(recovered.body.recentlySettled[0]).not.toHaveProperty("result");
   const envelope = f.own(f.turn("P1"));
   expect(envelope).toContain(ENVELOPE_MARK);
   expect(envelope).toContain("reads your reply from its inbox");
@@ -283,6 +288,10 @@ it("R5 an external runtime delegates, long-polls assignment_status for the settl
   expect((await f.bot(gateway.id)).busy).toBeFalsy();
   const pinned = await f.messages(gateway.threadId);
   expect(pinned.filter((message: any) => message.role === "bot" && message.turnId && !message.from)).toEqual([]);
+  await f.restart();
+  const afterRestart = await f.api("GET", "/api/internal/assignment-status", undefined, TOKEN);
+  expect(afterRestart.status, JSON.stringify(afterRestart.body)).toBe(200);
+  expect(afterRestart.body.recentlySettled).toEqual(recovered.body.recentlySettled);
 }), hostTimeout(120_000));
 
 it("R6 a restart while a routine's teammate runs reruns the teammate once and the run still completes", () => scenario(async (f) => {

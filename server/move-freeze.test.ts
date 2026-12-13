@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ENTRY_PAGES } from "../shared/entry-pages.ts";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createMoveFreeze, ENDED_REFUSAL, HOME_SCREEN, MOVED_REFUSAL, movedRefusal, phoneMovedRefusal, RAIL_PAGE, switchAutomationsOff, type MoveAutomations } from "./move-freeze.ts";
+import { createMoveFreeze, ENDED_REFUSAL, HOME_SCREEN, MOVED_REFUSAL, movedRefusal, phoneMovedRefusal, switchAutomationsOff, type MoveAutomations } from "./move-freeze.ts";
 import type { MoveWait } from "./move-waits.ts";
 import { createMoveFreezeRoutes } from "./routes/move-freeze.ts";
 import { PASS } from "./routes/table.ts";
@@ -68,7 +69,7 @@ describe("this computer's copy, frozen at the move", () => {
     expect(freeze.cloud()).toBeNull();
     freeze.freeze("https://omb-t-1.fly.dev");
     for (const path of ["/", "/settings", "/desktop-viewer", "/pair", "/chats/b1"]) expect(freeze.screen(path), path).toBe(HOME_SCREEN);
-    for (const path of [HOME_SCREEN, RAIL_PAGE, "/assets/index-1a2b.js", "/favicon.svg", "/manifest.webmanifest"]) expect(freeze.screen(path), path).toBeNull();
+    for (const path of [HOME_SCREEN, ...ENTRY_PAGES.map((name) => `/${name}`), "/assets/index-1a2b.js", "/favicon.svg", "/manifest.webmanifest"]) expect(freeze.screen(path), path).toBeNull();
     expect(freeze.cloud()).toBe("https://omb-t-1.fly.dev");
     expect(createMoveFreeze({ dataDir: dir }).cloud(), "after a restart too").toBe("https://omb-t-1.fly.dev");
     freeze.unfreeze();
@@ -195,27 +196,29 @@ describe("/api/move/freeze", () => {
 });
 
 describe("POST /api/move/forget", () => {
-  it("deletes the frozen copy's workspace, credentials included, keeps only device state, and starts the server again", async () => {
+  it("is gone: nothing deletes a frozen copy, which keeps every file and is not started again", async () => {
     const dir = dataDir();
-    for (const name of ["config.json", "messages.db", "logins.json", "routines.json", "environment-id"]) writeFileSync(join(dir, name), "{}");
+    for (const name of ["config.json", "messages.db", "logins.json", "routines.json", "environment-id", "grok-connector-key"]) writeFileSync(join(dir, name), "{}");
     for (const name of ["workspaces/b1", "memory", "sync/state", "tools/bin", ".backups/safety-1"]) mkdirSync(join(dir, name), { recursive: true });
     let restarted = 0;
     const freeze = createMoveFreeze({ dataDir: dir });
     const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart: () => { restarted++; } });
-    const forget = async (kind = "loopback") => {
+    const forget = async (kind = "loopback", body: unknown = {}) => {
       let answered: { status: number; body: any } | undefined;
-      await route({ path: "/api/move/forget", method: "POST", url: new URL("http://127.0.0.1/api/move/forget"), req: {} as never, res: {} as never,
-        auth: { kind, scopes: ["admin"] } as never, json: (_res: unknown, status: number, value: unknown) => { answered = { status, body: value }; }, readBody: async () => ({}) } as never);
-      return answered!;
+      const passed = await route({ path: "/api/move/forget", method: "POST", url: new URL("http://127.0.0.1/api/move/forget"), req: {} as never, res: {} as never,
+        auth: { kind, scopes: ["admin"] } as never, json: (_res: unknown, status: number, value: unknown) => { answered = { status, body: value }; }, readBody: async () => body } as never);
+      return { answered, passed };
     };
-    expect(await forget(), "a computer that never moved keeps everything").toMatchObject({ status: 409 });
-    expect(readdirSync(dir)).toContain("config.json");
     freeze.freeze("https://omb-t-1.fly.dev");
-    expect(await forget("session")).toMatchObject({ status: 403 });
-    expect(await forget()).toEqual({ status: 200, body: { forgot: true } });
-    expect(readdirSync(dir).sort()).toEqual(["environment-id", "moved.json", "sync", "tools"]);
-    expect(restarted).toBe(1);
-    expect(createMoveFreeze({ dataDir: dir }).frozen(), "it starts again frozen").toBe(true);
-    expect(createMoveFreeze({ dataDir: dir, exportOnly: true }).forget(), "a Cloud never deletes itself").toBe(false);
+    const before = readdirSync(dir, { recursive: true }).map(String).sort();
+    for (const body of [{}, { keepLink: true }, null]) {
+      const got = await forget("loopback", body);
+      expect(got.passed, "no route answers it: it falls through to not found").toBe(PASS);
+      expect(got.answered).toBeUndefined();
+    }
+    expect(readdirSync(dir, { recursive: true }).map(String).sort()).toEqual(before);
+    expect(restarted).toBe(0);
+    expect(Reflect.get(freeze, "forget"), "the server has no way to delete its copy").toBeUndefined();
+    expect(createMoveFreeze({ dataDir: dir }).frozen(), "it is still frozen").toBe(true);
   });
 });

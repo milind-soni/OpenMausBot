@@ -13,21 +13,36 @@ const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({
+  return { ...original, api: (path: string) => (path === "/api/email" ? Promise.resolve({ state: "disconnected" }) : Promise.reject(new Error(`no ${path} here`))), useStore: () => ({
     state: { ...original.initialState, bots: [scout, analyst, chief], instances: [{
-      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true, composioMcp: true },
     }] },
     dispatch: fixture.dispatch,
   }) };
 });
+vi.mock("@/lib/connected-apps", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/connected-apps")>()),
+  preloadConnectedApps: () => Promise.resolve({ authoritative: true, services: { gmail: { connected: true }, slack: { connected: true }, notion: { connected: false } } }),
+}));
+vi.mock("@/lib/app-catalog-cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/app-catalog-cache")>()),
+  loadAppCards: () => Promise.resolve(new Map([["gmail", { slug: "gmail", label: "Gmail", logo: null, domain: null, blurb: "" }]])),
+  onAppCatalog: () => () => {},
+}));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 // The model picker in Advanced mode's footer reads a store this file does not build.
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 vi.mock("./GroupCallView", () => ({ GroupCallButton: () => null }));
+const sideApi = vi.hoisted(() => vi.fn());
+vi.mock("@/state/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/state/api")>();
+  return { ...actual, api: (path: string, init?: Parameters<typeof actual.api>[1]) => path.startsWith("/api/side-question") ? sideApi(path, init) : actual.api(path, init) };
+});
 
 import { Composer } from "./Composer";
+import { currentSideQuestion, resetSideQuestion } from "@/state/side-question";
 
 const scout: Bot = {
   id: "scout", threadId: "scout-thread", name: "Scout", title: "Support agent", description: "",
@@ -59,12 +74,13 @@ afterEach(() => {
   flushSync(() => root.unmount());
   container.remove();
   for (const id of drafts) restoreComposerDraft(id, { text: "", attachments: [] });
+  resetSideQuestion();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-const input = () => container.querySelector("textarea")!;
+const input = () => [...container.querySelectorAll("textarea")].find((field) => !field.closest("[data-side-question]"))!;
 function type(draftId: string, text: string) {
   flushSync(() => restoreComposerDraft(draftId, { text, attachments: [] }));
   input().setSelectionRange(text.length, text.length);
@@ -113,6 +129,28 @@ describe("a room's @ list", () => {
   });
 });
 
+describe("a room's /btw", () => {
+  beforeEach(() => flushSync(() => root.render(createElement(Composer, { group: room, members: [scout, analyst, chief] }))));
+
+  it("forgets a pick once a side question takes its line", async () => {
+    sideApi.mockImplementation(async (_path: string, init?: { method?: string; body?: string }) =>
+      init?.method === "POST" ? { sideId: `side-${JSON.parse(init.body!).botId}`, text: "Done." } : {});
+    const asked = () => sideApi.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(init.body).botId);
+    type(drafts[0]!, "/btw @Qu");
+    pick("Quill", "Analyst");
+    type(drafts[0]!, "/btw @Quill what changed?");
+    send();
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    type(drafts[0]!, "/btw and @Qu");
+    pick("Quill", "Chief of Staff");
+    type(drafts[0]!, "/btw and @Quill, the plan?");
+    send();
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    expect(asked()).toEqual([analyst.id, chief.id]);
+    expect(sent()).toEqual([]);
+  });
+});
+
 describe("a one-to-one chat's @ list", () => {
   it("sends the picked teammate's id too", () => {
     flushSync(() => root.render(createElement(Composer, { bot: scout })));
@@ -120,6 +158,35 @@ describe("a one-to-one chat's @ list", () => {
     pick("Quill", "Analyst");
     send();
     expect(sent()).toEqual([expect.objectContaining({ type: "send", botId: scout.id, text: "ask @Quill", mentions: [analyst.id] })]);
+  });
+});
+
+describe("a one-to-one chat's connected apps in the @ list", () => {
+  const gmailOnly: Bot = { ...scout, connectorScopes: { apps: { gmail: "read" } } };
+
+  it("lists the connected apps the bot may use under Apps, draws the pick as a mention, and sends its slug", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: scout })));
+    type(drafts[1]!, "@");
+    await vi.waitFor(() => expect(options().map((one) => one.textContent)).toContain("GmailUse this app for this message"));
+    expect([...container.querySelectorAll("[data-mention-section]")].map((heading) => heading.textContent)).toEqual(["Bots", "Apps"]);
+    expect(options().map((one) => one.textContent)).not.toContain(expect.stringContaining("Notion"));
+    type(drafts[1]!, "@gm");
+    pick("Gmail", "Use this app");
+    expect(input().value).toBe("@Gmail ");
+    expect(container.querySelector(".mention-highlight")?.textContent).toBe("@Gmail");
+    type(drafts[1]!, "@Gmail find the invoice");
+    send();
+    expect(sent()).toEqual([expect.objectContaining({ type: "send", botId: scout.id, text: "@Gmail find the invoice", apps: ["gmail"] })]);
+  });
+
+  it("leaves out an app the bot may not use, and sends no apps for it", async () => {
+    flushSync(() => root.render(createElement(Composer, { bot: gmailOnly })));
+    type(drafts[1]!, "@");
+    await vi.waitFor(() => expect(options().map((one) => one.textContent)).toContain("GmailUse this app for this message"));
+    expect(options().map((one) => one.textContent)).not.toContain(expect.stringContaining("Slack"));
+    type(drafts[1]!, "@Slack post it");
+    send();
+    expect(sent()[0]).not.toHaveProperty("apps");
   });
 });
 

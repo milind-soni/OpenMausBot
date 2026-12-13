@@ -313,7 +313,8 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     // A failed call in a session on the browser sandbox: a sandbox no longer there ends the session, so the next call reopens.
     failedCall: async (session) => { if (cloudBrowser?.attached(session)) await cloudBrowser.failed(session); },
     // agent-browser's own error names only the CDP connection; the door knows what went wrong on the way.
-    afterCall: (session, spec, answer) => {
+    afterCall: async (session, spec, answer, params) => {
+      await cloudBrowser?.closedByBot(session, params, answer);
       cloudBrowser?.touch(session);
       const result = withSandboxNotes(session, withCeilingNote(session, answer));
       const failed = result as { isError?: unknown; content?: unknown };
@@ -380,7 +381,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
    * or in the home (undefined). A browser already running stays where it runs. */
   async function cloudBrowserUrl(botId: string, profile: string | undefined, session: string, audience: Audience, opening: string | null | undefined, params?: unknown): Promise<string | undefined> {
     if (!cloudBrowser) return undefined;
-    const live = cloudBrowser.active(session);
+    const live = await cloudBrowser.settled(session);
     if (live) return live;
     if (!opening || opening === "agent_browser_close" || browserRunning(session, usedBrowserSessions.get(session))) return undefined;
     const refusal = cloudBrowserRefusal(profile, session, audience);
@@ -444,6 +445,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
       gateTimer.unref?.();
       if (browserCeiling) ceilingLoop = startCeilingLoop(() => browserCeiling.tick());
       agentBrowserSweep.start();
+      void cloudBrowser?.checkLeftover(() => store.bots.map((bot) => bot.id));
       chromeEngine.start({ inUse: browserEngineKind(cfg) === "chrome", prepare: builtInBrowserEnabled(cfg) });
       return browserSweep;
     },

@@ -688,9 +688,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         ? groupSpeakers.get(targetThreadId)?.botId ??
           (targetThreadId === after.threadId ? after.busyBotId : undefined)
         : undefined;
-      // "indeterminate" never restores: the words may already be in the live turn, and a replay would run them twice.
+      // A steer the engine took never restores, whatever the speaker is now: the words are in the turn it took them into, and a replay would run them twice.
       const delivered = steered !== "refused";
-      if (after && delivered && (steered === "indeterminate" || afterSpeakerBotId === speakerBotId)) {
+      if (after && delivered) {
         const messages = headGroup.map((item) => store.appendMessage(targetThreadId, {
           role: "user",
           kind: "text",
@@ -712,14 +712,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           queueIds: headGroup.map((item) => item.id),
         });
       }
-      if (steered === "indeterminate" && !after) {
+      if (!after && delivered) {
         // Settle the head so a restart cannot replay words the dead turn may have run.
         settleHeldChannelQueueHead(held);
         return json(res, 404, { error: "no such room" });
       }
       restoreHeldChannelQueue(held);
       if (after && !groupThreadIsWorking(after.id, targetThreadId)) drainQueuedChannelSends();
-      return json(res, 200, { ok: true, queued: true, threadId: targetThreadId });
+      if (!channelQueueItem(current.id, m[2])) return json(res, 200, { ok: true, threadId: targetThreadId });
+      const turnMoved = steered === "refused" && !(after && afterSpeakerBotId === speakerBotId && groupThreadIsWorking(after.id, targetThreadId));
+      return json(res, 200, { ok: true, queued: true, threadId: targetThreadId, ...(turnMoved ? { blockedBy: "turn" } : {}) });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/members\/([\w-]+)\/compact$/);
     if (m && method === "POST") {

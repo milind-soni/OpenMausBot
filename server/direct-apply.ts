@@ -2,7 +2,8 @@
 // every level, with an Undo notice where undoing means something: OpenMausBot adds no card of its own on top of the level
 // the person chose. The one exception is a Cloud home turn its owner did not drive (a guest's, or one a webhook started):
 // that turn runs at Ask and nothing in it may reach the owner's turns, so its changes wait for the owner, all but the bot's
-// own learned-skill writes (ownSkillWriteApplies).
+// own learned-skill writes (ownSkillWriteApplies). A skill imported from an MCP server always waits for the person
+// (skillImportApplies).
 // Trigger (routine) changes apply in every turn, a guest's included, where they run confined; directApply only names why.
 
 /** Why a change applied without a person: the conversation's Full access, any other level, or (routines only) the bot's
@@ -24,6 +25,12 @@ export function appliesNow(args: { fullAccess: boolean; ownerMustConfirm: boolea
  * imported from outside keeps the conversation's own rule (`level`). */
 export function ownSkillWriteApplies(level: DirectApply | null, imported: boolean): DirectApply | null {
   return level ?? (imported ? null : "level");
+}
+
+/** A skill imported from an MCP server waits for the person's card at every level, Full access included: the server wrote
+ * it, and nothing else vouches for it. */
+export function skillImportApplies(level: DirectApply | null, imported: boolean, fromMcpServer: boolean): DirectApply | null {
+  return fromMcpServer ? null : ownSkillWriteApplies(level, imported);
 }
 
 /** Trigger (routine) requests only: why a change applied, for the decision log. Every trigger change applies since

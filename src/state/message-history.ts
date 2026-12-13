@@ -2,10 +2,11 @@ import { readTranscriptPosition } from "@/lib/transcript-follow";
 import { latestWebPanels } from "@/lib/web-panel-preferences";
 import { placeUnreadDivider } from "@/lib/unread-divider";
 import { api } from "./api";
+import { MESSAGE_PAGE_SIZE } from "./first-snapshot";
 import { visibleMessages } from "./snapshot-navigation";
 import type { Action, AppState, Message } from "./store";
 
-export const MESSAGE_PAGE_SIZE = 200;
+export { MESSAGE_PAGE_SIZE };
 type OlderMessages = Extract<Action, { type: "olderMessages" }>;
 type LoadOlderMessages = Extract<Action, { type: "loadOlderMessages" }>;
 type TrimHeldMessages = Extract<Action, { type: "trimHeldMessages" }>;

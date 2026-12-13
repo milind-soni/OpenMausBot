@@ -42,6 +42,40 @@ it("carries discovered capacity into compaction and reported turn usage", async 
   } finally { recorder.stop(); await inst.dispose(); }
 });
 
+it("carries LM Studio's native catalog context into the compaction budget and reported turn usage", async () => {
+  const native = [
+    { type: "llm", key: MODEL, max_context_length: 131072, loaded_instances: [
+      { config: { context_length: 16384 } }, { config: { context_length: 8192 } },
+    ] },
+    { type: "llm", key: "downloaded", max_context_length: 65536, loaded_instances: [] },
+    { type: "llm", key: "invalid", max_context_length: 3.2 },
+    { type: "llm", key: "unknown" },
+    { type: "embedding", key: "embedding", max_context_length: 4096 },
+  ];
+  const fetcher = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/api/v1/models")) return Response.json({ models: native });
+    if (url.endsWith("/chat/completions")) return new Response('data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"prompt_tokens":100,"completion_tokens":2}}\n\ndata: [DONE]\n\n');
+    return new Response("not available", { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const inst = await OpenAICompatDriver.create({ instanceId: "lmstudio", displayName: "Fixture", enabled: true,
+    config: { url: "http://127.0.0.1:1234/v1", apiKeyEnv: "TEST_KEY", model: MODEL, catalog: "lmstudio" }, environment: { TEST_KEY: KEY } });
+  const recorder = recordEvents(inst.adapter);
+  try {
+    await inst.refreshModels!();
+    expect(inst.models.options.map(({ id, contextWindow }) => ({ id, contextWindow }))).toEqual([
+      { id: MODEL, contextWindow: 8192 }, { id: "downloaded", contextWindow: 65536 },
+      { id: "invalid", contextWindow: undefined }, { id: "unknown", contextWindow: undefined },
+    ]);
+    expect(compactBudget(contextWindowFor(MODEL, inst.models))).toBe(6553);
+    await inst.adapter.sendTurn({ threadId: "lmstudio-window", text: "hello", model: MODEL });
+    await recorder.until(event => event.type === "turn.completed");
+    expect(recorder.events.find(event => event.type === "thread.token-usage.updated")).toMatchObject({ contextWindow: 8192, contextTokens: 102 });
+    expect(fetcher.mock.calls.some(([input]) => String(input).endsWith(":1234/v1/models"))).toBe(false);
+  } finally { recorder.stop(); await inst.dispose(); }
+});
+
 it("uses llama.cpp's slot size rather than its training window, without autoload", async () => {
   const calls: URL[] = [];
   vi.stubGlobal("fetch", vi.fn(async input => {

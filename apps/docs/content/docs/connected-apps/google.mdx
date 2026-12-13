@@ -1,0 +1,66 @@
+---
+title: Google
+description: Connect Gmail, Calendar, Drive and other Google services through Google's own MCP servers, with one sign-in and your own Google app.
+icon: Mail
+---
+
+The **Google** card in **Apps** connects your bots to Google's own MCP servers. You sign in to Google once, and every service you turn on uses that sign-in. MausBot adds no Gmail, Calendar or Drive tools of its own: the tools your bots see are the ones Google publishes.
+
+The services on the card are Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat and Contacts. Each one has its own switch.
+
+## How it works
+
+- **One sign-in.** When you connect, Google asks once for everything the services you turned on need.
+- **Turning on another service later** asks Google only for what that service adds. The services you already use keep working.
+- **Disconnect** signs every Google service out and tells Google to end the sign-in. If Google can't be reached, the card says so: remove the app yourself at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- **Untick a box on Google's consent screen**, and the service it belongs to stays signed out. The card names it, so you can connect again and allow it, or turn it off.
+- The card shows which Google account is signed in.
+- Each service shows up as an MCP server named `google-gmail`, `google-calendar` and so on. These names are kept for the Google card, so you can't add another server with one of them.
+
+The Google card is separate from the Gmail and Google Calendar tiles that connect through Composio. Both can be on at once.
+
+## What the built-in Google app can and can't do
+
+One-click sign-in with MausBot's own Google app is for **personal MausBot Clouds**. On the Cloud, choose **Connect**, allow access on Google's page, then choose **Continue** on MausBot's page, and you're back on the Cloud. There's nothing to set up in Google Cloud. The desktop app, self-hosted servers and Team Clouds use your own Google app instead, as described below.
+
+Signing in with MausBot's Google app passes through MausBot's sign-in service, which keeps none of your tokens and only remembers which Cloud each sign-in belongs to. Your own Google app talks to Google directly. If the service can't serve the Cloud right now, the card says MausBot's Google app isn't available and offers your own Google app instead.
+
+Google checks every permission an app asks for, so the built-in app asks only for the ones Google has approved for it:
+
+- **Calendar, Tasks and Contacts** work in full.
+- **Drive** reaches only the files the bot made.
+- **Docs, Sheets and Slides** can't search your Drive. Give the bot a link to the file, and it can open it.
+- **Chat** can see your spaces and send messages, but can't read message history.
+- **Gmail** isn't offered with the built-in app for now. Use the **Email** card with a Gmail app password (made with 2-step verification on), or set up your own Google app.
+
+Your own Google app always asks for each service's full set of permissions. To switch, choose **Use your own Google app** on the card, and **Use MausBot's Google app** to switch back.
+
+## Set up your own Google app
+
+To sign in, Google needs an app, called an OAuth client, that you create in your own Google Cloud project. If your copy of MausBot has no Google app built in, the card shows only these steps. Otherwise you can choose **Use your own Google app** on the card.
+
+1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a project.
+2. In **APIs & Services → Library**, turn on the MCP API of each service you want, such as **Gmail MCP API**, and the service's own API, such as **Gmail API**. A service whose APIs are off refuses your bots' requests.
+3. In **APIs & Services → OAuth consent screen**, set up the consent screen. Choose the **Personal** user type: only your own Google account, the one that created the project, can sign in, Google doesn't need to review the app, and the sign-in doesn't run out after 7 days. You can't change a Personal app to External or Internal later, so use a project made just for this.
+   If someone else's Google account needs to connect, choose **External** instead and add that account as a test user. While an External app is in testing, Google ends its sign-ins after 7 days.
+4. In **APIs & Services → Credentials**, create an **OAuth client ID** of type **Desktop app**, and tick **Use this client for an AI-powered agent**. Google refuses MCP requests from a client without it. If you forgot, edit the client and tick it there. If Google won't let you change it, create a new client.
+   If you make a **Web application** client instead, add the redirect URI the Google card shows under the steps.
+5. Copy the client ID and client secret, paste them into the Google card, and choose **Save and connect**.
+
+MausBot keeps the client secret on the server, next to your other MCP sign-ins, and never shows it again. To change apps, choose **Change Google app** on the card. Changing apps signs you out of Google, and you sign in again with the new app.
+
+Google's own guide is at [Configure the Google MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers).
+
+## If Google turns down the sign-in
+
+If the sign-in works but the bots' requests are refused, the card says so. The usual cause is an OAuth client without **Use this client for an AI-powered agent** ticked. Edit the client in Google Cloud and tick it, or create a new client if Google won't let you, then paste its ID and secret and connect again.
+
+When you sign in from another device, such as a phone or a MausBot Cloud you reach through a browser, Google can't send you back to MausBot by itself. Copy the address of the page Google leaves you on and paste it into the card.
+
+## Limits
+
+- **Not on a Team Cloud yet.** Every bot on a Team Cloud would use one person's Google account, so the card isn't offered there.
+- **One Google account.** The card connects one Google account at a time. To switch accounts, disconnect and connect again.
+- **Google's daily limits.** Google limits how many requests each Google Cloud project can make per day. Every bot that uses your Google app shares that project's limits.
+- **Test users must sign in again.** With an External consent screen in testing, Google ends the sign-in after 7 days. Connect again when the card asks. A Personal app doesn't have this limit.
+- **Chat.** Sending messages in Google Chat may need a Chat app set up in the same project.
