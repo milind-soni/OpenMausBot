@@ -3,13 +3,24 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { instanceConfigs } from "../server/config.ts";
-import { assertIsolated, DevProfileError, devConfig, devEnvironment, installedAppFolders, RESERVED_PORTS, resolveDevProfile } from "./dev-profile.ts";
+import { assertIsolated, DevProfileError, devConfig, devEnvironment, displayVariables, installedAppFolders, RESERVED_PORTS, resolveDevProfile } from "./dev-profile.ts";
 
 const home = join(homedir(), "fake-home");
 const installed = installedAppFolders(home, join(home, "AppData", "Roaming"));
 const profileIn = (dir: string, env: NodeJS.ProcessEnv = {}) => resolveDevProfile({ OMB_DEV_PROFILE_DIR: dir, ...env });
 
 describe("the development profile", () => {
+  it("refuses a profile inside the installed folder even when its name starts with two dots", () => {
+    const nested = join(installed[0]!, "..dev");
+    expect(() => assertIsolated(profileIn(nested), installed)).toThrow(DevProfileError);
+  });
+
+  it("gives the desktop on Linux the display and the cookie that opens it, and nothing on other systems", () => {
+    expect(displayVariables({ DISPLAY: ":0", HOME: "/home/dev", PATH: "/bin" }, "linux")).toEqual({ DISPLAY: ":0", XAUTHORITY: join("/home/dev", ".Xauthority") });
+    expect(displayVariables({ DISPLAY: ":0", XAUTHORITY: "/run/cookie" }, "linux")).toEqual({ DISPLAY: ":0", XAUTHORITY: "/run/cookie" });
+    expect(displayVariables({ DISPLAY: ":0" }, "win32")).toEqual({});
+  });
+
   it("lives in the checkout and keeps clear of the installed app", () => {
     const profile = resolveDevProfile({}, join(home, "..", "checkout"));
     expect(profile.dir).toBe(join(home, "..", "checkout", ".omb-dev"));

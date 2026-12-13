@@ -66,7 +66,7 @@ function canonical(path: string): string {
 function overlaps(a: string, b: string): boolean {
   const inside = (parent: string, child: string) => {
     const rel = relative(parent, child);
-    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
   };
   return inside(a, b) || inside(b, a);
 }
@@ -116,4 +116,13 @@ export function devConfig(): Record<string, unknown> {
     features: { smartSetupChoices: false },
     instances: { fake: { driver: "claudeAgent", displayName: "Development fake engine", config: { cli: FAKE_CLI } } },
   };
+}
+
+/** Electron on Linux exits at startup without a connection to the display; nothing else of the parent's environment follows. */
+export function displayVariables(parent: NodeJS.ProcessEnv, platform = process.platform): NodeJS.ProcessEnv {
+  if (platform !== "linux") return {};
+  const names = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"];
+  const shown: NodeJS.ProcessEnv = Object.fromEntries(names.filter((name) => parent[name]).map((name) => [name, parent[name]]));
+  if (shown.DISPLAY && !shown.XAUTHORITY) shown.XAUTHORITY = join(parent.HOME || homedir(), ".Xauthority");
+  return shown;
 }

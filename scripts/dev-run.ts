@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { assertIsolated, DevProfileError, devConfig, devEnvironment, installedAppFolders, resolveDevProfile, ROOT } from "./dev-profile.ts";
+import { assertIsolated, DevProfileError, devConfig, devEnvironment, displayVariables, installedAppFolders, resolveDevProfile, ROOT } from "./dev-profile.ts";
 
 const TARGETS = ["server", "ui", "desktop"] as const;
 type Target = (typeof TARGETS)[number];

@@ -1,9 +1,12 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { nameFor, parseShotsArgs, shotPlan } from "./shots.ts";
 
 describe("pnpm shots", () => {
+  beforeEach(() => vi.stubEnv("OMB_DEV_UI_PORT", "5299"));
+  afterEach(() => vi.unstubAllEnvs());
+
   it("photographs the app's own page into shots/ by default", () => {
     expect(parseShotsArgs([])).toEqual({ path: "/", name: "app", url: "http://127.0.0.1:5299", out: "shots", wait: "#root > *" });
   });
