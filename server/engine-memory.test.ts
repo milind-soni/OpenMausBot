@@ -227,15 +227,22 @@ describe("admitting engines", () => {
     // Plenty of MemAvailable (the page cache still counts), and every task stalled a quarter of the last ten seconds.
     h.state.fullStall10 = 25;
     const notices: string[] = [];
-    const second = h.memory.admit("b", new AbortController().signal, (text) => notices.push(text));
-    await settle();
-    expect(notices).toEqual([memoryWaitText(1)]);
-    // Under the line, still over half of it: the wait holds.
-    h.state.fullStall10 = 15;
-    await settle();
-    expect(notices).toEqual([memoryWaitText(1)]);
-    h.state.fullStall10 = 9;
-    expect(await second).toBe(true);
+    const stop = new AbortController();
+    let result: boolean | undefined;
+    const second = h.memory.admit("b", stop.signal, (text) => notices.push(text)).then((admitted) => { result = admitted; return admitted; });
+    try {
+      expect(notices).toEqual([memoryWaitText(1)]);
+      h.state.fullStall10 = 15;
+      h.memory.wake();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(result).toBeUndefined();
+      expect(notices).toEqual([memoryWaitText(1)]);
+      h.state.fullStall10 = 9;
+      h.memory.wake();
+      expect(await second).toBe(true);
+    } finally {
+      stop.abort();
+    }
   });
 
   it("waits on some avg10 while full is quiet and MemAvailable would fit another engine", async () => {

@@ -275,7 +275,7 @@ class FakeChild extends EventEmitter {
 /** A self-hosted server in a container: `pids` is its pids.max, each engine holds 44 against it, and memory is plentiful
  * unless the test says otherwise. */
 function server(options: { pids?: number | "max" | null; turns?: number | "auto"; total?: number; available?: number; perEngine?: number; host?: "server" | "cloud";
-  tree?: (pid: number) => TreeUse | null } = {}) {
+  tree?: (pid: number) => TreeUse | null; read?: () => HostMemory | null } = {}) {
   let clock = 1_800_000_000_000, nextPid = 1000;
   const children = new Map<number, FakeChild>();
   const signals: string[] = [];
@@ -288,7 +288,7 @@ function server(options: { pids?: number | "max" | null; turns?: number | "auto"
   const memory = new EngineMemory({
     enabled: true, host: options.host ?? "server", turns: options.turns ?? "auto", processes: budget, tickMs: 5,
     tree: options.tree ?? ((pid) => (children.has(pid) ? trees.get(pid) ?? { cpuMs: 0, children: 0 } : null)),
-    read: (): HostMemory => ({ totalBytes: state.total, availableBytes: Math.max(0, state.available - children.size * perEngine), swapFreeBytes: 0, oomKills: 0, fullStall10: 0 }),
+    read: options.read ?? (() => ({ totalBytes: state.total, availableBytes: Math.max(0, state.available - children.size * perEngine), swapFreeBytes: 0, oomKills: 0, fullStall10: 0 })),
     groups: () => new Map([...children.keys()].map((pid) => [pid, perEngine])),
     now: () => clock, log: () => {},
     signal: (pid, signal) => {
@@ -352,6 +352,19 @@ describe("a self-hosted server's turns at once", () => {
     s.memory.turnEnded("a");
     expect(await third).toBe(true);
     expect(s.memory.counts()).toMatchObject({ queued: 0, queuedEver: 1 });
+  });
+
+  it("admits a child's cold engine while its parent waits for it at a server limit of one", async () => {
+    const s = server({ turns: 1 });
+    let waiting = false;
+    s.memory.useCap({ most: () => undefined, waitsOnOthers: (threadId) => waiting && threadId === "parent" });
+    expect(await s.start("parent")).toBe(true);
+    waiting = true;
+    const signal = new AbortController().signal;
+    const noWait = () => { throw new Error("the child waited for its parent"); };
+    expect(await s.memory.admit("child", signal, noWait, "turn")).toBe(true);
+    expect(await s.memory.admit("child", signal, noWait)).toBe(true);
+    expect(s.memory.hasEngine("parent")).toBe(true);
   });
 });
 
@@ -488,6 +501,42 @@ describe("room under the pids limit", () => {
     await settle();
     expect(s.signals.length).toBeGreaterThan(0);
     expect(await next).toBe(true);
+  });
+
+  it("reclaims an idle engine at the server limit when memory cannot be read", async () => {
+    const s = server({ turns: 2, pids: null, read: () => null });
+    expect(await s.start("idle")).toBe(true);
+    s.memory.turnEnded("idle");
+    expect(await s.start("busy")).toBe(true);
+    expect(await s.start("cold")).toBe(true);
+    expect(s.signals).toEqual(["SIGTERM -1000"]);
+    expect(s.memory.hasEngine("idle")).toBe(false);
+  });
+
+  it.each([
+    { metrics: "some and full", pressure: "some avg10=90\nfull avg10=80\n" },
+    { metrics: "some only", pressure: "some avg10=90\n" },
+  ])("ignores sustained host PSI without memory.pressure ($metrics)", async ({ pressure }) => {
+    let stalled = false;
+    const proc = files({
+      "/proc/meminfo": "MemTotal: 8388608 kB\nMemAvailable: 7340032 kB\n",
+      "/sys/fs/cgroup/memory.max": String(4 * GB),
+      "/sys/fs/cgroup/memory.current": String(GB),
+    });
+    const s = server({ read: () => readHostMemory((path) => {
+      if (path === "/proc/pressure/memory") return stalled ? pressure : "some avg10=0\nfull avg10=0\n";
+      const value = proc(path);
+      if (value === null) throw new Error("ENOENT");
+      return value;
+    }) });
+    expect(await s.start("idle")).toBe(true);
+    s.memory.turnEnded("idle");
+    expect(await s.start("busy")).toBe(true);
+    stalled = true;
+    for (let look = 0; look < 3; look++) { s.memory.tick(); s.advance(16_000); }
+    expect.soft(s.signals).toEqual([]);
+    expect(await s.memory.admit("cold", new AbortController().signal, () => { throw new Error("waited on host PSI"); })).toBe(true);
+    expect(s.memory.hasEngine("idle")).toBe(true);
   });
 });
 

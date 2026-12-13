@@ -325,10 +325,11 @@ export class EngineMemory {
   }
 
   /** The plan's limit when it is what this thread's turn must wait for now; undefined when there is a place. */
-  private capped(threadId: string): number | undefined {
-    const most = this.most(), strict = this.cap?.strict?.() === true, lane = (other: string) => !strict && this.cap?.laneOwned?.(other) === true;
+  private capped(threadId: string, most = this.most(), idle = 0): number | undefined {
+    const strict = this.cap?.strict?.() === true, lane = (other: string) => !strict && this.cap?.laneOwned?.(other) === true;
     if (most === undefined || lane(threadId)) return undefined;
-    let running = 0, bots = 0;
+    if (idle >= most) return most;
+    let running = idle, bots = 0;
     const own = strict && this.personsOwn(threadId);
     for (const other of new Set([...this.active, ...this.reserved.keys()])) {
       if (other === threadId || this.cap?.waitsOnOthers(other) || lane(other)) continue;
@@ -753,8 +754,10 @@ export class EngineMemory {
   }
 
   private room(start: "process" | "session", threadId: string, tasks: number): "admit" | "wait" | Engine {
+    const most = this.serverMost(), idle = most === undefined ? 0 : this.idleEngines();
+    const packed = idle > 0 && this.capped(threadId, most, idle) !== undefined;
     const memory = this.read();
-    if (!memory) return this.crowded(start, threadId, 0, false, tasks) ? this.idle() ?? (this.othersBusy(threadId) === 0 ? "admit" : "wait") : "admit";
+    if (!memory) return packed || this.crowded(start, threadId, 0, false, tasks) ? this.idle() ?? (this.othersBusy(threadId) === 0 ? "admit" : "wait") : "admit";
     const groups = this.groups(), at = this.now();
     const live = [...this.engines.entries()].filter(([, engine]) => !engine.stopping);
     const measured = live.filter(([, engine]) => at - engine.startedAt >= SETTLED_MS).map(([pid]) => groups.get(pid)).filter((bytes) => bytes !== undefined);
@@ -786,8 +789,6 @@ export class EngineMemory {
     }
     const newBrowser = this.browserStarts(threadId) && !heldBrowsers.has(this.browsers?.which?.(threadId) ?? threadId);
     const need = (start === "session" ? SESSION_BYTES : process) + (newBrowser ? BROWSER_BYTES : 0);
-    const most = this.serverMost();
-    const packed = most !== undefined && this.idleEngines() + this.othersBusy(threadId) >= most;
     const stalled = this.notePressure(memory) && (this.othersBusy(threadId) > 0 || this.idle() !== null);
     if (!stalled && !packed && this.free(memory) - this.floor(memory) - held >= need && !this.crowded(start, threadId, heldTasks, heldBrowser, tasks)) return "admit";
     if (stalled) return "wait";

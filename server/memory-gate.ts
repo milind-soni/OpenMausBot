@@ -6,8 +6,7 @@ export interface HostMemory {
   totalBytes: number; availableBytes: number; swapFreeBytes: number; oomKills: number | null; fullStall10: number | null;
   /** `some avg10` from the same pressure file as `fullStall10`, in percent. */
   someStall10?: number | null;
-  /** "host": `fullStall10` is the whole machine's, read for a cgroup that has no stall of its own (cgroup v1), not this
-   * server's. Absent: its own. */
+  /** "host": the stall readings are from the whole machine for a limited cgroup without its own PSI. Absent: local PSI. */
   stallScope?: "host";
 }
 
@@ -22,9 +21,11 @@ export function readHostMemory(read: (path: string) => string = procText): HostM
   if (!host) return null;
   const cgroup = readCgroupMemory((path) => { try { return read(path); } catch { return null; } });
   if (!cgroup || cgroup.limitBytes >= host.totalBytes) return host;
+  const localStall = cgroup.fullStall10 !== null || cgroup.someStall10 !== null;
+  const { fullStall10, someStall10 = null } = localStall ? cgroup : host;
   return { totalBytes: cgroup.limitBytes, availableBytes: Math.max(0, Math.min(host.availableBytes, cgroup.limitBytes - cgroup.usedBytes)), swapFreeBytes: 0,
-    oomKills: cgroup.oomKills ?? host.oomKills, fullStall10: cgroup.fullStall10 ?? host.fullStall10, someStall10: cgroup.someStall10 ?? host.someStall10,
-    ...(cgroup.fullStall10 === null && host.fullStall10 !== null ? { stallScope: "host" as const } : {}) };
+    oomKills: cgroup.oomKills ?? host.oomKills, fullStall10, someStall10,
+    ...(!localStall && (fullStall10 !== null || someStall10 !== null) ? { stallScope: "host" as const } : {}) };
 }
 
 function readMachineMemory(read: (path: string) => string): HostMemory | null {
@@ -84,7 +85,8 @@ export const pressureAt = (avg10: number | null, line: number): boolean => line 
 
 /** Whether admission stays held. It takes hold when `some avg10` or `full avg10` reaches its line, and it lets go only
  * once both have fallen below half that line: one reading under the line does not start another engine into the same stall. */
-export function pressureHolds(held: boolean, memory: { someStall10?: number | null; fullStall10: number | null }, lines: MemoryGateLines): boolean {
+export function pressureHolds(held: boolean, memory: Pick<HostMemory, "someStall10" | "fullStall10" | "stallScope">, lines: MemoryGateLines): boolean {
+  if (memory.stallScope === "host") return false;
   const some = memory.someStall10 ?? 0, full = memory.fullStall10 ?? 0;
   const hot = pressureAt(some, lines.somePercent) || pressureAt(full, lines.stallPercent);
   const cool = (lines.somePercent <= 0 || some < lines.somePercent / 2) && (lines.stallPercent <= 0 || full < lines.stallPercent / 2);
