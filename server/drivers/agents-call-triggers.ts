@@ -9,6 +9,7 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import { WEEKDAYS, fullInputSchema } from "./agents-catalog.ts";
 import type { Json } from "./agents-client.ts";
 import { argumentNames } from "./agents-schema.ts";
+import { SCRIPT_API } from "../routine-script-api.ts";
 
 export const TRIGGER_TOOL_NAMES: ReadonlySet<string> = new Set(["trigger_info", "trigger", "delete_trigger"]);
 
@@ -18,7 +19,7 @@ const APP_ONLY = ["app", "event", "account"] as const;
 const SAME_CONVERSATION_ONLY = "same_conversation applies only to when=app_event, when=webhook or when=schedule.";
 const REQUEST_ROUTE = "/api/internal/trigger-requests";
 const TAKES = () => ` trigger takes ${argumentNames(fullInputSchema("trigger"))}.`;
-const SCHEDULE_ONLY = ["schedule", "timeout_minutes", "timeoutMinutes", "clear_timeout", "continuity", "overlap", "run_on_startup", "runOnStartup"] as const;
+const SCHEDULE_ONLY = ["schedule", "timeout_minutes", "timeoutMinutes", "clear_timeout", "continuity", "overlap", "run_on_startup", "runOnStartup", "script", "script_args", "clear_script"] as const;
 
 function jsonRecord(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -258,6 +259,9 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   if (args.clear_timeout === true && timeoutMinutes != null) {
     return { fields, error: "Choose timeout_minutes or clear_timeout, not both." };
   }
+  const script = scriptField(args);
+  if (typeof script === "string") return { fields, error: script };
+  if (script !== undefined) fields.script = script;
   if (typeof args.name === "string") fields.name = args.name.trim();
   if (typeof args.instructions === "string") fields.instructions = args.instructions.trim();
   if (args.schedule !== undefined && args.schedule !== null) {
@@ -274,6 +278,20 @@ function routineFields(args: Json): { fields: Json; error?: string } {
   return { fields };
 }
 
+
+/** The script fields as the routine request takes them: { code, args }, null to remove it, or why not. */
+function scriptField(args: Json): Json | null | undefined | string {
+  if (args.clear_script != null && typeof args.clear_script !== "boolean") return "clear_script must be true or false.";
+  if (args.clear_script === true) return args.script != null || args.script_args != null ? "Choose script or clear_script, not both." : null;
+  if (args.script == null) {
+    if (args.script_args == null) return undefined;
+    // Args alone keep the saved code, which the bot reads with its secrets hidden and so can't send back.
+    return jsonRecord(args.script_args) ? { args: args.script_args } : "script_args must be a JSON object.";
+  }
+  if (typeof args.script !== "string" || !args.script.trim()) return "script must be the program's JavaScript as text. trigger_info action=script shows how to write one.";
+  if (args.script_args != null && !jsonRecord(args.script_args)) return "script_args must be a JSON object.";
+  return { code: args.script, ...(args.script_args != null ? { args: args.script_args } : {}) };
+}
 
 const FILTER_KEYS = { from: "from", subject_contains: "subject", label: "label", contains: "text" } as const;
 
@@ -350,6 +368,12 @@ function closingWords(r: Json, action: string): string {
   return "Tell the person in one sentence what will happen.";
 }
 
+/** A script routine waiting for the person to approve its script on its card. */
+function pendingText(r: Json): ToolCallResult {
+  const detail = typeof r.detail === "string" && r.detail.trim() ? `\n\n${r.detail.trim()}` : "";
+  return { text: `Nothing runs yet: a script's tools run without you, so the person approves it first on the card in this chat, which shows the whole script and the tools it uses, with Confirm and Cancel.${detail}\n\nTell the person in one or two plain sentences what it checks, how often, when it wakes you, and that it starts once they confirm the card.` };
+}
+
 function appliedText(r: Json, done: string, action: string): ToolCallResult {
   const summary = typeof r.summary === "string" && r.summary.trim() ? `\n\n${r.summary.trim()}` : "";
   const detail = typeof r.detail === "string" && r.detail.trim() ? `\n\n${r.detail.trim()}` : "";
@@ -370,7 +394,7 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
     const error = typeof r.error === "string" ? r.error : `HTTP ${status}`;
     return { text: `The trigger change did not apply: ${error}\n\nDo not claim it was applied. Fix what the error says, or tell the person plainly what is missing.`, isError: true };
   }
-  return appliedText(r, done, String(body.action ?? ""));
+  return r.state === "pending" ? pendingText(r) : appliedText(r, done, String(body.action ?? ""));
 }
 
 /** Everything a trigger call may carry beyond the fields it sets. */
@@ -381,7 +405,8 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
   const forBotId = typeof args.for_bot_id === "string" && args.for_bot_id.trim() ? args.for_bot_id.trim() : undefined;
   if (name === "trigger_info") {
     if (args.action === "events") return listEvents(args, context);
-    if (args.action !== undefined && args.action !== null && args.action !== "list") return { text: "trigger_info action is list or events.", isError: true };
+    if (args.action === "script") return { text: SCRIPT_API };
+    if (args.action !== undefined && args.action !== null && args.action !== "list") return { text: "trigger_info action is list, events or script.", isError: true };
     return listTriggers(args, forBotId, context);
   }
   if (name === "trigger" && args.action === "create") {

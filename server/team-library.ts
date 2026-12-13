@@ -283,7 +283,12 @@ export function githubManifestUrls(input: string): string[] {
   if (url.protocol !== "https:" || url.username || url.password || url.port) {
     throw new Error("Only public HTTPS GitHub links are supported");
   }
-  const parts = url.pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
+  let parts: string[];
+  try {
+    parts = url.pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
+  } catch {
+    throw new Error("That GitHub path is not supported");
+  }
   if (!parts.every(safeSegment)) throw new Error("That GitHub path is not supported");
 
   if (url.hostname === "github.com" || url.hostname === "www.github.com") {

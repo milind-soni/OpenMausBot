@@ -5,12 +5,13 @@
 // The page's side speaks only `s<8 hex>:` ids. Disposable homes; no network.
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createPlaceChatMain, PLACE_CHAT_LABEL } from "../../electron/place-chat-main.mjs";
 import { createPlacesTogether, type PlacesTogether } from "../../electron/places-together.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../../scripts/testing/own-home-fixture.ts";
+import { filesHolding } from "../testing/file-scan.ts";
 import { hostTimeout } from "../testing/host-timeout.ts";
 
 type Told = { type: string; place: string; origin?: string; token: string | null; name?: string };
@@ -47,7 +48,7 @@ const look = async () => {
   await chat.reconcile();
   return together.state("computer");
 };
-const tokenOf = (key: string) => told.findLast((message) => message.place === key)?.token ?? null;
+const tokenOf = (key: string) => told.findLast((message) => message.type === "openmausbot:place-session" && message.place === key)?.token ?? null;
 /** The page's read of a bot, once this computer's server has taken main's word over its port. */
 async function read(id: string): Promise<Response> {
   let answer = await page(`/api/bots/${encodeURIComponent(id)}?messages=80`);
@@ -62,29 +63,9 @@ async function refused(id: string): Promise<string | undefined> {
   return codeOf(answer);
 }
 const sessionsAt = async (server: OwnServer) => ((await server.as("GET", "/api/auth/sessions")).body.sessions as Array<{ id: string; label: string }>).filter((session) => session.label === PLACE_CHAT_LABEL);
-/** A running server removes files under its folder (a finished process's record, say) while the scan walks it. */
-function readIfPresent(file: string): string {
-  try {
-    return readFileSync(file, "latin1");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-    throw error;
-  }
-}
-
-function everyFile(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    let stats;
-    try { stats = statSync(path); } catch { continue; }
-    if (stats.isDirectory()) { if (name !== "node_modules") everyFile(path, out); } else if (stats.isFile() && stats.size < 20_000_000) out.push(path);
-  }
-  return out;
-}
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  expect((await fx.local("PATCH", "/api/config", { features: { allPlaces: true } })).status).toBe(200);
   mini = await fx.addServer("Mac mini");
   vps = await fx.addServer("VPS");
   for (const [server, name] of [[mini, "Ada"], [vps, "Bo"]] as const) expect((await server.as("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(201);
@@ -185,18 +166,19 @@ it("opens a bot of each of the person's own servers in place: read, streamed and
   expect((there.messages as Array<{ text?: string }>).some((message) => message.text === "say hello from the mini")).toBe(true);
   expect((await vps.as("GET", `/api/threads/${bo.threadId}/messages?limit=10`)).body.messages.some((message: { text?: string }) => message.text === "say hello from the mini")).toBe(false);
 
-  // Only the conversation's routes, and only the app's own window.
-  expect(await codeOf(await page(`/api/bots/${keyMini}:${ada.id}/soul`))).toBe("place_unsupported");
+  // The whole bot, its settings included, but never an address only the server's own machine can open, another bot
+  // of the server's, and only for the app's own window.
+  expect((await page(`/api/bots/${keyMini}:${ada.id}/soul`)).status).toBe(200);
+  expect(await codeOf(await page(`/api/bots/${keyMini}:${ada.id}/computer/join`, { method: "POST", body: "{}" }))).toBe("place_unsupported");
+  expect(await codeOf(await page(`/api/bots/${keyVps}:${ada.id}`))).toBe("place_unsupported");
   expect((await fetch(`${fx.desktopBase}/api/bots/${keyMini}:${ada.id}`)).status).toBeGreaterThanOrEqual(400);
 
   // No page is ever given a session or an address: not in what it reads, streams, or is told about its places.
   const shownToPages = [text, said, JSON.stringify(together.state("computer"))].join("\n");
   for (const secret of [tokenMini, tokenVps, mini.token, vps.token, mini.base, vps.base, frontBase]) expect(shownToPages.includes(secret), secret).toBe(false);
   // No file anywhere holds either session: this computer's data, the app's own files, or the servers' (which keep a hash).
-  for (const file of everyFile(fx.root)) {
-    const bytes = readIfPresent(file);
-    expect(bytes.includes(tokenMini) || bytes.includes(tokenVps), file).toBe(false);
-  }
+  const scan = { followLinks: true, skipDirs: ["node_modules"] };
+  expect([...filesHolding(fx.root, tokenMini, scan), ...filesHolding(fx.root, tokenVps, scan)]).toEqual([]);
   // Each session is its own server's: the other one refuses it.
   expect((await fetch(`${vps.base}/api/bots`, { headers: { authorization: `Bearer ${tokenMini}` } })).status).toBe(401);
   expect(frontSaw.some((one) => one.authorization === `Bearer ${tokenMini}`)).toBe(false);

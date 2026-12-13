@@ -95,9 +95,15 @@ function chatPageRef(value: unknown): PinnedChatPage | undefined {
   return ok(botId) && ok(threadId) && ok(messageId) ? { botId, threadId, messageId } : undefined;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** A page's title as a panel name: one line, at most 40 characters. */
 export function pinnedPageName(title: string): string {
-  return title.replace(/\s+/g, " ").trim().slice(0, MAX_WEB_PANEL_NAME).trim();
+  const name = title.replace(/\s+/g, " ").trim();
+  if (name.length <= MAX_WEB_PANEL_NAME) return name;
+  // Cut before the character the limit lands in, so an emoji or accent is never split in half.
+  const boundary = graphemes.segment(name).containing(MAX_WEB_PANEL_NAME)?.index ?? MAX_WEB_PANEL_NAME;
+  return name.slice(0, boundary).trim();
 }
 
 /** The panel that pins this chat page, if any. */

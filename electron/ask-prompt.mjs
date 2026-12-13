@@ -3,6 +3,7 @@
 import { askPromptWords } from "./screen-words.mjs";
 import { deviceWord } from "./lending-indicator.mjs";
 import nativeText from "./native-text.cjs";
+import { pageOf } from "./place-page.mjs";
 
 /** Waits at most this long for a quiet moment. */
 const QUIET_WAIT_MS = 15_000;
@@ -13,7 +14,7 @@ export function createAskPrompt({ dialog, window, idleSeconds = () => null, wait
   const looking = env => {
     const win = open();
     if (!win?.isFocused()) return false;
-    try { return new URL(win.webContents.getURL()).origin === env.origin; } catch { return false; }
+    try { return new URL(pageOf(win).getURL()).origin === env.origin; } catch { return false; }
   };
   return async (env, ask, signal) => {
     if (looking(env)) return null;

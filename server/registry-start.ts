@@ -3,6 +3,7 @@
 // log, and a record of the stop (registry-stop.json) for whoever answers it: the doctor on a server, the recovery
 // page on a desktop. A start that loads clears an older record. A recovery choice that had started is finished first;
 // when it cannot be, the record keeps it (a later start tries again) and its undo is offered.
+import { applyRecoveryRequestAtStart } from "./registry-recovery-env.ts";
 import { noteUnfinishedChoice, offeredChoices, olderAsideSet, resumeRegistryRecovery } from "./registry-recovery.ts";
 import {
   clearRegistryStop, noteRegistryStop, readRegistryStop, RegistryLoadError, registryStopLine, retryReason, stopExitCode,
@@ -12,7 +13,9 @@ import {
 export interface RegistryStartOptions {
   log?: (line: string) => void;
   exit?: (code: number) => never;
-  /** Runs first, before an interrupted choice is finished and before the store opens. */
+  /** Runs first, before an interrupted choice is finished and before the store opens. By default: the desktop's
+   * one-shot choice (registry-recovery-env.ts), which this process was started with; it may be the undo of a started
+   * choice, so it goes before that choice is tried again. */
   beforeOpen?: (dataDir: string) => void;
 }
 
@@ -40,7 +43,7 @@ function unfinished(dataDir: string, error: unknown, log: (line: string) => void
 export function openStoreOrStop<T>(dataDir: string, open: () => T, options: RegistryStartOptions = {}): T {
   const log = options.log ?? ((line: string) => console.error(line));
   const exit = options.exit ?? ((code: number) => process.exit(code));
-  options.beforeOpen?.(dataDir);
+  (options.beforeOpen ?? ((dir: string) => applyRecoveryRequestAtStart(dir, log)))(dataDir);
   try {
     const did = resumeRegistryRecovery(dataDir, log);
     if (did) log(`[registry-recovery] finished a choice that was interrupted: ${did}`);

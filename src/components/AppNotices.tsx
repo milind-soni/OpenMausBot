@@ -520,7 +520,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   if (notice === TOGETHER_NOTICE) return <TogetherNotice onClose={() => { setTogetherOpen(false); close(); }} />;
 
   if (notice === SIMPLE_MODE_NOTICE) {
-    return SIMPLE_ONLY || advancedBack ? <NewLookNotice onClose={close} back={advancedBack} /> : <SimpleModePrompt onClose={close} />;
+    return SIMPLE_ONLY || advancedBack ? <NewLookNotice onClose={close} back={advancedBack} /> : <SimpleModePrompt onClose={close} serverLanguage={config?.language} />;
   }
 
   if (notice === WHATS_NEW_NOTICE && whatsNew) {

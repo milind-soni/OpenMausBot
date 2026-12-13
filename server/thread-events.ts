@@ -80,7 +80,10 @@ function parseRecent<T>(text: string, includeFirst: boolean, limit: number, vali
   return out.slice(-limit);
 }
 
-export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>): { lines: T[]; total: number } {
+/** Reads the last `limit` valid records of an NDJSON log, backward from the end within `MAX_TAIL_BYTES`.
+ * `options.total: false` skips the whole-file line count, which is what Activity wants: it reads just the
+ * tail, while the Inspector's pager keeps exact totals. */
+export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>, options: { total?: boolean } = {}): { lines: T[]; total: number } {
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -89,7 +92,7 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
   }
   try {
     const stat = fstatSync(fd);
-    const total = countLines(fd, file, stat);
+    const total = options.total === false ? 0 : countLines(fd, file, stat);
     let position = stat.size;
     let bytes = Buffer.alloc(0);
     let lines: T[] = [];
@@ -98,7 +101,12 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
       const start = Math.max(0, position - Math.min(READ_CHUNK, remaining));
       const length = position - start;
       const chunk = Buffer.allocUnsafe(length);
-      const read = readSync(fd, chunk, 0, length, start);
+      let read = 0;
+      while (read < length) {
+        const next = readSync(fd, chunk, read, length - read, start + read);
+        if (next <= 0) break;
+        read += next;
+      }
       if (read <= 0) break;
       bytes = Buffer.concat([chunk.subarray(0, read), bytes]);
       position = start;
@@ -122,6 +130,12 @@ const stringOrMissing = (value: unknown) => value === undefined || typeof value 
 const stringOrNullOrMissing = (value: unknown) => value === undefined || value === null || typeof value === "string";
 const numberOrNullOrMissing = (value: unknown) => value === undefined || value === null || typeof value === "number";
 const stringsOrMissing = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((item) => typeof item === "string"));
+const subagentEntriesOrMissing = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((entry) =>
+  isRecord(entry) && (entry.kind === "text"
+    ? typeof entry.text === "string"
+    : entry.kind === "tool" && typeof entry.itemId === "string" && stringOrMissing(entry.name) && stringOrMissing(entry.input) && stringOrMissing(entry.output) && (entry.ok === undefined || typeof entry.ok === "boolean"))));
+const subagentUsageOrMissing = (value: unknown) => value === undefined || (isRecord(value) &&
+  typeof value.input === "number" && typeof value.output === "number" && (value.cachedInput === undefined || typeof value.cachedInput === "number"));
 const computerHolderOrMissing = (value: unknown) =>
   value === undefined ||
   (isRecord(value) && typeof value.name === "string" && stringOrMissing(value.task));
@@ -197,6 +211,13 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":
       return (value.streamKind === "assistant_text" || value.streamKind === "reasoning_text") && typeof value.delta === "string";
+    case "subagent.started":
+      return typeof value.agentId === "string" && typeof value.parentItemId === "string" && typeof value.description === "string" && stringOrMissing(value.subagentType) && stringOrMissing(value.model) && stringOrMissing(value.prompt);
+    case "subagent.updated":
+      return typeof value.agentId === "string" && stringOrMissing(value.model) && stringOrMissing(value.liveText) &&
+        subagentEntriesOrMissing(value.entries) && subagentUsageOrMissing(value.usage);
+    case "subagent.completed":
+      return typeof value.agentId === "string" && (value.status === "done" || value.status === "failed") && stringOrMissing(value.output);
     case "request.opened":
       return (
         (value.requestType === "permission" || value.requestType === "question") &&
