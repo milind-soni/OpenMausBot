@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { EngineLimitsReport } from "../../shared/limit-reset.ts";
 import type { RuntimeEvent } from "../contracts.ts";
-import { createPerfDiagnosticsRoutes, PERF_DIAGNOSTICS_PATH } from "../routes/perf-diagnostics.ts";
+import { createPerfDiagnosticsRoutes, MEMORY_GATE_PATH, PERF_DIAGNOSTICS_PATH } from "../routes/perf-diagnostics.ts";
+import { requiredScope, serviceAllowed } from "../request-auth.ts";
 import { PASS, type RouteContext } from "../routes/table.ts";
 import { createPerfHost, LOG_EVERY_MS, PERF_FILE, PERF_UNAVAILABLE, rateLimitedLog } from "./perf-host.ts";
 import { createProcessSampler } from "./process-sampler.ts";
@@ -119,5 +120,19 @@ describe("GET /api/diagnostics/performance", () => {
     await route(context(PERF_DIAGNOSTICS_PATH));
     expect(sent).toEqual([{ status: 200, body: { text: "## Performance\nLast hour: 0 turns" } }]);
     expect(headers["cache-control"]).toBe("no-store");
+  });
+
+  it("answers GET /api/diagnostics/memory-gate with running, queued and the longest wait", async () => {
+    const route = createPerfDiagnosticsRoutes({ text: () => "", gate: () => ({ running: 4, queued: 2, longestWaitMs: 1500 }) });
+    const sent: Array<{ status: number; body: unknown }> = [];
+    const context = (path: string, method = "GET") => ({
+      path, method, res: { setHeader: () => undefined },
+      json: (_res: unknown, status: number, body: unknown) => { sent.push({ status, body }); },
+    }) as unknown as RouteContext;
+    expect(requiredScope("GET", MEMORY_GATE_PATH)).toBe("admin");
+    expect(serviceAllowed("GET", MEMORY_GATE_PATH)).toBe(false);
+    expect(await route(context(MEMORY_GATE_PATH, "POST"))).toBe(PASS);
+    await route(context(MEMORY_GATE_PATH));
+    expect(sent).toEqual([{ status: 200, body: { running: 4, queued: 2, longestWaitMs: 1500 } }]);
   });
 });

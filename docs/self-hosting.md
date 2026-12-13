@@ -783,6 +783,31 @@ container, where the server cannot read it. The server then learns it from
 the first refused start and holds turns below that count for the next half
 hour; set `OMB_TURNS_MAX_RUNNING` to a number to avoid that first refusal.
 
+**A memory stall holds a new engine.** `MemAvailable` counts file cache the
+working set still needs, so a box can be stalling while that number looks
+free. While the kernel's memory pressure (`some` or `full`, averaged over
+ten seconds) is above its line, a turn that needs a new engine waits, and
+says so in the chat the same way. It starts once both have fallen below half
+their line. `OMB_MEMORY_SOME_PERCENT` (default 50) and
+`OMB_MEMORY_STALL_PERCENT` (default 20; this is also what counts a minute as
+stalled) are those lines. `OMB_MEMORY_THRASH_PERCENT` (default 40) is the
+stall at which, with memory below the floor, a running engine can be stopped.
+Set a line to `0` to turn that signal off.
+
+`OMB_MEMORY_FLOOR_MB` (default 320) and `OMB_MEMORY_FLOOR_PERCENT` (default
+10) are the memory kept back: the floor is the larger of the two.
+`OMB_MEMORY_ENGINE_MB` is what one new engine is planned to take. Unset, that
+is the average of the engines already running, between 300 MB and 1,500 MB,
+or 700 MB before one has been measured.
+
+Idle engines count toward the same total as the ones working. When that total
+is full, the engine idle longest is closed before another starts. No idle
+engine is kept once running turns fill every place.
+
+`GET /api/diagnostics/memory-gate` answers with how many turns are running,
+how many are waiting, and the longest wait in milliseconds. The owner or an
+admin can read it; a bot's shell cannot. Numbers only.
+
 **Reading how close the server is.** At start the server logs one line with
 what it found, for example `processes: process 1 is an init; limits:
 processes and threads 512, memory 4096 MB, ulimit -u unlimited, /dev/shm 64

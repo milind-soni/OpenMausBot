@@ -28,11 +28,11 @@ describe("the container's limits, from Linux's own files", () => {
   it("reads the memory limit and what counts against it, leaving out file pages the kernel can drop", () => {
     const v2 = files({ "/sys/fs/cgroup/memory.max": "2147483648\n", "/sys/fs/cgroup/memory.current": "1500000000\n", "/sys/fs/cgroup/memory.stat": "anon 900000000\ninactive_file 400000000\n",
       "/sys/fs/cgroup/memory.events": "low 0\noom 3\noom_kill 2\n", "/sys/fs/cgroup/memory.pressure": "some avg10=1.00 avg60=0 avg300=0 total=1\nfull avg10=0.50 avg60=0 avg300=0 total=1\n" });
-    expect(readCgroupMemory(v2)).toEqual({ limitBytes: 2 * GB, usedBytes: 1_100_000_000, oomKills: 2, fullStall10: 0.5 });
+    expect(readCgroupMemory(v2)).toEqual({ limitBytes: 2 * GB, usedBytes: 1_100_000_000, oomKills: 2, fullStall10: 0.5, someStall10: 1 });
     expect(readCgroupMemory(files({ "/sys/fs/cgroup/memory.max": "max\n", "/sys/fs/cgroup/memory.current": "5\n" }))).toBeNull();
     const v1 = files({ "/sys/fs/cgroup/memory/memory.limit_in_bytes": "1073741824\n", "/sys/fs/cgroup/memory/memory.usage_in_bytes": "600000000\n",
       "/sys/fs/cgroup/memory/memory.stat": "total_inactive_file 100000000\n", "/sys/fs/cgroup/memory/memory.oom_control": "oom_kill_disable 0\nunder_oom 0\noom_kill 1\n" });
-    expect(readCgroupMemory(v1)).toEqual({ limitBytes: GB, usedBytes: 500_000_000, oomKills: 1, fullStall10: null });
+    expect(readCgroupMemory(v1)).toEqual({ limitBytes: GB, usedBytes: 500_000_000, oomKills: 1, fullStall10: null, someStall10: null });
     expect(readCgroupMemory(files({ "/sys/fs/cgroup/memory/memory.limit_in_bytes": "9223372036854771712\n", "/sys/fs/cgroup/memory/memory.usage_in_bytes": "1\n" }))).toBeNull();
   });
 
@@ -40,7 +40,10 @@ describe("the container's limits, from Linux's own files", () => {
     const host = { "/proc/meminfo": "MemTotal:       67108864 kB\nMemAvailable:   60000000 kB\nSwapFree:        8388608 kB\n", "/proc/vmstat": "oom_kill 40\n" };
     const container = { ...host, "/sys/fs/cgroup/memory.max": String(2 * GB), "/sys/fs/cgroup/memory.current": String(1536 * MB), "/sys/fs/cgroup/memory.stat": "inactive_file 0\n", "/sys/fs/cgroup/memory.events": "oom_kill 1\n" };
     const read = (map: Record<string, string>) => (path: string) => { if (path in map) return map[path]!; throw new Error("ENOENT"); };
-    expect(readHostMemory(read(container))).toEqual({ totalBytes: 2 * GB, availableBytes: 512 * MB, swapFreeBytes: 0, oomKills: 1, fullStall10: null });
+    expect(readHostMemory(read(container))).toEqual({ totalBytes: 2 * GB, availableBytes: 512 * MB, swapFreeBytes: 0, oomKills: 1, fullStall10: null, someStall10: null });
+    const pressured = { ...container, "/sys/fs/cgroup/memory.pressure": "some avg10=4.00 avg60=0 avg300=0 total=1\nfull avg10=2.00 avg60=0 avg300=0 total=1\n",
+      "/proc/pressure/memory": "some avg10=90.00 avg60=0 avg300=0 total=1\nfull avg10=80.00 avg60=0 avg300=0 total=1\n" };
+    expect(readHostMemory(read(pressured))).toMatchObject({ someStall10: 4, fullStall10: 2 });
     // No limit below the machine's memory: the machine's numbers, as before.
     expect(readHostMemory(read(host))).toMatchObject({ totalBytes: 67108864 * 1024, swapFreeBytes: 8388608 * 1024, oomKills: 40 });
     expect(readHostMemory(read({ ...host, "/sys/fs/cgroup/memory.max": "max\n", "/sys/fs/cgroup/memory.current": "1\n" }))).toMatchObject({ totalBytes: 67108864 * 1024 });
@@ -472,7 +475,19 @@ describe("room under the pids limit", () => {
     for (const thread of ["a", "b", "c"]) { await s.start(thread); s.advance(6_000); }
     expect(s.memory.idleEnginesAllowed()).toBe(4);
     for (const thread of ["d", "e", "f", "g"]) { await s.start(thread); s.advance(6_000); }
-    expect(s.memory.idleEnginesAllowed()).toBe(1);
+    expect(s.memory.idleEnginesAllowed()).toBe(0);
+  });
+
+  it("counts idle engines against the total, so a full set is not grown while memory looks free", async () => {
+    const s = server({ pids: 512 });
+    for (const thread of ["a", "b", "c", "d", "e", "f", "g"]) {
+      expect(await s.start(thread)).toBe(true);
+      s.memory.turnEnded(thread);
+    }
+    const next = s.memory.admit("h", new AbortController().signal, () => {}, "process");
+    await settle();
+    expect(s.signals.length).toBeGreaterThan(0);
+    expect(await next).toBe(true);
   });
 });
 

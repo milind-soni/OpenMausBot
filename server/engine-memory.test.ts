@@ -9,6 +9,8 @@ import {
   BOT_TURN_GIVES_WAY_MS, BROWSER_BYTES, CHAT_RUNTIME_KINDS, EngineMemory, memoryStallText, memoryStillWaitingText, memoryStopped, memoryStopText, memoryWaitText, PressureLedger, processGroupBytes, readHostMemory,
   withEngineMemory, type HostMemory,
 } from "./engine-memory.ts";
+import { memoryGateLines, type MemoryGateLines } from "./memory-gate.ts";
+import { ProcessBudget } from "./process-room.ts";
 import { OOM_SCORE, protectSupervisor, spawnBotWork, spawnWithOomScore } from "./oom-score.ts";
 
 const MB = 1024 * 1024, GB = 1024 * MB;
@@ -21,7 +23,7 @@ describe("reading the host", () => {
       "/proc/pressure/memory": "some avg10=61.20 avg60=40.00 avg300=12.00 total=99\nfull avg10=47.50 avg60=30.00 avg300=9.00 total=88\n",
     };
     expect(readHostMemory((path) => files[path] ?? (() => { throw new Error("ENOENT"); })())).toEqual({
-      totalBytes: 4022248 * 1024, availableBytes: 512 * MB, swapFreeBytes: 0, oomKills: 3, fullStall10: 47.5 });
+      totalBytes: 4022248 * 1024, availableBytes: 512 * MB, swapFreeBytes: 0, oomKills: 3, fullStall10: 47.5, someStall10: 61.2 });
     expect(readHostMemory((path) => { if (path === "/proc/meminfo") return files[path]!; throw new Error("ENOENT"); }))
       .toMatchObject({ oomKills: null, fullStall10: null });
     expect(readHostMemory(() => { throw new Error("ENOENT"); })).toBeNull();
@@ -103,17 +105,18 @@ class FakeChild extends EventEmitter {
 }
 
 /** A 4 GB home without swap: `available` before any engine (the test may change it), less `perEngine` per running engine. */
-function host(options: { available?: number; perEngine?: number; tickMs?: number } = {}) {
+function host(options: { available?: number; perEngine?: number; tickMs?: number; lines?: MemoryGateLines } = {}) {
   let clock = 1_800_000_000_000, oomKills = 0;
   const perEngine = options.perEngine ?? 700 * MB;
-  const state: { available: number; fullStall10: number; swapFree: number; stallScope?: "host" } = { available: options.available ?? 3.4 * GB, fullStall10: 0, swapFree: 0 };
+  const state: { available: number; fullStall10: number; someStall10: number; swapFree: number; stallScope?: "host" } = { available: options.available ?? 3.4 * GB, fullStall10: 0, someStall10: 0, swapFree: 0 };
   const children = new Map<number, FakeChild>();
   const signals: string[] = [];
   const logs: string[] = [];
   const memory = new EngineMemory({
     enabled: true, tickMs: options.tickMs ?? 5,
     read: (): HostMemory => ({ totalBytes: 4 * GB, availableBytes: Math.max(0, state.available - children.size * perEngine), swapFreeBytes: state.swapFree, oomKills, fullStall10: state.fullStall10,
-      ...(state.stallScope ? { stallScope: state.stallScope } : {}) }),
+      someStall10: state.someStall10, ...(state.stallScope ? { stallScope: state.stallScope } : {}) }),
+    ...(options.lines ? { lines: options.lines } : {}),
     groups: () => new Map([...children.keys()].map((pid) => [pid, perEngine])),
     now: () => clock,
     signal: (pid, signal) => {
@@ -214,6 +217,87 @@ describe("admitting engines", () => {
     expect(await off.admit("a", new AbortController().signal, () => { throw new Error("no notice"); })).toBe(true);
     const unknown = new EngineMemory({ enabled: true, read: () => null });
     expect(await unknown.admit("a", new AbortController().signal, () => {})).toBe(true);
+  });
+
+  it("waits while memory is stalled even when MemAvailable would fit another engine", async () => {
+    const h = host();
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    // Plenty of MemAvailable (the page cache still counts), and every task stalled a quarter of the last ten seconds.
+    h.state.fullStall10 = 25;
+    const notices: string[] = [];
+    const second = h.memory.admit("b", new AbortController().signal, (text) => notices.push(text));
+    await settle();
+    expect(notices).toEqual([memoryWaitText(1)]);
+    // Under the line, still over half of it: the wait holds.
+    h.state.fullStall10 = 15;
+    await settle();
+    expect(notices).toEqual([memoryWaitText(1)]);
+    h.state.fullStall10 = 9;
+    expect(await second).toBe(true);
+  });
+
+  it("waits on some avg10 while full is quiet and MemAvailable would fit another engine", async () => {
+    const h = host();
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    h.state.someStall10 = 60;
+    const notices: string[] = [];
+    const second = h.memory.admit("b", new AbortController().signal, (text) => notices.push(text));
+    await settle();
+    expect(notices).toEqual([memoryWaitText(1)]);
+    h.state.someStall10 = 20;
+    expect(await second).toBe(true);
+  });
+
+  it("closes an idle engine while memory is stalled even though MemAvailable stays high", async () => {
+    const h = host();
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    h.memory.turnStarted("a");
+    h.spawn("a");
+    h.memory.turnEnded("a");
+    h.state.fullStall10 = 25;
+    h.memory.tick();
+    await settle();
+    expect(h.signals).toEqual(["SIGTERM -1000"]);
+  });
+
+  it("still starts the only task while memory is stalled and nothing else is held", async () => {
+    const h = host();
+    h.state.fullStall10 = 90;
+    expect(await h.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+  });
+
+  it("keeps back the configured floor and uses the configured stall line", async () => {
+    const held = host({ lines: memoryGateLines({ OMB_MEMORY_FLOOR_MB: "3000", OMB_MEMORY_FLOOR_PERCENT: "0" }) });
+    expect(await held.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    held.memory.turnStarted("a");
+    held.spawn("a");
+    const notices: string[] = [];
+    const stop = new AbortController();
+    const second = held.memory.admit("b", stop.signal, (text) => notices.push(text));
+    await settle();
+    expect(notices).toEqual([memoryWaitText(1)]);
+    stop.abort();
+    expect(await second).toBe(false);
+    const loose = host({ lines: memoryGateLines({ OMB_MEMORY_STALL_PERCENT: "80", OMB_MEMORY_SOME_PERCENT: "0" }) });
+    expect(await loose.memory.admit("a", new AbortController().signal, () => {})).toBe(true);
+    loose.memory.turnStarted("a");
+    loose.spawn("a");
+    loose.state.fullStall10 = 25;
+    expect(await loose.memory.admit("b", new AbortController().signal, () => { throw new Error("no wait"); })).toBe(true);
+  });
+
+  it("plans one engine at the configured size", () => {
+    const lines = memoryGateLines({ OMB_MEMORY_ENGINE_MB: "2000" });
+    const budget = new ProcessBudget({ read: () => ({ max: 100_000, current: 10 }), now: () => 0, log: () => {} });
+    const read = () => ({ totalBytes: 4 * GB, availableBytes: 3 * GB, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 });
+    const at = (gate: MemoryGateLines) => new EngineMemory({ enabled: true, host: "server", turns: "auto", lines: gate, processes: budget, tickMs: 60_000,
+      read, now: () => 0, log: () => {}, groups: () => new Map() });
+    expect(at(lines).most()).toBe(1);
+    expect(at(memoryGateLines({})).most()).toBe(5);
   });
 });
 
