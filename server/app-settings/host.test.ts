@@ -119,6 +119,25 @@ describe("reads", () => {
     expect(JSON.parse(String(got.body.text))).toMatchObject({ id: "rooms.turnTimeoutMinutes", value: "30", allowed: "1 to 1440 minutes", change: "set applies at once, with Undo on the card" });
   });
 
+  it("reads the owner's own details only in the owner's own turn", async () => {
+    const owner = fixture();
+    Object.assign(owner.cfg, { profile: { name: "Sam", email: "sam@example.com", aboutMe: "Lives in Pune" } });
+    expect(JSON.parse(String((await owner.host.handle({ action: "get", id: "profile.aboutMe" }, owner.turn)).body.text))).toMatchObject({ value: "Lives in Pune" });
+
+    for (const options of [{ owner: false }, { guest: true }]) {
+      const other = fixture(options);
+      Object.assign(other.cfg, { profile: { name: "Sam", email: "sam@example.com", aboutMe: "Lives in Pune" } });
+      for (const id of ["profile.aboutMe", "profile.email", "profile.name"]) {
+        const got = String((await other.host.handle({ action: "get", id }, other.turn)).body.text);
+        expect(got).toContain("hidden");
+        expect(got).not.toMatch(/Pune|sam@example\.com|"Sam"/);
+      }
+      const found = String((await other.host.handle({ action: "find", query: "about me" }, other.turn)).body.text);
+      expect(found).not.toMatch(/Pune|sam@example\.com/);
+      expect(JSON.parse(String((await other.host.handle({ action: "get", id: "rooms.turnTimeoutMinutes" }, other.turn)).body.text))).toMatchObject({ value: "30" });
+    }
+  });
+
   it("names the per-bot connected apps switch as the bot panel does, so find reaches it by those words", async () => {
     const { host, turn } = fixture();
     const found = JSON.parse(String((await host.handle({ action: "find", query: "connected apps" }, turn)).body.text)) as Array<{ id: string }>;
@@ -126,6 +145,14 @@ describe("reads", () => {
     const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.settings" }, turn)).body.text)) as { help: string };
     expect(got.help).toContain("connected apps");
     expect(got.help).not.toContain("Composio apps");
+  });
+
+  it("shows every app limit in the New bot template, whatever letters the app's name holds", async () => {
+    const { host, cfg, turn } = fixture();
+    const connectorTools = { gmail: { tools: "*" as const }, surveymonkey: { tools: "*" as const } };
+    cfg.newBotDefaults = { profile: { connectorTools }, memory: {}, skills: [], routines: [] };
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.newBotTemplate" }, turn)).body.text)) as { value: string };
+    expect(got.value).toContain("surveymonkey");
   });
 
   it("names real places only: find falls back to where a thing is, places lists them all", async () => {
@@ -270,6 +297,13 @@ describe("safe tier", () => {
     expect(bots.map((bot) => bot.section)).toEqual([undefined, "Ops"]);
     expect(await host.undo({ threadId: turn.threadId, requestId: String(cards()[1]!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
     expect(bots.map((bot) => bot.section)).toEqual(["Sales", undefined]);
+  });
+
+  it("says the sidebar groups setting moves only this place's bots, not the other place's in the joint list", async () => {
+    const { host, turn } = fixture();
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.groups" }, turn)).body.text)) as { help: string };
+    expect(got.help).toContain("this place's bots");
+    expect(got.help).toContain("the other place's bots stay in the department named after that place until the person drags them; this setting does not move them");
   });
 
   it("pins and unpins bots from the full list sent, refuses an unknown id, and Undo restores the earlier pins", async () => {

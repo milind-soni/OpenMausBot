@@ -1008,6 +1008,43 @@ describe("ACP turns (fake CLI)", () => {
     expect(lastTurn().at(-1)).toMatchObject({ type: "turn.completed", ok: false, stopReason: "ended_after_tools" });
   });
 
+  it("emits redacted item.updated when tool_call_update fills in a delayed shell command without repeating on completion", async () => {
+    const { report, send, lastTurn } = await reportingThread("delayed-shell-update");
+    const secret = "sk-proj-" + "s".repeat(24);
+    const cmd = "curl -H 'Authorization: Bearer acp-bearer-secret' " + secret + " https://api.example.com";
+    report(
+      { sessionUpdate: "tool_call", toolCallId: "call-shell-1", title: "shell", kind: "execute", rawInput: { cwd: "/work" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-shell-1", title: cmd, rawInput: { command: cmd, cwd: "/work" } },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-shell-1", status: "completed", rawInput: {} },
+    );
+    await send("turn 1");
+    const events = lastTurn().filter((event) => event.itemId === "call-shell-1" && event.type !== "turn.progress");
+    expect(events.map((event) => event.type)).toEqual(["item.started", "item.updated", "item.completed"]);
+    expect(events[0]).toMatchObject({ type: "item.started", title: "shell" });
+    expect(events[1]).toMatchObject({
+      type: "item.updated",
+      itemType: "tool",
+      title: expect.stringContaining("curl"),
+      summary: expect.stringContaining("https://api.example.com"),
+      input: expect.stringContaining("/work"),
+    });
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain("acp-bearer-secret");
+  });
+
+  it("emits item.updated before item.completed when tool_call_update adds a file path on completion", async () => {
+    const { report, send, lastTurn } = await reportingThread("delayed-read-complete");
+    report(
+      { sessionUpdate: "tool_call", toolCallId: "call-read-1", title: "Read", kind: "read", rawInput: {} },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-read-1", status: "completed", locations: [{ path: "/work/notes.md" }] },
+    );
+    await send("turn 1");
+    const events = lastTurn().filter((event) => event.itemId === "call-read-1" && event.type !== "turn.progress");
+    expect(events.map((event) => event.type)).toEqual(["item.started", "item.updated", "item.completed"]);
+    expect(events[1]).toMatchObject({ type: "item.updated", title: "Read", input: expect.stringContaining("/work/notes.md") });
+  });
+
   it("fails clearly when an image-capable adapter meets an older ACP runtime", async () => {
     const imagePath = join(scratch, "tiny.png");
     writeFileSync(imagePath, "not-read-before-capability-check");
@@ -2065,9 +2102,10 @@ describe("ACP turns (fake CLI)", () => {
   it("an exit before result becomes runtime.error + failed turn", async () => {
     await create(AcmeDriver, "exit-early");
     await instance.adapter.sendTurn({ threadId: "t-crash", text: "go" });
+    const failed = await recorder.until((e) => e.type === "runtime.error");
+    expect(failed, "initialize crash: the prompt never went out").toMatchObject({ unsent: true });
     const done = await recorder.until((e) => e.type === "turn.completed");
-    expect(done).toMatchObject({ ok: false });
-    expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(true);
+    expect(done).toMatchObject({ ok: false, unsent: true });
   });
 
   it("an exit before result on a Node.js older than the engine needs names both versions", async () => {
@@ -2095,7 +2133,9 @@ describe("ACP turns (fake CLI)", () => {
     const failed = await recorder.until((e) => e.type === "runtime.error") as { message: string };
     expect(failed.message).toMatch(/ exited 134 before the prompt result: it stopped itself \(abort\)\. Last output: Open https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?«redacted \d+ chars» \| 2 third_party\/tcmalloc\/internal\/sysinfo\.h:76\] CHECK in NumCPUs: maybe_cpus\.has_value\(\) \(false\)$/u);
     for (const secret of ["private-state", "private-code-value"]) expect(failed.message).not.toContain(secret);
+    expect(failed, "session/prompt had already gone out").not.toHaveProperty("unsent");
     expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ ok: false });
+    expect(recorder.events.find((e) => e.type === "turn.completed"), "session/prompt had already gone out").not.toHaveProperty("unsent");
   });
 
   it("does not expire an agent while a person is answering an approval", async () => {

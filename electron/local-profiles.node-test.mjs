@@ -9,14 +9,14 @@ import { createLocalProfiles, createProfileRegistry, MAX_PROFILES, PROFILES_FILE
 
 /** This computer's data folder on disk, with the one server the app runs at a time (`running`), the real profile swap
  * (clean-workspace.mjs) over it, the registry beside it and the home window's side of a profile on screen. */
-function computer(t, { home = "cloud", frozen = home === "cloud" } = {}) {
+function computer(t, { home = "cloud", frozen = home === "cloud", stayed = null } = {}) {
   const parent = mkdtempSync(join(tmpdir(), "omb-profiles-"));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const dataDir = join(parent, ".openmausbot");
   mkdirSync(dataDir, { recursive: true });
   if (frozen) writeFileSync(join(dataDir, "moved.json"), JSON.stringify({ v: 1, at: 1, cloud: "https://omb-t-1.fly.dev" }));
   let clock = 1_000;
-  const w = { dataDir, running: dataDir, swaps: [], home, shown: null, onScreen: "cloud", showLocalCount: 0, busy: [], trashed: [], trashFails: false, changes: 0, logs: [], waits: 0, remembered: [] };
+  const w = { dataDir, running: dataDir, swaps: [], home, stayed, shown: null, onScreen: "cloud", showLocalCount: 0, busy: [], trashed: [], trashFails: false, changes: 0, logs: [], waits: 0, remembered: [] };
   w.now = () => clock;
   w.clean = createCleanWorkspace({ dataDir: () => dataDir, running: () => w.running, log: (line) => w.logs.push(line),
     // The wait for what holds this computer's own copy never passes by itself: a test ends it (`w.holdLimit()`).
@@ -32,7 +32,7 @@ function computer(t, { home = "cloud", frozen = home === "cloud" } = {}) {
     showLocal: () => { w.showLocalCount++; w.onScreen = "local"; }, showServer: async () => { if (w.serverBack === "throw") throw new Error("no window"); if (w.serverBack === false) return false; w.onScreen = "server"; }, onLocal: () => w.onScreen === "local",
     busy: async () => w.busy[0] ?? null,
     trash: async (dir) => { if (w.trashFails) throw new Error("no Trash here"); w.trashed.push(dir); rmSync(dir, { recursive: true, force: true }); },
-    reserved: () => "This Mac", remember: (place) => w.remembered.push(place), changed: () => { w.changes++; }, log: (line) => w.logs.push(line), now: w.now,
+    reserved: () => "This Mac", remember: (place) => w.remembered.push(place), changed: () => { w.changes++; }, stayed: () => w.stayed, log: (line) => w.logs.push(line), now: w.now,
     sleep: async (ms) => { clock += ms; w.waits++; w.onWait?.(); } });
   w.file = () => join(profilesDir(dataDir), PROFILES_FILE);
   w.saved = () => JSON.parse(readFileSync(w.file(), "utf8"));
@@ -422,4 +422,28 @@ test("a click the person left for another place while it waited for the hold nei
   assert.equal(await w.profiles.open(DEFAULT_PROFILE, () => left), null, "left while it opened: not a failure either");
   assert.equal(await w.profiles.open("../../x\n" + "y".repeat(200)), false);
   assert.ok(w.logs.at(-1).length < 160 && !w.logs.at(-1).includes("\n"), "a name that is no workspace's is logged short and quoted");
+});
+
+test("bots taken as home in This Mac's profile (one-home-stayed.mjs): This computer opens that profile, which has no row of its own and can't be removed", async (t) => {
+  const w = computer(t, { home: "local", frozen: true, stayed: DEFAULT_PROFILE });
+  mkdirSync(profileDir(w.dataDir, DEFAULT_PROFILE), { recursive: true });
+  w.profiles.create({ name: "Work" });
+  assert.equal(await w.profiles.open(DEFAULT_PROFILE), true, "a launch reopens it");
+  assert.equal(w.running, profileDir(w.dataDir, DEFAULT_PROFILE));
+  assert.deepEqual(w.profiles.places({ activeLocal: true }).map((row) => row.id), ["work"], "This computer's own row stands for it");
+  assert.equal(await w.profiles.open("work"), true);
+  assert.equal(await w.profiles.computer(), true);
+  assert.equal(w.running, profileDir(w.dataDir, DEFAULT_PROFILE), "This computer is the profile, never the frozen copy");
+  assert.ok(!w.swaps.includes(w.dataDir), "the frozen copy's server is never started for it");
+  assert.deepEqual(await w.profiles.remove(DEFAULT_PROFILE), { outcome: "gone" });
+  assert.equal(w.profiles.stayed(), DEFAULT_PROFILE);
+});
+
+test("that profile's folder deleted outside this app is never set up again empty: the frozen copy is shown, and the log says why", async (t) => {
+  const w = computer(t, { home: "local", frozen: true, stayed: DEFAULT_PROFILE });
+  assert.equal(await w.profiles.open(DEFAULT_PROFILE), false);
+  assert.equal(existsSync(profileDir(w.dataDir, DEFAULT_PROFILE)), false, "no empty folder in its place");
+  assert.match(w.logs.join("\n"), /no folder any more/);
+  assert.equal(await w.profiles.computer(), true, "This computer falls back to the frozen copy's page");
+  assert.equal(w.running, w.dataDir);
 });

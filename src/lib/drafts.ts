@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAc
 import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import type { BrowserPick } from "../../shared/browser-pick.js";
+import type { ScreenPick } from "../../shared/screen-pick.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -32,7 +33,7 @@ export interface FailedComposerSend {
   mentions?: string[];
   followUp?: FollowUp;
   /** The page parts, browser picks and file comments the send carried; a retry carries the same. */
-  pointed?: Array<PointedItem | BrowserPick>;
+  pointed?: Array<PointedItem | BrowserPick | ScreenPick>;
   /** The ids of the file comments in `pointed`, in their file's list. */
   commentIds?: string[];
 }
@@ -365,6 +366,13 @@ export function leadComposerDraft(id: string, text: string): void {
 
 /** The names of the files a draft holds now, an image still uploading included. */
 export const draftAttachmentNames = (id: string): ReadonlySet<string> => new Set(getDraftAttachments(getStore(), id).flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])));
+/** Puts a starter in the draft: it replaces an empty draft or another starter left as it was, and leads words already typed. */
+export function startComposerDraft(id: string, text: string, starters: readonly string[]): void {
+  const store = getStore(), current = getDraft(store, id);
+  if (current.trim() && !starters.includes(current)) return leadComposerDraft(id, text);
+  markDraftEdited(id);
+  restoreComposerDraft(id, { text, attachments: getDraftAttachments(store, id), channelMode: getDraftChannelMode(store, id) });
+}
 
 export function appendDraftAttachments(id: string, additions: Attachment[]): void {
   if (additions.length === 0) return;

@@ -48,9 +48,10 @@ describe("the composer's round controls", () => {
 });
 
 describe("a bot's bubble finish", () => {
-  it("is a top-lit sheen and three inset half-pixel lines, off on a dark ground", () => {
-    expect(flat).toContain(".bubble-finish { background-image: linear-gradient(rgb(255 255 255 / 0.16), transparent); box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 0.16), inset 0 -0.5px 0 rgb(255 255 255 / 0.16), inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent); }");
-    expect(flat).toContain("@container style(--code-color-scheme: dark) { .bubble-finish { background-image: none; box-shadow: none; } }");
+  it("is flat: one inset half-pixel line, off in Daylight and on a dark ground", () => {
+    expect(flat).toContain(".bubble-finish { box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-ink) 6%, transparent); }");
+    expect(flat).toContain(':root[data-skin="daylight"] .bubble-finish { box-shadow: none; }');
+    expect(flat).toContain("@container style(--code-color-scheme: dark) { .bubble-finish { box-shadow: none; } }");
   });
 });
 

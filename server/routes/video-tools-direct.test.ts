@@ -48,6 +48,16 @@ function setup(cfg: VideoCredentials) {
 const text = (outcome: { body: { text: string } | { error: string } }) => "text" in outcome.body ? outcome.body.text : outcome.body.error;
 
 describe("generate_video on a Gemini key", () => {
+  it("waits out the provider's maintenance interval without ordering the paid clip again", async () => {
+    const t = setup(GEMINI);
+    t.fake.script.steps = [{ http: 503, retryAfter: 45 }, { state: "ACTIVE" }];
+    const outcome = await t.make({ save_as: "owl.mp4" });
+    expect(outcome.status).toBe(201);
+    expect(t.slept).toEqual([45_000]);
+    expect(t.posts()).toHaveLength(1);
+    expect(readFileSync(join(t.folder, "owl.mp4"))).toEqual(FAKE_DIRECT_CLIP);
+  });
+
   it("orders the clip from Gemini with the key saved for voices, waits for its file and saves it, priced from the model's listed rate", async () => {
     const t = setup(GEMINI);
     t.fake.script.steps = [{ state: "PROCESSING" }, { http: 503 }, { state: "ACTIVE" }];

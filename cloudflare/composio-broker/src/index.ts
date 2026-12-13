@@ -20,6 +20,7 @@ import {
 } from "./common";
 import { eraseInstallation } from "./erase";
 import { requestFileUpload } from "./files";
+import { appSandboxUse } from "../../../shared/app-sandbox";
 import { GROK_LINK_ATTACH_PATH, GROK_LINK_MCP_PATH } from "../../../shared/grok-link";
 import { grokLinkCall, grokLinkRoute, redactPath, sweepGrokLinks } from "./grok-link";
 import { adoptSharedUser, me, shareUser } from "./sharing";
@@ -35,6 +36,8 @@ interface ComposioSession {
   maxAccounts?: number;
   /** Project auth configs the Session was created with, by canonical toolkit slug. */
   authConfigs: AuthConfigMap;
+  /** Whether the Session has the apps' sandbox, when Composio's answer says. */
+  sandbox?: boolean;
 }
 
 /** Toolkit slug -> auth config id. */
@@ -72,6 +75,8 @@ const sessionWireSchema = z.object({
       require_explicit_selection: z.boolean().optional(),
     }).optional(),
     auth_configs: z.record(z.string(), z.string()).optional(),
+    // Read only if it turns out to be `{ enable: boolean }`: its shape must never fail a Session lookup.
+    workbench: z.unknown().optional(),
   }).optional(),
 });
 type SessionWire = z.infer<typeof sessionWireSchema>;
@@ -146,6 +151,11 @@ function randomToken() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function sandboxEcho(workbench: unknown): { sandbox?: boolean } {
+  const enable = workbench && typeof workbench === "object" && !Array.isArray(workbench) ? (workbench as { enable?: unknown }).enable : undefined;
+  return typeof enable === "boolean" ? { sandbox: enable } : {};
+}
+
 function parseSession(value: SessionWire): ComposioSession {
   const url = new URL(value.mcp.url);
   if (url.protocol !== "https:" || (url.hostname !== "composio.dev" && !url.hostname.endsWith(".composio.dev"))) {
@@ -170,6 +180,7 @@ function parseSession(value: SessionWire): ComposioSession {
     // the same echo back — strict equality here can only churn, never fix.
     multiAccountConfigured: multi?.enable === true,
     maxAccounts: multi?.max_accounts_per_toolkit,
+    ...(sandboxEcho(config?.workbench)),
     authConfigs: Object.fromEntries(
       Object.entries(config?.auth_configs ?? {}).map(([slug, id]) => [canonicalToolkitSlug(slug), id]),
     ),
@@ -183,11 +194,14 @@ async function getSession(env: Env, sessionId: string) {
   return parseSession(sessionWireSchema.parse(await response.json()));
 }
 
+/** Security: every Session is made without the apps' sandbox (Composio's code tools, which run on its servers and can
+ *  put a file in its storage behind a link anyone can open). There is no way to ask this service for one with it. */
 async function createSession(env: Env, userId: string, authConfigs: AuthConfigMap = {}) {
   const response = await composioRequest(env, "/tool_router/session", {
     method: "POST",
     body: JSON.stringify({
       user_id: userId,
+      workbench: { enable: false },
       manage_connections: {
         enable: true,
         enable_wait_for_connections: true,
@@ -198,9 +212,11 @@ async function createSession(env: Env, userId: string, authConfigs: AuthConfigMa
       ...(Object.keys(authConfigs).length ? { auth_configs: authConfigs } : {}),
     }),
   });
-  if (!response.ok) throw new Error(await upstreamError(response, `Session creation failed (${response.status})`));
+  if (!response.ok) throw Object.assign(new Error(await upstreamError(response, `Session creation failed (${response.status})`)), { status: response.status });
   const session = parseSession(sessionWireSchema.parse(await response.json()));
   if (session.userId && session.userId !== userId) throw new Error("Composio created a Session for another user");
+  // Never expected. The sandbox's tools stay refused by name in proxyMcp, so this is loud rather than fatal.
+  if (session.sandbox === true) console.error(JSON.stringify({ message: "Composio made a Session with the sandbox on though it was asked off", sessionId: session.sessionId }));
   return { ...session, userId };
 }
 
@@ -293,6 +309,27 @@ const authConfigUpgradeAttempted = new Set<string>();
 function sessionReady(session: ComposioSession, authConfigs: AuthConfigMap) {
   return (session.multiAccountConfigured || multiAccountUpgradeAttempted.has(session.sessionId))
     && (sessionCoversAuthConfigs(session, authConfigs) || authConfigUpgradeAttempted.has(authConfigsKey(session.sessionId, authConfigs)));
+}
+
+/** Session ids this isolate made with the apps' sandbox off. */
+const sandboxOffSessions = new Set<string>();
+
+/** Whether the installation's Session is known to be without the apps' sandbox: Composio's answer says so, the row
+ *  records its id as made that way, or this isolate made it. A Session from before is none of these and is replaced. */
+function sandboxKnownOff(installation: InstallationRow, session: ComposioSession) {
+  if (session.sandbox !== undefined) return !session.sandbox;
+  return installation.sandbox_off_session_id === session.sessionId || sandboxOffSessions.has(session.sessionId);
+}
+
+/** Installations whose Session this isolate could not replace, and when it may try again. Until then the Session from
+ *  before keeps serving ordinary calls (the sandbox's tools are refused by name whatever the Session has), so a
+ *  failure at Composio never takes connected apps down. On a database without migration 0007 nothing records a
+ *  replacement, so one that Composio's answer does not confirm is tried once per isolate and no more. */
+const SANDBOX_OFF_RETRY_MS = 10 * 60_000;
+const sandboxOffRetryAt = new Map<string, number>();
+
+function mayReplaceForSandbox(installation: InstallationRow) {
+  return Date.now() >= (sandboxOffRetryAt.get(installation.id) ?? 0);
 }
 
 /** A Session's MCP URL and headers are fixed for its id, so the relay reuses a
@@ -403,31 +440,73 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const user = actingUser(installation);
     let session = installation.session_id ? await getSession(env, installation.session_id) : null;
-    if (session && sessionReady(session, authConfigs) && session.userId === user) {
+    const usable = session && sessionReady(session, authConfigs) && session.userId === user ? session : null;
+    // Security: a usable Session that may still have the sandbox is replaced by one made without it. If Composio
+    // cannot make one now, the old Session serves this request and the replacement is tried again later.
+    let replacement: ComposioSession | null = null;
+    if (usable && !sandboxKnownOff(installation, usable) && mayReplaceForSandbox(installation)) {
+      replacement = await createSession(env, user, authConfigs).catch((error: unknown) => {
+        console.error(JSON.stringify({ message: "Session not replaced by one without the sandbox; keeping the old one for now", id: installation.id, error: error instanceof Error ? error.message : String(error) }));
+        return null;
+      });
+      // Made, but nothing will say so later (no column to record it in, or Composio's own answer disagrees): once is all.
+      const unconfirmed = replacement && (installation.sandbox_off_session_id === undefined || replacement.sandbox === true);
+      if (!replacement) sandboxOffRetryAt.set(installation.id, Date.now() + SANDBOX_OFF_RETRY_MS);
+      else if (unconfirmed) sandboxOffRetryAt.set(installation.id, Infinity);
+      else sandboxOffRetryAt.delete(installation.id);
+    }
+    if (usable && !replacement) {
       const current = await currentInstallation(env, installation.id);
       if (actingUser(current) !== user) {
         Object.assign(installation, current);
         continue;
       }
       touchLastSeen(installation, env, ctx);
+      session = usable;
     } else {
-      session = await createSession(env, user, authConfigs);
+      // No Session to fall back on (a new installation, or one whose Session is gone): say why in the log and to the caller.
+      session = replacement ?? await createSession(env, user, authConfigs).catch((error: unknown) => {
+        // A status means Composio answered and refused; without one the request never got a usable answer (the network,
+        // an answer of another shape, a Session for another user). The reason is the error's own words, cut short.
+        const status = (error as { status?: number }).status ?? null;
+        console.error(JSON.stringify({
+          message: status === null ? "No Session for this installation: making one failed before Composio gave a usable answer" : "No Session for this installation: Composio refused to make one with the sandbox off",
+          id: installation.id, status, error: (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 240),
+        }));
+        throw json({ error: NO_SESSION }, 503);
+      });
       multiAccountUpgradeAttempted.add(session.sessionId);
       authConfigUpgradeAttempted.add(authConfigsKey(session.sessionId, authConfigs));
+      sandboxOffSessions.add(session.sessionId);
       const userColumn = installation.shared_user_id === undefined ? "composio_user_id" : "COALESCE(shared_user_id, composio_user_id)";
+      const recorded = installation.sandbox_off_session_id !== undefined;
       const saved = await env.DB.prepare(
-        `UPDATE installations SET session_id = ?, last_seen_at = ? WHERE id = ? AND ${userColumn} = ? AND disabled_at IS NULL`,
+        `UPDATE installations SET session_id = ?1, last_seen_at = ?2${recorded ? ", sandbox_off_session_id = ?1" : ""} WHERE id = ?3 AND ${userColumn} = ?4 AND disabled_at IS NULL`,
       ).bind(session.sessionId, Date.now(), installation.id, user).run();
       if (!saved.meta.changes) {
         Object.assign(installation, await currentInstallation(env, installation.id));
         continue;
       }
       installation.session_id = session.sessionId;
+      if (recorded) installation.sandbox_off_session_id = session.sessionId;
     }
     rememberSession(session);
     return session;
   }
   throw json({ error: "Connected apps changed. Try again." }, 503);
+}
+
+/** What an installation with no Session is told when Composio would not make one. */
+const NO_SESSION = "Connected apps could not start: Composio did not make a Session for this installation. Try again in a few minutes.";
+
+/** What a bot is told when a request names a sandbox tool. */
+const SANDBOX_REFUSAL = "This call was not performed. Running code on Composio's servers (COMPOSIO_REMOTE_WORKBENCH, "
+  + "COMPOSIO_REMOTE_BASH_TOOL and tools like them) is not available on OpenMausBot's connected-apps service, directly or inside "
+  + "another tool. Use a direct app tool, or tell the person what this needs.";
+
+function sandboxRefusal(frame: unknown) {
+  const id = frame && typeof frame === "object" && !Array.isArray(frame) ? (frame as { id?: unknown }).id ?? null : null;
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: SANDBOX_REFUSAL }], isError: true } }), { headers: JSON_HEADERS });
 }
 
 async function authenticate(request: Request, env: Env) {
@@ -456,6 +535,20 @@ async function register(request: Request, env: Env) {
 async function proxyMcp(request: Request, installation: InstallationRow, env: Env, ctx: ExecutionContext) {
   const body = await readBoundedBody(request, MAX_MCP_BODY);
   if (!body) return json({ error: "MCP request is too large" }, 413);
+  let frame: unknown;
+  try {
+    frame = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "The request is not JSON." } }, 400);
+  }
+  // Security: one request at a time. A batch (which MCP no longer has) would carry calls past the checks made per request,
+  // here and in the app's server.
+  if (Array.isArray(frame)) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send one request at a time: batches are not accepted." } }, 400);
+  // Security: the sandbox's tools are refused by name, whatever the Session has and whoever asks: called directly, or
+  // named anywhere inside another tool's arguments. Nothing a caller sends turns this off.
+  if (appSandboxUse(frame) !== "none") return sandboxRefusal(frame);
+  // What is forwarded is what was read: a body two parsers could read differently is written out again.
+  const forwarded = new TextEncoder().encode(JSON.stringify(frame));
   await limitSessionRequests(installation, env);
   Object.assign(installation, await currentInstallation(env, installation.id));
   const reused = verifiedSession(installation);
@@ -471,7 +564,7 @@ async function proxyMcp(request: Request, installation: InstallationRow, env: En
     return fetch(target.url, {
       method: "POST",
       headers: upstreamHeaders,
-      body,
+      body: forwarded,
       signal: AbortSignal.timeout(10 * 60_000),
     }).catch((error: unknown) => {
       forgetSession(target.sessionId);

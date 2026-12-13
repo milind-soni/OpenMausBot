@@ -132,6 +132,7 @@ describe("what the app may do", () => {
     ["POST", "/api/threads/th_1/respond"],
     ["GET", "/api/search"],
     ["GET", "/api/bots/bot_123/skills"],
+    ["GET", "/api/bots/bot_123/quick-actions"],
     ["POST", "/api/attachments"],
     ["GET", "/api/attachments/avatar-123.webp"],
     ["GET", "/api/attachments/voice-note-1.mp3"],
@@ -297,6 +298,20 @@ describe("what it may not", () => {
       ["GET", "/api/bots/bot_123/../skills"],
       ["GET", "/api/skills"],
       ["POST", "/api/skills/library"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("reads a bot's quick actions and nothing else under them", () => {
+    expect(ask("GET", "/api/bots/bot_123/quick-actions", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["POST", "/api/bots/bot_123/quick-actions"],
+      ["PUT", "/api/bots/bot_123/quick-actions"],
+      ["DELETE", "/api/bots/bot_123/quick-actions"],
+      ["GET", "/api/bots/bot_123/quick-actions/0"],
+      ["GET", "/api/bots/bot_123/../quick-actions"],
+      ["GET", "/api/quick-actions"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
