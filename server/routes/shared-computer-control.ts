@@ -10,7 +10,7 @@ const leaseBodySchema = z.object({
 
 export interface SharedComputerControlRouteDeps {
   enabled(): boolean;
-  computerRefusal(): string | null;
+  computerRefusal(): string | null | undefined;
   control: Pick<SharedComputerControl, "acquire" | "release" | "renew">;
 }
 
