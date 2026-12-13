@@ -10,6 +10,8 @@ describe("personOnly", () => {
       "Which mailbox do you mean, the office one or the shop?",
       "Which login should I use for the supplier portal?",
       "Which Gmail or Outlook account should I send from?",
+      "Should I wire the money?",
+      "Should I transfer the funds to the supplier?",
       "Welches E-Mail-Konto soll ich verbinden?",
       "Welches Postfach meinst du?",
       "Welchen Login soll ich für das Portal nehmen?",
@@ -41,6 +43,7 @@ describe("outwardOnly", () => {
       "Should I call IT support?",
       "Should I call the it team?",
       "Should I call it support?",
+      "Should I, after checking the final figures with the finance team and confirming the address with our contact, send the report to the client?",
     ]) expect(outwardOnly(question), question).toBe(true);
   });
 

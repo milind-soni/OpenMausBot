@@ -14,6 +14,9 @@ const PERSON_ONLY = new RegExp([
   "sign(?:ed|ing)?[- ]?(?:in|on)", "log(?:ged|ging)?[- ]?in", "login", "2fa", "two[- ]factor", "one[- ]time (?:code|password)", "otp\\b",
   "verification code", "security code", "captcha", "passkey", "password", "passcode", "secret", "api[- ]?key", "access token",
   "credential", "pay\\b", "pays\\b", "paying", "payment", "purchas", "buy\\b", "buying", "credit card", "card details",
+  "wire (?:the |some |any |our |your |his |her |their )?(?:money|funds|payment|cash)",
+  "(?:transfer|send|remit)(?:s|ing)? (?:the |some |any |our |your |his |her |their )?(?:money|funds|payment|cash)",
+  "(?:wire|bank) transfer", "überweis",
   "(?:your|their) (?:own )?accounts?\\b", "connect your", "anmeld", "einlogg", "passwort", "kennwort", "zugangsdaten", "schlüssel",
   "bezahl", "zahlung", "kaufen", "kreditkarte", "(?:ihr|dein)(?:em|en|e)? konto",
   "which (?:of (?:your|their|his|her) )?(?:(?!of |the )[\\w-]+ ){0,3}[\\w-]*(?:accounts?|mailbox(?:es)?|inbox(?:es)?|logins?)\\b",
@@ -38,7 +41,7 @@ const REACHING_OUT = `send|sends|sending|reply|replies|respond|forward|post|twee
 // or reaching someone outside the app with a send, a post or a call. English and German stems; the wording, the format
 // and the scope of work a bot settles for itself are not here.
 const OUTWARD_ONLY = new RegExp([...MAKING_PUBLIC,
-  "(?:may|can|could|should|shall|(?:do you )?want me to|would you (?:like (?:me )?to|prefer (?:me )?to|mind if (?:i|we))|(?:is it|would it be) (?:ok|okay|alright|fine) (?:to|if (?:i|we))|darf ich|soll ich|kann ich|könnte ich|möchtest du(?:, dass)? ich|wäre es (?:ok|okay|in ordnung),? (?:wenn ich|zu))\\b[^.?!]{0,80}?"
+  "(?:may|can|could|should|shall|(?:do you )?want me to|would you (?:like (?:me )?to|prefer (?:me )?to|mind if (?:i|we))|(?:is it|would it be) (?:ok|okay|alright|fine) (?:to|if (?:i|we))|darf ich|soll ich|kann ich|könnte ich|möchtest du(?:, dass)? ich|wäre es (?:ok|okay|in ordnung),? (?:wenn ich|zu))\\b[^.?!]*?"
     + `\\b(?:${REACHING_OUT})\\b`,
 ].map((stem) => `\\b${stem}`).join("|"), "iu");
 

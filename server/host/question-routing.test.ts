@@ -117,6 +117,19 @@ describe("below Full access a question asked with an ask tool", () => {
     expect(hooked.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" })).toBeUndefined();
   });
 
+  it("keeps an MCP elicitation form and a payment request on the person's card", () => {
+    const w = world({ delegates: true });
+    w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    const form = { botId: "dachs", threadId: "work", question: "Which format?", asks: [{ question: "Which format?", options: [] }] };
+    expect(w.routing.notAsked({ ...form, level: "ask", tool: "mcp__notion" })).toBeUndefined();
+    expect(w.routing.notAsked({ ...form, level: "full", tool: "mcp__notion" })).toBeUndefined();
+    expect(w.routing.notAsked({ ...form, level: "ask", tool: "mcp" })).toBeUndefined();
+    expect(w.routing.notAsked({ ...form, level: "full", tool: "ask_user" })).not.toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Should I wire the money?" })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask",
+      question: "Should I, after checking the final figures with the finance team and confirming the address with our contact, send the report to the client?" })).toBeUndefined();
+  });
+
   it("reaches the person when the bot that handed the work on is the asker, has ended, waits on a question or a card itself, or already answered this work once, and in a turn driven from the far side", () => {
     const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
     const itself = world({ delegates: true });
@@ -410,6 +423,14 @@ describe("a Chief's answer, for the person, to a question a teammate asks them",
       threadRef: { botId: "dachs", threadId: "chat", title: "Dachs" } })]);
   });
 
+  it("counts against the work once the turn took it, so a later question in the same work still reaches the person", async () => {
+    const w = world({ live: ["req-p"] });
+    const node = w.node({ id: "as_person", threadId: "chat", status: "running" });
+    asks(w, "chat");
+    expect(await answer(w, "chat")).toMatchObject({ outcome: "injected" });
+    expect(w.recorded).toEqual([{ id: node.id, botId: "fuchs" }]);
+  });
+
   it("leaves to the usual thread rules a thread with no live question, one only the person can answer, an archived one and one the Chief opened", async () => {
     const idle = world();
     asks(idle, "chat");
@@ -439,6 +460,7 @@ describe("a Chief's answer, for the person, to a question a teammate asks them",
     expect(await answer(w, "chat")).toMatchObject({ outcome: "failed", detail: `Dachs's question "${QUESTION}" was answered or closed meanwhile; nothing was sent` });
     expect(w.rows("chat")[0]!.card!.answered).toBeUndefined();
     expect(w.rows("inbox")).toEqual([]);
+    expect(w.recorded).toEqual([]);
   });
 
   it("lists the questions teammates wait on the person for, leaving out threads the Chief opened, archived ones and ones it may not read", () => {

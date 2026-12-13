@@ -78,10 +78,11 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   }
 
   /** Security: outside-origin, private-chat, person-only, and (below Full access) outward-authorization questions stay on the person's card; fail closed on read errors. */
-  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[] }): string | undefined {
+  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[]; tool?: string }): string | undefined {
     const offered = input.asks?.flatMap((ask) => ask.options.flatMap((option) => [option.label, option.description ?? ""])) ?? [];
     const words = [input.question, ...(input.asks?.map((ask) => ask.question) ?? []), ...offered];
-    if (input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1 || words.some(personOnly)) return undefined;
+    // Security: an MCP elicitation form reads its answer back into the server's own schema, so an instruction is never an answer for it.
+    if (input.tool === "mcp" || input.tool?.startsWith("mcp__") || input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1 || words.some(personOnly)) return undefined;
     let who = "your requester";
     try {
       const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
@@ -220,6 +221,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     }
     const settled = store.messagesFor(threadId).find((one) => one.id === row.id)?.card;
     if (settled) store.patchMessage(threadId, row.id, { card: { ...settled, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
+    const waiting = deps.active().find((node) => node.threadId === threadId && node.botId === target.id && node.status === "running");
+    if (waiting) deps.recordBotAnswer(waiting.id, sender.id);
     store.appendMessage(input.senderThreadId, { role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },
       tool: { name: serverLine(conversationLanguage(input.senderThreadId), "server.teammates.answeredForPerson", { name: target.name }), ok: true, output: question.slice(0, 400) },
       threadRef: { botId: target.id, threadId, title: task.title } });
