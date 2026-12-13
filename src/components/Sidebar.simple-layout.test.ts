@@ -59,6 +59,7 @@ import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { SidebarSearchPill } from "./SidebarSimpleTop";
 import { SidebarInboxButton } from "./SidebarInboxRow";
+import { ViewHistoryButtons } from "./ViewHistoryButtons";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { closeEdges, readEdgePull, setEdgePin } from "@/lib/edge-pull";
 import { KeepOpen } from "./EdgePull";
@@ -299,7 +300,7 @@ describe("Simple-mode sidebar layout", () => {
     const top = (tree: ReactElement<Props>[]) => nodes(tree.find((node) => node.props["data-sidebar-top-buttons"] !== undefined)!.props.children);
     const rows = (tree: ReactElement<Props>[]) => tree.filter((node) => node.type === GroupListItem).map((node) => (node.props.group as Group).id);
     const simple = render().tree;
-    expect(top(simple).map((node) => node.type).slice(0, 2), "Keep open, then Inbox").toEqual([KeepOpen, SidebarInboxButton]);
+    expect(top(simple).map((node) => node.type).slice(0, 3), "Keep open, then Back and Forward, then Inbox").toEqual([KeepOpen, ViewHistoryButtons, SidebarInboxButton]);
     expect(rows(simple)).toEqual(["hub", "room"]);
     fixture.values = [];
     fixture.advanced = true;
