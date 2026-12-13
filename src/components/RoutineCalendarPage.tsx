@@ -107,7 +107,7 @@ export type EventSeed = {
   description?: string;
   resultsThreadId?: string | null;
   target?: RoutineTarget;
-  groupId?: string;
+  groupId?: string; /** The bots picked from the @ list for `description`, when it was written in the composer. */ mentions?: string[];
   /** Dropped on an engine's reset marker: it runs when that limit resets, not at `at`. */
   limitReset?: { engine: string };
   anchor?: { x: number; y: number };
@@ -346,7 +346,7 @@ export function EventEditor({
   const rooms = state.groups.filter(roomCanRunGoal);
   const selectedRoom = rooms.find((group) => group.id === groupId);
   const roomMembers = selectedRoom ? activeRoomMembers(selectedRoom, state.bots) : bots;
-  const isRoomGoal = kind === "routine" && routineTarget === "room-goal"; const isRoomMessage = kind === "routine" && routineTarget === "room-message", isRoomTarget = isRoomGoal || isRoomMessage;
+  const isRoomGoal = kind === "routine" && routineTarget === "room-goal"; const isRoomMessage = kind === "routine" && routineTarget === "room-message", isRoomTarget = isRoomGoal || isRoomMessage; const ownerBotId = isRoomMessage && selectedRoom && !roomMembers.some((bot) => bot.id === botIds[0]) ? preferredRoomLead(selectedRoom, state.bots, botIds[0])?.id ?? "" : botIds[0] ?? "";
   const allowsSameConversation = routineTarget === "bot" && recurrence !== "limit_reset";
   const showSameConversation = kind === "routine" && allowsSameConversation && recurrence !== "none";
   // The lent computer is offered only where it can work, and never to a routine that keeps one conversation.
@@ -476,7 +476,8 @@ export function EventEditor({
           name,
           prompt: description,
           target: routineTarget,
-          botId: lockedBotId ?? botIds[0] ?? "",
+          botId: isRoomMessage ? ownerBotId : lockedBotId ?? botIds[0] ?? "",
+          ...(routineTarget !== "bot" && existingRoutine?.botIds?.length ? { botIds: [] } : {}), ...(isRoomMessage && !existingRoutine && description === seed.description && seed.mentions?.length ? { mentions: seed.mentions } : {}),
           groupId: routineTarget !== "bot" && groupId ? groupId : null,
           runOn: routineTarget !== "bot" ? "maus" : runOn,
           ...(modelChanged ? { modelSelection: selectedModel } : {}),
@@ -526,7 +527,7 @@ export function EventEditor({
     && (kind === "call"
       ? botIds.length > 0
       : routineTarget !== "bot"
-        ? (isRoomGoal ? !groupId || selectedRoom : Boolean(selectedRoom)) && botIds[0] && roomMembers.some((bot) => bot.id === botIds[0])
+        ? (isRoomGoal ? !groupId || selectedRoom : Boolean(selectedRoom)) && ownerBotId && roomMembers.some((bot) => bot.id === ownerBotId)
         : botIds.length > 0)
     && !intervalInvalid
     && !intervalDaysInvalid
@@ -1429,16 +1430,16 @@ export function PausedList({
   );
 }
 
-export function RoutineEditor({ routine, bots, lockedBotId, initialBotId, initialTarget, initialGroupId, initialDescription, onSavedRoutine,
+export function RoutineEditor({ routine, bots, lockedBotId, initialBotId, initialTarget, initialGroupId, initialDescription, initialMentions, onSavedRoutine,
   defaultRunOn, plain, routinesOnly,
   onClose,
 }: {
   routine?: Routine; bots: Bot[];
-  lockedBotId?: string; initialBotId?: string; initialTarget?: RoutineTarget; initialGroupId?: string; initialDescription?: string;
+  lockedBotId?: string; initialBotId?: string; initialTarget?: RoutineTarget; initialGroupId?: string; initialDescription?: string; initialMentions?: string[];
   defaultRunOn?: RoutineRunOn; plain?: boolean; routinesOnly?: boolean;
   onClose: () => void;
   onSavedRoutine?: (routine: Routine) => void;
 }) {
   const at = routine?.schedule.type === "once" ? routine.schedule.at : routine?.schedule.type === "daily" ? atLocalTime(Date.now(), routine.schedule.time) : routine?.schedule.type === "interval" ? routine.schedule.anchorAt : routine?.schedule.type === "cron" ? routine.nextRunAt ?? nextHour() : nextHour();
-  return <EventEditor seed={{ kind: "routine", at, durationMinutes: routine?.durationMinutes ?? 30, botIds: lockedBotId ? [lockedBotId] : routine ? [routine.botId] : initialBotId ? [initialBotId] : bots.length === 1 ? [bots[0]!.id] : [], routine, target: initialTarget, groupId: initialGroupId, description: initialDescription }} bots={bots} lockedBotId={lockedBotId} defaultRunOn={defaultRunOn} plain={plain} routinesOnly={routinesOnly} onClose={onClose} onSavedCall={() => {}} onSavedRoutine={onSavedRoutine} />;
+  return <EventEditor seed={{ kind: "routine", at, durationMinutes: routine?.durationMinutes ?? 30, botIds: lockedBotId ? [lockedBotId] : routine ? [routine.botId] : initialBotId ? [initialBotId] : bots.length === 1 ? [bots[0]!.id] : [], routine, target: initialTarget, groupId: initialGroupId, description: initialDescription, mentions: initialMentions }} bots={bots} lockedBotId={lockedBotId} defaultRunOn={defaultRunOn} plain={plain} routinesOnly={routinesOnly} onClose={onClose} onSavedCall={() => {}} onSavedRoutine={onSavedRoutine} />;
 }

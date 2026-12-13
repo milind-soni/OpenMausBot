@@ -569,7 +569,7 @@ export function Composer({
     }
     if (typedScheduleText !== null) {
       if (attachments.length > 0) dispatch({ type: "error", message: t("routines.editor.roomMessageAttachments") });
-      else setScheduleOpen(true);
+      else { stopDictation(); setScheduleOpen(true); }
       return;
     }
     if (
@@ -982,7 +982,7 @@ export function Composer({
         </div>
         </div>
       </div>
-      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && createPortal(<Suspense fallback={null}><RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); setScheduleOpen(false); }} /></Suspense>, document.body)}
+      <div className="pointer-events-auto">{approvalDialogs}</div>{threadCommandDialog}{scheduleOpen && group && createPortal(<Suspense fallback={null}><RoomMessageSchedule group={group} members={members ?? []} bots={bots} description={typedScheduleText ?? ""} mentions={picks.ids(typedScheduleText ?? "")} onClose={() => setScheduleOpen(false)} onSaved={() => { editText(""); picks.clear(); setScheduleOpen(false); }} /></Suspense>, document.body)}
     </div>
   );
 }

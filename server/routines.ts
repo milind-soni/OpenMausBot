@@ -60,7 +60,7 @@ export interface Routine extends RoutineTroubleCode {
   prompt: string;
   target: RoutineTarget;
   botId: string; /** Every bot it runs for, `botId` first, when more than one (routine-lanes.ts). */ botIds?: string[];
-  groupId?: string;
+  groupId?: string; /** A room message's picks from the @ list, so a name several bots share reaches the one meant (shared/room-mentions.ts). */ mentions?: string[];
   runOn: RoutineRunOn; /** May use the person's lent computer on their own server; off unless they saved it on. */ useLentComputer?: true;
   enabled: boolean;
   schedule: RoutineSchedule;
@@ -166,7 +166,7 @@ export interface RoutineInput {
   prompt: string;
   target?: RoutineTarget;
   botId: string; /** Bots it runs for, `botId` always first. Omitted on an update, they stay (a new `botId` alone takes its old bot's place); null, an empty list or a list of `botId` alone clears the others, and a list of another bot alone adds it. */ botIds?: string[] | null;
-  groupId?: string | null;
+  groupId?: string | null; /** A room message's picks from the @ list. Null clears them; omission keeps them, unless the words change. */ mentions?: string[] | null;
   runOn?: RoutineRunOn; useLentComputer?: boolean;
   enabled?: boolean;
   schedule: RoutineScheduleInput;
@@ -204,7 +204,7 @@ export interface RoutineManagerOptions {
   emit?: (payload: Record<string, unknown>) => void;
   botState: (botId: string) => "ready" | "busy" | "missing"; /** Whether the bot is here to take a run (botState is not "missing"), without counting its busy threads. */ botPresent?: (botId: string) => boolean; /** The bot works on its team's computer, which every one of its turns uses. */ teamComputer?: (botId: string) => boolean;
   /** Why this bot takes no runs now (or not `run`), in the person's words; null when it does. */ pausedText?: (botId: string, run?: RoutineRun) => string | null; /** The person paused this bot: its runs are let go quietly, not failed into To review. */ held?: (botId: string) => boolean; /** A reached usage cap (host/usage-cap-gate.ts): `capSkip` for a scheduled occurrence, which is counted on one `missed` row per cap and period and never switches the routine off; `capText` for a run already queued. */ capSkip?: (botId: string, routineId: string) => { behind: string; resetsAt: number; words(count: number): RoutineLine } | null; capText?: (botId: string, trigger: RoutineRunTrigger) => string | null;
-  goalState?: (groupId: string | undefined, coordinatorBotId: string) => "ready" | "busy" | "missing";
+  goalState?: (groupId: string | undefined, coordinatorBotId: string, target?: RoutineTarget) => "ready" | "busy" | "missing";
   createTask: (botId: string, title: string, run?: RoutineRun) => { threadId: string } | null;
   joinConversation?: (run: RoutineRun) => string | null;
   createGoalTask?: (groupId: string, title: string) => { threadId: string } | null;
@@ -230,7 +230,7 @@ export interface RoutineManagerOptions {
     coordinatorBotId: string,
     runId: string,
     onDispatchError: (message: string) => void,
-    target: RoutineTarget,
+    target: RoutineTarget, mentions?: string[],
   ) => Promise<void>;
   interruptTurn?: (botId: string, threadId: string) => Promise<void>;
   interruptGoal?: (
@@ -571,7 +571,7 @@ export class RoutineManager {
       prompt: patch.prompt ?? routine.prompt,
       target: patch.target ?? routine.target,
       botId: patch.botId ?? routine.botId, botIds: updatedRoutineBots(routine, patch),
-      groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId,
+      groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId, mentions: Object.hasOwn(patch, "mentions") ? patch.mentions : patch.prompt != null && patch.prompt !== routine.prompt ? null : routine.mentions,
       runOn: patch.runOn ?? routine.runOn, useLentComputer: Object.hasOwn(patch, "useLentComputer") && !request ? patch.useLentComputer : routine.useLentComputer, // Security: a chat card never changes it.
       enabled: patch.enabled ?? routine.enabled,
       schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
@@ -612,7 +612,7 @@ export class RoutineManager {
         updatedAt: Math.max(now, routine.updatedAt + 1),
       });
       if (patch.enabled !== undefined) delete routine.heldFor;
-      for (const key of ["botIds", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
+      for (const key of ["botIds", "mentions", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (!clean.checks) delete routine.checks;
       if (!clean.script) delete routine.script;
@@ -1120,7 +1120,7 @@ export class RoutineManager {
         try { this.save(); } catch (error) { Object.assign(run, { status: "queued", startedAt: undefined } satisfies Partial<RoutineRun>); throw error; }
         this.emitRun(run); closeSaves(); // the handoff yields: the start's write carried the pass's waiting marks, and later ones land at the pass's end
         try {
-          const prompt = run.prompt ?? this.routines.find((r) => r.id === run.routineId)?.prompt;
+          const prompt = run.prompt ?? owner?.prompt;
           if (!prompt) {
             this.failThread(task.threadId, "The routine was deleted before it could start", { cause: "refused" });
             continue;
@@ -1138,7 +1138,7 @@ export class RoutineManager {
               run.botId,
               run.id,
               (message) => this.failThread(task.threadId, message, { cause: "refused" }),
-              run.target,
+              run.target, owner?.mentions,
             );
           } else {
             await this.options.startTurn(
@@ -1252,6 +1252,7 @@ export class RoutineManager {
       if (event.cost != null) run.cost = (run.cost ?? 0) + event.cost;
       if (event.denials?.length) run.denials = [...new Set([...(run.denials ?? []), ...event.denials])];
       if (!event.ok) { Object.assign(run, runLineFields("error", routineFailure(run.error, event.stopReason), undefined, run.botId)); this.failureFacts.set(run.id, { ...this.failureFacts.get(run.id), stopReason: event.stopReason }); }
+      if (run.status === "waiting" && run.attention === ROUTINE_HANDOFF_WAIT && run.threadId && this.options.hasPendingDelegations?.(run.threadId) !== true) { if (run.error) { this.settleFailure(run, run.error, { ...this.failureFacts.get(run.id) }); return cloneRun(run); } Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>); }
       this.saveLater(); this.emitRun(run); return cloneRun(run);
     }
     // A room goal's orchestrator owns its result (finishGoalRun); a member's completion is intermediate.
@@ -1362,8 +1363,7 @@ export class RoutineManager {
 
   finishRoomMessageRun(runId: string, cancelled = false, failure?: string): RoutineRun | null {
     const run = this.runs.find((candidate) => candidate.id === runId && candidate.target === "room-message" && ["running", "waiting"].includes(candidate.status)); if (!run) return null; if (failure) Object.assign(run, runLineFields("error", failure, undefined, run.botId));
-    if (cancelled) Object.assign(run, { status: "cancelled", attention: undefined, finishedAt: this.now(), error: "The scheduled room message was stopped" } satisfies Partial<RoutineRun>); else if (run.error) { this.settleFailure(run, run.error, { ...this.failureFacts.get(run.id) }); return cloneRun(run); }
-    else Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
+    if (cancelled) Object.assign(run, { status: "cancelled", attention: undefined, finishedAt: this.now(), error: "The scheduled room message was stopped" } satisfies Partial<RoutineRun>); else if (run.error) { this.settleFailure(run, run.error, { ...this.failureFacts.get(run.id) }); return cloneRun(run); } else if (run.threadId && this.options.hasPendingDelegations?.(run.threadId) === true) this.wait(run, ROUTINE_HANDOFF_WAIT); else Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
     this.saveLater(); this.emitRun(run); queueMicrotask(() => this.tickInBackground()); return cloneRun(run);
   }
   /** Timed from when it began, so a later occurrence can tell a wait that went unanswered. */
@@ -1406,8 +1406,7 @@ export class RoutineManager {
     return target.target === "bot" && this.options.botPresent ? !this.options.botPresent(target.botId) : this.targetState(target) === "missing";
   }
   private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
-    if (target.target !== "bot") return this.options.goalState?.(target.groupId, target.botId) ?? "missing";
-    return this.options.botState(target.botId);
+    if (target.target !== "bot") return this.options.goalState?.(target.groupId, target.botId, target.target) ?? "missing"; return this.options.botState(target.botId);
   }
   private missingTargetMessage(target: RoutineTarget): string { return target === "room-goal" ? "The assigned room or coordinator no longer exists" : target === "room-message" ? "The assigned room or responder no longer exists" : "The assigned bot no longer exists";
   }

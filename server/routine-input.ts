@@ -9,6 +9,7 @@ import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection }
 import { jsonWithin, scanScript, SCRIPT_ARGS_BYTES, scriptSha256, type RoutineScriptInput } from "./routine-script.ts";
 import { scriptsRefused } from "./routine-script-place.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
+import { parseMentionPicks } from "../shared/room-mentions.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
@@ -149,6 +150,8 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
   const computer = routineComputer(input.computer, { target, runOn });
   const botIds = cleanRoutineBots(botId, input.botIds);
+  const mentions = target === "room-message" ? parseMentionPicks(input.mentions) : undefined;
+  if (mentions === null) throw new Error("The bots picked from the @ list could not be read");
   if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   if (script && botIds) throw userErrorThrown("serverError.routine.script");
   if (creating && input.sameConversation === undefined) sameConversation = keepsOneConversationByDefault({ target, schedule, useLentComputer, botIds, deliver: input.deliver });
@@ -159,6 +162,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
     botId,
     ...(botIds ? { botIds } : {}),
     groupId: roomTarget && groupId ? groupId : undefined,
+    ...(mentions?.length ? { mentions } : {}),
     runOn,
     ...(useLentComputer ? { useLentComputer: true as const } : {}),
     enabled: input.enabled !== false,

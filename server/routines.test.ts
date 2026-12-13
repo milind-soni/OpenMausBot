@@ -49,6 +49,7 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
     runId: string;
     onDispatchError: (message: string) => void;
     target: "room-goal" | "room-message";
+    mentions?: string[];
   }> = [];
   const runOns: string[] = [];
   const triggerSources: string[] = [];
@@ -85,8 +86,8 @@ function harness(start = new Date(2026, 7, 17, 8, 0, 0).getTime()) {
       triggerSources.push(triggerSource);
       runIds.push(runId);
     },
-    startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target) => {
-      startedGoals.push({ groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target: target as "room-goal" | "room-message" });
+    startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target, mentions) => {
+      startedGoals.push({ groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target: target as "room-goal" | "room-message", mentions });
     },
     interruptTurn: async (botId, threadId) => {
       interruptedTurns.push({ botId, threadId });
@@ -2962,6 +2963,19 @@ describe("RoutineManager", () => {
     expect(h.manager.create(base)).toMatchObject({ target: "room-message", groupId: "room-1", runOn: "maus" });
   });
 
+  it("keeps a scheduled message's picked bots and hands them to its start, until its words change", async () => {
+    const h = harness();
+    const base = { name: "Standup", prompt: "@Alex Share today's plan", target: "room-message" as const, botId: "chief-1", groupId: "room-1", schedule: { type: "daily" as const, time: "09:00", weekdays: [1] } };
+    const routine = h.manager.create({ ...base, mentions: ["alex-2"] });
+    expect(routine.mentions).toEqual(["alex-2"]);
+    h.manager.runNow(routine.id); await h.manager.tick();
+    expect(h.startedGoals[0]).toMatchObject({ target: "room-message", prompt: base.prompt, mentions: ["alex-2"] });
+    expect(h.manager.update(routine.id, { name: "Standup note" })?.mentions).toEqual(["alex-2"]);
+    expect(h.manager.update(routine.id, { prompt: "@Alex Share the plan" })?.mentions).toBeUndefined();
+    expect(() => h.manager.create({ ...base, mentions: ["not an id"] })).toThrow(/@ list/);
+    expect(h.manager.create({ ...base, target: "bot", mentions: ["alex-2"] }).mentions).toBeUndefined();
+  });
+
   it("settles a scheduled room message only after the whole room round", async () => {
     const h = harness();
     const routine = h.manager.create({ name: "Standup", prompt: "@everyone Share today's plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
@@ -2986,6 +3000,18 @@ describe("RoutineManager", () => {
     h.manager.handleRuntimeEvent({ eventId: "failed", provider: "fake", threadId: "goal-thread-1", createdAt: new Date().toISOString(), type: "turn.completed", ok: false, stopReason: "refusal" });
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
     expect(h.manager.finishRoomMessageRun(run.id)).toMatchObject({ status: "failed" });
+  });
+
+  it("keeps a scheduled room message open until delegated room work settles", async () => {
+    const h = harness();
+    let pending = true;
+    h.options.hasPendingDelegations = () => pending;
+    const routine = h.manager.create({ name: "Standup", prompt: "Share the plan", target: "room-message", botId: "chief-1", groupId: "room-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const run = h.manager.runNow(routine.id)!; await h.manager.tick();
+    expect(h.manager.finishRoomMessageRun(run.id)).toMatchObject({ status: "waiting" });
+    pending = false;
+    h.manager.handleRuntimeEvent({ eventId: "settled", provider: "fake", threadId: "goal-thread-1", createdAt: new Date().toISOString(), type: "turn.completed", ok: true });
+    expect(h.manager.listRuns()[0]).toMatchObject({ status: "completed" });
   });
 
   it("queues a timed room message behind a busy room, then starts exactly one round", async () => {

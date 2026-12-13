@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
 import { getDraft, getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
+import { mentionPicksFor } from "@/lib/mention-picks";
 import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
@@ -455,6 +456,24 @@ describe("the / menu in the composer", () => {
     expect(input.value).toBe("");
     expect(getDraft(localStorage, roomDraft)).toBe("");
     expect(dispatch).not.toHaveBeenCalled();
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("hands the draft's picked bots to the schedule editor and forgets them once it is saved", () => {
+    const twin: Bot = { ...bot, id: "slash-twin", threadId: "twin-thread" };
+    const room: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id, twin.id], defaultResponder: { kind: "everyone" }, bulletin: "", unread: false, createdAt: 1, messages: [] };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot, twin] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`, text = `/schedule @${bot.name} report`;
+    mentionPicksFor(roomDraft).pick({ id: twin.id, name: twin.name, bot: true });
+    const input = fill(text, text.length, roomDraft);
+    press(input, "Enter");
+    const dialog = () => scheduled.current as { description: string; mentions: string[]; onSaved: () => void };
+    expect(dialog().description).toBe(`@${bot.name} report`);
+    expect(dialog().mentions).toEqual([twin.id]);
+    flushSync(() => dialog().onSaved());
+    expect(input.value).toBe("");
+    press(fill(text, text.length, roomDraft), "Enter");
+    expect(dialog().mentions).toEqual([]);
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 

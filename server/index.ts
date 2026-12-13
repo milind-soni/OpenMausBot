@@ -8634,7 +8634,7 @@ routines = new RoutineManager({
   hasPendingDelegations: runtimeWorkPending, refusedHandoff: takeRefusedRun, handedOffWorkLive: (threadId) => coordinator.outstandingFor(threadId).length > 0,
   routineTurn: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined, personTurn: (threadId) => directRequestOwners.get(threadId)?.origin?.kind === "user", home: { machine: CLOUD_HOME?.machineId, cloud: CLOUD_HOME !== null }, turnLive: (run) => runTurnLive(run, (threadId) => ({ busy: threadBusy(run.botId, threadId), settling: settlingTurns.has(threadId), queued: queuedThreadPosition(run.botId, threadId) !== null, pending: runtimeWorkPending(threadId), parked: store.taskByThread(run.botId, threadId)?.activity === "parked.computer" })),
   botState: unattendedDispatchState, botPresent: (botId) => { const bot = store.bot(botId); return Boolean(bot && !bot.home); }, teamComputer: (botId) => { const bot = store.bot(botId); return Boolean(bot && inheritedTeamComputer(bot)); }, pausedText: (botId, run) => botHolds.text(botId, threadLanguage(store.bot(botId)?.threadId ?? "")) ?? (run ? starterRoutineWake?.refusal(run) ?? appTriggers.runRefusal(run) : null), /* the Starter limit only as the owner's options say: a routine wakes its bot (host/starter-routine-wake.ts) */ held: (botId) => botHolds.held(botId), capSkip: (botId, routineId) => usageCapGate.routineSkip(botId, routineId), capText: (botId, trigger) => usageCapGate.runText(botId, trigger, threadLanguage(store.bot(botId)?.threadId ?? "")),
-  goalState: (groupId, coordinatorBotId) => {
+  goalState: (groupId, coordinatorBotId, target) => {
     if (!groupId) return unattendedDispatchState(coordinatorBotId);
     const group = store.group(groupId);
     const coordinator = store.bot(coordinatorBotId);
@@ -8648,6 +8648,7 @@ routines = new RoutineManager({
     ) {
       return "missing";
     }
+    if (target === "room-message") return "ready";
     return groupIsWorking(group) || coordinator.busy ? "busy" : "ready";
   },
   createTask: (botId, title, run) => {
@@ -8673,14 +8674,14 @@ routines = new RoutineManager({
   startTurn: async (botId, threadId, prompt, runOn, triggerSource, onDispatchError, runId) => {
     if (!companyShutdown) { starterRoutineWake?.running(botId, routines?.runForThread(threadId)?.routineName ?? ""); await startTurn(botId, prompt, { threadId, runOn, automationSource: triggerSource, automationRunId: runId, onDispatchError }); }
   },
-  startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target) => {
+  startGoal: async (groupId, threadId, prompt, coordinatorBotId, runId, onDispatchError, target, mentions) => {
     if (!groupId) {
       oneOnOneGoals.start(coordinatorBotId, threadId, prompt, { runId });
       return;
     }
     const run = routines!.runById(runId); startGroupTurn(groupId, prompt, undefined, undefined, target === "room-message" ? "chat" : "goal", undefined, {
       threadId,
-      ...(target === "room-message" ? { routineRunId: runId, trigger: { kind: "routine", routineId: run?.routineId, label: run?.routineName, runId } } : { goalCoordinatorBotId: coordinatorBotId, goalRunId: runId }),
+      ...(target === "room-message" ? { routineRunId: runId, trigger: { kind: "routine", routineId: run?.routineId, label: run?.routineName, runId }, ...(mentions?.length ? { mentions } : {}) } : { goalCoordinatorBotId: coordinatorBotId, goalRunId: runId }),
     }); if (target === "room-message" && ![...(groupTurnOperations.get(groupId) ?? [])].some((operation) => operation.routineRunId === runId)) onDispatchError("The room has no available responder");
   },
   interruptTurn: async (botId, threadId) => {
@@ -10745,12 +10746,14 @@ function startGroupTurn(
         if (room) broadcast({ kind: "group", group: publicGroupState(room) });
       };
       advanceLine(undefined);
+      let ran = false;
       for (const responder of passes) {
         if (operation.cancelled) break;
         if (spoken.has(responder.id)) continue;
         const verdict = await waitForChatRoomMember(operation, threadId, responder);
         if (verdict === "stop") break;
         if (verdict === "skip") { spoken.add(responder.id); advanceLine(undefined); continue; }
+        ran = true;
         const stamp = routedBy ? { botId: responder.id, routedBy } : undefined;
         if (stamp) routedRoomReplies.set(threadId, stamp);
         advanceLine(responder.id);
@@ -10776,6 +10779,7 @@ function startGroupTurn(
         }
         if (!proceed) break;
       }
+      if (options.routineRunId && !ran && !operation.cancelled && !operation.routineFailure) operation.routineFailure = "The scheduled message reached no responder: every bot it addresses stayed busy or was unavailable.";
     }
   });
   const tracked = next.catch((error: unknown) => { if (operation.routineRunId) operation.routineFailure = error instanceof Error ? error.message : String(error); throw error; }).finally(() => { try { for (const id of roomPickBots(operation.pick)) if (!unsentPick.includes(id)) notePickNotSent(id); } finally { finishGroupTurnOperation(groupId, operation); } });

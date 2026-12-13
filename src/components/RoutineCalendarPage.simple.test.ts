@@ -384,6 +384,60 @@ describe("routine editor", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("saves the composer picks with a new scheduled message, and leaves them out once its words change", async () => {
+    fixture.state = { ...fixture.state!, bots: [bot, other], groups: [room] };
+    fixture.api.mockResolvedValue({ routine: { ...routine, target: "room-message", groupId: room.id, runOn: "maus" } });
+    const props = {
+      bots: [bot, other], initialBotId: bot.id, initialTarget: "room-message" as const,
+      initialGroupId: room.id, initialDescription: "@Other report", initialMentions: [other.id], plain: true, onClose: vi.fn(), onSavedRoutine: vi.fn(),
+    };
+    const editorProps = () => (RoutineEditor(props) as ReactElement<Parameters<typeof EventEditor>[0]>).props;
+    const type = (label: string, value: string) => {
+      const field = capture(() => EventEditor(editorProps())).find((node) => node.props["aria-label"] === label)!;
+      (field.props.onChange as (event: unknown) => void)({ target: { value } });
+    };
+    const save = async () => {
+      click(buttons(capture(() => EventEditor(editorProps()))).get("Schedule message"));
+      await vi.waitFor(() => expect(fixture.api).toHaveBeenCalled());
+      const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+      fixture.api.mockClear();
+      return JSON.parse(init.body);
+    };
+    type("Title", "Daily standup");
+    expect((await save()).mentions).toEqual([other.id]);
+    type("Description", "@Other and @Runner report");
+    expect(await save()).not.toHaveProperty("mentions");
+  });
+
+  it("repairs a scheduled message whose saved owner left the room", async () => {
+    fixture.state = { ...fixture.state!, bots: [bot, other], groups: [room] };
+    const stale: Routine = { ...routine, target: "room-message", groupId: room.id, botId: "gone", runOn: "maus" };
+    fixture.api.mockResolvedValue({ routine: stale });
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [stale.botId], routine: stale }, bots: [bot, other], onClose: vi.fn(), onSavedCall: vi.fn() };
+    const save = buttons(capture(() => EventEditor(props))).get("Save")!;
+    expect(save.disabled).toBeFalsy();
+    click(save);
+    await vi.waitFor(() => expect(fixture.api).toHaveBeenCalled());
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect([path, init.method, JSON.parse(init.body).botId]).toEqual([`/api/routines/${stale.id}`, "PATCH", bot.id]);
+  });
+
+  it("clears a several-bot roster when a routine becomes a room message", async () => {
+    fixture.state = { ...fixture.state!, bots: [bot, other], groups: [room] };
+    const several: Routine = { ...routine, botIds: [bot.id, other.id] };
+    fixture.api.mockResolvedValue({ routine: several });
+    const props = { seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id, other.id], routine: several }, bots: [bot, other], onClose: vi.fn(), onSavedCall: vi.fn() };
+    let tree = capture(() => EventEditor(props));
+    click(buttons(tree).get("More options"));
+    tree = capture(() => EventEditor(props));
+    click(tree.find((node) => node.type === "button" && typeof node.props["aria-pressed"] === "boolean" && textOf(node.props.children).startsWith("Room message"))!.props);
+    tree = capture(() => EventEditor(props));
+    click(buttons(tree).get("Save"));
+    await vi.waitFor(() => expect(fixture.api).toHaveBeenCalled());
+    const [, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect(JSON.parse(init.body)).toMatchObject({ target: "room-message", groupId: room.id, botId: bot.id, botIds: [] });
+  });
+
   it("keeps the /schedule draft on cancel and clears it through the save callback", () => {
     const onClose = vi.fn(), onSaved = vi.fn();
     const element = RoomMessageSchedule({ group: room, members: [bot, other], bots: [bot, other], description: "@everyone Share today's plan", onClose, onSaved });
