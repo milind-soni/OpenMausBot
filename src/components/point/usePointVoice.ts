@@ -10,7 +10,7 @@ export function usePointVoice({ bridge, setWords }: {
   setWords: Dispatch<SetStateAction<string>>;
 }) {
   const [listening, setListening] = useState(false);
-  const [preparing, setPreparing] = useState<number | null>(null);
+  const [preparing, setPreparing] = useState<{ percent: number; megabytes: number } | null>(null);
   const base = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,7 +31,7 @@ export function usePointVoice({ bridge, setWords }: {
         setError(message.value.reason);
         return true;
       case "voice-ready":
-        setPreparing(message.value.percent);
+        setPreparing(message.value.percent === null ? null : { percent: message.value.percent, megabytes: message.value.megabytes ?? 0 });
         return true;
       default:
         return false;

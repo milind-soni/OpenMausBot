@@ -145,7 +145,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   const voice = localVoice && speech
     ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
       onError: reason => card.send("point-card:voice-error", { reason }),
-      onPreparing: (percent) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", { percent }); } })
+      onPreparing: (percent, megabytes) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }); } })
     : null;
   /** The input's own mic stops with the input. */
   function stopCardMic() {

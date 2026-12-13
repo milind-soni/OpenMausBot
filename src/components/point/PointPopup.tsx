@@ -224,7 +224,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     {intake.limited ? <p role="status" className="px-1 text-[12px] text-ink-secondary">{t("point.capture.limit")}</p> : null}
     {captures.some(each => each.missing) ? <p role="status" className="px-1 text-[12px] text-ink-secondary">{t("point.picture.missing")}</p> : null}
     {voice.error ? <p role="alert" className="px-1 text-[12px] text-danger">{t(voice.error === "permission" ? "point.voice.permission" : voice.error === "download" ? "point.voice.downloadFailed" : "point.voice.failed")}</p> : null}
-    {voice.preparing !== null ? <div data-point-voice-ready="" className="px-1 text-[12px] text-ink-tertiary">{t("point.voice.downloading", { percent: voice.preparing })}<button type="button" className="ui-button ui-button-sm ui-button-ghost" onClick={() => bridge.cancelVoiceDownload?.()}>{t("point.voice.cancelDownload")}</button></div> : null}
+    {voice.preparing !== null ? <div data-point-voice-ready="" className="px-1 text-[12px] text-ink-tertiary">{t("point.voice.downloading", voice.preparing)}<button type="button" className="ui-button ui-button-sm ui-button-ghost" onClick={() => bridge.cancelVoiceDownload?.()}>{t("point.voice.cancelDownload")}</button></div> : null}
   </>;
   const picture = !access.screenRecording && !access.asked && captures.some((each) => each.missing === "no-access") ? (
     <div data-point-picture-ask="" className="flex items-center gap-2 rounded-[12px] bg-ink/[0.04] px-2.5 py-1.5 text-[13px] text-ink-secondary">

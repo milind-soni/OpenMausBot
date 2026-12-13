@@ -9,14 +9,16 @@ const INSTALL_WAIT_MS = 15 * 60_000;
 const SHORTEST_SECONDS = 0.3;
 
 const PROGRESS_MS = 500;
+const STILL_DOWNLOADING = Symbol("still downloading");
 
 /**
  * `voice`: local-voice.mjs. `speech`: speech.mjs's start, stop, finish, busy and micStatus. `voiceInUse()`: a call holds
- * the mic. `onWords(number, said)`: a capture's words, by this side's capture number. `onPreparing(percent)`: how far
- * the first use's model download is, then null once it is in or gone.
+ * the mic. `onWords(number, said)`: a capture's words, by this side's capture number. `onPreparing(percent, megabytes)`: how far
+ * the first use's model download is and how large it is, then null once it is in or gone.
  */
 export function createPointVoice({ voice, speech, voiceInUse = () => false, onWords = () => {}, onPreparing = () => {}, onError = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let hold = null, closed = false, micAllowed = false;
+  // `micRefusalTold`: the refused mic is said once; later trails stay quiet, as someone who chose to type expects.
+  let hold = null, closed = false, micAllowed = false, micRefusalTold = false;
 
   /** The first use, with the mic allowed and no model ever installed, chosen, cancelled or deleted, fetches the
    * default model and only that one, saying how far it is. */
@@ -25,8 +27,8 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
     const installing = voice.models.install(DEFAULT_VOICE_MODEL).catch(() => null);
     let timer = null;
     const tell = () => {
-      const job = voice.models.state().models.find((model) => model.id === DEFAULT_VOICE_MODEL)?.installing;
-      if (job) onPreparing(Math.min(99, Math.floor((job.done / Math.max(1, job.total)) * 100)));
+      const model = voice.models.state().models.find((each) => each.id === DEFAULT_VOICE_MODEL), job = model?.installing;
+      if (job) onPreparing(Math.min(99, Math.floor((job.done / Math.max(1, job.total)) * 100)), Math.round((model.bytes ?? job.total) / 1_000_000));
       timer = setTimer(tell, PROGRESS_MS);
     };
     tell();
@@ -39,9 +41,11 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
     if (!recorded || current.dropped || recorded.seconds < SHORTEST_SECONDS || !current.capture) { remove(current.file); return; }
     if (current.installing) {
       let timer;
-      const timeout = new Promise((resolve) => { timer = setTimer(() => resolve(null), INSTALL_WAIT_MS); });
+      const timeout = new Promise((resolve) => { timer = setTimer(() => resolve(STILL_DOWNLOADING), INSTALL_WAIT_MS); });
       const installed = await Promise.race([current.installing, timeout]);
       clearTimer(timer);
+      // Still downloading: this recording is let go, and the input keeps showing how far the download is.
+      if (installed === STILL_DOWNLOADING) { remove(current.file); return; }
       if (!installed && !voice.ref()) { remove(current.file); if (!closed && installed === null) onError("download"); return; }
     }
     const said = await voice.hear(current.file, recorded.start, current.capture.trail);
@@ -76,7 +80,11 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
       if (current.capture !== undefined) { current.dropped = current.ended = true; settle(current); return; }
       const drop = () => { current.dropped = current.ended = true; settle(current); };
       // Denied or restricted: nothing is asked again; a first use asks through the Speech helper's own dialog.
-      if (mic === "denied" || mic === "restricted") { onError("permission"); drop(); return; }
+      if (mic === "denied" || mic === "restricted") {
+        if (!micRefusalTold) { micRefusalTold = true; onError("permission"); }
+        drop();
+        return;
+      }
       // The wait for the answer may have let dictation or a call take the mic.
       if (speech.busy() || voiceInUse()) { drop(); return; }
       if (!voice.ref() && mic === "authorized") current.installing = firstUse();

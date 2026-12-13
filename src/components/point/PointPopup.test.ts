@@ -168,7 +168,7 @@ describe("the Show and tell input", () => {
     await capture(1);
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
     expect(dictate).toHaveBeenLastCalledWith(true);
-    await say({ kind: "voice-ready", value: { percent: 34 } });
+    await say({ kind: "voice-ready", value: { percent: 34, megabytes: 147 } });
     expect(host.querySelector("[data-point-voice-ready]")?.textContent).toContain("Downloading voice model (147 MB)… 34%");
     await say({ kind: "reset", value: undefined });
     expect(dictate).toHaveBeenLastCalledWith(false);
