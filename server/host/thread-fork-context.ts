@@ -61,9 +61,12 @@ export function buildForkedContextExcerpt(input: {
   const { messages, botId, limit, userName = "User", room = false } = input;
   const narration = room ? roomTurnNarrationIds(messages) : new Set<string>();
   const byId = new Map(messages.map((message) => [message.id, message]));
-  const readable = messages.filter((message) => !narration.has(message.id) && (
-    (message.kind === "text" && Boolean(transcriptText(message, byId, userName).trim())) || (message.kind === "digest" && Boolean(message.digest))
-  )).slice(-limit);
+  const readable: Message[] = [];
+  for (let index = messages.length - 1; index >= 0 && readable.length < limit; index -= 1) {
+    const message = messages[index]!;
+    if (narration.has(message.id)) continue;
+    if ((message.kind === "text" && Boolean(transcriptText(message, byId, userName).trim())) || (message.kind === "digest" && Boolean(message.digest))) readable.unshift(message);
+  }
   const selected = readable.map((message) => {
     const speaker = safeText(message.role === "user" ? speakerOf(userName, message) : message.from?.name ?? "Assistant", botId).replace(/[\r\n:]+/g, " ").trim().slice(0, 80) || "Unknown";
     const raw = message.kind === "digest" && message.digest

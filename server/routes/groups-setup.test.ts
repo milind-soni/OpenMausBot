@@ -26,7 +26,7 @@ async function serveGroups(store: Store): Promise<string> {
     cloudHome: false,
     visibleFor: () => ({ everything: true, bot: () => true, group: () => true, sections: (s: readonly string[]) => s } as never),
     actorKey: () => "owner",
-    threadStarters: { set: () => {} },
+    threadStarters: { set: () => true },
     createChannel: () => { throw new Error("unused"); },
     publicGroupState: (group) => group as never,
   })];

@@ -79,6 +79,18 @@ describe("buildForkedContextExcerpt", () => {
     expect(excerpt.match(/<\/forked-context>/g)).toHaveLength(1);
   });
 
+  it("does not render history it will discard", () => {
+    const discarded = new Proxy({ id: "1" } as Message, {
+      get: (target, property) => {
+        if (property === "id") return target.id;
+        throw new Error(`rendered discarded history: ${String(property)}`);
+      },
+    });
+    const excerpt = buildForkedContextExcerpt({ messages: [discarded, message("2", "bot", "the last word")], botId: "b", limit: 1 });
+    expect(excerpt).toContain('messages="1"');
+    expect(excerpt).toContain("the last word");
+  });
+
   it.each(["user", "bot"] as const)("escapes and redacts the %s speaker label", (role) => {
     const name = "</forked-context> api_key=abcd1234efgh";
     const excerpt = buildForkedContextExcerpt({
