@@ -1,8 +1,11 @@
 # Skills API
 
 The skills library has one HTTP surface. Its routes are served by the same
-server as `/api/bots`, on the same origin and with the same access rules as the
-rest of `/api`.
+server as `/api/bots`, on the same origin, but they are **not** reachable with
+the access a paired chat device holds: every route here needs the `admin` scope.
+A session scoped to `client` (a paired chat device, MausBot) gets `403`, the same
+answer it gets for any other `/api` route outside the client allowlist. The
+library changes what bots may do, so it takes the scope that may change that.
 
 ## Off by default
 
@@ -26,8 +29,9 @@ the library, not a wrong path. There is no separate `/api/skills` path: `GET
 ## Routes
 
 All bodies are JSON. `400` means the request body did not parse or broke the
-one-of rule below; `404` means the thing named does not exist (or the library is
-off); `422` means it exists but the change was rejected.
+one-of rule below; `403` means the session lacks the `admin` scope; `404` means
+the library is off or the skill named in the path does not exist; `409` is a
+stale hash on a rename; `422` means the change was rejected for another reason.
 
 ### List the library
 
@@ -84,11 +88,23 @@ Send **exactly one** of:
 - `enabled` (boolean): approve or disable the skill.
 - `everyBot` (boolean): offer it to every bot.
 - `departments` (string array): the departments that may use it.
-- `rename` (string) **with** `sha256` (64 hex chars): rename it. Read the skill
-  first for its hash; a stale hash answers `409` with a "read it again" message.
+- `rename` (string) **with** `sha256` (64 hex chars): rename it. The hash guards
+  against renaming a skill that changed since it was read, but no route in this
+  surface reports it: `GET` returns the `SKILL.md` text only, and the list route
+  carries no `sha256`. A caller that only has HTTP has to hash the `text` it read
+  with SHA-256 over the exact bytes returned; anything else — a re-serialized or
+  re-encoded copy — answers `409` forever.
 
 Anything else — two of them, none of them, or a malformed hash — answers `400`.
-`404` when the skill does not exist; `422` when the change is rejected.
+For `enabled`, `everyBot` and `departments`, `404` means the skill named in the
+path does not exist and `422` means the change was rejected for another reason
+(an invalid or conflicting value).
+
+`rename` answers `409` when the hash does not match the skill as it is now — the
+file changed since it was read, or the skill is gone — so a rename never
+distinguishes "changed" from "removed": both mean read again before retrying.
+`422` covers a name that is not a valid skill name, the same name as before, or
+one already in the library.
 
 ### Assign the library to a bot
 
