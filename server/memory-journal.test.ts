@@ -319,6 +319,38 @@ describe("revertMemoryChange", () => {
   it("answers 404 for an unknown row", () => {
     expect(revertMemoryChange(freshBot(), "nope")).toEqual({ ok: false, status: 404, error: "no such memory change" });
   });
+
+  it("reverses only the reverted edit and keeps lines appended after it", async () => {
+    const bot = freshBot();
+    journalMemoryWrite(bot, "memory/log/daily.md", "- woke up\n", { actor: "bot", via: "turn" });
+    const edit = journalMemoryWrite(bot, "memory/log/daily.md", "- woke up\n- shipped\n", { actor: "bot", via: "turn" });
+    journalMemoryWrite(bot, "memory/log/daily.md", "- woke up\n- shipped\n- signed off\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    const result = revertMemoryChange(bot, edit.entry!.id);
+    expect(result.ok).toBe(true);
+    expect(readMemoryDoc(bot, "memory/log/daily.md").text).toBe("- woke up\n- signed off\n");
+  });
+
+  it("refuses an edit the file has moved past, and leaves the file as it is", async () => {
+    const bot = freshBot();
+    journalMemoryWrite(bot, "memory/a.md", "first\n", { actor: "person", via: "ui" });
+    const edit = journalMemoryWrite(bot, "memory/a.md", "second\n", { actor: "bot", via: "turn" });
+    journalMemoryWrite(bot, "memory/a.md", "rewritten from scratch\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    const result = revertMemoryChange(bot, edit.entry!.id);
+    expect(result).toMatchObject({ ok: false, status: 409 });
+    expect(readMemoryDoc(bot, "memory/a.md").text).toBe("rewritten from scratch\n");
+  });
+
+  it("keeps lines appended after a creation instead of deleting the file", async () => {
+    const bot = freshBot();
+    const created = journalMemoryWrite(bot, "memory/log/daily.md", "- created\n", { actor: "bot", via: "turn" });
+    journalMemoryWrite(bot, "memory/log/daily.md", "- created\n- appended by the next turn\n", { actor: "bot", via: "turn" });
+    await flushMemoryJournal(bot);
+    const result = revertMemoryChange(bot, created.entry!.id);
+    expect(result.ok).toBe(true);
+    expect(readMemoryDoc(bot, "memory/log/daily.md").text).toBe("- appended by the next turn\n");
+  });
 });
 
 describe("turn boundary", () => {

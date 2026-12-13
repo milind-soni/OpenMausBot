@@ -393,19 +393,40 @@ export type RevertResult =
   | { ok: false; status: number; error: string };
 
 export function revertMemoryChange(botId: string, entryId: string, opts: { threadId?: string } = {}): RevertResult {
-  const entry = readMemoryJournal(botId, MAX_ROWS).find((row) => row.id === entryId);
+  const journal = readMemoryJournal(botId, MAX_ROWS);
+  const entry = journal.find((row) => row.id === entryId);
   if (!entry) return { ok: false, status: 404, error: "no such memory change" };
   if (!entry.canRevert) return { ok: false, status: 400, error: entry.revertUnavailableReason ?? "this change cannot be reverted" };
   try {
+    // What the file held right after this change: the next journal row on the path recorded it as its own before.
+    const afterText = journal.filter((row) => row.path === entry.path && row.at > entry.at && row.before !== null)
+      .at(-1)?.before ?? null;
+    const current = readMemoryDoc(botId, entry.path);
+    if (entry.kind === "created" && entry.path === MEMORY_INDEX) {
+      // MEMORY.md is never deleted: reverting its creation empties it, keeping lines appended after the creation.
+      const appended = afterText !== null && current.text.startsWith(afterText) ? current.text.slice(afterText.length) : "";
+      const written = journalMemoryWrite(botId, entry.path, appended, { actor: "person", via: "revert", threadId: opts.threadId });
+      return { ok: true, entry: written.entry, doc: written.doc };
+    }
+    const unchanged = entry.afterHash === null ? !current.exists : current.exists && current.hash === entry.afterHash;
+    // Writes that only appended keep their lines: the revert takes the earlier text back under them.
+    const appended = !unchanged && afterText !== null && current.text.startsWith(afterText)
+      ? current.text.slice(afterText.length)
+      : null;
+    if (!unchanged && appended === null) {
+      // The file moved on in a way this change's own text cannot explain: reverting it would erase later writes.
+      return { ok: false, status: 409, error: "Later changes to this file would be lost, so this change was not undone. Edit the file to keep what you need." };
+    }
     if (entry.kind === "created") {
-      if (entry.path === MEMORY_INDEX) {
-        const written = journalMemoryWrite(botId, entry.path, "", { actor: "person", via: "revert", threadId: opts.threadId });
+      if (appended) {
+        // Undoing the creation while lines were appended after it keeps those lines.
+        const written = journalMemoryWrite(botId, entry.path, appended, { actor: "person", via: "revert", threadId: opts.threadId });
         return { ok: true, entry: written.entry, doc: written.doc };
       }
       const removed = journalMemoryDelete(botId, entry.path, { actor: "person", via: "revert", threadId: opts.threadId });
       return { ok: true, entry: removed, doc: { path: entry.path, text: "", hash: hashMemoryText(""), exists: false } };
     }
-    const written = journalMemoryWrite(botId, entry.path, entry.before ?? "", { actor: "person", via: "revert", threadId: opts.threadId });
+    const written = journalMemoryWrite(botId, entry.path, (entry.before ?? "") + (appended ?? ""), { actor: "person", via: "revert", threadId: opts.threadId });
     return { ok: true, entry: written.entry, doc: written.doc };
   } catch (error) {
     if (error instanceof MemoryStoreError) return { ok: false, status: error.status, error: error.message };
