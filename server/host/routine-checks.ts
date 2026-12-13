@@ -47,6 +47,8 @@ const pendingSchema = z.object({
   accounts: accountsSchema.optional(),
   /** Those accounts' aliases, which a call may name instead of the id. */
   aliases: z.object({ gmail: z.string().max(128).optional(), outlook: z.string().max(128).optional(), googlecalendar: z.string().max(128).optional() }).optional(),
+  /** The Gmail address of the account the run's mail was read from. */
+  address: z.string().max(320).optional(),
 });
 const failureSchema = z.object({ since: at, count: z.number().int().min(1), signedOut: z.boolean().optional(), lastAt: at });
 const routineStateSchema = z.object({
@@ -466,7 +468,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const work = brief ? items.mail.length + items.prep.length : items.mail.length + items.prep.length + items.runs.length;
     if (work > 0) {
       const key = `chk-${randomUUID()}`;
-      entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(runAccounts).length ? { accounts: runAccounts } : {}), ...(Object.keys(runAliases).length ? { aliases: runAliases } : {}) } };
+      entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(runAccounts).length ? { accounts: runAccounts } : {}), ...(Object.keys(runAliases).length ? { aliases: runAliases } : {}), ...(entry.address ? { address: entry.address } : {}) } };
       handed.set(key, { mail: items.mail, prep: items.prep.map(({ key: meeting, event }) => ({ key: meeting, event })) });
       run = {
         key,
@@ -520,7 +522,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     aliasesOf: (key) => ownerOf(key)?.[1].aliases ?? null,
     inUse: (routineId) => ({ ...state.routines[routineId]?.named }),
     address: () => Object.values(state.routines).find((entry) => entry.address)?.address,
-    addressOf: (key) => { const owner = ownerOf(key); return owner ? state.routines[owner[0]]?.address : undefined; },
+    addressOf: (key) => ownerOf(key)?.[1].address,
     pendingKeys: () => Object.values(state.routines).flatMap((entry) => Object.keys(entry.pending ?? {})),
     forget(routineId) {
       if (!state.routines[routineId]) return;

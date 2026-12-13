@@ -446,6 +446,17 @@ describe("the account each app's checks read", () => {
     expect(s.checks.accountsOf("chk-unknown")).toBeNull();
   });
 
+  it("keeps the Gmail address a run read with its items when the routine moves to another account", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["a", "b"]), googlecalendar: accounts(["cal"]) } } });
+    s.mail("m1", 5);
+    const first = await s.checks.check(s.routine({ accounts: { gmail: "a" } }), { manual: true });
+    expect(s.checks.addressOf(first.run!.key)).toBe("a@x.test");
+    await s.checks.check(s.routine({ accounts: { gmail: "b" } }), { manual: true });
+    expect(saved(s)).toMatchObject({ address: "b@x.test", addressAccount: "b" });
+    expect(s.checks.addressOf(first.run!.key)).toBe("a@x.test");
+    expect(s.checks.addressOf("chk-unknown")).toBeUndefined();
+  });
+
   it("never reads another account in place of a chosen one that is signed out or not the bot's to use", async () => {
     for (const apps of [
       { gmail: accounts(["a", "b"], { listed: ["chosen"] }), googlecalendar: accounts(["cal"]) },
