@@ -119,3 +119,26 @@ export async function surveyModelVariants(
   }
   return efforts;
 }
+
+/**
+ * The session state a between-turn `config_option_update` reports, applied to the last result this driver stored.
+ *
+ * The driver does not act on a change between turns, but the options it reports are the session's new current
+ * values, so keeping them lets the next turn tell what the agent really runs. Callers must first check that the
+ * notification belongs to this session: storing another session's values would let a later request for that model
+ * skip the switch while the agent kept running what it had.
+ */
+export function applyReportedConfig<T extends { configOptions?: unknown; models?: Record<string, unknown> | null }>(
+  previous: T | null | undefined,
+  update: unknown,
+): T {
+  const base = (previous ?? {}) as T;
+  const reported = update as { configOptions?: unknown } | undefined;
+  const next = Array.isArray(reported?.configOptions)
+    ? { ...base, configOptions: reported.configOptions }
+    : base;
+  const currentValue = acpModelOption(reported)?.currentValue;
+  return typeof currentValue === "string"
+    ? { ...next, models: { ...next.models, currentModelId: currentValue } }
+    : next;
+}
