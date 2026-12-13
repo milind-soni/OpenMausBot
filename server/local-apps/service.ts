@@ -24,7 +24,7 @@ export interface LocalAppsChat {
   onChange?(listener: (change: StoreChange) => void): () => void;
 }
 
-export type SaveRefusal = { ok: false; status: 404 | 409 | 507; error: string };
+export type SaveRefusal = { ok: false; status: 404 | 409 | 503 | 507; error: string };
 
 const NOT_HERE = "That page is not in this conversation.";
 
