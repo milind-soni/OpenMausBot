@@ -256,7 +256,7 @@ export interface ThreadOpener {
   botId: string;
   name: string;
   delegationId?: string;
-  at: number; burstId?: string; /** The opener's conversation this was opened from; "work" closes once its result is back. */ threadId?: string; kind?: "pair" | "work"; /** start_thread: the conversation it was opened from. */ parentThreadId?: string;
+  at: number; burstId?: string; /** The opener's conversation this was opened from; "work" closes once its result is back. */ threadId?: string; kind?: "pair" | "work"; /** start_thread: the conversation it was opened from. */ parentThreadId?: string; /** start_thread helper: kept off the default list. */ helper?: true;
 }
 
 export type RoomThreadOwner = import("../../shared/room-threads").RoomThreadOwner;
@@ -2213,7 +2213,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const routine = stateRef.current.routines.find((candidate) => candidate.id === action.routineId);
           if (!routine) return [];
           const ids = new Set([routine.botId]);
-          if (routine.target === "room-goal" && routine.groupId) {
+          if (routine.target !== "bot" && routine.groupId) {
             const group = stateRef.current.groups.find((candidate) => candidate.id === routine.groupId);
             for (const memberId of group?.memberIds ?? []) ids.add(memberId);
           }

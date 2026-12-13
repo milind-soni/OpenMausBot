@@ -25,7 +25,8 @@ import { returnMenuFocus, useMenuPress } from "./menu-press";
 import { nextMenuIndex, SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
 import type { ApprovalChoice } from "./thread-approval";
 import { SIMPLE_CONTROL } from "./composer-simple";
-import { ShowAndTellHint, useShowAndTell } from "./ShowAndTell";
+import { KeyHint } from "./ShortcutHint";
+import { SHOW_AND_TELL_KEYS, ShowAndTellHint, useShowAndTell } from "./ShowAndTell";
 
 /** Finish together (Work until done for one bot), shown while it is on: its name and a × that turns it off. */
 export function GoalToggle({ onToggle, solo = false }: { on: boolean; onToggle: () => void; solo?: boolean }) {
@@ -45,7 +46,7 @@ export function GoalToggle({ onToggle, solo = false }: { on: boolean; onToggle: 
   );
 }
 
-const check = <Check size={15} className="shrink-0 text-accent" aria-hidden="true" />;
+const check = <Check size={16} className="shrink-0 text-accent" aria-hidden="true" />;
 
 /** The thread's approval level, the same choices the Advanced composer's shield offers: the level shown and its menu.
  * Simple mode names the levels as the bot panel does. */
@@ -183,7 +184,8 @@ export function ComposerPlusMenu({ onAttach, goal, showAndTellBotId, approval, c
       label: t("composer.showAndTell"),
       icon: <MousePointerClick size={16} />,
       active: showAndTell.on,
-      trailing: showAndTell.on ? check : undefined,
+      // The keys to hold, so the gesture is learned where it is turned on.
+      trailing: <span className="flex items-center gap-2"><KeyHint keys={SHOW_AND_TELL_KEYS} />{showAndTell.on ? check : null}</span>,
       onSelect: showAndTell.select,
     } satisfies SidebarMenuItem] : []),
     ...extraItems,

@@ -10,6 +10,7 @@ import {
   BROWSER_SIGN_IN,
   clearSessionCookie,
   fromBrowser,
+  hasAuthenticatedRequest,
   adminOnlyBotSetting,
   botProfileSettings,
   clientBotPatchViolation,
@@ -1118,5 +1119,30 @@ describe("a browser on this machine is not the owner", () => {
     expect(pick({ ...dev, OMB_LOOPBACK_TRUST: "service" }, { fromSource: true }).localBrowsers).toBe(false);
     expect(pick({ OMB_DEV_TRUST_LOCAL_BROWSER: "true" }, { fromSource: true })).toEqual({ trust: "owner", reason: "self-hosted default", localBrowsers: false });
     expect(resolveLoopbackTrust({ env: dev, desktopManaged: false, hostedWorkspace: false, cloudHome: true, fromSource: true }).localBrowsers).toBe(false);
+  });
+
+  it("counts as signed in, for the public descriptor, only what the gate lets in signed in", () => {
+    const opts = (extra: object = {}) => ({ sessions, cookieName, loopbackMutationToken: "owner-token", companionMutationToken: "relay-secret", ...extra });
+    const signedIn = (headers: Record<string, string>, extra?: object) => hasAuthenticatedRequest(request(headers), opts(extra));
+    const remote = { host: "maus.example.test", "x-forwarded-for": "203.0.113.5" };
+    const { code } = sessions.openPairing({ scopes: ["client"] });
+    const paired = sessions.exchange({ code, label: "CLI check", source: "127.0.0.1" });
+    if (!paired.ok) throw new Error(paired.error);
+
+    expect(signedIn(remote)).toBe(false);
+    expect(signedIn({ ...remote, authorization: `Bearer ${paired.token}` })).toBe(true);
+    expect(signedIn({ ...remote, authorization: "Bearer omb_sess_not-a-session" })).toBe(false);
+    expect(signedIn({ host: "maus.example.test", cookie: `${cookieName}=${paired.token}` })).toBe(true);
+    expect(signedIn({ host: "maus.example.test", origin: "https://evil.example", cookie: `${cookieName}=${paired.token}` })).toBe(false);
+    // This machine: a program, the desktop app's own page, but no other browser page and no LAN or proxied caller.
+    expect(signedIn({ host: "127.0.0.1:8799" })).toBe(true);
+    expect(signedIn({ ...ownUi, "x-openmausbot-desktop-owner": "owner-token" })).toBe(true);
+    expect(signedIn(page)).toBe(false);
+    expect(signedIn(ownUi)).toBe(false);
+    expect(signedIn({ host: "127.0.0.1:8799", "x-forwarded-for": "203.0.113.5" })).toBe(false);
+    // Through the companion: a paired phone (its token) is in; one not paired (no token) is not.
+    expect(signedIn({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1" })).toBe(false);
+    expect(signedIn({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1", "x-openmausbot-companion-device": "phone-1", "x-openmausbot-companion-auth": "relay-secret" })).toBe(true);
+    expect(signedIn({ host: "127.0.0.1:8799", "x-openmausbot-companion": "1", "x-openmausbot-companion-auth": "wrong" })).toBe(false);
   });
 });

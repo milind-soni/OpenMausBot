@@ -51,6 +51,12 @@ describe("closesOnResult", () => {
     expect(closes({ openedBy: oneShot({ botId: "lead" }) }, "lead", "lead")).toBe(false);
   });
 
+  it("closes a start_thread helper a bot opened on itself, unless it was kept", () => {
+    expect(closes({ openedBy: oneShot({ botId: "lead", helper: true }) }, "lead", "lead")).toBe(true);
+    expect(closes({ openedBy: oneShot({ botId: "lead", helper: true }), pinned: true }, "lead", "lead")).toBe(false);
+    expect(closes({ openedBy: oneShot({ botId: "lead", helper: true }), askedAt: 1 }, "lead", "lead")).toBe(false);
+  });
+
   it("leaves a thread another bot opened, one already closed, and one nobody opened", () => {
     expect(closes({ openedBy: oneShot({ botId: "other" }) })).toBe(false);
     expect(closes({ openedBy: opened({ kind: "work", botId: "other" }) })).toBe(false);
