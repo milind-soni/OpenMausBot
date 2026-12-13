@@ -106,9 +106,11 @@ const { WorksOnGrid } = await import("./WorksOnGrid");
 const { FullScreenButton } = await import("./FullScreenButton");
 const { ComputerFilesPane } = await import("./ComputerFilesPane");
 const { CloudBackendPicker } = await import("./CloudBackendPicker");
+const { PanelBotSettingsButton, SimplePanelHeading, SimplePanelLinks } = await import("./ComputerPanelHeading");
 const { SimpleVpsChoices } = await import("./SimpleVpsChoices");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
 const { KeyRow } = await import("./keys/KeyRow");
+const { askComputerPanelView } = await import("@/lib/computer-panel-focus");
 
 afterAll(() => vi.unstubAllGlobals());
 
@@ -169,6 +171,19 @@ function render(forBot: Bot, props: { onOpenVmWorkspace?: (botId: string) => voi
   return { html, nodes: all, buttons, button };
 }
 
+function panelLinks(rendered: ReturnType<typeof render>): Node[] {
+  const found = rendered.nodes.find((node) => node.type === SimplePanelLinks);
+  return found ? nodes(SimplePanelLinks(found.props as Parameters<typeof SimplePanelLinks>[0])).filter((node) => node.props["data-computer-panel-link"]) : [];
+}
+
+function renderOn(view: "files" | "browser", forBot: Bot) {
+  const heading = render(forBot).nodes.find((node) => node.type === SimplePanelHeading)!;
+  if (heading.props.view !== "computer") (heading.props.onChoose as (view: string) => void)("computer");
+  const link = panelLinks(render(forBot)).find((node) => node.props["data-computer-panel-link"] === view)!;
+  (link.props.onClick as () => void)();
+  return render(forBot);
+}
+
 const tabs = (rendered: ReturnType<typeof render>) => {
   const bar = rendered.nodes.find((node) => node.props["data-testid"] === "computer-tabs")!;
   return nodes(bar.props.children).filter((node) => node.type === "button").map((node) => text(node.props.children));
@@ -202,29 +217,36 @@ beforeEach(() => {
 });
 
 describe("Computer panel tabs", () => {
-  it("centres the tabs as a pill with close pinned right, in both modes", () => {
-    for (const advanced of [false, true]) {
-      fixture.advanced = advanced;
-      fixture.values = [];
-      const rendered = render(makeBot());
-      const bar = rendered.nodes.find((node) => node.props["data-testid"] === "computer-tabs")!;
-      expect(String(bar.props.className).split(" ")).toEqual(expect.arrayContaining(["rounded-full", "mx-9"]));
-      expect(String(bar.props.className).split(" ")).not.toContain("flex-wrap");
-      const firstTab = Children.toArray(bar.props.children).find(isValidElement) as Node;
-      expect(String(firstTab.props.className).split(" ")).toEqual(expect.arrayContaining(["shrink-0", "@max-[28rem]/paneltabs:[&>svg]:hidden"]));
-      expect(rendered.nodes.some((node) => String(node.props.className ?? "").split(" ").includes("@container/paneltabs"))).toBe(true);
-      const row = rendered.nodes.find((node) => Children.toArray(node.props.children)
-        .some((child) => isValidElement(child) && (child as Node).props["data-testid"] === "computer-tabs"))!;
-      expect(String(row.props.className).split(" ")).toEqual(expect.arrayContaining(["relative", "flex", "justify-center"]));
-      const close = rendered.nodes.find((node) => node.props["aria-label"] === "Close the Screen panel")!;
-      expect(String(close.props.className).split(" ")).toEqual(expect.arrayContaining(["absolute", "right-0"]));
-    }
+  it("centres Advanced's tabs as a pill with close pinned right, and gives Simple no tab row and no close", () => {
+    const simple = render(makeBot());
+    expect(simple.nodes.find((node) => node.props.role === "tablist")).toBeUndefined();
+    expect(simple.nodes.find((node) => node.props["aria-label"] === "Close the Screen panel")).toBeUndefined();
+    const simpleRow = simple.nodes.find((node) => Children.toArray(node.props.children)
+      .some((child) => isValidElement(child) && (child as Node).type === SimplePanelHeading))!;
+    expect(String(simpleRow.props.className).split(" ")).toContain("min-h-[34px]");
+    fixture.advanced = true;
+    fixture.values = [];
+    const rendered = render(makeBot());
+    const bar = rendered.nodes.find((node) => node.props["data-testid"] === "computer-tabs")!;
+    expect(String(bar.props.className).split(" ")).toEqual(expect.arrayContaining(["rounded-full", "mx-9"]));
+    expect(String(bar.props.className).split(" ")).not.toContain("flex-wrap");
+    const firstTab = Children.toArray(bar.props.children).find(isValidElement) as Node;
+    expect(String(firstTab.props.className).split(" ")).toEqual(expect.arrayContaining(["shrink-0", "@max-[28rem]/paneltabs:[&>svg]:hidden"]));
+    expect(rendered.nodes.some((node) => String(node.props.className ?? "").split(" ").includes("@container/paneltabs"))).toBe(true);
+    const row = rendered.nodes.find((node) => Children.toArray(node.props.children)
+      .some((child) => isValidElement(child) && (child as Node).props["data-testid"] === "computer-tabs"))!;
+    expect(String(row.props.className).split(" ")).toEqual(expect.arrayContaining(["relative", "flex", "justify-center", "min-h-7"]));
+    const close = rendered.nodes.find((node) => node.props["aria-label"] === "Close the Screen panel");
+    expect(String(close!.props.className).split(" ")).toEqual(expect.arrayContaining(["absolute", "right-0"]));
   });
 
-  it("shows Screen, Browser, Data and Files in Simple mode, and Android after Screen while a phone is connected", () => {
-    expect(tabs(render(makeBot()))).toEqual(["Screen", "Browser", "Data", "Files"]);
-    fixture.android = true;
-    expect(tabs(render(makeBot()))).toEqual(["Screen", "Phone", "Browser", "Data", "Files"]);
+  it("names the Screen's call to action Browser in Simple, without a tab to point at", () => {
+    fixture.seed = { phase: "browser", resolved: { botId: "scout", threadId: "thread-scout", computer: "browser", cloudBackend: "box" } };
+    const simple = render(makeBot({ computer: "browser" }));
+    expect(simple.button("Browser")).toBeDefined();
+    expect(simple.button("Open the Browser tab")).toBeUndefined();
+    (simple.button("Browser")!.props.onClick as () => void)();
+    expect(render(makeBot({ computer: "browser" })).html).toContain("BROWSER-PANEL");
   });
 
   it("keeps the Advanced tabs unchanged", () => {
@@ -242,13 +264,65 @@ describe("Computer panel tabs", () => {
     expect(rendered.nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
   });
 
-  it("lists the files this chat changed in the Files tab", () => {
+  it("opens on the Screen view in Simple whatever view was stored, with a Screen back from any other view", () => {
     fixture.view.current = "files";
+    const opened = render(makeBot());
+    expect(opened.nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
+    const heading = (rendered: ReturnType<typeof render>) => {
+      const found = rendered.nodes.find((node) => node.type === SimplePanelHeading)!;
+      return nodes(SimplePanelHeading(found.props as Parameters<typeof SimplePanelHeading>[0]));
+    };
+    expect(heading(opened).find((node) => node.props["data-computer-panel-back"])?.props["data-computer-panel-back"]).toBe("panel");
+    expect(opened.html).not.toContain("data-computer-panel-close");
+    const files = renderOn("files", makeBot());
+    expect(files.nodes.some((node) => node.type === ComputerFilesPane)).toBe(true);
+    const back = heading(files).find((node) => node.props["data-computer-panel-back"])!;
+    expect(back.props["data-computer-panel-back"]).toBe("screen");
+    expect(back.props["aria-label"]).toBe("Screen");
+    (back.props.onClick as () => void)();
+    expect(render(makeBot()).nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
+  });
+
+  it("links the Screen view in Simple to the browser, the files this chat changed, and a phone while one is connected", () => {
+    const links = (rendered: ReturnType<typeof render>) => rendered.nodes.find((node) => node.type === SimplePanelLinks)?.props.views;
+    const opened = render(makeBot());
+    expect(links(opened)).toEqual(["browser", "files"]);
+    expect(opened.html).toContain('data-computer-panel-link="browser"');
+    expect(opened.html).toContain('data-computer-panel-link="files"');
+    (panelLinks(opened).find((node) => node.props["data-computer-panel-link"] === "files")!.props.onClick as () => void)();
+    expect(render(makeBot()).nodes.some((node) => node.type === ComputerFilesPane)).toBe(true);
+    fixture.values = [];
+    fixture.own = 0;
+    expect(renderOn("browser", makeBot()).html).toContain("BROWSER-PANEL");
+    fixture.values = [];
+    fixture.own = 0;
+    fixture.android = true;
+    expect(links(render(makeBot()))).toEqual(["android", "browser", "files"]);
+    fixture.advanced = true;
+    expect(links(render(makeBot()))).toBeUndefined();
+  });
+
+  it("opens on the Browser view in Simple only when the open asked for it, once", () => {
+    askComputerPanelView("scout", "browser");
+    expect(render(makeBot()).html).toContain("BROWSER-PANEL");
+    fixture.values = [];
+    fixture.own = 0;
+    fixture.view.current = "browser";
+    expect(render(makeBot()).html).not.toContain("BROWSER-PANEL");
+  });
+
+  it("keeps the stored view in Advanced", () => {
+    fixture.advanced = true;
+    fixture.view.current = "browser";
+    expect(render(makeBot()).html).toContain("BROWSER-PANEL");
+  });
+
+  it("lists the files this chat changed in the Files tab", () => {
     const digest = (files: { added?: string[]; changed?: string[]; deleted?: string[] }) => ({
       id: Math.random().toString(36), role: "assistant", kind: "digest", text: "",
       digest: { files: { added: [], changed: [], deleted: [], ...files } },
     }) as unknown as Message;
-    const rendered = render(makeBot({ messages: [
+    const rendered = renderOn("files", makeBot({ messages: [
       digest({ added: ["/Users/me/work/report.md", "/Users/me/work/old.txt"] }),
       digest({ changed: ["/Users/me/work/notes.md"], deleted: ["/Users/me/work/old.txt"] }),
     ] }));
@@ -261,13 +335,11 @@ describe("Computer panel tabs", () => {
   });
 
   it("explains an empty Files tab", () => {
-    fixture.view.current = "files";
-    expect(render(makeBot()).html).toContain("Files Scout makes or changes in this chat will show up here.");
+    expect(renderOn("files", makeBot()).html).toContain("Files Scout makes or changes in this chat will show up here.");
   });
 
   it("shows the selected chat's pinned folder after the bot default changes", () => {
-    fixture.view.current = "files";
-    const rendered = render(makeBot({
+    const rendered = renderOn("files", makeBot({
       cwd: "/workspace/new-project",
       tasks: [
         { threadId: "other-thread", title: "Other chat", createdAt: 1, cwd: "/workspace/other-project" },
@@ -283,8 +355,7 @@ describe("Computer panel tabs", () => {
   });
 
   it("keeps showing the pinned private folder after the bot default is cleared", () => {
-    fixture.view.current = "files";
-    const rendered = render(makeBot({ tasks: [
+    const rendered = renderOn("files", makeBot({ tasks: [
       { threadId: "thread-scout", title: "Existing chat", createdAt: 1, cwd: "/Users/me/.openmausbot/task-workspaces/scout/thread-scout" },
     ] }));
     expect(rendered.html).toContain('title="/Users/me/.openmausbot/task-workspaces/scout/thread-scout"');
@@ -293,8 +364,7 @@ describe("Computer panel tabs", () => {
   });
 
   it("shows a legacy home-folder pin instead of the new bot default", () => {
-    fixture.view.current = "files";
-    const rendered = render(makeBot({
+    const rendered = renderOn("files", makeBot({
       cwd: "/workspace/new-project",
       tasks: [{ threadId: "thread-scout", title: "Legacy chat", createdAt: 1, cwd: null }],
     }));
@@ -305,9 +375,8 @@ describe("Computer panel tabs", () => {
   });
 
   it("uses the bot default until the selected chat has a folder pin", () => {
-    fixture.view.current = "files";
     for (const tasks of [undefined, [{ threadId: "thread-scout", title: "New chat", createdAt: 1 }]]) {
-      const rendered = render(makeBot({ cwd: "/Users/me/new-project", tasks }));
+      const rendered = renderOn("files", makeBot({ cwd: "/Users/me/new-project", tasks }));
       expect(rendered.html).toContain('title="/Users/me/new-project"');
       expect(rendered.html).toContain("~/new-project");
       expect(rendered.html).not.toContain("This chat keeps its current folder.");
@@ -318,9 +387,8 @@ describe("Computer panel tabs", () => {
 
 describe("Simple Browser tab with the browser off", () => {
   it("explains and turns on the same installation setting as Settings", async () => {
-    fixture.view.current = "browser";
     fixture.config = { features: { browser: false }, browserEngine: { kind: "engine" } };
-    const rendered = render(makeBot());
+    const rendered = renderOn("browser", makeBot());
     expect(rendered.html).toContain("The browser is off");
     expect(rendered.html).not.toContain("BROWSER-PANEL");
     (browserSwitch(rendered).props.onClick as () => void)();
@@ -332,8 +400,7 @@ describe("Simple Browser tab with the browser off", () => {
   });
 
   it("turns on this bot's own browser switch when only that is off", async () => {
-    fixture.view.current = "browser";
-    const rendered = render(makeBot({ browser: false }));
+    const rendered = renderOn("browser", makeBot({ browser: false }));
     expect(browserSwitch(rendered).props.checked).toBe(false);
     (browserSwitch(rendered).props.onClick as () => void)();
     await vi.waitFor(() => expect(fixture.dispatch).toHaveBeenCalledWith({ type: "updateBot", botId: "scout", patch: { browser: true } }));
@@ -341,16 +408,14 @@ describe("Simple Browser tab with the browser off", () => {
   });
 
   it("says why when this server cannot have a browser", () => {
-    fixture.view.current = "browser";
     fixture.config = { features: { browser: false }, browserEngine: { kind: "unavailable", reason: "No engine here." } };
-    const rendered = render(makeBot());
+    const rendered = renderOn("browser", makeBot());
     expect(rendered.html).toContain("No engine here.");
     expect(browserSwitch(rendered).props.disabled).toBe(true);
   });
 
   it("shows the real browser once it is on, under a switch that turns it off for this bot only", () => {
-    fixture.view.current = "browser";
-    const rendered = render(makeBot());
+    const rendered = renderOn("browser", makeBot());
     expect(rendered.html).toContain("BROWSER-PANEL");
     expect(browserSwitch(rendered).props.checked).toBe(true);
     (browserSwitch(rendered).props.onClick as () => void)();
@@ -592,7 +657,7 @@ describe("Technical controls", () => {
 
   it("hides the gear, backend picker and Routines card in Simple and keeps them in Advanced", () => {
     const simple = render(cloud());
-    expect(simple.nodes.some((node) => node.props.title === "Bot settings")).toBe(false);
+    expect(simple.nodes.some((node) => node.type === PanelBotSettingsButton)).toBe(false);
     expect(simple.nodes.some((node) => node.type === CloudBackendPicker)).toBe(false);
     expect(simple.html).not.toContain("Works on");
     expect(simple.buttons.some((node) => text(node.props.children).startsWith("Routines"))).toBe(false);
@@ -600,7 +665,7 @@ describe("Technical controls", () => {
     fixture.advanced = true;
     fixture.values = [];
     const advanced = render(cloud());
-    expect(advanced.nodes.some((node) => node.props.title === "Bot settings")).toBe(true);
+    expect(advanced.nodes.some((node) => node.type === PanelBotSettingsButton)).toBe(true);
     expect(advanced.nodes.some((node) => node.type === CloudBackendPicker)).toBe(true);
     expect(advanced.html).toContain("Works on");
     expect(advanced.buttons.some((node) => text(node.props.children).startsWith("Routines"))).toBe(true);

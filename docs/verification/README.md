@@ -85,6 +85,7 @@ Use only mapped, tested commands:
 - [Channels](channels.md)
 - [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)
+- [Scheduled room messages](room-message-routines.md)
 - [Question cards: a teammate's question, in its chat and the person's inbox](question-cards.md)
 - [Chief authority over additional departments](team-access.md)
 - [Engines and Doctor](engines.md)
@@ -93,6 +94,7 @@ Use only mapped, tested commands:
 - [Claude coordination and turn-scoped tools](claude-tool-lifecycle.md)
 - [Codex bot instructions](codex-instructions.md)
 - [Codex browser routing and native search](codex-browser-routing.md)
+- [Claude subagent transcript isolation](claude-subagents.md)
 - [Codex helper event isolation](codex-helpers.md)
 - [Qwen model route selection](qwen-models.md)
 - [Kimi subscription and Platform model selection](kimi-models.md)
@@ -364,6 +366,10 @@ server, with manual steps for real Google access and playback.
 The [DeepSeek speech fixture](deepseek-speech.md) checks the shared DeepSeek
 key, the Stella/Tide choice, WAV synthesis and DeepSeek transcription against an
 offline provider in an isolated server.
+
+The [chat and startup performance checks](chat-performance.md) measure shared
+conversation traversal and indexed helper recovery, with isolated restart, fork
+and composer workflows.
 
 The [persistence responsiveness benchmark](persistence-performance.md) measures
 synthetic message/log bursts and history scans, with isolated chat, visibility

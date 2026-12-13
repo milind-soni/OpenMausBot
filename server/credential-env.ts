@@ -20,7 +20,7 @@ export const WORKSPACE_CREDENTIAL_ENV = [
   "OPENAI_COMPAT_URL",
   "OMB_OPENAI_API_KEY",
   "OMB_OPENROUTER_API_KEY",
-  "BOX_TOKEN", "OMB_BOAT_SIGN_IN",
+  "BOX_TOKEN", "OMB_BOAT_SIGN_IN", "OMB_MCP_SIGN_IN_KEY",
   "OPENCODE_API_KEY",
   "OMB_TTS_KEY",
   "OMB_FISH_AUDIO_API_KEY",
@@ -110,6 +110,7 @@ export const PROVIDER_CREDENTIAL_ENV = [
   "DEEPSEEK_API_KEY",
   "CURSOR_API_KEY",
   "CURSOR_AUTH_TOKEN",
+  "QODER_PERSONAL_ACCESS_TOKEN",
 ] as const;
 
 /** Provider keys OpenCode reads from its environment (with ANTHROPIC_API_KEY set it lists Anthropic's models). */

@@ -13,7 +13,7 @@ import { json, readBody } from "../harness/http.ts";
 import { SHARED_LOCAL_VM_TARGET, perBotLocalVmTarget, poolLocalVmTarget, type ContainerComputerStatus } from "../container-computer.ts";
 import { createDesktopViewer, desktopViewerUrl, type DesktopTarget } from "./desktop-viewer.ts";
 import { viewerTargetId } from "../../shared/desktop-viewer.ts";
-import { localDesktopTarget, localVmViewerStatus } from "../desktop-viewer-targets.ts";
+import { desktopViewerTargets, localDesktopTarget, localVmSetupCommandsForAuth, localVmViewerStatus, memberPerBotControlAllowed, memberPerBotViewerCloseAllowed } from "../desktop-viewer-targets.ts";
 
 let dir: string;
 let sessions: SessionRegistry;
@@ -24,6 +24,8 @@ let appPort: number;
 let desktopPort: number;
 let admin: ReturnType<SessionRegistry["issue"]>;
 let member: ReturnType<SessionRegistry["issue"]>;
+let signedInMember: ReturnType<SessionRegistry["issue"]>;
+let authorizedTargets: Set<string>;
 let vpsTarget: DesktopTarget | undefined;
 let inspected: string[];
 let seenHeaders: IncomingHttpHeaders;
@@ -79,9 +81,15 @@ function open(path = `${base}/websockify`, overrides: Record<string, string> = {
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "omb-viewer-"));
   now = Date.now();
-  sessions = new SessionRegistry({ file: join(dir, "sessions.json"), now: () => now });
+  sessions = new SessionRegistry({
+    file: join(dir, "sessions.json"),
+    now: () => now,
+    emailScopes: (email) => (email === "member@example.test" ? ["client"] : null),
+  });
   admin = sessions.issue({ label: "Mac", scopes: ["admin", "client"] });
   member = sessions.issue({ label: "Member", scopes: ["client"] });
+  signedInMember = sessions.issue({ label: "Signed-in Member", email: "member@example.test", scopes: ["client"] });
+  authorizedTargets = new Set();
   inspected = []; touched = []; statusOverrides = {}; inspection = undefined; seenPath = undefined;
   vpsTarget = undefined;
   targetLookups = 0; handled = () => {};
@@ -99,6 +107,8 @@ beforeEach(async () => {
   });
   desktopPort = await listen(desktop);
   viewer = createDesktopViewer({
+    // A tenth of the real periods (10 s handshake, 5 s recheck): what closes a viewer, and when, is the same.
+    timing: { handshakeMs: 1_000, recheckMs: 500 },
     target: id => {
       targetLookups++;
       if (id === "vps/test-bot") return vpsTarget;
@@ -116,6 +126,8 @@ beforeEach(async () => {
       });
     },
     live: auth => auth.kind === "loopback" || sessions.isLive(auth.session.id),
+    authorize: (id, auth) => auth.kind === "session" && Boolean(auth.session.email) && authorizedTargets.has(id),
+    targetBotId: id => id === viewerTargetId(perBotLocalVmTarget("test-bot")) ? "test-bot" : undefined,
     lease: (id, botId, lease, threadId) => {
       if (!leases.has(leaseKey(id, botId, lease)) || (threadId !== undefined && threadId !== "th-1")) return;
       // Settled at open; afterwards only the lease is asked about.
@@ -125,7 +137,10 @@ beforeEach(async () => {
   sessions.onSessionRevoked(id => viewer.closeForOwner(id));
   const handle = async (req: Parameters<typeof resolveRequestAuth>[0], res: Parameters<typeof json>[0]) => {
     const url = new URL(req.url!, "http://localhost");
-    const gate = resolveRequestAuth(req, { sessions, cookieName: "test_session", url, streamPath: "/api/events", loopbackTrust: "service" });
+    const gate = resolveRequestAuth(req, {
+      sessions, cookieName: "test_session", url, streamPath: "/api/events", loopbackTrust: "service",
+      features: { perBotLocalVm: true },
+    });
     if (!gate.auth) return json(res, gate.status, { error: gate.error });
     await viewer.route({ req, res, url, path: url.pathname, method: req.method!, auth: gate.auth, json, readBody });
     handled();
@@ -277,7 +292,7 @@ it("does not connect upstream after the waiting browser disconnects", async () =
 
 it("closes viewers whose target disappears, and keeps active viewers from idle removal", async () => {
   const socket = (await open()).socket!;
-  await expect.poll(() => touched.length, { timeout: 7000 }).toBeGreaterThan(1);
+  await expect.poll(() => touched.length, { timeout: 2000 }).toBeGreaterThan(1);
   const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
   targets = [];
   await closed;
@@ -429,4 +444,101 @@ it("keeps the session and scope checks ahead of the lease, and closes a session'
   const rest = Promise.all([other, browser].map(socket => once(socket, "close")));
   expect(viewer.closeForOwner(admin.session.id)).toBe(2);
   await rest;
+});
+
+it("allows an authorized signed-in member to view only their per-bot Local VM and closes it immediately on access revocation", async () => {
+  const botTarget = viewerTargetId(perBotLocalVmTarget("test-bot"));
+  const otherTarget = viewerTargetId(perBotLocalVmTarget("other-bot"));
+  targets.push(perBotLocalVmTarget("other-bot"));
+  const memberCookie = { cookie: `test_session=${signedInMember.token}` };
+
+  // Without authorization, member is refused on every target including per-bot.
+  expect((await get(`/api/desktop-viewer/${botTarget}`, memberCookie)).status).toBe(403);
+  expect((await open(`/api/desktop-viewer/${botTarget}/websockify`, memberCookie)).status).toBe(403);
+
+  authorizedTargets.add(botTarget);
+  // Shared, pool, VPS, and unauthorized bots remain strictly forbidden even when one per-bot target is authorized.
+  for (const forbidden of ["/api/desktop-viewer/local/shared", "/api/desktop-viewer/local/pool-1", "/api/desktop-viewer/vps/test-bot", `/api/desktop-viewer/${otherTarget}`]) {
+    expect((await get(forbidden, memberCookie)).status, forbidden).toBe(403);
+    expect((await open(`${forbidden}/websockify`, memberCookie)).status, `${forbidden}/websockify`).toBe(403);
+  }
+  // Cross-origin remains forbidden for authorized members too.
+  expect((await get(`/api/desktop-viewer/${botTarget}`, { ...memberCookie, origin: "https://evil.example" })).status).toBe(403);
+
+  // Authorized per-bot target succeeds for password fetch and WebSocket proxy.
+  const creds = await get(`/api/desktop-viewer/${botTarget}`, memberCookie);
+  expect(creds.status).toBe(200);
+  expect(creds.body).toEqual({ password: "fixture-secret" });
+  const ws = await open(`/api/desktop-viewer/${botTarget}/websockify`, memberCookie);
+  expect(ws.status).toBe(101);
+  const socket = ws.socket!;
+  const closed = once(socket, "close");
+
+  // Revoking authorization + recheck immediately drops the active viewer.
+  authorizedTargets.delete(botTarget);
+  viewer.recheck();
+  await closed;
+  expect((await open(`/api/desktop-viewer/${botTarget}/websockify`, memberCookie)).status).toBe(403);
+});
+
+it("redacts host workspace path, loopback port, host diagnostics, and shell commands in Local VM status for non-admins", () => {
+  const memberAuth: RequestAuth = { kind: "session", session: { ...signedInMember.session, tokenHash: "0".repeat(64) }, via: "cookie", scopes: ["client"] };
+  const adminAuth: RequestAuth = { kind: "session", session: { ...admin.session, tokenHash: "0".repeat(64) }, via: "cookie", scopes: ["admin", "client"] };
+  const hostProblem = "an older desktop left files this app (uid 1000) cannot change; run sudo chown -R 1000:1000 '/home/ubuntu/.openmausbot/vm-homes/abc'";
+  const raw = {
+    target_key: perBotLocalVmTarget("test-bot").key,
+    viewer_url: "http://127.0.0.1:49100/vnc.html#password=secret",
+    workspace_path: "/home/ubuntu/.openmausbot/vm-homes/abc",
+    viewer_port: 49100,
+    problem: hostProblem,
+  };
+  const redacted = localVmViewerStatus(raw, memberAuth);
+  expect(redacted.workspace_path).toBe("");
+  expect(redacted.viewer_port).toBeNull();
+  expect(redacted.problem).toBe("Local VM is unavailable. Ask a server admin to check Local VM status.");
+  expect(redacted.problem).not.toContain("chown");
+  expect(redacted.problem).not.toContain("/home/ubuntu");
+  expect(redacted.viewer_url).toMatch(/^\/desktop-viewer#target=local%2Fbot-/);
+  expect(localVmViewerStatus({ ...raw, problem: null }, memberAuth).problem).toBeNull();
+  expect(localVmViewerStatus(raw, adminAuth).workspace_path).toBe(raw.workspace_path);
+  expect(localVmViewerStatus(raw, adminAuth).viewer_port).toBe(49100);
+  expect(localVmViewerStatus(raw, adminAuth).problem).toBe(hostProblem);
+
+  const cmds = { install: "brew install podman", runtimeStart: "sudo systemctl start docker", pull: "docker pull x", run: "docker run x", start: "docker start x", stop: "docker stop x", remove: "docker rm -f x", view: "http://127.0.0.1:49100/vnc.html" };
+  expect(localVmSetupCommandsForAuth(cmds, memberAuth)).toEqual({
+    install: null, runtimeStart: null, pull: null, run: null, start: null, stop: null, remove: null, view: "",
+  });
+  expect(localVmSetupCommandsForAuth(cmds, adminAuth)).toEqual(cmds);
+});
+
+it("excludes hidden bots and view-only/revoked access from member per-bot Local VM authorization and control guards", () => {
+  const memberAuth: RequestAuth = { kind: "session", session: { ...signedInMember.session, tokenHash: "0".repeat(64) }, via: "cookie", scopes: ["client"] };
+  const adminAuth: RequestAuth = { kind: "session", session: { ...admin.session, tokenHash: "0".repeat(64) }, via: "cookie", scopes: ["admin", "client"] };
+  const activeBot = { id: "visible-bot", hidden: false };
+  const hiddenBot = { id: "hidden-bot", hidden: true };
+  const resolver = desktopViewerTargets({
+    bots: () => [activeBot, hiddenBot],
+    bot: (id) => [activeBot, hiddenBot].find((b) => b.id === id),
+    cloudHome: false,
+    localVmMode: () => "per-bot",
+    localVmMaxInstances: () => 2,
+    status: async () => ({} as ContainerComputerStatus),
+    touch: () => {},
+    vpsConnection: () => null,
+    levelOf: () => "chat",
+  });
+
+  expect(resolver.authorize(viewerTargetId(perBotLocalVmTarget("visible-bot")), memberAuth)).toBe(true);
+  expect(resolver.authorize(viewerTargetId(perBotLocalVmTarget("hidden-bot")), memberAuth)).toBe(false);
+
+  expect(memberPerBotControlAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: false, level: "chat", teamComputer: false, place: "vm" })).toBe(true);
+  expect(memberPerBotControlAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: true, level: "chat", teamComputer: false, place: "vm" })).toBe(false);
+  expect(memberPerBotControlAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: false, level: "view", teamComputer: false, place: "vm" })).toBe(false);
+  expect(memberPerBotControlAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: false, level: "none", teamComputer: false, place: "vm" })).toBe(false);
+  expect(memberPerBotControlAllowed(adminAuth, { cloudHome: false, mode: "per-bot", hidden: true, level: "none", teamComputer: false, place: "vm" })).toBe(true);
+
+  expect(memberPerBotViewerCloseAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: false, level: "chat" })).toBe(true);
+  expect(memberPerBotViewerCloseAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: true, level: "chat" })).toBe(false);
+  expect(memberPerBotViewerCloseAllowed(memberAuth, { cloudHome: false, mode: "per-bot", hidden: false, level: "view" })).toBe(false);
+  expect(memberPerBotViewerCloseAllowed(adminAuth, { cloudHome: false, mode: "per-bot", hidden: true, level: "none" })).toBe(true);
 });

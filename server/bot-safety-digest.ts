@@ -64,3 +64,34 @@ export function botSafetyDigest(bot: BotRecord): string {
   }
   return out;
 }
+
+/** The bot's own part of the digest, without its threads: for a layout that keeps each thread apart (rows). */
+export function botSafetyPart(bot: BotRecord): string {
+  let out = "";
+  for (let i = 0; i < BOT_SAFETY_FIELDS.length; i++) {
+    const key = BOT_SAFETY_FIELDS[i]!;
+    const value = bot[key];
+    if (value !== undefined) out += `\u0000${key}\u0000${encodeValue(value)}`;
+  }
+  return out;
+}
+
+/** One thread's part of the digest, or undefined for the vast majority that carry no safety field. */
+export function threadSafetyPart(task: TaskRecord): string | undefined {
+  if (
+    task.approvalMode === undefined &&
+    task.autoApprove === undefined &&
+    task.alwaysAllow === undefined &&
+    task.cwd === undefined &&
+    task.private === undefined &&
+    task.shared === undefined &&
+    task.sharedChat === undefined
+  ) return undefined;
+  let out = "";
+  for (let i = 0; i < THREAD_SAFETY_FIELDS.length; i++) {
+    const key = THREAD_SAFETY_FIELDS[i]!;
+    const value = task[key];
+    if (value !== undefined) out += `\u0000${key}\u0000${encodeValue(value)}`;
+  }
+  return out;
+}

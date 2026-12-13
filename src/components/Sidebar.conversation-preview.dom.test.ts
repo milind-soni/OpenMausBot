@@ -10,7 +10,7 @@ vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }))
 vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
 
 const { BotThreadList, botRowProps } = await import("./Sidebar");
-const { BotConversations, forgetConversationLines, showAllConversations } = await import("./bot-panel/Conversations");
+const { ThreadsPage, forgetConversationLines } = await import("./bot-panel/Conversations");
 let report: (entries: { target: Element; isIntersecting: boolean }[]) => void;
 class Observer {
   constructor(callback: typeof report) { report = callback; }
@@ -40,6 +40,14 @@ const row = (id: string) => host.querySelector(`[data-sidebar-thread-row="${id}"
 const visible = async (id: string) => act(async () => {
   report([{ target: row(id).parentElement!.parentElement!, isIntersecting: true }]);
 });
+const panelFinds = async (text: string) => {
+  const input = host.querySelector<HTMLInputElement>("[data-conversations-query]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return [...host.querySelectorAll("[data-conversation]")].map((element) => element.getAttribute("data-conversation"));
+};
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -77,7 +85,7 @@ it("distinguishes identical titles with their visible conversation lines", async
   expect(network).toHaveBeenCalledTimes(2);
 });
 
-it("refreshes cached sidebar and panel previews after switching the active branch", async () => {
+it("refreshes cached sidebar previews and the panel's searched lines after switching the active branch", async () => {
   let branch = "Old branch";
   network.mockImplementation(async (path: string) => ({ messages: [{ id: path, role: "bot", kind: "text", text: path.includes("first") ? branch : "Other conversation", at: 10 }] }));
   const first: Bot = { ...bot, threadId: "first", messages: [
@@ -89,13 +97,13 @@ it("refreshes cached sidebar and panel previews after switching the active branc
     value: { state, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() },
     children: createElement(Fragment, null,
       createElement(BotThreadList, { ...botRowProps(state, vi.fn(), current, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true }),
-      createElement(BotConversations, { bot: current }),
+      createElement(ThreadsPage, { bot: current }),
     ),
   });
   await act(async () => root.render(tree(bot)));
   await visible("first");
   expect(row("first").textContent).toContain("Old branch");
-  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("Old branch");
+  expect(await panelFinds("Old branch")).toEqual(["first"]);
   state = { ...state, bots: [first] };
   await act(async () => root.render(tree(first)));
   state = reducer(state, { type: "switchBranch", botId: bot.id, threadId: "first", messageId: "new" });
@@ -104,13 +112,14 @@ it("refreshes cached sidebar and panel previews after switching the active branc
   state = { ...state, bots: [bot] };
   await act(async () => root.render(tree(bot)));
   expect(row("first").textContent).toContain("New branch");
-  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("New branch");
+  expect(await panelFinds("New branch")).toEqual(["first"]);
+  expect(await panelFinds("Old branch")).toEqual([]);
   expect(network.mock.calls.filter(([path]) => path.includes("/first/"))).toHaveLength(2);
   branch = "Remote branch";
   state = reducer(state, { type: "threadActive", threadId: "first", activeLeafId: "remote" });
   await act(async () => root.render(tree(bot)));
   expect(row("first").textContent).toContain("Remote branch");
-  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("Remote branch");
+  expect(await panelFinds("Remote branch")).toEqual(["first"]);
   expect(network.mock.calls.filter(([path]) => path.includes("/first/"))).toHaveLength(3);
 });
 
@@ -132,12 +141,11 @@ it("lets the panel load all conversations immediately and share sidebar requests
   const many: Bot = { ...bot, tasks: [{ threadId: "open", title: "New thread", createdAt: 20 }, ...Array.from({ length: 7 }, (_, i) => ({ threadId: `shared-${i}`, title: `Thread ${i}`, createdAt: 19 - i }))] };
   const tree = (panel: boolean, hidden = false) => createElement(StoreProvider, null,
     createElement(BotThreadList, { ...botRowProps(initialState, vi.fn(), many, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true, hidden }),
-    panel ? createElement(BotConversations, { bot: many }) : null,
+    panel ? createElement(ThreadsPage, { bot: many }) : null,
   );
   await act(async () => root.render(tree(false)));
   for (let i = 0; i < 5; i++) await visible(`shared-${i}`);
   expect(network).toHaveBeenCalledTimes(4);
-  showAllConversations(many.id);
   await act(async () => root.render(tree(true)));
   const paths = network.mock.calls.map(([path]) => path as string);
   expect(paths).toHaveLength(7);
@@ -146,7 +154,7 @@ it("lets the panel load all conversations immediately and share sidebar requests
   await act(async () => root.render(tree(true, true)));
   expect(sharedSignal.aborted).toBe(false);
   await act(async () => { for (const resolve of pending) resolve({ messages: [{ id: "answer", role: "bot", kind: "text", text: "Panel answer", at: 10 }] }); });
-  expect(host.querySelector('[data-conversation="shared-0"]')?.textContent).toContain("Panel answer");
+  expect(await panelFinds("Panel answer")).toEqual(Array.from({ length: 7 }, (_, i) => `shared-${i}`));
 });
 
 it("cancels hidden sidebar requests and retries only after a row becomes visible again", async () => {
@@ -223,8 +231,7 @@ it("waits until the document is visible before starting a sidebar read", async (
 
 it("keeps every expanded panel preview when the list exceeds the shared cache", async () => {
   const tasks = Array.from({ length: 205 }, (_, i) => ({ threadId: `many-${i}`, title: `Thread ${i}`, createdAt: i + 1 }));
-  showAllConversations(bot.id);
-  await act(async () => root.render(createElement(StoreProvider, null, createElement(BotConversations, { bot: { ...bot, tasks } }))));
+  await act(async () => root.render(createElement(StoreProvider, null, createElement(ThreadsPage, { bot: { ...bot, tasks } }))));
   expect(network).toHaveBeenCalledTimes(205);
   expect(host.querySelectorAll("[data-conversation]")).toHaveLength(205);
 });
@@ -234,7 +241,7 @@ const sidebarOf = (current: Bot) => createElement(BotThreadList, { ...botRowProp
 
 it("keeps a busy conversation's preview on screen while its newer messages load", async () => {
   const pending: Array<(page: unknown) => void> = [];
-  const tree = (current: Bot) => createElement(StoreProvider, null, sidebarOf(current), createElement(BotConversations, { bot: current }));
+  const tree = (current: Bot) => createElement(StoreProvider, null, sidebarOf(current), createElement(ThreadsPage, { bot: current }));
   await act(async () => root.render(tree(busyFirst(20))));
   await visible("first");
   expect(row("first").textContent).toContain("First answer");
@@ -261,7 +268,7 @@ it("keeps an idle conversation's cached preview while another conversation updat
 it("does not let a late answer for an older update replace a newer preview", async () => {
   const pending = new Map<number, (page: unknown) => void>();
   network.mockImplementation(() => new Promise((resolve) => { pending.set(network.mock.calls.length - 1, resolve); }));
-  const tree = (current: Bot, sidebar: boolean) => createElement(StoreProvider, null, sidebar ? sidebarOf(current) : null, createElement(BotConversations, { bot: current }));
+  const tree = (current: Bot, sidebar: boolean) => createElement(StoreProvider, null, sidebar ? sidebarOf(current) : null, createElement(ThreadsPage, { bot: current }));
   await act(async () => root.render(tree(busyFirst(30), false)));
   await act(async () => root.render(tree(busyFirst(31), false)));
   const [stale, newest] = network.mock.calls.flatMap(([path], i) => String(path).includes("/first/") ? [i] : []);

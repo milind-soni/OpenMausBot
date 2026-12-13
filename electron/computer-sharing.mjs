@@ -19,6 +19,7 @@ import { LINK_ASLEEP, linkPath } from "./device-link-protocol.mjs";
 import { isSystemDrive, shareableDrive } from "./shared-drives.mjs";
 import nativeText from "./native-text.cjs";
 import { actingBot } from "./lending-indicator.mjs";
+import { actingBots, jobLanes, keepLeased, lentJobs } from "./lent-jobs.mjs";
 
 const uuid = value => typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 const DATA_VOLUME = "/System/Volumes/Data";
@@ -257,26 +258,18 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   /** The Clouds whose device link is open now. */
   const linked = new Set();
   const inUse = new Map();
-  /** Each bot that acted here lately, by Cloud and bot name, until ACTING_MS after its last action ends (`held` while it runs). */
-  const acting = new Map();
-  const actedFor = (id, by, held = false) => {
-    const key = `${id}\n${by.name}`;
-    clearTimeout(acting.get(key)?.timer);
-    const timer = held ? null : setTimeout(() => { acting.delete(key); changed(); }, ACTING_MS);
-    timer?.unref?.();
-    acting.set(key, { env: id, by, timer });
-  };
-  const forgetHeld = (id, by) => { const key = `${id}\n${by.name}`; if (acting.get(key)?.timer === null) acting.delete(key); };
-  const forgetActing = id => { for (const [key, entry] of acting) if (id === undefined || entry.env === id) { clearTimeout(entry.timer); acting.delete(key); } };
+  /** Each bot that acted here lately, until ACTING_MS after its last action ends. */
+  const acting = actingBots(() => changed(), ACTING_MS);
+  const actedFor = acting.acted, forgetHeld = acting.forgetHeld, forgetActing = acting.forget;
   const actingOn = env => status.get(env.id)?.connected ? [...acting.values()].filter(entry => entry.env === env.id) : [];
   let closed = false;
   let maintainerOff = false;
-  let executing = null;
+  const executing = lentJobs(envId => supportsParallel.has(envId)), inLane = jobLanes();
   const changed = () => { if (!closed) try { onChange(summary()); } catch {} };
   const summary = () => {
     const browsing = [...inUse.keys()].find(id => linked.has(id));
     const lent = paused ? [] : environments().filter(env => (records[env.id]?.cloud || records[env.id]?.own) && records[env.id]?.enabled === true), ownCommands = env => records[env.id].own === true && records[env.id].terminal === true && typeof records[env.id].environmentId === "string";
-    const using = lent.filter(env => executing?.env === env.id || actingOn(env).length || (inUse.has(env.id) && linked.has(env.id)));
+    const using = lent.filter(env => executing.on(env.id) || actingOn(env).length || (inUse.has(env.id) && linked.has(env.id)));
     const bots = using.flatMap(env => actingOn(env).map(({ by }) => ({ ...by, cloud: env.name })));
     const problems = lendingProblems(lent);
     return {
@@ -293,7 +286,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       terminal: terminalAccount !== null && terminalAccount === signedInAccount(),
       // The menu's terminal switch is the Clouds' one; a server of the person's own lends the terminal from Settings.
       terminalSwitch: ownClouds().length > 0, ...(lent.some(ownCommands) ? { serverCommands: lent.filter(ownCommands).map(env => records[env.id].environmentId) } : {}), // the servers of their own whose grant lends the terminal
-      busy: executing ?? (browsing ? { env: browsing, action: "internet" } : null),
+      busy: executing.first() ?? (browsing ? { env: browsing, action: "internet" } : null),
       screen: screenNow,
     };
   };
@@ -417,21 +410,22 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     // A server of the person's own says what it takes from them in their own sign-in's answer (`lending`), never before pairing.
     const offered = { ...descriptor.capabilities, ...(ownServerSession(auth) && auth.lending && typeof auth.lending === "object" ? auth.lending : {}) };
     if (required && offered.sharedComputers !== true) throw new Error(UPDATE_SERVER);
-    return { supported: offered.sharedComputers === true, auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, details: offered.lendingDetails === true, link: offered.deviceLink === true, chrome: offered.myChromeLink === true, timeouts: offered.commandTimeouts === true, long: offered.longCommands === true, edits: offered.fileEdits === true, asks: offered.computerAsks === true, mcp: offered.lentMcp === true, caller: offered.mcpCaller === true };
+    return { supported: offered.sharedComputers === true, auth, info: { sessionId: auth.id, environmentId: descriptor.environmentId }, details: offered.lendingDetails === true, link: offered.deviceLink === true, chrome: offered.myChromeLink === true, timeouts: offered.commandTimeouts === true, long: offered.longCommands === true, edits: offered.fileEdits === true, parallel: offered.parallelJobs === true, asks: offered.computerAsks === true, mcp: offered.lentMcp === true, caller: offered.mcpCaller === true };
   };
   const identity = async env => {
     await requireEnabled();
-    const { info, edits } = await describe(env);
+    const { info, edits, parallel } = await describe(env);
     await requireEnabled();
     if (edits) supportsEdits.add(env.id); else supportsEdits.delete(env.id);
+    if (parallel) supportsParallel.add(env.id); else supportsParallel.delete(env.id);
     return info;
   };
   /** A server of the person's own their bots moved to: lent as their Clouds are, to its one owner's sign-in alone, at the
    * server the move chose (lending-target.mjs `own:<environment id>`). */
   const ownHomeId = env => { const current = cloud(env); return current?.origin === env.origin && current.accountId?.startsWith("own:") ? current.accountId.slice(4) : null; };
   /** What the server says it takes, remembered for its connect; a server of the person's own never gets the device link. */
-  const takes = (env, { details, link, chrome: takesChrome, timeouts, long, edits, mcp, caller }) => {
-    for (const [set, on] of [[supportsDetails, details], [supportsLink, link], [supportsChrome, takesChrome], [supportsTimeouts, timeouts], [supportsLong, long], [supportsEdits, edits], [supportsMcp, mcp], [supportsMcpCaller, caller]]) {
+  const takes = (env, { details, link, chrome: takesChrome, timeouts, long, edits, parallel, mcp, caller }) => {
+    for (const [set, on] of [[supportsDetails, details], [supportsLink, link], [supportsChrome, takesChrome], [supportsTimeouts, timeouts], [supportsLong, long], [supportsEdits, edits], [supportsParallel, parallel], [supportsMcp, mcp], [supportsMcpCaller, caller]]) {
       if (on) set.add(env.id); else set.delete(env.id);
     }
   };
@@ -460,6 +454,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
   const supportsTimeouts = new Set();
   const supportsLong = new Set();
   const supportsEdits = new Set();
+  const supportsParallel = new Set();
   /** My Cloud's browsers reach the web through this computer while lending runs; never while My Cloud sleeps, so a
    * sleeping Cloud is never dialled. */
   const keepLink = async (env, grant, signal) => {
@@ -539,6 +534,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             ...(supportsTimeouts.has(env.id) ? { commandTimeouts: true } : {}),
             ...(supportsLong.has(env.id) ? { longCommands: true } : {}),
             ...(supportsEdits.has(env.id) ? { fileEdits: true } : {}),
+            ...(supportsParallel.has(env.id) ? { parallelJobs: true } : {}),
             ...((grant.cloud || grant.own) && supportsMcp.has(env.id) ? lendsMcp(localEnvironments(), supportsMcpCaller.has(env.id)) : {}),
           }, signal, grant.secret);
           if (signal.aborted) break;
@@ -557,63 +553,57 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
               await call("result", { jobId: job.id, result: sharedComputerError(new Error("Invalid computer request")) });
               continue;
             }
-            if (executing) { await call("result", { jobId: job.id, result: sharedComputerError(new Error("This computer is busy with another server")) }); continue; }
+            const busy = executing.refusal(env.id, job.operation.action);
+            if (busy) { await call("result", { jobId: job.id, result: sharedComputerError(new Error(busy)) }); continue; }
             const by = actingBot(job.by);
-            executing = { env: env.id, action: job.operation.action };
+            executing.start(job.id, env.id, job.operation.action);
             if (by) actedFor(env.id, by, true);
             changed();
-            const jobAbort = new AbortController();
-            const jobSignal = AbortSignal.any([signal, jobAbort.signal]);
-            let leasing = false, ended = false, renewal = null;
-            let control;
-            const lease = async () => {
-              if (leasing) return;
-              leasing = true;
+            const run = async () => {
+              const jobAbort = new AbortController();
+              const jobSignal = AbortSignal.any([signal, jobAbort.signal]);
+              let control;
+              const leased = keepLeased({ gate, lease: () => call("lease", { jobId: job.id }), abort: () => jobAbort.abort(), renew: () => control?.renew() });
+              let result;
               try {
-                await gate();
-                if (!(await call("lease", { jobId: job.id })).active) jobAbort.abort();
-                if (!ended) await (renewal = control?.renew());
-              } catch { jobAbort.abort(); }
-              finally { leasing = false; renewal = null; }
-            };
-            const heartbeat = setInterval(() => void lease(), 1000);
-            let result;
-            try {
-              await lease(); jobSignal.throwIfAborted();
-              // Listing the tools never touches the screen, so only a call takes this computer's screen lock.
-              if (grant.computer && job.operation.action === "computer_call") {
-                if (screenLocked()) throw new Error(SCREEN_LOCKED);
-                const waits = presence.refusal(job.operation.tool_name, job.operation.arguments);
-                if (waits) throw new Error(waits);
-                if (!hostControl) throw new Error("The local computer control gate is unavailable");
-                control = await hostControl(job.id, jobSignal);
-                jobSignal.throwIfAborted();
-              }
-              result = await executeSharedOperation(effectiveGrant, job.operation, jobSignal, async () => {
-                if (!live.cua) {
-                  const connection = await cuaConnection();
+                await leased.now(); jobSignal.throwIfAborted();
+                // Listing the tools never touches the screen, so only a call takes this computer's screen lock.
+                if (grant.computer && job.operation.action === "computer_call") {
+                  if (screenLocked()) throw new Error(SCREEN_LOCKED);
+                  const waits = presence.refusal(job.operation.tool_name, job.operation.arguments);
+                  if (waits) throw new Error(waits);
+                  if (!hostControl) throw new Error("The local computer control gate is unavailable");
+                  control = await hostControl(job.id, jobSignal);
                   jobSignal.throwIfAborted();
-                  const mcp = sharedCuaConnection(connection);
-                  if (!mcp) { if (grant.cloud || grant.own) try { askForScreen(connection); } catch {} throw new Error(cuaUnavailable(connection?.reason, process.platform, t)); }
-                  live.cua = createSharedCua(mcp, { t });
                 }
-                return live.cua;
-              }, () => (live.mcp ??= createLentMcp({ ports: () => ownPorts({ serverPorts: serverPorts() }) })));
-            } catch (error) { result = sharedComputerError(error); live.cua?.close(); live.cua = null; }
-            finally {
-              clearInterval(heartbeat); ended = true;
-              if (control) presence.acted(job.operation.tool_name, job.operation.arguments);
-              await renewal?.catch(() => {});
-              await control?.release().catch(() => {});
-              // A stopped or replaced run must not name its bot again after stop() cleared it.
-              executing = null; if (by) { if (!closed && !signal.aborted && running.get(env.id) === live) actedFor(env.id, by); else forgetHeld(env.id, by); } changed();
-            }
-            activity.record({
-              env, action: job.operation.action, detail: describeSharedOperation(grant, job.operation), ok: result?.isError !== true,
-              error: result?.isError === true ? result?.content?.[0]?.text : undefined,
-            });
-            // Never retry an action if the result delivery fails.
-            await call("result", { jobId: job.id, result });
+                result = await inLane(job.operation, jobSignal, () => executeSharedOperation(effectiveGrant, job.operation, jobSignal, async () => {
+                  if (!live.cua) {
+                    const connection = await cuaConnection();
+                    jobSignal.throwIfAborted();
+                    const mcp = sharedCuaConnection(connection);
+                    if (!mcp) { if (grant.cloud || grant.own) try { askForScreen(connection); } catch {} throw new Error(cuaUnavailable(connection?.reason, process.platform, t)); }
+                    live.cua = createSharedCua(mcp, { t });
+                  }
+                  return live.cua;
+                }, () => (live.mcp ??= createLentMcp({ ports: () => ownPorts({ serverPorts: serverPorts() }) }))));
+              } catch (error) { result = sharedComputerError(error); if (job.operation.action.startsWith("computer_")) { live.cua?.close(); live.cua = null; } }
+              finally {
+                const stopped = leased.stop();
+                if (control) presence.acted(job.operation.tool_name, job.operation.arguments);
+                await stopped;
+                await control?.release().catch(() => {});
+                // A stopped or replaced run must not name its bot again after stop() cleared it.
+                executing.end(job.id); if (by) { if (!closed && !signal.aborted && running.get(env.id) === live) actedFor(env.id, by); else forgetHeld(env.id, by); } changed();
+              }
+              activity.record({
+                env, action: job.operation.action, detail: describeSharedOperation(grant, job.operation), ok: result?.isError !== true,
+                error: result?.isError === true ? result?.content?.[0]?.text : undefined,
+              });
+              // Never retry an action if the result delivery fails.
+              await call("result", { jobId: job.id, result });
+            };
+            // A Cloud that sends jobs side by side gets the next one while this runs; any other waits for it.
+            if (supportsParallel.has(env.id)) void run().catch(() => {}); else await run();
           }
         } catch (error) {
           if (error?.problem === "not-own" && grant.own) { endCloud(env, "not-own"); break; }
@@ -676,7 +666,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       terminal: lent?.enabled === true && lent.terminal === true,
       ...internetState(env, lent),
       ...chromeState(env, lent),
-      busy: Boolean(env && executing?.env === env.id),
+      busy: Boolean(env && executing.on(env.id)),
       ...(env ? status.get(env.id) : {}),
     };
   };

@@ -82,7 +82,7 @@ function coerce(value: unknown, node: Json | null, root: Json, path: string, cha
       if (parsed === UNSAFE_JSON_NUMBER) return value;
       if (Array.isArray(parsed)) {
         changed.push(`${path} from text to a list`);
-        return parsed.map((item, index) => coerce(item, items, root, `${path}[${index}]`, []));
+        return coerce(parsed, node, root, path, []);
       }
       if (field) {
         changed.push(`${path} as [{"${field}": …}]`);

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
-import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
+import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -14,6 +14,15 @@ const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 describe("readRunReply", () => {
   it.each(["NOTHING NEW", "Nothing new.", "**NOTHING NEW**", "Checked 14 emails.\n\nNOTHING NEW", "  nothing new  "])("keeps %j quiet", (text) => {
     expect(readRunReply(text)).toEqual({ quiet: true });
+  });
+
+  it.each(['{"quiet": true}', '{"quiet":true}', 'Checked 3 feeds.\n{ "quiet": true }', '`{"quiet": true}`'])("keeps the JSON quiet answer %j quiet", (text) => {
+    expect(readRunReply(text)).toEqual({ quiet: true });
+  });
+
+  it("reports a JSON answer that is not only quiet", () => {
+    expect(readRunReply('{"quiet": false}')).toMatchObject({ quiet: false });
+    expect(readRunReply('{"quiet": true, "important": ["Acme"]}')).toMatchObject({ quiet: false });
   });
 
   it("reports anything else, including a sentence that only mentions nothing new", () => {
@@ -30,6 +39,15 @@ describe("readRunReply", () => {
     expect(readRunReply("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?")).toEqual({
       quiet: false, text: "I drafted a reply to Acme.\nShould I send it?", question: "Should I send it?",
     });
+  });
+});
+
+describe("routineRunPushLine", () => {
+  it("gives the person's line only to a run that fully succeeded and posts its own report", () => {
+    expect(routineRunPushLine({ pushLine: "Stock check done" })).toBe("Stock check done");
+    expect(routineRunPushLine({ pushLine: "Stock check done", partial: true })).toBeUndefined();
+    expect(routineRunPushLine({ pushLine: "Stock check done", deliver: "brief" })).toBeUndefined();
+    expect(routineRunPushLine({})).toBeUndefined();
   });
 });
 
@@ -87,6 +105,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const busy = new Set<string>();
   const notified: Array<{ kind: string; threadId: string; detail: string }> = [];
   const notifiedRuns: string[] = [];
+  const notifiedLines: (string | undefined)[] = [];
   const wrote: string[] = [];
   const routines = {
     listRuns: () => [...runs.values()].map((run) => ({ ...run })).reverse(),
@@ -106,7 +125,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   const create = () => createAutomationReports({
     store, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
-    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); },
+    notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
     ...(options.notes ? { notes: { has: (runId: string) => options.notes!.has(runId), take: (runId: string) => { const note = options.notes!.get(runId) ?? null; options.notes!.delete(runId); return note; } } } : {}),
   });
@@ -130,7 +149,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   /** Everything written into the chat since the bot said hello. */
   const added = () => store.messagesFor(main).filter((message) => !greeting.has(message.id));
   return {
-    store, bot, main, runs, busy, notified, notifiedRuns, wrote, reports, finished, lines, added, create,
+    store, bot, main, runs, busy, notified, notifiedRuns, notifiedLines, wrote, reports, finished, lines, added, create,
     offline: () => { manager = null; },
     online: () => { manager = routines; },
   };
@@ -358,7 +377,7 @@ describe("automation reports", () => {
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread, "a question puts the chat under To review").toBe(true);
-    expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true }) })]);
+    expect(f.lines()).toEqual([expect.objectContaining({ kind: "text", text: "I drafted a reply to Acme.\nShould I send it?", automation: expect.objectContaining({ needsYou: true, question: "Should I send it?" }) })]);
     expect(f.notified).toEqual([{ kind: "question", threadId: f.main, detail: "Inbox brief: Should I send it?" }]);
   });
 
@@ -1007,6 +1026,28 @@ describe("automation reports", () => {
     f.reports.runSettled(run, `turn-${run.id}`);
     expect(f.store.messagesFor(other.threadId!).some((message) => message.automation)).toBe(false);
     expect(f.notified).toEqual([{ kind: "done", threadId: run.threadId, detail: "Acme replied." }]);
+  });
+
+  it.each([["Acme replied.", "Orders are in"], ["I drafted a reply.\nNEEDS INPUT: Send it?", undefined]])("keeps the person's phone line for a run with nothing to ask: %j", (reply, line) => {
+    const f = fixture();
+    const other = f.finished(null, "Other", { status: "running" });
+    const run = f.finished(reply, "Inbox brief", { resultsThreadId: other.threadId, pushLine: "Orders are in" });
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.notifiedLines).toEqual([line]);
+  });
+
+  it("leaves the person's phone line out for a question a later quiet run settled while it was held behind a busy chat", () => {
+    const f = fixture();
+    const scheduledFor = Date.now();
+    f.busy.add(f.main);
+    const asked = f.finished("NEEDS INPUT: Reconnect Gmail?", "Inbox brief", { scheduledFor, pushLine: "Orders are in" });
+    f.reports.runSettled(asked, `turn-${asked.id}`);
+    const quiet = f.finished("NOTHING NEW", "Inbox brief", { scheduledFor: scheduledFor + 60_000 });
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.notified.map(({ kind }) => kind)).toEqual(["done"]);
+    expect(f.notifiedLines).toEqual([undefined]);
   });
 
   it("sends the answer to a copied card only to a run of the same bot", () => {

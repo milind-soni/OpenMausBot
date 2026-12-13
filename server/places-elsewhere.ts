@@ -169,6 +169,11 @@ export function createPlacesElsewhere({ dataDir, here = null, now = Date.now }: 
       return form === "tool" ? `The person's bots in their other places, which can't be reached from here: ${listed}. If asked for one, say where it lives.`
         : `- In the person's other places, not reachable from here (if asked for one, say where it lives): ${listed}`;
     },
+    roomsHint(): string {
+      const places = read()?.places.filter((place) => !place.away) ?? [];
+      if (!places.length) return "";
+      return `Rooms on another of the person's places (${places.map((place) => peerName(place.name)).join(", ")}) are not synced or reachable from here. Ask a bot on that place to list or post in them; an absent room here does not mean it does not exist elsewhere.`;
+    },
     /** What kind of place of the person's other places has `bot`, or null. */
     kindOf: (bot: string): Place["kind"] | null => where(bot)?.place.kind ?? null,
     /** The bots of the person's other places that `text` @mentions (none named like a bot `here`), each with where it

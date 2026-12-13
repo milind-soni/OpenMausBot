@@ -100,6 +100,25 @@ describe("thread event log retention", () => {
     expect(sweepThreadEventLogs([old], 30, now)).toBe(0);
   });
 
+  it("never joins a thread id that could step outside the log folders", async () => {
+    const { sweepThreadEventLogs } = await freshSweep();
+    const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");
+    const outside = join(EVENTS_DIR, "..", "escape.ndjson");
+    mkdirSync(join(EVENTS_DIR, ".."), { recursive: true });
+    writeFileSync(outside, "{}\n");
+    // A file only a traversal would reach: the sweep must neither remove it nor count it.
+    const cases = [
+      candidate({ threadId: "../escape", closedAt: now - 40 * DAY_MS }),
+      candidate({ threadId: "a/b", closedAt: now - 40 * DAY_MS }),
+      candidate({ threadId: "..", closedAt: now - 40 * DAY_MS }),
+    ];
+
+    expect(sweepThreadEventLogs(cases, 30, now)).toBe(0);
+    expect(existsSync(outside)).toBe(true);
+    rmSync(outside, { force: true });
+    expect(existsSync(join(NATIVE_DIR, "escape.ndjson"))).toBe(false);
+  });
+
   it("warns on removal failures other than a missing file", async () => {
     const { sweepThreadEventLogs } = await freshSweep();
     const { EVENTS_DIR, NATIVE_DIR } = await import("./config.ts");

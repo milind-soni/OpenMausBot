@@ -9,8 +9,6 @@ export const SHEET = "rounded-2xl border-[0.5px] border-ink/10 bg-app text-ink";
 export const SCREEN = "flex flex-col gap-5 px-6 pb-6 pt-5";
 /** The close button over a night card: light ink on the sky. */
 export const ON_NIGHT = "group-has-[[data-night-card]]/sheet:[color-scheme:var(--code-color-scheme)] group-has-[[data-night-card]]/sheet:text-(--cloud-night-ink-quiet) group-has-[[data-night-card]]/sheet:hover:bg-white/15 group-has-[[data-night-card]]/sheet:hover:text-(--cloud-night-ink)";
-/** A tag on a night card: a faint wash of the card's own ink. */
-export const TAG_ON_NIGHT = "bg-white/12 text-(--cloud-night-ink-quiet)";
 export const CLOSE = "flex size-8 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none";
 /** A neutral ink pill in Midnight and Daylight, the skin's accent elsewhere. */
 export const PRIMARY = "ui-button ui-button-primary ui-button-pill";
@@ -83,7 +81,7 @@ export function Badge({ children }: { children: ReactNode }) {
 /** On the staging Admin (OMB_CLOUD_STAGING=1) the sheet and Settings say so, so nobody takes it for the real one. */
 export function StagingMark({ className }: { className?: string }) {
   return <span data-cloud-staging title={t("cloudBuy.stagingHint")}
-    className={cn("inline-flex items-center rounded-full border border-warning/50 bg-warning/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-warning", className)}>
+    className={cn("inline-flex items-center rounded-full border border-warning/50 bg-warning/10 px-2 py-0.5 text-[11px] font-semibold text-warning", className)}>
     {t("cloudBuy.staging")}<span className="sr-only">: {t("cloudBuy.stagingHint")}</span>
   </span>;
 }
