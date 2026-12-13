@@ -1,8 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import { fromPageOf, installPlacePage, isPlacePage, menuPage, pageOf, pageSize, pageToWindow, placePage, placePageIsLocal, placeWindow, windowOf } from "./place-page.mjs";
 
@@ -11,14 +13,18 @@ const here = dirname(fileURLToPath(import.meta.url));
 // Every way into the place's page, the window a page belongs to, or the page a View menu command acts on goes through
 // place-page.mjs, so moving the page into a child view of the window changes that one file. This reads main's own
 // sources and fails on any other way in.
-const SOURCES = readdirSync(here, { recursive: true }).map((file) => file.split("\\").join("/"))
-  .filter((file) => /\.(mjs|cjs|js)$/.test(file) && !/(^|\/)(vendor|fixtures|node_modules)\//.test(file))
+const SOURCES = execFileSync("git", ["ls-files", "--", "."], { cwd: here, encoding: "utf8" }).split("\n")
+  .filter((file) => /\.(mjs|cjs|js)$/.test(file) && !/(^|\/)(vendor|fixtures)\//.test(file))
   .filter((file) => !file.includes(".test.") && !file.includes("node-test") && !file.endsWith("test-fixture.mjs") && file !== "place-page.mjs");
 
-// A page that belongs to a view (WebContentsView, its own page), or `options.webContents` (the page a window.open made).
-const VIEW = /(^|\.|\s)(view|options)$|view\)$/i;
-// Windows that are not the place window and never hold it: their own page is theirs. Each entry is file -> receivers.
-const OWN_WINDOWS = {
+// Pages that are not the place's page and never will be, by file: what `.webContents` (or `.loadURL`) is read on there.
+const OWN_PAGES = {
+  // A bot's browser tabs: native views of their own, and the page a tab's window.open made (`options.webContents`).
+  "browser-pane-main.mjs": ["options", "(popup ?? view)"],
+  // The rail of places: this app's /rail page in a view of its own over the window.
+  "chrome-rail.mjs": ["view"],
+  // The Local VM desktops: views of their own over the page.
+  "desktop-workspace.cjs": ["entry.view", "view"],
   // The desktop viewer: a separate top-level window for a provider's desktop page (VNC token exchange), never a place.
   "main.mjs": ["viewer"],
   // The startup screen's own splash window (a data: page), shown before the place window.
@@ -35,6 +41,15 @@ const OWN_WINDOWS = {
   // Launch timing marks every window as it is made, before a page is placed in it, by the first page it loads. When the
   // place page has a view of its own this has to time that view's page too; until then the window's page is that page.
   "launch-record.mjs": ["win"],
+};
+// Sizes of the whole window's content area, where the window itself is meant, not the page's area (use pageSize).
+const WINDOW_AREA = {
+  // The rail is laid over the window, beside or above the page.
+  "chrome-rail.mjs": "the rail's own layout over the window",
+  // A hidden pane is drawn past the window's corner for a capture.
+  "browser-pane-main.mjs": "the window's corner",
+  // The default when main passes no page area (tests); main passes place-page.mjs's.
+  "desktop-workspace.cjs": "the default without main's page area",
 };
 
 const code = (source) => source.split("\n").map((line) => (/^\s*(\/\/|\*|\/\*)/.test(line) ? "" : line));
@@ -59,22 +74,25 @@ function receiverBefore(line, at) {
 
 function findingsIn(file, source) {
   const found = [];
-  const own = new Set(OWN_WINDOWS[file] ?? []);
+  const own = new Set(OWN_PAGES[file] ?? []);
   code(source).forEach((line, index) => {
       const where = `${file}:${index + 1}`;
       if (/\bfromWebContents\s*\(/.test(line)) found.push(`${where}: BrowserWindow.fromWebContents: use windowOf(sender)`);
       if (/\b(getFocusedWebContents|getAllWebContents)\s*\(/.test(line)) found.push(`${where}: the focused page: use menuPage()`);
+      if (/\bwindowOf\([^)]*\)\s*\?\?\s*(mainWindow|placeWindow)\b/.test(line)) found.push(`${where}: a sender with no window falls back to the main window: refuse instead`);
+      if (/\.(getContentSize|getContentBounds)\(/.test(line) && !WINDOW_AREA[file]) found.push(`${where}: the window's content area: use pageSize(win)`);
       // Electron's View menu roles act on the focused page: Reload, Developer Tools and zoom are place-page items.
       if (/role\s*(:|\(t,)\s*"(reload|forcereload|toggledevtools|resetzoom|zoomin|zoomout)"/i.test(line)) found.push(`${where}: a role that acts on the focused page: use menuPage()`);
       for (const match of line.matchAll(/\.webContents\b/g)) {
         const receiver = receiverBefore(line, match.index);
-        if (VIEW.test(receiver) || own.has(receiver)) continue;
+        if (own.has(receiver)) continue;
         found.push(`${where}: ${receiver}.webContents: use pageOf(win) or placePage()`);
       }
       // A window's loadURL and reload are its page's: the place window's go to its place page.
       for (const match of line.matchAll(/\.(loadURL|loadFile|reload|reloadIgnoringCache)\(/g)) {
         const receiver = receiverBefore(line, match.index);
-        if (/^(mainWindow|win|window|owner|parent|sender)$/.test(receiver) && !own.has(receiver)) found.push(`${where}: ${receiver}.${match[1]}: use pageOf(win)`);
+        const last = receiver.split(/\??\./).at(-1);
+        if (/^(mainWindow|win|window|owner|parent|sender|target)$/.test(last) && !own.has(receiver)) found.push(`${where}: ${receiver}.${match[1]}: use pageOf(win)`);
       }
   });
   return found;
@@ -94,10 +112,6 @@ test("the guard catches each way in it names", () => {
   assert.deepEqual(caught("if (mainWindow && event.sender === mainWindow.webContents) x();"), ["mainWindow"]);
   assert.deepEqual(caught("const page = window()?.webContents;"), ["window"]);
   assert.deepEqual(caught("entry.view.webContents.close(); (popup ?? view).webContents.on();"), ["entry.view", "(popup ?? view)"]);
-  assert.equal(VIEW.test("entry.view"), true);
-  assert.equal(VIEW.test("(popup ?? view)"), true);
-  assert.equal(VIEW.test("win"), false);
-  assert.equal(VIEW.test("mainWindow"), false);
   assert.deepEqual(code("  // win.webContents in a comment\n  * mainWindow.webContents"), ["", ""]);
   const found = (source, file = "some.mjs") => findingsIn(file, source).map((line) => line.split(": ")[1]);
   assert.deepEqual(found("const page = mainWindow.webContents;"), ["mainWindow.webContents"]);
@@ -108,7 +122,12 @@ test("the guard catches each way in it names", () => {
   assert.deepEqual(found('submenu: [role(t, "toggleDevTools", "native.role.toggleDevTools")]'), ["a role that acts on the focused page"]);
   assert.deepEqual(found("{ role: \"zoomIn\" }"), ["a role that acts on the focused page"]);
   assert.deepEqual(found("const page = webContents.getFocusedWebContents();"), ["the focused page"]);
-  assert.deepEqual(found("view.webContents.focus(); entry.view.webContents.close(); pageOf(win).send('x');"), []);
+  assert.deepEqual(found("view.webContents.focus(); entry.view.webContents.close(); pageOf(win).send('x');", "desktop-workspace.cjs"), []);
+  assert.deepEqual(found("view.webContents.focus(); pageOf(win).send('x');"), ["view.webContents"], "a view's page is allowed only where the view is not the place's page");
+  assert.deepEqual(found("void route.win.loadURL(url);"), ["route.win.loadURL"]);
+  assert.deepEqual(found("const win = windowOf(event.sender) ?? mainWindow;"), ["a sender with no window falls back to the main window"]);
+  assert.deepEqual(found("const [width, height] = win.getContentSize();"), ["the window's content area"]);
+  assert.deepEqual(found("const [width, height] = win.getContentSize();", "chrome-rail.mjs"), []);
   assert.deepEqual(found("viewer.webContents.focus();", "main.mjs"), []);
   assert.deepEqual(found("viewer.webContents.focus();"), ["viewer.webContents"]);
 });
@@ -204,4 +223,35 @@ test("a View menu command acts on the focused page, or on the page a focused Dev
   assert.equal(menuPage(false), devTools, "zoom acts on the focused DevTools itself");
   installPlacePage({ window: () => null });
   assert.equal(menuPage(), null);
+});
+
+test("main's window controls and skin act on the sender's own window, and on none for a sender with no window", () => {
+  const main = readFileSync(join(here, "main.mjs"), "utf8").replace(/\r\n/g, "\n");
+  const start = main.indexOf('ipcMain.handle("desktop:skin"'), end = main.indexOf("// Links resolved after Chromium's click gesture");
+  assert.ok(start > 0 && end > start);
+  const handlers = new Map(), acts = [];
+  const fakeWin = (name) => ({ isDestroyed: () => false, isMaximized: () => name === "main", minimize: () => acts.push(["minimize", name]),
+    maximize: () => acts.push(["maximize", name]), unmaximize: () => acts.push(["unmaximize", name]), close: () => acts.push(["close", name]),
+    setBackgroundColor: (color) => acts.push(["background", name, color]) });
+  const main_ = fakeWin("main"), other = fakeWin("other"), page = fakePage(), otherPage = fakePage(), stray = fakePage();
+  main_.webContents = page; other.webContents = otherPage;
+  const context = vm.createContext({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, isKnownSkin: () => true,
+    chromeRail: { owns: () => false, wearSkin: (skin) => acts.push(["rail-skin", skin]) }, talk: { skin: () => {} }, skinChrome: () => ({ color: "#123456" }),
+    mainWindow: main_ });
+  installPlacePage({ window: () => main_, BrowserWindow: { fromWebContents: (contents) => (contents === page ? main_ : contents === otherPage ? other : null) } });
+  Object.assign(context, { windowOf, isPlacePage });
+  vm.runInContext(main.slice(start, end), context);
+  const call = (channel, sender, ...args) => handlers.get(channel)({ sender }, ...args);
+  assert.equal(call("window:minimize", stray), false);
+  assert.equal(call("window:toggle-maximize", stray), false);
+  assert.equal(call("window:close", stray), false);
+  assert.equal(call("window:state", stray).maximized, false);
+  assert.equal(call("desktop:skin", stray, "x"), true);
+  assert.deepEqual(acts, [], "a sender with no window moves none, and never the main window");
+  assert.equal(call("window:minimize", otherPage), true);
+  assert.equal(call("window:state", page).maximized, true);
+  call("desktop:skin", page, "x");
+  call("desktop:skin", otherPage, "y");
+  assert.deepEqual(acts, [["minimize", "other"], ["background", "main", "#123456"], ["rail-skin", "x"], ["background", "other", "#123456"]]);
+  installPlacePage({ window: () => null });
 });
