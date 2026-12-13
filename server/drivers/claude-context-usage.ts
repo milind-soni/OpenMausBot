@@ -32,12 +32,13 @@ export function claudeContextBreakdown(response: any): ContextBreakdown | null {
   };
 }
 
-type LiveSession = { closing: boolean; child: { exitCode: number | null }; query: { getContextUsage(opts?: { detail?: "summary" | "full" }): Promise<unknown> } };
+type LiveSession = { model?: string; closing: boolean; child: { exitCode: number | null }; query: { getContextUsage(opts?: { detail?: "summary" | "full" }): Promise<unknown> } };
 
 /** A session that is closing or whose CLI exited has nobody left to ask; a CLI that does not know the request, or a
  * `signal` that gives up waiting, reads as no answer. */
-export async function liveContextBreakdown(session: LiveSession | undefined, signal?: AbortSignal): Promise<ContextBreakdown | null> {
+export async function liveContextBreakdown(session: LiveSession | undefined, signal?: AbortSignal, model?: string): Promise<ContextBreakdown | null> {
   if (!session || session.closing || session.child.exitCode !== null || signal?.aborted) return null;
+  if (model !== undefined && session.model !== model) return null;
   const answer = session.query.getContextUsage({ detail: "summary" }).then(claudeContextBreakdown, () => null);
   if (!signal) return answer;
   return Promise.race([answer, new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null), { once: true }))]);

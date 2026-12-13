@@ -322,6 +322,35 @@ describe("the composer's context button", () => {
     expect(store.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
 
+  it("invalidates cached breakdowns for other models when switching branches", async () => {
+    advancedMode();
+    const selection = { instanceId: "claude", model: "claude-sonnet-5-5" };
+    const bot = chat({ tokens: 0 }, {
+      id: "branch-models", activeLeafId: "m2", modelSelection: selection,
+      messages: [line("m1", "user"), line("m2", "bot", "text", { parentId: "m1" }), line("m2b", "bot", "text", { parentId: "m1" })],
+    });
+    breakdown = counted;
+    await render({ bot });
+    await press(trigger());
+    expect(words()).toContain("136k of 200k tokens");
+
+    fetched.mockImplementation(() => new Promise<Response>(() => {}));
+    const otherModel = { ...bot, modelSelection: { ...selection, model: "claude-opus-5-5" } };
+    await render({ bot: otherModel });
+    await render({ bot: { ...otherModel, activeLeafId: "m2b" } });
+    await render({ bot: { ...bot, activeLeafId: "m2b" } });
+
+    expect(fetched).toHaveBeenCalledTimes(4);
+    expect(words()).toContain("No reading yet");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    expect(requests().map(([, body]) => body)).toEqual([
+      { threadId: "t1", modelKey: "claude:claude-sonnet-5-5" },
+      { threadId: "t1", modelKey: "claude:claude-opus-5-5" },
+      { threadId: "t1", modelKey: "claude:claude-opus-5-5" },
+      { threadId: "t1", modelKey: "claude:claude-sonnet-5-5" },
+    ]);
+  });
+
   it("keeps the newest count when an older request answers last, also for a panel mounted afterwards", async () => {
     advancedMode();
     const bot = chat({ tokens: 12, window: 200_000 }, { id: "b5" });

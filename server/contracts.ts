@@ -377,9 +377,9 @@ export interface ProviderAdapter {
     ready(threadId: ThreadId): boolean;
     drop(threadId: ThreadId): void;
   };
-  /** The engine's own count, by category, of what fills this thread's context window. null when the thread has no live
-   * engine process to ask or the engine gave no answer; never an estimate. */
-  contextBreakdown?(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<ContextBreakdown | null>;
+  /** The engine's own count, by category, of what fills this thread's context window. Returns null without a live
+   * engine answer or if the session does not match the requested model. */
+  contextBreakdown?(threadId: ThreadId, options?: { signal?: AbortSignal; model?: string }): Promise<ContextBreakdown | null>;
 }
 
 /** Tokens are the ping's own; `costUsd` is notional on a subscription. `busy`: a turn was running and nothing was sent;

@@ -6,11 +6,28 @@ it("tags a quick turn with the selection it came from and that model's window", 
   const selection = { instanceId: "codex", model: "gpt-5.5" };
   const quick = contextMeasuredForSelection(selection, { tokens: 40_000, window: 128_000 }, selection);
   expect(quick).toEqual({ tokens: 40_000, window: modelContextWindow("gpt-5.5"), model: "codex:gpt-5.5" });
-  expect(contextMeasuredForSelection(
-    { instanceId: "local", model: "custom-x" },
-    { tokens: 12, window: 8_000 },
-    { model: "custom-x" },
-  )).toEqual({ tokens: 12, window: 8_000, model: "local:custom-x" });
+});
+
+it("uses the selected model's catalog window ahead of its family fallback on quick turns", () => {
+  const selection = { instanceId: "openai", model: "gpt-5.5" };
+  const catalog = { default: selection.model, options: [{ id: selection.model, label: "GPT-5.5", contextWindow: 1_050_000 }] };
+  expect(contextMeasuredForSelection(selection, { tokens: 40_000, window: 128_000 }, selection, catalog))
+    .toEqual({ tokens: 40_000, window: 1_050_000, model: "openai:gpt-5.5" });
+});
+
+it("never assigns the quick model's window to an original model without a family fallback", () => {
+  const selection = { instanceId: "greenference", model: "greenference/qwen3.6-27b" };
+  const quick = { ...selection, model: "greenference/glm-5.3-flash" };
+  const measured = { tokens: 40_000, window: 1_048_576 };
+  const catalog = { default: quick.model, options: [
+    { id: quick.model, label: "GLM 5.3 Flash", contextWindow: measured.window },
+    { id: selection.model, label: "Qwen3.6 27B", contextWindow: 262_144 },
+  ] };
+  const model = `${selection.instanceId}:${selection.model}`;
+  expect(contextMeasuredForSelection(quick, measured, selection))
+    .toEqual({ tokens: measured.tokens, window: undefined, model });
+  expect(contextMeasuredForSelection(quick, measured, selection, catalog))
+    .toEqual({ tokens: measured.tokens, window: 262_144, model });
 });
 
 it("keeps an engine-reported window when the turn was not moved to a quick model", () => {

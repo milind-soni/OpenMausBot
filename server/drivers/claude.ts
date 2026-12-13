@@ -498,7 +498,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       argsKey: string; /** the CLI version whose --help chose the args, and whether they include --autocompact */ cliVersion: string | null; passedAutocompact: boolean;
       /** the volatile half the conversation holds; null once a compaction may have summarized it away. `roster`: the team roster in the launch prompt, and the one the conversation holds now (a compaction keeps only the first) */
       volatile: string | null; roster: { launched: string; now: string };
-      sessionId: string | null;
+      sessionId: string | null; model?: string;
       /** `init` arrived; before it the CLI took nothing, so a resume retry is safe */
       sawInit: boolean;
       /** why the CLI refused `--resume` with an error result instead of exiting, for the log line */
@@ -895,6 +895,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!turn.sessionReset && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
         const engineStart = live.spare ? "prestarted" : "warm"; if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
+        live.model = turn.model;
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
         active.set(threadId, { stop: () => interrupt(threadId, live, retry, retryAbort), turnId, asks: live.asks });
         emit({ ...base(threadId, turnId), type: "turn.started", engineStart });
@@ -911,7 +912,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // The old process and its tree end before the new one starts, so two never share the session.
       if (live) { closeSession(threadId, turn.sessionReset ? "context reset" : imagesOver ? "images over the request limit" : "spawn contract changed", turn.sessionReset || imagesOver ? undefined : spawnContractDiff(live.argsKey, argsKey)); await (live.spare ? stopEngineTree(live.child, 0, 0) : stopEngineTree(live.child)); } // an unused spare has nothing to save: no wait for it to leave by itself
 
-      // Until sessions.set() below, this turn owns every launch resource and must release it on failure.
       let settingsPath: string | null = null;
       const cleanupUnownedLaunch = () => {
         removePrivateTempDir(settingsPath);
@@ -1070,7 +1070,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         settingsPath,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
         volatile: spare ? null : turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
-        sessionId: sessionId ?? newSessionId,
+        sessionId: sessionId ?? newSessionId, model: turn.model,
         sawInit: false,
         nativePermissionMode: null,
         replaysUserMessages,
@@ -1748,7 +1748,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             void spares.get(threadId)?.then(close);
           },
         },
-        contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal),
+        contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal, options?.model),
         stopAll: async () => {
           for (const { stop } of active.values()) stop();
           for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "stopAll");

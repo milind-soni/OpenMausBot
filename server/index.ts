@@ -6686,7 +6686,9 @@ bus.subscribe((event: RuntimeEvent) => {
         const routedModel = quickFallback.routedModel(event.threadId);
         const liveTurn = directTurnBots.get(event.threadId);
         const measuredSelection = (liveTurn ? dispatchedTurnSelection.get(liveTurn) : undefined) ?? liveTurn?.modelSelection ?? store.taskByThread(bot.id, event.threadId)?.modelSelection ?? bot.modelSelection;
-        const context = contextMeasuredForSelection(measuredSelection, lastContext, quickFallback.ownSelection(event.threadId));
+        const quickOwn = quickFallback.ownSelection(event.threadId);
+        const quickOwnCatalog = quickOwn && registry.get(quickOwn.instanceId ?? measuredSelection.instanceId)?.models;
+        const context = contextMeasuredForSelection(measuredSelection, lastContext, quickOwn, quickOwnCatalog);
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
