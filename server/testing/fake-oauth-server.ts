@@ -18,6 +18,8 @@ export interface FakeOAuthOptions {
   refuseRedirect?: (redirectUri: string) => boolean;
   /** answer every registration with this status, JSON body and headers */
   registerRefusal?: { status: number; body: unknown; headers?: Record<string, string> };
+  /** answer registration with a chunked, valid JSON body of at least this many bytes and no content-length */
+  registerOversizedBytes?: number;
   /** answer every refresh with invalid_grant */
   rejectRefresh?: boolean;
   /** /authorize answers ?error=access_denied instead of a code */
@@ -144,6 +146,13 @@ export async function startFakeOAuth(options: FakeOAuthOptions = {}): Promise<Fa
       if (req.method === "POST" && url.pathname === "/register") {
         counts.register += 1;
         await options.beforeRegister?.();
+        if (options.registerOversizedBytes) {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.write('{"client_id":"client_oversized","pad":"');
+          const chunk = "x".repeat(64 * 1024);
+          for (let sent = 0; sent < options.registerOversizedBytes; sent += chunk.length) res.write(chunk);
+          return res.end('"}');
+        }
         if (options.registerRefusal) {
           res.writeHead(options.registerRefusal.status, { "content-type": "application/json", ...options.registerRefusal.headers });
           return res.end(JSON.stringify(options.registerRefusal.body));
