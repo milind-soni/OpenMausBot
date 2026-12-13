@@ -237,6 +237,9 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
         place();
       }
       send("point-card:capture", view);
+      // macOS can take the panel off screen while Electron still calls it visible (a screen recorder, a Space change):
+      // each capture puts it back in front.
+      if (live() && loaded && drawn && win.isVisible()) { win.showInactive(); win.moveTop(); }
       present();
       // A page that has not drawn by now is stuck (a development server that reloaded under it): it loads again and is
       // told everything again.
