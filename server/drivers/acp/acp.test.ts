@@ -2065,9 +2065,10 @@ describe("ACP turns (fake CLI)", () => {
   it("an exit before result becomes runtime.error + failed turn", async () => {
     await create(AcmeDriver, "exit-early");
     await instance.adapter.sendTurn({ threadId: "t-crash", text: "go" });
+    const failed = await recorder.until((e) => e.type === "runtime.error");
+    expect(failed, "initialize crash: the prompt never went out").toMatchObject({ unsent: true });
     const done = await recorder.until((e) => e.type === "turn.completed");
-    expect(done).toMatchObject({ ok: false });
-    expect(recorder.events.some((e) => e.type === "runtime.error")).toBe(true);
+    expect(done).toMatchObject({ ok: false, unsent: true });
   });
 
   it("an exit before result on a Node.js older than the engine needs names both versions", async () => {
@@ -2095,7 +2096,9 @@ describe("ACP turns (fake CLI)", () => {
     const failed = await recorder.until((e) => e.type === "runtime.error") as { message: string };
     expect(failed.message).toMatch(/ exited 134 before the prompt result: it stopped itself \(abort\)\. Last output: Open https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?«redacted \d+ chars» \| 2 third_party\/tcmalloc\/internal\/sysinfo\.h:76\] CHECK in NumCPUs: maybe_cpus\.has_value\(\) \(false\)$/u);
     for (const secret of ["private-state", "private-code-value"]) expect(failed.message).not.toContain(secret);
+    expect(failed, "session/prompt had already gone out").not.toHaveProperty("unsent");
     expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ ok: false });
+    expect(recorder.events.find((e) => e.type === "turn.completed"), "session/prompt had already gone out").not.toHaveProperty("unsent");
   });
 
   it("does not expire an agent while a person is answering an approval", async () => {
