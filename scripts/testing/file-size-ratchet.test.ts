@@ -24,7 +24,7 @@ const LINES: Record<string, number> = {
   "server/drivers/claude.ts": 1793,
   "server/drivers/acp/core.ts": 1514,
   "server/drivers/codex.ts": 1570,
-  "server/routines.ts": 1528,
+  "server/routines.ts": 1527,
   "src/components/ComputerPanel.tsx": 1771,
   "src/components/RoutineCalendarPage.tsx": 1445,
   "server/config.ts": 1191,

@@ -22,6 +22,7 @@ import {
   readWorkspaceSkillForBot,
   toggleWorkspaceSkillForBot,
   updateWorkspaceSkill,
+  workspaceSkillListingsForBot,
   workspaceSkillsForBot,
   writeWorkspaceSkillFile,
 } from "./workspace-skills.ts";
@@ -156,6 +157,30 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
       const text = readWorkspaceSkillForBot({ id: "b" }, key, dataDir);
       expect(parseSkillMd(text!)).toMatchObject({ name: key, body });
     }
+  });
+
+  it("marks a skill whose SKILL.md says disable-model-invocation, so the model is never offered it", () => {
+    const dataDir = makeTempDir("omb-ws-manual-");
+    const md = (name: string, extra = "") => `---\nname: ${name}\ndescription: Demo\n${extra}---\nbody\n`;
+    for (const [name, extra] of [["ship", "disable-model-invocation: true\n"], ["tidy", ""]]) {
+      installWorkspaceSkillFolder({ source: "Local folder", sourceKind: "local", files: [{ path: "SKILL.md", content: md(name, extra) }], autoEnableClean: true, dataDir });
+    }
+
+    const flags = (skills: { name: string; disableModelInvocation?: true }[]) => skills.map((s) => [s.name, s.disableModelInvocation]);
+    expect(flags(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
+    expect(flags(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toEqual([["ship", true], ["tidy", undefined]]);
+  });
+
+  it("marks a linked skill manual-only when its SKILL.md has only that line in its frontmatter", () => {
+    const dataDir = makeTempDir("omb-ws-manual-linked-");
+    const externalDir = makeTempDir("omb-ext-manual-");
+    mkdirSync(join(externalDir, "ship"));
+    writeFileSync(join(externalDir, "ship", "SKILL.md"), "---\ndisable-model-invocation: true\n---\nShip the release.\n");
+    expect("error" in addLinkedSkillFolder(externalDir, { allBots: true, departments: [], bots: [] }, dataDir)).toBe(false);
+
+    const ship = (skills: { name: string; disableModelInvocation?: true }[]) => skills.find((s) => s.name === "ship");
+    expect(ship(workspaceSkillsForBot({ id: "b" }, new Set(), dataDir))).toMatchObject({ disableModelInvocation: true });
+    expect(ship(workspaceSkillListingsForBot({ id: "b" }, new Set(), dataDir))).toMatchObject({ disableModelInvocation: true });
   });
 
   it("makes room for the copy suffix when duplicating a long skill name", () => {

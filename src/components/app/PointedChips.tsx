@@ -1,17 +1,20 @@
 import { useRef, useState } from "react";
-import { Crosshair, Highlighter, MessageSquare, PenLine, SquareDashed, StickyNote, X } from "lucide-react";
+import { Crosshair, Highlighter, MessageSquare, MousePointer2, PenLine, Spline, SquareDashed, StickyNote, X } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { removePointedChip, setFileCommentStatus, setPointedNote, useFileComments, usePointedChips } from "@/lib/pointed-chips";
-import { removeBrowserPick, setBrowserPickNote, useBrowserPicks, type BrowserPickChip } from "@/lib/browser-picks";
+import { removeBrowserPick, setBrowserPickNote, useBrowserPicks, type ComposerPick } from "@/lib/browser-picks";
 import { fileCommentPlaceLabel } from "../FileComments";
 import { pointedLabel } from "../../../shared/app-frame/point";
 import { browserPickSite } from "../../../shared/browser-pick";
+import { screenPickWords } from "../../../shared/screen-pick";
+import { saidQuote } from "../point/PointChips";
 
 const CHIP = "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-2.5 pe-1 text-[13px] text-ink";
 const REMOVE = "flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink";
 
-/** A browser pick's words on its chip: the element's own text, or what kind of mark it is. */
-export function browserPickLabel(pick: Pick<BrowserPickChip, "what" | "element">): string {
+/** A browser or screen pick's words on its chip: the element's own text, or what kind of mark it is. */
+export function browserPickLabel(pick: ComposerPick): string {
+  if (pick.kind === "screen") return screenPickWords(pick.element) || t(pick.what === "trail" ? "point.chip.trail" : "point.chip.spot");
   if (pick.what === "area") return t("browser.point.area");
   if (pick.what === "drawing") return t("browser.point.drawing");
   return pointedLabel({ text: pick.element?.text ?? "" }) ?? t("chat.preview.pointedPart");
@@ -62,15 +65,15 @@ export function PointedChips({ threadId, onPictureRemoved }: {
         })}
         {browserPicks.map((pick, index) => {
           const label = browserPickLabel(pick);
-          const Icon = pick.what === "element" ? Crosshair : pick.what === "area" ? SquareDashed : PenLine;
-          const site = browserPickSite(pick.pageUrl);
-          const detail = pick.what === "element" ? `<${pick.element?.tag ?? ""}>` : site;
+          const Icon = pick.kind === "screen" ? (pick.what === "trail" ? Spline : MousePointer2) : pick.what === "element" ? Crosshair : pick.what === "area" ? SquareDashed : PenLine;
+          const detail = pick.kind === "screen" ? (pick.said ? saidQuote({ pick }) : pick.app?.name ?? "") : pick.what === "element" ? `<${pick.element?.tag ?? ""}>` : browserPickSite(pick.pageUrl);
+          const where = pick.kind === "screen" ? [pick.app?.name, pick.windowTitle].filter(Boolean).join(" · ") : `${pick.title || pick.pageUrl}${pick.element ? ` · <${pick.element.tag}> ${pick.element.selector}` : ""}`;
           const remove = () => {
             const removed = removeBrowserPick(threadId, pick.id);
             if (removed?.picture) onPictureRemoved?.(removed.picture);
           };
           return (
-            <span key={pick.id} data-browser-pick-chip={pick.what} title={`${pick.title || pick.pageUrl}${pick.element ? ` · <${pick.element.tag}> ${pick.element.selector}` : ""}${pick.note ? `\n${pick.note}` : ""}`} className={CHIP}>
+            <span key={pick.id} data-browser-pick-chip={pick.what} data-pick-id={pick.id} title={`${where}${pick.note ? `\n${pick.note}` : ""}`} className={CHIP}>
               <Icon size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
               {noteButton(pick.id, label, chips.length + index + 1, detail, pick.note)}
               <button type="button" onClick={remove} aria-label={t("chat.preview.removePoint", { label })} className={REMOVE}>

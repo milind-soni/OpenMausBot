@@ -70,6 +70,10 @@ export function ensureHermesInjectProvider(
   const host = localHost(inject.host);
   if (!host) return modelId;
 
+  const matched = hermesMatchingCustomProvider(env, host);
+  const reused = matched !== null ? hermesCustomModelId(matched, inject.model, hermesProviderNames(env)) : null;
+  if (reused) return reused;
+
   const dir = env.HERMES_HOME || harnessHome("hermes", env);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "config.yaml");
@@ -88,16 +92,48 @@ export function ensureHermesInjectProvider(
       chmodSync(path, 0o600);
     } catch {}
   }
-  return hermesAcpModelId(modelId) ?? modelId;
+  return hermesAcpModelId(modelId, env) ?? modelId;
+}
+
+/** `custom:<model>` for bare custom; `custom:<name>:<model>` when Hermes' provider is `custom:<name>`.
+ * Null when bare `custom:<model>` would be parsed as another configured provider (e.g. `custom:qwen:latest`). */
+function hermesCustomModelId(providerName: string, model: string, providers: ReadonlySet<string>): string | null {
+  if (providerName) return `custom:${providerName}:${model}`;
+  const colon = model.indexOf(":");
+  if (colon > 0 && providers.has(model.slice(0, colon))) return null;
+  return `custom:${model}`;
+}
+
+function hermesProviderNames(env: Record<string, string | undefined>): Set<string> {
+  const dir = env.HERMES_HOME || harnessHome("hermes", env);
+  try {
+    const config = yamlMap(parseYaml(readFileSync(join(dir, "config.yaml"), "utf8")));
+    const legacy = Array.isArray(config.custom_providers) ? config.custom_providers : [];
+    const legacyNames = legacy
+      .map((entry) => yamlString(yamlMap(entry).name))
+      .filter((name) => name.length > 0);
+    return new Set([...Object.keys(yamlMap(config.providers)), ...legacyNames]);
+  } catch {
+    return new Set();
+  }
 }
 
 /** ACP session/set_model id; Hermes parse_model_input reads `custom:name:model`. */
-export function hermesAcpModelId(modelId: string | null | undefined): string | null {
+export function hermesAcpModelId(
+  modelId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
   const inject = decodeInjectId(modelId);
-  if (inject) return `custom:${inject.host}:${inject.model}`;
+  if (inject) {
+    const host = localHost(inject.host);
+    const matched = host ? hermesMatchingCustomProvider(env, host) : null;
+    const reused = matched !== null ? hermesCustomModelId(matched, inject.model, hermesProviderNames(env)) : null;
+    if (reused) return reused;
+    return `custom:${inject.host}:${inject.model}`;
+  }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.
   const native = typeof modelId === "string" ? modelId.trim() : "";
-  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:-]+$/i.test(native)) return native;
+  if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:+@-]+$/i.test(native)) return native;
   return null;
 }
 
@@ -258,6 +294,39 @@ function hermesUsesProbedProvider(env: Record<string, string | undefined>): bool
     );
   } catch {
     return false;
+  }
+}
+
+/** Hermes custom provider already targeting this host: `""` for bare `custom`, `"local"` for `custom:local`, else null. */
+function hermesMatchingCustomProvider(
+  env: Record<string, string | undefined>,
+  host: { baseUrl: string },
+): string | null {
+  const dir = env.HERMES_HOME || harnessHome("hermes", env);
+  try {
+    const text = readFileSync(join(dir, "config.yaml"), "utf8");
+    const provider = hermesConfigDefault(text)?.provider.toLowerCase() ?? "";
+    if (provider !== "custom" && !provider.startsWith("custom:")) return null;
+    const config = yamlMap(parseYaml(text));
+    const providers = yamlMap(config.providers);
+    const named = provider.startsWith("custom:") ? provider.slice("custom:".length) : "";
+    const baseUrl =
+      yamlString(yamlMap(config.model).base_url) ||
+      yamlString(yamlMap(named ? providers[named] : providers.custom).base_url) ||
+      yamlString(config.base_url);
+    if (!baseUrl) return null;
+    const configured = new URL(baseUrl);
+    const target = new URL(host.baseUrl);
+    const loopback = PROBED_LOOPBACK_HOSTS.has(configured.hostname) && PROBED_LOOPBACK_HOSTS.has(target.hostname);
+    const path = (value: string) => value.replace(/\/+$/, "") || "/";
+    const matches =
+      (loopback || configured.hostname === target.hostname) &&
+      configured.protocol === target.protocol &&
+      configured.port === target.port &&
+      path(configured.pathname) === path(target.pathname);
+    return matches ? named : null;
+  } catch {
+    return null;
   }
 }
 
@@ -427,8 +496,7 @@ const support: AcpSupport = {
     // Never inherit a broad or stale compatibility grant from the parent; bind one concrete model.
     bindHermesScreenshotCompat(env, model);
     if (!model) return model;
-    ensureHermesInjectProvider(model, env);
-    return model;
+    return ensureHermesInjectProvider(model, env);
   },
   defaultCli: "hermes",
   nativeSource: "hermes.acp",
