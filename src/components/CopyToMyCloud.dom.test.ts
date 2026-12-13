@@ -115,3 +115,10 @@ it("Settings keeps the last copy's outcome with every automation by name, and th
   await settings({ available: true, running: false, last: { ok: false, at: 1, error: "My Cloud did not answer." } });
   expect(q('[data-cloud-copy="failed"] [role="alert"]')!.textContent).toBe("The copy to My Cloud stopped: My Cloud did not answer. Nothing changed on this computer.");
 });
+
+it("a copy that can't run now keeps its last outcome in Settings and shows no button it can't press", async () => {
+  await settings({ available: false, running: false, last: { ok: true, at: Date.UTC(2026, 0, 5, 12), wereOn: [], wereOnMore: 0, signIns: [], theirs: ["Nova"], filesKept: 0, left: [] } });
+  expect(q('[data-cloud-copy="done"]')).toBeTruthy();
+  expect(q("[data-cloud-copy-result]")!.textContent).toContain("Nova");
+  expect(q("[data-cloud-copy-start]"), "no button off without a reason beside it").toBeNull();
+});

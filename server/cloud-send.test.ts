@@ -138,3 +138,13 @@ describe("a bot coming back to the place it left", () => {
     expect(plain.rows[0]!.state, "without the mark, the line's own values are kept").toBe("differs");
   });
 });
+
+describe("a bot nobody used, asked for by its id", () => {
+  it("is left out of the summary, and answered when a send reads back the bot it just made", () => {
+    const made = bot({ soul: "", tasks: [{ threadId: "thread-0001" }] as never });
+    const fresh = sources({ bots: () => [made], greetingOnly: () => true, skills: () => [] });
+    expect(cloudSendSummary(fresh).items.map((item) => item.key)).not.toContain(itemKey.bot(made.id));
+    expect(cloudSendSummary(fresh, { keep: made.id }).items.find((item) => item.key === itemKey.bot(made.id))?.parts.soul).toBe(EMPTY);
+    expect(cloudSendSummary(fresh, { keep: "another-bot" }).items.map((item) => item.key)).not.toContain(itemKey.bot(made.id));
+  });
+});
