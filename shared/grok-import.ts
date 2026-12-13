@@ -23,9 +23,13 @@ const MAX_ROUTINES = 50;
 const BOT_COLORS = ["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"] as const;
 /** Failed brace matches before a reply stops being searched: each one scans to the end of the text. */
 const MAX_UNBALANCED = 50;
-/** Whether text opens an export document, before its first Bot: its format line or its list of Bots. */
-const opensExport = (head: string) =>
-  head.includes(`"${GROK_EXPORT_FORMAT}"`) || head.includes(`"${OLD_EXPORT_FORMAT}"`) || /"bots"\s*:\s*\[/.test(head);
+/** Whether a {…} opens an export document, before its first Bot: a JSON member right after the brace, and its format line
+ * or its list of Bots. Curly quotes count as straight ones, as the repair reads them; a brace in prose is not a document. */
+const opensExport = (head: string) => {
+  const straight = head.replace(/[“”]/g, '"');
+  return /^\{\s*"/.test(straight) && (straight.includes(`"${GROK_EXPORT_FORMAT}"`)
+    || straight.includes(`"${OLD_EXPORT_FORMAT}"`) || /"bots"\s*:\s*\[/.test(straight));
+};
 
 const EXPORT_SHAPE = `{
   "format": "${GROK_EXPORT_FORMAT}",
@@ -229,7 +233,11 @@ function documentsIn(text: string): Array<Record<string, unknown>> {
     if (Array.isArray(whole) && whole.length && whole.every(looksLikeBot)) return [{ bots: whole }];
     const braced = bracedObjects(version);
     const documents = braced.found.map(looseJson).filter(isExportDocument);
-    if (documents.length && braced.cutOff) throw new GrokImportError("cutOff");
+    // A curly-quoted document is only cut off when it still never closes once its quotes are repaired: as written, a
+    // brace in its text would count.
+    if (documents.length && braced.cutOff && (version === repaired || bracedObjects(repaired).cutOff)) {
+      throw new GrokImportError("cutOff");
+    }
     if (documents.length) return documents;
   }
   return [];

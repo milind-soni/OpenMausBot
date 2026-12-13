@@ -142,8 +142,14 @@ describe("reading what a Bot wrote", () => {
     expect(parseGrokExport(`Here are your Bots:\n${reply}\nI could not read: Quiet.`).map((bot) => bot.name)).toEqual(names);
   });
 
+  const whole = (name: string) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.`, routines: [{ name: "Daily", prompt: "Go." }] }] })}\n\`\`\``;
+  /** Straight quotes as a chat window turns them: opening and closing in turn. */
+  const curlyQuotes = (text: string) => {
+    let quote = 0;
+    return text.replace(/"/g, () => (quote++ % 2 ? "\u201d" : "\u201c"));
+  };
+
   it("says a reply was cut off when its last document never closes, though the ones before it are whole", () => {
-    const whole = (name: string) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.`, routines: [{ name: "Daily", prompt: "Go." }] }] })}\n\`\`\``;
     const cut = whole("Cut").slice(0, -60);
     expect(refused(`${whole("Ana")}\n\n${whole("Ben")}\n\n${cut}`).code).toBe("cutOff");
     expect(refused(`${whole("Ana")}\n\n${cut}\n\n${whole("Ben")}`).code).toBe("cutOff");
@@ -151,6 +157,14 @@ describe("reading what a Bot wrote", () => {
     expect(parseGrokExport(`${whole("Ana")}\nEach file has "format": "${GROK_EXPORT_FORMAT}" and a "bots": [...] list.`).map((bot) => bot.name)).toEqual(["Ana"]);
     const pretty = JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Cara", instructions: "Be Cara." }] }, null, 2);
     expect(refused(`${whole("Ana")}\n\n\`\`\`json\n${pretty.slice(0, -20)}`).code).toBe("cutOff");
+  });
+
+  it("says a curly-quoted document was cut off beside a whole one, and reads prose that only names the format", () => {
+    expect(refused(`${whole("Ana")}\n\n${curlyQuotes(whole("Desk").slice(0, -60))}`).code).toBe("cutOff");
+    const braceInText = curlyQuotes(JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Desk", instructions: "Start with { then go." }] }));
+    expect(parseGrokExport(`${whole("Ana")}\n\n${braceInText}`).map((bot) => bot.name)).toEqual(["Ana"]);
+    expect(parseGrokExport(`Here { is the "${GROK_EXPORT_FORMAT}" file:\n${whole("Ana")}`).map((bot) => bot.name)).toEqual(["Ana"]);
+    expect(parseGrokExport(`Each { holds a "bots": [ list.\n${whole("Ana")}`).map((bot) => bot.name)).toEqual(["Ana"]);
   });
 });
 

@@ -8674,7 +8674,7 @@
   "grokMove.another": "迁移另一个 Bot",
   "grokMove.previewTitle": "将会迁移过来的内容",
   "grokMove.error.notExport": "这看起来不像你的 Bot 写出的内容。请拷贝它的完整回复，或选择它生成的文件。",
-  "grokMove.error.cutOff": "你的 Bot 的回复看起来被截断了。请让它在同一个聊天里以同样的格式再发剩下的部分，然后把两段都粘贴进来。",
+  "grokMove.error.cutOff": "你的 Bot 的回复看起来被截断了：其中有一份文档没有结尾。请从你粘贴或选择的内容中移除这份未完成的文档，保留完整的文档。然后让 Bot 在新消息里重新发送它；如果一条消息放不下，就拆成几份较小的完整文档，再把它们一起导入。",
   "grokMove.error.tooLarge": "这超过了 4 MB。请让 Bot 拆成几条消息。",
   "grokMove.error.credentials": "这里面有密码或密钥，所以没有读取任何内容：{keys}。请让 Bot 去掉它们重新写一次。",
   "grokMove.error.newerVersion": "这是为更新的 OpenMausBot 写的。请先更新应用，然后重试。",
