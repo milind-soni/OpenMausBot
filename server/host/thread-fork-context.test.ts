@@ -149,19 +149,24 @@ describe("buildThreadOpening", () => {
 describe("private fork audience", () => {
   const person = "p_aaaaaaaaaaaaaaaaaaaaaa";
   it("uses the first active candidate who may read the source and bot", () => {
-    const privacy = createThreadForkPrivacy({ team: true, shared: true, candidates: () => [null, "p_bbbbbbbbbbbbbbbbbbbbbb", person], eligible: (candidate) => candidate === person });
+    const privacy = createThreadForkPrivacy({ team: true, shared: () => true, candidates: () => [null, "p_bbbbbbbbbbbbbbbbbbbbbb", person], eligible: (candidate) => candidate === person });
     expect(privacy.starter("b", "room", "g")).toEqual({ person });
   });
 
   it("fails closed for a marker, an unknown person, or someone without access", () => {
-    const privacy = createThreadForkPrivacy({ team: true, shared: true, candidates: () => ["p_0000000000000000000000"], eligible: () => false });
+    const privacy = createThreadForkPrivacy({ team: true, shared: () => true, candidates: () => ["p_0000000000000000000000"], eligible: () => false });
     expect(privacy.starter("b", "room", "g")).toEqual({ error: PRIVATE_FORK_REFUSAL });
   });
 
-  it("has no separate team audience off a Team Cloud, and refuses a private fork where several people could read it", () => {
-    const privacy = createThreadForkPrivacy({ team: false, shared: false, candidates: () => { throw new Error("not called"); }, eligible: () => false });
+  it("has no separate team audience off a Team Cloud, and refuses a private fork where several people could read it, including once the server has become shared", () => {
+    const privacy = createThreadForkPrivacy({ team: false, shared: () => false, candidates: () => { throw new Error("not called"); }, eligible: () => false });
     expect(privacy.starter("b", "room", "g")).toEqual({});
-    const shared = createThreadForkPrivacy({ team: false, shared: true, candidates: () => { throw new Error("not called"); }, eligible: () => false });
+    let people = 1;
+    const grows = createThreadForkPrivacy({ team: false, shared: () => people > 1, candidates: () => { throw new Error("not called"); }, eligible: () => false });
+    expect(grows.starter("b", "room", "g")).toEqual({});
+    people = 2;
+    expect(grows.starter("b", "room", "g")).toEqual({ error: PRIVATE_FORK_UNAVAILABLE });
+    const shared = createThreadForkPrivacy({ team: false, shared: () => true, candidates: () => { throw new Error("not called"); }, eligible: () => false });
     expect(shared.starter("b", "room", "g")).toEqual({ error: PRIVATE_FORK_UNAVAILABLE });
   });
 

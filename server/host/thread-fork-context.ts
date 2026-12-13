@@ -130,13 +130,13 @@ export function restrictedRoomForkRefusal(input: {
 export function createThreadForkPrivacy(deps: {
   team: boolean;
   /** Several people use this server, so a thread nobody restricts could be read by any of them. */
-  shared: boolean;
+  shared: () => boolean;
   candidates(threadId: string, generation: string): readonly (string | null | undefined)[];
   eligible(person: string, botId: string, threadId: string): boolean;
 }) {
   return {
     starter(botId: string, threadId: string, generation: string): { person?: string; error?: string } {
-      if (!deps.team) return deps.shared ? { error: PRIVATE_FORK_UNAVAILABLE } : {};
+      if (!deps.team) return deps.shared() ? { error: PRIVATE_FORK_UNAVAILABLE } : {};
       for (const candidate of deps.candidates(threadId, generation)) {
         if (candidate && PERSON.test(candidate) && deps.eligible(candidate, botId, threadId)) return { person: candidate };
       }

@@ -71,14 +71,17 @@ export class ThreadStarters {
     if (!person) return true;
     if (!KEY.test(person) || !THREAD.test(threadId)) return false;
     if (this.starters.has(threadId)) return true;
-    this.starters.set(threadId, person);
-    while (this.starters.size > MAX_ENTRIES) this.starters.delete(this.starters.keys().next().value!);
+    const staged = new Map(this.starters);
+    staged.set(threadId, person);
+    while (staged.size > MAX_ENTRIES) staged.delete(staged.keys().next().value!);
     try {
-      writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
-      return true;
+      writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(staged)) + "\n", { mode: 0o600 });
     } catch (error) {
       console.warn(`thread starters: could not save ${this.file}: ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
+    this.starters.clear();
+    for (const [thread, owner] of staged) this.starters.set(thread, owner);
+    return true;
   }
 }
