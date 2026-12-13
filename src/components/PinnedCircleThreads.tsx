@@ -3,8 +3,7 @@ import { ChevronRight, FolderPlus, Plus } from "lucide-react";
 import { openBotRow, visibleMessages, type Bot, type Message } from "@/state/store";
 import { avatarCropRadius, botAvatarProfile } from "../../shared/bot-avatar";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
-import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
-import { stateForBot } from "@/lib/mascot";
+import { useMotionBeat } from "./mascot-beat";
 import { cn } from "@/lib/cn";
 import { searchMatchesThreads } from "@/lib/search-disclosure";
 import { lastNonReceipt } from "@/lib/receipts";
@@ -19,6 +18,7 @@ import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { BotListItem, BotThreadList, type BotRowProps } from "./Sidebar";
 import { useBotUnread } from "./unread-notice";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
+import { LiveBotAvatar } from "./SidebarWorkingStep";
 
 function useVisibleMessages(bot: Bot): Message[] {
   const { messages, activeLeafId } = bot;
@@ -212,9 +212,9 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
       >
         <span className="relative">
           <span className="flex size-16 items-center justify-center overflow-hidden" style={{ borderRadius: radius }}>
-            <BotAvatar
+            <LiveBotAvatar
               bot={bot}
-              state={stateForBot({ ...bot, messages: visible })}
+              messages={visible}
               size={64}
               motion={(beat && mascotMotion?.kind) || "none"}
               motionKey={mascotMotion?.nonce ?? 0}

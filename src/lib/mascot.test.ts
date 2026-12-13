@@ -37,6 +37,15 @@ describe("stateForBot", () => {
     })).toBe("alerting");
   });
 
+  it("acts out the step a busy bot is on, and works when no step is known", () => {
+    expect(stateForBot({ name: "Atlas", busy: true, liveActivity: "edit" })).toBe("writing");
+    expect(stateForBot({ name: "Atlas", busy: true, liveActivity: "web" })).toBe("searching");
+    expect(stateForBot({ name: "Atlas", busy: true, liveActivity: "fetch" })).toBe("receiving");
+    expect(stateForBot({ name: "Atlas", busy: true, liveActivity: "command" })).toBe("working");
+    expect(stateForBot({ name: "Atlas", busy: true })).toBe("working");
+    expect(stateForBot({ name: "Atlas", busy: false, liveActivity: "edit" })).toBe("idle");
+  });
+
   it("keeps reading a pending card as curious behind a live call's record", () => {
     expect(stateForBot({ name: "Atlas", messages: [{ kind: "options" }, { kind: "call" }] })).toBe("curious");
   });

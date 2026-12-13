@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Bot, Message } from "@/state/store";
-import { useTurnLive } from "@/state/turn-status";
+import { useTurnLive, type TurnLive } from "@/state/turn-status";
+import { stateForBot, type LiveActivity, type MascotBotProfile } from "@/lib/mascot";
+import { BotAvatar, type BotAvatarProps } from "./Avatar";
 import { t } from "@/lib/i18n";
 import { sidebarMessage, sidebarStatus, turnNowPhrases } from "@/lib/live-activity";
 import { madeKey } from "@/lib/friendly-activity";
@@ -31,6 +33,21 @@ export function workingThreadId(bot: Pick<Bot, "threadId" | "tasks">): string {
   const tasks = bot.tasks ?? [];
   if (tasks.some((task) => task.threadId === bot.threadId && task.busy)) return bot.threadId;
   return tasks.find((task) => task.busy)?.threadId ?? bot.threadId;
+}
+
+/** How long the mascot keeps acting out one step, so quick tool calls in a row don't make it twitch. */
+export const MASCOT_ACTIVITY_HOLD_MS = 1500;
+
+export function useHeldActivity(live: TurnLive): LiveActivity | undefined {
+  return useHeldText(live.ended ? undefined : live.status?.activity, MASCOT_ACTIVITY_HOLD_MS);
+}
+
+type LiveBot = BotAvatarProps["bot"] & MascotBotProfile & Pick<Bot, "threadId" | "tasks">;
+
+/** A bot's avatar acting out the step its working conversation is on. */
+export function LiveBotAvatar({ bot, messages, ...props }: Omit<BotAvatarProps, "bot" | "state"> & { bot: LiveBot; messages: MascotBotProfile["messages"] }) {
+  const liveActivity = useHeldActivity(useTurnLive(workingThreadId(bot)));
+  return <BotAvatar bot={bot} state={stateForBot({ ...bot, messages, liveActivity })} {...props} />;
 }
 
 export function SidebarWorkingStep({ bot, last, subagentMessages = [] }: { bot: Pick<Bot, "threadId" | "tasks">; last?: Message; subagentMessages?: readonly Message[] }) {

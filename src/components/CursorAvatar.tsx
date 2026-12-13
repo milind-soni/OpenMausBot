@@ -2,7 +2,7 @@
 import React, { useEffect, useId, useMemo, useRef } from 'react'
 
 import { MASCOT_BODIES } from "../../shared/mascot-bodies"
-import { GLYPH_BANG, GLYPH_MESSAGE, GLYPH_QUERY } from "./mascot-glyphs"
+import { GLYPH_BANG, GLYPH_MAGNIFIER, GLYPH_MESSAGE, GLYPH_PAGE, GLYPH_PENCIL, GLYPH_QUERY, GLYPH_TERMINAL } from "./mascot-glyphs"
 import { mascotLabel } from "@/lib/mascot-names"
 import {
   EXPRESSIONS,
@@ -106,11 +106,14 @@ export const EFFECTS: EffectsByState = {
   loading: { trails: { count: 2, period: 2200, radius: 126 } },
   uploading: { trails: { count: 2, period: 1700, radius: 122 } },
   sending: { trails: { count: 2, period: 1500, radius: 120 } },
-  receiving: { trails: { count: 2, period: 1500, radius: 120 } },
+  receiving: { trails: { count: 2, period: 1500, radius: 120 }, glyph: { markup: GLYPH_PAGE, period: 3400, hold: 1100 } },
 
   alerting: { glyph: { markup: GLYPH_BANG, period: 2600, hold: 1100 } },
   notifying: { glyph: { markup: GLYPH_MESSAGE, period: 4200, hold: 900 } },
   confused: { glyph: { markup: GLYPH_QUERY, period: 5200, hold: 1200 } },
+  writing: { glyph: { markup: GLYPH_PENCIL, period: 3200, hold: 1100 } },
+  searching: { glyph: { markup: GLYPH_MAGNIFIER, period: 3000, hold: 1100 } },
+  working: { glyph: { markup: GLYPH_TERMINAL, period: 3600, hold: 1100 } },
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -248,7 +251,7 @@ export function updateEffects(frame: EffectFrame) {
   }
 
   if (frame.glyph && frame.bodyContent) {
-    if (spec?.glyph && frame.showGlyphs) {
+    if (spec?.glyph && frame.showGlyphs && strength > 0) {
       const amount = glyphAmount(spec.glyph, frame.elapsed)
       const markup = spec.glyph.markup.replace(/\{\{GRADIENT\}\}/g, frame.paint)
       if (frame.glyph.getAttribute('data-glyph') !== markup) {
@@ -263,10 +266,6 @@ export function updateEffects(frame: EffectFrame) {
       )
       frame.bodyContent.style.opacity = String(1 - amount)
     } else {
-      if (frame.glyph.getAttribute('data-glyph')) {
-        frame.glyph.removeAttribute('data-glyph')
-        frame.glyph.replaceChildren()
-      }
       frame.glyph.style.opacity = '0'
       frame.bodyContent.style.opacity = '1'
     }

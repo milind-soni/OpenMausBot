@@ -7,13 +7,12 @@ import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from 
 import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { approvalModeFor } from "../../shared/approval-mode";
 import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
-import { SidebarWorkingStep, workingThreadId } from "./SidebarWorkingStep"; import { FadeLine } from "./FadeLine";
+import { SidebarWorkingStep, workingThreadId, LiveBotAvatar } from "./SidebarWorkingStep"; import { FadeLine } from "./FadeLine";
 import { openBotRow, openTaskRow } from "@/state/thread-navigation";
 import { openRoomRow } from "@/lib/last-room-thread";
 
-import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
+import { useMotionBeat } from "./mascot-beat";
 import { BotEngineMark, BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
-import { stateForBot } from "@/lib/mascot";
 import { cn } from "@/lib/cn";
 import { searchMatchesThreads, useSearchDisclosure } from "@/lib/search-disclosure";
 import { useHeldMenuMotion, useMenuMotion } from "./MenuMotion";
@@ -717,9 +716,9 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
   const body = (
     <>
       <span className={cn("relative flex shrink-0", simpleRow && "-m-[3px]")} data-face-rest={rowSelected || waiting || failed ? undefined : ""} title={iconOnly || simpleList ? undefined : [bot.name, ...details].join(" · ")}>
-        <BotAvatar
+        <LiveBotAvatar
           bot={bot}
-          state={stateForBot({ ...bot, messages: visible })}
+          messages={visible}
           size={simpleRow ? avatarSize + 6 : avatarSize}
           motion={(beat && mascotMotion?.kind) || "none"}
           motionKey={mascotMotion?.nonce ?? 0}

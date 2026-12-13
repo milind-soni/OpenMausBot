@@ -3,6 +3,7 @@ import { botShowsUnread } from "./bot-unread";
 import { lastNonReceipt } from "./receipts";
 import type { MausColor } from "../../shared/wire";
 import type { LocaleKey } from "@/locales";
+import type { LiveStatus } from "@/state/turn-status";
 
 export { MAUS_COLOR_NAMES, type MausColor } from "../../shared/wire";
 
@@ -139,8 +140,26 @@ type MascotMessage = {
   tool?: { ok?: boolean };
 };
 
+export type LiveActivity = LiveStatus["activity"];
+
+const LIVE_STATES = {
+  connecting: "loading",
+  thinking: "thinking",
+  reply: "writing",
+  summarizing: "progress",
+  write: "writing",
+  edit: "writing",
+  command: "working",
+  tool: "working",
+  web: "searching",
+  search: "searching",
+  read: "receiving",
+  fetch: "receiving",
+} satisfies Record<LiveActivity, MausState>;
+
 export type MascotBotProfile = {
   name: string;
+  liveActivity?: LiveActivity | null;
   title?: string;
   description?: string;
   mascotExpression?: string | null;
@@ -164,7 +183,7 @@ export function stateForBot(bot: MascotBotProfile): MausState {
   const last = lastNonReceipt(bot.messages);
 
   if (isFailedStep(last)) return "alerting";
-  if (bot.busy) return "working";
+  if (bot.busy) return bot.liveActivity ? LIVE_STATES[bot.liveActivity] : "working";
   if (botShowsUnread(bot)) return "notifying";
   if (last?.kind === "options") return "curious";
 

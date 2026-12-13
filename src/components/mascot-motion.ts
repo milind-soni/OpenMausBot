@@ -379,7 +379,7 @@ function smoothFrameAt(now: number, input: CadenceInput): number {
   if (strength > 0 && bodyTransient(motion, elapsed)) return full;
   const px = input.sizePx / VIEW_SPAN;
   const due = nextFrameAt(now, frameIntervalFor(bodyPxPerMs(motion, strength, px, input.sizePx <= COMPACT_MASCOT_PX) + input.faceUnitsPerMs * px));
-  const glyph = input.showGlyphs ? effects?.glyph : undefined;
+  const glyph = input.showGlyphs && strength > 0 ? effects?.glyph : undefined;
   if (!glyph) return due;
   const position = elapsed % glyph.period;
   const shown = glyph.period - glyph.hold;

@@ -8,11 +8,10 @@ import { insertPinnedCircle, PINNED_CIRCLE_DRAG_TYPE, pinnedCircleDropPlace, typ
 import { isPlaceId } from "../../shared/place-ids";
 import { BOT_ROW_DRAG_TYPE } from "@/lib/sidebar-bot-drop";
 import { setPinnedCircleOrder } from "@/lib/sidebar-preferences";
-import { stateForBot } from "@/lib/mascot";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api, openBotRow, type Bot } from "@/state/store";
 
-import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
+import { useMotionBeat } from "./mascot-beat";
 import { botTooltip } from "./BotModelBadge";
 import { liveBadgeFor } from "./LiveCallPill";
 import { pinnedCircleDragClass, pinnedCircleDragHandlers, usePinnedCircleDrag, type PinnedCircleDragProps } from "./PinnedCircleThreads";
@@ -22,6 +21,7 @@ import { openBotContextMenu, useVisibleMessages, type BotRowProps } from "./Side
 import { sidebarBotStatus } from "./SidebarBotActivity";
 import { SIMPLE_ROW_FOCUS } from "./SidebarSimpleTop";
 import { useBotUnread } from "./unread-notice";
+import { LiveBotAvatar } from "./SidebarWorkingStep";
 
 const RING = "ring-2 ring-[var(--tile)]";
 
@@ -85,9 +85,9 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
       )}
     >
       <span className="relative flex" data-face-rest={selected || waiting || failed ? undefined : ""}>
-        <BotAvatar
+        <LiveBotAvatar
           bot={bot}
-          state={stateForBot({ ...bot, messages: visible })}
+          messages={visible}
           size={60}
           motion={(beat && mascotMotion?.kind) || "none"}
           motionKey={mascotMotion?.nonce ?? 0}
