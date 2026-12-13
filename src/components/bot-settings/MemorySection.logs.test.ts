@@ -384,6 +384,19 @@ describe("a reply that arrives late", () => {
     expect(textarea().value).toBe("- my index draft\n");
   });
 
+  it("from a re-read does not put older text over a save made meanwhile", async () => {
+    const show = (active: boolean) => act(async () => root.render(createElement(MemorySection, { bot, active, onToggle: vi.fn() })));
+    await show(false);
+    const reply = later(fixture.fetchMemoryDoc);
+    fixture.saveMemoryDoc.mockResolvedValueOnce(saved(RIGHT, "h2"));
+    await show(true);
+    await type(RIGHT);
+    await click(t("memory.save"));
+    await reply({ path: LOG, text: WRONG + RIGHT, hash: "h1", exists: true });
+
+    expect(textarea().value).toBe(RIGHT);
+  });
+
   it("from an Undo does not put older text over a newer save", async () => {
     const reply = later(fixture.revertMemoryChange);
     fixture.saveMemoryDoc.mockResolvedValueOnce(saved(RIGHT, "h2"));
