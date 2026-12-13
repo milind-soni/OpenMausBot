@@ -265,3 +265,41 @@ test("once home is on a server that was then removed from the list, this compute
   assert.deepEqual(asked.filter((line) => line.startsWith("server ")), [], "nothing is asked of a server this app signed out of");
   own.close();
 });
+
+test("from the offline screen, Use this computer instead opens this computer's own copy with every automation off and lets the server go", async () => {
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const run = ({ phase = "done", status = 200 } = {}) => {
+    const choice = memory(kept), journal = memory({ v: 1, phase, cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+    const asked = [], changes = [];
+    const localRequest = async (route, init) => {
+      asked.push(`${init?.method ?? "GET"} ${route} ${init?.body ?? ""}`.trim());
+      return route === "/api/move/freeze" && init?.method === "DELETE" ? new Response(status === 200 ? "{}" : "", { status }) : Response.json({ frozen: true });
+    };
+    const own = installOwnHome({
+      localRequest, fetch: async () => new Response("", { status: 502 }), environments: () => [garage, family], handoff: async () => ({}), journal, choice,
+      sendState: memory(), cloudJournal: () => null, onChange: () => changes.push(1), now: () => 5_000,
+    });
+    return { own, asked, changes, journal, choice };
+  };
+
+  const done = run();
+  assert.equal(await done.own.useHere(), true);
+  assert.deepEqual(done.asked, ['DELETE /api/move/freeze {"automations":"off"}'], "the copy here opens with its automations off");
+  assert.equal(done.journal.read(), null);
+  assert.equal(done.choice.read(), null);
+  assert.equal(done.own.origin(), null, "This computer is a place of its own again");
+  assert.ok(done.changes.length > 0, "the rail and window hear of it");
+  done.own.close();
+
+  const failed = run({ status: 409 });
+  await assert.rejects(failed.own.useHere());
+  assert.equal(failed.own.origin(), garage.origin, "nothing is let go when the copy can't open");
+  assert.deepEqual(failed.choice.read(), kept);
+  failed.own.close();
+
+  const moving = run({ phase: "final" });
+  assert.equal(await moving.own.useHere(), false, "not while the move is under way");
+  assert.deepEqual(moving.asked, []);
+  moving.own.close();
+});

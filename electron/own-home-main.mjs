@@ -144,6 +144,10 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     return { origin: picked.origin, account: `own:${picked.environmentId}`, machine: picked.origin, ready: true, moves: true, paid: false, name: picked.name,
       ended: !placeOf(picked) };
   };
+  async function unfreeze(options) {
+    const got = await local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined);
+    if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
+  }
   const home = createOneHome({
     journal,
     cloud: target,
@@ -157,10 +161,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     local: {
       ...local,
       freeze: async (origin) => freezeAnswer(await local.call("POST", "/api/move/freeze", { cloud: origin, place: chosen()?.name })),
-      async unfreeze(options) {
-        const got = await local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined);
-        if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
-      },
+      unfreeze,
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
     },
     session: () => openServerSession(chosen(), fetchImpl, t),
@@ -272,6 +273,20 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       onChange();
       void kick().catch((error) => log(`own home: ${error?.message ?? error}`));
       return { started: true };
+    },
+    /** The person chose, on this computer's screen while home is the chosen server, to use this computer instead: its own
+     * copy opens as it was at the move, with every automation off (they may still run on that server), and the choice is
+     * let go of, so "Make … my home" is offered again. What was done on that server since stays there. Refused while a
+     * move or send is under way, or home is not that server; nothing changes when the copy can't open. */
+    async useHere() {
+      if (!home.away() || home.busy()) return false;
+      await unfreeze({ automations: "off" });
+      if (retry) { clearTimeout(retry); retry = null; }
+      journal.write(null);
+      choice.write(null);
+      log("own home: this computer's own copy is open again, with every automation off");
+      onChange();
+      return true;
     },
     close() { if (retry) clearTimeout(retry); retry = null; home.close(); },
     journal: () => journal.read(),
