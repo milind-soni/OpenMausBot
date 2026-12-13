@@ -200,6 +200,24 @@ test("an owner session is made only at the person's own Cloud, and nothing is se
   assert.deepEqual(fetched.map(([url, auth]) => [url.replace(CLOUD, ""), auth]), [["/api/auth/pair", null], ["/api/cloud-send", "Bearer omb_sess_fake"], ["/api/auth/logout", "Bearer omb_sess_fake"]]);
 });
 
+test("a download given its own signal stops with it, and still within its time", async () => {
+  const signals = [], dispatchers = [];
+  const fetchImpl = async (url, init) => { signals.push(init.signal); dispatchers.push(init.dispatcher ?? null); return new Response(JSON.stringify({ token: "omb_sess_fake" }), { status: 200 }); };
+  const session = await openOwnerSession({ origin: CLOUD, grant: async () => ({ origin: CLOUD, code: "C" }) }, fetchImpl);
+  const stop = new AbortController();
+  await session.fetch("/api/workspace-backup/download/a", { timeoutMs: 3_600_000, signal: stop.signal });
+  assert.equal(signals.at(-1).aborted, false);
+  stop.abort(new Error("stalled"));
+  assert.equal(signals.at(-1).aborted, true, "the caller's signal stops it");
+  assert.equal(typeof dispatchers.at(-1)?.dispatch, "function", "and fetch's own 5-minute waits don't");
+  await session.call("GET", "/api/cloud-send/manifest");
+  assert.equal(dispatchers.at(-1), null, "a request of the usual length keeps fetch's own");
+  await session.fetch("/api/workspace-backup/download/b", { timeoutMs: 1, signal: new AbortController().signal });
+  const timed = signals.at(-1);
+  await new Promise((resolve) => { if (timed.aborted) resolve(); else timed.addEventListener("abort", resolve, { once: true }); });
+  assert.equal(timed.reason?.name, "TimeoutError", "and its time still ends it");
+});
+
 test("either page asks only for the move's line, its Try again and closing it; nothing else of a send is left", async () => {
   const handlers = new Map();
   installCloudSend({

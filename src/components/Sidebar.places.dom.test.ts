@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-// Every place of the person's own in the real Sidebar (behind `features.allPlaces`): two or more places are grouped under
+// Every place of the person's own in the real Sidebar: two or more places are grouped under
 // a header each, with a pill that narrows the list to one; with main sending no `places`, or one place, the sidebar is
 // exactly as it was.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Bot } from "@/state/store";
 import type { OwnPlace, OwnPlaceRow, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 
@@ -117,6 +118,10 @@ afterEach(async () => {
   delete (window as { ogb?: unknown }).ogb;
 });
 
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
+
 describe("with main listing no places, or one", () => {
   it.each([false, true])("the sidebar is drawn exactly as it was (advanced: %s)", async (advanced) => {
     mode.advanced = advanced;
@@ -159,14 +164,14 @@ describe("all places", () => {
     expect(rows().indexOf("mausbot")).toBeLessThan(rows().indexOf("git"));
   });
 
-  it("draws this computer's departments one step quieter under its header", async () => {
+  it("draws a department card's tucked heading as the same small label with or without a place header", async () => {
     await shows(said([computer, cloud()]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
     root = createRoot(host);
     await shows(said([computer]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[15px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
   });
 
   it("folds a place, and says how many bots it holds", async () => {

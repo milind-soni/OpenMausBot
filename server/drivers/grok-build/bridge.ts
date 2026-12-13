@@ -6,17 +6,17 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
-import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+import { readStdioLines } from "../../stdio-lines.ts";
+import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
 const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
 export const LOGIN_LINK_PREFIX = "Open a browser and navigate to this link: ";
 
 interface SdkModule extends GrokBuildSdk {
-  Cursor: { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
+  Cursor: NonNullable<GrokBuildSdk["Cursor"]> & { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
 }
 
 /** The SDK from OpenMausBot's native module folder (outside the app archive), else beside this file. A test's fake module
@@ -33,6 +33,13 @@ function settingSources(value: string | undefined): SettingSource[] {
 
 function write(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function toolSelection(params: Record<string, any>): GrokBuildToolSelection {
+  const meta = params?._meta?.grokBuild ?? {};
+  const names = (value: unknown) => Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value as string[] : undefined;
+  const tools = names(meta.tools), disallowedTools = names(meta.disallowedTools);
+  return { ...(tools ? { tools } : {}), ...(disallowedTools ? { disallowedTools } : {}) };
 }
 
 /** Follow the spawning server down; on Windows ppid does not change after the parent exits. */
@@ -86,6 +93,10 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
             loadSession: true,
             promptCapabilities: { image: true, audio: false, embeddedContext: false },
             mcpCapabilities: { http: true, sse: true },
+            // The host only sends `session/close` when the agent declares it, and a shared bridge process gives a closed
+            // session's memory back only by closing it (or by exiting): without this, closed sessions pile up until the
+            // process dies of its own heap.
+            sessionCapabilities: { close: {} },
             _meta: { "grokBuild.steer": true },
           },
           authMethods: [{ id: "openmausbot-key", name: "OpenMausBot", description: "The key OpenMausBot holds for this Grok Build account." }],
@@ -94,9 +105,9 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         host.authenticate(params?._meta?.apiKey);
         return {};
       case "session/new":
-        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers), models: { currentModelId: options.model, availableModels: [] } };
+        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers, toolSelection(params)), models: { currentModelId: options.model, availableModels: [] } };
       case "session/load":
-        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers);
+        await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers, toolSelection(params));
         return { models: { currentModelId: host.model(params?.sessionId), availableModels: [] } };
       case "session/set_model":
         host.setModel(params?.sessionId, params?.modelId);
@@ -113,8 +124,7 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         throw new BridgeError(-32601, `Method not found: ${method}`);
     }
   };
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  lines.on("line", (line) => {
+  readStdioLines(process.stdin, (line) => {
     let message: { id?: unknown; method?: unknown; params?: unknown };
     try { message = JSON.parse(line); } catch { return; }
     if (typeof message.method !== "string") return;
@@ -131,8 +141,7 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         write({ jsonrpc: "2.0", id, error: { code: failure.code, message: failure.message, ...(failure.data ? { data: failure.data } : {}) } });
       },
     );
-  });
-  lines.on("close", () => { void host.closeAll().finally(() => process.exit(0)); });
+  }, () => { void host.closeAll().finally(() => process.exit(0)); });
 }
 
 async function main(): Promise<void> {

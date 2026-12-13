@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { X } from "lucide-react";
+import { X, Search } from "lucide-react";
 
 import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
 import type { ConnectorStatus } from "@/lib/connector-status";
@@ -152,9 +152,13 @@ export function AppGrantPrompt({ app, slug, bots, onDone, onDismiss }: {
   onDismiss: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
   const [on, setOn] = useState<ReadonlySet<string>>(() => new Set(
     bots.filter((bot) => botAppScope(bot, slug) !== null).map((bot) => bot.id),
   ));
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? bots.filter((bot) => bot.name.toLowerCase().includes(needle)) : bots;
+  const allShownOn = shown.length > 0 && shown.every((bot) => on.has(bot.id));
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -167,7 +171,7 @@ export function AppGrantPrompt({ app, slug, bots, onDone, onDismiss }: {
         onDismiss();
       } else if (event.key === "Tab") {
         event.stopPropagation();
-        const controls = cardRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])");
+        const controls = cardRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])");
         const first = controls?.[0], last = controls?.[controls.length - 1];
         if (!first || !last) return;
         if (event.shiftKey && (document.activeElement === first || document.activeElement === cardRef.current)) {
@@ -191,6 +195,14 @@ export function AppGrantPrompt({ app, slug, bots, onDone, onDismiss }: {
     if (!next.delete(botId)) next.add(botId);
     return next;
   });
+  const toggleAll = () => setOn((current) => {
+    const next = new Set(current);
+    for (const bot of shown) {
+      if (allShownOn) next.delete(bot.id);
+      else next.add(bot.id);
+    }
+    return next;
+  });
 
   return (
     <div
@@ -212,14 +224,38 @@ export function AppGrantPrompt({ app, slug, bots, onDone, onDismiss }: {
             <X size={16} />
           </button>
         </div>
+        <div className="mt-3 flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-hairline/40 bg-inset px-2.5 py-1.5 focus-within:border-focus">
+            <Search size={13} aria-hidden className="shrink-0 text-ink-secondary" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("apps.searchBots")}
+              aria-label={t("apps.searchBots")}
+              autoComplete="off"
+              spellCheck={false}
+              className="w-full bg-transparent text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={toggleAll}
+            disabled={shown.length === 0}
+            className="shrink-0 text-[12px] font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {t(allShownOn ? "apps.deselectAllBots" : "apps.selectAllBots")}
+          </button>
+        </div>
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
-          {bots.map((bot) => (
+          {shown.map((bot) => (
             <div key={bot.id} className="flex min-h-11 items-center gap-2.5">
               <BotAvatar bot={bot} size={24} animated={false} />
               <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{bot.name}</span>
               <BotSwitch color={bot.color} checked={on.has(bot.id)} aria-label={t("botSettings.simple.appToggle", { name: bot.name, app })} onClick={() => toggle(bot.id)} />
             </div>
           ))}
+          {shown.length === 0 && <p role="status" className="py-6 text-center text-[13px] text-ink-secondary">{t("apps.noBotsMatch")}</p>}
         </div>
         <div className="mt-4 flex justify-end">
           <button type="button" onClick={() => onDone(on)} className="rounded-xl bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110">

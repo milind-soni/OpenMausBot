@@ -19,23 +19,27 @@ const STATUS_CHECK_MS = 4_000;
 /** Composio marks an unfinished account EXPIRED shortly after its link lapses; the card keeps asking until it can say so. */
 const STATUS_WATCH_MS = AUTHORIZATION_LINK_MS + 2 * 60 * 1_000;
 
-type ConnectorCardProps = { botId: string; color?: Bot["color"]; threadId: string; message: Message };
+type ConnectorCardProps = { botId: string; color?: Bot["color"]; threadId: string; message: Message; onSettled?: () => void };
 
 export function ConnectorCard(props: ConnectorCardProps) {
   return props.message.connector?.source === "github" ? <GithubChatCard {...props} /> : <AppConnectorCard {...props} />;
 }
 
-function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProps) {
+function AppConnectorCard({ botId, color, threadId, message, onSettled }: ConnectorCardProps) {
   const connector = message.connector!;
   const gone = connector.dismissed || connector.superseded;
   const isMcp = connector.source === "mcp";
   const [busy, setBusy] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const [localError, setLocalError] = useState<string | { key: LocaleKey } | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [authorization, setAuthorization] = useState<(PendingAuthorization & { target: string }) | null>(null);
   const [label, setLabel] = useState("");
   const polling = useRef(false);
   const opening = useRef<ReturnType<typeof reserveConnectionPage> | null>(null);
+  const dismissingRef = useRef(false);
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
 
   const endpoint = `/api/bots/${encodeURIComponent(botId)}/connector-cards/${encodeURIComponent(message.id)}`;
   const target = `${endpoint}?threadId=${encodeURIComponent(threadId)}`;
@@ -46,6 +50,8 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
   const authorizationUrl = reusableConnectionUrl(pendingAuthorization);
   useEffect(() => {
     setBusy(false);
+    dismissingRef.current = false;
+    setDismissing(false);
     setLocalError(null);
     setRefusal(null);
     setAuthorization(null);
@@ -62,13 +68,18 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
 
   useEffect(() => {
     if (connector.status !== "authorizing" || gone) return;
+    let live = true;
     polling.current = true;
     const startedAt = Date.now();
     const check = () => {
-      if (!polling.current) return;
+      if (!live || !polling.current) return;
       void checkStatus()
         .then((connected) => {
-          if (connected) polling.current = false;
+          if (!live) return;
+          if (connected) {
+            polling.current = false;
+            onSettledRef.current?.();
+          }
         })
         .catch(() => {});
     };
@@ -82,6 +93,7 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
     return () => {
+      live = false;
       polling.current = false;
       clearInterval(timer);
       window.removeEventListener("focus", onReturn);
@@ -92,7 +104,7 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
   if (gone) return null;
 
   const connect = async (alias?: string) => {
-    if (busy || opening.current) return;
+    if (busy || dismissing || dismissingRef.current || opening.current) return;
     const launch = reserveConnectionPage();
     opening.current = launch;
     const isCurrent = () => opening.current === launch && currentTarget.current === target;
@@ -127,23 +139,42 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
   };
 
   const resume = async () => {
+    const targetAtStart = target;
+    const settle = onSettled;
     setBusy(true);
     setLocalError(null);
     try {
       await api(`${endpoint}/resume`, { method: "POST", body: JSON.stringify({ threadId }) });
+      settle?.();
     } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error));
+      if (currentTarget.current === targetAtStart) setLocalError(error instanceof Error ? error.message : String(error));
     } finally {
-      setBusy(false);
+      if (currentTarget.current === targetAtStart) setBusy(false);
     }
   };
 
-  const dismiss = () => {
+  const dismiss = async () => {
+    if (dismissingRef.current) return;
+    const targetAtStart = target;
+    const settle = onSettled;
     opening.current?.cancel();
     opening.current = null;
     setBusy(false);
     setAuthorization(null);
-    void api(`${endpoint}/dismiss`, { method: "POST", body: JSON.stringify({ threadId }) }).catch(() => {});
+    dismissingRef.current = true;
+    setDismissing(true);
+    setLocalError(null);
+    try {
+      await api(`${endpoint}/dismiss`, { method: "POST", body: JSON.stringify({ threadId }) });
+      settle?.();
+    } catch (error) {
+      if (currentTarget.current === targetAtStart) setLocalError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (currentTarget.current === targetAtStart) {
+        dismissingRef.current = false;
+        setDismissing(false);
+      }
+    }
   };
 
   const connected = connector.status === "connected";
@@ -190,7 +221,7 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
       icon={<PlugZap size={15} />}
       title={isMcp ? t("connectors.card.signInTo", { label: connector.label }) : connector.label}
       explanation={connector.description}
-      onDismiss={dismiss}
+      onDismiss={() => void dismiss()}
       dismissLabel={t("connectors.card.notNow")}
       footer={
         <>
@@ -201,7 +232,7 @@ function AppConnectorCard({ botId, color, threadId, message }: ConnectorCardProp
           <button
             type="button"
             onClick={() => void connect(labelNeeded ? label.trim() : undefined)}
-            disabled={busy || (labelNeeded && !label.trim())}
+            disabled={busy || dismissing || (labelNeeded && !label.trim())}
             {...askPrimary(color)}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : authorizing ? <RefreshCw size={14} /> : <PlugZap size={14} />}

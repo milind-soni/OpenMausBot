@@ -9,7 +9,7 @@
 //   OMB_SSH_LINK_E2E=1 node deploy/e2e/own-server-link-ssh.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { placeKey } from "../../electron/bot-link-address.mjs";
@@ -37,9 +37,6 @@ let box = null, fx = null, tunnels = null, reverse = null, main = null;
 try {
   box = await startBox(home);
   fx = await launchOwnHomeFixture();
-  const file = join(fx.desktopDataDir, "config.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
-  await fx.relaunch({ kill: false });
   const server = await fx.addServer("Box");
   const serverPort = Number(new URL(server.base).port);
   const serverId = (await (await fetch(`${server.base}${IDENTITY}`)).json()).environmentId;

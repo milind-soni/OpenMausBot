@@ -3,6 +3,8 @@
 import type { AskQuestion } from "./ask-question.ts";
 import type { ServerText, ServerTextParams } from "./server-text.ts";
 import type { LiveStep, TurnProgressFields } from "./turn-progress.ts";
+import type { SubagentEntry, SubagentUsage } from "./subagents.ts";
+export type { SubagentRecord } from "./subagents.ts";
 
 export type DriverKind = string;
 export type InstanceId = string;
@@ -136,6 +138,25 @@ export type RuntimeEvent = RuntimeEventBase &
     | { type: "item.completed"; itemType: "assistant_image"; data: string; alt?: string; fromTool?: true }
     | { type: "content.delta"; streamKind: "assistant_text" | "reasoning_text"; delta: string; /** A room reply as it goes out: the member speaking. */ botId?: string }
     | {
+        type: "subagent.started";
+        agentId: string;
+        parentItemId: string;
+        description: string;
+        subagentType?: string;
+        model?: string;
+        prompt?: string;
+      }
+    | {
+        type: "subagent.updated";
+        agentId: string;
+        model?: string;
+        entries?: SubagentEntry[];
+        usage?: SubagentUsage;
+        /** Text the child has streamed since its last complete assistant frame; replaced by that frame's entries. */
+        liveText?: string;
+      }
+    | { type: "subagent.completed"; agentId: string; status: "done" | "failed"; output?: string }
+    | {
         type: "request.opened";
         requestType: "permission" | "question";
         tool: string;
@@ -217,6 +238,8 @@ export type RuntimeEvent = RuntimeEventBase &
     // and keeps the failed step in its error line.
     | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
+        /** the model never received this turn's prompt */
+        unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
         text?: ServerText }
     /** Something the person should know that did not fail the turn — for

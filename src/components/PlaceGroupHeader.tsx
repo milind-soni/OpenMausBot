@@ -20,7 +20,7 @@ export function PlaceDot({ dot }: { dot: PlaceHealthLine["dot"] }) {
 }
 
 /** Whether a circle's menu has anything in it (PlacesRail.tsx PlaceMenu draws nothing otherwise). */
-const offers = (circle: RailPlace | null): circle is RailPlace => Boolean(circle && (circle.profile || circle.paint || circle.removable || circle.makeHome || circle.renames || circle.together !== undefined));
+const offers = (circle: RailPlace | null): circle is RailPlace => Boolean(circle && (circle.profile || circle.removable || circle.makeHome || circle.renames || circle.together !== undefined));
 
 const MENU_WIDTH = 288;
 const ACTION = "flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-tertiary opacity-0 transition-opacity hover:bg-raised hover:text-ink focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus group-hover/section:opacity-100 group-focus-within/section:opacity-100 aria-expanded:bg-raised aria-expanded:text-ink aria-expanded:opacity-100 touch:opacity-100";

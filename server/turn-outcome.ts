@@ -139,14 +139,15 @@ function sentence(text: string): string {
  * True when the failed turn left nothing behind: no tool call, no reply, no file. Its own failure row, the
  * engine's limit sentence (`stopError`, sometimes sent as reply text), a summary of the conversation's earlier context,
  * the screen captured as the turn settles and the hand-off's request card, written just before the turn (sometimes in
- * the same millisecond), do not count.
+ * the same millisecond), do not count. With `replyText: false` a text row counts for its files, not its words. A voice note is
+ * not one of them: the harness adds its own to a reply, and one the bot recorded already has its tool call.
  */
-export function nothingRan(rows: readonly Message[], since: number, turnId: string | undefined, stopError?: string): boolean {
+export function nothingRan(rows: readonly Message[], since: number, turnId: string | undefined, stopError?: string, { replyText = true } = {}): boolean {
   const said = stopError?.trim();
   // The turn's digest is written after it ends and only sums it up.
   return !rows.some((row) => row.at >= since && row.role === "bot" && row.kind !== "digest" && row.kind !== "compaction" && row.kind !== "screen" && row.roomRequest?.phase !== "request" && (!turnId || !row.turnId || row.turnId === turnId) && (
     row.kind === "activity" ? Boolean(row.tool?.itemId)
-      : row.kind === "text" ? Boolean(row.text?.trim()) && row.text!.trim() !== said
+      : row.kind === "text" ? (replyText ? Boolean(row.text?.trim()) && row.text!.trim() !== said : Boolean(row.attachments?.some((file) => file.kind !== "audio")))
         : true));
 }
 
