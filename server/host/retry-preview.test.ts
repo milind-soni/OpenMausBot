@@ -86,7 +86,7 @@ describe("retry_thread dry-run preview", () => {
     expect(retryThreadPreviewText(preview)).toContain(hold);
   });
 
-  it("warns that automatic recovery may switch the thread when its own AI cannot start, without switching it", () => {
+  it("warns that automatic recovery may switch the thread when its own AI cannot start or refuses the turn, without switching it", () => {
     const backup = { instanceId: "codex", model: "backup-model" };
     const preview = fixture({ automaticRecovery: backup });
     expect(preview.modelPin).toMatchObject({ selection: task.modelSelection, retryWouldPreservePin: false, automaticRecovery: { selection: backup } });
@@ -98,8 +98,7 @@ describe("retry_thread dry-run preview", () => {
 describe("automaticRecoveryBackup", () => {
   const backup = { instanceId: "codex", model: "backup-model" };
   const gates = {
-    bot: { modelSelection: bot.modelSelection },
-    current: { modelSelection: bot.modelSelection },
+    selection: bot.modelSelection,
     backups: [backup],
     hasCwd: true,
     queuedSteered: false,
@@ -112,11 +111,20 @@ describe("automaticRecoveryBackup", () => {
     expect(automaticRecoveryBackup(gates)).toEqual(backup);
   });
 
-  it("leaves a thread that pins its own model, one without a working folder, and one with steered words waiting alone", () => {
-    expect(automaticRecoveryBackup({ ...gates, current: { modelSelection: { instanceId: "claude", model: "pinned-model", effort: "medium" as const } } })).toBeNull();
+  it("switches a thread that pins its own model, the way a real turn's recovery does", () => {
+    expect(automaticRecoveryBackup({ ...gates, selection: { instanceId: "claude", model: "pinned-model", effort: "medium" as const } })).toEqual(backup);
+  });
+
+  it("leaves a thread without a working folder and one with steered words waiting alone", () => {
     expect(automaticRecoveryBackup({ ...gates, hasCwd: false })).toBeNull();
     expect(automaticRecoveryBackup({ ...gates, queuedSteered: true })).toBeNull();
-    expect(automaticRecoveryBackup({ ...gates, current: undefined })).toBeNull();
+    expect(automaticRecoveryBackup({ ...gates, selection: undefined })).toBeNull();
+  });
+
+  it("takes the first backup its gates allow, whatever recovery path weighed it", () => {
+    const takeover = { instanceId: "codex", model: "takeover-model" };
+    expect(automaticRecoveryBackup({ ...gates, backups: [{ ...bot.modelSelection }, { instanceId: "off", model: "disabled" }, takeover],
+      enabled: (instanceId: string) => instanceId !== "off" })).toEqual(takeover);
   });
 
   it("skips a backup that is the current model, disabled, refused or unswitchable", () => {
