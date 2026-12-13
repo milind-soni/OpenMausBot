@@ -84,7 +84,7 @@ describe("the iCloud Calendar card in Apps", () => {
     expect(onConnection).toHaveBeenLastCalledWith(false);
     await click("Connect");
     expect(host.querySelector<HTMLAnchorElement>('a[href="https://account.apple.com/account/manage"]')).not.toBeNull();
-    await type(input("email"), " tester@example.com ");
+    await type(input("text"), " tester@example.com ");
     await type(input("password"), APP_PASSWORD);
     await submit();
     expect(server.calls.filter(([method]) => method === "POST")).toEqual([["POST", { appleId: "tester@example.com", password: APP_PASSWORD }]]);
@@ -96,10 +96,25 @@ describe("the iCloud Calendar card in Apps", () => {
     expect(onConnection).toHaveBeenLastCalledWith(true);
   });
 
+  it("takes a phone-number Apple ID, and drops its \"Connected\" line once a refresh finds it signed out elsewhere", async () => {
+    await mount({});
+    await click("Connect");
+    await type(input("text"), "+14155552671");
+    await type(input("password"), APP_PASSWORD);
+    await submit();
+    expect(server.calls.filter(([method]) => method === "POST")).toEqual([["POST", { appleId: "+14155552671", password: APP_PASSWORD }]]);
+    expect(text()).toContain("Connected. Calendars found: 2.");
+    server.status = { state: "signed-out" };
+    await act(async () => root.render(createElement(ICloudCalendarCard, { onConnection, refreshKey: 1 })));
+    await settle();
+    expect(card()?.dataset.icloudCalendarState).toBe("signed-out");
+    expect(text()).not.toContain("Connected. Calendars found");
+  });
+
   it("shows Apple's refusal and keeps the form open to try again", async () => {
     await mount({ answer: { ok: false, error: "Apple refused that Apple ID and password." } });
     await click("Connect");
-    await type(input("email"), "tester@example.com");
+    await type(input("text"), "tester@example.com");
     await type(input("password"), "wrong");
     await submit();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Apple refused that Apple ID and password.");
@@ -132,7 +147,7 @@ describe("the iCloud Calendar card in Apps", () => {
     });
     await act(async () => root.render(createElement(ICloudCalendarCard, { onConnection, refreshKey: 1 })));
     await click("Connect");
-    await type(input("email"), "tester@example.com");
+    await type(input("text"), "tester@example.com");
     await type(input("password"), APP_PASSWORD);
     await submit();
     expect(button("Cancel")?.disabled).toBe(true);
