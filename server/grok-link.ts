@@ -328,8 +328,9 @@ export function createGrokMove(options: {
       const base = brokerUrl();
       if (!base) return { outcome: "unavailable", connector: state() };
       const link = await inTurn(async () => {
-        if (on && on.secret !== secret) return "kept" as const;
+        // Ended first: a computer still keeping a link turned off here forgets it, even once another link is on here.
         if (await ended(secret)) return "ended" as const;
+        if (on && on.secret !== secret) return "kept" as const;
         if (on) {
           if (on.reach === "elsewhere") open(on);
           return on;
@@ -343,7 +344,9 @@ export function createGrokMove(options: {
     },
     release: (url) => inTurn(async () => {
       const kept = options.keyFile ? keptSecret(options.keyFile) : null;
-      if (on?.url === url || (!on && kept && url.endsWith(`${GROK_LINK_PATH_PREFIX}${await linkKey(kept)}`))) {
+      // By the address's own part, so a service that moved to another base since still names the same link.
+      const names = async (secret: LinkSecret) => url.endsWith(`${GROK_LINK_PATH_PREFIX}${await linkKey(secret)}`);
+      if (on ? await names(on.secret) : kept && await names(kept)) {
         if (on) drop(on);
         if (options.keyFile) rmSync(options.keyFile, { force: true });
         return "released";
