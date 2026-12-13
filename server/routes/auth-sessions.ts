@@ -9,7 +9,8 @@ export interface AuthSessionRouteDeps {
     SessionRegistry,
     "isLive" | "openPairing" | "issueStreamTicket" | "revoke" | "openPairings" | "cancelPairing" | "list" | "removeDevice"
   >;
-  cookieName: string;
+  /** The session cookie's name, read per request: the server binds its port at boot, so the name is only known then. */
+  cookieName(): string;
   publicUrl(): string | null;
   serverName(): string;
   relay(): Pick<PhoneRelay, "invite" | "status"> | null;
@@ -26,7 +27,7 @@ export function createAuthSessionRoutes(deps: AuthSessionRouteDeps): RouteHandle
     }
     if (method === "POST" && path === "/api/auth/logout") {
       if (auth.kind === "session") sessions.revoke(auth.session.id);
-      res.setHeader("set-cookie", clearSessionCookie(cookieName));
+      res.setHeader("set-cookie", clearSessionCookie(cookieName()));
       return json(res, 200, { ok: true });
     }
     if (method === "POST" && path === "/api/auth/pairing") {
@@ -55,7 +56,7 @@ export function createAuthSessionRoutes(deps: AuthSessionRouteDeps): RouteHandle
     if (m && method === "DELETE") {
       const revoked = sessions.removeDevice(m[1]!);
       if (auth.kind === "session" && auth.session.id === m[1]!) {
-        res.setHeader("set-cookie", clearSessionCookie(cookieName));
+        res.setHeader("set-cookie", clearSessionCookie(cookieName()));
       }
       return json(res, revoked ? 200 : 404, revoked ? { ok: true } : { error: "no such session" });
     }

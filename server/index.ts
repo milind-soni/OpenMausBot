@@ -12432,7 +12432,7 @@ ROUTES.push(
   }),
   createAuthSessionRoutes({
     sessions,
-    cookieName: SESSION_COOKIE,
+    cookieName: () => SESSION_COOKIE,
     publicUrl,
     relay: () => phoneRelay,
     phoneSecretsReady: () => phoneSecrets.ready,
