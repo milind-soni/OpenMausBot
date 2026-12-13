@@ -65,4 +65,16 @@ describe("json", () => {
     });
     expect(sent.join("")).toBe('{"ok":true}');
   });
+
+  it("keeps a cache-control the handler already set", () => {
+    const captured: { headers?: Record<string, unknown> } = {};
+    const res = {
+      hasHeader: (name: string) => name === "cache-control",
+      writeHead(_status: number, headers: Record<string, unknown>) { captured.headers = headers; return this; },
+      end() { return this; },
+    } as unknown as Parameters<typeof json>[0];
+    json(res, 200, { ok: true });
+    expect(captured.headers).not.toHaveProperty("cache-control");
+    expect(captured.headers).toMatchObject({ "x-content-type-options": "nosniff" });
+  });
 });
