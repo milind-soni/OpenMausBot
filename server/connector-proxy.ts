@@ -10,7 +10,7 @@ import {
   parseConnectorServiceSlugsEnv,
   withConnectionParameters,
 } from "./connector-advertisement.ts";
-import { APP_TOOL_NAMES_ENV, APP_TOOLS_ENV, appToolAnswer, appToolCall, appToolEntries, parseAppToolsEnv } from "./connector-app-tools.ts";
+import { APP_TOOL_NAMES_ENV, APP_TOOLS_ENV, appToolAnswer, appToolCall, appToolEntries, AppToolRefused, parseAppToolsEnv } from "./connector-app-tools.ts";
 import { DISCOVERY_FALLBACK_TOOLS } from "./connector-discovery-fallback.ts";
 import { ARGUMENT_REFUSAL, argumentRefusalNote, fitArguments, fittedArgumentsNote, preservesNumericText } from "./connector-arguments.ts";
 import { annotateFailedCall } from "./connector-scope-hint.ts";
@@ -95,17 +95,18 @@ async function readBounded(response: Response): Promise<string> {
   const decoder = new TextDecoder();
   let size = 0;
   let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error("connector response exceeded 20 MB");
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) throw new Error("connector response exceeded 20 MB");
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
   }
-  return text + decoder.decode();
 }
 
 function parseUpstream(text: string, id: unknown): Json | null {
@@ -127,7 +128,31 @@ function parseUpstream(text: string, id: unknown): Json | null {
   return frames.findLast((frame) => frame.id === id) ?? frames.at(-1) ?? null;
 }
 
+/** The client's own initialize, kept so a transport the service no longer knows can be opened again mid-turn. */
+let initializeMessage: Json | undefined;
+
 async function relay(message: Json, timeoutMs = RELAY_TIMEOUT_MS): Promise<Json | null> {
+  if (message.method === "initialize") initializeMessage = message;
+  const deadline = Date.now() + timeoutMs;
+  const sentSession = upstreamSessionId;
+  try {
+    return await relayOnce(message, timeoutMs);
+  } catch (error) {
+    // 404 on a transport id means the service dropped it (its Session was replaced): the id is dead for good, so open a
+    // fresh transport and ask once more rather than fail every app call until this process restarts.
+    if ((error as { status?: number }).status !== 404 || !sentSession || message.method === "initialize") throw error;
+    if (upstreamSessionId === sentSession) {
+      upstreamSessionId = "";
+      if (initializeMessage) {
+        await relayOnce(initializeMessage, Math.max(1, Math.min(INITIALIZE_RELAY_TIMEOUT_MS, deadline - Date.now())));
+        await relayOnce({ jsonrpc: "2.0", method: "notifications/initialized" }, Math.max(1, deadline - Date.now())).catch(() => {});
+      }
+    }
+    return relayOnce(message, Math.max(1, deadline - Date.now()));
+  }
+}
+
+async function relayOnce(message: Json, timeoutMs: number): Promise<Json | null> {
   if (!UPSTREAM) throw new Error("connected apps are unavailable");
   const response = await fetch(UPSTREAM, {
     method: "POST",
@@ -140,10 +165,14 @@ async function relay(message: Json, timeoutMs = RELAY_TIMEOUT_MS): Promise<Json 
     body: JSON.stringify(message),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const nextSession = response.headers.get("mcp-session-id");
-  if (nextSession) upstreamSessionId = nextSession;
-  if (!response.ok) throw Object.assign(new Error(`connector service returned HTTP ${response.status}`), { status: response.status });
-  return parseUpstream(await readBounded(response), message.id);
+  try {
+    const nextSession = response.headers.get("mcp-session-id");
+    if (nextSession) upstreamSessionId = nextSession;
+    if (!response.ok) throw Object.assign(new Error(`connector service returned HTTP ${response.status}`), { status: response.status });
+    return parseUpstream(await readBounded(response), message.id);
+  } finally {
+    await response.body?.cancel().catch(() => {});
+  }
 }
 
 interface ConnectorRequest {
@@ -375,7 +404,14 @@ async function handle(received: Json): Promise<void> {
       send(textResult(id, "OpenMausBot is handling connection completion and will continue the task automatically."));
       return;
     }
-    const app = appToolCall(name, params.arguments);
+    let app: ReturnType<typeof appToolCall>;
+    try {
+      app = appToolCall(name, params.arguments);
+    } catch (error) {
+      if (!(error instanceof AppToolRefused)) throw error;
+      if (id !== undefined) send(textResult(id, error.message, true));
+      return;
+    }
     if (app) {
       const call = app.frame(id);
       const response = await relay(call);

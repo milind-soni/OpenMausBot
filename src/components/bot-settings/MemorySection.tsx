@@ -30,10 +30,12 @@ import {
   markMemoryReviewed,
 } from "@/lib/memory";
 import { localizedRelativeTime } from "@/lib/relative-time";
+import { imeComposing } from "@/lib/send-key";
 import { shortPath } from "@/lib/short-path";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { roomMemoryCaptureEnabled } from "@/lib/feature-flags";
+import { isPlaceId } from "@/lib/place-chat";
 import { api, ApiError, type Bot, type ConfigStatus } from "@/state/store";
 import { Switch } from "../SettingsPrimitives";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
@@ -124,6 +126,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reverting, setReverting] = useState<string | null>(null);
+  const [undoRefused, setUndoRefused] = useState<{ id: string; message: string } | null>(null);
   const [newTopic, setNewTopic] = useState("");
   const upkeep = useMemoryUpkeepStatus(bot, active && bot.memoryEnabled !== false && bot.memoryUpkeep !== false);
   const [tidying, setTidying] = useState(false);
@@ -132,6 +135,8 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const [reviewing, setReviewing] = useState(false);
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const learnFromRooms = roomMemoryCaptureEnabled(state.config);
+  // Learning from rooms is a setting of the whole app, this computer's here: a bot of another place leaves it to its own.
+  const placed = isPlaceId(bot.id);
   const [roomsSaving, setRoomsSaving] = useState(false);
   const [roomsError, setRoomsError] = useState("");
 
@@ -229,6 +234,8 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const revert = async (row: MemoryJournalRow) => {
     setReverting(row.id);
     setError(null);
+    setNotice(null);
+    setUndoRefused(null);
     try {
       const result = await revertMemoryChange(bot.id, row.id);
       setOverview(result.overview);
@@ -236,9 +243,9 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       if (editing?.path === row.path && !editing.dirty) {
         setEditing({ ...editing, text: result.text, hash: result.hash });
       }
-      setNotice(t("memory.restored", { path: row.path }));
+      setNotice(t("memory.undone", { path: row.path }));
     } catch (e) {
-      setError(errorText(e));
+      setUndoRefused({ id: row.id, message: errorText(e) });
     } finally {
       setReverting(null);
     }
@@ -314,15 +321,18 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         {overview && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-secondary" title={overview.workspacePath}>
-              {shortPath(overview.workspacePath, home)}
+              {placed ? overview.workspacePath : shortPath(overview.workspacePath, home)}
             </span>
-            <button type="button" className={buttonCls} onClick={() => void openLocation("obsidian")}>
-              {t("memory.openObsidian")}
-            </button>
-            <button type="button" className={cn(buttonCls, "inline-flex items-center gap-1.5")} onClick={() => void openLocation("folder")}>
-              <FolderOpen size={14} />
-              {t("memory.showFileManager")}
-            </button>
+            {/* A bot of another place keeps its notes on that place's own disk, which no app here opens. */}
+            {!placed && <>
+              <button type="button" className={buttonCls} onClick={() => void openLocation("obsidian")}>
+                {t("memory.openObsidian")}
+              </button>
+              <button type="button" className={cn(buttonCls, "inline-flex items-center gap-1.5")} onClick={() => void openLocation("folder")}>
+                <FolderOpen size={14} />
+                {t("memory.showFileManager")}
+              </button>
+            </>}
           </div>
         )}
       </div>
@@ -358,7 +368,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
         tidying={tidying}
         onToggle={toggleUpkeep}
         onTidy={() => void tidyNow()}
-        rooms={{ enabled: learnFromRooms, saving: roomsSaving, error: roomsError, onToggle: () => void toggleRooms() }}
+        rooms={placed ? undefined : { enabled: learnFromRooms, saving: roomsSaving, error: roomsError, onToggle: () => void toggleRooms() }}
         aboutMe={advanced ? { enabled: bot.memoryLearnAboutMe !== false, onToggle: () => dispatch({ type: "updateBot", botId: bot.id, patch: { memoryLearnAboutMe: bot.memoryLearnAboutMe === false } }) } : undefined}
         model={active && bot.memoryUpkeep !== false
           ? <MemoryModelSetting key={bot.id} bot={bot} upkeep={upkeep} className="mt-3 border-t border-hairline/40" /> : undefined}
@@ -440,6 +450,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
               aria-label={t("memory.newTopicLabel")}
               onChange={(e) => setNewTopic(e.target.value)}
               onKeyDown={(e) => {
+                if (imeComposing(e.nativeEvent)) return;
                 if (e.key === "Enter") void createTopic();
               }}
             />
@@ -465,10 +476,10 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       <div className="rounded-xl bg-card p-4">
         <div className="text-[15px] font-medium text-ink">{t("memory.changes")}</div>
         <p className="mt-1 text-[13px] leading-relaxed text-ink-secondary">
-          {t("memory.changesHelp")}
+          {t("memory.changesHelpOneChange")}
         </p>
         <div className="mt-3">
-          <MemoryJournalList rows={journal} botName={bot.name} reverting={reverting} onRevert={(row) => void revert(row)} />
+          <MemoryJournalList rows={journal} botName={bot.name} reverting={reverting} refused={undoRefused} onRevert={(row) => void revert(row)} />
         </div>
       </div>
 
@@ -648,7 +659,7 @@ export function MemoryFileRows({
 }) {
   return (
     <div>
-      <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{title}</div>
+      <div className="text-[12px] font-medium text-ink-secondary">{title}</div>
       <div className="mt-0.5 text-[12px] text-ink-secondary">{hint}</div>
       {files.length === 0 ? (
         <div className="mt-2 text-[13px] text-ink-secondary">{t("memory.noneYet")}</div>
@@ -690,12 +701,14 @@ export function MemoryJournalList({
   rows,
   botName,
   reverting,
+  refused,
   onRevert,
   now = Date.now(),
 }: {
   rows: MemoryJournalRow[] | null;
   botName: string;
   reverting: string | null;
+  refused?: { id: string; message: string } | null;
   onRevert: (row: MemoryJournalRow) => void;
   now?: number;
 }) {
@@ -737,6 +750,7 @@ export function MemoryJournalList({
                 </span>
               )}
             </div>
+            {refused?.id === row.id && <p role="alert" className="mt-1 text-[13px] text-danger">{refused.message}</p>}
             {row.diff && (
               <details className="mt-1">
                 <summary className="cursor-pointer text-[12px] text-ink-secondary">

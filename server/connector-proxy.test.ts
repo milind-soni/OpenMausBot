@@ -411,6 +411,55 @@ describe("connector MCP bridge", () => {
     expect(sessionHeaders).toEqual(["", "transport-1"]);
   });
 
+  it("opens a fresh transport and asks once more when the service no longer knows the transport id", async () => {
+    const seen: string[] = [];
+    let live = "transport-1";
+    const upstream = await listen((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const message = JSON.parse(body);
+        const sent = String(request.headers["mcp-session-id"] ?? "");
+        seen.push(`${message.method}:${sent}`);
+        if (message.method !== "initialize" && sent !== live) {
+          response.writeHead(404, { "content-type": "application/json" });
+          response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id ?? null, error: { code: -32001, message: "Session not found" } }));
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json", "mcp-session-id": live });
+        response.end(message.id === undefined ? "" : JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: message.method === "initialize" ? { protocolVersion: "2025-06-18" } : { content: [{ type: "text", text: "schemas" }] },
+        }));
+      });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    const call = (id: number) => `${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "COMPOSIO_GET_TOOL_SCHEMAS", arguments: { tool_slugs: ["GMAIL_FETCH_EMAILS"] } } })}\n`;
+    child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } })}\n`);
+    await nextJson(lines);
+    child!.stdin.write(call(2));
+    expect((await nextJson(lines)).result.content[0].text).toBe("schemas");
+
+    // The service replaces the Session behind the transport while the turn is still running.
+    live = "transport-2";
+    child!.stdin.write(call(3));
+    const recovered = await nextJson(lines);
+    expect(recovered.id).toBe(3);
+    expect(recovered.result.content[0].text).toBe("schemas");
+    expect(seen).toEqual([
+      "initialize:",
+      "tools/call:transport-1",
+      "tools/call:transport-1",
+      "initialize:",
+      "notifications/initialized:transport-2",
+      "tools/call:transport-2",
+    ]);
+    child!.stdin.write(call(4));
+    expect((await nextJson(lines)).result.content[0].text).toBe("schemas");
+    expect(seen.at(-1)).toBe("tools/call:transport-2");
+  });
+
   it("relays tools/list without exposing upstream headers on stdout", async () => {
     let upstreamAuthorization = "";
     const upstream = await listen((request, response) => {
@@ -805,6 +854,16 @@ describe("connected-app tools by name", () => {
     expect(calls.at(-1).params).toEqual({ name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { user_id: "me", query: "from:ada", max_results: 10, include_payload: false, verbose: false } }] } });
     expect(reply).toEqual({ jsonrpc: "2.0", id: 4, result: { content: [{ type: "text", text: JSON.stringify({ messages: [{ messageId: "m1", subject: "Q3" }] }) }] } });
   });
+  it("refuses a Gmail send from anything but one bare address without sending it", async () => {
+    const calls: any[] = [];
+    const upstream = await upstreamFor(calls);
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream, OMB_CONNECTOR_APP_TOOLS: JSON.stringify(["gmail.send_email"]) });
+    child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "gmail_send_email", arguments: { to: "ada@example.test", subject: "Hi", body: "Hello", from: "Team <team@example.test>\r\nBcc: eve@example.test" } } })}\n`);
+    const reply = await nextJson(lines);
+    expect(reply).toMatchObject({ jsonrpc: "2.0", id: 5, result: { isError: true } });
+    expect(reply.result.content[0].text).toContain("`from` must be one bare email address");
+    expect(calls.filter((call) => call.method === "tools/call")).toEqual([]);
+  });
   it("fits a call's arguments to the schema its tool listed, and on a refusal says how to call again and which apps are connected", async () => {
     const SEARCH = { type: "object", properties: { queries: { type: "array", items: { type: "object", properties: { use_case: { type: "string" } }, required: ["use_case"] } } }, required: ["queries"] };
     const WORKBENCH = { type: "object", properties: { code_to_execute: { type: "string" } }, required: ["code_to_execute"] };
@@ -844,6 +903,46 @@ describe("connected-app tools by name", () => {
     expect(refused.result.isError).toBe(true);
     expect(refused.result.content[1].text).toContain('Call it again with the arguments its schema names, for example {"code_to_execute":"…"} with your own values.');
     expect(refused.result.content[1].text).toContain("it says nothing about which apps or tools exist, so do not tell the person a tool is missing. Connected apps you can use: gemini, gmail.");
+  });
+
+  it("sends complete search queries after decoding a JSON-encoded query list", async () => {
+    const calls: unknown[] = [];
+    const upstream = await listen((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const rpc = JSON.parse(body);
+        response.writeHead(200, { "content-type": "application/json" });
+        if (rpc.method === "tools/list") {
+          return response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [{
+            name: "COMPOSIO_SEARCH_TOOLS",
+            inputSchema: { type: "object", properties: { queries: { type: "array", items: {
+              type: "object", properties: { use_case: { type: "string" } }, required: ["use_case"],
+            } } }, required: ["queries"] },
+          }] } }));
+        }
+        calls.push(rpc.params.arguments);
+        const accepted = rpc.params.arguments.queries.every((query: unknown) =>
+          query !== null && typeof query === "object" && typeof (query as { use_case?: unknown }).use_case === "string");
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {
+          isError: !accepted, content: [{ type: "text", text: accepted ? "search completed" : "queries must contain objects" }],
+        } }));
+      });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    const listReply = nextJson(lines);
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n");
+    await listReply;
+
+    const queries = ["send an email", { use_case: "read my calendar" }];
+    const reply = nextJson(lines);
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+      name: "COMPOSIO_SEARCH_TOOLS", arguments: { queries: JSON.stringify(queries) },
+    } }) + "\n");
+    const result = (await reply).result;
+    expect(result.isError).toBe(false);
+    expect(result.content[0].text).toBe("search completed");
+    expect(calls).toEqual([{ queries: [{ use_case: "send an email" }, { use_case: "read my calendar" }] }]);
   });
 
   it("preserves unsafe numeric text on the upstream wire and still fits safe numeric arguments", async () => {

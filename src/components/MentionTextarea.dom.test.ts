@@ -2,7 +2,7 @@
 import { act, createElement, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { MentionTextarea } from "./MentionTextarea";
+import { MentionTextarea, revealCaret } from "./MentionTextarea";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => {
@@ -122,4 +122,25 @@ it("uses native textarea rendering during composition and restores mention rende
   act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
   expect(editor.hasAttribute("data-composing")).toBe(false);
   act(() => root.unmount());
+});
+
+it("scrolls a full field to the caret's line after the app writes a new line itself, as list numbering does", () => {
+  document.head.appendChild(document.createElement("style")).textContent = ".field { line-height: 20px; padding: 4px 0 }";
+  const input = document.body.appendChild(document.createElement("textarea"));
+  input.className = "field";
+  input.value = ["1. a", "2. b", "3. c", "4. d", "5. e", "6. f", "7. g", "8. h", "9. i", "10. "].join("\n");
+  input.setSelectionRange(input.value.length, input.value.length);
+  Object.defineProperty(input, "clientHeight", { configurable: true, value: 120 });
+  input.scrollTop = 68;
+  // Layout stand-in: the caret marker sits on the tenth line, 4px of padding plus nine lines of 20px down.
+  const offsetTop = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
+    return this.tagName === "SPAN" ? 184 : 0;
+  });
+  revealCaret(input);
+  expect(input.scrollTop, "the new tenth line and the bottom padding are in view").toBe(88);
+  input.scrollTop = 200;
+  revealCaret(input);
+  expect(input.scrollTop, "and a caret above the view scrolls back up to it").toBe(180);
+  offsetTop.mockRestore();
+  expect(document.body.children, "and leaves no measuring element behind").toHaveLength(1);
 });

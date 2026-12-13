@@ -21,6 +21,7 @@ import type { MessagePage } from "./channels.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { readMessage } from "../message-db.ts";
 import { madeThread, sawThread } from "../thread-presence.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import type { PreparedThreads } from "../prepared-threads.ts";
@@ -34,7 +35,7 @@ export interface TaskRouteDeps {
   store: Pick<Store,
     | "bot" | "bots" | "taskByThread" | "project" | "projectBotForTask" | "patchTask" | "patchProject" | "tasks"
     | "switchTaskModel" | "switchTask" | "retitleTask" | "taskTitleChanges" | "reorderProjects" | "refreshTaskPermissions" | "messagesTail"
-    | "messagesFor" | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject" | "appendMessage">;
+    | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject" | "appendMessage">;
   sideConversations: Pick<SideConversations, "get" | "drop">;
   /** On a Cloud home only the owner changes how a bot asks for approval. */
   cloudHome: boolean;
@@ -215,6 +216,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       if (body.prepare === true && !deps.prepared?.allowed()) return json(res, 200, { prepared: null });
       if (body.select !== undefined && typeof body.select !== "boolean") return json(res, 400, { error: "select must be a boolean" });
+      if (body.quiet !== undefined && body.quiet !== true) return json(res, 400, { error: "quiet must be true when given" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       // Choosing where its file tools run takes the same authority as editing the bot's folder.
@@ -235,7 +237,14 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       const creationKey = taskCreationKey(body.sendId, bot.id, auth, actorKey);
       if (body.prepare === true && !creationKey) return json(res, 400, { error: "prepare needs a sendId" });
-      const existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
+      let key = creationKey, existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
+      // A conversation made ahead serves only a blank chat in the same folder. One moved to another folder meanwhile gets
+      // a fresh conversation there, and the one made ahead goes.
+      if (existing && deps.prepared?.threads.has(existing.threadId) && (existing.projectId !== body.projectId || body.cwd !== undefined)) {
+        deps.prepared.threads.discard(bot.id, existing.threadId);
+        if (store.taskByThread(bot.id, existing.threadId)) key = undefined;
+        existing = undefined;
+      }
       if (existing) {
         const refusal = cloudThreadRefusal(auth, existing.threadId);
         if (refusal) return json(res, 403, { error: refusal });
@@ -258,8 +267,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
-        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, creationKey);
+        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      if (body.quiet === true) store.patchTask(bot.id, task.threadId, { quiet: true });
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
@@ -414,7 +424,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;
-        else if (typeof body.pinnedMessageId === "string" && store.messagesFor(current.threadId).some((message) => message.id === body.pinnedMessageId)) patch.pinnedMessageId = body.pinnedMessageId;
+        else if (typeof body.pinnedMessageId === "string" && readMessage(current.threadId, body.pinnedMessageId) !== null) patch.pinnedMessageId = body.pinnedMessageId;
         else return json(res, 400, { error: "pinnedMessageId must belong to this thread" });
       }
       if (body.modelSelection !== undefined) {

@@ -29,6 +29,9 @@ describe("Pi session spawn setup", () => {
     const instance = await PiDriver.create({ instanceId: "pi-session-spawn", displayName: undefined, enabled: true,
       environment: { FAKE_PI_DUMP: dump, FAKE_PI_PERSIST_SESSION: "1", FAKE_PI_SESSION_FILE_IN_STATE_ONLY: "1" }, config: { cli, fullAuto: false } });
     const recorder = recordEvents(instance.adapter);
+    // Every turn launches its own process here, so each resume is a launch with --session.
+    const keep = process.env.OMB_PI_SESSION_KEEP;
+    process.env.OMB_PI_SESSION_KEEP = "0";
     const spawned = vi.spyOn(procs, "spawnCli");
     let audience: "member:alice" | "member:bob" | "team" = "member:alice";
     engineHomes.start({ dataDir: DATA_DIR, audienceOf: () => audience, threads: () => [] });
@@ -58,7 +61,7 @@ describe("Pi session spawn setup", () => {
       expect(JSON.parse(readFileSync(first, "utf8"))).toEqual(["first", "second"]);
       const rows = readFileSync(dump, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
       expect(rows.find((row) => row.loadedHistory)?.loadedHistory).toEqual(["first"]);
-      expect(rows.filter((row) => row.rpc).map((row) => row.rpc)).toEqual(["new_session", "switch_session"]);
+      expect(rows.filter((row) => row.rpc)).toEqual([{ rpc: "launch-session", sessionPath: first }]);
       await engineHomes.within("thread-b", async () => {
         expect(piSessionPath({ resumeCursor: first }, piSessionDir({ threadId: "thread-b", botId: "bot-a" }, "pi-session-spawn"))).toBeNull();
       });
@@ -81,6 +84,8 @@ describe("Pi session spawn setup", () => {
       expect(piSessionPath({ resumeCursor: first }, piSessionDir({ threadId: "different-thread", botId: "bot-a" }, "pi-session-spawn"))).toBeNull();
       expect(piSessionPath({ resumeCursor: first }, dirname(first))).toBe(first);
     } finally {
+      if (keep === undefined) delete process.env.OMB_PI_SESSION_KEEP;
+      else process.env.OMB_PI_SESSION_KEEP = keep;
       recorder.stop();
       await instance.dispose();
     }

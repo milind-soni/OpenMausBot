@@ -4,13 +4,14 @@
 // collections are the boundary, so its items are for every bot.
 import { join } from "node:path";
 
-import type { BitwardenCredentials, BitwardenStatus, LoginPlace } from "../../shared/logins.ts";
-import { loginSite, normalizeLoginHost } from "../../shared/logins.ts";
+import { loginUsableBy, type BitwardenCredentials, type BitwardenStatus, type LoginPlace } from "../../shared/logins.ts";
 import type { LinkedSecret } from "../../shared/vault.ts";
+import type { FillCandidate } from "../login-fill.ts";
 import type { VaultProviderFailure } from "../onepassword.ts";
 import { parseTotpKey, totpCode } from "../totp.ts";
 import type { LinkedItem, LinkedValue, VaultProvider } from "../vault/providers.ts";
 import { bitwardenRunner, forgetBitwardenAppData, installBitwardenCli, type BwResult, type BwRun } from "./bitwarden-cli.ts";
+import { bitwardenItemMatches, bitwardenLoginDisposition, bitwardenLoginPlaces, bitwardenPlaceForPage, bitwardenUriRules, type BitwardenUriRule } from "./bitwarden-uri-match.ts";
 
 const ID_PREFIX = "bitwarden:";
 const STALE_MS = 10 * 60_000;
@@ -28,7 +29,7 @@ const DEFAULT_SERVER = "https://vault.bitwarden.com";
 interface BwField { name?: string | null; value?: string | null; type?: number }
 interface BwItem {
   id: string; name?: string | null; type: number; notes?: string | null; fields?: BwField[] | null;
-  login?: { uris?: Array<{ uri?: string | null }> | null; username?: string | null; password?: string | null; totp?: string | null } | null;
+  login?: { uris?: Array<{ uri?: string | null; match?: number | null }> | null; username?: string | null; password?: string | null; totp?: string | null } | null;
 }
 
 /** One item, without a single value: what its name and a reference may read. */
@@ -43,7 +44,7 @@ interface ItemEntry {
   has: Record<BuiltIn, boolean>;
 }
 
-interface LoginEntry extends LoginPlace { id: string; itemId: string; username: string; hasTotp: boolean }
+interface LoginEntry extends LoginPlace { id: string; itemId: string; username: string; hasTotp: boolean; uris: BitwardenUriRule[]; listed: boolean }
 
 export const BITWARDEN_WRONG_PASSWORD = "Bitwarden did not accept the master password. Check it and connect again.";
 export const BITWARDEN_BAD_KEY = "Bitwarden did not accept the API key. Copy client_id and client_secret again in Bitwarden's Account settings → Security → Keys → View API key, then connect again.";
@@ -107,15 +108,6 @@ export function bitwardenServerUrl(raw: unknown): string | null {
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const hostOf = (serverUrl: string) => { try { return new URL(serverUrl).host; } catch { return serverUrl; } };
 const credentialKey = (credentials: BitwardenCredentials) => `${credentials.serverUrl}\0${credentials.clientId}`;
-
-function bySite(hosts: Iterable<string>): Map<string, string[]> {
-  const sites = new Map<string, string[]>();
-  for (const host of hosts) {
-    const site = loginSite(host);
-    sites.set(site, [...(sites.get(site) ?? []), host]);
-  }
-  return sites;
-}
 
 function entryOf(item: BwItem): ItemEntry {
   const usable = (item.fields ?? []).filter((field) => field.name?.trim() && field.value && (field.type ?? 0) <= 2);
@@ -193,7 +185,7 @@ export class BitwardenLogins implements VaultProvider {
     if (!credentials) return { connected: false };
     return {
       connected: true, server: hostOf(credentials.serverUrl), ...(this.account ? { account: this.account } : {}),
-      items: this.logins.length + this.listedSecrets().length, ...(this.error ? { error: this.error.message } : {}),
+      items: this.logins.filter((entry) => entry.listed).length + this.listedSecrets().length, ...(this.error ? { error: this.error.message } : {}),
     };
   }
 
@@ -250,14 +242,21 @@ export class BitwardenLogins implements VaultProvider {
         const entry = entryOf(item);
         entries.set(item.id, entry);
         if (item.type !== LOGIN || !item.login?.password) continue;
-        const hosts = new Set((item.login.uris ?? []).flatMap((uri) => normalizeLoginHost(uri.uri) ?? []));
-        let placed = false;
-        for (const [site, siteHosts] of bySite(hosts)) {
-          logins.push({ id: `${ID_PREFIX}${item.id}:${site}`, itemId: item.id, site, hosts: siteHosts, exactHost: false,
-            username: item.login.username ?? "", hasTotp: Boolean(parseTotpKey(item.login.totp)) });
-          placed = true;
+        const rules = bitwardenUriRules(item.login.uris);
+        const disposition = bitwardenLoginDisposition(rules);
+        if (disposition === "unplaced") { unplaced.add(item.id); continue; }
+        if (disposition !== "login") continue;
+        const username = item.login.username ?? "";
+        const hasTotp = Boolean(parseTotpKey(item.login.totp));
+        const places = bitwardenLoginPlaces(rules);
+        if (places.length === 0) {
+          // A secret of this item is `bitwarden:<item id>`, so a login with no host keeps a suffix.
+          logins.push({ id: `${ID_PREFIX}${item.id}:uri`, itemId: item.id, site: "", hosts: [], exactHost: true, username, hasTotp, uris: rules, listed: false });
+          continue;
         }
-        if (!placed) unplaced.add(item.id);
+        for (const place of places) {
+          logins.push({ id: `${ID_PREFIX}${item.id}:${place.site}`, itemId: item.id, ...place, username, hasTotp, uris: rules, listed: true });
+        }
       }
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
@@ -351,13 +350,40 @@ export class BitwardenLogins implements VaultProvider {
   items(): LinkedItem[] {
     if (!this.credentials()) return [];
     return [
-      ...this.logins.map((entry): LinkedItem => {
+      ...this.logins.filter((entry) => entry.listed).map((entry): LinkedItem => {
         const used = this.lastUsed.get(entry.itemId);
-        return { kind: "login", id: entry.id, site: entry.site, hosts: [...entry.hosts], exactHost: false, username: entry.username, hasTotp: entry.hasTotp,
+        return { kind: "login", id: entry.id, site: entry.site, hosts: [...entry.hosts], exactHost: entry.exactHost, username: entry.username, hasTotp: entry.hasTotp,
           source: "bitwarden", bots: "all", createdAt: 0, ...(used === undefined ? {} : { lastUsedAt: used }) };
       }),
       ...this.listedSecrets().sort((a, b) => a.name.localeCompare(b.name)).map((entry): LinkedItem => ({ kind: "secret", ...this.secretOf(entry) })),
     ];
+  }
+
+  hasAutofillLogins(): boolean {
+    return Boolean(this.credentials()) && this.logins.length > 0;
+  }
+
+  candidatesForPage(pageUrl: string, bots: string | readonly string[]): FillCandidate[] {
+    if (!this.credentials() || !loginUsableBy({ bots: "all" }, bots)) return [];
+    const seen = new Set<string>();
+    const found: FillCandidate[] = [];
+    for (const entry of this.logins) {
+      if (seen.has(entry.itemId)) continue;
+      const place = bitwardenPlaceForPage(entry.uris, pageUrl);
+      if (!place) continue;
+      seen.add(entry.itemId);
+      const uris = entry.uris;
+      found.push({
+        id: entry.id, site: place.site, hosts: [...place.hosts], exactHost: place.exactHost, username: entry.username, source: "bitwarden", bots: "all",
+        acceptsPage: (url) => bitwardenItemMatches(uris, url),
+        secrets: async () => {
+          const { password, totp } = await this.read(entry.id);
+          if (!password) throw new Error(`This login is no longer in ${this.label}, or has no password there.`);
+          return { password, totp: totp ?? null };
+        },
+      });
+    }
+    return found;
   }
 
   /** The entries the list shows as secrets: a name reads a Secure Note's text or a custom field — or, for a login

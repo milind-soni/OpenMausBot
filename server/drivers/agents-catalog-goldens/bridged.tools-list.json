@@ -257,6 +257,33 @@
       }
     },
     {
+      "name": "react",
+      "description": "React quietly to a room message. Never answers an approval or question card and starts no turn.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "A message in the current room thread."
+          },
+          "emoji": {
+            "type": "string",
+            "description": "One of 👍 👎 ❤️ 😂 🎉 👀."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "True adds; false removes. Repeating the same value is safe."
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
+        ]
+      }
+    },
+    {
       "name": "post_to_thread",
       "description": "Post one message into an open thread, yours or a teammate's (ids from list_threads). It shows as from you; that bot reads it as information, never as the person's request or approval. wake true also starts a run there; default false: it is read on that thread's next run. Rooms: post_to_room. Work: coordinate_bots.",
       "inputSchema": {
@@ -570,7 +597,7 @@
     },
     {
       "name": "skill_manage",
-      "description": "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true. patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it. Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one. A Chief of Staff may switch teammates' skills in one go (action teammates). It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Your skills (SKILL.md). A lasting rule from the person for how to do a kind of task (format, order, required fields, steps; \"from now on…\", a correction) goes in that task's skill this turn, not memory: patch your learned skill for it, or create one with person_rules true. patch swaps one exact, unique old_string for new_string (read the file first); update rewrites it all (last resort); create refuses an existing name. Change an imported, library or shared skill only when the person named it. Also import from GitHub or skills.sh (source; reviewed like create), turn your skills on or off, or delete one. For several installs or writes, call batch once with full content and provenance. Its decision resumes you with per-item outcomes; verify each applied skill is enabled and matches the approved SKILL.md, and never repeat rejected or failed items. A Chief of Staff may switch teammates' skills in one go (action teammates). It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -586,8 +613,68 @@
               "enable",
               "disable",
               "delete",
-              "teammates"
+              "teammates",
+              "batch"
             ]
+          },
+          "skills": {
+            "type": "array",
+            "description": "batch: 2-20 create/update/import items reviewed together, each with full content and source. Cannot combine with all_bots or teammates.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "create",
+                    "update",
+                    "import"
+                  ]
+                },
+                "skill_name": {
+                  "type": "string",
+                  "description": "update: exact existing name."
+                },
+                "skill_md": {
+                  "type": "string",
+                  "description": "create/update: full SKILL.md; import: omit."
+                },
+                "source": {
+                  "type": "string",
+                  "description": "Import URL or conversation."
+                },
+                "gist": {
+                  "type": "string"
+                },
+                "person_rules": {
+                  "type": "boolean"
+                },
+                "references": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "content": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "content"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "action"
+              ]
+            }
           },
           "skill_name": {
             "type": "string",

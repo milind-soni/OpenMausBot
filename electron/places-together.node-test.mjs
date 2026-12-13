@@ -490,7 +490,7 @@ test("only this computer's page and My Cloud's own page are answered", async () 
   const f = setup();
   installPlacesTogether({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, asking: (event) => event.page, together: f.together });
   assert.deepEqual([...handlers.keys()], ["places-together:state", "places-together:set", "places-together:place", "places-together:open", "places-together:place-on-rail", "places-together:cloud-awake", "places-together:open-in-place", "places-together:arrange", "places-together:new-bot-choice", "places-together:new-bot", "places-together:new-bot-heard",
-    "places-together:notice-shown", "places-together:notice-done", "places-together:commands", "places-together:rail-set"]);
+    "places-together:notice-shown", "places-together:notice-done", "places-together:commands", "places-together:commands-between", "places-together:set-commands-between", "places-together:rail-set"]);
   for (const [channel, handler] of handlers) assert.throws(() => handler({ page: null }, "nova"), channel === "places-together:rail-set" ? /Only the window's rail/ : /Only this computer's page and My Cloud's page/);
   assert.equal(handlers.get("places-together:state")({ page: "local" }).here, "computer");
   assert.equal(handlers.get("places-together:state")({ page: "cloud" }).here, "cloud");
@@ -521,7 +521,7 @@ test("main wires it to the one rule for this app's own pages, and the preload of
   assert.match(preload.match(/const REMOTE_SAFE = new Set\(\[([^\]]*)\]\)/)[1], /"placesTogether"/);
   const bridge = preload.slice(preload.indexOf("  placesTogether: "), preload.indexOf("  twoPlaces: {"));
   assert.deepEqual(bridge.match(/"places-together:[a-z-]+"/g), ['"places-together:state"', '"places-together:set"', '"places-together:open"', '"places-together:place-on-rail"', '"places-together:place"', '"places-together:cloud-awake"', '"places-together:open-in-place"', '"places-together:arrange"', '"places-together:changed"', '"places-together:changed"',
-    '"places-together:notice-shown"', '"places-together:notice-done"', '"places-together:commands"', '"places-together:new-bot-choice"', '"places-together:new-bot"']);
+    '"places-together:notice-shown"', '"places-together:notice-done"', '"places-together:commands"', '"places-together:commands-between"', '"places-together:set-commands-between"', '"places-together:new-bot-choice"', '"places-together:new-bot"']);
 });
 
 test("the ＋'s other place: that place opens and is told to make the bot itself, once its page has loaded", async () => {

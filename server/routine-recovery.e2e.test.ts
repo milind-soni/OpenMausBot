@@ -1,5 +1,6 @@
 // Unattended routine runs that recover by themselves: the real server and Claude driver, with the fake engine's mode
-// read from a file at each launch, and the stall watchdog's twenty minutes brought forward by a marker file.
+// read from a file at each launch, the stall watchdog's twenty minutes brought forward by a marker file, and a run's
+// automatic second start a second away instead of 15 (server/testing/retry-clock-hooks.mjs).
 import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,8 +28,10 @@ afterEach(async () => {
   fixture = restarted = events = undefined;
 });
 
+const RETRY_CLOCK = { OMB_TEST_RETRY_CLOCK: "1" };
+
 async function server(env: NodeJS.ProcessEnv = {}) {
-  fixture = await launchVerificationServer({ ...process.env, ...env });
+  fixture = await launchVerificationServer({ ...process.env, ...RETRY_CLOCK, ...env });
   const { url, dataDir, logPath } = fixture.info;
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -142,8 +145,8 @@ it("starts a routine whose tool server is dead once, not twice: one request to t
   const failed = await s.run(id);
   expect(failed.error).toContain(DEAD_TOOL_SERVER);
   expect(failed.retried).toBeUndefined();
-  // Longer than the 15 seconds a second start would have waited.
-  await new Promise((resolve) => setTimeout(resolve, 20_000));
+  // Well past the second a second start would have waited under the retry clock.
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
   expect(await s.run(id)).toMatchObject({ status: "failed" });
   expect(sent()).toBe(1);
   expect((await s.prompts(failed.threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
@@ -167,7 +170,7 @@ it("picks a run that a restart cut off up again once on the next start, and neve
   expect(JSON.parse(readFileSync(join(s.dataDir, "routines.json"), "utf8")).runs).toMatchObject([{ id, status: "running" }]);
   s.engine("happy");
   const log = openSync(s.logPath, "a", 0o600);
-  const env = verificationServerEnvironment({}, s.dataDir, Number(new URL(s.url).port));
+  const env = verificationServerEnvironment(RETRY_CLOCK, s.dataDir, Number(new URL(s.url).port));
   restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
   closeSync(log);
 
@@ -186,7 +189,7 @@ it("picks a run that a restart cut off up again once on the next start, and neve
 }, hostTimeout(120_000));
 
 it("keeps an ACP engine's run that a graceful shutdown cut off, and starts it once more on the next start", async () => {
-  fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["cline"]);
+  fixture = await launchVerificationServer(RETRY_CLOCK, undefined, undefined, undefined, undefined, undefined, ["cline"]);
   const { url, dataDir, logPath } = fixture.info;
   const configPath = join(dataDir, "config.json");
   const acpMode = (mode: string) => {
@@ -195,7 +198,7 @@ it("keeps an ACP engine's run that a graceful shutdown cut off, and starts it on
     writeFileSync(configPath, JSON.stringify(config));
   };
   const restart = async () => {
-    const env = verificationServerEnvironment({}, dataDir, Number(new URL(url).port));
+    const env = verificationServerEnvironment(RETRY_CLOCK, dataDir, Number(new URL(url).port));
     const log = openSync(logPath, "a", 0o600);
     restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
     closeSync(log);

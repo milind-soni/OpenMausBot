@@ -550,6 +550,32 @@ describe("hourly job", () => {
     expect(h.d1.rows("SELECT triggers_swept_at FROM installations WHERE id = ?", idle.owner.id)).toEqual([{ triggers_swept_at: null }]);
   });
 
+  it("disables a shared trigger once every listener has been idle for 14 days, and leaves it while one still polls", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T12:00:00Z");
+    vi.setSystemTime(start);
+    const first = await withTrigger();
+    await pollBody(first.owner);
+    const second = await h.install();
+    h.d1.db.prepare(
+      "INSERT INTO trigger_bindings (installation_id, composio_trigger_id, toolkit, trigger_slug, connected_account_id, created_at, disabled_at, swept_at) VALUES (?, ?, 'gmail', ?, 'ca_shared', ?, NULL, NULL)",
+    ).run(second.id, first.triggerId, GMAIL_TYPE.slug, start);
+    await pollBody(second);
+    vi.setSystemTime(start + 2 * DAY_MS);
+    await pollBody(second);
+    const disables = () => h.composio.callsTo("/trigger_instances/manage/")
+      .filter((call) => call.method === "PATCH" && call.body?.status === "disable").map((call) => call.path.split("/").at(-1));
+
+    await runHourly(h.env as never, start + 14 * DAY_MS + 60_000);
+    expect(disables()).toEqual([]);
+    expect(h.composio.instances.get(first.triggerId)?.disabled_at).toBeNull();
+
+    await runHourly(h.env as never, start + 16 * DAY_MS + 60_000);
+    expect(disables()).toEqual([first.triggerId]);
+    expect(h.composio.instances.get(first.triggerId)?.disabled_at).not.toBeNull();
+    expect(h.d1.rows("SELECT disabled_at FROM trigger_bindings WHERE disabled_at IS NOT NULL")).toEqual([]);
+  });
+
   it("sweeps an installation with more triggers than one run may disable over several runs, then the next one", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T12:00:00Z");
@@ -664,6 +690,35 @@ describe("trigger bindings", () => {
     await h.deliver(message(triggerId, owner.userId));
     expect(h.queued()).toEqual([]);
     await expect((await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" })).json()).resolves.toEqual({ removed: 0 });
+  });
+
+  it("drops the binding when Composio answers the delete with 'instance not found' under another status", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", "Trigger instance not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+    expect(await (await h.call(owner, "/v1/triggers")).json()).toMatchObject({ triggers: [], unbound: [] });
+  });
+
+  it("finds 'instance not found' at the end of a long answer", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.instances.delete(triggerId);
+    h.composio.fail(400, (call) => call.method === "DELETE", `${"x".repeat(240)} Trigger instance not found`);
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    await expect(response.json()).resolves.toEqual({ removed: 1 });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toEqual([]);
+  });
+
+  it("keeps the binding when Composio refuses the delete for another reason", async () => {
+    const { owner, triggerId } = await withTrigger();
+    h.composio.fail(400, (call) => call.method === "DELETE", "Connected account not found");
+    const response = await h.call(owner, `/v1/triggers/${triggerId}`, { method: "DELETE" });
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({ error: "Connected account not found" });
+    expect(h.d1.rows("SELECT * FROM trigger_bindings")).toHaveLength(1);
+    expect(h.composio.instances.has(triggerId)).toBe(true);
   });
 
   it("changes a shared instance at Composio only for the last binding", async () => {
