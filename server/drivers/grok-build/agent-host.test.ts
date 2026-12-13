@@ -172,6 +172,21 @@ describe("AgentHost model selection", () => {
     expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
   });
 
+  it("keeps Standard composer-2.5 explicit when the catalog read fails, and still sends other ids alone", async () => {
+    const fake = fakeSdk(async () => {
+      throw new Error("network down");
+    });
+    const agents = host(fake.sdk, "composer-2.5");
+    const sessionId = await agents.newSession(scratch, []);
+    await agents.prompt(sessionId, [{ type: "text", text: "standard" }]);
+    agents.setModel(sessionId, "gpt-5.3-codex");
+    await agents.prompt(sessionId, [{ type: "text", text: "other" }]);
+
+    expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
+    expect(fake.sent[1]?.model).toEqual({ id: "gpt-5.3-codex" });
+  });
+
   it("doesn't start a prompt stopped while its model's settings were still being read, and runs the next one", async () => {
     let calls = 0;
     let answer: (models: ModelListItem[]) => void = () => {};

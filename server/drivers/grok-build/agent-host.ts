@@ -183,16 +183,22 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
+  /** Without the catalog the id would be sent alone, and `@cursor/sdk` 1.5.3 bills a bare Composer 2.5 id as Fast:
+   * a model the bundled catalog knows at both speeds still states standard speed explicitly. */
+  private static selectionWithoutCatalog(id: string): ModelSelection {
+    return bundledFastLabel(id) !== null ? { id, params: [{ id: "fast", value: "false" }] } : { id };
+  }
+
   /** The model as the SDK takes it; a model list that can't be read in time leaves the id alone for this call only. */
   private async modelSelection(id: string): Promise<ModelSelection> {
     const apiKey = this.apiKey;
     const models = this.options.sdk.Cursor?.models;
-    if (!apiKey || typeof models?.list !== "function") return { id };
+    if (!apiKey || typeof models?.list !== "function") return AgentHost.selectionWithoutCatalog(id);
     if (this.selections?.apiKey !== apiKey) this.selections = { apiKey, read: readModelSelections(models.list({ apiKey })) };
     const entry = this.selections;
     const selections = await entry.read;
     if (!selections && this.selections === entry) this.selections = null;
-    return selections?.get(id) ?? { id };
+    return selections?.get(id) ?? AgentHost.selectionWithoutCatalog(id);
   }
 
   /** The id the person picks for a model as the SDK reports it: a Fast run of a model offered at both speeds is its
