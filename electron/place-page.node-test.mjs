@@ -20,27 +20,27 @@ const SOURCES = execFileSync("git", ["ls-files", "--", "."], { cwd: here, encodi
 // Pages that are not the place's page and never will be, by file: what `.webContents` (or `.loadURL`) is read on there.
 const OWN_PAGES = {
   // A bot's browser tabs: native views of their own, and the page a tab's window.open made (`options.webContents`).
-  "browser-pane-main.mjs": ["options", "(popup ?? view)"],
+  "browser-pane-main.mjs": { "options": 2, "(popup ?? view)": 1 },
   // The rail of places: this app's /rail page in a view of its own over the window.
-  "chrome-rail.mjs": ["view"],
+  "chrome-rail.mjs": { "view": 9 },
   // The Local VM desktops: views of their own over the page.
-  "desktop-workspace.cjs": ["entry.view", "view"],
+  "desktop-workspace.cjs": { "entry.view": 5, "view": 1 },
   // The desktop viewer: a separate top-level window for a provider's desktop page (VNC token exchange), never a place.
-  "main.mjs": ["viewer"],
+  "main.mjs": { "viewer": 6 },
   // The startup screen's own splash window (a data: page), shown before the place window.
-  "startup-screen.mjs": ["splash"],
+  "startup-screen.mjs": { "splash": 5 },
   // The point-and-ask input: a small panel window with its own page.
-  "point-panels.mjs": ["target", "win"],
-  "point-main.mjs": ["win"],
+  "point-panels.mjs": { "target": 9, "win": 3 },
+  "point-main.mjs": { "win": 1 },
   // The talk shortcut's floating panel window.
-  "talk-panel.mjs": ["target"],
+  "talk-panel.mjs": { "target": 7 },
   // A saved app opened in a window of its own (openmausbot://app/<id>?window=1).
-  "local-app-windows.mjs": ["win"],
+  "local-app-windows.mjs": { "win": 6 },
   // The lending activity window.
-  "lending-activity-window.mjs": ["opened", "win"],
+  "lending-activity-window.mjs": { "opened": 2, "win": 1 },
   // Launch timing marks every window as it is made, before a page is placed in it, by the first page it loads. When the
   // place page has a view of its own this has to time that view's page too; until then the window's page is that page.
-  "launch-record.mjs": ["win"],
+  "launch-record.mjs": { "win": 1 },
 };
 // Sizes of the whole window's content area, where the window itself is meant, not the page's area (use pageSize).
 const WINDOW_AREA = {
@@ -72,29 +72,36 @@ function receiverBefore(line, at) {
   return match ? match[0] : "";
 }
 
-function findingsIn(file, source) {
+function findingsIn(file, source, allowed = OWN_PAGES[file] ?? {}) {
   const found = [];
-  const own = new Set(OWN_PAGES[file] ?? []);
+  const own = new Set(Object.keys(allowed)), used = {};
   code(source).forEach((line, index) => {
       const where = `${file}:${index + 1}`;
       if (/\bfromWebContents\s*\(/.test(line)) found.push(`${where}: BrowserWindow.fromWebContents: use windowOf(sender)`);
       if (/\b(getFocusedWebContents|getAllWebContents)\s*\(/.test(line)) found.push(`${where}: the focused page: use menuPage()`);
+      if (/\bgetOwnerBrowserWindow\s*\(|\b(BrowserWindow|BaseWindow|webContents)\.fromId\s*\(/.test(line)) found.push(`${where}: a window or page by id or owner: use windowOf(sender) or pageOf(win)`);
+      // `const { webContents } = win`, `({ webContents: page } = win)` and `win["webContents"]` read the page as well.
+      if (/\{[^{}]*\bwebContents\b[^{}]*\}\s*=[^=>]/.test(line) || /\[\s*["'`]webContents["'`]\s*\]/.test(line)) found.push(`${where}: webContents read another way: use pageOf(win) or placePage()`);
       if (/\bwindowOf\([^)]*\)\s*\?\?\s*(mainWindow|placeWindow)\b/.test(line)) found.push(`${where}: a sender with no window falls back to the main window: refuse instead`);
       if (/\.(getContentSize|getContentBounds)\(/.test(line) && !WINDOW_AREA[file]) found.push(`${where}: the window's content area: use pageSize(win)`);
       // Electron's View menu roles act on the focused page: Reload, Developer Tools and zoom are place-page items.
       if (/role\s*(:|\(t,)\s*"(reload|forcereload|toggledevtools|resetzoom|zoomin|zoomout)"/i.test(line)) found.push(`${where}: a role that acts on the focused page: use menuPage()`);
       for (const match of line.matchAll(/\.webContents\b/g)) {
         const receiver = receiverBefore(line, match.index);
-        if (own.has(receiver)) continue;
+        if (own.has(receiver)) { used[receiver] = (used[receiver] ?? 0) + 1; continue; }
         found.push(`${where}: ${receiver}.webContents: use pageOf(win) or placePage()`);
       }
       // A window's loadURL and reload are its page's: the place window's go to its place page.
       for (const match of line.matchAll(/\.(loadURL|loadFile|reload|reloadIgnoringCache)\(/g)) {
         const receiver = receiverBefore(line, match.index);
         const last = receiver.split(/\??\./).at(-1);
-        if (/^(mainWindow|win|window|owner|parent|sender|target)$/.test(last) && !own.has(receiver)) found.push(`${where}: ${receiver}.${match[1]}: use pageOf(win)`);
+        if (!/^(mainWindow|win|window|owner|parent|sender|target)$/.test(last)) continue;
+        if (own.has(receiver)) used[receiver] = (used[receiver] ?? 0) + 1;
+        else found.push(`${where}: ${receiver}.${match[1]}: use pageOf(win)`);
       }
   });
+  // An allowed name is allowed as many times as the file uses it for its own page, no more: a new use is a new look.
+  for (const [receiver, count] of Object.entries(used)) if (count > allowed[receiver]) found.push(`${file}: ${receiver}'s own page is read ${count} times, allowed ${allowed[receiver]}: a new use of that name must not be the place's page`);
   return found;
 }
 const findings = () => SOURCES.flatMap((file) => findingsIn(file, readFileSync(join(here, file), "utf8")));
@@ -113,7 +120,7 @@ test("the guard catches each way in it names", () => {
   assert.deepEqual(caught("const page = window()?.webContents;"), ["window"]);
   assert.deepEqual(caught("entry.view.webContents.close(); (popup ?? view).webContents.on();"), ["entry.view", "(popup ?? view)"]);
   assert.deepEqual(code("  // win.webContents in a comment\n  * mainWindow.webContents"), ["", ""]);
-  const found = (source, file = "some.mjs") => findingsIn(file, source).map((line) => line.split(": ")[1]);
+  const found = (source, file = "some.mjs", allowed = undefined) => findingsIn(file, source, allowed).map((line) => line.split(": ")[1]);
   assert.deepEqual(found("const page = mainWindow.webContents;"), ["mainWindow.webContents"]);
   assert.deepEqual(found("if (sender === mainWindow?.webContents) go();"), ["mainWindow.webContents"]);
   assert.deepEqual(found("window().webContents.send('x');"), ["window.webContents"]);
@@ -122,12 +129,21 @@ test("the guard catches each way in it names", () => {
   assert.deepEqual(found('submenu: [role(t, "toggleDevTools", "native.role.toggleDevTools")]'), ["a role that acts on the focused page"]);
   assert.deepEqual(found("{ role: \"zoomIn\" }"), ["a role that acts on the focused page"]);
   assert.deepEqual(found("const page = webContents.getFocusedWebContents();"), ["the focused page"]);
-  assert.deepEqual(found("view.webContents.focus(); entry.view.webContents.close(); pageOf(win).send('x');", "desktop-workspace.cjs"), []);
+  assert.deepEqual(found("view.webContents.focus(); entry.view.webContents.close(); pageOf(win).send('x');", "desktop-workspace.cjs", { view: 1, "entry.view": 1 }), []);
   assert.deepEqual(found("view.webContents.focus(); pageOf(win).send('x');"), ["view.webContents"], "a view's page is allowed only where the view is not the place's page");
   assert.deepEqual(found("void route.win.loadURL(url);"), ["route.win.loadURL"]);
   assert.deepEqual(found("const win = windowOf(event.sender) ?? mainWindow;"), ["a sender with no window falls back to the main window"]);
   assert.deepEqual(found("const [width, height] = win.getContentSize();"), ["the window's content area"]);
   assert.deepEqual(found("const [width, height] = win.getContentSize();", "chrome-rail.mjs"), []);
+  assert.deepEqual(found("const { webContents } = mainWindow;"), ["webContents read another way"]);
+  assert.deepEqual(found("({ webContents: page } = win);"), ["webContents read another way"]);
+  assert.deepEqual(found('const page = mainWindow["webContents"];'), ["webContents read another way"]);
+  assert.deepEqual(found("const win = event.sender.getOwnerBrowserWindow();"), ["a window or page by id or owner"]);
+  assert.deepEqual(found("const win = BrowserWindow.fromId(id);"), ["a window or page by id or owner"]);
+  assert.deepEqual(found("const page = webContents.fromId(id);"), ["a window or page by id or owner"]);
+  assert.deepEqual(found("contextMenuTemplate(params, { webContents: pageOf(win), clipboard });"), [], "an object handed on is no read");
+  // An allowed own-window name is allowed only as often as counted: one more use of it fails.
+  assert.deepEqual(found("win.webContents.on(); win.webContents.send();", "launch-record.mjs", { win: 1 }), ["win's own page is read 2 times, allowed 1"]);
   assert.deepEqual(found("viewer.webContents.focus();", "main.mjs"), []);
   assert.deepEqual(found("viewer.webContents.focus();"), ["viewer.webContents"]);
 });

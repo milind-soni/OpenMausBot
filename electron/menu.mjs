@@ -8,6 +8,7 @@ const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
 // Reload, Developer Tools and zoom are not roles: a role acts on whatever page has focus, and the place's page must stay
 // reachable when the window's own page is not it. Each item does what Electron 43's role does (menu-item-roles.ts), with
 // its accelerator, on the page place-page.mjs names; `owner`: a focused DevTools acts on the page it inspects.
+// They read the focused page through main's installPlacePage: a menu built without it (a script) does nothing there.
 const PAGE_COMMANDS = {
   reload: { accelerator: () => "CmdOrCtrl+R", owner: true, act: (page) => page.reload() },
   forceReload: { accelerator: () => "Shift+CmdOrCtrl+R", owner: true, act: (page) => page.reloadIgnoringCache() },
