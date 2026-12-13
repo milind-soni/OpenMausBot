@@ -29,7 +29,8 @@ export function onParsedBody(req: IncomingMessage, check: (body: unknown) => { s
 export function json(res: ServerResponse, status: number, body: unknown) {
   const hook = jsonHooks.get(res);
   const data = JSON.stringify(hook ? hook(body) : body);
-  const headers = { "content-type": "application/json" };
+  // API JSON is per-session data: keep it out of caches and stop a browser guessing its type.
+  const headers = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
   if (sendTunnelJson(res, status, headers, data)) return;
   res.writeHead(status, headers);
   res.end(data);
