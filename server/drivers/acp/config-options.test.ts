@@ -45,4 +45,15 @@ describe("ACP model and reasoning options", () => {
     expect(acpVariantOption({ configOptions: [{ type: "select", id: "model", options: [{ value: "fast" }] }] })).toBeUndefined();
     expect(acpVariantOption({ configOptions: [{ type: "boolean", id: "effort", currentValue: true }] })).toBeUndefined();
   });
+
+  it("reads the model an idle configuration update switched the session to", () => {
+    // A notification between turns carries only the new option values. The reported currentValue is the model the
+    // agent now runs, which the next turn must treat as the session's state instead of the value it set earlier.
+    expect(acpModelOption({ configOptions: [{ type: "select", id: "model", currentValue: "glm-5.3-flash", options: [
+      { value: "glm-5.3", name: "GLM 5.3" }, { value: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+    ] }] })).toEqual({
+      configId: "model", currentValue: "glm-5.3-flash",
+      options: [{ id: "glm-5.3", label: "GLM 5.3" }, { id: "glm-5.3-flash", label: "GLM 5.3 Flash" }],
+    });
+  });
 });

@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
 import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
 import { acpModelCatalog } from "./model-catalog.ts";
+import { acpModelOption } from "./config-options.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { decodeInjectId } from "../local-inject.ts";
 import { DeviceAuthController, deviceAuthInstanceSurface, type DeviceSignIn } from "../device-auth.ts";
@@ -690,7 +691,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const current = session.current;
           if (support.modelVariants && p.update?.sessionUpdate === "config_option_update") {
             if (current && !current.state.settled && session.sessionId && p.sessionId === session.sessionId) current.receiveModelVariants(p.update);
-            else session.appliedConfig.clear(); // a change between turns is not read: the next turn sends its values again
+            else {
+              // A change between turns is not applied here, but the options it reports are the session's new
+              // current values: keep them so the next turn can tell what the agent really runs.
+              if (Array.isArray(p.update?.configOptions)) session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: p.update.configOptions };
+              const reported = acpModelOption(p.update)?.currentValue;
+              if (typeof reported === "string") session.sessionConfigResult = { ...session.sessionConfigResult, models: { ...session.sessionConfigResult?.models, currentModelId: reported } };
+              session.appliedConfig.clear(); // the next turn sends its values again
+            }
             return;
           }
           if (current && ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"].includes(p.update?.sessionUpdate)) {
