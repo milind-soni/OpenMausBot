@@ -1,0 +1,78 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { createICloudCalendarService } from "./service.ts";
+import { close, fakeServer, found, icloud, LOGIN, local } from "./testing/fake-caldav.ts";
+import { callICloudCalendarTool, iCloudCalendarToolCallProblem, ICLOUD_CALENDAR_TOOLS } from "./tools.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const event = (uid: string, start: string) => ["BEGIN:VCALENDAR", "BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${uid}`, `DTSTART${start}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+const resource = (uid: string, start: string) => found(`/1234/calendars/home/${uid}.ics`, `<cal:calendar-data>${event(uid, start)}</cal:calendar-data>`);
+
+async function connected(events = "") {
+  const fake = await fakeServer(icloud(() => fake.origin, events));
+  const dir = mkdtempSync(join(tmpdir(), "icloud-calendar-tools-"));
+  dirs.push(dir);
+  const service = createICloudCalendarService({ dataDir: dir, caldav: local(fake.origin) });
+  await service.connect(LOGIN);
+  return { ...fake, service };
+}
+
+const parsed = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+
+describe("iCloud Calendar tools", () => {
+  it("advertises two read-only tools and checks calls against their schemas", () => {
+    expect(ICLOUD_CALENDAR_TOOLS.map((entry) => [entry.name, entry.annotations.readOnlyHint])).toEqual([
+      ["ICLOUDCALENDAR_LIST_CALENDARS", true],
+      ["ICLOUDCALENDAR_LIST_EVENTS", true],
+    ]);
+    expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/" })).toBeNull();
+    expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_LIST_EVENTS", {})).toContain("do not match");
+    expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "x", extra: 1 })).toContain("do not match");
+    expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_DELETE_EVENT", {})).toContain("Unknown iCloud Calendar tool");
+  });
+
+  it("lists events earliest first in a week from time_min, with the rest counted past the limit", async () => {
+    const { server, seen, service } = await connected(resource("late", ":20261216T090000Z") + resource("early", ";VALUE=DATE:20261215") + resource("mid", ":20261215T120000Z"));
+    try {
+      const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min: "2026-12-14", limit: 2 });
+      expect(result.isError).toBeUndefined();
+      expect(parsed(result)).toEqual({
+        time_min: "2026-12-14T00:00:00.000Z",
+        time_max: "2026-12-21T00:00:00.000Z",
+        events: [
+          { uid: "early", title: "early", start: { date: "2026-12-15" } },
+          { uid: "mid", title: "mid", start: { dateTime: "2026-12-15T12:00:00Z" } },
+        ],
+        more: 1,
+      });
+      expect(seen.at(-1)!.body).toContain('start="20261214T000000Z" end="20261221T000000Z"');
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("answers a bad range or a refused sign-in as a tool error without asking iCloud for events", async () => {
+    const { server, seen, service } = await connected();
+    try {
+      const asked = seen.length;
+      const call = (args: Record<string, unknown>) => callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", ...args });
+      expect((await call({ time_min: "2026-12-14T10:00:00Z", time_max: "2026-12-14T09:00:00Z" })).isError).toBe(true);
+      expect((await call({ time_min: "2026-01-01", time_max: "2027-06-01" })).content[0]!.text).toContain("at most 366 days");
+      expect((await call({ time_min: "2026-13-45" })).isError).toBe(true);
+      expect(seen.length).toBe(asked);
+      service.store.put({ ...service.store.get()!, password: "revoked" });
+      const refused = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_CALENDARS", {});
+      expect(refused).toMatchObject({ isError: true });
+      expect(refused.content[0]!.text).toContain("app-specific password");
+    } finally {
+      await close(server);
+    }
+  });
+});

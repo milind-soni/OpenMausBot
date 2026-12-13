@@ -117,12 +117,11 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
     return new URL(homeHref, principalUrl);
   }
 
-  /** The account's event calendars, and the home they're in. */
-  async function listCalendars(signal?: AbortSignal): Promise<{ home: URL; calendars: ICloudCalendar[] }> {
-    const home = await homeOf(signal);
+  /** The event calendars in the account's calendar home. */
+  async function listCalendars(home: URL, signal?: AbortSignal): Promise<ICloudCalendar[]> {
     const props = "<d:displayname/><d:resourcetype/><c:supported-calendar-component-set/><c:calendar-description/><a:calendar-color/>";
     const found = await call(home, "PROPFIND", "1", propfind(props), signal);
-    const calendars = found.flatMap(({ href, props: found }): ICloudCalendar[] => {
+    return found.flatMap(({ href, props: found }): ICloudCalendar[] => {
       if (!childNamed(childNamed(found, "resourcetype"), "calendar")) return [];
       const kinds = childrenNamed(childNamed(found, "supported-calendar-component-set"), "comp").map((comp) => comp.attributes.name?.toUpperCase());
       if (kinds.length && !kinds.includes("VEVENT")) return [];
@@ -134,7 +133,6 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
       if (description) calendar.description = description;
       return [calendar];
     });
-    return { home, calendars };
   }
 
   /** The events in one calendar that happen at least partly between `from` and `to`. A repeating event comes once, with its
