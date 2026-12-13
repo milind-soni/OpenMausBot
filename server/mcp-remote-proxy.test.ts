@@ -32,6 +32,8 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
   requireDiscoveryMeta?: boolean;
   /** answer server/discover as a server that only knows the initialize handshake does */
   refuseDiscover?: boolean;
+  /** 2026-07-28 Streamable HTTP: a request whose MCP-Protocol-Version header disagrees with its _meta is 400 */
+  requireMatchingVersion?: boolean;
 } = {}) {
   const calls: string[] = [];
   const frames: Frame[] = [];
@@ -71,6 +73,13 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
             jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32603, message: "Bad Request: missing session ID" },
           }));
         }
+      }
+      if (options.requireMatchingVersion && typeof meta === "object" && meta !== null
+        && typeof (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"] === "string"
+        && req.headers["mcp-protocol-version"] !== (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"]) {
+        return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
+          jsonrpc: "2.0", id: frame.id ?? null, error: { code: -32600, message: "Bad Request: protocol version mismatch" },
+        }));
       }
       let result: unknown;
       let error: unknown;
@@ -316,7 +325,6 @@ describe("scoped remote MCP subprocess", () => {
     fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
     await initialize();
-    // The engine skips the explicit handshake and opens the upstream session with discovery instead.
     send({ id: 2, method: "server/discover", params: { _meta: {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
       "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
@@ -337,7 +345,6 @@ describe("scoped remote MCP subprocess", () => {
 
   it("carries those fields on the catalog pages the proxy builds itself", async () => {
     fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
-    // A directory reads the whole catalog with requests of its own, never the engine's.
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", directory: true, toolScope: { allow: ["mcp:notes:read", "mcp:notes:write"] } })!);
     await initialize();
     send({ id: 2, method: "server/discover", params: { _meta: {
@@ -361,6 +368,24 @@ describe("scoped remote MCP subprocess", () => {
       });
     }
     expect(pages[1].params?.cursor).toBe("next");
+  });
+
+  it("sends the discovered revision in the header as well as the _meta", async () => {
+    fixture = await remoteFixture("http", { requireDiscoveryMeta: true, requireMatchingVersion: true });
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
+    await initialize();
+    expect(fixture.headers[0]?.["mcp-protocol-version"]).toBe("2025-11-25");
+    send({ id: 2, method: "server/discover", params: { _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
+      "io.modelcontextprotocol/clientCapabilities": { roots: { listChanged: true } },
+    } } });
+    expect((await answer()).error).toBeUndefined();
+    send({ id: 3, method: "tools/list" });
+    const listed = await answer();
+    expect(listed.error).toBeUndefined();
+    const upstreamList = fixture.frames.findIndex((frame) => frame.method === "tools/list");
+    expect(fixture.headers[upstreamList]?.["mcp-protocol-version"]).toBe("2026-07-28");
   });
 
   it("keeps working with a server that refuses discovery and only knows initialize", async () => {

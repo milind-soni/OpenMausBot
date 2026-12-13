@@ -197,8 +197,7 @@ const PROTOCOL_VERSION_META = "io.modelcontextprotocol/protocolVersion";
 /** What a discovery exchange opens its session with: the upstream judges every later request, and not
  * only the engine's own, by the client identity and revision that discovery carried. */
 const DISCOVERY_META = [PROTOCOL_VERSION_META, "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/clientCapabilities"] as const;
-/** The _meta the engine's server/discover carried, once the upstream accepted it. Unset on servers
- * that have no discovery, which stay on the initialize handshake. */
+/** Unset on servers without discovery, which stay on the initialize handshake. */
 let discoveryMeta: Record<string, unknown> | undefined;
 
 /** The initialize path: the upstream session speaks the revision it negotiated, never the engine's. */
@@ -225,7 +224,6 @@ function upstreamParams(method: string, params: unknown): unknown {
   return discoveryMeta ? withDiscoveryMeta(params) : withoutForeignVersion(params);
 }
 
-/** The discovery fields the engine sent, kept only if it named any. */
 function discoveryFields(params: unknown): Record<string, unknown> | undefined {
   if (!isRecord(params) || !isRecord(params._meta)) return undefined;
   const fields: Record<string, unknown> = {};
@@ -245,7 +243,11 @@ async function upstream(method: string, params: unknown, signal: AbortSignal): P
   const result = await client.request(method, upstreamParams(method, params), signal);
   if (method === "server/discover") {
     const fields = discoveryFields(params);
-    if (fields) discoveryMeta = fields;
+    if (fields) {
+      discoveryMeta = fields;
+      const version = fields[PROTOCOL_VERSION_META];
+      if (typeof version === "string") client.adoptDiscoveryVersion(version);
+    }
   }
   if (method === "tools/list" && isRecord(result) && Array.isArray(result.tools)) {
     observer?.listed(result);
