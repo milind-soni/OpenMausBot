@@ -6,6 +6,8 @@ export interface InstallationRow {
   /** Absent on a database that has not run migration 0004 yet. */
   shared_user_id?: string | null;
   session_id: string | null;
+  /** The session_id known to be made with the apps' sandbox off. Absent on a database that has not run migration 0007 yet. */
+  sandbox_off_session_id?: string | null;
   disabled_at: number | null;
   last_seen_at?: number;
 }
