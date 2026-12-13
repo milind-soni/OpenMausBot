@@ -58,7 +58,8 @@ describe("the development profile", () => {
       expect(() => assertIsolated(profileIn(join(home, "dev"), { OMB_DEV_PORT: String(port) }), installed), String(port)).toThrow(DevProfileError);
       expect(() => assertIsolated(profileIn(join(home, "dev"), { OMB_DEV_UI_PORT: String(port) }), installed), String(port)).toThrow(DevProfileError);
     }
-    expect(() => assertIsolated(profileIn(join(home, "dev"), { OMB_DEV_PORT: "5298", OMB_DEV_UI_PORT: "5299" }), installed)).toThrow(/differ/);
+    for (const env of [{ OMB_DEV_PORT: "19001" }, { OMB_DEV_PORT: "18999" }, { OMB_DEV_UI_PORT: "5300" }, { OMB_DEV_UI_PORT: "8799" }]) expect(() => resolveDevProfile(env), JSON.stringify(env)).toThrow(/range/);
+    expect(resolveDevProfile({ OMB_DEV_PORT: "18890", OMB_DEV_UI_PORT: "5290" })).toMatchObject({ serverPort: 18890, webhookPort: 18891, uiPort: 5290 });
   });
 
   it("refuses a port that is not one", () => {

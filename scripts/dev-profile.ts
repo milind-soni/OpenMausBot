@@ -4,12 +4,14 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEV_SERVER_PORTS, DEV_UI_PORTS } from "../shared/dev-profile-ports.ts";
 import { verificationServerEnvironment } from "./control-omb.ts";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const FAKE_CLI = join(ROOT, "server", "testing", "fake-claude-cli.ts");
 
 export const DEV_PORTS = Object.freeze({ server: 18899, ui: 5299 });
+
 
 /** What the installed app, `openmausbot serve`, the companion and the browser egress allow-list use. */
 export const RESERVED_PORTS: readonly number[] = Object.freeze([
@@ -27,23 +29,23 @@ export interface DevProfile {
 
 export class DevProfileError extends Error {}
 
-function port(value: string | undefined, fallback: number, name: string): number {
+function port(value: string | undefined, fallback: number, name: string, window: { first: number; last: number }): number {
   if (value === undefined || value === "") return fallback;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65_534) throw new DevProfileError(`${name} must be a port from 1024 to 65534`);
+  if (!Number.isInteger(parsed) || parsed < window.first || parsed > window.last) throw new DevProfileError(`${name} must be a port from ${window.first} to ${window.last}, the range an installed app's browser cannot reach`);
   return parsed;
 }
 
 export function resolveDevProfile(env: NodeJS.ProcessEnv, root = ROOT): DevProfile {
   const dir = resolve(env.OMB_DEV_PROFILE_DIR || join(root, ".omb-dev"));
-  const serverPort = port(env.OMB_DEV_PORT, DEV_PORTS.server, "OMB_DEV_PORT");
+  const serverPort = port(env.OMB_DEV_PORT, DEV_PORTS.server, "OMB_DEV_PORT", DEV_SERVER_PORTS);
   return {
     dir,
     dataDir: join(dir, "data"),
     userData: join(dir, "electron"),
     serverPort,
     webhookPort: serverPort + 1,
-    uiPort: port(env.OMB_DEV_UI_PORT, DEV_PORTS.ui, "OMB_DEV_UI_PORT"),
+    uiPort: port(env.OMB_DEV_UI_PORT, DEV_PORTS.ui, "OMB_DEV_UI_PORT", DEV_UI_PORTS),
   };
 }
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { agentBrowserDevToolsPorts, agentBrowserStreamPorts } from "../../browser-engine.ts";
+import { DEV_SERVER_PORTS, DEV_UI_PORTS, devPortsIn } from "../../../shared/dev-profile-ports.ts";
 import { BrowserEgress, OwnListeners, staticOwnPorts, UNSHARED_NOTICE } from "./registry.ts";
 import type { ListenerOwnership } from "./ownership.ts";
 
@@ -18,6 +19,11 @@ describe("OpenMausBot's own listeners", () => {
     const server = staticOwnPorts("server", { OMB_PORT: "9100", OMB_WEBHOOK_PORT: "9101", OMB_COMPANION_PORT: "nope" });
     for (const port of [8080, 2019, 8810, 8820, 8821, 9800, 9801, 9100, 9101]) expect(server.has(port), String(port)).toBe(true);
     expect(staticOwnPorts("cloud", {}).has(2019)).toBe(true);
+  });
+
+  it("covers every port the development profile may be moved to, and its webhooks", () => {
+    const desktop = staticOwnPorts("desktop", {});
+    for (const port of [...devPortsIn(DEV_SERVER_PORTS), DEV_SERVER_PORTS.last + 1, ...devPortsIn(DEV_UI_PORTS)]) expect(desktop.has(port), String(port)).toBe(true);
   });
 
   it("includes every port this process listens on, the moment it listens", async () => {

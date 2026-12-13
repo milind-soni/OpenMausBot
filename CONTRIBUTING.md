@@ -44,7 +44,7 @@ pnpm package:linux # Linux x64 .deb + .rpm + AppImage; no Swift required
 The three `dev` commands run in a development profile under `.omb-dev/` (git-ignored): its own data folder,
 home, Electron profile, ports and a fake engine, so they never touch an installed OpenMausBot or
 `~/.openmausbot` and can run beside it. A folder or port that overlaps the installed app's is refused;
-`OMB_DEV_PROFILE_DIR`, `OMB_DEV_PORT` and `OMB_DEV_UI_PORT` move the profile. Delete `.omb-dev/` to start over.
+`OMB_DEV_PROFILE_DIR`, `OMB_DEV_PORT` (18890 to 18998) and `OMB_DEV_UI_PORT` (5290 to 5299) move the profile; the port ranges are the ones an installed app's bot browser is kept out of. Delete `.omb-dev/` to start over.
 A bare `electron .` refuses the installed app's profile and ports.
 
 To reproduce a failing CI test job, follow [Vitest shards](docs/ci.md#vitest-shards).
