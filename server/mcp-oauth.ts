@@ -9,16 +9,7 @@ import { discoverMcpAuth, isMicrosoftIdentityIssuer, type McpAuthMetadata } from
 import { GOOGLE_ACCOUNT_KEY, GOOGLE_SIGN_IN, chosenGoogleServices, googleAnswer, googleClient, googleGranted, googleIssuerAuthorize, googleRequest, googleSendsResource, googleServiceGranted, googleServiceOf, isGoogleName, isRelayEndpoint, isRelayRecord, relayMetadata, type GoogleRequest, type GoogleSignIn } from "./mcp-oauth-google.ts";
 import { RelayBackoff, RelayError, relayRefusal } from "./google-sign-in-relay.ts";
 import { McpOAuthStore, type McpOAuthRecord } from "./mcp-oauth-store.ts"; import { SIGN_IN_LOCK_ERROR, type SignInLock, type SignInSeal } from "./mcp-oauth-sealed.ts"; import { USER_ERROR } from "./user-errors.ts";
-import {
-  httpsOrigin,
-  MCP_OAUTH_CALLBACK_PATH,
-  MCP_OAUTH_CLIENT_METADATA_PATH,
-  mcpCallbackOrigin,
-  mcpClientMetadataAnswer,
-  mcpClientMetadataDocument,
-  mcpClientMetadataUrl,
-  type McpClientMetadataDocument,
-} from "./mcp-client-metadata.ts";
+import { httpsOrigin, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument } from "./mcp-client-metadata.ts";
 import { publicMcpUrl } from "./mcp-public-url.ts";
 export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
