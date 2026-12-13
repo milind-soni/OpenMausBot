@@ -10,8 +10,10 @@ import {
   sectionContextKey,
   sectionContextLabel,
   sectionContextSystemPrompt,
+  sectionChildren,
   sectionLineage,
   setSectionParent,
+  ensureSectionMemoryKey,
   writeSectionContext,
   readDepartmentMeta,
   writeDepartmentColor,
@@ -65,6 +67,16 @@ describe("section context", () => {
     expect(readSectionContext("Work")).toBeNull();
     expect(() => ensureSections(["New"])).toThrow("left unchanged");
     expect(readFileSync(SECTION_CONTEXTS_FILE, "utf8")).toBe("not json");
+  });
+
+  it("keeps the parent of a department named like a prototype key, through a later save", () => {
+    writeFileSync(SECTION_CONTEXTS_FILE, '{"version":1,"sections":["Root","__proto__"],"parents":{"__proto__":"Root"},'
+      + '"contexts":{"Root":{"text":"Root brief","updatedAt":2},"__proto__":{"text":"Child brief","updatedAt":1}},"memoryKeys":{}}');
+    expect(sectionLineage("__proto__")).toEqual(["Root", "__proto__"]);
+    expect(sectionChildren("Root")).toEqual(["__proto__"]);
+    expect(readSectionContext("__proto__")).toEqual({ text: "Child brief", updatedAt: 1 });
+    ensureSectionMemoryKey("Root");
+    expect(sectionLineage("__proto__")).toEqual(["Root", "__proto__"]);
   });
 
   it("retains empty teams and migrates legacy shared instructions", () => {

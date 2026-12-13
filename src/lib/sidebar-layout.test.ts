@@ -9,6 +9,7 @@ import {
   CHANNELS_SECTION_ID,
   PINNED_SECTION_ID,
   UNREAD_SECTION_ID,
+  dropHierarchicalSection,
   mergeSectionOrder,
   moveHierarchicalSection,
   moveSection,
@@ -289,6 +290,29 @@ describe("sidebar section ordering", () => {
     expect(moveHierarchicalSection(ids, { C: "T" }, userSectionId("Y"), 1)).toEqual([
       userSectionId("T"), userSectionId("C"), userSectionId("Y"), userSectionId("X"),
     ]);
+  });
+
+  it("drops a department's whole subtree beside a sibling's, and nowhere the hierarchy would put it back", () => {
+    const ids = [userSectionId("Root"), userSectionId("Child"), userSectionId("Other")];
+    const parents = { Child: "Root" };
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Other"), userSectionId("Root"), "before")).toEqual([
+      userSectionId("Other"), userSectionId("Root"), userSectionId("Child"),
+    ]);
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Root"), userSectionId("Other"), "after")).toEqual([
+      userSectionId("Other"), userSectionId("Root"), userSectionId("Child"),
+    ]);
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Other"), userSectionId("Child"), "before")).toBe(ids);
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Child"), userSectionId("Root"), "after")).toBe(ids);
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Root"), userSectionId("Root"), "before")).toBe(ids);
+  });
+
+  it("drops a nested department among its own siblings only", () => {
+    const ids = [userSectionId("Root"), userSectionId("Child"), userSectionId("Second"), userSectionId("Other")];
+    const parents = { Child: "Root", Second: "Root" };
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Second"), userSectionId("Child"), "before")).toEqual([
+      userSectionId("Root"), userSectionId("Second"), userSectionId("Child"), userSectionId("Other"),
+    ]);
+    expect(dropHierarchicalSection(ids, parents, userSectionId("Child"), userSectionId("Other"), "after")).toBe(ids);
   });
 
   it("retains empty sections in their saved slot", () => {

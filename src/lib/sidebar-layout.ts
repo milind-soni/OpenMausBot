@@ -351,6 +351,42 @@ export function placeSection(
   return result;
 }
 
+/** `fromId`'s whole subtree, dropped before or after `targetId`'s whole subtree. Only a target on `fromId`'s own level
+ * takes the drop: anywhere else the hierarchy puts the moved rows back where they were, so the drop would not show. */
+export function dropHierarchicalSection(
+  ids: SidebarSectionId[],
+  parents: Readonly<Record<string, string>>,
+  fromId: SidebarSectionId,
+  targetId: SidebarSectionId,
+  place: SectionDropPlace,
+): SidebarSectionId[] {
+  if (fromId === targetId) return ids;
+  const present = new Set(ids);
+  const level = (id: SidebarSectionId): string | null => {
+    const name = userSectionName(id);
+    const parent = name === null ? undefined : parents[name];
+    return parent && present.has(userSectionId(parent)) ? parent : null;
+  };
+  if (level(fromId) !== level(targetId)) return ids;
+  const layout = hierarchicalSidebarSections(ids, parents, []);
+  const hierarchy = layout.ids;
+  const subtree = (root: SidebarSectionId) => {
+    const index = hierarchy.indexOf(root);
+    if (index < 0) return [];
+    const rootDepth = layout.depth(root);
+    let end = index + 1;
+    while (end < hierarchy.length && layout.depth(hierarchy[end]!) > rootDepth) end++;
+    return hierarchy.slice(index, end);
+  };
+  const moved = subtree(fromId), target = subtree(targetId);
+  if (!moved.length || !target.length) return ids;
+  const result = hierarchy.filter((candidate) => !moved.includes(candidate));
+  const targetIndex = result.indexOf(target[0]!);
+  if (targetIndex < 0) return ids;
+  result.splice(place === "before" ? targetIndex : targetIndex + target.length, 0, ...moved);
+  return result;
+}
+
 export function mergeSectionOrder(
   savedOrder: SidebarSectionId[],
   visibleOrder: SidebarSectionId[],

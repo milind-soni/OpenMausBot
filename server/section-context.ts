@@ -57,6 +57,7 @@ interface SectionContextFile {
 }
 
 const sectionContextRecordSchema = z.object({ text: z.string(), updatedAt: z.number().finite() });
+const sectionParentSchema = z.string().min(1);
 const departmentPersonSchema = z.object({
   id: z.string().min(1).max(200),
   name: z.string().min(1).max(120),
@@ -84,7 +85,7 @@ const departmentBotDefaultsSchema = z.object({
 const sectionContextFileSchema = z.object({
   version: z.literal(1),
   sections: z.array(z.string()).optional(),
-  parents: z.record(z.string(), z.string().min(1)).optional(),
+  parents: z.record(z.string(), sectionParentSchema).optional(),
   memoryKeys: z.record(z.string(), z.string().min(1)).optional(),
   ordered: z.literal(true).optional(),
   members: z.record(z.string(), z.array(departmentPersonSchema)).optional(),
@@ -151,8 +152,11 @@ function loadFile(forWrite = false): SectionContextFile {
     ].map(sectionContextKey).filter(Boolean))];
     const present = new Set(sections);
     const parents: Record<string, string> = Object.create(null);
-    for (const [rawName, rawParent] of Object.entries(candidate.data.parents ?? {})) {
-      const name = sectionContextKey(rawName), parent = sectionContextKey(rawParent);
+    // Own entries only (labels like __proto__ are team names), each revalidated into a prototype-free dictionary.
+    for (const [rawName, rawParent] of Object.entries((input as { parents?: Record<string, unknown> }).parents ?? {})) {
+      const parsedParent = sectionParentSchema.safeParse(rawParent);
+      if (!parsedParent.success) continue;
+      const name = sectionContextKey(rawName), parent = sectionContextKey(parsedParent.data);
       if (name !== parent && present.has(name) && present.has(parent)) parents[name] = parent;
     }
     const members: Record<string, DepartmentPerson[]> = Object.create(null);
