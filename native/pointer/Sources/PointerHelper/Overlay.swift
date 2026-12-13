@@ -8,10 +8,7 @@ import QuartzCore
 final class Overlay {
     private var panels: [OverlayPanel] = []
     private var look = PointerLook()
-    private let capturable: Bool
-
-    init(capturable: Bool) {
-        self.capturable = capturable
+    init() {
         rebuild()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             self?.rebuild()
@@ -35,7 +32,7 @@ final class Overlay {
 
     private func rebuild() {
         for panel in panels { panel.orderOut(nil) }
-        panels = NSScreen.screens.map { OverlayPanel(screen: $0, capturable: capturable) }
+        panels = NSScreen.screens.map { OverlayPanel(screen: $0) }
         // Kept in front and empty between holds (click-through, nothing drawn), so a hold's first frame never waits on
         // the window server to bring a window on screen.
         for panel in panels {
@@ -62,7 +59,7 @@ final class OverlayPanel: NSPanel {
     private let display: CGRect
     private var look = PointerLook()
 
-    init(screen: NSScreen, capturable: Bool) {
+    init(screen: NSScreen) {
         display = Screens.frame(of: screen)
         glow = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size), part: .glow)
         trail = TrailView(frame: NSRect(origin: .zero, size: screen.frame.size), part: .line)
@@ -74,8 +71,8 @@ final class OverlayPanel: NSPanel {
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        // Kept out of screenshots, the helper's own included; a development switch leaves it in, to check its look.
-        sharingType = capturable ? .readOnly : .none
+        // Seen by screen recordings and screen sharing like any window; the helper's own pictures leave it out by process.
+        sharingType = .readOnly
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         setFrame(screen.frame, display: false)
 

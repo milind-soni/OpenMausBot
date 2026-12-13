@@ -2,6 +2,7 @@
 // front and says, on `point:taken`, that a single bot's message box it shows took it. Anything else (no window in front,
 // another page, a room, Settings, no answer in time) opens the input beside the pointer: a capture never vanishes.
 import { isTalkPanel } from "./talk-panel.mjs";
+import { pageOf } from "./place-page.mjs";
 
 export const POINT_TAKEN_WAIT_MS = 400;
 
@@ -21,7 +22,7 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
 
   const local = (win) => {
     let url = "";
-    try { url = win.webContents.getURL(); } catch {}
+    try { url = pageOf(win).getURL(); } catch {}
     const home = origin();
     return Boolean(home) && (url === home || url.startsWith(`${home}/`));
   };
@@ -37,13 +38,13 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
   function hear(win) {
     if (heard.has(win)) return;
     heard.add(win);
-    win.webContents.on("ipc-message", (_event, channel, id, taken) => {
+    pageOf(win).on("ipc-message", (_event, channel, id, taken) => {
       if (channel !== "point:taken") return;
       const route = routes.get(id);
       if (route?.win !== win) return;
       if (route.state === "asking") decide(id, route, taken === true, taken === true ? "the window's message box took it" : "the window has no single bot's message box showing");
       // Too late: the input has it already, so the window drops the chip it added.
-      else if (route.state === "card" && taken === true && !win.isDestroyed?.()) win.webContents.send("point:main", "drop", { id });
+      else if (route.state === "card" && taken === true && !win.isDestroyed?.()) pageOf(win).send("point:main", "drop", { id });
     });
   }
 
@@ -53,7 +54,7 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
     if (route?.state === "asking") { route.words = view; return; }
     const where = went.get(view.id);
     if (where === "card") toCard.words?.(view);
-    else if (where && !where.isDestroyed?.() && local(where)) where.webContents.send("point:main", "words", view);
+    else if (where && !where.isDestroyed?.() && local(where)) pageOf(where).send("point:main", "words", view);
   }
 
   function decide(id, route, taken, why) {
@@ -72,7 +73,7 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
     if (route.state === "card") { routes.delete(id); toCard.picture(picture); return; }
     routes.delete(id);
     // The window may have gone to another page since it took the capture: the picture goes nowhere then.
-    if (!route.win.isDestroyed?.() && local(route.win)) route.win.webContents.send("point:main", "picture", picture);
+    if (!route.win.isDestroyed?.() && local(route.win)) pageOf(route.win).send("point:main", "picture", picture);
   }
 
   return {
@@ -94,7 +95,7 @@ export function createPointRoute({ BrowserWindow, origin, cardOpen, toCard, onMa
       const route = { win: front.win, event, view, state: "asking", picture: null, timer: null };
       routes.set(view.id, route);
       route.timer = setTimer(() => { if (route.state === "asking") decide(view.id, route, false, `no answer in ${wait} ms`); }, wait);
-      front.win.webContents.send("point:main", "capture", view);
+      pageOf(front.win).send("point:main", "capture", view);
     },
     picture(view) {
       const route = routes.get(view.id);

@@ -10,7 +10,7 @@ import {
   parseConnectorServiceSlugsEnv,
   withConnectionParameters,
 } from "./connector-advertisement.ts";
-import { APP_TOOL_NAMES_ENV, APP_TOOLS_ENV, appToolAnswer, appToolCall, appToolEntries, parseAppToolsEnv } from "./connector-app-tools.ts";
+import { APP_TOOL_NAMES_ENV, APP_TOOLS_ENV, appToolAnswer, appToolCall, appToolEntries, AppToolRefused, parseAppToolsEnv } from "./connector-app-tools.ts";
 import { DISCOVERY_FALLBACK_TOOLS } from "./connector-discovery-fallback.ts";
 import { ARGUMENT_REFUSAL, argumentRefusalNote, fitArguments, fittedArgumentsNote, preservesNumericText } from "./connector-arguments.ts";
 import { annotateFailedCall } from "./connector-scope-hint.ts";
@@ -404,7 +404,14 @@ async function handle(received: Json): Promise<void> {
       send(textResult(id, "OpenMausBot is handling connection completion and will continue the task automatically."));
       return;
     }
-    const app = appToolCall(name, params.arguments);
+    let app: ReturnType<typeof appToolCall>;
+    try {
+      app = appToolCall(name, params.arguments);
+    } catch (error) {
+      if (!(error instanceof AppToolRefused)) throw error;
+      if (id !== undefined) send(textResult(id, error.message, true));
+      return;
+    }
     if (app) {
       const call = app.frame(id);
       const response = await relay(call);

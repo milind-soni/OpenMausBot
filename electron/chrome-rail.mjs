@@ -21,14 +21,19 @@
 // where in its bar they may go (`rail:tabs`), main puts the rail's view there, and the rail's page draws them as tabs.
 // They show only for two places or more, and no button hides them. A page that leaves no such room (the frame turned off,
 // Linux's own title bar, an older release) has the rail at its left edge. A new document has the same few seconds to say
-// so, and the tabs stay where they were meanwhile.
+// so, and the tabs stay where they were meanwhile; one still loading gets that long again, at most TABS_LOADING_GRACES
+// times in all, since tabs left over a page that never said where they go take no clicks. A page that says it draws a bar
+// of a release before the tabs has no room for them, and the rail goes to the edge at once. Every switch of place loads a
+// new document, whose bar says a room squeezed to nothing until it hears there are several places: the tabs keep where
+// they were through that too, for the same few seconds, so they never blink out and back on a switch.
 //
 // The person may hide it with a button on the page beside it. That page may be a Cloud or a server of their own on an
 // older release with no such button, so the rail hides only beside a document that offered one; a new document has a
 // few seconds to offer it, and the rail comes back beside one that doesn't, or that stops responding.
 
+import { fromPageOf, pageOf } from "./place-page.mjs";
 import { isKnownSkin } from "./skin-overlay.cjs";
-import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
+import { FRAME_BAR_HEIGHT, TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 export const CHROME_RAIL_WIDTH = 36;
 export const CHROME_RAIL_PATH = "/rail";
@@ -39,6 +44,16 @@ export const TABS_ROOM_CSS = "[data-window-drag] [data-frame-tabs-room] { -webki
 
 /** The tallest room for the tabs a page may ask for, in its own pixels: a top bar, never a cover for the page. */
 export const TABS_ROOM_MAX_HEIGHT = 48;
+/** A room narrower than one tab, in the window's points: the bar a page draws before it has heard there are several places
+ * (WindowFrameBar's hairline, from 0.1.203 on, until its list of places arrives), not a room the tabs could stand in. */
+export const TABS_ROOM_MIN_WIDTH = 28;
+
+/** Whether a page's word for its tabs' room is a room squeezed to nothing (0 to TABS_ROOM_MIN_WIDTH wide), at its zoom. */
+export function collapsedTabsRoom(value, zoom = 1) {
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const width = typeof value?.width === "number" && Number.isFinite(value.width) ? value.width * scale : NaN;
+  return width >= 0 && width < TABS_ROOM_MIN_WIDTH;
+}
 
 /** The room a page leaves for the places' tabs along the window's top, in the window's points at the page's zoom; null
  * unless it is one. Security: the page beside may be any server's, and this places this app's own view over it. */
@@ -53,6 +68,11 @@ export function readTabsRoom(value, zoom = 1) {
 export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about"]);
 /** How long a rail the person hid stays hidden, and a framed window stays framed, for the page's next document. */
 export const RAIL_OFFER_GRACE_MS = 5_000;
+/** The most of those few seconds a document still loading gets, in all, to say where its tabs go and that it draws the
+ * frame: 15 s. A page of this app's says it within a second of arriving, loaded or not (measured: 30 to 840 ms), so this
+ * is only ever reached by an older release's page that waits on its load; its tabs meanwhile lie over a bar that drags
+ * the window, so they take no clicks, and three times the old wait bounds that. */
+export const TABS_LOADING_GRACES = 3;
 
 /** A theme's colour roles, as shared/theme-tokens.ts lists them (a test keeps the two the same). */
 export const LOOK_COLOR_ROLES = Object.freeze([
@@ -125,7 +145,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     if (tabs && !expanded) view.setBounds({ x: Math.min(tabs.x, width), y: 0, width: Math.max(0, Math.min(tabs.width, width - tabs.x)), height: Math.min(tabs.height, height) });
     else view.setBounds({ x: 0, y: 0, width: expanded ? width : Math.min(CHROME_RAIL_WIDTH, width), height });
   };
-  const page = () => (alive() && !win.webContents.isDestroyed() ? win.webContents : null);
+  const page = () => (alive() && !pageOf(win).isDestroyed() ? pageOf(win) : null);
   /** The page beside the rail moves over by its width (0: it has the whole window again). */
   const tellPage = () => page()?.send("rail:beside", shown && !tabs ? CHROME_RAIL_WIDTH : 0, framed);
   const choseHidden = () => prefs()?.railHidden() === true;
@@ -151,13 +171,23 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     clearTimeout(frameGrace); frameGrace = null;
     const at = next ? lightsInBar(height) : TRAFFIC_LIGHTS.unframed;
     if (at.x !== lights.x || at.y !== lights.y) { lights = at; if (alive()) win.setWindowButtonPosition?.(at); }
-    if (!next) placeTabs(null);
+    // No frame, or the bar of a release before the tabs (it says no height, or its 28px one): no room for them there.
+    if (!next || !(Number.isFinite(height) && height >= FRAME_BAR_HEIGHT)) placeTabs(null);
     if (next === framed) return;
     framed = next;
     rail.send("rail:framed", framed);
     if (shown) tellPage();
   };
   const stopTabsGrace = () => { clearTimeout(tabsGrace); tabsGrace = null; };
+  /** A document still loading may not have said anything yet: it gets its few seconds again, up to TABS_LOADING_GRACES. */
+  const loading = () => { try { return page()?.isLoadingMainFrame?.() === true; } catch { return false; } };
+  /** A room the page says, from its bar: one squeezed to nothing while the tabs stand in a room and there are several
+   * places to show is a bar that hasn't heard of them yet, so the tabs keep where they are, for its few seconds to hear:
+   * a bar that never does leaves them no room, and they go to the window's edge rather than lie dead over it. */
+  const roomSaid = (value, zoom) => {
+    if (tabs && several() && collapsedTabsRoom(value, zoom)) { stopTabsGrace(); tabsGrace = setTimeout(() => placeTabs(null), RAIL_OFFER_GRACE_MS); return; }
+    placeTabs(readTabsRoom(value, zoom));
+  };
   /** The tabs go where the document beside said, or to the window's left edge as the rail (null). */
   const placeTabs = (next) => {
     stopTabsGrace();
@@ -170,14 +200,14 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     if (shown) tellPage();
     if (was && shown) changed();
   };
-  const awaitTabs = () => {
+  const awaitTabs = (left = TABS_LOADING_GRACES) => {
     stopTabsGrace();
-    tabsGrace = setTimeout(() => placeTabs(null), RAIL_OFFER_GRACE_MS);
+    tabsGrace = setTimeout(() => (left > 1 && loading() ? awaitTabs(left - 1) : placeTabs(null)), RAIL_OFFER_GRACE_MS);
   };
   /** A framed window stays framed while the next document has its few seconds to say it draws the frame too. */
-  const awaitFrame = () => {
+  const awaitFrame = (left = TABS_LOADING_GRACES) => {
     clearTimeout(frameGrace);
-    frameGrace = framed ? setTimeout(() => frameDrawn(false), RAIL_OFFER_GRACE_MS) : null;
+    frameGrace = framed ? setTimeout(() => (left > 1 && loading() ? awaitFrame(left - 1) : frameDrawn(false)), RAIL_OFFER_GRACE_MS) : null;
   };
   /** The page beside the rail has another document, or lost the one it had. */
   const nextDocument = () => {
@@ -192,8 +222,8 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     if (tabs) awaitTabs();
     rail.refresh();
   };
-  /** The page beside the rail asks: the window's own page, in its main frame (never a frame inside it). */
-  const pageBeside = (event) => Boolean(page() && event?.sender === win.webContents && event.senderFrame === win.webContents.mainFrame);
+  /** The page beside the rail asks: the window's place page, in its main frame (never a frame inside it). */
+  const pageBeside = (event) => Boolean(page()) && fromPageOf(event, win);
   const load = (contents) => { void contents.loadURL(url()).catch((error) => log(`chrome rail: ${error?.message ?? error}`)); };
   const ensureView = () => {
     if (view) return view;
@@ -225,7 +255,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       awaitFrame();
       if (framed) awaitTabs(); else stopTabsGrace();
       win.on("resize", layout);
-      const contents = win.webContents;
+      const contents = pageOf(win);
       // Each new document is told again, once it is ready.
       contents.on("dom-ready", () => {
         void contents.insertCSS?.(TABS_ROOM_CSS)?.catch?.((error) => log(`chrome rail: ${error?.message ?? error}`));
@@ -333,7 +363,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
       });
       ipcMain.handle("rail:tabs", (event, room) => {
         if (!pageBeside(event)) throw new Error("rail:tabs is only available to the page beside the window's rail");
-        placeTabs(readTabsRoom(room, win.webContents.getZoomFactor?.() ?? 1));
+        roomSaid(room, pageOf(win).getZoomFactor?.() ?? 1);
       });
     },
     /** The page beside the rail wears this skin: the rail's page wears it now, and whenever it loads again, unless that
