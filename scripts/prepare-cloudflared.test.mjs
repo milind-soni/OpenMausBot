@@ -165,9 +165,8 @@ describe("pinned cloudflared packaging", () => {
   });
 
   it("stages the current target for development without narrowing package preparation", () => {
-    expect(packageJson.scripts["dev:desktop"]).toBe(
-      "node scripts/prepare-cloudflared.mjs --current && electron .",
-    );
+    expect(packageJson.scripts["dev:desktop"]).toBe("node --experimental-strip-types scripts/dev-run.ts desktop");
+    expect(readFileSync(new URL("./dev-run.ts", import.meta.url), "utf8")).toContain('"prepare-cloudflared.mjs"), "--current"');
     expect(packageJson.scripts["build:cloudflared"]).toBe(
       "node scripts/prepare-cloudflared.mjs",
     );

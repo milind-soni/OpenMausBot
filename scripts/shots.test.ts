@@ -5,7 +5,7 @@ import { nameFor, parseShotsArgs, shotPlan } from "./shots.ts";
 
 describe("pnpm shots", () => {
   it("photographs the app's own page into shots/ by default", () => {
-    expect(parseShotsArgs([])).toEqual({ path: "/", name: "app", url: "http://127.0.0.1:5199", out: "shots", wait: "#root > *" });
+    expect(parseShotsArgs([])).toEqual({ path: "/", name: "app", url: "http://127.0.0.1:5299", out: "shots", wait: "#root > *" });
   });
 
   it("names a preview's pictures after its page and state, unless --name says", () => {
@@ -27,8 +27,8 @@ describe("pnpm shots", () => {
       "390x844 midnight dark", "768x1024 midnight dark", "1440x900 midnight dark",
       "390x844 daylight light", "768x1024 daylight light", "1440x900 daylight light",
     ]);
-    expect(plan[0]).toMatchObject({ url: "http://127.0.0.1:5199/one-home-preview.html?state=menu&skin=midnight", file: join("pr", "before-390-midnight.png"), mobile: true });
-    expect(plan[5]).toMatchObject({ url: "http://127.0.0.1:5199/one-home-preview.html?state=menu&skin=daylight", file: join("pr", "before-1440-daylight.png"), mobile: false });
+    expect(plan[0]).toMatchObject({ url: "http://127.0.0.1:5299/one-home-preview.html?state=menu&skin=midnight", file: join("pr", "before-390-midnight.png"), mobile: true });
+    expect(plan[5]).toMatchObject({ url: "http://127.0.0.1:5299/one-home-preview.html?state=menu&skin=daylight", file: join("pr", "before-1440-daylight.png"), mobile: false });
     expect(new Set(plan.map(({ file }) => file)).size).toBe(6);
   });
 

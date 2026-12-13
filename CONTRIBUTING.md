@@ -28,9 +28,9 @@ the harness server itself is portable Node and the test suite runs on macOS, Lin
 git clone https://github.com/milind-soni/OpenMausBot && cd OpenMausBot
 pnpm install
 
-pnpm dev:server    # harness server → 127.0.0.1:8799
-pnpm dev           # app → http://127.0.0.1:5199
-pnpm dev:desktop   # Electron shell (macOS/Ubuntu; keep server + Vite running)
+pnpm dev:server    # harness server → 127.0.0.1:18899
+pnpm dev           # app → http://127.0.0.1:5299
+pnpm dev:desktop   # Electron shell (keep server + Vite running)
 
 pnpm typecheck     # app + server
 pnpm test          # vitest suite (server unit + driver contract + API smoke)
@@ -40,6 +40,12 @@ pnpm check:electron # syntax-check the plain JS Electron entrypoints
 pnpm package:mac   # DMG + ZIP; requires Swift/Xcode tools
 pnpm package:linux # Linux x64 .deb + .rpm + AppImage; no Swift required
 ```
+
+The three `dev` commands run in a development profile under `.omb-dev/` (git-ignored): its own data folder,
+home, Electron profile, ports and a fake engine, so they never touch an installed OpenMausBot or
+`~/.openmausbot` and can run beside it. A folder or port that overlaps the installed app's is refused;
+`OMB_DEV_PROFILE_DIR`, `OMB_DEV_PORT` and `OMB_DEV_UI_PORT` move the profile. Delete `.omb-dev/` to start over.
+A bare `electron .` refuses the installed app's profile and ports.
 
 To reproduce a failing CI test job, follow [Vitest shards](docs/ci.md#vitest-shards).
 Use the job's checkout revision, OS, file filters, shard fraction, and

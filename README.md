@@ -370,10 +370,12 @@ Any desktop build can also open the bots of another Windows, macOS, or Ubuntu co
 git clone https://github.com/milind-soni/OpenMausBot && cd OpenMausBot
 pnpm install
 
-pnpm dev:server    # harness server → 127.0.0.1:8799
-pnpm dev           # app → http://127.0.0.1:5199
+pnpm dev:server    # harness server → 127.0.0.1:18899
+pnpm dev           # app → http://127.0.0.1:5299
 pnpm dev:desktop   # Electron shell; keep the two commands above running
 ```
+
+The `dev` commands run in their own profile under `.omb-dev/` with a fake engine, apart from an installed app's data and ports; see [CONTRIBUTING](CONTRIBUTING.md).
 
 Requirements: **macOS, Windows, or Ubuntu 24.04 x64**, **Node 24+**, **pnpm**, and at least one engine: an agent CLI — [`claude`](https://claude.com/claude-code) or
 [`codex`](https://github.com/openai/codex) — installed and logged in, or Grok Build, which ships with the app and

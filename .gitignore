@@ -18,6 +18,7 @@ native/pointer/.build
 electron/resources/OpenMausBot Recorder.app
 release
 .omb-scratch
+.omb-dev/
 .tmpexp/
 /shots/
 .wrangler/

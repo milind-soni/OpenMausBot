@@ -1,0 +1,96 @@
+// The development profile: the one place `pnpm dev`, `pnpm dev:server` and `pnpm dev:desktop` get their data folder, home,
+// Electron profile and ports, so none of them can reach the installed app's data or ports.
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { verificationServerEnvironment } from "./control-omb.ts";
+
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const FAKE_CLI = join(ROOT, "server", "testing", "fake-claude-cli.ts");
+
+export const DEV_PORTS = Object.freeze({ server: 18899, ui: 5299 });
+
+/** What the installed app, `openmausbot serve`, the companion and the browser egress allow-list use. */
+export const RESERVED_PORTS: readonly number[] = Object.freeze([
+  5199, 6080, 8798, 8799, 8800, 8810, 8811, 8812, 18798, 18799, 28798, 28799,
+]);
+
+export interface DevProfile {
+  dir: string;
+  dataDir: string;
+  userData: string;
+  serverPort: number;
+  webhookPort: number;
+  uiPort: number;
+}
+
+export class DevProfileError extends Error {}
+
+function port(value: string | undefined, fallback: number, name: string): number {
+  if (value === undefined || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65_534) throw new DevProfileError(`${name} must be a port from 1024 to 65534`);
+  return parsed;
+}
+
+export function resolveDevProfile(env: NodeJS.ProcessEnv, root = ROOT): DevProfile {
+  const dir = resolve(env.OMB_DEV_PROFILE_DIR || join(root, ".omb-dev"));
+  const serverPort = port(env.OMB_DEV_PORT, DEV_PORTS.server, "OMB_DEV_PORT");
+  return {
+    dir,
+    dataDir: join(dir, "data"),
+    userData: join(dir, "electron"),
+    serverPort,
+    webhookPort: serverPort + 1,
+    uiPort: port(env.OMB_DEV_UI_PORT, DEV_PORTS.ui, "OMB_DEV_UI_PORT"),
+  };
+}
+
+function overlaps(a: string, b: string): boolean {
+  const inside = (parent: string, child: string) => {
+    const rel = relative(parent, child);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  };
+  return inside(a, b) || inside(b, a);
+}
+
+/** The folders the installed app owns: its data, its legacy data and its Electron profile. */
+export function installedAppFolders(home = homedir(), appData = process.env.APPDATA ?? join(home, "AppData", "Roaming")): string[] {
+  return [join(home, ".openmausbot"), join(home, ".opengrokbot"), join(appData, "openmausbot"), join(appData, "OpenMausBot")];
+}
+
+/** Throws unless every folder and port of the profile is clear of the installed app. */
+export function assertIsolated(profile: DevProfile, installed = installedAppFolders()): void {
+  const own = [profile.dir, profile.dataDir, profile.userData];
+  for (const folder of installed) {
+    for (const mine of own) {
+      if (overlaps(mine, folder)) {
+        throw new DevProfileError(`${mine} overlaps ${folder}, which belongs to the installed app; choose another OMB_DEV_PROFILE_DIR`);
+      }
+    }
+  }
+  const ports = [profile.serverPort, profile.webhookPort, profile.uiPort];
+  for (const value of ports) {
+    if (RESERVED_PORTS.includes(value)) throw new DevProfileError(`port ${value} is one the installed app uses; choose another`);
+  }
+  if (new Set(ports).size !== ports.length) throw new DevProfileError("the server, webhook and UI ports must differ");
+}
+
+/** The sealed fake-engine environment of `control-omb launch`, on the profile's own folder and ports. */
+export function devEnvironment(profile: DevProfile, parentEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ...verificationServerEnvironment(parentEnv, profile.dataDir, profile.serverPort),
+    OMB_WEBHOOK_PORT: String(profile.webhookPort),
+    OMB_UI_PORT: String(profile.uiPort),
+    ELECTRON_START_URL: `http://127.0.0.1:${profile.uiPort}`,
+    OMB_DEV_PROFILE: profile.dir,
+  };
+}
+
+/** The only engine a development profile has: the repository's fake Claude. */
+export function devConfig(): Record<string, unknown> {
+  return {
+    features: { smartSetupChoices: false },
+    instances: { claude: { driver: "claudeAgent", displayName: "Development fake engine", config: { cli: FAKE_CLI } } },
+  };
+}

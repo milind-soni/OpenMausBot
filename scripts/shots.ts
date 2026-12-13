@@ -39,7 +39,7 @@ export interface Shot {
   scheme: (typeof SKINS)[number]["scheme"];
 }
 
-const USAGE = "usage: pnpm shots [PATH] [--name NAME] [--url http://127.0.0.1:5199] [--out shots] [--wait SELECTOR]";
+const USAGE = "usage: pnpm shots [PATH] [--name NAME] [--url http://127.0.0.1:5299] [--out shots] [--wait SELECTOR]";
 
 /** "/room-card-preview.html?state=memory" → "room-card-preview-state-memory"; the app's own page is "app". */
 export const nameFor = (path: string) => path.replace(/\.html\b/, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "app";
@@ -50,7 +50,7 @@ export function parseShotsArgs(argv: string[]): ShotsOptions {
     allowPositionals: true,
     options: {
       name: { type: "string" },
-      url: { type: "string", default: "http://127.0.0.1:5199" },
+      url: { type: "string", default: "http://127.0.0.1:5299" },
       out: { type: "string", default: "shots" },
       wait: { type: "string", default: "#root > *" },
     },
