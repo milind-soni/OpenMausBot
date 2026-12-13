@@ -5,10 +5,9 @@
 // moved to is gone while My Cloud is another (`gone`). The person's own
 // choice to keep this computer's bots here (Settings → MausBot Cloud, Advanced) is kept beside the journal.
 import { createHash } from "node:crypto";
-import { createReadStream, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { Readable } from "node:stream";
 
 import { installCloudSend, openOwnerSession } from "./cloud-send-main.mjs";
 import { choosable, createBotMove } from "./bot-move-main.mjs";
@@ -17,6 +16,7 @@ import { createMoveLease } from "./move-lease.mjs";
 import { moveLending as lendingFacts, shownFolder } from "./move-lending.mjs";
 import { createMoveSession } from "./move-session.mjs";
 import { createMoveStatusReport, moveStatus } from "./move-status.mjs";
+import { uploadInParts } from "./backup-upload-parts.mjs";
 import { createHomeAgain } from "./one-home-again.mjs";
 import { awayIn, createOneHome, parseJournal, underWay } from "./one-home.mjs";
 import { heldInProfile, movedBotsProfile, stayedProfile } from "./one-home-stayed.mjs";
@@ -30,10 +30,14 @@ import nativeText from "./native-text.cjs";
 const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
-const BACK_LABEL = "Move to this computer";
+const ONE_BOT_LABEL = "Move one bot";
+/** After My Cloud's session for one bot's move could not be opened, it is not asked for again for this long. */
+const ONE_BOT_PAUSE_MS = 3 * 60_000;
 const LINK_LABEL = "MausBot MCP link";
 /** How long this computer's server may take to take in, or open, a backup brought from My Cloud. */
 const BACKUP_MS = 60 * 60_000;
+/** One part of a backup's upload to this computer's server. */
+const PART_MS = 4 * 60_000;
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -98,6 +102,7 @@ export function createGoneCheck({ ask, account, now = Date.now }) {
 
 function jsonFile(file) {
   return {
+    remove: () => { rmSync(file(), { force: true }); },
     read: () => { try { return JSON.parse(readFileSync(file(), "utf8")); } catch { return null; } },
     write: (value) => {
       const target = file();
@@ -222,8 +227,10 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const backupLocal = {
     // A preview unpacks the whole backup, as long as its upload may take: a big one is not cut short and taken again.
     json: (method, route, body) => local.call(method, route, body, BACKUP_MS),
-    upload: async (file, bytes) => answer(await localRequest("/api/workspace-backup/upload", { method: "POST", duplex: "half", signal: AbortSignal.timeout(BACKUP_MS), ...patience(BACKUP_MS),
-      headers: { "content-type": "application/octet-stream", "content-length": String(bytes) }, body: Readable.toWeb(createReadStream(file)) })),
+    // In parts: the server ends one request that takes over five minutes to arrive, as a large backup's would.
+    upload: (file, bytes) => uploadInParts(file, bytes, async (route, part) => answer(await localRequest(route, { method: "PUT", signal: AbortSignal.timeout(PART_MS), ...patience(PART_MS),
+      headers: { "content-type": "application/octet-stream", "content-length": String(part.length) }, body: part })),
+      { drop: (route) => localRequest(route, { method: "DELETE", signal: AbortSignal.timeout(30_000) }) }),
   };
   const again = createHomeAgain({
     async exportGrant() {
@@ -263,14 +270,15 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   botMove = createBotMove({ journal: jsonFile(() => join(dirname(journalFile()), "bot-moves.json")), local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
     lease: createMoveLease({ session: () => moveSession.open(target()), holder: installation, log, label: async () => String((await local.json("/api/cloud-connections").catch(() => null))?.computer?.label ?? "") }) });
   // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
-  // switch. A bot coming back from My Cloud has an owner session of its own there, kept for the whole move.
-  const backSession = createMoveSession({ open: (place) => openOwnerSession(place, fetchImpl, { label: BACK_LABEL, background: false }) });
+  // switch. A bot coming back from My Cloud, or carried to or from it, has an owner session of its own there, kept for the
+  // whole move.
+  const backSession = createMoveSession({ open: (place) => openOwnerSession(place, fetchImpl, { label: ONE_BOT_LABEL, background: false }), pauseMs: ONE_BOT_PAUSE_MS });
   const myCloud = () => {
     const client = account(), mine = oneHomeCloud(client?.state());
     return client && mine?.verified && mine.ready && !mine.ended && mine.origin ? { origin: mine.origin, open: () => backSession.open({ origin: mine.origin, grant: () => client.pairHome() }), done: () => { void backSession.end(); } } : null;
   };
   const placeMove = installPlaceMove({ ipcMain: sendDeps.ipcMain, cloudPage: sendDeps.cloudPage, localRequest, fetch: sendDeps.cookieFetch ?? fetchImpl, ownPlaces, cloud: myCloud, installation, openPlace, log, t,
-    arrived: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
+    left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
     publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) win.webContents?.send?.("place-move:changed"); } });
@@ -305,12 +313,6 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       },
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
       marker: () => local.json("/api/move/freeze"),
-      async forget() {
-        // The MCP link's secret stays only while My Cloud holds that link: the way to hand it over again, or bring it home.
-        const keepLink = link.handedTo() === cloudOrigin();
-        const got = await onOwnCopy(() => local.call("POST", "/api/move/forget", keepLink ? { keepLink: true } : undefined));
-        if (!got.ok) throw Object.assign(new Error("This computer's copy could not be deleted."), { status: got.status });
-      },
     },
     gone: createGoneCheck({ ask: async (origin) => (await account()?.movedTo?.(origin)) ?? null, account: () => account()?.state()?.account?.id ?? null }),
     session: () => moveSession.open(target()),

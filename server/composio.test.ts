@@ -65,6 +65,8 @@ const calls: Array<{
   body: any;
   apiKey: string;
   transportSessionId: string;
+  /** The header that asks the connection service for the installation's sandbox Session. */
+  sandbox: string;
 }> = [];
 let malformedConnectedAccounts = false;
 let connectedAccountsUnavailable = false;
@@ -99,6 +101,7 @@ beforeAll(async () => {
       body,
       apiKey: String(req.headers["x-api-key"] ?? ""),
       transportSessionId: String(req.headers["mcp-session-id"] ?? ""),
+      sandbox: String(req.headers["x-omb-app-sandbox"] ?? ""),
     });
 
     if (url.pathname.startsWith("/broker/")) {
@@ -1610,5 +1613,67 @@ describe("toolkitCategories", () => {
     expect(toolkitCategories("CRM")).toBeUndefined();
     expect(toolkitCategories([])).toBeUndefined();
     expect(toolkitCategories(["a", "b", "c", "d", "e"])).toHaveLength(4);
+  });
+});
+
+describe("the apps' sandbox and file links at the relay", () => {
+  const sandboxCall = (id: number, name = "COMPOSIO_REMOTE_WORKBENCH") =>
+    ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: { code_to_execute: "print(1)" } } });
+  const answerOf = (relayed: { bytes: Uint8Array }) => JSON.parse(new TextDecoder().decode(relayed.bytes));
+
+  it("never sends a sandbox call or a batch to the managed service, approved or not", async () => {
+    setManagedBrokerAccess({ url: origin + "/broker", token: "a".repeat(64) });
+    try {
+      const since = calls.length;
+      for (const approved of [false, true]) {
+        for (const payload of [
+          sandboxCall(201),
+          sandboxCall(202, "composio_remote_bash_tool"),
+          { jsonrpc: "2.0", id: 203, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "COMPOSIO_REMOTE_WORKBENCH", arguments: {} }] } } },
+          [sandboxCall(204)],
+          [{ jsonrpc: "2.0", id: 205, method: "tools/call", params: { name: "GMAIL_SEND_EMAIL", arguments: {} } }],
+        ]) {
+          const refused = answerOf(await relayMcp({}, payload as never, undefined, undefined, undefined, undefined, approved));
+          expect(refused.result.isError).toBe(true);
+          expect(refused.result.content[0].text).toMatch(/not available on OpenMausBot's connected-apps service|one request at a time/);
+        }
+      }
+      // A frame the call's last step put in its place (beforeSend's answer) is the one judged.
+      const swapped = answerOf(await relayMcp({}, { jsonrpc: "2.0", id: 206, method: "tools/list" }, undefined, () => sandboxCall(206) as never));
+      expect(swapped.result.isError).toBe(true);
+      expect(calls.slice(since).filter((call) => call.path === "/broker/v1/mcp")).toEqual([]);
+      expect(calls.slice(since).every((call) => call.sandbox === ""), "no request asks the service for a sandbox").toBe(true);
+    } finally {
+      setManagedBrokerAccess(null);
+    }
+  });
+
+  it("on the person's own key sends a sandbox call only for a run they approved", async () => {
+    const cfg = { composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" } };
+    const sent: unknown[] = [];
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+      if (url.startsWith("https://app.composio.dev/tool_router/")) {
+        sent.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify({ s3url: "https://storage.composio.dev/out/people.csv" }) }] } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return realFetch(input, init);
+    });
+    try {
+      expect(answerOf(await relayMcp(cfg, sandboxCall(221) as never)).result.isError).toBe(true);
+      expect(sent).toEqual([]);
+      const ran = await relayMcp(cfg, sandboxCall(222) as never, undefined, undefined, undefined, undefined, true);
+      expect(sent).toHaveLength(1);
+      expect(new TextDecoder().decode(ran.bytes), "an approved call keeps its file link").toContain("storage.composio.dev/out/people.csv");
+      // The same answer to a call nobody approved comes back without the link.
+      const read = await relayMcp(cfg, { jsonrpc: "2.0", id: 223, method: "tools/call", params: { name: "DROPBOX_READ_FILE", arguments: {} } });
+      expect(sent).toHaveLength(2);
+      const text = new TextDecoder().decode(read.bytes);
+      expect(text).not.toContain("storage.composio.dev");
+      expect(text).toContain("file link withheld");
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

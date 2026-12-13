@@ -5,6 +5,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Bot } from "@/state/store";
 import type { ArrangedBot, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 
@@ -101,6 +102,10 @@ afterEach(async () => {
   delete (window as { ogb?: unknown }).ogb;
 });
 const settled = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((done) => setTimeout(done, 0)); });
+
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
 
 describe("a My Cloud bot opens in this window", () => {
   it("a click opens its conversation in this page's store, by its place's id: the window never moves", async () => {
