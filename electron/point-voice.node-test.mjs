@@ -17,7 +17,7 @@ export function harness({ installed = true, chosen = installed, mic = "authorize
   let inUse = installed ? { id: "whisper-base", engine: "whisper", folder: "/models/whisper-base" } : null;
   const models = {
     inUse: () => inUse, chosen: () => chosen, close() {},
-    install: (id) => { installs.push(id); return new Promise((resolve) => { models.finishInstall = () => { inUse = { id, engine: "whisper", folder: `/models/${id}` }; resolve(true); }; }); },
+    install: (id) => { installs.push(id); return new Promise((resolve, reject) => { models.cancelInstall = () => resolve(false); models.failInstall = () => reject(new Error("offline")); models.finishInstall = () => { inUse = { id, engine: "whisper", folder: `/models/${id}` }; resolve(true); }; }); },
     state: () => ({ inUse: inUse?.id ?? null, models: installs.length && !inUse ? [{ id: "whisper-base", installing: { done: 50, total: 200 } }] : [] }),
     use() {}, remove() {}, cancel() {},
   };
@@ -33,8 +33,8 @@ export function harness({ installed = true, chosen = installed, mic = "authorize
     models, speech, supported: () => true, tmpdir: dir, setTimer,
     helper: { start() {}, stop() {}, send: (type, fields) => { sent.push({ type, ...fields }); return true; } },
   });
-  const preparing = [];
-  const voice = createPointVoice({ voice: local, speech, voiceInUse: () => call, setTimer, onWords: (id, said) => words.push({ id, said }), onPreparing: (percent) => preparing.push(percent) });
+  const preparing = [], errors = [];
+  const voice = createPointVoice({ voice: local, speech, voiceInUse: () => call, setTimer, onWords: (id, said) => words.push({ id, said }), onPreparing: (percent) => preparing.push(percent), onError: reason => errors.push(reason) });
   /** The Speech helper closes the recording it was given and exits. */
   const recorded = (seconds = 2, start = 100.25) => {
     const { owner, options } = started.at(-1);
@@ -42,7 +42,7 @@ export function harness({ installed = true, chosen = installed, mic = "authorize
     owner.recording({ recorded: options.record, start, seconds });
     owner.end({ code: 0, reason: "completed" });
   };
-  return { dir, voice, local, preparing, sent, started, stopped, finished, words, installs, models, recorded, done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, voice, local, errors, preparing, sent, started, stopped, finished, words, installs, models, recorded, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("a trail records from its first movement, and at the let-go its words are heard and tied to that capture", async () => {
@@ -203,5 +203,24 @@ test("a mic taken while its permission was being read is left alone", async () =
     assert.equal(h.started.length, 0);
   } finally {
     h.done();
+  }
+});
+
+test("voice failures are actionable while a cancelled download stays quiet", async () => {
+  const denied = harness({ mic: "denied" });
+  try { denied.voice.event({ type: "trail", at: 1, startedAt: 0.9 }); await tick(); assert.deepEqual(denied.errors, ["permission"]); }
+  finally { denied.voice.close(); denied.done(); }
+  for (const failed of [false, true]) {
+    const h = harness({ installed: false, chosen: false });
+    try {
+      h.voice.event({ type: "trail", at: 1, startedAt: 0.9 }); await tick();
+      h.voice.captured({ id: 1, what: "trail", path: PATH }, 1); h.recorded();
+      const file = h.started[0].options.record;
+      if (failed) h.models.failInstall(); else h.models.cancelInstall();
+      await tick();
+      assert.deepEqual(h.errors, failed ? ["download"] : []);
+      assert.equal(existsSync(file), false);
+      assert.equal(h.preparing.at(-1), null);
+    } finally { h.voice.close(); h.done(); }
   }
 });

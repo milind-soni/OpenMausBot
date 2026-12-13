@@ -97,6 +97,8 @@ describe("Show and tell captures in the app's own message box", () => {
     expect(await answer(capture(10, { ...PICK, point: { x: 141, y: 213 } }))).toBe(true);
     expect(browserPicksFor("t-4")).toHaveLength(1);
     await answer({ kind: "drop", value: { id: 9 } });
+    expect(browserPicksFor("t-4")).toHaveLength(1);
+    await answer({ kind: "drop", value: { id: 10 } });
     expect(browserPicksFor("t-4")).toEqual([]);
   });
 
@@ -114,4 +116,15 @@ describe("Show and tell captures in the app's own message box", () => {
     await show(createElement("div"));
     expect(hear).toBeNull();
   });
+});
+
+it("refreshes a repeated capture with its new screenshot and spoken instruction", async () => {
+  await show(bot("review-repeat"));
+  expect(await answer(capture(501))).toBe(true);
+  await answer({ kind: "picture", value: { id: 501, bytes: new Uint8Array([1]), width: 10, height: 10 } });
+  expect(await answer(capture(502))).toBe(true);
+  await answer({ kind: "picture", value: { id: 502, bytes: new Uint8Array([2]), width: 10, height: 10 } });
+  await answer({ kind: "words", value: { id: 502, said: { text: "Use this newer value" } } });
+  expect(offered).toHaveLength(2);
+  expect(browserPicksFor("review-repeat")[0]).toMatchObject({ said: { text: "Use this newer value" } });
 });

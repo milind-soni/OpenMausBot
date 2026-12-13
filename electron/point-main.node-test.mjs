@@ -652,3 +652,49 @@ test("the input's mic stops when the input closes", async () => {
   assert.equal(card.visible, false);
   assert.deepEqual(calls.at(-1), ["stop", card]);
 });
+
+test("a picture delivered at fallback does not lose the decision needed to drop a late main-window capture", async () => {
+  const h = harness();
+  h.point.start(); await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  const sent = [];
+  h.front = { isDestroyed: () => false, webContents: Object.assign(new EventEmitter(), { getURL: () => "http://127.0.0.1:8799/", send: (...message) => sent.push(message) }) };
+  h.helper().say(CAPTURE);
+  h.helper().say({ type: "picture", id: 1, error: "no-access" });
+  h.clock.timers.find(timer => timer.ms === 400).run();
+  h.front.webContents.emit("ipc-message", {}, "point:taken", 1, true);
+  assert.deepEqual(sent.at(-1), ["point:main", "drop", { id: 1 }]);
+  h.point.close();
+});
+
+test("the popup releases consumed screenshots from its reload buffer", async () => {
+  const h = harness();
+  h.point.start(); await settle();
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  h.helper().say(CAPTURE);
+  h.helper().say({ type: "picture", id: 1, error: "no-access" });
+  h.helper().say({ ...CAPTURE, id: 2 });
+  card.webContents.emit("ipc-message", {}, "point-card:retain", { ids: [2], through: 2 });
+  card.webContents.sent.length = 0;
+  card.webContents.emit("did-start-loading");
+  card.webContents.emit("did-finish-load");
+  assert.deepEqual(card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id), [2]);
+  assert.equal(card.webContents.sent.some(([channel]) => channel === "point-card:picture"), false);
+  h.point.close();
+});
+
+test("a renderer acknowledgement never releases a newer capture still in transit", async () => {
+  const h = harness(); h.point.start(); await settle();
+  const card = h.card(); card.webContents.emit("did-finish-load");
+  h.helper().say(CAPTURE); h.helper().say({ ...CAPTURE, id: 2 });
+  card.webContents.emit("ipc-message", {}, "point-card:retain", { ids: [], through: 1 });
+  card.webContents.sent.length = 0;
+  h.helper().say({ type: "picture", id: 2, error: "no-access" });
+  assert.equal(card.webContents.sent.some(([channel, value]) => channel === "point-card:picture" && value.id === 2), true);
+  card.webContents.emit("did-start-loading"); card.webContents.emit("did-finish-load");
+  assert.deepEqual(card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id), [2]);
+  h.point.close();
+});

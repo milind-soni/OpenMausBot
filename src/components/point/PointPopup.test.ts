@@ -7,7 +7,8 @@ import type { ScreenPick } from "../../../shared/screen-pick";
 import { setLocale } from "@/lib/i18n";
 
 const calls = vi.hoisted(() => ({ list: [] as Array<{ path: string; init?: { method?: string; body?: unknown } }>, answer: null as null | ((path: string, init?: { method?: string }) => Promise<unknown>) }));
-vi.mock("@/state/api", () => ({
+vi.mock("@/state/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/api")>(),
   api: (path: string, init?: { method?: string; body?: unknown }) => {
     calls.list.push({ path, init });
     return calls.answer!(path, init);
@@ -42,7 +43,7 @@ function deferred<T>() {
 
 const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const say = async (message: PointCardMessage) => { await act(async () => { hear!(message); }); await settle(); };
-const capture = (id: number) => say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } });
+const capture = async (id: number) => { await say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } }); await say({ kind: "picture", value: { id, error: "no-access" } }); };
 const posts = (path: string) => calls.list.filter((call) => call.init?.method === "POST" && call.path.includes(path));
 
 async function type(words: string) {
@@ -114,8 +115,8 @@ describe("the Show and tell input", () => {
     await send();
     expect(JSON.parse(String(posts("/tasks")[0]!.init!.body))).toMatchObject({ select: false, quiet: true, title: "Show and tell" });
     expect(FakeEvents.made).toHaveLength(1);
-    expect(host.textContent).toContain("Couldn't send. Try again.");
-    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(0);
+    expect(host.textContent).toContain("Could not confirm delivery. Retry safely with the same message.");
+    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
     fail = false;
     await send();
     expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
@@ -168,7 +169,7 @@ describe("the Show and tell input", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
     expect(dictate).toHaveBeenLastCalledWith(true);
     await say({ kind: "voice-ready", value: { percent: 34 } });
-    expect(host.querySelector("[data-point-voice-ready]")?.textContent).toBe("Getting voice ready… 34%");
+    expect(host.querySelector("[data-point-voice-ready]")?.textContent).toContain("Downloading voice model (147 MB)… 34%");
     await say({ kind: "reset", value: undefined });
     expect(dictate).toHaveBeenLastCalledWith(false);
     await say({ kind: "voice-ready", value: { percent: null } });
@@ -178,6 +179,7 @@ describe("the Show and tell input", () => {
   it("says in one line when this server has no bot to ask", async () => {
     calls.answer = (path) => (path.startsWith("/api/bots?") ? Promise.resolve({ bots: [] }) : Promise.resolve({}));
     await settle();
+    await say({ kind: "reset", value: undefined });
     await capture(1);
     expect(host.querySelector("[data-point-no-bot]")?.textContent).toBe("There is no bot here to ask yet.");
   });
