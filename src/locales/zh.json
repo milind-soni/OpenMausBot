@@ -11340,6 +11340,7 @@
   "settings.ai.videos": "视频生成",
   "settings.ai.keysLine": "AI 提供商和其他服务的密钥。",
   "settings.ai.providers": "提供方",
+  "settings.ai.who.title": "分工一览",
   "settings.ai.routing": "分配和提取",
   "settings.app.about": "关于 {app}",
   "settings.app.computers": "你的电脑",

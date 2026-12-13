@@ -5693,6 +5693,7 @@
   "settings.ai.videos": "Video oluşturma",
   "settings.ai.keysLine": "Yapay zekâ sağlayıcıları ve diğer hizmetler için anahtarlar.",
   "settings.ai.providers": "Sağlayıcılar",
+  "settings.ai.who.title": "Kim ne yapıyor",
   "settings.ai.routing": "Yönlendirme ve çıkarma",
   "settings.app.about": "{app} hakkında",
   "settings.app.computers": "Bilgisayarlarınız",

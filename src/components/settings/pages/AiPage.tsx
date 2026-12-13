@@ -8,6 +8,7 @@ import { EnginesSettings, OwnSignInSettings } from "../../EnginesSettings";
 import { ImageGenerationSettings } from "../../ImageGenerationSettings";
 import { SettingsFoldRow, SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
 import { VideoGenerationSettings } from "../../VideoGenerationSettings";
+import { WhoDoesWhat } from "../../WhoDoesWhat";
 import { KEY_SECTIONS } from "../../keys/key-catalog";
 import { KEYS_ANCHOR_FOR_FOCUS } from "../../keys/key-focus";
 import { KeysPage } from "../../keys/KeysPage";
@@ -43,6 +44,7 @@ export function AiPage() {
           <KeysPage bare exclude={anchor === "ai-keys" ? [] : ["ai"]} />
         </SettingsGroup>
       )}
+      <AdvancedSection anchor="who-does-what"><WhoDoesWhat /></AdvancedSection>
       <AdvancedSection anchor="backup-model"><SettingsGroup label={t("settings.ai.backupModel")} block="backup-model"><AutomaticRecoverySettings /></SettingsGroup><SettingsGroup label={t("settings.continueAfterLimit.group")} block="continue-after-limit"><ContinueAfterLimitSetting /></SettingsGroup></AdvancedSection>
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>

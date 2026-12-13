@@ -1846,6 +1846,7 @@
   "settings.ai.backupModel": "مدل پشتیبان",
   "settings.ai.images": "تصاویر",
   "settings.ai.providers": "ارائه‌دهندگان",
+  "settings.ai.who.title": "چه کسی چه کاری انجام می‌دهد",
   "settings.ai.routing": "مسیریابی و استخراج",
   "settings.app.about": "درباره {app}",
   "settings.app.computers": "کامپیوترهای شما",

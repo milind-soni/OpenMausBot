@@ -3403,6 +3403,7 @@
   "settings.ai.videos": "वीडियो जनरेशन",
   "settings.ai.keysLine": "AI प्रदाताओं और दूसरी सेवाओं की कुंजियाँ।",
   "settings.ai.providers": "प्रोवाइडर",
+  "settings.ai.who.title": "कौन क्या करता है",
   "settings.ai.routing": "रूटिंग और निकालना",
   "settings.app.about": "{app} के बारे में",
   "settings.app.computers": "आपके कंप्यूटर",

@@ -11671,6 +11671,7 @@
   "settings.ai.videos": "動画生成",
   "settings.ai.keysLine": "AI プロバイダーやその他のサービスのキー。",
   "settings.ai.providers": "プロバイダー",
+  "settings.ai.who.title": "担当一覧",
   "settings.ai.routing": "振り分けと抽出",
   "settings.app.about": "{app} について",
   "settings.app.computers": "あなたのコンピュータ",

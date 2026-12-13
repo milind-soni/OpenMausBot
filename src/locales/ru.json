@@ -6947,6 +6947,7 @@
   "settings.ai.videos": "Генерация видео",
   "settings.ai.keysLine": "Ключи для поставщиков ИИ и других сервисов.",
   "settings.ai.providers": "Провайдеры",
+  "settings.ai.who.title": "Кто что делает",
   "settings.ai.routing": "Маршрутизация и извлечение",
   "settings.app.about": "О {app}",
   "settings.app.computers": "Ваши компьютеры",

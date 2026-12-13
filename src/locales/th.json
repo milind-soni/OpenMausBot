@@ -11375,6 +11375,7 @@
   "settings.ai.videos": "การสร้างวิดีโอ",
   "settings.ai.keysLine": "คีย์สำหรับผู้ให้บริการ AI และบริการอื่น ๆ",
   "settings.ai.providers": "ผู้ให้บริการ",
+  "settings.ai.who.title": "ใครทำอะไร",
   "settings.ai.routing": "การกำหนดเส้นทางและการดึงข้อมูล",
   "settings.app.about": "เกี่ยวกับ {app}",
   "settings.app.computers": "คอมพิวเตอร์ของคุณ",

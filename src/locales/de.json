@@ -3875,6 +3875,7 @@
   "settings.ai.videos": "Videoerstellung",
   "settings.ai.keysLine": "Schlüssel für KI-Anbieter und andere Dienste.",
   "settings.ai.providers": "Anbieter",
+  "settings.ai.who.title": "Wer macht was",
   "settings.ai.routing": "Weiterleitung und Auslesen",
   "settings.app.about": "Über {app}",
   "settings.app.computers": "Deine Computer",

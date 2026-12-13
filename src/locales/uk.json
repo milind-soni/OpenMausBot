@@ -3831,6 +3831,7 @@
   "settings.ai.videos": "Генерація відео",
   "settings.ai.keysLine": "Ключі для постачальників ШІ та інших сервісів.",
   "settings.ai.providers": "Провайдери",
+  "settings.ai.who.title": "Хто що робить",
   "settings.ai.routing": "Маршрутизація та видобування",
   "settings.app.about": "Про {app}",
   "settings.app.computers": "Ваші комп'ютери",

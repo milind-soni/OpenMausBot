@@ -6202,6 +6202,7 @@
   "settings.ai.videos": "Generación de video",
   "settings.ai.keysLine": "Claves para proveedores de IA y otros servicios.",
   "settings.ai.providers": "Proveedores",
+  "settings.ai.who.title": "Quién hace qué",
   "settings.ai.routing": "Enrutamiento y extracción",
   "settings.app.about": "Acerca de {app}",
   "settings.app.computers": "Tus ordenadores",

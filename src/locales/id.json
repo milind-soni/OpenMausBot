@@ -11935,6 +11935,7 @@
   "activity.tool.team.generateSpeech": "Buat ucapan",
   "settings.ai.keysLine": "Kunci untuk penyedia AI dan layanan lainnya.",
   "settings.ai.providers": "Penyedia",
+  "settings.ai.who.title": "Siapa mengerjakan apa",
   "settings.ai.routing": "Routing dan ekstraksi",
   "settings.app.about": "Tentang {app}",
   "settings.app.computers": "Komputer Anda",

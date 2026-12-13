@@ -7453,6 +7453,7 @@
   "settings.ai.videos": "동영상 생성",
   "settings.ai.keysLine": "AI 제공업체와 기타 서비스용 키.",
   "settings.ai.providers": "제공자",
+  "settings.ai.who.title": "작업별 담당",
   "settings.ai.routing": "라우팅 및 추출",
   "settings.app.about": "{app} 정보",
   "settings.app.computers": "내 컴퓨터",

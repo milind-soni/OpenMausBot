@@ -11956,6 +11956,7 @@
   "settings.ai.images": "Imagens",
   "settings.ai.keysLine": "Chaves de provedores de IA e outros serviços.",
   "settings.ai.providers": "Provedores",
+  "settings.ai.who.title": "Quem faz o quê",
   "settings.ai.routing": "Roteamento e extração",
   "settings.app.about": "Sobre o {app}",
   "settings.app.computers": "Seus computadores",

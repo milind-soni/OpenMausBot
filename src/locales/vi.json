@@ -5685,6 +5685,7 @@
   "settings.ai.videos": "Tạo video",
   "settings.ai.keysLine": "Khóa cho nhà cung cấp AI và các dịch vụ khác.",
   "settings.ai.providers": "Nhà cung cấp",
+  "settings.ai.who.title": "Ai làm việc gì",
   "settings.ai.routing": "Định tuyến và trích xuất",
   "settings.app.about": "Giới thiệu về {app}",
   "settings.app.computers": "Máy tính của bạn",

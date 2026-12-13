@@ -3548,6 +3548,7 @@
   "settings.ai.videos": "Génération de vidéos",
   "settings.ai.keysLine": "Clés pour les fournisseurs d'IA et d'autres services.",
   "settings.ai.providers": "Fournisseurs",
+  "settings.ai.who.title": "Qui fait quoi",
   "settings.ai.routing": "Routage et extraction",
   "settings.app.about": "À propos de {app}",
   "settings.app.computers": "Vos ordinateurs",
