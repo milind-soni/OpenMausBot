@@ -115,8 +115,11 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
       const flatIds = ownOrder ? shared(simpleOrderedSections(orderedIds, simpleOrder)) : orderedIds;
       const hierarchy = hierarchicalSidebarSections(flatIds, parents, interactive ? collapsedIds : []);
       const sectionIds = hierarchy.ids;
+      /** A result the hierarchy shows as it already does moves no row: nothing is saved, announced or dropped on. */
+      const movesNothing = (next: string[]) => sameSectionOrder(next, flatIds)
+        || sameSectionOrder(hierarchicalSidebarSections(next, parents, interactive ? collapsedIds : []).ids, sectionIds);
       const reorder = (id: string, next: string[]) => {
-        if (sameSectionOrder(next, flatIds)) return;
+        if (movesNothing(next)) return;
         const saved = ownOrder ? simpleOrder : savedOrder;
         const merged = mergeSectionOrder(saved, next);
         if (interactive && !sameSectionOrder(merged, saved)) {
@@ -153,8 +156,8 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
             }
             const rect = event.currentTarget.getBoundingClientRect();
             const place = event.clientY < rect.top + rect.height / 2 ? "before" as const : "after" as const;
-            // A place the hierarchy cannot keep gives the rows back unchanged: it takes no drop and shows no line.
-            if (sameSectionOrder(dropHierarchicalSection(flatIds, parents, drag.current.from, id, place), flatIds)) {
+            // A place the hierarchy cannot keep, or already shows, gives the rows back unchanged: it takes no drop and shows no line.
+            if (movesNothing(dropHierarchicalSection(flatIds, parents, drag.current.from, id, place))) {
               drag.current.over = null;
               return setDropTarget(null);
             }

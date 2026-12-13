@@ -76,9 +76,9 @@ describe("a sidebar whose departments nest", () => {
   const parents = { Child: "Root" };
   let hook: ReturnType<typeof useSidebarSections>;
 
-  function Nested({ parents: of }: { parents: Record<string, string> }) {
+  function Nested({ parents: of, natural = [rootId, childId, otherId] }: { parents: Record<string, string>; natural?: string[] }) {
     hook = useSidebarSections({ simple: false, rail: false, density: "comfortable", query: "", label: (id) => id, sidebarRef: createRef(), departments: null, parents: of });
-    shown = hook.arrange([rootId, childId, otherId]);
+    shown = hook.arrange(natural);
     return null;
   }
   const nested = (collapsed: string[] = []) => {
@@ -113,5 +113,22 @@ describe("a sidebar whose departments nest", () => {
     flushSync(() => shown.zone(rootId).onDrop(drag(10, carried)));
     expect(shown.sectionIds).toEqual([otherId, rootId, childId]);
     expect(hook.announcement).toContain(otherId);
+  });
+
+  it("takes no drop the hierarchy already shows, so nothing is saved or announced", () => {
+    // The stored order has Child below Other, so the sidebar already shows it right under Root: dropping Other before
+    // Last stores the order the sidebar is showing, and moves no row.
+    const lastId = userSectionId("Last"), stored = [rootId, otherId, childId, lastId];
+    localStorage.setItem(SIDEBAR_SECTION_ORDER_KEY, JSON.stringify(stored));
+    localStorage.setItem(SIDEBAR_COLLAPSED_SECTIONS_KEY, JSON.stringify([]));
+    flushSync(() => root.render(createElement(Nested, { parents, natural: stored })));
+    expect(shown.sectionIds).toEqual([rootId, childId, otherId, lastId]);
+    const carried: Record<string, string> = {};
+    flushSync(() => shown.header(otherId).onDragStart(drag(0, carried)));
+    flushSync(() => shown.zone(lastId).onDragOver(drag(10, carried)));
+    expect(shown.dropLine(lastId, "before")).toBeNull();
+    flushSync(() => shown.zone(lastId).onDrop(drag(10, carried)));
+    expect(hook.announcement).toBe("");
+    expect(JSON.parse(localStorage.getItem(SIDEBAR_SECTION_ORDER_KEY)!)).toEqual(stored);
   });
 });
