@@ -26,7 +26,7 @@ const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export interface GrokFoundFile { name: string; modifiedAt: number; text: string }
 export interface GrokLook {
   files: GrokFoundFile[];
-  /** Export files left unread: past the file count or the bytes read together. */
+  /** Export files left unread: past the file count, over the size cap or the bytes read together, or unreadable. */
   skipped: string[];
   /** Bots the Grok Bot app lists on this computer; empty when it is not here or could not be read. */
   bots: string[];
@@ -135,18 +135,17 @@ function readExportFiles(machine: SetupMachine): Pick<GrokLook, "files" | "skipp
   const folder = join(machine.home, "Downloads");
   const found = (machine.fs.readdir(folder) ?? []).filter((name) => GROK_EXPORT_FILE.test(name)).flatMap((name) => {
     const stats = machine.fs.lstat(join(folder, name));
-    return stats?.isFile() && stats.size <= GROK_EXPORT_MAX_CHARS ? [{ name, modifiedAt: stats.mtimeMs, size: stats.size }] : [];
+    return stats?.isFile() ? [{ name, modifiedAt: stats.mtimeMs, size: stats.size }] : [];
   }).sort((a, b) => b.modifiedAt - a.modifiedAt);
   const files: GrokFoundFile[] = [];
   const skipped = found.slice(MAX_EXPORT_FILES).map(({ name }) => name);
   let budget = MAX_EXPORT_BYTES;
   for (const { name, modifiedAt, size } of found.slice(0, MAX_EXPORT_FILES)) {
-    if (size > budget) {
+    const raw = size <= GROK_EXPORT_MAX_CHARS && size <= budget ? machine.fs.read(join(folder, name), GROK_EXPORT_MAX_CHARS, false) : null;
+    if (!raw) {
       skipped.push(name);
       continue;
     }
-    const raw = machine.fs.read(join(folder, name), GROK_EXPORT_MAX_CHARS, false);
-    if (!raw) continue;
     budget -= raw.length;
     files.push({ name, modifiedAt, text: raw.toString("utf8") });
   }

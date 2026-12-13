@@ -9130,7 +9130,7 @@
   "grokMove.error.credentials": "Isinya memuat kata sandi atau kunci, jadi tidak ada yang dibaca: {keys}. Minta Bot Anda menulisnya lagi tanpa itu.",
   "grokMove.error.newerVersion": "Ini ditulis untuk OpenMausBot versi yang lebih baru. Perbarui aplikasi, lalu coba lagi.",
   "grokMove.error.unusable": "Ini tidak dapat diubah menjadi bot. Minta Bot Anda menulisnya lagi.",
-  "grokMove.notRead": "Tidak dibaca: terlalu banyak file ekspor di Downloads untuk dibaca sekaligus, jadi Bot yang ditemukan mungkin kehilangan satu bagian dan belum bisa dipindahkan dari sini. Keluarkan file beberapa Bot dari Downloads, dengan semua bagian tiap Bot tetap bersama, lalu buka ini lagi. Atau pilih file satu Bot, semua bagiannya sekaligus, dengan tombol di bawah.",
+  "grokMove.notRead": "Tidak dibaca: beberapa file ekspor di Downloads tidak bisa dibaca sekaligus (terlalu banyak file, ada yang lebih dari 4 MB, atau ada yang tidak bisa dibuka), jadi Bot yang ditemukan mungkin kehilangan satu bagian dan belum bisa dipindahkan dari sini. Keluarkan file yang disebut di sini dari Downloads, atau file beberapa Bot jika terlalu banyak, dengan semua bagian tiap Bot tetap bersama, lalu buka ini lagi. Atau pilih file satu Bot, semua bagiannya sekaligus, dengan tombol di bawah.",
   "grokMove.popup.body": "Bawa Bot Anda ke sini, beserta skill, rutinitas, dan memorinya.",
   "grokMove.popup.start": "Mulai",
   "grokMove.count.skills": "Skill",

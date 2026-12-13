@@ -114,6 +114,18 @@ describe("what the desktop app finds about Grok Bot", () => {
     expect(big.skipped).toEqual(["grok-bot-export-x-0.json"]);
   });
 
+  it("names an export file over the size cap, or one that can't be read, as unread too", () => {
+    const { home, put } = fixtureHome();
+    utimesSync(put("Downloads/grok-bot-export-x-0.json", "x".repeat(4 * 1024 * 1024 + 1)), new Date(1_000), new Date(1_000));
+    utimesSync(put("Downloads/grok-bot-export-x-1.json", "part 2"), new Date(2_000), new Date(2_000));
+    const locked = put("Downloads/grok-bot-export-x-2.json", "part 3");
+    utimesSync(locked, new Date(3_000), new Date(3_000));
+    const machine = machineAt(home);
+    const look = lookForGrokBot({ ...machine, fs: { ...machine.fs, read: (path, ...rest) => (path === locked ? null : machine.fs.read(path, ...rest)) } });
+    expect(look.files.map((file) => file.name)).toEqual(["grok-bot-export-x-1.json"]);
+    expect(look.skipped).toEqual(["grok-bot-export-x-2.json", "grok-bot-export-x-0.json"]);
+  });
+
   it("deletes an old Cursor sign-in, and minds nothing when there is none", () => {
     const { home, put } = fixtureHome();
     const token = put("data/cursor-session.json", SECRET);

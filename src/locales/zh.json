@@ -8679,7 +8679,7 @@
   "grokMove.error.credentials": "这里面有密码或密钥，所以没有读取任何内容：{keys}。请让 Bot 去掉它们重新写一次。",
   "grokMove.error.newerVersion": "这是为更新的 OpenMausBot 写的。请先更新应用，然后重试。",
   "grokMove.error.unusable": "无法把它变成机器人。请让 Bot 重新写一次。",
-  "grokMove.notRead": "未读取：“下载”中的导出文件太多，无法一次读取，所以找到的 Bot 可能缺少一部分，暂时无法从这里迁移。请把部分 Bot 的文件移出“下载”，每个 Bot 的所有部分要放在一起，再重新打开这里。或用下方按钮一次选择同一个 Bot 的所有部分文件。",
+  "grokMove.notRead": "未读取：“下载”中有些导出文件无法一次读取（文件太多、有文件超过 4 MB，或有文件无法打开），所以找到的 Bot 可能缺少一部分，暂时无法从这里迁移。请把这里列出的文件移出“下载”，文件太多时则移出部分 Bot 的文件，每个 Bot 的所有部分要放在一起，再重新打开这里。或用下方按钮一次选择同一个 Bot 的所有部分文件。",
   "grokMove.popup.body": "把你的 Bot 连同技能、例行任务和记忆一起带过来。",
   "grokMove.popup.start": "开始吧",
   "grokMove.count.skills": "技能",
