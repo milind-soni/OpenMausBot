@@ -129,6 +129,9 @@ const SUPPORT: AcpSupport = {
   resolveModels: (env, config) => resolveDevinModels(env, config),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
+  // The Devin CLI keeps the MCP connections it opened first, so a bearer that changed with the turn is answered
+  // "unauthorized" on every agents tool until the process is replaced.
+  restartOnMcpChange: true,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },
   modelVariants: true,
   pickAuthMethod: devinAuthMethod,

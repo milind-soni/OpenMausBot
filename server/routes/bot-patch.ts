@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
@@ -49,6 +50,7 @@ import { localComputerAllowed } from "../local-routing.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { MAX_CONCURRENT_BOT_THREADS } from "../bot-thread-limits.ts";
 
 export interface BotPatchRouteDeps {
   store: Store;
@@ -103,6 +105,8 @@ export interface BotPatchRouteDeps {
   /** A bot's model changed, from `before` to `after`, seen in `threadId` (host/no-terminal.ts says there what it takes away). */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
   vpsServerSwitched?(bot: BotRecord): void;
+  /** A bot's own thread limit changed: messages queued for a slot may start now. */
+  threadLimitChanged?(): void;
 }
 
 export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
@@ -396,8 +400,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         } else {
           const parsed = parseConnectorTools(body.connectorTools);
           if (!parsed.ok) return json(res, 400, { error: parsed.error });
+          // A grant the bot already holds stays, so an app disconnected since then cannot block other edits.
+          const changed = Object.fromEntries(Object.entries(parsed.grants)
+            .filter(([slug, grant]) => !isDeepStrictEqual(existingBot?.connectorTools?.[slug], grant)));
           // An unreachable backend never blocks the patch: the call-time check stays the authority.
-          const semantic = await composio.validateConnectorGrants(cfg, parsed.grants);
+          const semantic = await composio.validateConnectorGrants(cfg, changed);
           if (semantic) return json(res, 400, { error: semantic });
           patch.connectorTools = parsed.grants;
         }
@@ -405,6 +412,13 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.parkDirectMessages !== undefined) {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;
+      }
+      if (body.maxThreads !== undefined) {
+        const own = body.maxThreads;
+        if (own !== null && !(Number.isInteger(own) && own >= 1 && own <= MAX_CONCURRENT_BOT_THREADS)) {
+          return json(res, 400, { error: `maxThreads must be a whole number from 1 to ${MAX_CONCURRENT_BOT_THREADS}, or null` });
+        }
+        patch.maxThreads = own ?? undefined;
       }
       // Omitted keeps the selection; null restores all enabled servers; [] mounts none.
       let requestedMcpServers = existingBot?.mcpServers;
@@ -853,6 +867,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.applyToAllThreads === true && requestedApprovalMode !== "custom") store.setAllThreadApprovalMode(bot.id, requestedApprovalMode);
       if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (body.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
+      if (body.maxThreads !== undefined) deps.threadLimitChanged?.();
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
       if (normalizedSelection && movedTask) store.patchTask(bot.id, movedTask.threadId, { modelSelection: undefined,
         ...hostedModels?.resetTask(movedTask.modelSelection, normalizedSelection) });

@@ -195,7 +195,14 @@ async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infe
   if (!bytes) return { status: 413, body: { error: "the part runs past the file's size", received: held } };
   if (bytes.length || size === 0) {
     const handle = await open(partial, "a", 0o600);
-    try { await handle.write(bytes); } finally { await handle.close(); }
+    try {
+      let written = 0;
+      while (written < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, written, bytes.length - written);
+        if (bytesWritten <= 0) throw new Error("file write made no progress");
+        written += bytesWritten;
+      }
+    } finally { await handle.close(); }
   }
   const received = held + bytes.length;
   if (received < size) return { status: 200, body: { received } };

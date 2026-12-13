@@ -105,10 +105,8 @@ describe("the MCP link on My Cloud", () => {
     await move.end();
     writeFileSync(keyFile!, `${SECRET}\n`);
     make();
-    await new Promise((soon) => setImmediate(soon));
-    await new Promise((soon) => setImmediate(soon));
+    await vi.waitFor(() => expect(existsSync(keyFile!)).toBe(false));
     expect(dials, "a kept secret of an ended link never attaches").toHaveLength(2);
-    expect(existsSync(keyFile!)).toBe(false);
   });
 
   it("lets go of a handed-over link for the computer its bots went home to, without ending its address", async () => {

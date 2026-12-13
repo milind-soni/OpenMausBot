@@ -8,6 +8,8 @@ vi.mock("electron", () => ({
 import { readFileSync } from "node:fs";
 import nativeText from "./native-text.cjs";
 import { buildApplicationMenu } from "./menu.mjs";
+import { installPlacePage } from "./place-page.mjs";
+import { placeRowsKey } from "./server-menu-places.mjs";
 
 describe("buildApplicationMenu", () => {
   const originalPlatform = process.platform;
@@ -44,6 +46,73 @@ describe("buildApplicationMenu", () => {
     expect(items.find(entry => entry.label === "Mac mini — mac-mini.tail1f3f14.ts.net")).toMatchObject({ checked: true });
     items.find(entry => entry.label.startsWith("Work")).click();
     expect(onSwitch).toHaveBeenCalledWith("e1");
+  });
+
+  it("builds the Server list from the window's own places, the tabs' list: the same places in the same order, each opened by its id", () => {
+    const onSwitch = vi.fn();
+    const saved = [{ id: "studio", name: "Studio", origin: "https://studio.example.test" }, { id: "vps", name: "Office", origin: "http://10.0.0.4:8799" }];
+    const places = [
+      { id: "local", name: "This computer", kind: "computer", opens: true, active: true },
+      { id: "profile:work", name: "Work", kind: "computer", named: true, opens: true },
+      { id: "vps", name: "Office", kind: "server", opens: true },
+      { id: "studio", name: "Studio", kind: "cloud", opens: true },
+      { id: "pending:c-new", name: "New Cloud", kind: "cloud", opens: true },
+      { id: "signed-in:s-mini", name: "Mac mini", kind: "server", opens: false },
+      { id: "other", name: "Their Cloud", kind: "cloud", opens: true, group: "acct-2" },
+    ];
+    const items = build("darwin", { environments: saved, activeId: "local", places, onSwitch, sublabels: { studio: "Always on" } }).find(entry => entry.label === "Server").submenu;
+    const list = items.slice(0, items.findIndex(entry => entry.id === "organization-sign-in") - 1);
+    expect(list.map(entry => (entry.type === "separator" ? "—" : `${entry.label}${entry.checked ? " ✓" : ""}`))).toEqual([
+      "This computer ✓", "Work", "Office — 10.0.0.4:8799", "Studio — Always on", "New Cloud", "—", "Their Cloud"]);
+    expect(list.filter(entry => entry.type !== "separator").every(entry => entry.type === "radio")).toBe(true);
+    list.find(entry => entry.label === "Work").click();
+    list.find(entry => entry.label === "New Cloud").click();
+    expect(onSwitch.mock.calls).toEqual([["profile:work"], ["pending:c-new"]]);
+    const noLocal = build("darwin", { environments: saved, activeId: "vps", places, localPlace: false }).find(entry => entry.label === "Server").submenu;
+    expect(noLocal[0].label, "This computer is left out where it is no place of its own; a workspace of its own stays").toBe("Work");
+  });
+
+  it("a workspace saved by its folder, which the tabs don't list, stays on the Server list after This computer's, checked while it is on screen", () => {
+    const onSwitch = vi.fn();
+    const saved = [{ id: "second", kind: "local", name: "Second", dataDir: "/tmp/x" }, { id: "studio", name: "Studio", origin: "https://studio.example.test" }];
+    const places = [
+      { id: "local", name: "This computer", kind: "computer", opens: true },
+      { id: "profile:work", name: "Work", kind: "computer", named: true, opens: true },
+      { id: "studio", name: "Studio", kind: "cloud", opens: true },
+    ];
+    const rows = (input) => build("darwin", input).find(entry => entry.label === "Server").submenu.filter(entry => entry.type === "radio").map(entry => `${entry.label}${entry.checked ? " ✓" : ""}`);
+    expect(rows({ environments: saved, activeId: "second", places, onSwitch })).toEqual(["This computer", "Work", "Second — /tmp/x ✓", "Studio — studio.example.test"]);
+    const items = build("darwin", { environments: saved, activeId: "second", places, onSwitch }).find(entry => entry.label === "Server").submenu;
+    items.find(entry => entry.label?.startsWith("Second")).click();
+    expect(onSwitch).toHaveBeenCalledWith("second");
+    expect(rows({ environments: saved, activeId: "studio", places: places.map(place => (place.id === "studio" ? { ...place, active: true } : place)) })).toEqual(["This computer", "Work", "Second — /tmp/x", "Studio — studio.example.test ✓"]);
+    expect(rows({ environments: saved, activeId: "second", places: places.slice(2), localPlace: false }), "first when This computer isn't listed").toEqual(["Second — /tmp/x ✓", "Studio — studio.example.test"]);
+    expect(rows({ environments: [saved[1]], activeId: "local", places: places.map(place => (place.id === "local" ? { ...place, active: true } : place)) })).toEqual(["This computer ✓", "Work", "Studio — studio.example.test"]);
+  });
+
+  it("the Server list is built again only when a row it shows changes: not for a Cloud's setup progress, a switch under way or a place it doesn't list", () => {
+    const places = [{ id: "local", name: "This computer", kind: "computer", opens: true, active: true }, { id: "pending:c1", name: "New", kind: "cloud", opens: true, progress: 0.2 }, { id: "signed-in:s", name: "Mini", kind: "server", opens: false }];
+    const key = placeRowsKey(places);
+    expect(placeRowsKey(places.map(place => (place.progress === undefined ? place : { ...place, progress: 0.6, settling: "Ada" }))), "progress").toBe(key);
+    expect(placeRowsKey(places.map(place => (place.opens ? place : { ...place, offline: true }))), "a place the list doesn't show").toBe(key);
+    expect(placeRowsKey(places.map(place => (place.id === "local" ? { ...place, attention: true } : place))), "a dot the list doesn't show").toBe(key);
+    expect(placeRowsKey(places.map(place => ({ ...place, active: place.id === "pending:c1" || undefined }))), "another place on screen").not.toBe(key);
+    expect(placeRowsKey(places.map(place => (place.id === "pending:c1" ? { ...place, name: "Renamed" } : place))), "a new name").not.toBe(key);
+    expect(placeRowsKey(places.slice(0, 1)), "a place gone").not.toBe(key);
+    expect(placeRowsKey([...places, { id: "other", name: "Theirs", kind: "cloud", opens: true, group: "acct-2" }]), "a place come").not.toBe(key);
+  });
+
+  it("once My Cloud is home, the Server list is the window's other places, with Back to My Cloud for home", () => {
+    const onSwitch = vi.fn();
+    const saved = [{ id: "home", name: "My Cloud", origin: "https://home.example.test" }, { id: "vps", name: "Office", origin: "https://office.example.test" }];
+    const places = [{ id: "profile:mac", name: "This computer", kind: "computer", opens: true }, { id: "home", name: "My Cloud", kind: "cloud", opens: true, active: true }, { id: "vps", name: "Office", kind: "server", opens: true }];
+    const home = { origin: "https://home.example.test", onBack: vi.fn() };
+    const items = build("darwin", { environments: saved, activeId: "home", places, onSwitch, home }).find(entry => entry.label === "Server").submenu;
+    expect(items.filter(entry => entry.type === "radio").map(entry => entry.label)).toEqual(["This computer", "Office — office.example.test"]);
+    items.find(entry => entry.label?.startsWith("Office")).click();
+    expect(onSwitch).toHaveBeenCalledWith("vps");
+    const alone = build("darwin", { environments: [saved[0]], activeId: "home", places: [places[1]], home });
+    expect(alone.some(entry => entry.label === "Server"), "home alone: nothing to switch to").toBe(false);
   });
 
   it.each(["darwin", "linux", "win32"])("offers Open at Login on %s, in the app menu on macOS and the File menu elsewhere", (platform) => {
@@ -194,7 +263,8 @@ describe("buildApplicationMenu", () => {
     },
   };
   ELECTRON_DEFAULTS.linux = ELECTRON_DEFAULTS.win32;
-  const roles = (items) => items.filter((item) => item.visible !== false).map((item) => (item.type === "separator" ? "-" : item.submenu ? roles(item.submenu) : item.role));
+  // Reload, Developer Tools and zoom are the place page's own items (id: the role they stand in for), not roles.
+  const roles = (items) => items.filter((item) => item.visible !== false).map((item) => (item.type === "separator" ? "-" : item.submenu ? roles(item.submenu) : item.role ?? item.id));
   const labelled = (items) => items.flatMap((item) => (item.type === "separator" ? [] : [item, ...(item.submenu ? labelled(item.submenu) : [])]));
 
   it.each(["darwin", "win32", "linux"])("writes out Electron's own role menus on %s, each item with a label", (platform) => {
@@ -210,9 +280,38 @@ describe("buildApplicationMenu", () => {
 
   it.each([["win32", true], ["linux", true], ["darwin", false]])("zooms in with Ctrl+= too on %s, without a second visible Zoom In", (platform, extra) => {
     const view = build(platform).find((entry) => entry.role === "viewMenu").submenu;
-    const zoomIn = view.filter((entry) => entry.role === "zoomIn");
-    expect(zoomIn.filter((entry) => entry.visible !== false)).toEqual([{ role: "zoomIn", label: "Zoom In" }]);
-    expect(zoomIn.filter((entry) => entry.accelerator === "CommandOrControl+=")).toEqual(extra ? [{ role: "zoomIn", label: "Zoom In", accelerator: "CommandOrControl+=", visible: false }] : []);
+    const zoomIn = view.filter((entry) => entry.label === "Zoom In").map(({ click, ...entry }) => ({ ...entry, click: typeof click }));
+    expect(zoomIn.filter((entry) => entry.visible !== false)).toEqual([{ id: "zoomIn", label: "Zoom In", accelerator: "CommandOrControl+Plus", click: "function" }]);
+    expect(zoomIn.filter((entry) => entry.accelerator === "CommandOrControl+=")).toEqual(extra ? [{ id: "zoomInEquals", label: "Zoom In", accelerator: "CommandOrControl+=", click: "function", visible: false }] : []);
+  });
+
+  // Electron 43's role accelerators (menu-item-roles.ts), kept on the items that replaced the roles.
+  it.each([["darwin", "Alt+Command+I"], ["win32", "Ctrl+Shift+I"], ["linux", "Ctrl+Shift+I"]])("keeps each page command's role key on %s", (platform, devTools) => {
+    const view = build(platform).find((entry) => entry.role === "viewMenu").submenu.filter((entry) => entry.visible !== false && entry.id);
+    expect(Object.fromEntries(view.map((entry) => [entry.id, entry.accelerator]))).toEqual({ reload: "CmdOrCtrl+R", forceReload: "Shift+CmdOrCtrl+R",
+      toggleDevTools: devTools, resetZoom: "CommandOrControl+0", zoomIn: "CommandOrControl+Plus", zoomOut: "CommandOrControl+-" });
+    expect(view.filter((entry) => entry.role)).toEqual([]);
+  });
+
+  it("acts on the page place-page.mjs names: the focused page, or for reload and DevTools the page a focused DevTools inspects", () => {
+    const page = { zoomLevel: 1, reload: vi.fn(), reloadIgnoringCache: vi.fn(), toggleDevTools: vi.fn() };
+    const devTools = { zoomLevel: 2 };
+    page.devToolsWebContents = devTools;
+    let focused = page;
+    installPlacePage({ window: () => null, webContents: { getFocusedWebContents: () => focused, getAllWebContents: () => [page, devTools] } });
+    const view = Object.fromEntries(build("darwin").find((entry) => entry.role === "viewMenu").submenu.filter((entry) => entry.id).map((entry) => [entry.id, entry]));
+    view.zoomIn.click(); view.zoomIn.click(); view.zoomOut.click();
+    expect(page.zoomLevel).toBe(1.5);
+    view.resetZoom.click();
+    expect(page.zoomLevel).toBe(0);
+    focused = devTools;
+    view.reload.click(); view.forceReload.click(); view.toggleDevTools.click(); view.zoomIn.click();
+    expect([page.reload, page.reloadIgnoringCache, page.toggleDevTools].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+    expect([page.zoomLevel, devTools.zoomLevel]).toEqual([0, 2.5]);
+    focused = null;
+    view.reload.click(); view.zoomIn.click();
+    expect(page.reload).toHaveBeenCalledOnce();
+    installPlacePage({ window: () => null });
   });
 
   it("keeps Electron's English labels for every role item in English", () => {
@@ -222,7 +321,7 @@ describe("buildApplicationMenu", () => {
       toggleDevTools: "Toggle Developer Tools", resetZoom: "Actual Size", zoomIn: "Zoom In", zoomOut: "Zoom Out", togglefullscreen: "Toggle Full Screen",
       minimize: "Minimize", zoom: "Zoom", front: "Bring All to Front", about: "About OpenMausBot", hide: "Hide OpenMausBot", hideOthers: "Hide Others",
       unhide: "Show All", quit: "Quit OpenMausBot" };
-    for (const item of labelled(build("darwin")).filter((entry) => entry.role && !entry.role.endsWith("Menu"))) expect(item.label, item.role).toBe(english[item.role]);
+    for (const item of labelled(build("darwin")).filter((entry) => (entry.role ? !entry.role.endsWith("Menu") : Object.hasOwn(english, entry.id ?? "")))) expect(item.label, item.role ?? item.id).toBe(english[item.role ?? item.id]);
     expect(build("win32")[0].submenu[0].label).toBe("Exit");
     expect(build("linux")[0].submenu[0].label).toBe("Quit");
     expect(build("linux").find((entry) => entry.role === "windowMenu").submenu.at(-1).label).toBe("Close");
