@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HandoffView } from "../coordinator.ts";
-import { automaticRecoveryBackup, retryThreadPreview, retryThreadPreviewText } from "./retry-preview.ts";
+import { automaticRecoveryBackup, retriedTurnWorksInFolder, retryThreadPreview, retryThreadPreviewText } from "./retry-preview.ts";
 
 const chief = { id: "chief", name: "Clive", modelSelection: { instanceId: "claude", model: "chief-model" } };
 const bot = { id: "backend", name: "Backend", modelSelection: { instanceId: "claude", model: "bot-model" } };
@@ -18,7 +18,7 @@ function fixture(over: Partial<Parameters<typeof retryThreadPreview>[0]> = {}) {
   };
   const coordinator = { inThread: () => [assignment], node: (id: string) => id === parent.id ? parent : undefined };
   return retryThreadPreview({ chief: chief as never, bot: bot as never, task: task as never, store: store as never, coordinator: coordinator as never,
-    retryRefusal: null, hold: null, canCoordinate: true, atCapacity: false, groupTurnActive: false, modelFallback: null, failover: null, automaticRecovery: null, ...over });
+    retryRefusal: null, hold: null, canCoordinate: true, atCapacity: false, groupTurnActive: false, modelFallback: null, failover: null, automaticRecovery: null, answersQuestion: null, ...over });
 }
 
 describe("retry_thread dry-run preview", () => {
@@ -48,6 +48,21 @@ describe("retry_thread dry-run preview", () => {
     expect(preview.requesterIndependence).toMatchObject({ selected: false, originalRequesterRequired: true });
     expect(preview.implementationAttemptLedger.realRetryEffect).toContain("creates a new assignment under the current Chief turn");
     expect(preview.linkage.recovery).toEqual({ replacesTask: false, recreatesRequester: false, restoresOriginalAssignment: false });
+  });
+
+  it("says a retry that answers another thread's waiting question starts no assignment and leaves the failed run unresolved", () => {
+    const preview = fixture({ answersQuestion: { threadId: "backend-other", question: "Which invoice month?" } });
+    expect(preview.questionRouting).toEqual({ answers: { threadId: "backend-other", question: "Which invoice month?" } });
+    expect(preview.eligibility.action).toBe("request");
+    expect(preview.implementationAttemptLedger.realRetryEffect).toContain("answers the question Backend waits on in thread backend-other");
+    expect(preview.implementationAttemptLedger.realRetryEffect).toContain("gets no new assignment and its failed run stays unresolved");
+    expect(preview.requesterIndependence.result).toContain("no result resumes this Chief from this thread");
+    expect(retryThreadPreviewText(preview)).toContain('Routing warning: a real retry answers the question Backend waits on in thread backend-other ("Which invoice month?")');
+    expect(fixture({ answersQuestion: { threadId: "backend-other", question: "Which invoice month?" }, canCoordinate: false }).questionRouting.answers,
+      "a retry that does not re-ask from the Chief's turn routes nowhere").toBeNull();
+    expect(fixture({ answersQuestion: { threadId: "backend-other", question: "Which invoice month?" },
+      coordinator: { inThread: () => [{ ...assignment, mode: "consult" }], node: (id: string) => id === parent.id ? parent : undefined } as never }).questionRouting.answers,
+      "nor does a retry of a question it asked as a consult").toBeNull();
   });
 
   it("reports an unavailable requester while selecting an independent target-thread turn", () => {
@@ -132,5 +147,21 @@ describe("automaticRecoveryBackup", () => {
     expect(automaticRecoveryBackup({ ...gates, enabled: () => false })).toBeNull();
     expect(automaticRecoveryBackup({ ...gates, refused: () => "The backup AI is unavailable." })).toBeNull();
     expect(automaticRecoveryBackup({ ...gates, switchCheck: () => ({ ok: false as const }) })).toBeNull();
+  });
+});
+
+describe("retriedTurnWorksInFolder", () => {
+  const unpinned = { pinned: undefined, keepsSession: false, pinsFolder: true, privateOnly: false };
+
+  it("counts the folder a turn pins as it starts, and the one the thread already pinned", () => {
+    expect(retriedTurnWorksInFolder(unpinned)).toBe(true);
+    expect(retriedTurnWorksInFolder({ ...unpinned, pinned: "/work/project" })).toBe(true);
+    expect(retriedTurnWorksInFolder({ ...unpinned, pinned: null }), "a thread that pinned none works in none").toBe(false);
+  });
+
+  it("leaves a thread with a session to keep, an AI that works in no files, and a guest's own workspace alone", () => {
+    expect(retriedTurnWorksInFolder({ ...unpinned, keepsSession: true })).toBe(false);
+    expect(retriedTurnWorksInFolder({ ...unpinned, pinsFolder: false })).toBe(false);
+    expect(retriedTurnWorksInFolder({ ...unpinned, keepsSession: true, privateOnly: true }), "a guest's conversation pins its own workspace").toBe(true);
   });
 });

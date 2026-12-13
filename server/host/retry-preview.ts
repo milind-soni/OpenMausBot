@@ -7,6 +7,14 @@ import { sameModelSelection } from "../../shared/thread-model.ts";
 
 export type RetryModelFallbackReason = ThreadModelFallback | "limit-failover";
 
+/** Whether the retried turn would work in a folder: the one the thread pinned (`null` none, `undefined` not pinned yet),
+ * or the one it pins as it starts — its own workspace for a Cloud guest's or the Bot API's conversation, else the bot's
+ * folder or that workspace while no engine session is kept, and only for an AI that works in files. */
+export function retriedTurnWorksInFolder(input: { pinned: string | null | undefined; keepsSession: boolean; pinsFolder: boolean; privateOnly: boolean }): boolean {
+  if (input.pinned !== undefined) return Boolean(input.pinned);
+  return input.pinsFolder && (input.privateOnly || !input.keepsSession);
+}
+
 export function automaticRecoveryBackup(input: {
   selection: ModelSelection | null | undefined;
   backups: readonly ModelSelection[];
@@ -60,6 +68,7 @@ export interface RetryThreadPreview {
     realRetryEffect: string;
   };
   dryRunEffects: { resumesTurn: false; consumesAttempt: false; resetsCounters: false; changesConfiguration: false; writesTask: false };
+  questionRouting: { answers: { threadId: string; question: string } | null };
 }
 
 export function retryThreadPreview(input: {
@@ -76,6 +85,8 @@ export function retryThreadPreview(input: {
   modelFallback: { reason: ThreadModelFallback; selection: ModelSelection } | null;
   failover: LimitFailover | null;
   automaticRecovery: ModelSelection | null;
+  /** The question a real retry would answer instead of starting new work, or null. */
+  answersQuestion: { threadId: string; question: string } | null;
 }): RetryThreadPreview {
   const { chief, bot, task, store, coordinator } = input;
   const assignments = coordinator.inThread(task.threadId);
@@ -87,14 +98,17 @@ export function retryThreadPreview(input: {
   const resumesRequester = input.canCoordinate && failedRequester === chief.id;
   const queued = !resumesRequester && (input.atCapacity || input.groupTurnActive);
   const action = resumesRequester ? "request" : queued ? "queued" : "turn";
+  const answersQuestion = resumesRequester && latest?.mode !== "consult" ? input.answersQuestion : null;
   const selection = structuredClone(task.modelSelection ?? bot.modelSelection);
   const failoverRestores = input.failover && sameModelSelection(selection, input.failover.to) ? input.failover : null;
   const fallbackRisk = input.modelFallback ?? (failoverRestores ? { reason: "limit-failover" as const, selection: structuredClone(failoverRestores.from) } : null);
   const automaticRecovery = input.automaticRecovery ? { selection: structuredClone(input.automaticRecovery) } : null;
   const refusal = input.retryRefusal ?? input.hold;
-  const realRetryEffect = resumesRequester
-    ? "A real retry creates a new assignment under the current Chief turn; dispatch records executions on that assignment. The failed assignment's executions and restarts stay unchanged."
-    : "A real retry starts a new direct orchestration root in the same conversation. The failed assignment's executions and restarts stay unchanged.";
+  const realRetryEffect = answersQuestion
+    ? `A real retry answers the question ${bot.name} waits on in thread ${answersQuestion.threadId} instead: that thread carries on, this thread gets no new assignment and its failed run stays unresolved. The failed assignment's executions and restarts stay unchanged.`
+    : resumesRequester
+      ? "A real retry creates a new assignment under the current Chief turn; dispatch records executions on that assignment. The failed assignment's executions and restarts stay unchanged."
+      : "A real retry starts a new direct orchestration root in the same conversation. The failed assignment's executions and restarts stay unchanged.";
   return {
     dryRun: true,
     target: { botId: bot.id, botName: bot.name, threadId: task.threadId, taskTitle: task.title },
@@ -119,13 +133,16 @@ export function retryThreadPreview(input: {
       recovery: { replacesTask: false, recreatesRequester: false, restoresOriginalAssignment: false },
     },
     eligibility: { eligible: refusal === null, refusal, preflightOnly: true, action },
+    questionRouting: { answers: answersQuestion },
     requesterIndependence: {
       supported: true,
       selected: !resumesRequester,
       originalRequesterRequired: resumesRequester,
-      result: resumesRequester
-        ? "This call re-asks from the current Chief turn so the result resumes that Chief. It does not restore the original requester or parent assignment."
-        : "The target thread runs without the original requester. Its result stays in the target thread and does not wake the original requester.",
+      result: answersQuestion
+        ? "This call answers a waiting question instead of re-asking here, so no new assignment is created and no result resumes this Chief from this thread."
+        : resumesRequester
+          ? "This call re-asks from the current Chief turn so the result resumes that Chief. It does not restore the original requester or parent assignment."
+          : "The target thread runs without the original requester. Its result stays in the target thread and does not wake the original requester.",
     },
     orchestrationRetry: { operation: "retry_thread", dryRunConsumed: 0, resetsLimits: false },
     implementationAttemptLedger: {
@@ -141,7 +158,7 @@ export function retryThreadPreview(input: {
 }
 
 export function retryThreadPreviewText(preview: RetryThreadPreview): string {
-  const { target, modelPin, linkage, eligibility, requesterIndependence, implementationAttemptLedger } = preview;
+  const { target, modelPin, linkage, eligibility, requesterIndependence, implementationAttemptLedger, questionRouting } = preview;
   const model = [modelPin.selection.instanceId, modelPin.selection.model, modelPin.selection.effort, modelPin.selection.variant].filter(Boolean).join(" / ");
   const assignment = linkage.assignment
     ? `${linkage.assignment.id} (root ${linkage.assignment.rootId}, parent ${linkage.assignment.parentId ?? "none"}, ${linkage.assignment.status}, ${linkage.assignment.mode}, reply ${linkage.assignment.reply})`
@@ -162,6 +179,7 @@ export function retryThreadPreviewText(preview: RetryThreadPreview): string {
     `Requester independence: ${requesterIndependence.result}`,
     "Recovery boundary: retry keeps the same task, conversation and files; it does not replace the task, recreate a missing requester, or restore the original assignment linkage.",
   ];
+  if (questionRouting.answers) lines.push(`Routing warning: a real retry answers the question ${target.botName} waits on in thread ${questionRouting.answers.threadId} ("${questionRouting.answers.question}") instead of starting this thread: that thread carries on, this thread gets no new assignment and its failed run stays unresolved. The preview answered nothing.`);
   if (modelPin.fallbackRisk) lines.splice(3, 0, modelPin.fallbackRisk.reason === "limit-failover"
     ? `Model warning: a real turn may restore ${modelPin.fallbackRisk.selection.instanceId} / ${modelPin.fallbackRisk.selection.model} from this thread's recorded limit failover. The preview did not restore it or clear the record.`
     : `Model warning: a real turn currently gives way to ${modelPin.fallbackRisk.selection.instanceId} / ${modelPin.fallbackRisk.selection.model} because the thread pin is ${modelPin.fallbackRisk.reason}. The preview did not apply or save that fallback.`);

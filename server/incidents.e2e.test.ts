@@ -107,6 +107,9 @@ it("reports a crashed run to the Chief, who retries it from the incidents thread
         const { updatedAt: _updatedAt, ...record } = task;
         return record;
       }) }));
+    // The fake CLI dumps its prompt before the server persists the Chief's session cursor: the baseline waits for that write.
+    await expect.poll(() => Object.keys(readRegistry(dataDir).bots
+      .find((bot: any) => bot.id === chief.id)?.tasks?.find((task: any) => task.threadId === incidents.threadId)?.resumeCursors ?? {}).length, { timeout: 20_000 }).toBeGreaterThan(0);
     const registryBefore = registryOutsideCallerActivity();
     const preview = await api("POST", "/api/internal/retry-thread", { ...retry, dryRun: true }, token, 200);
     expect(preview).toMatchObject({ dryRun: true, preview: {

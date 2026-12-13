@@ -133,6 +133,21 @@ describe("an answer passed on by another bot", () => {
     expect(w.answeredNodes.map((one) => one.text)).toEqual(["Excel"]);
   });
 
+  it("says which question a message would answer without answering it, and names none that only the person settles", () => {
+    const w = world();
+    const node = parked(w);
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    expect(w.routing.answersInstead({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, threadId: "other-work" }))
+      .toEqual({ threadId: "work", question: "Welche Formulierung?" });
+    expect(w.routing.answersInstead({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, threadId: "other-work", selected: true })).toBeUndefined();
+    expect(w.answeredNodes).toEqual([]);
+    expect(w.rows("inbox")).toEqual([]);
+    expect(w.rows("work")[0]!.card?.answered).toBeUndefined();
+    const theirs = world();
+    const onlyPerson = parked(theirs, { question: "Which email account should be connected — Gmail or another provider?" });
+    expect(theirs.routing.answersInstead({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root", carrying: [onlyPerson.id] } as HandoffView, target: DACHS })).toBeUndefined();
+  });
+
   it("takes the requester's message to the thread its earlier work waits in as the answer, in a later turn and unnamed", async () => {
     const w = world();
     const node = parked(w);

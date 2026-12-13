@@ -1,5 +1,5 @@
 import { chosenBackups } from "../automatic-recovery.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -259,6 +259,18 @@ describe("which AI carries on while one is limited", () => {
       "limit takeover: Kai (kai) on codex/gpt-6 (engine) passed over backup kimi/auto: not-ready (not read yet)",
       "limit takeover: Kai (kai) on codex/gpt-6 (engine) passed over backup claude/claude-opus-5-5: probe-timed-out",
     ]);
+  });
+
+  it("weighs a dry run's backups without clearing a hold that has run out", () => {
+    const dir = freshDir(), holds = join(dir, "limit-takeover-holds.json");
+    const { instance, now } = takeover({ chosen: () => [on("claude", "claude-opus-5-5")] }, dir);
+    instance.holdModel(on("claude", "claude-opus-5-5"), "model");
+    now.at = NOW + MODEL_HOLD_MS + 1;
+    const saved = readFileSync(holds, "utf8");
+    expect(instance.previewBackups("kai", on("codex", "gpt-6")).backups, "a hold that has run out holds nothing").toEqual([on("claude", "claude-opus-5-5")]);
+    expect(readFileSync(holds, "utf8"), "the dry run clears and saves nothing").toBe(saved);
+    expect(instance.weighBackups("kai", on("codex", "gpt-6")).backups).toEqual([on("claude", "claude-opus-5-5")]);
+    expect(readFileSync(holds, "utf8"), "a real turn's weighing clears it").not.toBe(saved);
   });
 });
 

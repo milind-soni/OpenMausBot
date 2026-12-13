@@ -144,6 +144,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return null;
   };
 
+  /** The same answer for a dry run: a hold that has run out counts as none, and stays kept and unsaved. */
+  const modelHeldReadOnly = (selection: ModelSelection): ModelHold | null => {
+    const held = heldModels.get(modelKey(selection));
+    return held && held.until > now() ? held : null;
+  };
+
   const holdModel = (selection: ModelSelection, scope: "model" | "credits", resetsAt?: number): void => {
     const at = now(), named = resetsAt !== undefined && resetsAt > at ? resetsAt : undefined;
     heldModels.set(modelKey(selection), { until: Math.min(named ?? at + UNNAMED_LIMIT_MS, at + MODEL_HOLD_MS), ...(named ? { resetsAt: named } : {}), scope });
@@ -175,12 +181,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     : engine.snapshot.state !== "available" ? engine.snapshot.reason ?? "unavailable"
     : deps.context.refusal?.(engine) ?? (statusSignedOut(engine) ? "signed out" : "not ready");
 
-  const skipped = (engines: TakeoverEngine[], current: TakeoverEngine, selection: ModelSelection, scope: TakeoverScope, approval?: ApprovalMode): Omit<SkippedBackup, "selection"> | null => {
+  const skipped = (engines: TakeoverEngine[], current: TakeoverEngine, selection: ModelSelection, scope: TakeoverScope, approval?: ApprovalMode, readOnly = false): Omit<SkippedBackup, "selection"> | null => {
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!engine) return { why: "not-configured" };
     if (!readyToRun(engine, deps.context)) return { why: "not-ready", detail: notReady(engine) };
     if (deps.blockedUntil(engine.instanceId, selection.model) !== null) return { why: "limited" };
-    if (modelHeld(selection) !== null) return { why: "model-held" };
+    if ((readOnly ? modelHeldReadOnly(selection) : modelHeld(selection)) !== null) return { why: "model-held" };
     if (engine.instanceId !== current.instanceId) {
       if (signedOutHeld(engine.instanceId)) return { why: "signed-out" };
       // Another sign-in to the same plan never carries a limit (that rotates accounts); it may stand in for one signed out.
@@ -199,7 +205,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
    * none, and no other AI is picked for it: with none usable the bot waits for the reset or a sign-in. `approval`: the thread's
    * level, when known. `chosen`: the backups to weigh instead of the bot's and the installation's. `skipped`: each backup
    * left out, and why. */
-  function weighBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
+  function weighBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[], readOnly = false): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
     const engines = deps.engines();
     const current = engines.find((engine) => engine.instanceId === from.instanceId);
     if (!current) return { backups: [], skipped: [] };
@@ -213,7 +219,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
         left.push({ selection: pick, why: scope === "signed-out" ? "signed-out" : "limited" });
         return;
       }
-      const why = skipped(engines, current, pick, scope, approval);
+      const why = skipped(engines, current, pick, scope, approval, readOnly);
       if (why) left.push({ selection: pick, ...why });
       else out.push(pick);
     };
@@ -222,6 +228,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     // The same AI's own default model may carry on for one model's limit or its credits, but only after the backups the person chose, in their order.
     if ((scope === "model" || scope === "credits") && picked.length) add({ instanceId: current.instanceId, model: current.models.default });
     return { backups: out, skipped: left };
+  }
+
+  /** The same backups a turn would weigh, for a dry run: nothing expired is cleared or saved. */
+  function previewBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
+    return weighBackups(botId, from, scope, approval, chosen, true);
   }
 
   function backups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): ModelSelection[] {
@@ -303,6 +314,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   return {
     backups,
     weighBackups,
+    previewBackups,
     passedOver,
     /** This model alone, held by its own limit; null when it is not. */
     modelHeld,

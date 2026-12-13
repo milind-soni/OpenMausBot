@@ -92,6 +92,30 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return requester?.botId === senderId && !requester.groupId && !ENDED.has(requester.status);
   };
 
+  /** The work a message names in its own `threadId`: handed on by its sender, not sent this turn, and reachable from the sender's conversation. */
+  const ownWork = (input: { sender: BotRecord; senderThreadId: string; threadId?: string; sentThisTurn?: ReadonlySet<string> }, node: HandoffView | undefined): node is HandoffView =>
+    node !== undefined && node.threadId === input.threadId && !input.sentThisTurn?.has(node.id) && handedOnBy(node, input.sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
+
+  /** The waiting question a message would answer instead of becoming new work, or undefined when it goes into none. */
+  function relayedTo(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; answers?: string;
+    threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string> }): Waiting | undefined {
+    const waiting = waitingOn(input.target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
+    return input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
+      : waiting.find((one) => one.node !== undefined && input.senderNode?.carrying?.includes(one.node.id) === true && (!input.selected || one.threadId === input.threadId))
+        ?? waiting.find((one) => ownWork(input, one.node) && (one.card !== undefined || !one.node.cards?.length));
+  }
+
+  /** A question in words only the person can answer; a wait on a card (a sign-in) is still settled from elsewhere. */
+  const onlyPersonAnswers = (pick: Waiting): boolean => personOnly(pick.question) && !pick.node?.cards?.length;
+
+  /** Read-only: the question a message would answer instead of becoming new work, or undefined when it goes into none, or
+   * into a question in words only the person can answer. */
+  function answersInstead(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; answers?: string;
+    threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string> }): { threadId: string; question: string } | undefined {
+    const pick = relayedTo(input);
+    return pick && !onlyPersonAnswers(pick) ? { threadId: pick.threadId, question: pick.question } : undefined;
+  }
+
   /** A bot's message goes into work the target already has instead of becoming new work. It answers a teammate's question
    * when it says so (`answers`: the assignment id the question's note names), when the sender's own turn was resumed with
    * that question, or when it goes to the thread (`threadId`) where work the sender handed on in an earlier turn waits on
@@ -102,20 +126,14 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
     threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
-    const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
-    const ownWork = (node: HandoffView | undefined): node is HandoffView => node !== undefined && node.threadId === input.threadId
-      && !input.sentThisTurn?.has(node.id) && handedOnBy(node, sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
-    const pick = input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
-      : waiting.find((one) => one.node !== undefined && input.senderNode?.carrying?.includes(one.node.id) === true && (!input.selected || one.threadId === input.threadId))
-        ?? waiting.find((one) => ownWork(one.node) && (one.card !== undefined || !one.node.cards?.length));
+    const pick = relayedTo(input);
     const refused = () => input.answers === undefined ? undefined : peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", instructionOnly: true,
       detail: `nothing of ${target.name}'s waits on an answer as ${input.answers}: it was answered or its work ended. Send it without answers if it still needs doing` });
-    // A question in words only the person can answer; a wait on a card (a sign-in) is still settled from elsewhere.
-    if (pick && personOnly(pick.question) && !pick.node?.cards?.length) {
+    if (pick && onlyPersonAnswers(pick)) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
-    if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
+    if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(input, node)));
     const by: Answerer = { kind: "bot", botId: sender.id };
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.
     if (!input.lends) deps.handedInUnproven(pick.threadId);
@@ -198,5 +216,5 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${question}" for the person; it carries on with your answer, and the person can still give their own in that thread` });
   }
 
-  return { notAsked, relay, answerForPerson, waitingForPerson };
+  return { notAsked, relay, answersInstead, answerForPerson, waitingForPerson };
 }
