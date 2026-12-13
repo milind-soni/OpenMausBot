@@ -32,7 +32,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
     try {
       const next = await api("/api/icloud-calendar") as ICloudCalendarStatus;
       if (changes.current !== seen || reads.current !== read) return;
-      if (next.state !== "connected" || next.account.connectedAt !== doneFor.current) setDone(null);
+      if (next.state !== "connected" || next.account?.connectedAt !== doneFor.current) setDone(null);
       setStatus(next);
       setLoadFailed(false);
     } catch { setLoadFailed(true); }
