@@ -117,14 +117,21 @@ describe("OpenCode Refresh", () => {
     expect(ids(await discoverOpenCodeModels(env, FAKE_CLI, { refresh: true, settleMs: 0 }))).toContain("venice/deepseek-v4-1-flash-uncensored");
   });
 
-  it("picks up the catalog OpenCode 2 refreshes itself, as it has no `models --refresh`", async () => {
+  it("discovers newly refreshed OpenCode 2 models and their efforts on the first refresh", async () => {
     const { env } = home(STALE, FRESH);
+    const added = "venice/deepseek-v4-1-flash-uncensored";
     env.FAKE_ACP_MODELS_LIST = "v2";
-    expect(ids(await discoverOpenCodeModels(env, FAKE_CLI))).not.toContain("venice/deepseek-v4-1-flash-uncensored");
+    env.FAKE_ACP_VARIANTS = JSON.stringify({
+      [added]: { currentValue: "low", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] },
+    });
+    expect(ids(await discoverOpenCodeModels(env, FAKE_CLI))).not.toContain(added);
     const rpc = join(env.HOME!, "rpc.jsonl");
     env.FAKE_ACP_RPC_APPEND_FILE = rpc;
     env.FAKE_ACP_SESSION_DELETE = "1";
-    expect(ids(await discoverOpenCodeModels(env, FAKE_CLI, { refresh: true, settleMs: 1_500 }))).toContain("venice/deepseek-v4-1-flash-uncensored");
+    const refreshed = await discoverOpenCodeModels(env, FAKE_CLI, { refresh: true, settleMs: 1_500 });
+    const model = refreshed.options.find(({ id }) => id === added);
+    expect(model).toBeDefined();
+    expect(model?.variants).toEqual([{ id: "low", label: "Low" }, { id: "high", label: "High" }]);
     const calls = readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; sessionId?: string });
     expect(calls.filter((call) => call.method === "session/delete").map((call) => call.sessionId).sort())
       .toEqual(["fake-acp-session", "fake-acp-session-2"]);
