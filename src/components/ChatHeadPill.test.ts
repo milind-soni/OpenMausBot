@@ -49,7 +49,9 @@ it("is two buttons in one pill: the face on its own disc opens the bot panel, th
   expect(classesOf(face)).toEqual(expect.arrayContaining(["rounded-full", "bg-ink/[0.06]", "focus-visible:outline-2", "motion-reduce:transition-none"]));
   const trigger = markup.match(/<button[^>]*aria-haspopup="menu"[^>]*>/)![0];
   expect(trigger).toContain('aria-label="Show Rooms&#x27;s conversations, Quarter numbers"');
-  expect(trigger).toContain('data-tour="bot-pill"');
+  expect(trigger).not.toContain("data-tour");
+  // The tour's "open its panel" step lights the whole pill, so the face, which opens the panel, is inside it.
+  expect(markup).toMatch(/<div[^>]*data-chathead-pill="true" data-tour="bot-pill"/);
   expect(classesOf(trigger)).toEqual(expect.arrayContaining(["ps-1", "pe-3", "rounded-e-full"]));
   const chevron = markup.slice(markup.indexOf('aria-haspopup="menu"')).match(/<svg[^>]*lucide-chevron-down[^>]*>/)![0];
   expect(classesOf(chevron)).not.toContain("opacity-0");

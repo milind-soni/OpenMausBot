@@ -257,16 +257,17 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
 
   return (
     <>
-      <div ref={pill} data-chathead-pill data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
+      <div ref={pill} data-chathead-pill data-tour="bot-pill" data-pointer-used={pointer ? "" : undefined} onPointerDown={onPointerDown} onKeyDown={intoMenu}
         className={cn("flex h-[39px] min-w-[calc(77px+3ch)] max-w-full items-center rounded-full text-[14px] [&>div]:flex [&>div]:min-w-0", ELEVATED_FLOAT, menuOpen ? ELEVATED_OPEN : ELEVATED_TINT)}>
-        {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. */}
+        {/* Two buttons in one pill: the face opens the bot panel, the rest of the pill opens its conversations. The guided
+            tour's "open its panel" step lights the whole pill, face included, rather than the menu button alone. */}
         <button type="button" data-chathead-avatar onClick={onToggle} title={memoryAlert ?? t("chat.openBotPanel")} aria-label={[profileLabel, memoryAlert].filter(Boolean).join(", ")}
           aria-expanded={open} aria-controls={open ? BOT_PANEL_ID : undefined}
           className={cn("m-[3.5px]", DISC, "hover:bg-ink/[0.13] focus-visible:outline-2 focus-visible:outline-focus aria-expanded:bg-ink/[0.13]")}>
           {face}
         </button>
         {nameField || (
-          <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTour="bot-pill" triggerTitle={memoryAlert ?? undefined} onOpenChange={onOpenChange}
+          <SidebarPopoverMenu items={items} ariaLabel={t("botPanel.conversations.title")} triggerTitle={memoryAlert ?? undefined} onOpenChange={onOpenChange}
             triggerLabel={[t("chat.showConversations", { name: bot.name }), conversation, privacyLabel, memoryAlert, elsewhereLabel].filter(Boolean).join(", ")}
             triggerClassName="flex h-[39px] min-w-0 max-w-full items-center gap-2 rounded-e-full ps-1 pe-3 text-ink/85 hover:text-ink focus-visible:-outline-offset-2"
             renderTrigger={({ open: shown }) => (
