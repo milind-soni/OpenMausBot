@@ -42,6 +42,29 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("the snapshot started while the app loads", () => {
+  it("ignores a late cursor after opening the live stream without one", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>((resolve) => { finish = resolve; });
+      vi.stubGlobal("fetch", () => pending);
+      const apply = vi.fn(async () => true);
+      const open = vi.fn();
+      startFirstSnapshot();
+      openAfterFirstSnapshot(() => true, apply, open);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(open).toHaveBeenCalledExactlyOnceWith(null);
+
+      finish(new Response(JSON.stringify({ cursor: "stale:7" })));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(apply).not.toHaveBeenCalled();
+      expect(open).toHaveBeenCalledExactlyOnceWith(null);
+    } finally {
+      dropFirstSnapshot();
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["headers", "body"])("opens without a cursor when the first snapshot stalls at %s", async (phase) => {
     vi.useFakeTimers();
     try {
