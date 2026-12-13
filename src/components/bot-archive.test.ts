@@ -97,8 +97,7 @@ describe("archiving from the bot panel", () => {
   const render = () => flushSync(() => root.render(createElement(Probe, { of: scout })));
   const confirmArchive = async () => {
     flushSync(() => actions!.requestArchive());
-    render();
-    flushSync(() => actions!.confirmed());
+    expect(actions!.confirm, "archive asks nothing first").toBeNull();
     await settle();
   };
 

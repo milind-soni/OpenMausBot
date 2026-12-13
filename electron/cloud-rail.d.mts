@@ -71,6 +71,8 @@ export interface RailState {
   places: RailPlace[];
   add: RailAddChoices;
   beside?: true;
+  /** With `beside`: the rail stands as tabs in the page's top bar, not at its left edge. */
+  tabs?: true;
   /** The place a click on this rail is opening, until its page has loaded; `waking` while My Cloud is being woken for it. */
   switching?: { id: string; waking?: true };
 }

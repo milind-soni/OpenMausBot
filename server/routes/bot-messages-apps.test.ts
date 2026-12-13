@@ -431,4 +431,13 @@ describe("POST /api/bots/:id/messages with openPage", () => {
     expect((await post({ threadId, sendId: sendId(), appMessage: { messageId: appId, text: "hi" }, openPage: { appId, rev: 0 } })).status).toBe(400);
     expect(sent().length).toBe(before);
   });
+
+  it("counts a browser tab sent with the open page as more than the tab alone", async () => {
+    const { threadId, state, post, page } = await fixture();
+    const appId = page("Pricing");
+    const tab = { url: "https://shop.example/item", title: "Blue kettle" };
+    expect((await post({ threadId, sendId: sendId(), text: "Make the header blue", openPage: { appId, rev: 0 }, page: tab })).status).toBe(202);
+    expect(state.accepted[0]!.app?.context).toContain("The person is on this tab in their browser");
+    expect(state.accepted[0]!.app).not.toHaveProperty("onlyTab");
+  });
 });

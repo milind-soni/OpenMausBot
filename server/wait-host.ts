@@ -53,7 +53,7 @@ export function waitLineFields(
 
 /**
  * Security invariant: whose turn sets a wait, from the harness's records only, so its follow-up is that person's work
- * and not an outside event's. A person's own request, in a conversation no outside work has reached, proves it; so
+ * and not an outside event's. A person's own request, in a turn no outside event drove, proves it; so
  * does the verified follow-up of a wait that carried it, which keeps what that wait had, however many waits deep. A
  * guest's turn, a routine's run, an outside event's run and a follow-up of any of them prove nothing.
  */
@@ -159,6 +159,7 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
         receivedAt: now(),
         eventSource: "wait",
         ...(wait.setBy ? { waitSetBy: wait.setBy } : {}),
+        ...(wait.lends ? { waitLends: true } : {}),
         ...(deps.cloudHome ? {} : { resultsThreadId: wait.threadId }),
       });
     },

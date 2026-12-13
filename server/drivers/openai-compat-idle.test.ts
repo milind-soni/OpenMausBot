@@ -116,7 +116,9 @@ it("checks only servers on this machine or network, never a cloud provider", () 
   for (const url of ["http://127.0.0.1:11434/v1", "http://localhost:1234/v1", "http://[::1]:8080/v1", "http://192.168.1.20:11434/v1", "http://10.0.0.5/v1", "http://172.20.1.2/v1", "http://studio.local:1234/v1"]) {
     expect(onThisNetwork(url), url).toBe(true);
   }
-  for (const url of ["https://openrouter.ai/api/v1", "https://api.together.xyz/v1", "http://172.32.0.1/v1", "https://127.example.test/v1", "https://127.0.0.1.example.test/v1", "not a url"]) {
+  for (const url of ["https://openrouter.ai/api/v1", "https://api.together.xyz/v1", "http://172.32.0.1/v1", "https://127.example.test/v1", "https://127.0.0.1.example.test/v1", "not a url",
+    // A public name that merely starts like a private range is someone else's server, not this network's.
+    "https://10.example.com/v1", "https://192.168.1.20.example.com/v1", "https://172.20.example.com/v1"]) {
     expect(onThisNetwork(url), url).toBe(false);
   }
 });

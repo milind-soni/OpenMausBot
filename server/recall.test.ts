@@ -1,10 +1,13 @@
-import { rmSync } from "node:fs";
+import { rmSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 
 import { DATA_DIR } from "./config.ts";
+import { deleteMemoryDoc, writeMemoryDoc } from "./memory-store.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
-import { buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
+import { cachedArchiveBots } from "./recall-notes.ts";
+import { archivePassages, buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
 import { appendMemoryLog, searchMemoryFiles, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const BOT = "bot-recall-test";
@@ -190,6 +193,229 @@ describe("recall from memory files", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("brings back a live entry MEMORY.md moved to the archive, never a struck, expired or retired one", () => {
+    writeMemoryFile(BOT, "- 2026-09-20 · Office: Lisbon\n");
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n" +
+      "- 2026-09-02 · ~~Avery's birthday is on March 3.~~ · superseded 2026-09-10\n" +
+      "- 2026-09-03 · Dentist is Dr Old · expired 2026-09-05\n" +
+      "- 2026-09-04 · Avery lives in Porto. · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "Who is our contact at Mosaic Travel?").map((p) => p.snippet)).toEqual(["Our contact at Mosaic Travel is Hedda Moreno."]);
+    expect(archivePassages([BOT], "Which city does Avery live in?").map((p) => p.snippet)).toEqual(["Avery lives in Porto."]);
+    expect(archivePassages([BOT], "When is Avery's birthday?")).toEqual([]);
+    expect(archivePassages([BOT], "who is my dentist")).toEqual([]);
+    expect(archivePassages([BOT], "Avery's travel plans")).toEqual([]);
+    const block = buildRecall({ botId: BOT, message: "Who is our contact at Mosaic Travel?", threadIds: [], label: () => "", author: () => "" });
+    expect(block?.text).toContain("memory/archive.md (2026-09-01): Our contact at Mosaic Travel is Hedda Moreno.");
+  });
+
+  it("brings back only the newest of two archived values, whatever their line order or wording", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-05 · Project Heron ships on May 9. · moved 2026-09-20\n" +
+      "- 2026-09-01 · Project Heron ships on March 3, after the Heron design review in the big room. · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "When does Project Heron ship?").map((p) => p.snippet)).toEqual(["Project Heron ships on May 9."]);
+  });
+
+  it("leaves out an archived value that MEMORY.md struck or answers with a newer entry", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Avery lives in Porto. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n");
+    writeMemoryFile(BOT,
+      "- 2026-09-02 · ~~Project Heron ships on March 3.~~ · superseded 2026-09-20\n" +
+      "- 2026-09-20 · Avery lives in Ghent now.\n" +
+      "- 2026-09-21 · Avery's birthday is on May 2.\n");
+    expect(archivePassages([BOT], "When does Project Heron ship?")).toEqual([]);
+    expect(archivePassages([BOT], "Which city does Avery live in?")).toEqual([]);
+    expect(archivePassages([BOT], "Who is our contact at Mosaic Travel?").map((p) => p.snippet)).toEqual(["Our contact at Mosaic Travel is Hedda Moreno."]);
+  });
+
+  it("matches a name with or without its possessive", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Avery on my team looks after billing. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Bruno's usual lunch order is ramen. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Celia on my team looks after hiring. · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "What is Avery's area on my team?").map((p) => p.snippet)).toEqual(["Avery on my team looks after billing."]);
+    expect(archivePassages([BOT], "What does Bruno usually order for lunch?").map((p) => p.snippet)).toEqual(["Bruno's usual lunch order is ramen."]);
+  });
+
+  it("stays quiet for everyday words that many archived entries share", () => {
+    writeMemoryTopic(BOT, "archive.md", Array.from({ length: 60 }, (_, n) => `- 2026-08-${String(1 + (n % 28)).padStart(2, "0")} · The project meeting for team ${n} moved to room ${100 + n}. · moved 2026-09-15\n`).join(""));
+    expect(archivePassages([BOT], "Can you tidy up the notes from the project meeting?")).toEqual([]);
+    expect(archivePassages([BOT], "Which room is the project meeting for team 7 in?").map((p) => p.snippet)).toEqual(["The project meeting for team 7 moved to room 107."]);
+  });
+
+  it("stays quiet for an ordinary request that shares two words with an archived entry", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Avery's usual lunch order is ramen. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "Can you draft an email asking the team for their lunch order for Friday's offsite in the new building?")).toEqual([]);
+    expect(archivePassages([BOT], "What is Avery's usual lunch order?").map((p) => p.snippet)).toEqual(["Avery's usual lunch order is ramen."]);
+  });
+
+  it("takes the later of two archived values saved the same day", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-05 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-05 · Project Heron ships on May 9. · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "When does Project Heron ship?").map((p) => p.snippet)).toEqual(["Project Heron ships on May 9."]);
+  });
+
+  it("reads the lines under a MEMORY.md entry when deciding it answers instead", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Kestrel release command: make ship-old · moved 2026-09-15\n");
+    writeMemoryFile(BOT, "- 2026-09-20 · Kestrel:\n  ```\n  release command is make ship-new\n  ```\n");
+    expect(archivePassages([BOT], "What is the Kestrel release command?")).toEqual([]);
+  });
+
+  it("reads an expired marker only in an entry's trailing marks, and matches symbols and curly apostrophes", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Search command: rg ' · expired 2026-08-01' memory · moved 2026-09-15\n" +
+      "- 2026-09-02 · C++ compiler is Clang. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Avery's birthday is on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-04 · Trip to Ghent · until 2026-08-30 · expired 2026-09-01 · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "What is the search command?").map((p) => p.snippet)).toEqual(["Search command: rg ' · expired 2026-08-01' memory"]);
+    expect(archivePassages([BOT], "Which C++ compiler?").map((p) => p.snippet)).toEqual(["C++ compiler is Clang."]);
+    expect(archivePassages([BOT], "When is Avery’s birthday?").map((p) => p.snippet)).toEqual(["Avery's birthday is on March 3."]);
+    expect(archivePassages([BOT], "When is the trip to Ghent?")).toEqual([]);
+  });
+
+  it("recalls at most two archived entries for a message, across every memory it reads", () => {
+    for (const [id, who] of [[BOT, "Hedda Moreno"], [`${BOT}-team`, "Ines Brandt"]] as const) {
+      writeMemoryTopic(id, "archive.md",
+        `- 2026-09-01 · Our contact at Mosaic Travel is ${who}. · moved 2026-09-15\n` +
+        `- 2026-09-02 · Mosaic Travel invoices go to ${who}'s accountant. · moved 2026-09-15\n`);
+    }
+    const block = buildRecall({ botId: BOT, memoryIds: [BOT, `${BOT}-team`], message: "Mosaic Travel contact and invoices", threadIds: [], label: () => "", author: () => "" });
+    expect(block?.text.match(/memory\/archive\.md/g)).toHaveLength(2);
+  });
+
+  it("lets a newer value hide only what it says of the same subject", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Project Heron uses Postgres. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Project Heron ships Friday. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Avery lives in Porto. · moved 2026-09-15\n" +
+      "- 2026-09-04 · Avery lives in Ghent now. · moved 2026-09-15\n" +
+      "- 2026-09-05 · Bruno lives in Porto. · moved 2026-09-15\n" +
+      "- 2026-09-06 · Office is in Pune. · moved 2026-09-15\n" +
+      "- 2026-09-07 · Project Kestrel ships on March 3, after the Kestrel design review in the big room. · moved 2026-09-15\n" +
+      "- 2026-09-08 · Project Kestrel ships on May 9. · moved 2026-09-15\n");
+    writeMemoryFile(BOT, "- 2026-09-20 · Office is in Mumbai.\n");
+    const ask = (message: string) => archivePassages([BOT], message).map((p) => p.snippet);
+    expect(ask("Tell me about Project Heron")).toEqual(["Project Heron ships Friday.", "Project Heron uses Postgres."]);
+    expect(ask("Which city does Avery live in?")).toEqual(["Avery lives in Ghent now."]);
+    expect(ask("Who lives in Porto?")).toEqual(["Bruno lives in Porto.", "Avery lives in Porto."]);
+    expect(ask("Where is the office?")).toEqual([]);
+    expect(ask("When does Project Kestrel ship?")).toEqual(["Project Kestrel ships on May 9."]);
+  });
+
+  it("puts the entry that holds most of the message first, before newer ones that hold less", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Priya's usual lunch order is pho. · moved 2026-09-15\n" +
+      "- 2026-09-04 · Celia's usual lunch order is dumplings. · moved 2026-09-15\n" +
+      "- 2026-09-06 · Farah's usual lunch order is sushi. · moved 2026-09-15\n" +
+      Array.from({ length: 30 }, (_, n) => `- 2026-08-${String(1 + (n % 28)).padStart(2, "0")} · Visited museum ${n} with Priya. · moved 2026-09-15\n`).join(""));
+    expect(archivePassages([BOT], "What is Priya's usual lunch order?").map((p) => p.snippet)[0]).toBe("Priya's usual lunch order is pho.");
+  });
+
+  it("treats a CJK pair as its English twin", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · 苍鹭项目使用数据库。 · moved 2026-09-15\n" +
+      "- 2026-09-02 · 苍鹭项目周五发布。 · moved 2026-09-15\n" +
+      "- 2026-09-03 · 埃弗里住在波尔图。 · moved 2026-09-15\n" +
+      "- 2026-09-04 · 埃弗里住在根特。 · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "苍鹭项目怎么样").map((p) => p.snippet)).toEqual(["苍鹭项目周五发布。", "苍鹭项目使用数据库。"]);
+    expect(archivePassages([BOT], "埃弗里住在哪里").map((p) => p.snippet)).toEqual(["埃弗里住在根特。"]);
+  });
+
+  it("dates a MEMORY.md answer by its last update, and treats a word every small-archive entry holds as common", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-05 · Avery lives in Porto. · moved 2026-09-15\n");
+    writeMemoryFile(BOT, "- 2026-09-01 · Avery lives in Ghent now · updated 2026-09-20\n");
+    expect(archivePassages([BOT], "Which city does Avery live in?")).toEqual([]);
+    writeMemoryFile(BOT, "");
+    writeMemoryTopic(BOT, "archive.md", ["Avery", "Bruno", "Celia", "Dario", "Elif"].map((name, n) => `- 2026-09-0${n + 1} · ${name}'s usual lunch order is ${["ramen", "pho", "soup", "salad", "wraps"][n]}. · moved 2026-09-15\n`).join(""));
+    expect(archivePassages([BOT], "lunch order done")).toEqual([]);
+    expect(archivePassages([BOT], "What is Celia's usual lunch order?").map((p) => p.snippet)).toEqual(["Celia's usual lunch order is soup."]);
+  });
+
+  it("lets a member's newer note hide the team's archived value when a turn reads both", () => {
+    writeMemoryTopic(`${BOT}-team`, "archive.md", "- 2026-09-01 · Avery lives in Porto. · moved 2026-09-15\n");
+    writeMemoryFile(BOT, "- 2026-09-20 · Avery lives in Ghent now.\n");
+    expect(archivePassages([BOT, `${BOT}-team`], "Which city does Avery live in?")).toEqual([]);
+    expect(archivePassages([`${BOT}-team`], "Which city does Avery live in?").map((p) => p.snippet)).toEqual(["Avery lives in Porto."]);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Bruno lives in Lyon. · moved 2026-09-15\n");
+    writeMemoryTopic(`${BOT}-team`, "archive.md", "- 2026-09-01 · Bruno lives in Graz. · moved 2026-09-15\n");
+    expect(archivePassages([BOT, `${BOT}-team`], "Which city does Bruno live in?").map((p) => [p.memoryId, p.snippet])).toEqual([[BOT, "Bruno lives in Lyon."]]);
+    expect(archivePassages([`${BOT}-team`, BOT], "Which city does Bruno live in?").map((p) => [p.memoryId, p.snippet])).toEqual([[`${BOT}-team`, "Bruno lives in Graz."]]);
+  });
+
+  it("indexes a token like eu-west-1 the way a message splits it", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Logs bucket lives in eu-west-1. · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "Which west-1 bucket?").map((p) => p.snippet)).toEqual(["Logs bucket lives in eu-west-1."]);
+  });
+
+  it("never reuses a reading of the archive after a same-size edit in the same clock tick, or a save from the memory editor", () => {
+    const path = join(WORKSPACES_DIR, BOT, "memory", "archive.md");
+    const tick = new Date(Date.now() - 60_000);
+    const ask = () => archivePassages([BOT], "When does Project Heron ship?").map((p) => p.snippet);
+    const edit = (date: string) => {
+      writeFileSync(path, `- 2026-09-01 · Project Heron ships on ${date}. · moved 2026-09-15\n`);
+      utimesSync(path, tick, tick);
+    };
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Project Heron ships on May 9. · moved 2026-09-15\n");
+    utimesSync(path, tick, tick);
+    expect(ask()).toEqual(["Project Heron ships on May 9."]);
+    edit("May 8");
+    expect(ask()).toEqual(["Project Heron ships on May 8."]);
+    vi.useFakeTimers({ now: Date.now() + 10_000, toFake: ["Date"] });
+    try {
+      expect(ask()).toEqual(["Project Heron ships on May 8."]);
+      expect(cachedArchiveBots()).toContain(BOT);
+      // Linux stamps ctime from a coarse clock (a few ms); the racy window covers two edits inside one such step.
+      for (const until = performance.now() + 25; performance.now() < until;);
+      edit("May 6");
+      expect(ask()).toEqual(["Project Heron ships on May 6."]);
+      writeMemoryDoc(BOT, "memory/archive.md", "- 2026-09-01 · Project Heron ships on May 7. · moved 2026-09-15\n");
+      utimesSync(path, tick, tick);
+      expect(ask()).toEqual(["Project Heron ships on May 7."]);
+      deleteMemoryDoc(BOT, "memory/archive.md");
+      expect(ask()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("forgets its reading of a bot's archive once the archive is gone", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Project Heron ships on May 9. · moved 2026-09-15\n");
+    vi.useFakeTimers({ now: Date.now() + 10_000, toFake: ["Date"] });
+    try {
+      archivePassages([BOT], "When does Project Heron ship?");
+      expect(cachedArchiveBots()).toContain(BOT);
+      rmSync(join(WORKSPACES_DIR, BOT, "memory", "archive.md"));
+      expect(archivePassages([BOT], "When does Project Heron ship?")).toEqual([]);
+      expect(cachedArchiveBots()).not.toContain(BOT);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("brings back a multi-line entry whole and cuts a long one around the words it matched", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Deploy steps for Kestrel:\n  ```\n  make kestrel-release\n  ```\n" +
+      `- 2026-09-02 · ${"Background on vendors. ".repeat(30)}Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n`);
+    expect(archivePassages([BOT], "Kestrel deploy steps").map((p) => p.snippet)).toEqual(["Deploy steps for Kestrel:\n```\nmake kestrel-release\n```"]);
+    const [long] = archivePassages([BOT], "Who is our contact at Mosaic Travel?");
+    expect(long!.snippet.length).toBeLessThanOrEqual(282);
+    expect(long!.snippet).toContain("Hedda Moreno");
+  });
+
+  it("puts archived entries after the topic notes the message names, so they never push one out", () => {
+    for (const name of ["heron", "heron-launch", "heron-team", "heron-budget"]) writeMemoryTopic(BOT, `${name}.md`, `---\ntitle: ${name}\n---\n- Heron shipping notes for ${name}\n`);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Project Heron ships on March 3. · moved 2026-09-15\n");
+    const block = buildRecall({ botId: BOT, message: "When does Project Heron ship?", threadIds: [], label: () => "", author: () => "" });
+    expect(block?.notes).toBe(4);
+    expect(block?.text).not.toContain("memory/archive.md");
   });
 
   it("is null for a short message or nothing matching", () => {

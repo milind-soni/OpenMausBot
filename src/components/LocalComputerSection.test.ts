@@ -31,6 +31,7 @@ import {
   type VpsComputerInventoryInstance,
 } from "./LocalComputerSection";
 import { computerInventoryRequest } from "@/lib/computer-requests";
+import { withoutViewerUrl } from "@/lib/local-vm-workspace";
 import { VpsComputersCard } from "./VpsComputersCard";
 
 const cloudVm: LocalVmInventoryInstance = {
@@ -172,6 +173,21 @@ describe("Local VM inventory UI", () => {
     expect(markup).toContain("Stop this bot&#x27;s turn before deleting its desktop.");
     expect(markup).toContain("disabled=\"\"");
     expect(markup).not.toMatch(/viewer_url|workspace_path|password=/);
+  });
+
+  it("keeps the viewer address, and the VNC password in it, out of state", () => {
+    const raw = {
+      ready: true,
+      mode: "shared",
+      max_instances: 1,
+      viewer_url: "http://127.0.0.1:6080/vnc.html#autoconnect=true&password=hunter2",
+    };
+
+    const status = withoutViewerUrl(raw);
+
+    expect(status).not.toHaveProperty("viewer_url");
+    expect(JSON.stringify(status)).not.toContain("hunter2");
+    expect(status).toMatchObject({ ready: true, mode: "shared" });
   });
 
   it("keeps state labels honest", () => {

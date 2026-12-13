@@ -1,0 +1,69 @@
+/* Visual hierarchy: the message box or the latest answer leads each screen, and chrome steps back. */
+
+/* An empty chat's message box calls the person in: a thin ring in the bot's colour breathes out until they click or type
+   (ChatWelcome.tsx sets data-call and --call-ring). Reduced motion keeps a still, faint ring. */
+[data-chat-welcome][data-call] [data-tour="composer"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px var(--call-ring);
+  opacity: 0.25;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-chat-welcome][data-call] [data-tour="composer"]::after {
+    animation: composer-call 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  }
+}
+@keyframes composer-call {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(1.04, 1.32); opacity: 0; }
+}
+
+/* Rows above the person's newest message are history: they step back until hovered (ChatView.tsx sets data-earlier).
+   The rows are display: contents, so the dimming sits on what they hold. */
+[data-earlier] > * {
+  opacity: 0.6;
+  transition: opacity 150ms ease-out;
+}
+[data-earlier]:is(:hover, :focus-within) > * {
+  opacity: 1;
+}
+
+/* Bot faces in the sidebar and its tiles rest dimmed; the open bot and one that needs the person stay at full strength,
+   and a hovered or focused row lights its face. Only the face dims: the status dots and the name keep their contrast. */
+[data-face-rest] > :first-child {
+  opacity: 0.55;
+  transition: opacity 150ms ease-out;
+}
+:is(:hover, :focus-visible) > [data-face-rest] > :first-child {
+  opacity: 1;
+}
+
+/* The header model's usage ring (EngineUsage.tsx UsageOutline): a status, not a button. Light green while every window has
+   room; amber once any is at 30% or under, flashing twice as it turns; red at 10% or under. */
+[data-usage-outline] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-success) 30%, transparent);
+}
+[data-usage-outline="low"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-warning);
+}
+[data-usage-outline="out"] {
+  box-shadow: inset 0 0 0 1.5px var(--color-danger);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-usage-outline="low"] {
+    animation: usage-low-flash 3.2s ease-in-out;
+  }
+}
+@keyframes usage-low-flash {
+  0%, 40%, 100% { box-shadow: inset 0 0 0 1.5px var(--color-warning); }
+  20%, 60% { box-shadow: inset 0 0 0 1.5px var(--color-warning), 0 0 0 4px color-mix(in srgb, var(--color-warning) 28%, transparent); }
+}
+
+/* The Skill Burger above the message box (BurgerPill.tsx) is quiet grey words; hovering it, or the latest exchange it
+   belongs to, brings it to full ink. */
+:is([data-burger-pill]:is(:hover, :focus-within), main:has([role="log"] [data-mid]:not([data-earlier]):hover) [data-burger-pill]) :is([data-burger-quiet], .burger-action:enabled) {
+  color: var(--color-ink);
+}
