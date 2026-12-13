@@ -101,7 +101,6 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
   const preview = showPreview ?? (newest === null || newest === message.id);
   const minutesLeft = card.expiresAt ? Math.max(1, Math.ceil((card.expiresAt - Date.now()) / 60_000)) : null;
   const here = signInHostIsHere();
-  // A login is saved for the page the card names, so a handoff with no page offers none.
   const canSave = card.need === "sign_in" && Boolean(card.url) && canSaveCardLogin(card.place);
 
   return (
@@ -135,7 +134,7 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
         </>}
       >
         {saving ? (
-          <CardLoginSave botId={botId} botName={botName} threadId={threadId} messageId={message.id} url={card.url} site={card.site}
+          <CardLoginSave botId={botId} botName={botName} threadId={threadId} messageId={message.id} url={card.url} site={card.site} note={note}
             onClose={() => setSaving(false)} onSaved={onSettled} />
         ) : <>
           {noting && (

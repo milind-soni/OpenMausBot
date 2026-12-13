@@ -178,6 +178,21 @@ describe("saving a login from a bot's sign-in step", () => {
       .toEqual({ threadId: "t1", username: "", password: "fake-card-pass", signInHost: "sso.example.org" });
   });
 
+  it("sends the note the person typed with the saved login", async () => {
+    await show([row("m1", signIn())]);
+    await act(async () => button("Add a note")!.click());
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="Note for Scout"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Used the work account");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save a login")!.click());
+    await type('input[name="password"]', "fake-card-pass");
+    await submitLogin();
+    expect(calls.find((call) => call.url.endsWith("/sign-in-cards/m1/save-login"))?.body)
+      .toEqual({ threadId: "t1", username: "", password: "fake-card-pass", note: "Used the work account" });
+  });
+
   it("Cancel goes back to the step's answers without saving", async () => {
     await show([row("m1", signIn())]);
     await act(async () => button("Save a login")!.click());

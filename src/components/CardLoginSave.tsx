@@ -17,7 +17,7 @@ const sameStrings = (a: readonly string[], b: readonly string[]) => a.length ===
 export const canSaveCardLogin = (place: Surface) => place === "browser" && window.ogb?.remoteClient?.active !== true;
 
 /** The masked username and password form a sign-in card opens to save a login for its site, then settle the card. */
-export function CardLoginSave({ botId, botName, threadId, messageId, url, site, onClose, onSaved }: {
+export function CardLoginSave({ botId, botName, threadId, messageId, url, site, note, onClose, onSaved }: {
   botId: string;
   botName: string;
   threadId: string;
@@ -25,16 +25,16 @@ export function CardLoginSave({ botId, botName, threadId, messageId, url, site, 
   /** The page the card names, for the site shown until the host says which one the login is saved for. */
   url: string;
   site: string;
+  /** The person's note on the card, sent with the saved login. */
+  note?: string;
   /** Cancel, or the login was saved. */
   onClose: () => void;
   onSaved?: () => void;
 }) {
-  // A login saved here is kept to every bot this browser signs in (server/bot-logins.ts cardBots).
   const mates = useStoreSelector((state) => browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []), sameStrings);
   const [target, setTarget] = useState<{ site: string; signInHost?: string } | null>(null);
   const [alsoThere, setAlsoThere] = useState(false);
 
-  // A sign-in page on another site is added only when the person ticks it, seeing its host named.
   useEffect(() => {
     let current = true;
     cardSaveTarget({ botId, threadId, messageId }).then((found) => { if (current) setTarget(found); }, () => undefined);
@@ -50,7 +50,7 @@ export function CardLoginSave({ botId, botName, threadId, messageId, url, site, 
         : t("signIn.save.note", { name: botName, site: target?.site ?? pageHost })}</p>
       <LoginForm submitLabel={t("signIn.save.submit")} autoFocus onCancel={onClose}
         onSubmit={async (fields) => {
-          await saveLoginFromCard({ botId, threadId, messageId }, fields, alsoThere ? target?.signInHost : undefined);
+          await saveLoginFromCard({ botId, threadId, messageId }, fields, alsoThere ? target?.signInHost : undefined, note);
           onClose();
           onSaved?.();
           returnFocusToComposer();

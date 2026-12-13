@@ -131,13 +131,13 @@ it.skipIf(process.platform === "win32").each([
     const target = await api("GET", `/api/bots/${bot.id}/sign-in-cards/${card.id}/save-login?threadId=${bot.threadId}`);
     expect(target).toMatchObject({ status: 200, body: { site: "example.com", signInHost: "login.microsoftonline.com" } });
     const saved = await api("POST", `/api/bots/${bot.id}/sign-in-cards/${card.id}/save-login`,
-      { threadId: bot.threadId, username: USERNAME, password: PASSWORD, signInHost: "login.microsoftonline.com" });
+      { threadId: bot.threadId, username: USERNAME, password: PASSWORD, signInHost: "login.microsoftonline.com", note: "Use the work account" });
     expect(saved).toMatchObject({ status: 200, body: { done: true, resumed: true, saved: true, site: "example.com and login.microsoftonline.com" } });
     expect(saved.text).not.toContain(PASSWORD);
 
     await expect.poll(() => evidence().length, { timeout: 20_000 }).toBe(2);
     const resumed = evidence()[1];
-    expect(JSON.stringify(resumed.prompt)).toContain("the person saved a login for example.com and login.microsoftonline.com. Open its login page in your browser and call fill_login there: it fills the form and submits it.");
+    expect(JSON.stringify(resumed.prompt)).toContain("the person saved a login for example.com and login.microsoftonline.com. They added: \\\"Use the work account\\\". Open its login page in your browser and call fill_login there: it fills the form and submits it.");
     expect(resumed.system).toContain(`Your saved logins, for fill_login on these sites and their sign-in pages: example.com (${USERNAME}).`);
     const [filled] = answered(1, "fill_login");
     expect(filled.isError).toBeFalsy();
