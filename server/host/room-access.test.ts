@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { rmSync } from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { BotRecord, Store } from "../store.ts";
+import { DATA_DIR } from "../config.ts";
+import * as mdb from "../message-db.ts";
+import { flushLaterSaves } from "../save-batch.ts";
+import { Store, type BotRecord } from "../store.ts";
 import { createRoomAccess, PRIVATE_CHAT_ROOM_WRITE } from "./room-access.ts";
 
 // Only a thread opened as a parallel room job answers to its room; a work
@@ -30,7 +34,7 @@ describe("roomTalks", () => {
   } as unknown as Record<string, BotRecord>;
   const store = {
     bot: (id: string) => bots[id],
-    messagesFor: () => [],
+    newestMessageId: (threadId: string) => (threadId === "talked-thread" ? "m1" : undefined),
   } as unknown as Store;
   const { roomTalks } = createRoomAccess({ store });
   const room = (over: Record<string, unknown> = {}) => ({
@@ -44,6 +48,8 @@ describe("roomTalks", () => {
     expect(roomTalks(bots.insider!, room({ memberIds: ["insider", "stranger"] }))).toEqual({ ok: true });
     expect(roomTalks(bots.insider!, room({ setupCompletedAt: null, setupSkippedAt: null })))
       .toEqual({ ok: false, problem: "setup" });
+    expect(roomTalks(bots.insider!, room({ threadId: "talked-thread", setupCompletedAt: null, setupSkippedAt: null })))
+      .toEqual({ ok: true });
     expect(roomTalks(bots.insider!, room({ setupCompletedAt: 1 }))).toEqual({ ok: true });
   });
 });
@@ -67,7 +73,7 @@ describe("roomHandoffTarget", () => {
     groupByThread: (threadId: string) => Object.values(rooms).find(room => room.threadId === threadId),
     groupTaskByThread: (groupId: string, threadId: string) => rooms[groupId]?.threadId === threadId ? { threadId } : undefined,
     taskByThread: (botId: string, threadId: string) => bots[botId]?.threadId === threadId ? { threadId } : undefined,
-    messagesFor: () => [],
+    newestMessageId: () => undefined,
   } as unknown as Store;
   const { roomHandoffTarget, roomHandoffProblem } = createRoomAccess({ store, privateTo: (threadId) => threadId === "private-thread" ? "ada" : null });
   const chief = { groupId: "room", threadId: "room-thread", botId: "chief" };
@@ -133,5 +139,30 @@ describe("roomHandoffProblem", () => {
     expect(roomHandoffProblem({ botId: "coder", threadId: "coder-review" }, from)).toBeUndefined();
     expect(roomHandoffProblem({ botId: "tester", threadId: "tester-work" }, from)).toBeUndefined();
     expect(roomHandoffProblem({ botId: "outsider", threadId: "outsider-work" }, from)).toMatch(/./);
+  });
+});
+
+describe("roomSetupPending on a cold store", () => {
+  const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
+  beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
+
+  it("checks a talked-in room without hydrating its transcript", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const pendingRoom = store.createGroup("Pending", [bot.id]);
+    const talkedRoom = store.createGroup("Talked", [bot.id]);
+    store.appendMessage(talkedRoom.threadId, { role: "user", kind: "text", text: "Hello room" });
+    flushLaterSaves();
+
+    const cold = new Store(selection);
+    const read = vi.spyOn(mdb, "readThread");
+    try {
+      const { roomSetupPending } = createRoomAccess({ store: cold });
+      expect(roomSetupPending(cold.group(pendingRoom.id)!)).toBe(true);
+      expect(roomSetupPending(cold.group(talkedRoom.id)!)).toBe(false);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
   });
 });

@@ -13,6 +13,12 @@ export function captureLabel(capture: Pick<PointCapture, "pick" | "app">): strin
   return line || (capture.pick.what === "trail" ? t("point.chip.trail") : t("point.chip.spot"));
 }
 
+/** A short quote of what was said while the capture was drawn. */
+export function saidQuote(capture: Pick<PointCapture, "pick">): string {
+  const text = capture.pick.said?.text.replace(/\s+/g, " ").trim() ?? "";
+  return text ? t("point.chip.said", { quote: text.length > 24 ? `${text.slice(0, 23)}…` : text }) : "";
+}
+
 /** How much of the display, in points across, a chip's picture shows around the gesture. */
 const THUMB_SPAN = 280;
 
@@ -33,9 +39,10 @@ export function PointChips({ captures, onRemove }: { captures: readonly PointCap
     <div data-point-chips="" className="flex max-h-[76px] flex-wrap gap-1.5 overflow-y-auto">
       {captures.map((capture) => {
         const label = captureLabel(capture);
+        const quote = saidQuote(capture);
         const Mark = capture.pick.what === "trail" ? Spline : MousePointer2;
         return (
-          <span key={capture.id} data-point-chip={capture.id} title={[label, capture.app].filter(Boolean).join(" · ")} className={CHIP}>
+          <span key={capture.id} data-point-chip={capture.id} title={[label, capture.app, capture.pick.said?.text].filter(Boolean).join(" · ")} className={CHIP}>
             {capture.picture
               ? <span data-point-thumb="" style={thumbStyle(capture.pick, capture.picture.url)} className="size-6 shrink-0 rounded-full bg-no-repeat ring-[0.5px] ring-ink/15" />
               : (
@@ -44,7 +51,8 @@ export function PointChips({ captures, onRemove }: { captures: readonly PointCap
                 </span>
               )}
             <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
-            {capture.app ? <bdi dir="auto" className="max-w-20 shrink-0 truncate text-[12px] text-ink-tertiary">{capture.app}</bdi> : null}
+            {quote ? <bdi dir="auto" data-point-said="" className="max-w-28 shrink-0 truncate text-[12px] italic text-ink-tertiary">{quote}</bdi>
+              : capture.app ? <bdi dir="auto" className="max-w-20 shrink-0 truncate text-[12px] text-ink-tertiary">{capture.app}</bdi> : null}
             <button type="button" onClick={() => onRemove(capture.id)} aria-label={t("point.chip.remove", { label })}
               className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink">
               <X size={12} />

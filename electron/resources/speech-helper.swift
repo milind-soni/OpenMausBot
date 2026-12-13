@@ -14,6 +14,19 @@
 //
 // `--finish-on-release control,option` finishes recognition once any of the
 // listed modifiers (control, option, shift, command) is no longer held.
+//
+// `--record <file>` also writes what the mic hears to <file> as raw 16 kHz mono
+// little-endian Float32, and emits {"recording":true,"start":S} once the first
+// audio arrives and {"recorded":"<file>","start":S,"seconds":N} once it is
+// closed. S is the host clock in seconds (mach_absolute_time, the clock
+// CACurrentMediaTime reads) at the file's first sample. The finish marker
+// closes the file and keeps it; the stop marker deletes it. With
+// `--record-only` there is no recognizer and so no Speech Recognition ask:
+// only the microphone's. With `--on-device-only` the recognizer is used only
+// where it runs on this Mac; elsewhere the recording goes on without it.
+//
+// `--mic-status` prints {"mic":"authorized"|"denied"|"restricted"|"undetermined"}
+// without asking anything.
 import AVFoundation
 import CoreGraphics
 import Darwin
@@ -83,6 +96,20 @@ if let index = CommandLine.arguments.firstIndex(of: "--release-check") {
   exit(0)
 }
 
+if CommandLine.arguments.contains("--mic-status") {
+  let names: [AVAuthorizationStatus: String] = [.authorized: "authorized", .denied: "denied", .restricted: "restricted", .notDetermined: "undetermined"]
+  emit(["mic": names[AVCaptureDevice.authorizationStatus(for: .audio)] ?? "undetermined"])
+  exit(0)
+}
+
+let recordFile: String? = {
+  let args = CommandLine.arguments
+  guard let index = args.firstIndex(of: "--record"), index + 1 < args.count, args[index + 1].hasPrefix("/") else { return nil }
+  return args[index + 1]
+}()
+let recordOnly = recordFile != nil && CommandLine.arguments.contains("--record-only")
+let onDeviceOnly = recordFile != nil && CommandLine.arguments.contains("--on-device-only")
+
 let finishOnRelease: CGEventFlags? = {
   let args = CommandLine.arguments
   guard let index = args.firstIndex(of: "--finish-on-release") else { return nil }
@@ -112,6 +139,8 @@ func checkOwner() {
     _ = unlink((sessionDir as NSString).appendingPathComponent(name))
   }
   _ = rmdir(sessionDir)
+  // Privacy: a recording nobody will transcribe is not left behind.
+  if let recordFile { _ = unlink(recordFile) }
   exit(0)
 }
 
@@ -129,7 +158,9 @@ if let stopFile {
   let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
   timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
   timer.setEventHandler {
-    if FileManager.default.fileExists(atPath: stopFile) { exit(0) }
+    guard FileManager.default.fileExists(atPath: stopFile) else { return }
+    if let recordFile { _ = unlink(recordFile) }
+    exit(0)
   }
   stopTimer = timer
   timer.resume()
@@ -200,7 +231,145 @@ final class SilenceEndpointer {
   }
 }
 
+/// What the mic hears, as 16 kHz mono Float32 appended to a file only this user can read.
+final class PcmRecorder {
+  static let maxSeconds = 300.0
+  private let path: String
+  private let handle: FileHandle
+  private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+  private var converter: AVAudioConverter?
+  private var start: Double?
+  private var frames = 0
+  private var closed = false
+  private let lock = NSLock()
+  var full: (() -> Void)?
+
+  init?(path: String) {
+    guard FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]),
+      let handle = FileHandle(forWritingAtPath: path)
+    else { return nil }
+    self.path = path
+    self.handle = handle
+  }
+
+  func append(_ buffer: AVAudioPCMBuffer, at when: AVAudioTime) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return }
+    if converter == nil || converter?.inputFormat != buffer.format {
+      converter = AVAudioConverter(from: buffer.format, to: target)
+    }
+    guard let converter else { return }
+    if start == nil {
+      start = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : CACurrentMediaTimeSeconds()
+      emit(["recording": true, "start": start!])
+    }
+    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * 16_000 / buffer.format.sampleRate) + 32
+    guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
+    var given = false
+    var error: NSError?
+    converter.convert(to: out, error: &error) { _, status in
+      if given {
+        status.pointee = .noDataNow
+        return nil
+      }
+      given = true
+      status.pointee = .haveData
+      return buffer
+    }
+    guard error == nil, let samples = out.floatChannelData, out.frameLength > 0 else { return }
+    handle.write(Data(bytes: samples[0], count: Int(out.frameLength) * MemoryLayout<Float>.size))
+    frames += Int(out.frameLength)
+    if Double(frames) / 16_000 >= Self.maxSeconds { DispatchQueue.main.async { self.full?() } }
+  }
+
+  func close() {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return }
+    closed = true
+    try? handle.close()
+    emit(["recorded": path, "start": start ?? CACurrentMediaTimeSeconds(), "seconds": Double(frames) / 16_000])
+  }
+}
+
+func CACurrentMediaTimeSeconds() -> Double {
+  AVAudioTime.seconds(forHostTime: mach_absolute_time())
+}
+
+let recorder: PcmRecorder? = {
+  guard let recordFile else { return nil }
+  guard let made = PcmRecorder(path: recordFile) else { fail("record-failed") }
+  return made
+}()
+
+/// The mic's audio, handed on as it comes: a mono or stereo buffer as the device gives it, or, above two channels, the
+/// one channel carrying the most signal.
+func listen(_ engine: AVAudioEngine, _ deliver: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void) {
+  let node = engine.inputNode
+  // Audio interfaces can present many input channels (a UA Apollo shows 16) with the mic on only one
+  // of them. SFSpeechRecognizer fails with a generic error on such buffers, so above two channels the
+  // helper feeds it mono: the channel carrying the most signal, tracked with a slow-decaying peak so
+  // it doesn't hop between channels mid-sentence. Mono and stereo devices take the original path.
+  let inputFormat = node.outputFormat(forBus: 0)
+  let channelCount = Int(inputFormat.channelCount)
+  let monoFormat = AVAudioFormat(
+    commonFormat: .pcmFormatFloat32, sampleRate: inputFormat.sampleRate, channels: 1, interleaved: false)
+  var channelPeaks = [Float](repeating: 0, count: channelCount)
+  node.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, when in
+    guard channelCount > 2, let monoFormat, let source = buffer.floatChannelData,
+      let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
+      let target = mono.floatChannelData
+    else {
+      deliver(buffer, when)
+      return
+    }
+    let frames = Int(buffer.frameLength)
+    var loudest = 0
+    for channel in 0..<channelCount {
+      var peak: Float = 0
+      for frame in 0..<frames { peak = max(peak, abs(source[channel][frame])) }
+      channelPeaks[channel] = max(channelPeaks[channel] * 0.999, peak)
+      if channelPeaks[channel] > channelPeaks[loudest] { loudest = channel }
+    }
+    mono.frameLength = buffer.frameLength
+    target[0].update(from: source[loudest], count: frames)
+    deliver(mono, when)
+  }
+}
+
+/// Recording with no recognizer: the mic is the only thing macOS asks about.
+func recordOnlyRun(_ recorder: PcmRecorder) {
+  let engine = AVAudioEngine()
+  var finished = false
+  let finish = {
+    DispatchQueue.main.async {
+      guard !finished else { return }
+      finished = true
+      engine.stop()
+      engine.inputNode.removeTap(onBus: 0)
+      recorder.close()
+      exit(0)
+    }
+  }
+  finishHandler = finish
+  recorder.full = finish
+  listen(engine) { buffer, when in recorder.append(buffer, at: when) }
+  do {
+    engine.prepare()
+    try engine.start()
+  } catch { fail("mic-failed") }
+}
+
+if recordOnly, let recorder {
+  DispatchQueue.main.async { recordOnlyRun(recorder) }
+} else {
 SFSpeechRecognizer.requestAuthorization { status in
+  // Recording for a local model goes on without the system's words.
+  if status != .authorized, let recorder {
+    DispatchQueue.main.async { recordOnlyRun(recorder) }
+    return
+  }
   guard status == .authorized else { fail("speech-not-authorized") }
   // Recognize in the user's language: a hardcoded en-US recognizer
   // transcribes everyone else into nonsense. First preference that has an
@@ -208,10 +377,13 @@ SFSpeechRecognizer.requestAuthorization { status in
   let candidates =
     Locale.preferredLanguages.map { Locale(identifier: $0) }
     + [Locale.current, Locale(identifier: "en-US")]
-  guard
-    let recognizer = candidates.lazy.compactMap({ SFSpeechRecognizer(locale: $0) })
-      .first(where: { $0.isAvailable })
-  else { fail("recognizer-unavailable") }
+  let found = candidates.lazy.compactMap({ SFSpeechRecognizer(locale: $0) }).first(where: { $0.isAvailable })
+  // Privacy: a recording for a local model never sends the voice to Apple's servers for its live words.
+  if let recorder, found == nil || (onDeviceOnly && found?.supportsOnDeviceRecognition != true) {
+    DispatchQueue.main.async { recordOnlyRun(recorder) }
+    return
+  }
+  guard let recognizer = found else { fail("recognizer-unavailable") }
 
   let request = SFSpeechAudioBufferRecognitionRequest()
   request.shouldReportPartialResults = true
@@ -228,10 +400,12 @@ SFSpeechRecognizer.requestAuthorization { status in
       audioFinished = true
       engine.stop()
       node.removeTap(onBus: 0)
+      recorder?.close()
       request.endAudio()
     }
   }
   finishHandler = finishAudio
+  recorder?.full = finishAudio
   var endpointer: SilenceEndpointer?
   if endpointMs > 0 {
     endpointer = SilenceEndpointer(gapMs: endpointMs) {
@@ -242,34 +416,9 @@ SFSpeechRecognizer.requestAuthorization { status in
     }
     endpointer?.start()
   }
-  // Audio interfaces can present many input channels (a UA Apollo shows 16) with the mic on only one
-  // of them. SFSpeechRecognizer fails with a generic error on such buffers, so above two channels the
-  // helper feeds it mono: the channel carrying the most signal, tracked with a slow-decaying peak so
-  // it doesn't hop between channels mid-sentence. Mono and stereo devices take the original path.
-  let inputFormat = node.outputFormat(forBus: 0)
-  let channelCount = Int(inputFormat.channelCount)
-  let monoFormat = AVAudioFormat(
-    commonFormat: .pcmFormatFloat32, sampleRate: inputFormat.sampleRate, channels: 1, interleaved: false)
-  var channelPeaks = [Float](repeating: 0, count: channelCount)
-  node.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
-    guard channelCount > 2, let monoFormat, let source = buffer.floatChannelData,
-      let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
-      let target = mono.floatChannelData
-    else {
-      request.append(buffer)
-      return
-    }
-    let frames = Int(buffer.frameLength)
-    var loudest = 0
-    for channel in 0..<channelCount {
-      var peak: Float = 0
-      for frame in 0..<frames { peak = max(peak, abs(source[channel][frame])) }
-      channelPeaks[channel] = max(channelPeaks[channel] * 0.999, peak)
-      if channelPeaks[channel] > channelPeaks[loudest] { loudest = channel }
-    }
-    mono.frameLength = buffer.frameLength
-    target[0].update(from: source[loudest], count: frames)
-    request.append(mono)
+  listen(engine) { buffer, when in
+    recorder?.append(buffer, at: when)
+    request.append(buffer)
   }
   do {
     engine.prepare()
@@ -301,6 +450,7 @@ SFSpeechRecognizer.requestAuthorization { status in
       fail("recognition-error")
     }
   }
+}
 }
 
 RunLoop.main.run()

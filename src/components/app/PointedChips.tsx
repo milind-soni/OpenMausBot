@@ -7,6 +7,7 @@ import { fileCommentPlaceLabel } from "../FileComments";
 import { pointedLabel } from "../../../shared/app-frame/point";
 import { browserPickSite } from "../../../shared/browser-pick";
 import { screenPickWords } from "../../../shared/screen-pick";
+import { saidQuote } from "../point/PointChips";
 
 const CHIP = "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-2.5 pe-1 text-[13px] text-ink";
 const REMOVE = "flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink";
@@ -65,7 +66,7 @@ export function PointedChips({ threadId, onPictureRemoved }: {
         {browserPicks.map((pick, index) => {
           const label = browserPickLabel(pick);
           const Icon = pick.kind === "screen" ? (pick.what === "trail" ? Spline : MousePointer2) : pick.what === "element" ? Crosshair : pick.what === "area" ? SquareDashed : PenLine;
-          const detail = pick.kind === "screen" ? pick.app?.name ?? "" : pick.what === "element" ? `<${pick.element?.tag ?? ""}>` : browserPickSite(pick.pageUrl);
+          const detail = pick.kind === "screen" ? (pick.said ? saidQuote({ pick }) : pick.app?.name ?? "") : pick.what === "element" ? `<${pick.element?.tag ?? ""}>` : browserPickSite(pick.pageUrl);
           const where = pick.kind === "screen" ? [pick.app?.name, pick.windowTitle].filter(Boolean).join(" · ") : `${pick.title || pick.pageUrl}${pick.element ? ` · <${pick.element.tag}> ${pick.element.selector}` : ""}`;
           const remove = () => {
             const removed = removeBrowserPick(threadId, pick.id);

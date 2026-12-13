@@ -15,6 +15,11 @@ export const SCREEN_PICK_LIMITS = {
   coordinate: 100_000,
   /** A trail's own time, in milliseconds. */
   duration: 600_000,
+  /** What was said while the gesture was made. */
+  said: 4_000,
+  saidWords: 600,
+  word: 64,
+  marks: 8,
 } as const;
 
 /** Accessibility roles whose value is what the person typed: a value under one of these is never sent. */
@@ -38,6 +43,29 @@ export interface ScreenElement {
   rect: ScreenRect;
 }
 
+/** Why a pointing word is tied to part of a trail: a move from a source to a destination, else a target and references. */
+export type ScreenSaidMark = "source" | "destination" | "target" | "reference";
+
+/** What the person said while drawing, heard on their Mac by a local model. Each word is `[word, start ms, end ms,
+ * path point]` on the trail's clock (`path`'s own milliseconds), the point being the index into `path` drawn when the
+ * word was said (null for a spot, or a word said after the gesture). Each mark is a pointing word ("this", "here") and
+ * the stretch of `path`, by index, it names. */
+export interface ScreenSaid {
+  text: string;
+  words?: Array<[string, number, number, number | null]>;
+  marks?: Array<[string, ScreenSaidMark, number, number]>;
+}
+
+/** What was said, cut to what a send may carry (the server refuses more), so a long transcript never fails a send. */
+export function clipSaid(said: ScreenSaid): ScreenSaid {
+  const word = (text: string) => Array.from(text).slice(0, SCREEN_PICK_LIMITS.word).join("");
+  return {
+    text: Array.from(said.text).slice(0, SCREEN_PICK_LIMITS.said).join(""),
+    ...(said.words ? { words: said.words.slice(0, SCREEN_PICK_LIMITS.saidWords).map(([text, start, end, at]) => [word(text), start, end, at] as [string, number, number, number | null]) } : {}),
+    ...(said.marks ? { marks: said.marks.slice(0, SCREEN_PICK_LIMITS.marks).map(([text, kind, from, to]) => [word(text), kind, from, to] as [string, ScreenSaidMark, number, number]) } : {}),
+  };
+}
+
 /** spot: a hold without moving; trail: the pointer moved while held, and `path` is the line it drew. */
 export type ScreenPickWhat = "spot" | "trail";
 
@@ -59,6 +87,7 @@ export interface ScreenPick {
   picture?: string;
   /** What the person wrote about this pick; absent when they wrote nothing. */
   note?: string;
+  said?: ScreenSaid;
 }
 
 /** What a chip names the pick by: the element's own words, else nothing. */

@@ -272,6 +272,13 @@ describe("safe tier", () => {
     expect(bots.map((bot) => bot.section)).toEqual(["Sales", undefined]);
   });
 
+  it("says the sidebar groups setting moves only this place's bots, not the other place's in the joint list", async () => {
+    const { host, turn } = fixture();
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.groups" }, turn)).body.text)) as { help: string };
+    expect(got.help).toContain("this place's bots");
+    expect(got.help).toContain("the other place's bots stay in the department named after that place until the person drags them; this setting does not move them");
+  });
+
   it("pins and unpins bots from the full list sent, refuses an unknown id, and Undo restores the earlier pins", async () => {
     const { host, set, bots, cards, turn } = fixture();
     const pins = () => bots.filter((bot) => bot.pinned).map((bot) => bot.id);

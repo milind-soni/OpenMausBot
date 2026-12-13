@@ -5,6 +5,7 @@ import { slotColors } from "../composer-simple";
 import { PointChips } from "./PointChips";
 import { PointAddHint, PointChat, PointMenu } from "./PointChat";
 import { PointField, PointPill, PointSendControls } from "./PointPill";
+import { usePointVoice } from "./usePointVoice";
 import { t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
@@ -62,6 +63,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const openThread = useRef<PointThread | null>(null);
   const stream = useRef<{ source: EventSource; threadId: string; ready: Promise<void> } | null>(null);
   useEffect(() => { openThread.current = thread; }, [thread]);
+  const voice = usePointVoice({ bridge, captures, setWords, setCaptures });
   const colorMine = useColorUserBubbles();
   // The chat opens with the person's own line, before the conversation is known.
   const chat = Boolean(thread) || talk.lines.length > 0;
@@ -104,6 +106,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
 
   const reset = useCallback(() => {
     generation.current += 1;
+    voice.stop();
     stopListening();
     setCaptures((list) => { for (const each of list) if (each.picture) URL.revokeObjectURL(each.picture.url); return []; });
     setWords("");
@@ -114,9 +117,10 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setHint(false);
     setApp(null);
     setBot((current) => pointBot(bots ?? []) ?? current);
-  }, [bots, stopListening]);
+  }, [bots, stopListening, voice.stop]);
 
   useEffect(() => bridge.listen((message: PointCardMessage) => {
+    if (voice.heard(message)) return;
     switch (message.kind) {
       case "capture":
         loadBots();
@@ -144,7 +148,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
         reset();
         break;
     }
-  }), [bridge, loadBots, reset]);
+  }), [bridge, loadBots, reset, voice.heard]);
 
   useEffect(() => { loadBots(); }, [loadBots]);
 
@@ -171,6 +175,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const send = async () => {
     const said = words.trim();
     if (!said || !bot || sending) return;
+    voice.stop();
     const mine = generation.current;
     const live = () => generation.current === mine;
     const sendId = randomUuid();
@@ -224,7 +229,10 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const button = slotColors((bot?.color as MausColor | undefined) ?? undefined, false).button;
   const bubble = useMemo(() => (colorMine && bot?.color ? userBubbleStyle(bot.color as MausColor) : undefined), [colorMine, bot?.color]);
   const canSend = Boolean(words.trim() && bot && !sending);
-  const chips = <PointChips captures={captures} onRemove={remove} />;
+  const chips = <>
+    <PointChips captures={captures} onRemove={remove} />
+    {voice.preparing !== null ? <div data-point-voice-ready="" className="px-1 text-[12px] text-ink-tertiary">{t("point.voice.preparing", { percent: voice.preparing })}</div> : null}
+  </>;
   const picture = !access.screenRecording && !access.asked && captures.some((each) => each.missing === "no-access") ? (
     <div data-point-picture-ask="" className="flex items-center gap-2 rounded-[12px] bg-ink/[0.04] px-2.5 py-1.5 text-[13px] text-ink-secondary">
       <ImagePlus size={14} aria-hidden="true" />
@@ -237,7 +245,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const field = (placeholder: string, focus: boolean) => (
     <PointField value={words} onChange={setWords} onKeyDown={keys} autoFocus={focus} placeholder={placeholder} label={t("point.card.inputAria")} />
   );
-  const controls = <PointSendControls canSend={canSend} onSend={() => void send()} button={button} />;
+  const controls = <PointSendControls canSend={canSend} onSend={() => void send()} button={button} listening={voice.listening} onMic={() => voice.toggle(words)} />;
   const menuView = (
     <PointMenu bots={bots ?? []} current={bot?.id ?? null} avatarOf={(each) => avatar(each, 22)} canOpen={chat}
       onPick={chooseBot} onOpenInApp={() => { if (thread) bridge.openInApp(thread.botId, thread.threadId); }} />

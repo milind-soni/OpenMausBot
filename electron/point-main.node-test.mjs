@@ -23,7 +23,7 @@ const CAPTURE = {
 };
 
 test("the helper's lines become events; anything else is dropped", () => {
-  assert.deepEqual(parsePointerLine(line({ type: "ready", protocol: 2, accessibility: true, screenRecording: false })), { type: "ready", accessibility: true, screenRecording: false });
+  assert.deepEqual(parsePointerLine(line({ type: "ready", protocol: 3, accessibility: true, screenRecording: false })), { type: "ready", accessibility: true, screenRecording: false });
   assert.equal(parsePointerLine(line({ type: "ready", protocol: 1, accessibility: true })), null, "a helper from before captures is not spoken to");
   assert.deepEqual(parsePointerLine(line({ type: "triple-tap" })), { type: "triple-tap" });
   assert.deepEqual(parsePointerLine(line({ type: "cancel", reason: "key" })), { type: "cancel", reason: "key" });
@@ -218,7 +218,7 @@ test("a helper that cannot be found or built is asked for again later", async ()
   assert.equal(spawned[0].path, "/dev/pointer-helper");
 });
 
-function harness({ flag = true, available = true, trusted = false } = {}) {
+function harness({ flag = true, available = true, trusted = false, localVoice = null } = {}) {
   const h = { requests: [], windows: [], opened: 0, logs: [], links: [], external: [], screenPane: 0, trusted, available, flag, tmp: mkdtempSync(path.join(os.tmpdir(), "omb-point-harness-")) };
   const { spawn, spawned } = fakeSpawn();
   const clock = fakeTimers();
@@ -269,6 +269,7 @@ function harness({ flag = true, available = true, trusted = false } = {}) {
     openExternal: link => h.external.push(link),
     openScreenRecording: () => { h.screenPane += 1; },
     tmpdir: h.tmp, env: {}, packaged: true,
+    ...(localVoice ? { localVoice, speech: { start() {}, stop() {}, finish() {}, busy: () => false } } : {}),
   });
   h.helper = () => spawned.at(-1)?.proc;
   h.card = () => h.windows.at(-1);
@@ -353,7 +354,7 @@ test("a capture lands in the input under it in the app's own session; more captu
   const h = harness();
   h.point.start();
   await settle();
-  h.helper().say({ type: "ready", protocol: 2, accessibility: true, screenRecording: true });
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
   assert.equal(h.point.state().accessibility, true);
   const card = h.card();
   assert.equal(card.url, "http://127.0.0.1:8799/point");
@@ -571,7 +572,7 @@ test("an input whose page has not drawn stays hidden, and a page stuck that way 
   await settle();
   const card = h.card();
   card.webContents.emit("did-finish-load");
-  h.helper().say({ type: "ready", protocol: 2, accessibility: true, screenRecording: false });
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: false });
   h.helper().say(CAPTURE);
   assert.equal(card.visible, false, "an empty window is never shown");
   h.clock.timers.find(timer => timer.ms === 5_000).run();
@@ -632,4 +633,22 @@ test("Allow opens the Accessibility pane, and a new helper starts once macOS say
   assert.equal(first.ended, true);
   assert.notEqual(h.helper(), first);
   h.point.close();
+});
+
+test("the input's mic stops when the input closes", async () => {
+  const calls = [];
+  const localVoice = { start: (win) => calls.push(["start", win]), finish: (win) => calls.push(["finish", win]), stop: (win) => calls.push(["stop", win]),
+    available: () => true, ref: () => null, models: { inUse: () => null, chosen: () => true, state: () => ({ models: [] }) } };
+  const h = harness({ localVoice });
+  h.point.start();
+  await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  h.helper().say(CAPTURE);
+  card.webContents.emit("ipc-message", {}, "point-card:dictate", true);
+  assert.deepEqual(calls, [["start", card]]);
+  h.helper().say({ type: "escape" });
+  assert.equal(card.visible, false);
+  assert.deepEqual(calls.at(-1), ["stop", card]);
 });

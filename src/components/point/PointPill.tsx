@@ -6,11 +6,14 @@ import { SIMPLE_COMPOSER, SIMPLE_CONTROL } from "../composer-simple";
 import type { BotButton } from "@/lib/bot-button";
 
 /** The round Send button and the mic beside it, as the app's own composer draws them. */
-export function PointSendControls({ canSend, onSend, button }: { canSend: boolean; onSend: () => void; button: BotButton }) {
+export function PointSendControls({ canSend, onSend, button, listening = false, onMic }: {
+  canSend: boolean; onSend: () => void; button: BotButton; listening?: boolean; onMic?: () => void;
+}) {
   return (
     <>
-      <button type="button" disabled aria-label={t("point.card.voice")} title={t("point.card.voice")}
-        className={cn("flex shrink-0 items-center justify-center disabled:opacity-60", SIMPLE_CONTROL)}>
+      <button type="button" data-point-mic="" disabled={!onMic} onClick={onMic} aria-pressed={listening}
+        aria-label={t(listening ? "point.card.voiceStop" : "point.card.voice")} title={t(listening ? "point.card.voiceStop" : "point.card.voice")}
+        className={cn("flex shrink-0 items-center justify-center disabled:opacity-60", SIMPLE_CONTROL, listening && "text-danger")}>
         <Mic size={14} aria-hidden="true" />
       </button>
       <button type="button" data-point-send="" disabled={!canSend} onClick={onSend} aria-label={t("point.send")} title={t("point.send")}

@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { AppPointedRef } from "../shared/app.ts";
 import { POINT_LIMITS } from "../shared/app-frame/point.ts";
-import { SCREEN_PICK_LIMITS as LIMITS, screenPickWords, TYPED_ROLES, type ScreenElement, type ScreenPick } from "../shared/screen-pick.ts";
+import { SCREEN_PICK_LIMITS as LIMITS, screenPickWords, TYPED_ROLES, type ScreenElement, type ScreenPick, type ScreenSaid } from "../shared/screen-pick.ts";
 import { clean, recordsBlock } from "./records-block.ts";
 
 const coordinate = z.number().min(-LIMITS.coordinate).max(LIMITS.coordinate);
@@ -21,6 +21,15 @@ const element = z.object({
   rect,
 }).strict();
 
+const time = z.number().int().min(-LIMITS.duration).max(LIMITS.duration);
+const pathIndex = z.number().int().min(0).max(LIMITS.path - 1);
+const spoken = z.string().min(1).max(LIMITS.word * 2);
+const said = z.object({
+  text: z.string().min(1).max(LIMITS.said * 2),
+  words: z.array(z.tuple([spoken, time, time, pathIndex.nullable()])).max(LIMITS.saidWords).optional(),
+  marks: z.array(z.tuple([spoken, z.enum(["source", "destination", "target", "reference"]), pathIndex, pathIndex])).max(LIMITS.marks).optional(),
+}).strict();
+
 export const screenPickSchema = z.object({
   kind: z.literal("screen"),
   what: z.enum(["spot", "trail"]),
@@ -33,6 +42,7 @@ export const screenPickSchema = z.object({
   startElement: element.optional(),
   picture: z.string().min(1).max(LIMITS.picture).optional(),
   note: z.string().max(POINT_LIMITS.note * 2).optional(),
+  said: said.optional(),
 }).strict().refine((pick) => (pick.what === "trail") === Boolean(pick.path));
 
 const NOTE = "While writing this message the person pointed at their own screen, outside OpenMausBot. Each picture named is attached: the display as they saw it, with the pointer's path drawn as a line that is red where it started and turns amber toward where it was let go, or a pointer mark at a spot they held still. Places are display points from the display's top left. The app may have changed since.";
@@ -54,6 +64,21 @@ function described(found: ScreenElement | undefined): string {
   return parts.join(", ");
 }
 
+const MARK_WORDS = { source: "the move's start", destination: "the move's end", target: "what it points at", reference: "another place it points at" } as const;
+
+/** What the person said while drawing, from their own Mac's speech model: it is their words, but heard by a machine, so
+ * it stays inside the records with the rest. */
+function spokenLine(spoken: ScreenSaid | undefined): string {
+  if (!spoken) return "";
+  const words = spoken.words?.length
+    ? `; words as said (word@path point, by index from 0): ${spoken.words.map(([word, , , at]) => `${clean(word, LIMITS.word)}${at === null ? "" : `@${at}`}`).join(" ")}`
+    : "";
+  const marks = spoken.marks?.length
+    ? `; pointing words: ${spoken.marks.map(([word, kind, from, to]) => `“${clean(word, LIMITS.word)}” is ${MARK_WORDS[kind]}, path points ${from}–${to}`).join(", ")}`
+    : "";
+  return `; said while pointing: “${clean(spoken.text, LIMITS.said)}”${words}${marks}`;
+}
+
 function line(pick: ScreenPick, number: number): string {
   const app = pick.app ? `app: ${clean(pick.app.name, LIMITS.app) || "(unknown)"}${pick.app.bundleId ? ` (${clean(pick.app.bundleId, LIMITS.bundleId)})` : ""}` : "app: (unknown)";
   const window = pick.windowTitle && clean(pick.windowTitle, LIMITS.window) ? `; window: “${clean(pick.windowTitle, LIMITS.window)}”` : "";
@@ -64,7 +89,7 @@ function line(pick: ScreenPick, number: number): string {
   const start = described(pick.startElement);
   const picture = pick.picture ? `; picture: ${clean(pick.picture, LIMITS.picture)}` : "";
   const kind = pick.what === "trail" ? "a trail drawn" : "a spot held";
-  return `${number}. ${kind} on a ${display}, ${at}${path}; ${app}${window}${start ? `; element where it started: ${start}` : ""}${end ? `; element ${pick.what === "trail" ? "where it ended" : "there"}: ${end}` : ""}${picture}`;
+  return `${number}. ${kind} on a ${display}, ${at}${path}; ${app}${window}${start ? `; element where it started: ${start}` : ""}${end ? `; element ${pick.what === "trail" ? "where it ended" : "there"}: ${end}` : ""}${picture}${spokenLine(pick.said)}`;
 }
 
 /** The screen picks of one message, numbered as their chips are across the whole message. */

@@ -93,6 +93,8 @@ final class Pointer {
             case .move: apply([.moved(point)])
             case .up: apply([.released(point)])
             }
+        case .voice:
+            break
         case .quit:
             exit(0)
         }
@@ -160,7 +162,10 @@ final class Pointer {
                 guard holding else { continue }
                 let wasTrail = trail.isTrail
                 moved(to: point)
-                if !wasTrail, trail.isTrail { timing.trailStarted(at: CACurrentMediaTime()) }
+                if !wasTrail, trail.isTrail {
+                    timing.trailStarted(at: CACurrentMediaTime())
+                    Pipe.send(.voice(.trail(at: CACurrentMediaTime(), startedAt: trail.startedAt)))
+                }
             case .released(let point):
                 guard holding else { continue }
                 holding = false

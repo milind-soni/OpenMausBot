@@ -251,6 +251,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     },
     send,
     close,
+    window: () => (live() ? win : null),
     isOpen: () => shown,
     busy: () => shown && mode.busy,
     destroy() {
