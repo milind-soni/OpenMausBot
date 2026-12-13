@@ -200,14 +200,14 @@
     },
     {
       "name": "assignment_status",
-      "description": "Read-only: one assignment's status, outcome and result (give its id from a coordinate_bots receipt or a list_threads row), or, with no id, everything this conversation still waits on. A result resumes you on its own, so a bot in a turn never needs this to wait: use it in a later turn when the person asks how a hand-off is going. A standing external runtime long-polls it with wait_ms instead of being resumed. It starts nothing and changes nothing.",
+      "description": "Read-only: one assignment's status, outcome and result (give its id from a coordinate_bots receipt or a list_threads row), or, with no id, everything this conversation still waits on plus a bounded summary of recently settled assignments and result previews. Use it in a later turn to recover a completion even if its wake was missed, or when the person asks how a hand-off is going. A result normally resumes you on its own, so a bot in a turn never needs this to wait. A standing external runtime long-polls it with wait_ms instead of being resumed. It starts nothing and changes nothing.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string",
-            "description": "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list every outstanding assignment of this conversation."
+            "description": "The assignment id (a coordinate_bots receipt's requestId, or a delegation id from list_threads). Omit to list outstanding and recently settled assignments of this conversation."
           },
           "wait_ms": {
             "type": "integer",
@@ -313,7 +313,7 @@
     },
     {
       "name": "list_threads",
-      "description": "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
+      "description": "See your own threads and the threads you opened on teammates, newest first: each with its bot, title, state (running, waiting on the person, queued, idle, or closed), whether the person has unread there, and the delegation id if it was a handoff. A bounded summary of recently settled assignments includes their completion state, finish time and short result preview, so missed wakes remain discoverable. Use it to check how the threads you started are going before reporting to the person; write a thread's title as #Title when you mention it. A Chief of Staff also sees threads teammates opened on each other. This is a read: it starts nothing and changes nothing.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -333,7 +333,7 @@
     },
     {
       "name": "close_thread",
-      "description": "Mark a thread you opened (or one of your own) as finished once you have read its result: it leaves the person's default sidebar list (still under all threads, with a note saying you closed it) and list_threads reports it as closed. Nothing is deleted — deleting stays the person's decision — and a thread that is still running cannot be closed; wait for it or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If a close is refused, do not retry it.",
+      "description": "Close a thread. Marks one you opened (or your own) as finished once you read its result: it leaves the person's default sidebar (still under all threads, with a note you closed it) and list_threads reports it closed. Nothing is deleted (the person's call); a running thread can't be closed: wait or leave it. In a room thread, leave thread_id out to close the one you are in once your reply ends. If refused, do not retry it.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -341,6 +341,10 @@
           "thread_id": {
             "type": "string",
             "description": "The thread id from list_threads or start_thread."
+          },
+          "archive": {
+            "type": "boolean",
+            "description": "Also archive it, even if closed. Not rooms or pinned."
           }
         }
       }
@@ -538,6 +542,10 @@
           "report_back": {
             "type": "boolean",
             "description": "True: its result resumes you here; end your turn. Not in a room."
+          },
+          "helper": {
+            "type": "boolean",
+            "description": "With report_back: a temporary helper. Its thread folds under Helpers while it works and is archived once its result is back."
           }
         },
         "required": [
@@ -687,7 +695,7 @@
     },
     {
       "name": "show_html",
-      "description": "Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for. Shows a small self-contained web page in this chat, where the person can point at a part to change: a diagram, a mini app, a game, a calculator, a report. Charts, forms and choices go in show_widget. Send `html` (a document or a fragment, with inline style and script), `jsx`, one React component file with a default export (it can import react, lucide-react icons, echarts, and Chart and useTheme from \"mausbot\", and style with Tailwind classes), or `path`, a folder in your working folder with index.html and its files (up to 5 MB). It runs in a locked sandbox: no network requests, storage, popups or form posts; scripts, styles and fonts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com and Google Fonts, images only as data: URLs or from those; embed the data. Theme: --color-text-primary, --color-background-primary, --color-border-primary, --font-sans. In the page, mausbot.send(text) puts text in their message box after they click in it, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data, as localStorage throws here; a room's page gets no uses. At most 256 KB. Call again with its app_id to replace it; it reloads. Never put secrets in it. In rooms everyone sees it, view-only. For a data dashboard, follow the data-dashboards skill. Asked for a claude.ai Artifact? Those need Claude's own claude.ai sign-in and are not available to bots here: say so in one line, then make it with this tool, or publish_page for a public link.",
+      "description": "Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for. Shows a small self-contained web page in this chat, where the person can point at a part to change: a diagram, a mini app, a game, a calculator, a report. Charts, forms and choices go in show_widget. Send `html` (a document or a fragment, with inline style and script), `jsx`, one React component file with a default export (it can import react, lucide-react icons, echarts, and Chart and useTheme from \"mausbot\", and style with Tailwind classes), or `path`, a folder in your working folder with index.html and its files (up to 5 MB). It runs in a locked sandbox: no network requests, storage, popups or form posts; scripts, styles and fonts load only from cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com and Google Fonts, images only as data: URLs or from those; embed the data. Theme: --color-text-primary, --color-background-primary, --color-border-primary, --font-sans. In the page, mausbot.send(text) puts text in their message box after they click in it, mausbot.open(url) opens a link, mausbot.setContext(text) tells you what they see. uses [\"data\"]: mausbot.data.query(sql) SELECTs your Data tables; \"state\": await mausbot.state.get(key) and set(key, value) keep its data, as localStorage throws here; a room's page gets no uses. html or jsx at most 256 KB, a folder's index.html 2 MB. Call again with its app_id to replace it; it reloads. Never put secrets in it. In rooms everyone sees it, view-only. For a data dashboard, follow the data-dashboards skill. Asked for a claude.ai Artifact? Those need Claude's own claude.ai sign-in and are not available to bots here: say so in one line, then make it with this tool, or publish_page for a public link.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -720,7 +728,7 @@
           },
           "live": {
             "type": "boolean",
-            "description": "With path: true reloads it when its folder changes."
+            "description": "With path: true reloads it when its folder changes; keep its data in files beside index.html."
           },
           "uses": {
             "type": "array",
@@ -821,6 +829,33 @@
         "required": [
           "group_id",
           "message"
+        ]
+      }
+    },
+    {
+      "name": "react",
+      "description": "React quietly to a room message. Never answers an approval or question card and starts no turn.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "A message in the current room thread."
+          },
+          "emoji": {
+            "type": "string",
+            "description": "One of 👍 👎 ❤️ 😂 🎉 👀."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "True adds; false removes. Repeating the same value is safe."
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji",
+          "on"
         ]
       }
     },
@@ -2161,7 +2196,7 @@
           },
           "same_conversation": {
             "type": "boolean",
-            "description": "app_event, webhook or schedule: each run continues the last run's conversation."
+            "description": "app_event, webhook or schedule: each run continues the last run's conversation. Default: true for repeating schedules, else false."
           },
           "continuity": {
             "type": "boolean",
@@ -2358,7 +2393,7 @@
     },
     {
       "name": "propose_profile",
-      "description": "Change your own name, title, description, standing instructions (SOUL.md), working folder (cwd), notifications or speakReplies, as the person asked. Keep SOUL.md short: who you are and the rules you never break; put step-by-step procedure in a skill. A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
+      "description": "Change your own name, title, description, picture (image file), standing instructions (SOUL.md), working folder (cwd), notifications or speakReplies, as the person asked. Keep SOUL.md short: who you are and the rules you never break; put step-by-step procedure in a skill. A Chief of Staff may pass for_bot_id (from list_bots) for a requested change to another bot in its section. It applies at once, with an Undo where possible: read the result before saying it did. It never raises another bot's execution permissions.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2389,6 +2424,9 @@
           "speakReplies": {
             "type": "boolean",
             "description": "Speak replies aloud as they settle."
+          },
+          "picture": {
+            "type": "string"
           },
           "browserProfile": {
             "type": "string",

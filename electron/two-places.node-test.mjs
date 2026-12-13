@@ -142,6 +142,11 @@ test("main's places: My Cloud only while the person keeps this computer's bots h
     together = false;
     await main.refresh({ force: true });
     assert.deepEqual(await handlers.get("two-places:state")({}), { suggest: { key: "cloud:https://omb-u-1.fly.dev", name: "My Cloud", kind: "cloud" } });
+    keep = { ...keep, stayed: true };
+    await main.refresh({ force: true });
+    assert.equal(main.state().suggest?.key, "server:https://garage.example.test", "bots taken as home in a profile are never offered to My Cloud: that would freeze the profile");
+    keep = { shown: true, on: true, moved: false };
+    await main.refresh({ force: true });
     assert.deepEqual([...new Set(asked)].sort(), ["https://garage.example.test", "https://omb-u-1.fly.dev"], "never the team's Cloud or a server others use");
     await handlers.get("two-places:accept")({}, "cloud:https://omb-u-1.fly.dev");
     assert.equal(keep.on, false, "the one tap lets this computer's bots move to My Cloud, as anyone's first move");

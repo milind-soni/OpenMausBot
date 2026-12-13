@@ -75,7 +75,7 @@ export interface AdmissionState {
   threadWorking?: boolean;
 }
 
-export type AdmissionSteerBlock = "images" | "addressee";
+export type AdmissionSteerBlock = "images" | "addressee" | "speaker" | "engine";
 
 export type AdmissionDecision =
   | { action: "steer" }
@@ -120,9 +120,8 @@ export function admit(
     case "room":
       return (state.threadWorking ?? state.roomWorking) ? { action: "queue" } : { action: "start" };
     case "room-steer": {
-      if (!message.speakerPresent || message.engineCanSteer !== true) {
-        return { action: "queue" };
-      }
+      if (!message.speakerPresent) return { action: "queue", blockedBy: "speaker" };
+      if (message.engineCanSteer !== true) return { action: "queue", blockedBy: "engine" };
       if (message.speakerAddressed === false) return { action: "queue", blockedBy: "addressee" };
       if (imagesBlockSteer(message)) return { action: "queue", blockedBy: "images" };
       if (!message.isQueueHead) {

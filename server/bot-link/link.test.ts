@@ -81,6 +81,7 @@ function place(label: string, bots: Bot[], version?: number) {
     ?? (() => { const away = rooms.absent().find((one) => one.id === id); return away ? { id, name: away.name, color: "blue", home: { place: away.place, placeName: away.placeName, botId: away.botId, gone: away.gone } } : null; })();
   const roomStore = {
     bot: member, groups, group: (id: string) => groups.find((group) => group.id === id) ?? null,
+    groupByThread: (threadId: string) => groups.find((group) => group.threadId === threadId),
     groupTaskByThread: (groupId: string, threadId: string) => (groups.some((group) => group.id === groupId && group.threadId === threadId) ? {} : undefined),
     activePath: (threadId: string) => words.get(threadId) ?? [], messagesFor: (threadId: string) => words.get(threadId) ?? [],
     appendMessage: (threadId: string, message: Omit<Line, "id">, command?: { kind: string; key: string }) => {

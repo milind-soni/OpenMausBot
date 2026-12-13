@@ -117,8 +117,9 @@ export function appPermissionHandlers({ rendererOrigin, mainContents, cloudHomeO
       // macOS lists an app under Microphone only once it has asked, and Chromium refuses the microphone without its
       // grant: ask before a grant is answered, so the person is not sent to a settings pane that cannot help them.
       const answerWithSystemMicrophone = (granted) => {
-        const displayOnly = Array.isArray(details?.mediaTypes) && details.mediaTypes.length === 0;
-        if (granted !== true || permission !== "media" || displayOnly) return callback(granted);
+        // Only a request for audio: display capture (mediaTypes: []) and a camera-only request never ask for the microphone.
+        const wantsAudio = Array.isArray(details?.mediaTypes) ? details.mediaTypes.includes("audio") : details?.mediaType === "audio";
+        if (granted !== true || permission !== "media" || !wantsAudio) return callback(granted);
         const status = systemMicrophone();
         if (status !== "not-determined" && status !== "unknown") return callback(granted);
         const asking = askSystemMicrophone();

@@ -1,8 +1,26 @@
 // Electron has no role for the macOS Preferences… item, so it is built explicitly.
 import { Menu, app } from "electron";
 import nativeText from "./native-text.cjs";
+import { menuPage } from "./place-page.mjs";
 
 const role = (t, name, key, params) => ({ role: name, label: t(key, params) });
+
+// Reload, Developer Tools and zoom are not roles: a role acts on whatever page has focus, and the place's page must stay
+// reachable when the window's own page is not it. Each item does what Electron 43's role does (menu-item-roles.ts), with
+// its accelerator, on the page place-page.mjs names; `owner`: a focused DevTools acts on the page it inspects.
+// They read the focused page through main's installPlacePage: a menu built without it (a script) does nothing there.
+const PAGE_COMMANDS = {
+  reload: { accelerator: () => "CmdOrCtrl+R", owner: true, act: (page) => page.reload() },
+  forceReload: { accelerator: () => "Shift+CmdOrCtrl+R", owner: true, act: (page) => page.reloadIgnoringCache() },
+  toggleDevTools: { accelerator: (isMac) => (isMac ? "Alt+Command+I" : "Ctrl+Shift+I"), owner: true, act: (page) => page.toggleDevTools() },
+  resetZoom: { accelerator: () => "CommandOrControl+0", owner: false, act: (page) => { page.zoomLevel = 0; } },
+  zoomIn: { accelerator: () => "CommandOrControl+Plus", owner: false, act: (page) => { page.zoomLevel += 0.5; } },
+  zoomOut: { accelerator: () => "CommandOrControl+-", owner: false, act: (page) => { page.zoomLevel -= 0.5; } },
+};
+const pageCommand = (t, name, key, isMac) => {
+  const { accelerator, owner, act } = PAGE_COMMANDS[name];
+  return { id: name, label: t(key), accelerator: accelerator(isMac), click: () => { const page = menuPage(owner); if (page) act(page); } };
+};
 
 // Electron 43's role labels are English only (lib/browser/api/menu-item-roles.ts), so each role menu is written out
 // with Electron's own items and order, and a label on every item.
@@ -40,15 +58,15 @@ function roleMenus(t, isMac) {
     role: "viewMenu",
     label: t("native.role.view"),
     submenu: [
-      role(t, "reload", "native.role.reload"),
-      role(t, "forceReload", "native.role.forceReload"),
-      role(t, "toggleDevTools", "native.role.toggleDevTools"),
+      pageCommand(t, "reload", "native.role.reload", isMac),
+      pageCommand(t, "forceReload", "native.role.forceReload", isMac),
+      pageCommand(t, "toggleDevTools", "native.role.toggleDevTools", isMac),
       { type: "separator" },
-      role(t, "resetZoom", "native.role.actualSize"),
-      role(t, "zoomIn", "native.role.zoomIn"),
+      pageCommand(t, "resetZoom", "native.role.actualSize", isMac),
+      pageCommand(t, "zoomIn", "native.role.zoomIn", isMac),
       // Electron's Zoom In key is Ctrl+Plus (Ctrl+Shift+=), so the unshifted =/+ key needs its own hidden item off macOS.
-      ...(isMac ? [] : [{ ...role(t, "zoomIn", "native.role.zoomIn"), accelerator: "CommandOrControl+=", visible: false }]),
-      role(t, "zoomOut", "native.role.zoomOut"),
+      ...(isMac ? [] : [{ ...pageCommand(t, "zoomIn", "native.role.zoomIn", isMac), id: "zoomInEquals", accelerator: "CommandOrControl+=", visible: false }]),
+      pageCommand(t, "zoomOut", "native.role.zoomOut", isMac),
       { type: "separator" },
       role(t, "togglefullscreen", "native.role.toggleFullScreen"),
     ],
@@ -69,10 +87,39 @@ function roleMenus(t, isMac) {
 const whereItLives = (environment) => (environment.kind === "local" ? environment.dataDir : new URL(environment.origin).host);
 
 /**
+ * The Server menu's places from the window's own list (cloud-rail.mjs railPlaces): the places the tabs show, in their
+ * order, each opened the way its tab opens it. `where(id)`: what stands beside a place's name (a saved server's address),
+ * null for none. A divider stands between two accounts' places, as on the tabs.
+ * @param {Array<{ id: string, name: string, kind: string, opens: boolean, active?: true, named?: true, group?: string }>} places
+ * @param {{ where: (id: string) => string | null, onSwitch: (id: string) => void, t: (key: string) => string, after?: object[] | null }} how
+ *   `after`: rows that follow This computer's own (the workspaces saved by folder), first when it isn't listed.
+ */
+export function placeRows(places, { where, onSwitch, t, after = null }) {
+  const rows = places.filter((place) => place.opens);
+  const thisComputer = after ? rows.findLastIndex((place) => place.kind === "computer" && !place.account) : -1;
+  return rows.flatMap((place, at) => {
+    const name = place.kind === "computer" && !place.named ? t("place.local") : place.name, beside = where(place.id);
+    return [
+      ...(at > 0 && place.group !== rows[at - 1].group ? [{ type: "separator" }] : []),
+      { label: beside === null ? name : `${name} — ${beside}`, type: "radio", checked: place.active === true, click: () => onSwitch(place.id) },
+      ...(at === thisComputer ? after : []),
+    ];
+  });
+}
+
+/** The places' rows with the workspaces saved by folder after This computer's, or first when it isn't listed. */
+const serverRows = (places, folders, how) => {
+  const listed = places.some((place) => place.opens && place.kind === "computer" && !place.account);
+  return [...(listed || !folders.length ? [] : folders), ...placeRows(places, { ...how, after: listed && folders.length ? folders : null })];
+};
+
+/**
  * @param {object} input
  * @param {({ id: string, name: string, origin: string } | { id: string, name: string, kind: "local", dataDir: string })[]} input.environments
  * @param {string} input.activeId  "local" or an environment id
  * @param {(id: string) => void} input.onSwitch
+ * @param {Parameters<typeof placeRows>[0] | null} [input.places] The window's own list of places (the tabs'): the
+ *   Server list is built from it, and `onSwitch` gets a listed place's id. Without it, from `environments`.
  * @param {() => void} input.onAddFromClipboard
  * @param {() => void} input.onConnect
  * @param {(id: string) => void} input.onForget
@@ -86,17 +133,24 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  * @param {{ enabled: boolean, onOpen: () => void, onReload: () => void } | null} [input.settingsFile] Open Settings File and
  *   Reload Settings, beside Settings… on macOS and in the File menu elsewhere; off unless This computer is on screen.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, settingsFile = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, places = null, home = null, localPlace = true, openAtLogin = null, settingsFile = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
-  const others = home ? environments.filter((e) => e.origin !== home.origin && e.kind !== "local") : [];
+  const saved = (id) => environments.find((e) => e.id === id) ?? null;
+  // A workspace saved by its folder (an older setup's): the tabs don't list it, the Server list still does.
+  const folders = () => environments.filter((e) => e.kind === "local").map((e) => ({
+    label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id),
+  }));
+  const others = !home ? []
+    : places ? placeRows(places.filter((place) => saved(place.id)?.origin !== home.origin), { where: (id) => (saved(id)?.origin ? new URL(saved(id).origin).host : null), onSwitch, t })
+    : environments.filter((e) => e.origin !== home.origin && e.kind !== "local").map((e) => ({ label: `${e.name} — ${new URL(e.origin).host}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id) }));
   const away = Boolean(active && home && active.origin !== home.origin);
   const homeServer = {
     label: t("native.menu.server"),
     submenu: [
       { id: "back-to-my-cloud", label: t("native.menu.backToMyCloud"), enabled: away, click: () => home?.onBack() },
       { type: "separator" },
-      ...others.map((e) => ({ label: `${e.name} — ${new URL(e.origin).host}`, type: "radio", checked: e.id === activeId, click: () => onSwitch(e.id) })),
+      ...others,
       { type: "separator" },
       { label: t("native.menu.addFromLink"), click: () => onAddFromClipboard() },
       { label: away ? t("native.menu.forgetNamed", { name: active.name }) : t("native.menu.forgetServer"), enabled: away, click: () => away && onForget(active.id) },
@@ -105,13 +159,15 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const server = home ? homeServer : {
     label: t("native.menu.server"),
     submenu: [
-      ...(localPlace ? [{ label: t("place.local"), type: "radio", checked: !active, click: () => onSwitch("local") }] : []),
-      ...environments.map((e) => ({
-        label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`,
-        type: "radio",
-        checked: e.id === activeId,
-        click: () => onSwitch(e.id),
-      })),
+      ...(places ? serverRows(places.filter((place) => localPlace || place.kind !== "computer" || Boolean(place.named)), folders(), { where: (id) => (!saved(id) ? null : Object.hasOwn(sublabels, id) ? sublabels[id] : whereItLives(saved(id))), onSwitch, t }) : [
+        ...(localPlace ? [{ label: t("place.local"), type: "radio", checked: !active, click: () => onSwitch("local") }] : []),
+        ...environments.map((e) => ({
+          label: `${e.name} — ${Object.hasOwn(sublabels, e.id) ? sublabels[e.id] : whereItLives(e)}`,
+          type: "radio",
+          checked: e.id === activeId,
+          click: () => onSwitch(e.id),
+        })),
+      ]),
       ...(onAddCloud ? [{ id: "add-cloud", label: t("native.menu.addCloud"), click: () => onAddCloud() }] : []),
       { type: "separator" },
       { id: "organization-sign-in", label: t("native.menu.orgSignIn"), click: onOrganizationSignIn },

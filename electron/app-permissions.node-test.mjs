@@ -308,6 +308,8 @@ test("display capture on this computer's page does not ask macOS for the microph
   });
   assert.equal(await request({ mediaTypes: [] }), true, "display capture stays allowed");
   assert.deepEqual(asked, [], "display-only media never asks for the system microphone");
+  await request({ mediaTypes: ["video"] });
+  assert.deepEqual(asked, [], "a camera-only request never asks for the system microphone");
   assert.equal(await request({ mediaTypes: ["audio"] }), true, "explicit audio array asks");
   assert.equal(await request({ mediaType: "audio" }), true, "explicit mediaType audio asks");
   assert.deepEqual(asked, ["microphone", "microphone"]);

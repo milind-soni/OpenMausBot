@@ -138,6 +138,7 @@ const { AvatarEditorCard } = await import("./bot-panel/AvatarEditorCard");
 const { DetailsTab, ModelRows } = await import("./bot-panel/DetailsTab");
 const { BotConversations, NewThreadButton, ThreadsPage } = await import("./bot-panel/Conversations");
 const { SettingsPage } = await import("./bot-panel/SettingsPage");
+const { requestAiSwitch, resetAiSwitch } = await import("@/lib/ai-switch");
 const { LibraryTab } = await import("./bot-panel/LibraryTab");
 const { BotKeeps } = await import("./bot-panel/Keeps");
 const { ApprovalChip } = await import("./ComposerPlusMenu");
@@ -805,78 +806,69 @@ describe("the Details tab", () => {
         .find((node) => node.type === "button" && node.props.children === "High")!);
       return (fixture.dispatch as ReturnType<typeof vi.fn>).mock.lastCall![0] as Record<string, unknown>;
     };
+    const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
     beforeEach(() => {
       fixture.storeState = { ...fixture.storeState, instances: [engine()] };
     });
 
-    it("shows the open conversation's model, not the bot's default", () => {
-      const own = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-      const rendered = modelRows(thread(own));
+    it("shows the bot's own model, not the open conversation's", () => {
+      const rendered = modelRows(thread(haiku));
       const picker = ofType(rendered, ModelPicker)!;
-      expect(picker.props).toMatchObject({ threadId: "thread-scout", contained: true });
-      expect((picker.props.bot as Bot).modelSelection).toEqual(own);
-      expect(picker.key).toMatch(/thread-scout$/);
+      expect(picker.props).toMatchObject({ contained: true });
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
       const row = ofType(rendered, EffortRow)!;
-      expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>Max</);
+      expect(row.props.threadId).toBeUndefined();
+      expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>Low</);
     });
 
-    it("keeps a reasoning pick in a conversation on another engine to that conversation, whatever the bot's approval level", () => {
-      fixture.ownerOrAdmin = true;
-      fixture.storeState = { ...fixture.storeState, instances: [engine(), engine({ instanceId: "codex", driverKind: "codex" })] };
-      const codex = { instanceId: "codex", model: "gpt-5.6" };
-      const onCodex = (approvalMode: Bot["approvalMode"]) => ({ ...thread({ ...codex, effort: "low" }), approvalMode });
-      for (const mode of ["edits", "full"] as const) {
-        expect(pickHigh(onCodex(mode))).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...codex, effort: "high" } });
+    it.each([true, false, null] as const)("sets the reasoning level on the bot, whatever the open conversation's model (owner: %s)", (ownerOrAdmin) => {
+      fixture.ownerOrAdmin = ownerOrAdmin;
+      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+      expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+    });
+
+    it("shows and sets the bot's model while a blank chat is open too", () => {
+      fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "scout",
+        held: [{ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: haiku }] } };
+      const picker = ofType(modelRows(thread()), ModelPicker)!;
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
+      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: undefined, selection: { ...opus, effort: "high" } });
+    });
+
+    it("opens the picker for the conversation a Switch AI came from, and for the bot again after", () => {
+      requestAiSwitch({ botId: "scout", threadId: "thread-scout", turnId: "turn-1", place: "panel" });
+      try {
+        const picker = ofType(modelRows(thread(haiku)), ModelPicker)!;
+        expect(picker.props.threadId).toBe("thread-scout");
+        expect((picker.props.bot as Bot).modelSelection).toEqual(haiku);
+      } finally {
+        resetAiSwitch();
+      }
+      const picker = ofType(modelRows(thread(haiku)), ModelPicker)!;
+      expect(picker.props.threadId).toBeUndefined();
+      expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
+    });
+
+    it("leaves the bot's picker alone for a Switch AI on another bot or in the header", () => {
+      for (const intent of [{ botId: "pepper", place: "panel" }, { botId: "scout", place: "header" }] as const) {
+        requestAiSwitch({ ...intent, threadId: "thread-scout", turnId: "turn-1" });
+        try {
+          expect(ofType(modelRows(thread(haiku)), ModelPicker)!.props.threadId).toBeUndefined();
+        } finally {
+          resetAiSwitch();
+        }
       }
     });
 
-    it.each([true, false, null] as const)("sets the reasoning level on the open conversation only, whatever its model (owner: %s)", (ownerOrAdmin) => {
-      fixture.ownerOrAdmin = ownerOrAdmin;
-      expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
-      const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
-      expect(pickHigh(thread({ ...haiku, effort: "low" }))).toEqual({
-        type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...haiku, effort: "high" },
-      });
-    });
-
-    describe("while a blank chat is open", () => {
-      const blank = (held: unknown[] = []) => {
-        fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "scout", held } };
-      };
-
-      it.each([true, false, null] as const)("sets the reasoning level on the blank chat, not the conversation it covers (owner: %s)", (ownerOrAdmin) => {
-        fixture.ownerOrAdmin = ownerOrAdmin;
-        blank();
-        const haiku = { instanceId: "claude", model: "claude-haiku-4-5", effort: "max" as const };
-        expect(pickHigh(thread(haiku))).toEqual({ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } });
-      });
-
-      it("shows the blank chat's choices in both rows, and a held level as picked", () => {
-        blank([{ type: "setModel", botId: "scout", threadId: "new-chat-scout", selection: { ...opus, effort: "high" } }]);
-        const rendered = modelRows(thread({ instanceId: "claude", model: "claude-haiku-4-5", effort: "max" }));
-        const picker = ofType(rendered, ModelPicker)!;
-        expect(picker.props.threadId).toBe("new-chat-scout");
-        expect(picker.key).toMatch(/new-chat-scout$/);
-        expect((picker.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "high" });
-        const row = ofType(rendered, EffortRow)!;
-        expect(row.props.threadId).toBe("new-chat-scout");
-        expect(capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).html).toMatch(/aria-pressed="true"[^>]*>High</);
-      });
-
-      it("hands a model-variant engine's row the blank chat too", () => {
-        fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true },
-          models: { default: opus.model, options: [{ id: opus.model, label: "Opus", variants: [{ id: "deep", label: "Deep" }] }] } } as Partial<InstanceInfo>)] };
-        blank();
-        const row = ofType(modelRows(thread({ ...opus, variant: "deep" })), EffortRow)!;
-        const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
-        expect(variants.props.threadId).toBe("new-chat-scout");
-        expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
-      });
-
-      it("leaves another bot's blank chat alone", () => {
-        fixture.storeState = { ...fixture.storeState, newChat: { session: 1, botId: "pepper", held: [] } };
-        expect(pickHigh(thread())).toEqual({ type: "setModel", botId: "scout", threadId: "thread-scout", selection: { ...opus, effort: "high" } });
-      });
+    it("hands a model-variant engine's row the bot", () => {
+      fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true },
+        models: { default: opus.model, options: [{ id: opus.model, label: "Opus", variants: [{ id: "deep", label: "Deep" }] }] } } as Partial<InstanceInfo>)] };
+      const row = ofType(modelRows(thread({ ...opus, variant: "deep" })), EffortRow)!;
+      const variants = capture(() => EffortRow(row.props as Parameters<typeof EffortRow>[0])).nodes[0]!;
+      expect(variants.props.threadId).toBeUndefined();
+      expect((variants.props.bot as Bot).modelSelection).toEqual({ ...opus, effort: "low" });
     });
   });
 
@@ -1618,7 +1610,7 @@ describe("the drill-in pages", () => {
     expect(body("memory").html).toContain("Couldn&#x27;t read the memory file just now.");
   });
 
-  it("switches skills, removes one, adds one from a link and browses the library or skills.sh", async () => {
+  it("switches skills, removes one, adds one from a link and opens the Skills page", async () => {
     const off = skill("summarise", false);
     const shared = skill("triage", true, "library");
     fixture.skills.skills = [shared, off];
@@ -1647,12 +1639,10 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/bots/scout/skills", { method: "POST", body: JSON.stringify({ source: "owner/repo" }) });
 
     click(find(rendered, "data-panel-link", "browse-skills"));
-    expect(fixture.openExternal).toHaveBeenCalledWith("https://skills.sh");
-    fixture.storeState = { ...fixture.storeState, config: { features: { skillsLibrary: true } } };
-    click(find(body("skills"), "data-panel-link", "browse-skills"));
+    expect(fixture.openExternal).not.toHaveBeenCalled();
     expect((fixture.dispatch as ReturnType<typeof vi.fn>).mock.calls.slice(-2)).toEqual([
       [{ type: "toggleSettings", open: false }],
-      [{ type: "toggleAppSettings", open: true, section: "skills" }],
+      [{ type: "showSkills", botId: "scout" }],
     ]);
     fixture.skills.working = "triage";
     expect(row(body("skills"), "skill:summarise").props.disabled).toBe(true);
@@ -1727,6 +1717,35 @@ describe("the drill-in pages", () => {
     change(nodes(form.props.children).find((node) => node.type === "input")!, "/tmp/work");
     submit(find(body("folder"), "data-panel-form", "folder-path"));
     expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: "/tmp/work" }) });
+  });
+
+  it("on a Cloud shares a folder of this computer from My Cloud's own page, and elsewhere says where to, in place of a path box nobody can fill", async () => {
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
+    const rendered = body("folder");
+    expect(find(rendered, "data-panel-choice", "private").props.checked).toBe(true);
+    expect(has(rendered, "data-panel-choice", "pick")).toBe(false);
+    expect(has(rendered, "data-panel-form", "folder-path")).toBe(false);
+    expect(rendered.html).toContain("Files");
+    expect(rendered.html).not.toContain("Nothing on this computer is touched");
+
+    expect(has(rendered, "data-panel-link", "share-folder")).toBe(false);
+
+    const shareFolder = vi.fn(() => Promise.resolve({ name: "Clients" }));
+    (window as unknown as { ogb: unknown }).ogb = { home: { shareFolder } };
+    click(find(body("folder"), "data-panel-link", "share-folder"));
+    await Promise.resolve(); await Promise.resolve();
+    expect(shareFolder).toHaveBeenCalledOnce();
+    expect(body("folder").html).toContain("“Clients” is shared");
+    expect(fixture.api).not.toHaveBeenCalled();
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true, team: { id: "t", name: "Team" } } };
+    expect(has(body("folder"), "data-panel-link", "share-folder")).toBe(false);
+    fixture.storeState = { ...fixture.storeState, config: { cloudHome: true } };
+    (window as unknown as { ogb: unknown }).ogb = {};
+
+    const set = body("folder", makeBot({ cwd: "/data/Synced/mac/site" }));
+    expect(find(set, "data-panel-choice", "pick").props.checked).toBe(true);
+    click(find(set, "data-panel-choice", "private"));
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: null }) });
   });
 
   it("closes the Apps pop-up before Open browser shows the browser", () => {

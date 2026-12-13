@@ -9,6 +9,7 @@ import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
 import { isLoopbackHost, isProxied, provesSameOrigin, requestOrigin } from "../request-auth.ts";
+import { createGoogleRoutes } from "./google-mcp.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { json } from "../harness/http.ts";
 import { sessionMember } from "./team-phone.ts";
@@ -46,6 +47,8 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   /** Whoever may change servers here owns every Vault item (not a Team Cloud or a hosted workspace), so a server arriving
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
+  /** A Team Cloud, where the Google card is not offered (shared/google-mcp.ts). */
+  teamCloud?: boolean;
   /** Who added a server and what Test found, for the team's connections (server/host/connection-health-host.ts). */
   connectionHealth?: {
     added(kind: "mcp", name: string, email: string | null): void;
@@ -77,7 +80,11 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
   const answer = (res: Parameters<typeof json>[0], send: typeof json, result: McpConfigResult) => "body" in result
     ? send(res, result.status, withServerDetails(result.body))
     : send(res, result.status, { error: result.error, ...userErrorFields(result), ...(result.code ? { code: result.code } : {}) });
-  return async ({ req, res, path, method, auth, json, readBody }) => {
+  // The Google card's own routes: its services are entries on this list, written through the same config.
+  const google = createGoogleRoutes({ servers: () => cfg.mcpServers, config, mcpOAuth, teamCloud: deps.teamCloud === true });
+  return async (context) => {
+    const { req, res, path, method, auth, json, readBody } = context;
+    if (path.startsWith("/api/mcp/google")) return google(context);
     if (method === "GET" && path === "/api/mcp/servers") {
       return json(res, 200, withServerDetails(mcpServerResponse()));
     }
@@ -166,7 +173,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
           return json(res, 200, { auth: started });
         }
       } catch (error) {
-        if (error instanceof McpSignInError) return json(res, error.status, { error: error.message });
+        if (error instanceof McpSignInError) return json(res, error.status, { error: error.message, ...userErrorFields(error) });
         if (error instanceof McpOAuthError) return json(res, 400, { error: error.message, code: error.code });
         if (method === "POST" && !flowId) return json(res, 502, { error: error instanceof Error ? error.message : "Sign-in could not start." });
         throw error;
