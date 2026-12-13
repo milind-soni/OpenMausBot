@@ -220,7 +220,8 @@ export function readSkillArchive(archiveBytes: Buffer, filename = "skill.zip"): 
   const tempPath = join(tmpdir(), `omb-skill-${randomUUID()}.zip`);
   try {
     writeFileSync(tempPath, archiveBytes, { mode: 0o600 });
-    const { records } = listZipSync(tempPath, { maxEntries: ARCHIVE_MAX_ENTRIES, maxDirectoryBytes: 2 * 1024 * 1024 });
+    const { total, records } = listZipSync(tempPath, { maxEntries: ARCHIVE_MAX_ENTRIES, maxDirectoryBytes: 2 * 1024 * 1024 });
+    if (total > records.length) return { error: `The skill archive has too many files to import (more than ${ARCHIVE_MAX_ENTRIES}).` };
     const entries: SkillFolderFile[] = [];
     let totalBytes = 0;
     let isPlugin = false;

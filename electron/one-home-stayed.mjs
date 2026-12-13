@@ -5,8 +5,8 @@
 // Nothing here acts by itself. When the person turns "Keep this computer's bots on this computer" on while such a profile
 // is the one open (or else the one opened last), the bring-home (one-home.mjs `comeHome`) takes that profile as
 // this computer's home: `back`, `kept`, with `profile` naming it. My Cloud's data is kept first as a backup file to import
-// whenever wanted, and the frozen copy is left exactly as it is, frozen, as a safety copy. Until then, the frozen copy is
-// never deleted while a profile holds its bots (`heldInProfile`).
+// whenever wanted, and the frozen copy is left exactly as it is, frozen, as a safety copy. The frozen copy is never deleted
+// by itself, whether or not a profile holds its bots.
 import nodeFs from "node:fs";
 import path from "node:path";
 
@@ -46,8 +46,8 @@ export function movedBotsProfile({ dataDir, running = null, remembered = null, f
   return [running, remembered].find((id) => id && holdsMovedBots({ dataDir, id, fs })) ?? null;
 }
 
-/** Whether any profile holds this computer's moved bots: its frozen copy is then their only other copy here, and it is
- * never deleted by itself. */
+/** Whether any profile holds this computer's moved bots: its frozen copy is then their only other copy here, and My
+ * Cloud never comes home over it by itself. */
 export function heldInProfile({ dataDir, fs = nodeFs }) {
   if (typeof dataDir !== "string" || !dataDir) return false;
   let names = [];

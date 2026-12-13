@@ -81,7 +81,7 @@ import { ConnectorCard } from "./ConnectorCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { SignInRequestCard } from "./SignInRequestCard";
 import { isPinnedSignIn, NO_PINNED_SIGN_INS, PinnedSignInSlot } from "./PinnedSignInSlot";
-import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat";
+import { ActivityChip, ChatRowsContext, useChatRows, type ChatRows } from "./ChatRows"; import { useMotionBeat } from "./mascot-beat"; import { PlanRetryContext, usePlanRetry } from "./TaskPlanCard"; import { isPlanStep } from "@/lib/task-plan";
 import { AutomationCaption, RoutineRunRow } from "./RoutineRunCard"; import { InboxAnswers, InboxCaption, RelayLabel } from "./InboxLine"; import { InboxCardSlot } from "./inbox/InboxCard";
 import { CallRecordRow } from "./CallRecordRow";
 import { AttachedFilesCard, AttachmentGallery, collectMessageFiles, replyAttachmentGroup, splitMessageAttachments } from "./AttachmentGallery"; import { pickPictures } from "./browser/annotation-target";
@@ -603,7 +603,7 @@ const MessagesList = memo(function MessagesList({
   const unreadIds = useMemo(() => unreadMessageIds(messages, unreadDividerId), [messages, unreadDividerId]);
   let dividerPlaced = false;
   const layout = useMemo(() => simple ? simpleRowLayout(items, { botId, showToolCalls, unreadIds }) : null, [simple, items, unreadIds, showToolCalls, botId]);
-  const durations = useMemo(() => simple ? turnDurations(messages) : null, [messages, simple]);
+  const durations = useMemo(() => simple ? turnDurations(messages) : null, [messages, simple]), planRetry = usePlanRetry(transcript, canRetryLast ? lookups.retryableId : undefined, onRegenerate);
   const stepChip = useCallback((step: Message) => <div key={step.id} className="contents" data-mid={step.id}><ActivityChip message={step} place={place} subagents={subagentsFor(step)} /></div>, [place, subagentsFor]);
   const dividerAbove = (rows: readonly Message[]) => {
     if (!unreadIds || dividerPlaced || !rows.some((row) => unreadIds.has(row.id))) return null;
@@ -611,7 +611,7 @@ const MessagesList = memo(function MessagesList({
     return <NewMessagesDivider fading={unreadDividerFading} />;
   };
   return (
-    <PeerMessagesContext value={transcript}>
+    <PeerMessagesContext value={transcript}><PlanRetryContext value={planRetry.value}>
       {items.map((item, i) => {
         const previous = items[i - 1];
         const prev = previous && (previous.kind === "message" ? previous.message : previous.messages.at(-1));
@@ -634,7 +634,7 @@ const MessagesList = memo(function MessagesList({
         }
         const m = item.kind === "files" ? item.messages[0]! : item.message;
         const row = (() => {
-          if (isCancelledTranscriptRow(m)) {
+          if (isCancelledTranscriptRow(m)) { if (planRetry.stopped.has(m.id)) return null;
             return (
               <CancelledTurnRow
                 onRetry={m.id === lookups.retryableId && canRetryLast ? onRegenerate : undefined} name={m.tool?.name} stoppedBy={m.stoppedBy}
@@ -671,7 +671,7 @@ const MessagesList = memo(function MessagesList({
                   />
                 );
               }
-              if (!showToolCalls && !m.comm && !m.threadRef && !m.relay && !m.handoffRefused && !m.checkBack && !m.dataResult) return null;
+              if (!showToolCalls && !m.comm && !m.threadRef && !m.relay && !m.handoffRefused && !m.checkBack && !m.dataResult && !isPlanStep(m)) return null;
               return <ActivityChip message={m} place={place} subagents={subagentsFor(m)} />;
             }
             case "digest": case "subagent":
@@ -719,7 +719,7 @@ const MessagesList = memo(function MessagesList({
           </div>
         );
       })}
-    </PeerMessagesContext>
+    </PlanRetryContext></PeerMessagesContext>
   );
 });
 

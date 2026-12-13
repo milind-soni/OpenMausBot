@@ -80,7 +80,10 @@ function parseRecent<T>(text: string, includeFirst: boolean, limit: number, vali
   return out.slice(-limit);
 }
 
-export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>): { lines: T[]; total: number } {
+/** Reads the last `limit` valid records of an NDJSON log, backward from the end within `MAX_TAIL_BYTES`.
+ * `options.total: false` skips the whole-file line count, which is what Activity wants: it reads just the
+ * tail, while the Inspector's pager keeps exact totals. */
+export function readRecentLines<T>(file: string, limit: number, valid: RecordGuard<T>, options: { total?: boolean } = {}): { lines: T[]; total: number } {
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -89,7 +92,7 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
   }
   try {
     const stat = fstatSync(fd);
-    const total = countLines(fd, file, stat);
+    const total = options.total === false ? 0 : countLines(fd, file, stat);
     let position = stat.size;
     let bytes = Buffer.alloc(0);
     let lines: T[] = [];

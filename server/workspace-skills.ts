@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
-import { DESCRIPTION_MAX, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
+import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, parseSkillMd, readSkillFrontmatter, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX } from "../shared/skill-md.ts";
 import {
   ALL_BOTS_SCOPE,
   normalizeSkillScope,
@@ -803,6 +803,13 @@ export interface WorkspaceSkillBot {
   deviceIds?: readonly string[];
 }
 
+/** `disable-model-invocation: true` in the skill's SKILL.md: only a person runs it, as `/name`. */
+// Read on its own, not through parseSkillMd: a linked SKILL.md may leave out the name and description the scanner fills in.
+const modelOff = (file: string): { disableModelInvocation?: true } => {
+  const text = readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8");
+  return text && isTruthyFrontmatterFlag(readSkillFrontmatter(text)?.fields["disable-model-invocation"]) ? { disableModelInvocation: true } : {};
+};
+
 export function workspaceSkillsForBot(
   bot: WorkspaceSkillBot,
   shadowed: ReadonlySet<string>,
@@ -820,7 +827,7 @@ export function workspaceSkillsForBot(
     const file = join(folder, "SKILL.md");
     if (!existsSync(file)) continue;
     seen.add(name);
-    out.push({ name, description: entry.description, folder, file });
+    out.push({ name, description: entry.description, folder, file, ...modelOff(file) });
   }
 
   const linked = scanLinkedFolderItems(dataDir);
@@ -828,7 +835,8 @@ export function workspaceSkillsForBot(
     if (seen.has(skill.name) || !skill.enabled || !skill.diskPath) continue;
     if (!skillAppliesToBot(skill.scope, bot, skill.botOff, bot.deviceIds)) continue;
     seen.add(skill.name);
-    out.push({ name: skill.name, description: skill.description, folder: skill.diskPath, file: join(skill.diskPath, "SKILL.md") });
+    const file = join(skill.diskPath, "SKILL.md");
+    out.push({ name: skill.name, description: skill.description, folder: skill.diskPath, file, ...modelOff(file) });
   }
   return out;
 }
@@ -862,6 +870,7 @@ export function workspaceSkillListingsForBot(
       origin: "all-bots",
       ...(scope.allBots ? { allBots: true as const } : {}),
       workspaceId: `ws:${name}`,
+      ...modelOff(join(workspaceSkillDir(name, dataDir), "SKILL.md")),
     });
   }
 
@@ -884,6 +893,7 @@ export function workspaceSkillListingsForBot(
       origin: "all-bots",
       ...(skill.scope.allBots ? { allBots: true as const } : {}),
       workspaceId: skill.id,
+      ...(skill.diskPath ? modelOff(join(skill.diskPath, "SKILL.md")) : {}),
     });
   }
   return out;
