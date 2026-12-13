@@ -502,7 +502,7 @@ export class Runtime {
       return false;
     }
     this.heldFor.delete(n.id);
-    this.touch(n, root);
+    this.touch(n, root, ...reported);
     const controller = new AbortController();
     const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption, carried };
     this.turns.set(n.id, live);

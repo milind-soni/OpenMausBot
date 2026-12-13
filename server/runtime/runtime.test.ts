@@ -825,11 +825,14 @@ describe("access rechecked while work runs", () => {
     w.runner.validate = a => a.id === closed.id ? "The recipient is not an allowed peer of the sender" : undefined;
     w.runtime.end(root.id, { ok: true, text: "handed out" });
     w.clock.advance(1_000);
+    const changesBefore = w.runner.changes.length;
     w.runtime.tick();
     const resume = w.runner.runs.find(r => r.a.id === root.id && r.input.resumed);
     const verdicts = [[kept.id, { at: w.clock.t }], [closed.id, { at: w.clock.t, withheld: "The recipient is not an allowed peer of the sender" }]];
     expect(resume?.input.settled?.map(s => [s.id, s.delivered])).toEqual(verdicts);
     expect([kept.id, closed.id].map(id => [id, w.store.get(id)?.delivered])).toEqual(verdicts);
+    const changed = w.runner.changes.slice(changesBefore).flat();
+    expect([kept.id, closed.id].map(id => [id, changed.findLast(row => row.id === id)?.delivered])).toEqual(verdicts);
     invariants(w);
   });
 
