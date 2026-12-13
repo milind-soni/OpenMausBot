@@ -6,6 +6,7 @@ import { createLoginHandoffClient } from "./cloud-logins.mjs";
 import { BOT_MOVE_LINE, MOVE_LINE, TEAM_MOVE_LINE, resultKey } from "./cloud-send-parts.mjs";
 import { createCloudSend, sendNotice } from "./cloud-send.mjs";
 import { patience as waitsFor } from "./patient-fetch.mjs";
+import { pageOf as windowPage } from "./place-page.mjs";
 
 const SESSION_LABEL = "Send to My Cloud";
 const MOVE_LABEL = "Move to My Cloud";
@@ -88,7 +89,7 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     const win = window();
     if (!win || win.isDestroyed()) return null;
     try {
-      const origin = new URL(win.webContents.mainFrame.url).origin;
+      const origin = new URL(windowPage(win).mainFrame.url).origin;
       return origin === localOrigin() ? "local" : origin === home()?.origin ? "cloud" : null;
     } catch { return null; }
   };
@@ -99,7 +100,7 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     return { ...sendNotice(snapshot), ...(line ? { move: line } : {}), ...(team ? { teamMove: team } : {}), ...(bots ? { botMove: bots } : {}) };
   };
   const deliver = (snapshot) => {
-    if (pageOf()) window().webContents.send("cloud-send:notice-changed", notice(snapshot));
+    if (pageOf()) windowPage(window()).send("cloud-send:notice-changed", notice(snapshot));
   };
   const read = async (route) => {
     const target = home();

@@ -32,8 +32,7 @@ function fakeWindow() {
   const loads = [], history = { cleared: 0 };
   const win = {
     isDestroyed: () => false,
-    loadURL: async (url) => { current = url; loads.push(url); },
-    webContents: { on: (name, handler) => { if (name === "will-navigate") navigate = handler; }, getURL: () => current, navigationHistory: { clear() { history.cleared += 1; } } },
+    webContents: { loadURL: async (url) => { current = url; loads.push(url); }, on: (name, handler) => { if (name === "will-navigate") navigate = handler; }, getURL: () => current, navigationHistory: { clear() { history.cleared += 1; } } },
   };
   return {
     win, loads, history,
