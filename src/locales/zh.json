@@ -10726,6 +10726,8 @@
   "chat.notice.waitDone.processGone": "{label}：完成。{process} 已停止。",
   "chat.notice.waitDone.botIdle": "{label}：完成。{botName} 已完成。",
   "chat.notice.waitBotGone": "已停止等待 {label}：{botName} 已不存在。",
+  "chat.notice.waitDone.threadIdle": "{label}：完成。#{title} 已完成。",
+  "chat.notice.waitThreadGone": "已停止等待 {label}：#{title} 已归档或删除，或已无法访问。",
   "chat.notice.waitExpiredOne": "等待 {label} 已超过 {hours} 小时，已停止。",
   "chat.notice.waitExpiredMany": "等待 {label} 已超过 {hours} 小时，已停止。",
   "mcp.personal.oneHeader": "个人 MCP 连接只支持一个请求头。请先移除多余的请求头再保存。",

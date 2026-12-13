@@ -10713,6 +10713,8 @@
   "chat.notice.waitDone.processGone": "{label}: fatto. {process} si è fermato.",
   "chat.notice.waitDone.botIdle": "{label}: fatto. {botName} ha finito.",
   "chat.notice.waitBotGone": "Attesa interrotta per {label}: {botName} non esiste più.",
+  "chat.notice.waitDone.threadIdle": "{label}: fatto. #{title} ha finito.",
+  "chat.notice.waitThreadGone": "Attesa interrotta per {label}: #{title} è stata archiviata o eliminata, oppure non è più raggiungibile.",
   "chat.notice.waitExpiredOne": "Attesa interrotta per {label} dopo {hours} ora.",
   "chat.notice.waitExpiredMany": "Attesa interrotta per {label} dopo {hours} ore.",
   "mcp.personal.oneHeader": "Le connessioni MCP personali supportano una sola intestazione. Rimuovi le intestazioni extra prima di salvare.",

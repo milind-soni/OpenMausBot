@@ -10761,6 +10761,8 @@
   "chat.notice.waitDone.processGone": "{label}: เสร็จแล้ว {process} หยุดแล้ว",
   "chat.notice.waitDone.botIdle": "{label}: เสร็จแล้ว {botName} ทำงานเสร็จแล้ว",
   "chat.notice.waitBotGone": "หยุดรอ {label}: ไม่มี {botName} แล้ว",
+  "chat.notice.waitDone.threadIdle": "{label}: เสร็จแล้ว #{title} ทำงานเสร็จแล้ว",
+  "chat.notice.waitThreadGone": "หยุดรอ {label}: #{title} ถูกเก็บถาวรหรือลบไปแล้ว หรือเข้าถึงไม่ได้แล้ว",
   "chat.notice.waitExpiredOne": "หยุดรอ {label} หลังผ่านไป {hours} ชั่วโมง",
   "chat.notice.waitExpiredMany": "หยุดรอ {label} หลังผ่านไป {hours} ชั่วโมง",
   "mcp.personal.oneHeader": "การเชื่อมต่อ MCP ส่วนตัวรองรับ header เดียว นำ header ส่วนเกินออกก่อนบันทึก",

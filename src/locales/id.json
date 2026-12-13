@@ -11273,6 +11273,8 @@
   "chat.notice.waitDone.processGone": "{label}: selesai. {process} berhenti.",
   "chat.notice.waitDone.botIdle": "{label}: selesai. {botName} sudah selesai.",
   "chat.notice.waitBotGone": "Berhenti menunggu {label}: {botName} tidak lagi ada.",
+  "chat.notice.waitDone.threadIdle": "{label}: selesai. #{title} sudah selesai.",
+  "chat.notice.waitThreadGone": "Berhenti menunggu {label}: #{title} diarsipkan atau dihapus, atau tidak lagi terjangkau.",
   "chat.notice.waitFollowUpLost": "{label}: tindak lanjutnya tidak dapat dimulai, sehingga pekerjaan tidak dijalankan.",
   "chat.notice.waitExpiredOne": "Berhenti menunggu {label} setelah {hours} jam.",
   "chat.notice.waitExpiredMany": "Berhenti menunggu {label} setelah {hours} jam.",

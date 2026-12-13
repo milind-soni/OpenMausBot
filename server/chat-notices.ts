@@ -158,6 +158,8 @@ export const CHAT_NOTICE = {
   "chat.notice.waitDone.processGone": "{label}: done. {process} stopped.",
   "chat.notice.waitDone.botIdle": "{label}: done. {botName} finished.",
   "chat.notice.waitBotGone": "Stopped waiting for {label}: {botName} no longer exists.",
+  "chat.notice.waitDone.threadIdle": "{label}: done. #{title} finished.",
+  "chat.notice.waitThreadGone": "Stopped waiting for {label}: #{title} was archived or deleted, or is out of reach.",
   "chat.notice.waitFollowUpLost": "{label}: its follow-up could not be started, so the work did not run.",
   "chat.notice.waitExpiredOne": "Stopped waiting for {label} after {hours} hour.",
   "chat.notice.waitExpiredMany": "Stopped waiting for {label} after {hours} hours.",
