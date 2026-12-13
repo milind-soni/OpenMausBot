@@ -163,6 +163,20 @@ it("keeps the spent refresh mark when an oversized 200 refresh answer is discard
   expect(manager.authState("docs", resource)).toBe("needs-sign-in");
 });
 
+it("clears the spent refresh mark when an oversized 503 refresh answer is discarded", async () => {
+  const first = manager.accessToken("docs", resource);
+  const request = await nextRequest();
+  expect(request.form.get("refresh_token")).toBe("old-refresh");
+  reply(request, 503, { error: "temporarily_unavailable", pad: "x".repeat(256 * 1024 + 128) });
+  expect(await first).toBeNull();
+
+  const second = manager.accessToken("docs", resource);
+  const again = await nextRequest();
+  expect(again.form.get("refresh_token")).toBe("old-refresh");
+  reply(again, 200, { access_token: "retried-access", refresh_token: "new-refresh" });
+  expect(await second).toBe("retried-access");
+});
+
 it("does not present a spent refresh token again after a restart", async () => {
   // The mark of a spent token lives in the store, not in memory: a manager that starts again reads it from the file
   // and must not present that token, or a rotating server revokes the grant.
