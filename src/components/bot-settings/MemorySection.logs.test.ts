@@ -408,3 +408,42 @@ describe("a reply that arrives late", () => {
     expect(textarea().value).toBe(RIGHT);
   });
 });
+
+describe("a late reply after you saved and then saved the old text again", () => {
+  const later = (mock: ReturnType<typeof vi.fn>) => {
+    let resolve!: (value: unknown) => void;
+    mock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    return (value: unknown) => act(async () => resolve(value));
+  };
+  const saveThereAndBack = async () => {
+    fixture.saveMemoryDoc
+      .mockResolvedValueOnce(saved(RIGHT, "h2"))
+      .mockResolvedValueOnce(saved(WRONG + RIGHT, "h1"));
+    for (const text of [RIGHT, WRONG + RIGHT]) {
+      await type(text);
+      await click(t("memory.save"));
+    }
+  };
+  const between = { path: LOG, text: RIGHT, hash: "h2", exists: true };
+
+  it("does not apply a re-read", async () => {
+    const show = (active: boolean) => act(async () => root.render(createElement(MemorySection, { bot, active, onToggle: vi.fn() })));
+    await show(false);
+    const reply = later(fixture.fetchMemoryDoc);
+    await show(true);
+    await saveThereAndBack();
+    await reply(between);
+
+    expect(textarea().value).toBe(WRONG + RIGHT);
+  });
+
+  it("does not apply a tidy-up's re-read", async () => {
+    const reply = later(fixture.tidyMemoryNow);
+    await click(t("memory.upkeep.tidyNow"));
+    await saveThereAndBack();
+    fixture.fetchMemoryDoc.mockResolvedValueOnce(between);
+    await reply({ report: {}, overview });
+
+    expect(textarea().value).toBe(WRONG + RIGHT);
+  });
+});

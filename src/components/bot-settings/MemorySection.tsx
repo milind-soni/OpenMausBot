@@ -164,7 +164,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     setJournal(nextJournal);
     if (openPath) {
       const doc = await fetchMemoryDoc(bot.id, openPath);
-      setEditing((shown) => (shown && (shown.dirty || shown.path !== doc.path || shown.hash !== editing?.hash) ? shown : { path: doc.path, text: doc.text, hash: doc.hash, base: doc.text, dirty: false }));
+      setEditing((shown) => (shown !== editing ? shown : { path: doc.path, text: doc.text, hash: doc.hash, base: doc.text, dirty: false }));
     }
   };
 
@@ -193,7 +193,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   };
 
   const showStored = (path: string, text: string, hash: string) =>
-    setEditing((shown) => (shown?.path === path && !shown.dirty && shown.hash === editing?.hash ? { path, text, hash, base: text, dirty: false } : shown));
+    setEditing((shown) => (shown === editing && shown?.path === path && !shown.dirty ? { path, text, hash, base: text, dirty: false } : shown));
 
   const save = async (expectedHash: string | undefined) => {
     if (!editing) return;
