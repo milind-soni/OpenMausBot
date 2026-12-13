@@ -12,6 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { escapeHtml as escapeText } from "./error-pages.mjs";
+import { pageOf } from "./place-page.mjs";
 
 export const REGISTRY_STOP_FILE = "registry-stop.json";
 export const REGISTRY_STOP_EXIT_CODE = 78;
@@ -185,11 +186,11 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
     if (!stop || win.isDestroyed?.()) return false;
     const page = { dataDir, stop, token: token(), state };
     page.url = buildRecoveryPage({ stop, token: page.token, logDir, state }, text);
-    pages.set(win.webContents, page);
-    void Promise.resolve(win.loadURL(page.url))
+    pages.set(pageOf(win), page);
+    void Promise.resolve(pageOf(win).loadURL(page.url))
       // Each render would otherwise be a step back in the window's history: Back must never show an earlier page of
       // this flow (a "Working on it" with nothing to press).
-      .then(() => { if (!win.isDestroyed?.()) (win.webContents.navigationHistory?.clear ?? win.webContents.clearHistory)?.call(win.webContents.navigationHistory ?? win.webContents); })
+      .then(() => { if (!win.isDestroyed?.()) { const contents = pageOf(win); (contents.navigationHistory?.clear ?? contents.clearHistory)?.call(contents.navigationHistory ?? contents); } })
       .catch((error) => log(`[registry-recovery] page failed to load: ${error?.message ?? error}`));
     return true;
   }
@@ -214,7 +215,7 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
     if (ok || win.isDestroyed?.()) return;
     const now = stops.get(dataDir);
     if (!now) {
-      if (fallbackPage) void Promise.resolve(win.loadURL(fallbackPage())).catch(() => {});
+      if (fallbackPage) void Promise.resolve(pageOf(win).loadURL(fallbackPage())).catch(() => {});
       return;
     }
     const failed = Boolean(choice) && now.id === stop.id && now.failed?.choice === choice && now.failed.at >= startedAt - 1000;
@@ -222,15 +223,16 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
   }
 
   function attach(win) {
-    if (attached.has(win.webContents)) return;
-    attached.add(win.webContents);
-    win.webContents.on("will-navigate", (event, url) => {
+    const contents = pageOf(win);
+    if (attached.has(contents)) return;
+    attached.add(contents);
+    contents.on("will-navigate", (event, url) => {
       if (typeof url !== "string" || !url.startsWith(RECOVERY_SCHEME)) return;
       event.preventDefault(); // the scheme is never a place to go, whoever asked
-      const request = parseRecoveryUrl(url), page = pages.get(win.webContents);
+      const request = parseRecoveryUrl(url), page = pages.get(contents);
       const refuse = (why) => log(`[registry-recovery] a press was ignored: ${why}`);
       if (!request || !page) return refuse("no recovery page was shown in this window");
-      if (request.token !== page.token || win.webContents.getURL() !== page.url) return refuse("it did not come from the page this window shows");
+      if (request.token !== page.token || contents.getURL() !== page.url) return refuse("it did not come from the page this window shows");
       if (busy || page.state === "working") return refuse("a choice is already being applied");
       if (stops.get(page.dataDir)?.id !== page.stop.id) return refuse("the page is from an earlier stop");
       if (request.action === "quit") return void quit();
@@ -276,7 +278,7 @@ export function createRegistryRecovery({ text, logDir, serverDown, restart, quit
     stopFor: (dataDir) => stops.get(dataDir) ?? null,
     /** Shows the recovery page in `win` when the folder's server stopped in this run. Returns whether it did. */
     show(win, dataDir) {
-      if (!win?.webContents || !stops.has(dataDir)) return false;
+      if (!pageOf(win) || !stops.has(dataDir)) return false;
       attach(win);
       return render(win, dataDir, "choose");
     },

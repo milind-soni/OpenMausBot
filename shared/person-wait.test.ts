@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { openPersonWait, personWait, restingOnPerson, staysInView } from "./person-wait.ts";
+import { openPersonWait, overtakenQuestions, personWait, restingOnPerson, staysInView } from "./person-wait.ts";
 import type { WireMessage } from "./wire.ts";
 
 const row = (fields: Partial<WireMessage>): WireMessage => ({ id: "m", role: "bot", kind: "text", at: 5, ...fields }) as WireMessage;
@@ -101,5 +101,28 @@ describe("a question the person wrote past", () => {
   it("in a room, waits until the person replies to the question itself", () => {
     expect(restingOnPerson([question, wrote()], true)?.messageId).toBe("question");
     expect(restingOnPerson([question, wrote({ replyToId: "question" })], true)).toBeUndefined();
+  });
+
+  it("in a room, an @mention settles only the named bot's question", () => {
+    const atlas = { ...question, from: { botId: "atlas", name: "Atlas", color: "blue" } };
+    const pepper = { ...question, id: "other", from: { botId: "pepper", name: "Pepper", color: "red" } };
+    expect(overtakenQuestions([atlas, pepper, wrote({ text: "@Atlas use the landing page" })], true)).toEqual(new Set(["question"]));
+    expect(restingOnPerson([atlas, wrote({ text: "@Pepper use the landing page" })], true)?.messageId).toBe("question");
+  });
+
+  it("in a room, the asking bot's later reply or successful turn settles its question after a person wrote", () => {
+    const atlas = { ...question, from: { botId: "atlas", name: "Atlas", color: "blue" } };
+    const reply = row({ id: "reply", from: atlas.from, text: "I used the landing page." });
+    const digest = row({ id: "digest", kind: "digest", turnSucceeded: true, digest: { botId: "atlas" } as WireMessage["digest"] });
+    expect(restingOnPerson([atlas, wrote(), reply], true)).toBeUndefined();
+    expect(restingOnPerson([atlas, wrote(), digest], true)).toBeUndefined();
+    expect(restingOnPerson([atlas, reply, wrote({ id: "unrelated" })], true)?.messageId).toBe("question");
+    expect(restingOnPerson([atlas, wrote(), { ...digest, turnSucceeded: false }], true)?.messageId).toBe("question");
+    expect(restingOnPerson([atlas, wrote(), { ...reply, from: { botId: "pepper", name: "Pepper", color: "red" } }], true)?.messageId).toBe("question");
+  });
+
+  it("never lets a conversational answer settle an approval", () => {
+    const approval = { ...options({ tool: "Bash" }), id: "approval", from: { botId: "atlas", name: "Atlas", color: "blue" } };
+    expect(overtakenQuestions([approval, wrote({ text: "@Atlas go ahead" })], true)).toEqual(new Set());
   });
 });

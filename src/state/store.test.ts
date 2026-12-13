@@ -3023,6 +3023,30 @@ describe("restoring the open conversation", () => {
       expect(seen.selectedId).toBe("bot-1");
     });
 
+    it("saves a Bot settings Switch AI pick on the chat alone when the bot's model is refused, and says so", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      const patches: unknown[] = [];
+      const selection = { instanceId: "codex", model: "gpt-5.6" };
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        if (!path.includes("/tasks/")) return Promise.resolve(new Response("{}"));
+        const body = JSON.parse(String(init?.body));
+        patches.push(body);
+        return Promise.resolve(body.updateBotDefault
+          ? new Response(JSON.stringify({ error: "the bot is working — stop it before changing models", errorKey: "serverError.model.botBusy" }), { status: 409 })
+          : new Response(JSON.stringify({ bot: { ...first, tasks: [{ threadId: first.threadId, title: "Chat", createdAt: 1, modelSelection: selection, followsBotModel: false }] } })));
+      });
+      dispatch({ type: "setModel", botId: first.id, threadId: first.threadId, selection, updateBotDefault: true, resetApprovalToAsk: true, orChatAlone: { ask: false, name: first.name } });
+      await settle();
+      expect(patches).toEqual([
+        { modelSelection: selection, updateBotDefault: true, resetApprovalToAsk: true },
+        { modelSelection: selection, updateBotDefault: false },
+      ]);
+      expect(seen.notice?.text).toBe(`Switched this chat only. ${first.name}'s own model, which its rooms use, stayed as it was.`);
+      expect(seen.error).toBeFalsy();
+    });
+
     it("keeps the UI mounted when a reconnect receives a malformed routines snapshot", async () => {
       const { stream } = await boot();
       stream.send(hello());
@@ -3074,6 +3098,8 @@ describe("restoring the open conversation", () => {
         "/api/bots/bot-1/queue/q-image/steer": { ok: true, queued: true, threadId: "bot-1-thread", blockedBy: "images" },
         "/api/groups/room-1/queue/q-room/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "images" },
         "/api/groups/room-1/queue/q-room-plain/steer": { ok: true, queued: true, threadId: "room-thread" },
+        "/api/groups/room-1/queue/q-room-addressee/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "addressee" },
+        "/api/groups/room-1/queue/q-room-engine/steer": { ok: true, queued: true, threadId: "room-thread", blockedBy: "engine" },
         "/api/bots/bot-1/queue/q-plain/steer": { ok: true, queued: true, threadId: "bot-1-thread" },
       };
       vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(answers[path.replace(/\?since=[^&]*$/, "")] ?? {}))));
@@ -3101,6 +3127,14 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(settled).toHaveBeenCalledTimes(4);
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("Nothing was stopped"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-addressee", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("for another bot"), threadId: "room-thread" });
+
+      flushSync(() => dispatch({ type: "steerGroupQueued", groupId: "room-1", queueId: "q-room-engine", onSettled: settled }));
+      await settle();
+      expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("cannot take a message mid-turn"), threadId: "room-thread" });
     });
 
     it("a room send with the steer follow-up hands its fresh queue head to the running turn", async () => {

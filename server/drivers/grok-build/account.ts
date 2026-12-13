@@ -78,34 +78,52 @@ export interface GrokBuildModel {
   label: string;
 }
 
-/** The bundled catalog's name for this model's Fast choice, when it has one. The live list can name only the standard
- * variant while upstream still bills id-only requests as Fast, so the picker and the selection map fall back to it. */
+export interface ModelParam {
+  id: string;
+  value: string;
+}
+
+function modelParams(variant: unknown): ModelParam[] | null {
+  const list = record(variant)?.params;
+  if (!Array.isArray(list)) return null;
+  const params: ModelParam[] = [];
+  for (const item of list) {
+    const param = record(item);
+    if (typeof param?.id !== "string" || typeof param.value !== "string") return null;
+    params.push({ id: param.id, value: param.value });
+  }
+  return params;
+}
+
+/** A model the account offers both at standard speed and Fast (Composer 2.5): the settings of each. Cursor runs the
+ * model id alone at its default speed, so each speed is listed as its own model, the Fast one under `<id>-fast`. */
+export function speedVariants(variants: unknown): { standard: ModelParam[]; fast: ModelParam[] } | null {
+  if (!Array.isArray(variants)) return null;
+  let standard: ModelParam[] | undefined;
+  let fast: ModelParam[] | undefined;
+  for (const variant of variants) {
+    const params = modelParams(variant);
+    const speed = params?.find((param) => param.id === "fast")?.value;
+    if (speed === "false") standard ??= params!;
+    if (speed === "true") fast ??= params!;
+  }
+  return standard && fast ? { standard, fast } : null;
+}
+
+/** The bundled catalog's name for this model's Fast choice, when it has one. The live list can name only the
+ * standard variant while upstream still bills id-only requests as Fast, so the picker and the selection map fall
+ * back to it. */
 export function bundledFastLabel(id: string): string | null {
   return bundledEngineCatalog("grokBuild").options.find((option) => option.id === `${id}-fast`)?.label ?? null;
 }
 
-function fastParamValue(variants: readonly unknown[]): string | undefined {
-  const entry = record(variants[0]);
-  const params = Array.isArray(entry?.params) ? entry.params : [];
-  return params.map(record).find((param) => param?.id === "fast")?.value as string | undefined;
-}
-
-function fastVariantLabel(variants: unknown, fallbackLabel: string): string | null {
-  if (!Array.isArray(variants) || variants.length < 2) return null;
-  let hasStandard = false;
-  let fastLabel: string | null = null;
-  for (const variant of variants) {
-    const entry = record(variant);
-    const params = Array.isArray(entry?.params) ? entry.params : [];
-    const fast = params.map(record).find((param) => param?.id === "fast");
-    if (fast?.value === "false") hasStandard = true;
-    else if (fast?.value === "true" && fastLabel === null) {
-      fastLabel = typeof entry?.displayName === "string" && entry.displayName.trim()
-        ? entry.displayName.trim().slice(0, 120)
-        : `${fallbackLabel} Fast`;
-    }
-  }
-  return hasStandard ? fastLabel : null;
+/** The settings of a model's only variant when it is explicitly standard speed: the live list can name only the
+ * standard choice while upstream still bills an id-only request as Fast (Composer 2.5). */
+export function standardOnlyParams(variants: unknown): ModelParam[] | null {
+  if (!Array.isArray(variants) || variants.length !== 1) return null;
+  const params = modelParams(variants[0]);
+  const speed = params?.find((param) => param.id === "fast")?.value;
+  return speed === "false" ? params! : null;
 }
 
 /** The account's models, in the order the account lists them. */
@@ -119,11 +137,11 @@ export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetc
     if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
     const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
     models.push({ id, label });
-    const variants = Array.isArray(entry?.variants) ? entry.variants : [];
-    const fastLabel = fastVariantLabel(entry?.variants, label)
-      ?? (variants.length === 1 && fastParamValue(variants) === "false" ? bundledFastLabel(id) : null);
     const fastId = `${id}-fast`;
-    if (fastLabel && !id.endsWith("-fast") && !models.some((model) => model.id === fastId)) {
+    const offersBoth = speedVariants(entry?.variants) !== null;
+    const onlyStandard = standardOnlyParams(entry?.variants) !== null;
+    const fastLabel = offersBoth ? `${label} Fast` : onlyStandard ? bundledFastLabel(id) : null;
+    if (fastLabel && !id.endsWith("-fast") && !models.some((model) => model.id === fastId) && !items.some((other) => record(other)?.id === fastId)) {
       models.push({ id: fastId, label: fastLabel });
     }
   }

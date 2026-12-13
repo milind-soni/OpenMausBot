@@ -1,19 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { engineImageTool, signInWithoutPictures, type EngineImageFacts } from "../shared/engine-images.ts";
-import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, EngineImageRefused, engineImagesPrompt } from "./engine-images.ts";
-import { createImageDailyCap } from "./image-daily-cap.ts";
+import { botEngineImageTool, createEngineImages, ENGINE_IMAGE_DROPPED, engineImagesPrompt } from "./engine-images.ts";
 import { applyOneShotEnv } from "./drivers/acp/background-text.ts";
 import { CODEX_IMAGE_TOOL_OFF, codexTurnConfigArgs } from "./drivers/codex-guest.ts";
 import { chatgptPlanCodexArgs } from "./drivers/codex-plan-token.ts";
-import { removeTempDir } from "./testing/cleanup.ts";
-
-const folders: string[] = [];
-afterAll(async () => { for (const folder of folders) await removeTempDir(folder); });
-const scratch = () => { const dir = mkdtempSync(join(tmpdir(), "omb-engine-images-")); folders.push(dir); return dir; };
 
 const signedIn = { state: "available" as const, authenticated: true };
 const CODEX_LOGIN: EngineImageFacts = { driverKind: "codex", snapshot: { ...signedIn, billing: "subscription", account: { method: "login" } } };
@@ -88,7 +79,7 @@ describe("what the bot is told", () => {
 
   it("builds the part from the engine's status, the provider and the bot's switches", () => {
     const host = (facts: EngineImageFacts, appReady = false) => createEngineImages({
-      daily: createImageDailyCap(scratch()), maxPerTurn: () => undefined, personTurn: () => true, appReady: () => appReady, facts: () => facts,
+      maxPerTurn: () => undefined, personTurn: () => true, appReady: () => appReady, facts: () => facts,
     });
     const codexBot = { instanceId: "codex", driverKind: "codex" };
     expect(host(CODEX_LOGIN).part(codexBot, {}, true).text).toContain("use your own image_gen.imagegen tool");
@@ -100,28 +91,31 @@ describe("what the bot is told", () => {
 });
 
 describe("the limits on pictures an engine makes", () => {
-  const setup = (options: { cap?: number; maxPerTurn?: number; person?: boolean } = {}) => {
-    const daily = createImageDailyCap(scratch(), { cap: options.cap ?? 50 });
-    return { daily, host: createEngineImages({ daily, maxPerTurn: () => options.maxPerTurn, personTurn: () => options.person ?? false, appReady: () => false, facts: () => CODEX_LOGIN }) };
+  const setup = (options: { maxPerTurn?: number; person?: boolean } = {}) => {
+    return { host: createEngineImages({ maxPerTurn: () => options.maxPerTurn, personTurn: () => options.person ?? false, appReady: () => false, facts: () => CODEX_LOGIN }) };
   };
 
-  it("turns the engine's tool off for a turn no person started, a bot with Images off, and a full day", () => {
-    const { host, daily } = setup({ cap: 1 });
+  it("turns the engine's tool off for a turn no person started and a bot with Images off", () => {
+    const { host } = setup();
     expect(host.turn("t", true)).toEqual({});
     expect(host.turn("t", false)).toEqual({ noEngineImages: true });
     expect(host.turn("t", true, ["images"])).toEqual({ noEngineImages: true });
-    expect(daily.reserve()).toBe(true); daily.settle(true);
-    expect(host.turn("t", true)).toEqual({ noEngineImages: true });
   });
 
-  it("lands a person's picture, counts it toward today's cap, and refuses past the images per reply", () => {
-    const { host, daily } = setup({ cap: 2, maxPerTurn: 2 });
+  it("lands a person's picture and refuses past the images per reply", () => {
+    const { host } = setup({ maxPerTurn: 2 });
     host.turn("t", true);
     expect(() => host.land("t", 0)).not.toThrow();
     expect(() => host.land("t", 2)).toThrow(ENGINE_IMAGE_DROPPED.perReply(2));
     expect(() => host.land("t", 1)).not.toThrow();
-    expect(daily.full()).toBe(true);
-    expect(() => host.land("t", 0)).toThrow(new EngineImageRefused(ENGINE_IMAGE_DROPPED.daily(2)));
+  });
+
+  it("has no daily limit: the engine's tool stays on and its pictures keep landing however many were made today", () => {
+    const { host } = setup({ person: true, maxPerTurn: 9 });
+    for (let i = 0; i < 101; i++) {
+      expect(host.turn(`t${i}`, true)).toEqual({});
+      expect(() => host.land(`t${i}`, 0)).not.toThrow();
+    }
   });
 
   it("drops a picture from a turn no person started, and asks the harness about a turn it did not dispatch", () => {
@@ -130,7 +124,6 @@ describe("the limits on pictures an engine makes", () => {
     expect(() => routine.host.land("t", 0)).toThrow(ENGINE_IMAGE_DROPPED.notPerson);
     expect(() => routine.host.land("unseen", 0)).toThrow(ENGINE_IMAGE_DROPPED.notPerson);
     expect(() => setup({ person: true }).host.land("unseen", 0)).not.toThrow();
-    expect(routine.daily.full()).toBe(false);
   });
 });
 
