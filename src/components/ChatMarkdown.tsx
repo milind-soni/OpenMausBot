@@ -543,9 +543,15 @@ export function normalizeMathDelimiters(text: string, imageOffsets?: Map<number,
     node.children?.forEach((child) => visit(child, protectedParent || (protectedNode && labelEnd === undefined)));
   };
   visit(fromMarkdown(text, normalizationParseOptions));
-  for (const { start, end } of spans.sort((a, b) => b.start - a.start)) {
-    text = text.slice(0, start) + protect(text.slice(start, end), start) + text.slice(end);
+  // One pass: splicing each span into the whole text again would copy the text once per span.
+  const pieces: string[] = [];
+  let cursor = 0;
+  for (const { start, end } of spans.sort((a, b) => a.start - b.start)) {
+    pieces.push(text.slice(cursor, start), protect(text.slice(start, end), start));
+    cursor = end;
   }
+  pieces.push(text.slice(cursor));
+  text = pieces.join("");
   let normalized = text
     .replace(/(?:(^|\n)([ \t]*))?\\\[([\s\S]*?)\\\]/g, (_match, prefix: string | undefined, indent: string | undefined, math: string) =>
       formatDisplayMathBlock(prefix, indent, math),

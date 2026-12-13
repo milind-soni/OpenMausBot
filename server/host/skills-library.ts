@@ -423,7 +423,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const thread = threadId ?? bot.threadId;
       const project = thread ? projectInUse(bot, thread, cwd, instance, assigned) : [];
       return skillsSystemPrompt(liveBot(bot), assigned, threadId === undefined ? undefined : conversationStartedAt(threadId)) +
-        workspaceSkillsPrompt(ws) +
+        workspaceSkillsPrompt(modelInvocableSkills(ws)) +
         importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project) +
         (skillsLibraryEnabled(cfg) || !skillBurgerEnabled(cfg) ? "" : workflowSkillsPrompt(bot.id, undefined, new Set(listSkills(bot.id).map((skill) => skill.name)))); // with the library on, saved workflows are every-bot library skills already
     },
@@ -434,7 +434,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const assigned = conversationSkills(bot, threadId);
       const ws = workspaceSkillsForBot(wsBot(bot), new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)));
       const imported = listedImports(bot, modelInvocableSkills(importsFor(bot, assigned, instance))).filter((skill) => !ws.some((one) => one.name === skill.name));
-      return [...ws, ...imported];
+      return [...modelInvocableSkills(ws), ...imported];
     },
 
     turnSkillFiles,

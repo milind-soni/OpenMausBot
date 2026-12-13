@@ -140,8 +140,8 @@ the phone alert" (under More options in the simple editor). Only a person can
 write it there: a bot's routine tools can't set it, and no text a bot writes
 ever goes into it. The server keeps one line of at most 100 characters, and
 changing it doesn't change a run that has already started. A run that ends by
-asking you something, or that reports through the bot's brief, sends the usual
-title instead, and so does an empty line, the default. The line is part of the
+asking you something, that only partly finished, or that reports through the
+bot's brief, sends the usual title instead, and so does an empty line, the default. The line is part of the
 title, so the control plane, Apple or Google, and anyone who can see the lock
 screen can read it.
 

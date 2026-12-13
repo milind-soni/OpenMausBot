@@ -19,6 +19,9 @@ const LABEL = new Map(GOOGLE_SERVICES.map((service) => [service.id, service.labe
 const SETUP_STEPS: LocaleKey[] = ["google.ownApp.step1", "google.ownApp.step2", "google.ownApp.step3", "google.ownApp.step4", "google.ownApp.step5"];
 export const GOOGLE_CARD_SEARCH = "google gmail calendar drive docs sheets slides tasks chat contacts email";
 
+/** What to do when Google refuses every call: the person's own app needs its AI-agent box; MausBot's own is ours to fix. */
+const agentAppAdvice = (app: GoogleConnectionStatus["app"]) => t(app.source === "built-in" ? "google.agentAppBuiltIn" : "google.agentApp");
+
 /** OpenMausBot's own mark for the Google card: no Google artwork is bundled. */
 function GoogleMark() {
   return (
@@ -31,10 +34,12 @@ function GoogleMark() {
 
 /** Google's own services, through Google's own MCP servers, with one Google sign-in. Each service that is on is an MCP
  * server bots use like any other; the switches pick which ones, and Connect signs in once for all of them. */
-export function GoogleCard({ refreshKey = 0, onConnection }: {
+export function GoogleCard({ refreshKey = 0, onConnection, onOpenEmail }: {
   refreshKey?: number;
   /** true once connected, false otherwise, null until the server has answered */
   onConnection?: (connected: boolean | null) => void;
+  /** Shows the Email card: Gmail works there with an app password, with no Google Cloud project. */
+  onOpenEmail?: () => void;
 }) {
   const [status, setStatus] = useState<GoogleConnectionStatus | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -85,7 +90,8 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
     : {};
 
   /** Save the switches (and the app, when its form is filled), then sign in for whatever still needs it. */
-  const save = async (services: Set<GoogleServiceId>, withSignIn: boolean) => {
+  /** `builtIn`: go back to MausBot's own Google app, clearing the person's. */
+  const save = async (services: Set<GoogleServiceId>, withSignIn: boolean, builtIn = false) => {
     if (busy || signIn.current) return;
     // Reserve the tab during the click, before a request uses up the browser's user activation.
     const launch = withSignIn ? reserveConnectionPage() : null;
@@ -95,7 +101,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
     setError(null);
     setCallbackUrl("");
     try {
-      const saved = await api(API, { method: "PUT", body: JSON.stringify({ services: [...services], ...appBody() }) }) as GoogleConnectionStatus;
+      const saved = await api(API, { method: "PUT", body: JSON.stringify({ services: [...services], ...(builtIn ? { app: null } : appBody()) }) }) as GoogleConnectionStatus;
       if (!mounted.current) return;
       setStatus(saved);
       if (saved.revokeFailed) setError(t("google.revokeFailed"));
@@ -118,7 +124,7 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
       if (withheld.length && mounted.current) setError(t("google.notAllowed", { services: withheld.map((service) => LABEL.get(service.id) ?? service.id).join(", ") }));
       if (!after?.services.some((service) => service.on && service.signedIn)) return;
       const checked = await api(`${API}/check`, { method: "POST" }) as { ok: boolean; problem?: string; error?: string };
-      if (!checked.ok && mounted.current) setError(checked.problem === "agent-app" ? t("google.agentApp") : checked.error || t("mcp.auth.failed"));
+      if (!checked.ok && mounted.current) setError(checked.problem === "agent-app" ? agentAppAdvice(after.app) : checked.error || t("mcp.auth.failed"));
       if (checked.ok && mounted.current) { setOwnOpen(false); setClientSecret(""); }
     } catch (cause) {
       if (mounted.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
@@ -140,7 +146,8 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
     // The last service going off ends the Google sign-in, as Disconnect does: ask the same.
     if (connected && next.size === 0 && !window.confirm(t("google.disconnectConfirm"))) return;
     setPicked(next);
-    if (connected) void save(next, next.has(id));
+    // While the own-app form is open a switch only picks: Save sends the switches with the app.
+    if (connected && !ownOpen) void save(next, next.has(id));
   };
 
   const completePasted = async () => {
@@ -168,6 +175,14 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
       if (mounted.current) setBusy(null);
     }
   };
+
+  /** `service`: one only the person's own app offers, picked for it, so Save has something to sign in for. */
+  const openOwnApp = (service?: GoogleServiceId) => {
+    setOwnOpen(true); setClientId(ownApp?.clientId ?? ""); setClientSecret(""); setError(null);
+    if (service) setPicked((current) => new Set([...current, service]));
+  };
+  const builtInOffers = status?.builtInOffers;
+  const useBuiltIn = () => void save(new Set([...picked].filter((id) => builtInOffers?.includes(id))), true, true);
 
   if (hidden) return null;
   const waiting = busy === "sign-in";
@@ -222,14 +237,26 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
             {status.services.map((service) => {
               const label = LABEL.get(service.id) ?? service.id;
               const on = picked.has(service.id);
-              const note = service.taken ? t("google.service.taken") : service.on && !service.signedIn ? t("google.service.needsSignIn") : null;
+              // While the person's own app is being set up, it offers every service.
+              const offered = !service.taken && (!service.ownAppOnly || showOwnForm);
+              const note = service.taken ? t("google.service.taken") : !offered ? null : service.on && !service.signedIn ? t("google.service.needsSignIn")
+                : service.limited ? t(service.id === "chat" ? "google.service.limitedChat" : service.id === "drive" ? "google.service.limitedDrive" : "google.service.limitedLinks") : null;
+              const email = service.id === "gmail" && onOpenEmail;
               return (
-                <li key={service.id} data-google-service={service.id} className="flex min-h-8 items-center gap-3 py-0.5">
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
-                    {label}
-                    {note && <span className="ms-2 text-[12px] text-ink-secondary">{note}</span>}
-                  </span>
-                  <Switch compact checked={on && !service.taken} disabled={busy !== null || service.taken === true} aria-label={label} onClick={() => toggle(service.id)} />
+                <li key={service.id} data-google-service={service.id} className="flex flex-col py-0.5">
+                  <div className="flex min-h-8 items-center gap-3">
+                    <span className="min-w-0 flex-1 truncate text-[13px] text-ink" title={note ?? undefined}>
+                      {label}
+                      {note && <span className="ms-2 text-[12px] text-ink-secondary">{note}</span>}
+                    </span>
+                    <Switch compact checked={on && offered} disabled={busy !== null || !offered} aria-label={label} onClick={() => toggle(service.id)} />
+                  </div>
+                  {service.ownAppOnly && !service.taken && !showOwnForm && (
+                    <p data-google-own-app-only className="pb-1 text-[12px] leading-relaxed text-ink-secondary">
+                      {email && <><button type="button" onClick={onOpenEmail} className={link}>{t("google.service.gmailEmail")}</button>{" "}</>}
+                      <button type="button" onClick={() => openOwnApp(service.id)} className={link}>{t(email ? "google.service.gmailOwn" : "google.service.ownAppOnly")}</button>
+                    </p>
+                  )}
                 </li>
               );
             })}
@@ -256,9 +283,10 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
             )}
           </div>
         )}
-        {(error || (status?.problem === "agent-app" && !waiting)) && <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-danger">{error || t("google.agentApp")}</p>}
+        {(error || (status?.problem === "agent-app" && !waiting)) && <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-danger">{error || agentAppAdvice(status!.app)}</p>}
         {status && !waiting && (showOwnForm ? (
           <form data-google-own-app className="mt-2 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void save(picked, true); }}>
+            {status.builtInUnavailable && <p data-google-built-in-unavailable className="text-[12px] leading-relaxed text-ink-secondary">{t("google.builtInUnavailable")}</p>}
             <p className="text-[12px] leading-relaxed text-ink">{t(needsApp ? "google.ownApp.needed" : "google.ownApp.intro")}</p>
             <ol className="list-decimal space-y-0.5 ps-4 text-[12px] leading-relaxed text-ink-secondary">
               {SETUP_STEPS.map((key) => <li key={key}>{t(key)}</li>)}
@@ -285,9 +313,12 @@ export function GoogleCard({ refreshKey = 0, onConnection }: {
         ) : (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 text-[12px] text-ink-secondary">
             {ownApp && <span className="truncate" title={ownApp.clientId}>{t("google.ownApp.using", { clientId: ownApp.clientId })}</span>}
-            <button type="button" onClick={() => { setOwnOpen(true); setClientId(ownApp?.clientId ?? ""); setClientSecret(""); setError(null); }} className={link}>
+            <button type="button" onClick={() => openOwnApp()} className={link}>
               {t(ownApp ? "google.ownApp.change" : "google.ownApp.use")}
             </button>
+            {ownApp && builtInOffers && (
+              <button type="button" disabled={busy !== null} onClick={useBuiltIn} className={link}>{t("google.ownApp.useBuiltIn")}</button>
+            )}
           </div>
         ))}
       </div>
