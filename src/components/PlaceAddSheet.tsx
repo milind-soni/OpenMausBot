@@ -169,7 +169,7 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
           className={cn("inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors duration-[120ms] motion-reduce:transition-none",
             selected ? "border-accent/60 bg-accent/10 text-ink" : "border-hairline/40 bg-inset text-ink-secondary hover:border-hairline/70 hover:text-ink")}>
           {peer.found && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />}
-          <span>{peer.found?.label ?? peer.hostName}</span>
+          <span>{peer.found && !peer.found.unnamed ? peer.found.label : peer.hostName}</span>
           {peer.probing && <Loader2 size={11} aria-hidden="true" className="shrink-0 motion-safe:animate-spin text-ink-tertiary" />}
         </button>;
       })}</div>
