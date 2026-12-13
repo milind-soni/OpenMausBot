@@ -8,7 +8,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 
 const body = z.object({
   appleId: z.string().trim().min(3).max(320),
-  password: z.string().min(1).max(4_096),
+  password: z.string().min(1).max(256),
 }).strict();
 
 export function createICloudCalendarRoutes(deps: { service: ICloudCalendarService }): RouteHandler {

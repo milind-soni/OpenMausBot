@@ -110,7 +110,7 @@
   "icloudCalendar.appleId": "Apple ID",
   "icloudCalendar.password": "App-specific password",
   "icloudCalendar.passwordHelp": "Make an app-specific password at Apple",
-  "icloudCalendar.connected": "Connected. It found {count} calendars.",
+  "icloudCalendar.connected": "Connected. Calendars found: {count}.",
   "postiz.description": "Draft, schedule and publish social posts with Postiz.",
   "postiz.connect": "Connect Postiz",
   "postiz.reconnect": "Reconnect Postiz",

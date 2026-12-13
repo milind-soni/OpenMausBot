@@ -90,7 +90,7 @@ describe("the iCloud Calendar card in Apps", () => {
     expect(server.calls.filter(([method]) => method === "POST")).toEqual([["POST", { appleId: "tester@example.com", password: APP_PASSWORD }]]);
     expect(card()?.dataset.icloudCalendarState).toBe("connected");
     expect(text()).toContain("tester@example.com");
-    expect(text()).toContain("Connected. It found 2 calendars.");
+    expect(text()).toContain("Connected. Calendars found: 2.");
     expect(host.querySelector("[data-icloud-calendar-form]")).toBeNull();
     expect(host.innerHTML).not.toContain(APP_PASSWORD);
     expect(onConnection).toHaveBeenLastCalledWith(true);

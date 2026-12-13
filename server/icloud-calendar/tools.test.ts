@@ -58,6 +58,16 @@ describe("iCloud Calendar tools", () => {
     }
   });
 
+  it("sorts by the real start time, a local time in its own zone included, before cutting at the limit", async () => {
+    const { server, service } = await connected(resource("utc", ":20261215T120000Z") + resource("berlin", ";TZID=Europe/Berlin:20261215T123000"));
+    try {
+      const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min: "2026-12-14", limit: 1 });
+      expect(parsed(result)).toMatchObject({ events: [{ uid: "berlin", start: { dateTime: "2026-12-15T12:30:00", timeZone: "Europe/Berlin" } }], more: 1 });
+    } finally {
+      await close(server);
+    }
+  });
+
   it("answers a bad range or a refused sign-in as a tool error without asking iCloud for events", async () => {
     const { server, seen, service } = await connected();
     try {
@@ -66,6 +76,7 @@ describe("iCloud Calendar tools", () => {
       expect((await call({ time_min: "2026-12-14T10:00:00Z", time_max: "2026-12-14T09:00:00Z" })).isError).toBe(true);
       expect((await call({ time_min: "2026-01-01", time_max: "2027-06-01" })).content[0]!.text).toContain("at most 366 days");
       expect((await call({ time_min: "2026-13-45" })).isError).toBe(true);
+      expect((await call({ time_min: "2026-12-14T09:00:00" })).content[0]!.text).toContain("ISO 8601 time");
       expect(seen.length).toBe(asked);
       service.store.put({ ...service.store.get()!, password: "revoked" });
       const refused = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_CALENDARS", {});
