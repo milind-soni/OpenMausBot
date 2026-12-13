@@ -25,7 +25,7 @@ const AGENT_DEFAULT = { id: "agent-default", label: "MiniMax Code default" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [AGENT_DEFAULT] };
 const SPAWN_ARGS = ["acp"];
 const SIGN_IN = "mcode login";
-const LOGIN_NOTE = "MiniMax Code is not signed in to your MiniMax account. Choose Sign in to MiniMax under Settings → AI → MiniMax Code.";
+const LOGIN_NOTE = "MiniMax Code is not signed in to your MiniMax account. Choose Sign in to MiniMax in Settings → AI → Providers, on MiniMax Code.";
 // Set every turn: the CLI opens on `auto`, which must never skip the app's approvals.
 const MODE_OPTION = "permissionMode";
 const MODE_ASK = "default";
@@ -73,8 +73,9 @@ function minimaxCodeLoginFailure(output: string): string {
 }
 
 /** `mcode login --no-browser`, MiniMax's device-code login (@minimax-ai/code 0.8.8): it prints "Open: <page>" and
- * "Code: <code>", then waits for the person to approve in their browser. The app shows that page and code, so the
- * CLI never opens a browser on the machine running it; the region is the CLI's default (global). */
+ * "Code: <code>" to stderr, then waits for the person to approve in their browser. The app shows that page and code,
+ * so the CLI never opens a browser on the machine running it. The region is the CLI's own choice: 0.8.8 infers it
+ * from the machine's time zone (mainland China's: cn; any other: global), so a server on UTC signs in to global. */
 export const MINIMAX_CODE_DEVICE_SIGN_IN: DeviceSignIn = {
   provider: "minimax",
   product: "MiniMax Code",
