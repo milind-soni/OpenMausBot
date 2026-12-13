@@ -156,6 +156,42 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.ownProfile(JO)!.aboutMe, "unchanged by the declined layers and by the other member's").toBe("Line one.\nLine two.");
   });
 
+  it("keeps the sign-in list's one admin the owner when they sign in with another address than the profile's", () => {
+    // An existing server: its owner signs in as its one admin with a work address, and typed a personal one into the
+    // profile. After an update they keep the server's one profile, in Settings and in every conversation they start.
+    const dir = mkdtempSync(join(tmpdir(), "omb-sole-admin-")); dirs.push(dir);
+    const ME = { id: "s-me", email: "Me@Work.test" };
+    const meKey = personKey({ id: "", email: "me@work.test" });
+    let soleAdmin: string | undefined = "me@work.test";
+    const host = createCloudTeamHost({
+      team: null, dataDir: dir,
+      store: { groupByThread: () => undefined },
+      starters: new Map([["my-chat", personKey(ME)], ["jo-chat", joKey]]),
+      markers: new Set(["nobody"]),
+      selfHosted: {
+        member: (session) => selfHostedMember(session, OWNER, soleAdmin), name: () => undefined,
+        ownerKey: () => personKey({ id: "", email: OWNER }), soleAdminKey: () => (soleAdmin ? personKey({ id: "", email: soleAdmin }) : null),
+        ownDevice: () => false, turnWindow: () => null,
+      },
+    });
+    const server = { aboutMe: "The owner's own notes." };
+    expect(personKey(ME)).toBe(meKey);
+    expect(host.hasOwnProfile(ME), "the owner keeps the server's one profile").toBe(false);
+    expect(host.ownProfile(ME)).toBeNull();
+    expect(host.selfHostedThreadPerson("my-chat")).toBeNull();
+    expect(host.profileFor("my-chat", server), "their own conversation reads the server's one profile").toBe(server);
+    expect(host.profilePersonFor("my-chat", { actor: meKey, generation: "g1" })).toBe("server");
+    expect(host.learnAbout(layerId("scout", memberAudience(meKey)), () => ({ next: "x", count: 1 })), "their layer is the server's").toBeNull();
+    expect(host.hasOwnProfile(JO), "anyone else is still a member").toBe(true);
+    expect(host.profileFor("jo-chat", server)).toEqual({ aboutMe: "" });
+
+    // Once someone else signs in (a second admin, or a member on the list) the list no longer names one owner, and the
+    // profile's address alone says who the owner is, as before.
+    soleAdmin = undefined;
+    expect(host.hasOwnProfile(ME)).toBe(true);
+    expect(host.profileFor("my-chat", server)).toEqual({ aboutMe: "" });
+  });
+
   it("asks who the owner is rather than inferring it, so a record left behind cannot reclassify a conversation", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-owner-moved-")); dirs.push(dir);
     // The address the server's profile names, read afresh on every answer: the owner may type one in later, or move it.

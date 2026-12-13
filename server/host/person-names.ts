@@ -126,10 +126,13 @@ export function createOwnerDevices(dataDir: string): OwnerDevices {
  * a pairing code and not signed in by email, so a paired phone still changes the owner's photo), or when its address is
  * the one the server's profile names. Every other signed-in person is a member and keeps a profile of their own,
  * whatever their role: an invited admin too, and their admin rights over settings, keys, providers and the Vault are
- * untouched. With no address in the server's profile nobody is a member and the one profile stays everyone's. */
-export function selfHostedMember(session: Pick<SessionRecord, "email"> | null | undefined, profileEmail: string | undefined): boolean {
+ * untouched. With no address in the server's profile nobody is a member and the one profile stays everyone's.
+ * `soleAdmin`: the sign-in list's one admin address on a server nobody else signs in to (own-home.ts oneOwner), which is
+ * the server's own person whatever address the profile names, so an owner who signs in with another address than the
+ * one typed into their profile keeps the server's one profile. */
+export function selfHostedMember(session: Pick<SessionRecord, "email"> | null | undefined, profileEmail: string | undefined, soleAdmin?: string): boolean {
   const email = session?.email?.trim().toLowerCase();
   if (!email) return false;
   const owner = profileEmail?.trim().toLowerCase();
-  return Boolean(owner) && email !== owner;
+  return Boolean(owner) && email !== owner && email !== soleAdmin?.trim().toLowerCase();
 }

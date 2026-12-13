@@ -49,6 +49,10 @@ export interface CloudTeamHostDeps {
      * typed into the server's profile later, or moved to someone else, would leave a stale record behind and go on
      * reading a conversation as its own when the server's one profile is now the right answer. */
     ownerKey(): string | null;
+    /** The sign-in list's one admin, by their key, on a server nobody else signs in to (own-home.ts oneOwner), or null.
+     * The server's own person as well as `ownerKey`, so a conversation they started signed in with another address than
+     * the profile's stays the server's one profile's. */
+    soleAdminKey?(): string | null;
     /** Whether this key is one of the server's own devices rather than a member: a live session of the server's own
      * person (no address, and not a guest or a pairing made for someone else), whose key is its session's and so never
      * equal to `ownerKey`. A device paired with a code is the owner's
@@ -153,7 +157,7 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     // conversation before the owner types one in, and whose session is revoked after, is still the server's own.
     const device = deps.selfHosted!.ownDevice(person);
     const owner = deps.selfHosted!.ownerKey();
-    return owner === null || person === owner || device;
+    return owner === null || person === owner || person === deps.selfHosted!.soleAdminKey?.() || device;
   };
   /** Whose About me a turn on a self-hosted server gets: the member whose own conversation this is, which is the person
    * the server already records as its starter (server/thread-starters.ts). Nobody for a room, for a conversation with no

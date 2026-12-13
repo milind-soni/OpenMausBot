@@ -150,6 +150,18 @@ describe("who the one profile in Settings belongs to on a self-hosted server", (
     expect(selfHostedMember({ email: "boss@example.test.evil" }, PROFILE), "a lookalike address is not the owner").toBe(true);
   });
 
+  it("the sign-in list's one admin is the owner too, though the profile names another address", () => {
+    // An owner who signs in as the server's one admin with another address than the one they typed into their profile
+    // keeps the server's one profile after an update, whatever their case or spacing.
+    for (const email of ["me@work.test", "ME@WORK.TEST", "  Me@Work.test "]) {
+      expect(selfHostedMember({ email }, PROFILE, "me@work.test")).toBe(false);
+    }
+    expect(selfHostedMember({ email: "me@work.test" }, PROFILE, " ME@work.test ")).toBe(false);
+    expect(selfHostedMember({ email: "boss@example.test" }, PROFILE, "me@work.test"), "the profile's own address still is").toBe(false);
+    expect(selfHostedMember({ email: "jo@example.test" }, PROFILE, "me@work.test"), "anyone else is still a member").toBe(true);
+    expect(selfHostedMember({ email: "me@work.test" }, PROFILE, undefined), "no one admin named: a member as before").toBe(true);
+  });
+
   it("with no address in the server's profile nobody is a member: the one profile stays everyone's", () => {
     expect(selfHostedMember({}, "")).toBe(false);
     expect(selfHostedMember({ email: "boss@example.test" }, "")).toBe(false);
