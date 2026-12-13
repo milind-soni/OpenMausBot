@@ -42,6 +42,8 @@ recipe from sending messages to the user's running app by accident.
 `pnpm dev:server`, `pnpm dev` and `pnpm dev:desktop` run in a separate development profile (`.omb-dev/`, ports 18899
 and 5299, fake engine only), so they are safe beside an installed app. They are for trying a change by hand; claiming
 that a server or conversation change works still takes a `launch` fixture and the commands below.
+The `openmausbot` CLI looks for a server on 8799, 18799 and 28799 unless `OMB_PORT` or `OPENMAUSBOT_URL` names one, so from a
+plain shell it finds the installed app, not the dev server: pass `--port 18899` to reach the dev server.
 
 ## Drive
 

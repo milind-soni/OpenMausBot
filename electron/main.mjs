@@ -137,6 +137,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // vite binds IPv4; a bare "localhost" can resolve to ::1.
 const DEV_URL = process.env.ELECTRON_START_URL ?? "http://127.0.0.1:5199";
 let SERVER_PORT = app.isPackaged ? 8799 : devServerPort(process.env);
+// An unpackaged run looks for the legacy folder inside its own profile, never in the real home.
+const legacyDataDir = () => path.join(app.isPackaged ? app.getPath("home") : app.getPath("userData"), ".opengrokbot");
 const APP_ICON = path.join(__dirname, "resources/app-icon.png");
 let desktopViewerWindow = null;
 let desktopViewerOwner = null;
@@ -1546,7 +1548,7 @@ let rememberedHome = null;
 
 function acquireDataDirLeaseFor(dir) {
   return dir === desktopDataDir()
-    ? acquireDataDirLease(dir, { t: nativeT, legacyDataDir: path.join(app.getPath("home"), ".opengrokbot") })
+    ? acquireDataDirLease(dir, { t: nativeT, legacyDataDir: legacyDataDir() })
     : acquireOwnFolderLease(dir, { dataDir: desktopDataDir(), t: nativeT, log: slog });
 }
 
@@ -2713,7 +2715,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
     try { launchRecord.begin("lease");
       // Acquire before either plaintext credential migration touches config.json.
       desktopDataDirLease = acquireDataDirLease(bootDataDir, { t: nativeT,
-        legacyDataDir: path.join(app.getPath("home"), ".opengrokbot"),
+        legacyDataDir: legacyDataDir(),
       });
       runningDataDir = bootDataDir; launchRecord.end("lease"); launchRecord.mark("leaseTaken");
     } catch (error) {
@@ -2850,7 +2852,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
       desktopDataDirLease = null;
       try {
         desktopDataDirLease = acquireDataDirLease(desktopDataDir(), { t: nativeT,
-          legacyDataDir: path.join(app.getPath("home"), ".opengrokbot"),
+          legacyDataDir: legacyDataDir(),
         });
         runningDataDir = desktopDataDir();
       } catch (error) {
