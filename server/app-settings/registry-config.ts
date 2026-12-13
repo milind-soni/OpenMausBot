@@ -15,9 +15,10 @@ import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls,
 import { deciderConfigSchema } from "../decider/config.ts";
 import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
-/** Security: what a bot or card reads of a section never carries a key, token, secret or password field. */
+/** Security: what a bot or card reads of a section never carries a key, token, secret or password field.
+ * connectorTools is keyed by app names and holds only tool names. */
 const visible = (value: unknown): unknown => (value && typeof value === "object" && !Array.isArray(value)
-  ? Object.fromEntries(Object.entries(value).filter(([field]) => !/key|token|secret|password/i.test(field)).map(([field, inner]) => [field, visible(inner)]))
+  ? Object.fromEntries(Object.entries(value).filter(([field]) => !/key|token|secret|password/i.test(field)).map(([field, inner]) => [field, field === "connectorTools" ? inner : visible(inner)]))
   : value);
 const fields = (value: object) => Object.entries(value).map(([field, inner]) => `${field} ${display(inner) || "cleared"}`).join(", ");
 const quoted = (text: string) => `"${text.length > 160 ? `${text.slice(0, 160)}…` : text}"`;
