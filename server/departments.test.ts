@@ -262,6 +262,10 @@ describe("default groups & cross-department sync groups", () => {
     expect(readDepartmentMeta().everyoneRemoved).toBe(true);
     expect(readDepartmentMeta(["Engineering"]).everyoneRemoved).toBe(true);
 
+    // Opening a department's own room, new or existing, leaves the team's choice alone.
+    for (let i = 0; i < 2; i++) expect("group" in ensureDepartmentDefaultGroup({ store, roomAudienceConflict: () => null }, "Engineering")).toBe(true);
+    expect(readDepartmentMeta().everyoneRemoved).toBe(true);
+
     syncExistingDefaultGroups({ store, roomAudienceConflict: () => null });
     expect(store.groups.some((group) => group.defaultKind === "team")).toBe(false);
     expect(readDepartmentMeta().everyoneRemoved).toBe(true);

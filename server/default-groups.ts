@@ -82,11 +82,9 @@ export function ensureDepartmentDefaultGroup(
       const updated = deps.store.patchGroup(existing.id, { memberIds: desired });
       if (updated) {
         deps.afterChange?.(updated, false);
-        clearEveryoneRemoved(deps);
         return { group: updated, created: false };
       }
     }
-    clearEveryoneRemoved(deps);
     return { group: existing, created: false };
   }
 
