@@ -24,7 +24,7 @@ export function listedPlaces(state: PlacesTogetherState | null): readonly OwnPla
 export const placesListed = (state: PlacesTogetherState | null): boolean => listedPlaces(state).length > 0;
 
 /** A place's name: a server's is the person's own; this computer and My Cloud have words of their own. */
-export const placeName = (place: Pick<OwnPlace, "kind" | "name">): string => place.name ?? t(place.kind === "my-cloud" ? "cloudSetup.myCloud" : "place.local");
+export const placeName = (place: Pick<OwnPlace, "kind" | "name">): string => place.name ?? t(place.kind === "my-cloud" ? "cloudSetup.myCloud" : "rail.thisComputer");
 
 export interface PlaceHealthLine {
   /** `on`: it answers. `off`: it does not just now (asleep, offline, signed out, outdated). `pulse`: on its way back. */

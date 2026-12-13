@@ -30,6 +30,7 @@ import {
   markMemoryReviewed,
 } from "@/lib/memory";
 import { localizedRelativeTime } from "@/lib/relative-time";
+import { imeComposing } from "@/lib/send-key";
 import { shortPath } from "@/lib/short-path";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -446,6 +447,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
               aria-label={t("memory.newTopicLabel")}
               onChange={(e) => setNewTopic(e.target.value)}
               onKeyDown={(e) => {
+                if (imeComposing(e.nativeEvent)) return;
                 if (e.key === "Enter") void createTopic();
               }}
             />
@@ -654,7 +656,7 @@ export function MemoryFileRows({
 }) {
   return (
     <div>
-      <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">{title}</div>
+      <div className="text-[12px] font-medium text-ink-secondary">{title}</div>
       <div className="mt-0.5 text-[12px] text-ink-secondary">{hint}</div>
       {files.length === 0 ? (
         <div className="mt-2 text-[13px] text-ink-secondary">{t("memory.noneYet")}</div>

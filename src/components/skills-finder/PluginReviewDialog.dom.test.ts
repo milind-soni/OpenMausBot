@@ -20,6 +20,10 @@ const REVIEW: PluginReview = {
     { name: "changelog", description: "Writes it", scripts: 2, warnings: [] },
     { name: "broken", description: "", scripts: 0, warnings: [], error: "SKILL.md has no name." },
   ],
+  commands: [
+    { name: "ship", description: "Ships it", scripts: 0, warnings: [] },
+    { name: "goal", description: "", scripts: 0, warnings: [], error: "/goal is already a command of the app." },
+  ],
   notAdded: [{ kind: "hooks", names: ["PreToolUse"] }],
 };
 
@@ -44,17 +48,21 @@ describe("PluginReviewDialog", () => {
   it("lists the skills, what is skipped and what is not added", () => {
     const { onAdd, addButton } = show(REVIEW);
 
-    for (const text of ["release-kit 1.2.0", "changelog", "SKILL.md has no name.", "Hooks", "PreToolUse"]) expect(host.textContent).toContain(text);
+    for (const text of ["release-kit 1.2.0", "changelog", "SKILL.md has no name.", "Commands: only a person runs these, as /name", "/ship", "/goal is already", "Hooks", "PreToolUse"]) expect(host.textContent).toContain(text);
     act(() => addButton.click());
     expect(onAdd).toHaveBeenCalledOnce();
   });
 
   it.each([
     ["is already added", { ...REVIEW, installed: true }],
-    ["has no skill that can be added", { ...REVIEW, skills: REVIEW.skills.slice(1) }],
+    ["has no skill or command that can be added", { ...REVIEW, skills: REVIEW.skills.slice(1), commands: REVIEW.commands!.slice(1) }],
   ])("cannot add a plugin that %s", (_label, plugin) => {
     expect(show(plugin).addButton.disabled).toBe(true);
     expect(host.querySelector("[role=alert]")).not.toBeNull();
+  });
+
+  it("can add a plugin that has only commands", () => {
+    expect(show({ ...REVIEW, skills: [] }).addButton.disabled).toBe(false);
   });
 });
 
