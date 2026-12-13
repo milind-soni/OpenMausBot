@@ -2436,6 +2436,7 @@ describe("ACP turns (fake CLI)", () => {
   it.each([
     { driver: CustomAcpDriver, model: "glm-5.3", expected: "glm-5.3", variant: "low" },
     { driver: SelectModelDriver, model: "glm-5.3", expected: "glm-5.3", variant: "low" },
+    { driver: CustomAcpDriver, model: "glm-5.3-flash", expected: "glm-5.3-flash", variant: "medium" },
     { driver: CustomAcpDriver, model: "agent-default", expected: "glm-5.3-flash", variant: "medium" },
   ])("$driver.driverKind honors $model after an idle model change", async ({ driver, model, expected, variant }) => {
     const cli = fileURLToPath(new URL("../../testing/fake-custom-acp-models.ts", import.meta.url));
@@ -2446,12 +2447,18 @@ describe("ACP turns (fake CLI)", () => {
     });
     recorder = recordEvents(instance.adapter);
     const threadId = `t-idle-${driver.driverKind}-${model}`;
-    const turn = async (text: string) => {
-      const { turnId } = await instance.adapter.sendTurn({ threadId, text, model });
+    const turn = async (text: string, requestedModel = model, currentValue = variant) => {
+      const start = recorder.events.length;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text, model: requestedModel });
       expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).toMatchObject({ ok: true });
+      const reports = recorder.events.slice(start).filter((e) => e.type === "session.model-variants");
+      expect(reports).toMatchObject(driver === SelectModelDriver ? [] : [{
+        turnId, model: requestedModel, variants: { currentValue,
+          options: currentValue === "medium" ? [{ id: "medium" }, { id: "high" }] : [{ id: "low" }, { id: "max" }] },
+      }]);
       return recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId);
     };
-    const first = await turn("ACP_PICKER_IDLE");
+    const first = await turn("ACP_PICKER_IDLE", "glm-5.3", "low");
     const eventsAfterFirstTurn = recorder.events.length;
     writeFileSync(join(scratch, "switch-model"), "");
     const log = join(NATIVE_DIR, `${threadId}.ndjson`);
@@ -2468,13 +2475,13 @@ describe("ACP turns (fake CLI)", () => {
       { method: "session/new" },
       { method: "session/prompt", pid, sessionId, model: "glm-5.3", variant: "low" },
       { method: "config_option_update", pid, sessionId, model: "glm-5.3-flash", variant: "medium" },
-      ...(model === "agent-default" ? [] : [{ method: "session/set_config_option", pid, sessionId, configId: "model", value: model }]),
+      ...(expected === "glm-5.3-flash" ? [] : [{ method: "session/set_config_option", pid, sessionId, configId: "model", value: model }]),
       { method: "session/prompt", pid, sessionId, model: expected, variant },
     ]);
     await turn("ACP_PICKER_UNCHANGED");
     const unchangedCalls = calls().slice(correctionCalls.length);
     expect(unchangedCalls.filter((entry) => entry.method === "session/set_config_option")).toEqual([]);
-    expect(unchangedCalls.at(-1)).toMatchObject({ method: "session/prompt", pid, sessionId, model: expected });
+    expect(unchangedCalls.at(-1)).toMatchObject({ method: "session/prompt", pid, sessionId, model: expected, variant });
   });
 
   it("a model the session does not advertise fails the turn instead of running another", async () => {

@@ -66,6 +66,14 @@ export class SessionModelControls {
     const state = replace ? result : { ...this.input.state(), ...result };
     this.input.store(state);
     this.revision++;
+    this.reportVariants(state);
+  }
+
+  reportRetainedVariants(): void {
+    if (this.revision === 0) this.reportVariants(this.input.state());
+  }
+
+  private reportVariants(state: unknown): void {
     if (!this.input.variants) return;
     const model = this.input.model();
     const nativeModel = this.usesAgentDefault() ? model : this.modelOf(state) ?? model;
