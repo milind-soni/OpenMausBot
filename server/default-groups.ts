@@ -82,9 +82,11 @@ export function ensureDepartmentDefaultGroup(
       const updated = deps.store.patchGroup(existing.id, { memberIds: desired });
       if (updated) {
         deps.afterChange?.(updated, false);
+        clearEveryoneRemoved(deps);
         return { group: updated, created: false };
       }
     }
+    clearEveryoneRemoved(deps);
     return { group: existing, created: false };
   }
 
@@ -159,9 +161,11 @@ export function ensureTeamDefaultGroup(
       const updated = deps.store.patchGroup(current.id, { memberIds: desired, crossDepartment: false, defaultResponder: responder });
       if (updated) {
         deps.afterChange?.(updated, false);
+        clearEveryoneRemoved(deps);
         return { group: updated, created: false };
       }
     }
+    clearEveryoneRemoved(deps);
     return { group: existing, created: false };
   }
 
@@ -179,8 +183,12 @@ export function ensureTeamDefaultGroup(
   );
   const fresh = deps.store.group(group.id) ?? group;
   deps.afterChange?.(fresh, true);
-  if (writeEveryoneRemoved(false)) deps.everyoneRestored?.();
+  clearEveryoneRemoved(deps);
   return { group: fresh, created: true };
+}
+
+function clearEveryoneRemoved(deps: DefaultGroupsDeps): void {
+  if (writeEveryoneRemoved(false)) deps.everyoneRestored?.();
 }
 
 /** Keeps already-created default groups in sync when department membership or coordination changes. Does NOT create new groups unexpectedly. */

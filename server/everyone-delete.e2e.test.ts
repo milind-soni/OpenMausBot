@@ -1,4 +1,3 @@
-// Deleting the team's "Everyone" room sticks: the server remembers it until someone opens Everyone again on purpose.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
+import { noHostContainerEnv } from "./testing/container-env.ts";
 import { workerPort } from "./testing/worker-port.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -33,7 +33,7 @@ describe("deleting Everyone e2e", () => {
     mkdirSync(join(home, ".openmausbot"), { recursive: true });
     child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
-      env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), ...(process.env.PATH ? { PATH: process.env.PATH } : {}), HOME: home, USERPROFILE: home, OMB_PORT: String(PORT) },
+      env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), ...(process.env.PATH ? { PATH: process.env.PATH } : {}), ...noHostContainerEnv(home), HOME: home, USERPROFILE: home, OMB_PORT: String(PORT) },
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stderr!.on("data", (c) => (stderr += c));
@@ -71,7 +71,6 @@ describe("deleting Everyone e2e", () => {
     expect((await api("GET", `/api/groups/${opened.body.group.id}`)).status).toBe(404);
     expect((await meta()).everyoneRemoved).toBe(true);
 
-    // Another room going is not Everyone going.
     const other = await api("POST", "/api/groups", { name: "Side room", memberIds: botIds });
     expect(other.status, JSON.stringify(other.body)).toBe(201);
     await api("DELETE", `/api/groups/${other.body.group.id}`);

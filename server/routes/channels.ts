@@ -443,10 +443,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         skillReview.dropThread(threadId);
       }
       routines!.disableForGroup(group.id);
-      store.deleteGroup(group.id);
+      // Deleting "Everyone" is the team's choice: record it before the room goes, so a failed write leaves the room in place to retry.
+      const markedRemoved = group.defaultKind === "team" && !group.dm && writeEveryoneRemoved(true);
+      try {
+        store.deleteGroup(group.id);
+      } catch (error) {
+        if (markedRemoved) writeEveryoneRemoved(false);
+        throw error;
+      }
       rejectDeletedThreadSkillStages(stagedSkillCleanups);
-      // Deleting "Everyone" is the team's choice: stop offering it in the sidebar until someone opens it again on purpose.
-      if (group.defaultKind === "team" && !group.dm && writeEveryoneRemoved(true)) broadcast({ kind: "departmentMeta", departmentMeta: readDepartmentMeta() });
+      if (markedRemoved) broadcast({ kind: "departmentMeta", departmentMeta: readDepartmentMeta() });
       return json(res, 200, { ok: true });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/messages$/);

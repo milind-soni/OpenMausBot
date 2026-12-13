@@ -262,7 +262,6 @@ describe("default groups & cross-department sync groups", () => {
     expect(readDepartmentMeta().everyoneRemoved).toBe(true);
     expect(readDepartmentMeta(["Engineering"]).everyoneRemoved).toBe(true);
 
-    // Background syncs never bring it back on their own.
     syncExistingDefaultGroups({ store, roomAudienceConflict: () => null });
     expect(store.groups.some((group) => group.defaultKind === "team")).toBe(false);
     expect(readDepartmentMeta().everyoneRemoved).toBe(true);
