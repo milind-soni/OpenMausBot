@@ -478,6 +478,23 @@ test("a login of an account My Cloud holds under another key is left and named, 
   }
 });
 
+test("a login this computer copied is left too once My Cloud holds another login of its account, which My Cloud's save may find first", async () => {
+  // My Cloud saved its own first, kept to another host; the two became one account there later (its hosts grew).
+  const w = world(5);
+  w.add(w.here, LOGIN, { saved: "HERE-PW-1" });
+  await w.step("copy");
+  assert.equal(w.cloud.get(LOGIN).saved, "HERE-PW-1");
+  // Listed first there, as My Cloud's save looks for the same account.
+  const copied = w.cloud.get(LOGIN);
+  w.cloud.delete(LOGIN);
+  w.add(w.cloud, LOGIN_EXACT, { saved: "CLOUD-PW-1" });
+  w.cloud.set(LOGIN, copied);
+  w.here.get(LOGIN).saved = "HERE-PW-2";
+  await w.step("copy");
+  assert.equal(w.cloud.get(LOGIN_EXACT).saved, "CLOUD-PW-1", "the save My Cloud would make lands on its own login: none is made");
+  assert.deepEqual(theirs(w), ["crm.example"]);
+});
+
 test("a bot field My Cloud did not take on the bot's first arrival goes on the next copy, unless it was changed there since; an older My Cloud leaves it and names it", async () => {
   for (const older of [false, true]) {
     for (const edited of [false, true]) {
