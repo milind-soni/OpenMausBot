@@ -321,6 +321,7 @@ Environment=HOME=/home/maus
 Environment=PATH=/home/maus/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/maus/.local/bin/openmausbot serve --tunnel
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=5
 
 [Install]
@@ -333,6 +334,17 @@ journalctl -u openmausbot -f            # the server's log, including "tunnel: l
 ```
 
 Use `--tailscale` instead of `--tunnel` for path C. A service is not a terminal, so `serve` writes no pairing code into the journal; mint one with `npx openmausbot pair` when you need it. Docker (path B) restarts on its own (`restart: unless-stopped`).
+
+**A start that stops and asks for a choice (exit code 78).** The unit above does not start it again
+(`RestartPreventExitStatus=78`), and neither does the unit the Podman installer writes. Docker Compose has no setting
+that leaves one exit code alone: under `restart: unless-stopped` it starts the container again, waiting longer each
+time (up to a minute). Each of those starts changes nothing and ends with the same line. To answer it on path B:
+
+```sh
+docker compose stop omb
+docker compose run --rm omb openmausbot doctor --data --recover registry-keep-rows   # the choice the log line names
+docker compose up -d
+```
 
 Adjust the account, home, and PATH if yours differ; Node 24 must be available on
 that PATH. The service runs the installed CLI directly, so a restart uses the
@@ -731,7 +743,7 @@ Read this before putting anything else in front of the server.
 - A request that arrives through a proxy or the tunnel is treated as remote and needs a session, whatever headers it carries. A proxy of your own (nginx, Traefik, Cloudflare Tunnel) must forward the real `Host` and add `X-Forwarded-For` and `X-Forwarded-Proto`, must not buffer the event stream, and must **not** rewrite `Host` to `127.0.0.1`.
 - Pairing is the login. Caddy adds no password: a `basic_auth` block would need variables neither Compose file passes to Caddy, the installer rewrites its `Caddyfile` on every run, and a password at Caddy would also refuse clients that send their own `Authorization` header. For a second wall, use path C or a firewall.
 - The session cookie is marked `Secure`; do not serve this over plain HTTP on the public internet.
-- The one thing a stranger can read is `/.well-known/openmausbot/environment` (the server's id, label, version, capabilities) and `/api/health` (only the app name). Everything else answers "pair this device".
+- The one thing a stranger can read is `/.well-known/openmausbot/environment` (the server's id, its name only if you gave it one, its version and capabilities; never its host name or operating system, which only a signed-in device sees) and `/api/health` (only the app name). Everything else answers "pair this device".
 
 ## Troubleshooting
 
@@ -751,7 +763,7 @@ Read this before putting anything else in front of the server.
 
 **A bot says the engine is not signed in.** Sign that engine in again on the server.
 
-**What does the server think it is?** `https://<address>/.well-known/openmausbot/environment` is public and shows its id, label, version and capabilities; `npx openmausbot account status` prints the same on the server.
+**What does the server think it is?** `https://<address>/.well-known/openmausbot/environment` is public and shows its id, label, version and capabilities (to anyone not signed in, an unnamed server's label is empty and its operating system is left out); `npx openmausbot account status` prints all of it on the server.
 
 **Something else.** `journalctl -u openmausbot --since -10m` (or `docker compose logs omb --tail 100`) shows the server's startup lines. Paste them with your question in the community channel.
 

@@ -10,6 +10,8 @@ export const APP_EXTENSION_KEY = "io.modelcontextprotocol/ui";
 export const APP_LIMITS = {
   /** show_html `html` or `jsx`, UTF-8 bytes after trimming. */
   htmlBytes: 256 * 1024,
+  /** A folder page's index.html (show_html `path`), UTF-8 bytes: as much as an MCP server's UI, which every client loads. */
+  pageIndexBytes: 2 * 1024 * 1024,
   title: 80,
   fallback: 1_500,
   fallbackExcerpt: 600,
@@ -108,6 +110,19 @@ export interface AppMcpRef {
   isError?: boolean;
 }
 
+/** Why a live page's folder cannot make a page now; the card keeps the last version that worked. */
+export type AppLiveHeldReason = "page-too-large" | "folder-too-large" | "too-many-files" | "no-index" | "missing";
+
+/** A live page whose folder has kept refusing past a short grace, so the card stopped following it. */
+export interface AppLiveHeld {
+  reason: AppLiveHeldReason;
+  /** The host's own words for it, as the bot is told (English, no page content). */
+  detail: string;
+  since: number;
+  /** When the page's bot was started to fix it: once per hold, until the page reloads again. */
+  told?: number;
+}
+
 /** Never carries the HTML: a client fetches the AppDocument when it mounts the frame. */
 export interface AppPayload {
   v: 1;
@@ -145,6 +160,8 @@ export interface AppPayload {
   blocked?: AppBlockedReason;
   /** A page from a folder that reloads in place when a file in its folder changes (show_html `live`). */
   live?: true;
+  /** Set while a live page's folder cannot make a page; cleared by the next version shown. */
+  liveHeld?: AppLiveHeld;
 }
 
 /** A user row an app's ui/message sent. */
@@ -158,6 +175,8 @@ export interface AppFromRef {
 export interface AppPointedRef {
   appId: string;
   label: string;
+  /** A browser pick's picture, by the file name it has among the message's attachments. */
+  picture?: string;
 }
 
 /** Why an app's server calls are off, or why its document is missing. `unavailable`: the UI resource

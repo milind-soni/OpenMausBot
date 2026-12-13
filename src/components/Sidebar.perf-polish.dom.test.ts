@@ -14,7 +14,7 @@ vi.mock("./DesktopCapabilities", async () => {
   return { useDesktopCapabilities: () => ({ capabilities: initialDesktopCapabilities() }), windowFramed: () => false };
 });
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
-vi.mock("./SidebarInboxRow", () => ({ SidebarInboxRow: () => null }));
+vi.mock("./SidebarInboxRow", () => ({ SidebarInboxRow: () => null, SidebarInboxButton: () => null }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async () => ({})) }));
 vi.mock("@/state/inbox", async (original) => {
   const mod = await original<typeof import("@/state/inbox")>();

@@ -1,6 +1,6 @@
 import { isSettingsPage } from "./settings-pages";
 import {
-  Archive, ArrowLeftRight, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
+  Archive, ArrowLeftRight, AudioLines, Bot, Coins, CreditCard, HardDrive, LockKeyhole, Monitor, Network, Palette, Server, ShieldCheck, SlidersHorizontal, Sparkles, ToggleRight, Users,
   type LucideIcon,
 } from "lucide-react";
 import type { LocaleKey } from "@/locales";
@@ -37,6 +37,10 @@ export interface SettingsContext {
   storage?: boolean;
   /** this place's server can repeat a computer task's saved steps (a Mac) */
   savedSteps?: boolean;
+  /** an engine here takes the person's own sign-in (a Team Cloud member's own Claude), which the AI page offers them */
+  ownSignIn?: boolean;
+  /** this Mac can hear speech with a local model (Apple Silicon, this computer's own app) */
+  voice?: boolean;
 }
 
 export interface SettingsPage {
@@ -67,7 +71,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       "phone", "phones", "phone & devices", "pair", "pairing", "qr", "code", "iphone", "android", "mobile", "tablet", "wifi", "wi-fi", "anywhere", "relay", "remote", "companion", "tailscale",
       "connect your phone", "get the phone app", "pair a device", "this server", "remote access",
       "office network", "on-prem", "on premises", "network connector", "connector", "intranet", "internal sites"] },
-  { id: "ai", owner: "place", labelKey: "settings.group.ai", icon: Sparkles, when: adminPage,
+  { id: "ai", owner: "place", labelKey: "settings.group.ai", icon: Sparkles, when: (ctx) => adminPage(ctx) || (!ctx.client && ctx.ownSignIn === true),
     synonyms: ["ai", "models", "model providers", "providers", "engines", "api keys", "keys", "key", "claude", "codex", "openai", "anthropic", "ollama", "lm studio", "local model"] },
   { id: "bots", owner: "place", labelKey: "settings.page.bots", icon: Bot, when: advancedOnly(notClient),
     synonyms: ["all bots", "bots", "about you", "about me", "profile", "new bots", "defaults", "effort", "limits", "rules"] },
@@ -98,6 +102,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     synonyms: ["this app", "updates", "update", "version", "help", "about", "servers", "your computers", "environments", "diagnostics", "logs", "tour"] },
   { id: "general", owner: "app", labelKey: "settings.section.general", icon: SlidersHorizontal, when: advancedOnly(() => true),
     synonyms: ["general", "language", "typing", "send", "enter", "notifications", "sounds", "startup", "login", "talk"] },
+  { id: "voice", owner: "app", labelKey: "settings.page.voice", icon: AudioLines, when: (ctx) => ctx.voice === true && ctx.here && !ctx.client,
+    synonyms: ["voice", "speech", "speech to text", "transcription", "dictation", "mic", "microphone", "whisper", "parakeet", "local model", "offline", "show and tell"] },
   { id: "appearance", owner: "app", labelKey: "settings.section.appearance", icon: Palette, when: () => true,
     synonyms: ["appearance", "theme", "skin", "looks", "dark mode", "light mode", "font", "chat width", "layout", "threads", "pins"] },
   { id: "privacy", owner: "app", labelKey: "settings.general.privacy", icon: ShieldCheck, when: () => true,
@@ -264,6 +270,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "your-computers", page: "app", anchor: "your-computers", labelKey: "settings.app.computers", when: desk, synonyms: ["servers", "connect to another computer", "connect to a server", "environments", "switch"] },
   { id: "help", page: "app", anchor: "help", labelKey: "sidebar.menu.helpShort", synonyms: ["help center", "feedback", "diagnostics", "logs", "tour", "welcome tour"] },
   { id: "language", page: "general", anchor: "typing", labelKey: "settings.language.title", simple: { page: "app", anchor: "typing" }, synonyms: ["language", "translate"] },
+  { id: "voice-model", page: "voice", anchor: "voice", labelKey: "settings.voice.models",
+    synonyms: ["voice model", "speech model", "whisper", "parakeet", "install a model", "delete a model", "on this mac", "offline dictation", "transcribe"] },
   { id: "send-key", page: "general", anchor: "typing", labelKey: "settings.sendKey.title", synonyms: ["enter", "return", "shift+enter", "new line", "keyboard"] },
   { id: "talk", page: "general", anchor: "typing", labelKey: "settings.search.talk", when: desk, topFor: ["voice", "microphone", "mic", "dictation", "talk"] },
   { id: "notifications", page: "general", anchor: "notifications", labelKey: "notifications.title", simple: { page: "app", anchor: "typing" }, topFor: ["notifications", "notify", "alerts", "sounds"], synonyms: ["mute", "silent", "chime", "test notification", "allow notifications"] },

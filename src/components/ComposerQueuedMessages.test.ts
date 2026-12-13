@@ -7,6 +7,7 @@ import {
   composerCanSteerQueuedMessages,
   doubleEnterSteerWindowExpiresAt,
   doubleEnterSteersQueue,
+  queuedImageNeedsStop,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { citationAttachment, createCitationTextSelector, serializeCitation } from "@/lib/citations";
@@ -30,6 +31,18 @@ describe("roomSteersQueued", () => {
     expect(roomSteersQueued(false, null)).toBe(true);
     expect(roomSteersQueued(false, undefined)).toBe(true);
     expect(roomSteersQueued(false, "member")).toBe(false);
+  });
+});
+
+describe("a queued image on an engine that cannot steer images", () => {
+  const image = 'Look\n\n<attached-image path="/tmp/a.png" name="a.png" />';
+  it("uses Stop and send instead of a Steer that only returns blockedBy images", () => {
+    expect(queuedImageNeedsStop(image, false)).toBe(true);
+    expect(queuedImageNeedsStop(image, undefined)).toBe(true);
+    expect(queuedImageNeedsStop(image, true)).toBe(false);
+    expect(queuedImageNeedsStop('File\n\n<attached-file path="/tmp/a.xlsx" name="a.xlsx" />', false)).toBe(false);
+    expect(queuedImageNeedsStop(undefined, false)).toBe(false);
+    expect(queuedImageNeedsStop(image, false, true)).toBe(false);
   });
 });
 

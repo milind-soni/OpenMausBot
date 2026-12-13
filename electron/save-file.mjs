@@ -4,8 +4,31 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
-export function revealDownloadWhenDone(item, reveal) {
+/** How many times in a row, without a byte more between, a download that was cut is asked to go on, and how long after
+ * each cut. */
+export const DOWNLOAD_RESUME_TRIES = 20;
+const DOWNLOAD_RESUME_WAIT_MS = 5_000;
+
+/** `reveal`s a download once it is whole. One cut on the way (a full backup is many GB and takes hours on a slow line) goes
+ * on from where it stopped, when its server can send the rest; left alone it would stay half a file for good. */
+export function revealDownloadWhenDone(item, reveal, { waitMs = DOWNLOAD_RESUME_WAIT_MS, later = setTimeout, progress = () => {} } = {}) {
+  let left = DOWNLOAD_RESUME_TRIES, at = -1, waiting = false;
+  /** `progress`: how much of it has come (0 to 1) while it comes, and -1 once it has ended. */
+  const said = (part) => { try { progress(part); } catch {} };
+  item.on("updated", (_event, state) => {
+    const received = item.getReceivedBytes?.() ?? 0, total = item.getTotalBytes?.() ?? 0;
+    if (state === "progressing" && total > 0) said(Math.min(1, received / total));
+    if (state !== "interrupted" || waiting || !item.canResume?.()) return;
+    if (received > at) { at = received; left = DOWNLOAD_RESUME_TRIES; }
+    if (left-- <= 0) return;
+    waiting = true;
+    later(() => {
+      waiting = false;
+      try { if (item.getState?.() === "interrupted" && item.canResume()) item.resume(); } catch {}
+    }, waitMs);
+  });
   item.once("done", (_event, state) => {
+    said(-1);
     if (state === "completed") reveal(item.getSavePath());
   });
 }

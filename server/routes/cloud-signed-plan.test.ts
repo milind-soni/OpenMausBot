@@ -11,17 +11,18 @@ import { CLOUD_PLAN_PATH, createCloudSignedRoutes } from "./cloud-signed.ts";
 
 const secret = "S".repeat(43);
 
-function routes(withPlan = true) {
+function routes(withPlan = true, withLimits = true) {
   let counter = 0;
   const now = () => 1_800_000_000_000;
-  const told: boolean[] = [], tiers: string[] = [];
+  const told: boolean[] = [], tiers: string[] = [], limits: unknown[] = [];
   const sessions = new SessionRegistry({ file: join(DATA_DIR, "sessions.json"), now });
   const health = createCloudHealth({
     store: { onChange: () => () => {}, botByThread: () => null, bots: [] }, bus: { subscribe: () => () => {} },
     engines: () => [], dataDir: DATA_DIR, eventsDir: DATA_DIR, version: "0.1.0", image: undefined, connectors: () => null,
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
-  const handle = createCloudSignedRoutes({ secret, sessions, health, now, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}) });
+  const handle = createCloudSignedRoutes({ secret, sessions, health, now, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}),
+    ...(withLimits ? { planLimits: (said: unknown) => { if ((said as { fail?: unknown }).fail) throw new Error("disk full"); limits.push(said); return { turnCap: { mode: "report", max: 8, source: "admin", taken: true } }; } } : {}) });
   const sign = (body: string, key = secret, method = "POST") => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "content-type": "application/json", "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce,
@@ -36,7 +37,7 @@ function routes(withPlan = true) {
     (req as unknown as PassThrough).end(body);
     return { answered: await answered, status, body: text ? JSON.parse(text) : null };
   };
-  return { sign, send, told, tiers };
+  return { sign, send, told, tiers, limits };
 }
 
 describe("POST /api/cloud/plan", () => {
@@ -83,8 +84,53 @@ describe("POST /api/cloud/plan", () => {
     expect(told).toEqual([true]);
   });
 
+  it("takes the limits the Admin sets for this Cloud, alone or with the plan, and answers with what is in force", async () => {
+    const { sign, send, tiers, told, limits } = routes();
+    const post = (value: unknown) => { const body = JSON.stringify(value); return send("POST", sign(body), body); };
+    const inForce = { turnCap: { mode: "report", max: 8, source: "admin", taken: true } };
+    expect(await post({ v: 1, limits: { turnCap: { mode: "report" } } })).toEqual({ answered: true, status: 200, body: { ok: true, limits: inForce } });
+    expect(await post({ v: 1, tier: "pro", limits: { turnCap: { mode: "on", max: 6 }, somethingLater: 1 } })).toMatchObject({ status: 200, body: { ok: true, limits: inForce } });
+    // Limits that name no turn cap are passed on too: they are the Admin's whole word.
+    expect((await post({ v: 1, limits: {} })).status).toBe(200);
+    expect(limits).toEqual([{ turnCap: { mode: "report" } }, { turnCap: { mode: "on", max: 6 }, somethingLater: 1 }, {}]);
+    expect([tiers, told]).toEqual([["pro"], []]);
+  });
+
+  it("passes over limits that are not an object without refusing the plan they came with, and says nothing of limits it was not sent", async () => {
+    const { sign, send, tiers, limits } = routes();
+    const post = (value: unknown) => { const body = JSON.stringify(value); return send("POST", sign(body), body); };
+    for (const odd of ["on", 4, null, ["on"], true]) {
+      expect(await post({ v: 1, tier: "pro", limits: odd }), JSON.stringify(odd)).toEqual({ answered: true, status: 200, body: { ok: true } });
+      // With nothing else in the message there is nothing it says.
+      expect(await post({ v: 1, limits: odd }), JSON.stringify(odd)).toMatchObject({ status: 400, body: { error: "invalid_plan" } });
+    }
+    expect(await post({ v: 1, tier: "pro" })).toEqual({ answered: true, status: 200, body: { ok: true } });
+    // A plan it must refuse changes no limit either.
+    expect((await post({ v: 1, tier: "NOT A TIER", limits: { turnCap: { mode: "on" } } })).status).toBe(400);
+    expect([limits, tiers]).toEqual([[], ["pro", "pro", "pro", "pro", "pro", "pro"]]);
+    const forged = JSON.stringify({ v: 1, limits: { turnCap: { mode: "off" } } });
+    expect((await send("POST", sign(forged, "F".repeat(43)), forged)).status).toBe(401);
+    expect(limits).toEqual([]);
+  });
+
+  it("takes the plan even when taking the limits fails, and leaves them out of its answer", async () => {
+    const { sign, send, tiers, told, limits } = routes();
+    const post = (value: unknown) => { const body = JSON.stringify(value); return send("POST", sign(body), body); };
+    expect(await post({ v: 1, tier: "pro", cancelled: true, limits: { fail: true } })).toEqual({ answered: true, status: 200, body: { ok: true } });
+    expect(await post({ v: 1, limits: { fail: true } })).toEqual({ answered: true, status: 200, body: { ok: true } });
+    expect([tiers, told, limits]).toEqual([["pro"], [true], []]);
+  });
+
+  it("leaves limits out of its answer on a server that keeps none, as a home from before them does", async () => {
+    const { sign, send, tiers } = routes(true, false);
+    const post = (value: unknown) => { const body = JSON.stringify(value); return send("POST", sign(body), body); };
+    expect(await post({ v: 1, tier: "pro", limits: { turnCap: { mode: "on" } } })).toEqual({ answered: true, status: 200, body: { ok: true } });
+    expect((await post({ v: 1, limits: { turnCap: { mode: "on" } } })).status).toBe(400);
+    expect(tiers).toEqual(["pro"]);
+  });
+
   it("is not a route on a server with no routines to hold", async () => {
-    const { sign, send } = routes(false);
+    const { sign, send } = routes(false, false);
     const body = JSON.stringify({ v: 1, cancelled: true });
     expect((await send("POST", sign(body), body)).answered).toBe(false);
   });

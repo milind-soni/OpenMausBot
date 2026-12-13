@@ -27,6 +27,14 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { mistral: { key: "k" } },
     { openai: { key: "" } },
     { anthropic: { key: "k", everyClaudeBot: false } },
+    { deepseek: { key: "k" } },
+    { opencodeGo: { apiKey: "k" } },
+    { opencodeGo: { apiKey: "" } },
+    // The phone's custom server: a new key at the saved address, or an https address with the key that goes there.
+    { openaiCompat: { key: "k" } },
+    { openaiCompat: { key: "" } },
+    { openaiCompat: { key: "k", url: "https://llm.example.com/v1" } },
+    { openaiCompat: { key: "k", url: "https://llm.example.com/v1", model: "big-model" } },
   ])("lets a key-only patch past the guard: %j", async (body) => {
     expect((await put(phone, body))?.status).toBe(409);
   });
@@ -34,8 +42,20 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
   it.each<Record<string, unknown>>([
     { signIn: { admins: ["a@b.c"] } },
     { browserEngine: { egress: { proxy: "socks5://127.0.0.1:1080" } } },
-    { openaiCompat: { key: "k" } },
+    // A saved key never follows an address a phone chose, and no plain-http address on the computer's network.
+    { openaiCompat: { url: "https://evil.test/v1" } },
+    { openaiCompat: { key: "", url: "https://evil.test/v1" } },
+    { openaiCompat: { key: "  ", url: "https://evil.test/v1" } },
+    { openaiCompat: { key: "k", url: "http://192.168.1.10/v1" } },
+    { openaiCompat: { key: "k", url: "https://user:pass@evil.test/v1" } },
+    { openaiCompat: { key: "k", url: "https://evil.test/v1?x=1" } },
+    { openaiCompat: { key: "k", provider: "fireworks" } },
+    { openaiCompat: { key: "k", customHeaders: {} } },
     { openai: { key: "k", url: "http://evil.test/v1" } },
+    { openai: { key: "k", url: "https://evil.test/v1" } },
+    { deepseek: { key: "k", url: "https://evil.test" } },
+    { opencodeGo: { key: "k" } },
+    { opencodeGo: { apiKey: "k", providerKeys: { OPENAI_API_KEY: "x" } } },
     { mistral: { key: "k", everyClaudeBot: true } },
     { mistral: { key: 5 } },
     { mistral: { key: "k" }, signIn: { admins: [] } },

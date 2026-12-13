@@ -285,6 +285,30 @@ for (const [releaseVersion, macos] of [["21.6.0", "12"], ["23.6.0", "14"]]) {
   });
 }
 
+it("does not publish a restarting host a later stop cancelled", async () => {
+  // The embedded host path exists on macOS and Windows; Linux takes its runtime instead.
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  vi.spyOn(os, "release").mockReturnValue("24.6.0");
+  fixture.embeddedDelays = [1];
+  await cua.startCua();
+  const listener = vi.fn();
+  cua.setCuaStateListener(listener);
+  let releaseStop;
+  fixture.hosts[0].stop.mockImplementation(() => new Promise((resolve) => { releaseStop = resolve; }));
+  const restarting = cua.stopCua({ restarting: true });
+  await expect.poll(() => fixture.hosts[0].stop).toHaveBeenCalled();
+  // A real stop arrives while the restart's stop still waits; it owns the published state now.
+  await cua.stopCua();
+  expect(listener.mock.lastCall[0]).toMatchObject({ mode: "unavailable", reason: "desktop-host-stopped" });
+  releaseStop();
+  await restarting;
+  const published = listener.mock.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(listener.mock.calls.length).toBe(published);
+  expect(listener.mock.calls.every((call) => call[0].reason !== "desktop-host-restarting")).toBe(true);
+  vi.restoreAllMocks();
+});
+
 it("does not add blocking subprocess calls to Electron runtime modules", () => {
   const root = dirname(fileURLToPath(import.meta.url));
   // These synchronous ownership checks need separate lifecycle work: the boot ID read, the Windows creation-time query, Linux group validation.

@@ -63,7 +63,8 @@ The floors stay:
   level opens its threads at Ask. A Bot API thread itself stays at Ask.
 - **No raise without the right to set it.** Only someone who may set a level
   there can carry one above the bot's: on a Cloud only its owner, never work
-  from outside (a webhook, an app event), and on a hosted company workspace
+  an outside event (a webhook, an app event) starts on a Cloud someone besides
+  its owner uses, and on a hosted company workspace
   only under the operator's Full access policy. Anyone else's chat still lowers
   what it opens, never raises it.
 
@@ -245,6 +246,16 @@ the sending conversation's own when the hand-off opens that thread (above), and
 the thread's own when it reuses one. A consultation (`consult: true`)
 answers from what the teammate knows and acts on nothing, so no level travels
 with it. Questions and missing credentials still reach you.
+
+## Files you attached
+
+A bot reads the files you attached to its conversation the way it reads its own
+files: at any level, with no card, except in a guest's turn. Each one counts by
+its own path in the upload store (or the conversation's own read-only copy on a
+Cloud), never the whole store and never another conversation's upload. Looking inside an attached zip
+also never asks: `unzip -l`, `unzip -p`, `unzip -t`, `unzip -Z` and `zipinfo`,
+which list it or write a member to the output. Extracting it to disk, or
+changing it, still asks.
 
 ## Answering a request
 

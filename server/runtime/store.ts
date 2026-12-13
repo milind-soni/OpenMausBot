@@ -244,6 +244,14 @@ export function openRuntimeStore(path: string): RuntimeStore {
   }
   db.exec(SCHEMA);
 
+  /** The lists `all` reads, prepared once for each shape of filter: a few dozen at most, and some are asked for every
+   * running turn (who waits on work it handed out). */
+  const listings = new Map<string, ReturnType<typeof db.prepare>>();
+  const listing = (sql: string) => {
+    let prepared = listings.get(sql);
+    if (!prepared) { prepared = db.prepare(sql); listings.set(sql, prepared); }
+    return prepared;
+  };
   const statements = {
     get: db.prepare("SELECT id, json FROM assignments WHERE id = ?"),
     children: db.prepare("SELECT id, json FROM assignments WHERE parent_id = ? ORDER BY created_at, rowid"),
@@ -335,7 +343,7 @@ export function openRuntimeStore(path: string): RuntimeStore {
       if (filter.roots) where.push("parent_id IS NULL");
       if (filter.openSince !== undefined) { where.push("(finished_at IS NULL OR finished_at >= ?)"); params.push(filter.openSince); }
       const sql = `SELECT id, json FROM assignments${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at, rowid`;
-      return timeBlocking("runtimeReads", () => (db.prepare(sql).all(...params) as Row[]).map(readAssignment));
+      return timeBlocking("runtimeReads", () => (listing(sql).all(...params) as Row[]).map(readAssignment));
     },
     unreportedTerminalIds() {
       return timeBlocking("runtimeReads", () => statements.unreportedTerminalIds.all().map(row => String(row.id)));

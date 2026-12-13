@@ -75,6 +75,7 @@ export function teamDepartmentChoices(
 export type MentionRowDetail =
   | { kind: "bot"; title: string }
   | { kind: "everyone" }
+  | { kind: "app" }
   | { kind: "team"; count: number }
   | { kind: "all"; count: number };
 
@@ -84,6 +85,8 @@ export function mentionRowDescription(detail: MentionRowDetail): string {
       return detail.title.trim();
     case "everyone":
       return t("composer.mention.everyoneRoom");
+    case "app":
+      return t("composer.mention.appUse");
     case "team":
       return detail.count === 1 ? t("composer.mention.teamOne") : t("composer.mention.teamMany", { count: detail.count });
     case "all":

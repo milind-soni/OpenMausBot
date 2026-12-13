@@ -10,6 +10,14 @@ import { weekRuns } from "./routine-recovery.ts";
 import { cloneSchedule } from "./routine-schedules.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 
+export function cloneRun(run: RoutineRun): RoutineRun {
+  return {
+    ...run,
+    attachments: cloneAttachments(run.attachments),
+    denials: run.denials ? [...run.denials] : undefined,
+  };
+}
+
 export function cloneRoutine(routine: Routine): Routine {
   return {
     ...routine,
