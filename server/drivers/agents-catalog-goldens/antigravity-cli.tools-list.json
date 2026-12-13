@@ -347,8 +347,7 @@
             ]
           },
           "context_messages": {
-            "type": "integer",
-            "maximum": 30
+            "type": "integer"
           },
           "private": {
             "type": "boolean"
