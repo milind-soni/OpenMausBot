@@ -85,7 +85,7 @@ import { ELEVATED_CONTROL } from "./elevated";
 export { TeamMenuItems };
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { SidebarPinnedArea } from "./SidebarPinnedArea";
-import { PHONE_TOP_BUTTON, SIMPLE_DESK_BUTTON, SIMPLE_ROW_FOCUS, SIMPLE_TOP_BUTTON, SidebarIconsSearch, SidebarSearchPill, sidebarCorner } from "./SidebarSimpleTop"; import { departmentCardTint } from "./SidebarTeamColor";
+import { PHONE_TOP_BUTTON, SIMPLE_DESK_BUTTON, SIMPLE_ROW_FOCUS, SIMPLE_TOP_BUTTON, SidebarIconsSearch, SidebarSearchPill, sidebarCorner } from "./SidebarSimpleTop"; import { departmentCardStyle, departmentCardTint } from "./SidebarTeamColor";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -1343,15 +1343,10 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
                 )
               : undefined;
             const carded = simpleDesk && sectionName !== null, tucked = simpleDesk && (carded || id === BOTS_SECTION_ID) && !collapsed && !drops.naming(sectionName) && teamMenu?.name !== sectionName && sectionChiefItems.length + sectionGroupItems.length + sectionBotItems.length > 0;
-            const tint = departmentCardTint(carded && sectionName ? state.departmentMeta.colors?.[sectionName] : undefined);
-            const indent = density === "icons" ? undefined : { marginInlineStart: layout.depth(id) * 8 };
             return (
               <div
-                key={id}
-                data-sidebar-section-id={id} data-department-depth={sectionName === null ? undefined : layout.depth(id)}
-                {...drops.zone(id, layout.zone(id))}
-                {...(carded && { role: "group", "aria-label": sectionLabel(id), title: sectionLabel(id), "data-sidebar-card": "" })}
-                style={tint || indent ? { ...tint, ...indent } : undefined}
+                key={id} data-sidebar-section-id={id} data-department-depth={sectionName === null ? undefined : layout.depth(id)} {...drops.zone(id, layout.zone(id))}
+                {...(carded && { role: "group", "aria-label": sectionLabel(id), title: sectionLabel(id), "data-sidebar-card": "" })} style={departmentCardStyle(departmentCardTint(carded && sectionName ? state.departmentMeta.colors?.[sectionName] : undefined), density === "icons" ? undefined : layout.depth(id))}
                 className={cn(
                   "flex flex-col", advanced || simpleDesk ? "gap-0.5" : "gap-1",
                   density !== "icons" && index > 0 && !simple && "pt-3", simpleDesk && "group/card", carded && "my-[3px] rounded-2xl bg-ink/[0.04] p-1 [&>[data-sidebar-section-line]]:mt-0", carded && drops.into(sectionName) && "outline outline-2 -outline-offset-2 outline-accent/70",

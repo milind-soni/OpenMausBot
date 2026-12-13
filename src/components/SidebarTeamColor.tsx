@@ -21,6 +21,11 @@ export function departmentCardTint(color: MausColor | undefined) {
   return color ? { background: `color-mix(in srgb, ${MAUS_COLORS[color]} 2.5%, transparent)` } : undefined;
 }
 
+/** That tint with the indent a nested department's depth gives it; neither, no style at all. */
+export function departmentCardStyle(tint: { background: string } | undefined, depth: number | undefined) {
+  return tint || depth !== undefined ? { ...tint, ...(depth !== undefined ? { marginInlineStart: depth * 8 } : {}) } : undefined;
+}
+
 /** The Color entry of a department's menu: no colour, then the bot palette. */
 export function DepartmentColorMenu({ name, onDone }: { name: string; onDone: () => void }) {
   const current = useStoreSelector((state) => state.departmentMeta?.colors?.[name] ?? null);
