@@ -1,0 +1,55 @@
+---
+title: A bot's notes changed in work you didn't write
+description: Why a bot on My Cloud stops using your computer and asks first, and what Allow, Not now and Mark reviewed do.
+icon: NotebookPen
+---
+
+This page is for bots on **your own My Cloud** (MausBot Cloud) that can use your Mac or PC. Bots that run on your own computer never show this card, and neither do bots on a team's Cloud, which can't use your computer.
+
+## What you see
+
+A card in the chat asks **Let Ada use your Mac for this?** or says **Ada's notes changed in work you didn't write. Let it keep using your Mac?** It lists the files that changed and some of the new words, with **Allow** and **Not now**.
+
+Until you choose **Allow**, or **Mark reviewed** in the bot's settings ([how](#if-a-change-looks-wrong)), the bot can't use your computer: not its files, its Chrome, its apps and screen, or its internet connection. It also can't use the apps on your phone or change settings for you in chat, though it can still tell you what a setting is.
+
+## Why it happens
+
+A bot reads its notes at the start of its work and follows them. If someone else's words get into those notes, they could later steer the bot while it is on your computer. So when the notes change in work you didn't write, MausBot asks you to look first.
+
+"Notes" here means everything the bot reads as instructions: its memory, its skills, and files such as `CLAUDE.md` or `AGENTS.md` in the folders it works in.
+
+Work you didn't write is:
+
+- a conversation someone else opened, wrote in or answered a card in;
+- an automation started by an event in one of your apps, or by another app calling its link;
+- a routine that was set up or changed in a conversation like that;
+- work another bot handed to this one, even when it began with a message of yours.
+
+Your own conversations, the routines you set up yourself and your own edits in the bot's **Memory** don't cause the card by themselves. Two exceptions:
+
+- If the bot saves a note in your conversation while work you didn't write is also running for it, MausBot can't tell the two apart, so the card can list your own words.
+- If MausBot can't read its own record of these changes, every bot asks once.
+
+## What each answer does
+
+- **Allow** accepts every change to the notes so far, including any that didn't fit on the card, and the bot can use your computer again. If the card is for something you asked for, the bot carries on by itself. In a group chat, or on a card that came by itself in the bot's main chat, ask again. To check everything first, open the bot's settings, then **Memory**: while the change still waits for review, it names what changed. You can read the bot's memory right there; open a conversation's notes in that conversation, and a skill, or a file such as `CLAUDE.md` in a project folder, where it is kept. A very large folder can be named as a whole instead of file by file: look inside it. If the notes changed once more after the card appeared, the card shows the new change and waits for another answer.
+- **Not now** keeps your computer closed to this bot. Nothing is undone: the notes stay as they are. The bot doesn't ask again for that message, but it does the next time a message of yours needs your computer. A card that came by itself in the bot's main chat stays answered until the notes change again.
+
+Only you can answer, on screen, from a device you are signed in on.
+
+## If a change looks wrong
+
+1. Choose **Not now**.
+2. Open the bot's settings, then **Memory**. It names the files that changed, or a whole folder when the folder is very large.
+3. Undo, edit or delete what shouldn't be there. The bot's memory can be changed right there; a skill, or a file such as `CLAUDE.md` in a project folder, is changed where it is kept.
+4. Choose **Mark reviewed**. It accepts the notes as they are now. Nothing that was waiting carries on by itself, so ask the bot again for what you wanted. If someone else's work also arrived in that conversation, the bot can still ask you there.
+
+A card that was already open stays in the chat after **Mark reviewed**, or after you allow the same change on another card. You can answer it or leave it.
+
+## If the card keeps coming back
+
+The same automation or the same hand-off is probably saving to the bot's notes each time it runs. Add a line to that automation's instructions, such as *Don't save anything to your notes*, or let a bot that doesn't need your computer do that work.
+
+There is no setting that turns the check off: it is what keeps other people's words from reaching your computer through a bot.
+
+More about what your Clouds can use: [One assistant, everywhere](../getting-started/using-the-desktop-app-with-my-cloud.mdx).

@@ -82,13 +82,10 @@ describe("the setup card while its answers are written", () => {
     expect(labels()).toEqual([...FIXED, "Something else"]);
   });
 
-  it("shows a settled card as a greyed list, never a waiting one", () => {
+  it("is gone once the person writes their own first line, never left waiting", () => {
     const message = greeting({ setupChoicesPending: true });
     show(message, [message, { id: "u1", role: "user", kind: "text", at: Date.now(), text: "help me plan a trip" } as Message]);
-    expect(container.querySelector("[data-setup-waiting]")).toBeNull();
-    expect(labels()).toEqual([...FIXED, "Something else"]);
-    expect([...container.querySelectorAll<HTMLButtonElement>("[data-ask-choice]")].every((button) => button.disabled)).toBe(true);
-    expect(container.querySelector('button[aria-label="Close"]')).toBeNull();
+    expect(container.querySelector("[data-setup-card]")).toBeNull();
   });
 
   it("keeps the first list it showed when the answers change afterwards, so a letter never picks a job that was not on screen", () => {
@@ -159,9 +156,9 @@ describe("the setup card while a rename rewrites its answers", () => {
 
   it("never shows a rewrite on a settled card", () => {
     const message = greeting({ setupChoicesUpdating: Date.now() });
-    show(message, [message, { id: "u1", role: "user", kind: "text", at: Date.now(), text: "help me hire" } as Message]);
+    show(message, [message, { id: "u1", role: "user", kind: "text", at: Date.now(), text: "help me hire", setupRequest: true } as Message]);
     expect(rewriting()).toBe(false);
     expect(card()!.getAttribute("aria-busy")).toBeNull();
-    expect(buttons().every((button) => button.disabled)).toBe(true);
+    expect(buttons()).toEqual([]);
   });
 });

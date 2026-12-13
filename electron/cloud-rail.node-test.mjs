@@ -190,6 +190,37 @@ test("a circle's click goes through main's list of what is being opened, the rai
   assert.deepEqual(sent, ["workspaces:changed"], "and only when it changed");
 });
 
+test("the menu bar's Server list opens a place the way its tab does: through main's list of what is being opened, and only a place main listed", async () => {
+  const asked = [], changes = [];
+  let listed = [{ id: "a", name: "Client A", color: null, kind: "cloud", opens: true }, { id: "pending:c-new", name: "New", color: null, kind: "cloud", opens: true, cloudId: "c-new" },
+    { id: "signed-in:s-mini", name: "Mac mini", color: null, kind: "server", opens: false }];
+  const installed = installCloudRail({ ipcMain: { handle: () => {} }, guard: handler => handler, trusted: () => true, places: () => listed,
+    open: async (id, stale) => { asked.push(["open", id, stale()]); return "opened"; }, openCloud: async id => { asked.push(["cloud", id]); return "screen"; },
+    add: { choices: () => ({ cloud: false, link: false, address: false }), run: () => {} }, account: () => null, clipboard: {}, targets: () => [],
+    ask: async (id, run) => { asked.push(["ask", id]); return run(() => false); }, listChanged: () => changes.push(listed.length) });
+  assert.equal(await installed.open("a"), "opened");
+  assert.deepEqual(asked, [["ask", "a"], ["open", "a", false]], "listed before main switches, as a tab's click is");
+  asked.length = 0;
+  assert.equal(await installed.open("pending:c-new"), "screen", "a Cloud still being made opens its own screen, as its tab does");
+  assert.deepEqual(asked, [["ask", "pending:c-new"], ["cloud", "c-new"]]);
+  assert.throws(() => installed.open("signed-in:s-mini"), /isn't here/, "nothing to open there");
+  assert.throws(() => installed.open("elsewhere"), /isn't here/);
+  installed.changed();
+  installed.changed();
+  assert.deepEqual(changes, [3], "the menu is built again when the list changed, and only then");
+  listed = listed.slice(0, 1);
+  installed.changed();
+  assert.deepEqual(changes, [3, 1]);
+});
+
+test("a Cloud the Admin lists as offline is marked before any click; one that is only asleep, or running, is not", () => {
+  const power = { state: "asleep", since: 1_761_000_000_000, sleeps: true };
+  const clouds = parseCloudList([PRIMARY, entry({ status: "offline" }), entry({ id: "c-team", name: "Acme", color: "amber", teamId: "team-acme", role: "member", origin: TEAM, power })]);
+  const places = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session({ clouds }) });
+  assert.deepEqual(places.map(place => [place.id, place.offline ?? false]), [["home", false], ["a", true], ["acme", false], ["vps", false]]);
+  assert.equal(places.find(place => place.id === "a").server, undefined, "a Cloud, not a server of the person's own");
+});
+
 test("Settings → Servers on this computer's own page looks a server up and connects to it; a page main doesn't vouch for can't", () => {
   const r = rail();
   r.w.lists = false;

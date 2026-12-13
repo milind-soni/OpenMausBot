@@ -854,6 +854,21 @@ describe("helper threads a bot opened", () => {
     expect(helpers).toEqual([]);
   });
 
+  it("keeps a working start_thread helper folded until it is open, asks the person or has an unread reply", () => {
+    const helper = { ...opener, helper: true as const };
+    const tasks = [
+      thread("researching", { openedBy: helper, busy: true }),
+      thread("reviewing", { openedBy: helper, activity: "working" }),
+      thread("queued", { openedBy: helper, queued: true }),
+      thread("open-now", { openedBy: helper, busy: true }),
+      thread("approval", { openedBy: helper, activity: "waiting-on-you" }),
+      thread("failed", { openedBy: helper, unread: true }),
+    ];
+    const { own, helpers } = partitionHelperThreads(tasks, "open-now");
+    expect(helpers.map((task) => task.threadId)).toEqual(["researching", "reviewing", "queued"]);
+    expect(own.map((task) => task.threadId)).toEqual(["open-now", "approval", "failed"]);
+  });
+
   it("leaves filed, closed, archived and snoozed helper threads where they already go", () => {
     const tasks = [
       thread("filed", { openedBy: opener, projectId: "launch" }),

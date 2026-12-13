@@ -1407,6 +1407,71 @@ describe("how long a turn waits for a reply", () => {
   });
 });
 
+describe("a local server that batches concurrent requests itself", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a positive whole localConcurrency and drops anything else", () => {
+    expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8000/v1", localConcurrency: 8 })).toMatchObject({ localConcurrency: 8 });
+    expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8000/v1" })).not.toHaveProperty("localConcurrency");
+    for (const bad of [0, -1, 2.5, "8", null]) {
+      expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8000/v1", localConcurrency: bad })).not.toHaveProperty("localConcurrency");
+    }
+  });
+
+  it("raises the origin's queue slots to the decoded localConcurrency", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let chatCalls = 0;
+    const releases: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json({ data: [] });
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      chatCalls += 1;
+      let proceed!: () => void;
+      const gate = new Promise<void>((resolve) => { proceed = resolve; });
+      releases.push(proceed);
+      init?.signal?.addEventListener("abort", () => proceed());
+      await gate;
+      inFlight -= 1;
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n' +
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n' +
+        "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "test-local-concurrency",
+      displayName: "Local concurrency",
+      enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:8571/v1", localConcurrency: 2 }),
+      environment: { OPENAI_COMPAT_API_KEY: "fixture-key" },
+    });
+    const recorder = recordEvents(inst.adapter);
+    try {
+      const threadIds = ["queue-a", "queue-b", "queue-c"];
+      for (const threadId of threadIds) await inst.adapter.sendTurn({ threadId, text: "hi", model: "m1" });
+      await vi.waitFor(() => expect(chatCalls).toBe(2), { timeout: 5_000, interval: 10 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(chatCalls).toBe(2);
+      releases[0]!();
+      await vi.waitFor(() => expect(chatCalls).toBe(3), { timeout: 5_000, interval: 10 });
+      for (const release of releases.splice(0)) release();
+      const completions = await Promise.all(threadIds.map((threadId) =>
+        recorder.until((event) => event.type === "turn.completed" && event.threadId === threadId)));
+      for (const completed of completions) expect(completed).toMatchObject({ ok: true });
+      expect(maxInFlight).toBe(2);
+    } finally {
+      for (const release of releases.splice(0)) release();
+      recorder.stop();
+      await inst.dispose();
+    }
+  });
+});
+
 describe("opt-in custom OpenAI-compatible request headers", () => {
   it("preserves standard headers when disabled and injects per-thread/bot/turn/provider headers consistently across threads, compaction, retries, non-streaming, and secret scrubbing", async () => {
     const seenRequests: Array<{ url: string; redirect?: RequestInit["redirect"]; headers: Record<string, string>; body: Record<string, unknown> }> = [];

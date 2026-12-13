@@ -5,7 +5,8 @@ import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
-import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
+import { MAUS_COLOR_NAMES } from "../../shared/wire.ts";
+import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentColor, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
 import { USER_ERROR, userError, type UserErrorKey } from "../user-errors.ts";
@@ -33,6 +34,7 @@ const membersBodySchema = z.object({
 
 const coordinationBodySchema = z.object({
   reach: z.enum(DEPARTMENT_REACHES as [DepartmentReach, ...DepartmentReach[]]).optional(),
+  coordinator: z.boolean().optional(),
   enabled: z.boolean(),
   mode: z.enum(["all", "chiefs"]).optional(),
   links: z.array(z.tuple([z.string().min(1), z.string().min(1)])).optional(),
@@ -132,10 +134,21 @@ export function createSidebarSectionRoutes(deps: SidebarSectionRouteDeps): Route
       deps.broadcastDepartmentMeta?.();
       return json(res, 200, { section, defaults, departmentMeta: departmentMetaFor(deps, auth) });
     }
+    // A department's colour, a bot palette name or null for none. Admin-scoped, like renaming it.
+    if (path === "/api/sidebar-sections/color" && method === "PUT") {
+      const section = departmentSectionKey(url.searchParams.get("section"));
+      if (!section || !store.sections.includes(section)) return json(res, 404, userError("serverError.department.notFound"));
+      const parsed = z.object({ color: z.enum(MAUS_COLOR_NAMES).nullable() }).strict().safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "color must be a palette colour name or null" });
+      const color = writeDepartmentColor(section, parsed.data.color);
+      deps.broadcastDepartmentMeta?.();
+      return json(res, 200, { section, color, departmentMeta: departmentMetaFor(deps, auth) });
+    }
     if (path === "/api/sidebar-sections/coordination" && method === "PUT") {
       const parsed = coordinationBodySchema.safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "coordination must specify enabled, optional mode, and optional links" });
-      const coordination = writeDepartmentCoordination({ reach: readDepartmentCoordination().reach, ...parsed.data });
+      const { reach, coordinator } = readDepartmentCoordination();
+      const coordination = writeDepartmentCoordination({ reach, coordinator, ...parsed.data });
       deps.coordinationChanged?.(coordination);
       deps.broadcastDepartmentMeta?.();
       deps.syncDefaultGroups?.();

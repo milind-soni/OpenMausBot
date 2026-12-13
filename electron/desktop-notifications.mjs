@@ -5,6 +5,7 @@
 
 import { execFile as nodeExecFile } from "node:child_process";
 import nodeFs from "node:fs";
+import { pageOf } from "./place-page.mjs";
 
 const ID = /^[\w-]{1,128}$/;
 const TEXT_LIMIT = 1024;
@@ -120,7 +121,7 @@ export function installDesktopNotifications({
     settings: Object.hasOwn(SETTINGS_URL, platform),
   });
 
-  const page = () => { const win = window(); return win && !win.isDestroyed() ? win.webContents : null; };
+  const page = () => { const win = window(); return win && !win.isDestroyed() ? pageOf(win) : null; };
   /** The origin of the page on screen, null while one is loading. */
   const shownOrigin = () => { const contents = page(); return contents && !contents.isLoadingMainFrame() ? originOf(contents.getURL()) : null; };
   /** The window's own page may ask, in its main frame: never the rail, a viewer or a frame inside a page. */

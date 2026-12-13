@@ -5,14 +5,15 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_ROOM_MAX_HEIGHT, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_LOADING_GRACES, TABS_ROOM_CSS, TABS_ROOM_MAX_HEIGHT, TABS_ROOM_MIN_WIDTH, collapsedTabsRoom, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
 import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
 
 /** The app's window: its page (what it is told, and the rail's state once it asked) and the views laid over it. */
 function appWindow() {
-  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], focused: 0, destroyed: false,
+  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], css: [], focused: 0, destroyed: false,
+    insertCSS(css) { this.css.push(css); return Promise.resolve("key"); },
     send(channel, value) { if (channel === "rail:beside") this.told.push(value); if (channel === "rail:state") this.states.push(value); if (channel === "rail:act") this.acts.push(value); },
     focus() { this.focused++; }, isDestroyed() { return this.destroyed; } });
   const children = [];
@@ -88,6 +89,16 @@ test("a sheet of the rail's covers the whole window until it closes; only the ra
   }
   assert.equal(w.rail.owns(fromRail), true);
   assert.equal(w.rail.owns({ sender: w.page, senderFrame: w.page.mainFrame }), false, "a place's page is never the rail");
+});
+
+test("every document beside the rail has its tabs' room taken out of the window's drag, an older Cloud's page too", () => {
+  const w = world();
+  w.attach();
+  w.page.emit("dom-ready");
+  w.page.emit("did-navigate");
+  w.page.emit("dom-ready");
+  assert.deepEqual(w.page.css, [TABS_ROOM_CSS, TABS_ROOM_CSS], "once for each document");
+  assert.match(TABS_ROOM_CSS, /\[data-window-drag\] \[data-frame-tabs-room\]\s*\{\s*-webkit-app-region:\s*no-drag/);
 });
 
 test("each new document beside the rail is told again; with fewer than two places the rail goes and the page has the window", async () => {
@@ -570,6 +581,128 @@ test("in a window whose page draws its top bar, two places or more are tabs in t
   w.ask("rail:draws-frame", false);
   assert.deepEqual([w.rail.tabs(), w.rail.shown(), w.page.told.at(-1)], [null, true, CHROME_RAIL_WIDTH], "the frame turned off: no top bar, so the rail at the edge at once");
   assert.throws(() => w.handlers.get("rail:tabs")({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { x: 0, width: 10, height: 20 }), /only available to the page beside/);
+  w.win.emit("closed");
+});
+
+test("a switch of place never blinks the tabs: the next document's bar, squeezed to nothing until it hears of the places, leaves them where they were", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.rail.attach(w.win);
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  const [view] = w.made, bounds = [];
+  view.setBounds = (next) => { view.bounds = next; bounds.push(next); };
+  const changes = w.state.changes;
+  for (let i = 0; i < 10; i++) {
+    w.page.emit("did-navigate");
+    w.ask("rail:draws-frame", true, 40);
+    w.ask("rail:tabs", { x: 80, width: 1, height: 40 });
+    w.ask("rail:tabs", { x: 80, width: 0, height: 40 });
+    t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+    assert.deepEqual(w.rail.tabs(), { x: 80, width: 440, height: 40 }, "its bar said it has a room: the tabs wait for it to hear of the places");
+    w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  }
+  assert.deepEqual([...new Set(bounds.map((b) => JSON.stringify(b)))], [JSON.stringify({ x: 80, y: 0, width: 440, height: 40 })], "ten switches, and the tabs never moved");
+  assert.equal(w.state.changes, changes, "nor did the page beside hear of any change");
+  w.ask("rail:tabs", { x: 80, width: 600, height: 40 });
+  assert.deepEqual(view.bounds, { x: 80, y: 0, width: 600, height: 40 }, "a real room is taken at once: the window grew");
+  w.win.emit("closed");
+});
+
+test("a room squeezed to nothing is taken as it is with one place, and in a window that had no tabs yet", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.deepEqual([collapsedTabsRoom({ width: 1 }), collapsedTabsRoom({ width: 0 }), collapsedTabsRoom({ width: TABS_ROOM_MIN_WIDTH }), collapsedTabsRoom({ width: 20 }, 2), collapsedTabsRoom(null), collapsedTabsRoom({ width: "1" })],
+    [true, true, false, false, false, false]);
+  let several = false;
+  const { win, page } = appWindow(), { createView } = viewMaker(), handlers = new Map();
+  const rail = createChromeRail({ createView, preload: "/app/preload.cjs", args: () => [], url: () => RAIL, wanted: () => true, several: () => several });
+  rail.install({ handle: (channel, handler) => handlers.set(channel, handler), on: () => {} });
+  rail.attach(win);
+  const say = (room) => handlers.get("rail:tabs")({ sender: page, senderFrame: page.mainFrame }, room);
+  say({ x: 80, width: 1, height: 40 });
+  assert.deepEqual(rail.tabs(), { x: 80, width: 1, height: 40 }, "one place: the bar's hairline is its room, and no tabs show");
+  several = true;
+  say({ x: 80, width: 440, height: 40 });
+  say({ x: 80, width: 1, height: 40 });
+  assert.deepEqual(rail.tabs(), { x: 80, width: 440, height: 40 }, "several places: held");
+  several = false;
+  say({ x: 80, width: 1, height: 40 });
+  assert.deepEqual(rail.tabs(), { x: 80, width: 1, height: 40 }, "one place again: taken");
+  win.emit("closed");
+  const first = world();
+  first.rail.attach(first.win);
+  first.ask("rail:tabs", { x: 80, width: 1, height: 40 });
+  assert.deepEqual(first.rail.tabs(), { x: 80, width: 1, height: 40 }, "the window's first bar: tabs there at all, so the page hears of them and widens its room");
+  first.win.emit("closed");
+});
+
+test("a document still loading gets its few seconds again, at most TABS_LOADING_GRACES times in all: tabs left over a page that never says take no clicks", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(TABS_LOADING_GRACES, 3);
+  const w = world();
+  w.rail.attach(w.win);
+  w.ask("rail:draws-frame", true, 40);
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.isLoadingMainFrame = () => true;
+  w.page.emit("did-navigate");
+  w.ask("rail:draws-frame", true, 40);
+  const lights = w.win.lights.length;
+  for (let i = 1; i < TABS_LOADING_GRACES; i++) t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+  assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.win.lights.length], [{ x: 80, width: 440, height: 40 }, true, lights], "a slow page: nothing moves while it loads");
+  t.mock.timers.tick(1);
+  assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.rail.shown(), w.page.told.at(-1)], [null, true, true, CHROME_RAIL_WIDTH], "a page that drew its bar but never its room, still loading at the cap (one request never answers): the rail at the edge");
+  w.win.emit("closed");
+  const quiet = world();
+  quiet.rail.attach(quiet.win);
+  quiet.ask("rail:draws-frame", true, 40);
+  quiet.page.isLoadingMainFrame = () => true;
+  quiet.page.emit("did-navigate");
+  for (let i = 1; i < TABS_LOADING_GRACES; i++) t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.equal(quiet.rail.framed(), true, "a page that has said nothing, still loading: framed meanwhile");
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.equal(quiet.rail.framed(), false, "and at the cap, the traffic lights go back where an older page left room for them");
+  quiet.win.emit("closed");
+  const loaded = world();
+  loaded.rail.attach(loaded.win);
+  loaded.ask("rail:draws-frame", true, 40);
+  loaded.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  let loading = true;
+  loaded.page.isLoadingMainFrame = () => loading;
+  loaded.page.emit("did-navigate");
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  loading = false;
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
+  assert.deepEqual([loaded.rail.tabs(), loaded.rail.framed()], [null, false], "loaded, and its few seconds passed with nothing said: an older page's window");
+  loaded.win.emit("closed");
+});
+
+test("the tabs leave stale bounds at once: for the room a loading page says, or a bar it says has none", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const w = world();
+  w.rail.attach(w.win);
+  w.ask("rail:draws-frame", true, 40);
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.isLoadingMainFrame = () => true;
+  w.page.emit("did-navigate");
+  w.ask("rail:tabs", { x: 96, width: 300, height: 40 });
+  assert.deepEqual(w.made[0].bounds, { x: 96, y: 0, width: 300, height: 40 }, "a real room, still loading: taken at once");
+  for (const height of [undefined, 28]) {
+    w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+    w.page.emit("did-navigate");
+    w.ask("rail:draws-frame", true, height);
+    assert.deepEqual([w.rail.tabs(), w.rail.framed(), w.page.told.at(-1)], [null, true, CHROME_RAIL_WIDTH], `a bar of a release before the tabs (height ${height}): the rail at the edge at once`);
+  }
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.emit("did-navigate");
+  w.ask("rail:tabs", null);
+  assert.deepEqual([w.rail.tabs(), w.page.told.at(-1)], [null, CHROME_RAIL_WIDTH], "a page that says it has no room: at once");
+  w.ask("rail:tabs", { x: 80, width: 440, height: 40 });
+  w.page.emit("did-navigate");
+  w.ask("rail:tabs", { x: 80, width: 1, height: 40 });
+  t.mock.timers.tick(RAIL_OFFER_GRACE_MS - 1);
+  assert.deepEqual(w.rail.tabs(), { x: 80, width: 440, height: 40 }, "a bar squeezed to nothing: held while it hears of the places");
+  t.mock.timers.tick(1);
+  assert.deepEqual([w.rail.tabs(), w.page.told.at(-1)], [null, CHROME_RAIL_WIDTH], "one that never widens: the rail at the edge, not dead tabs over its bar");
   w.win.emit("closed");
 });
 
