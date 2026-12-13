@@ -1,4 +1,4 @@
-import { branchLeafFrom } from "../../shared/conversation-branch";
+import { branchLeafFrom, branchPath } from "../../shared/conversation-branch";
 import type { AppState, Bot, Group, Message } from "./store";
 
 export function switchBotBranch(state: AppState, botId: string, threadId: string, messageId: string): AppState {
@@ -19,15 +19,8 @@ export function visibleMessages(bot: Pick<Bot, "messages" | "activeLeafId">): Me
   if (!leafId) return bot.messages;
   const cached = branches.get(bot.messages);
   if (cached?.leafId === leafId) return cached.path;
-  const byId = new Map(bot.messages.map((m) => [m.id, m]));
-  if (!byId.has(leafId)) return bot.messages;
-  const path: Message[] = [];
-  let cur = byId.get(leafId);
-  while (cur) {
-    path.push(cur);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
-  }
-  path.reverse();
+  const path = branchPath(bot.messages, leafId);
+  if (!path.length) return bot.messages;
   branches.set(bot.messages, { leafId, path });
   return path;
 }

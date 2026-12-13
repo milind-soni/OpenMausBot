@@ -26,7 +26,7 @@ import { acpCapabilities } from "./capabilities.ts"; import { ACP_MEDIA_MAX_BYTE
 import { acpNativeLogMessage } from "./tool-log.ts";
 import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message-guard.ts";
 import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, type LogSignal, type QuietHints } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { AppliedConfig } from "./applied-config.ts"; import { modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf, watchStderrFailure, type StderrFailure } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
-import { acpMissingSession, retryTransient } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
+import { acpMissingSession, retryTransient, transientEntityNotFoundBackoff } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
 import { advertisedCommands, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
@@ -1049,11 +1049,11 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         if (retry) retry.take(owner); else active.set(threadId, owner);
         if (retryOf === undefined) emit({ ...base(threadId, turnId), type: "turn.started" });
         session.current = current;
-        const retryTurn = (next: SendTurnInput, ready?: Promise<void>, close?: string) => {
+        const retryTurn = (next: SendTurnInput, ready?: Promise<void>, close?: string, cancelReady?: () => void) => {
           acknowledge(); state.settled = true; session.current = null; current.stopQuietWatch?.();
           if (current.interruptTimer) clearTimeout(current.interruptTimer);
           const preparing = new AcpRetryPreparation(active, threadId, turnId,
-            () => { if (sessions.get(threadId) === session) closeSession(threadId, "retry-preparation"); },
+            () => { cancelReady?.(); if (sessions.get(threadId) === session) closeSession(threadId, "retry-preparation"); },
             ({ message, setup, ...end }) => {
               if (message !== undefined) emit({ ...base(threadId, turnId), type: "runtime.error", message, ...(setup ? { setup } : {}) });
               emit({ ...base(threadId, turnId), type: "turn.completed", ...end, cost: null });
@@ -1330,9 +1330,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               settle(threadId, session, false, reason ?? "failed");
             }
           } catch (raw) { const e = signIn.asked(raw) ?? support.reportedFailure?.(raw) ?? raw;
-            if (pendingSplitReceipt && state.promptSent && state.usageCompacted) {
-              deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
-            }
+            if (pendingSplitReceipt && state.promptSent && state.usageCompacted) deletePromptSplitReceipt(DRIVER_KIND, pendingSplitReceipt.key);
             if (!state.settled && !state.cancelling) {
               const untouched = retryOf === undefined && !state.producedItem && !state.text && !current.runningTools.size && !asks.size && !state.stopped && !session.closing;
               if (untouched && standIn && !state.promptSent && modelRefused(e)) { // the saved list was stale: read it, then once more
@@ -1348,6 +1346,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               const needsAuth = code === "invalid_credentials" || code === "inactive_subscription"
                 || code === "insufficient_funds" || message === support.loginNote;
               const accountError = isAccountError(code);
+              const transientBackoff = state.promptSent && untouched && !state.startupActivity && !current.steering?.steered && !needsAuth && !accountError ? transientEntityNotFoundBackoff(e, message) : null;
+              if (transientBackoff) return void retryTurn({ ...turn, startupRecovery: undefined, sessionReset: undefined, resumeCursor: turn.sessionReset ? undefined : turn.resumeCursor }, transientBackoff.promise.then(() => undefined), "rpc-failure", transientBackoff.cancel);
               if (turn.startupRecovery && startupFailureRecoverable(e, message, code, { approvalUnconfirmed, promptSent: state.promptSent, promptUnreachedModel: support.promptUnreachedModel?.(e) === true })
                   && !needsAuth && !accountError && !state.startupActivity && !state.producedItem && !state.text
                   && !state.stopped && !session.closing && !asks.size && !current.runningTools.size) {

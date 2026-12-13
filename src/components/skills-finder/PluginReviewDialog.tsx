@@ -4,7 +4,7 @@ import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { t } from "@/lib/i18n";
 import { joinSkillScanWarnings } from "@/lib/skill-scan-warning";
 import type { LocaleKey } from "@/locales";
-import type { PluginNotAdded, PluginReview } from "../../../shared/workspace-skills";
+import type { PluginNotAdded, PluginReview, PluginReviewedSkill } from "../../../shared/workspace-skills";
 
 const PART_LABEL: Record<PluginNotAdded["kind"], LocaleKey> = {
   commands: "skillsFinder.plugin.commands",
@@ -22,7 +22,7 @@ export function PluginReviewDialog({ plugin, busy, error, onClose, onAdd }: {
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalDialog(dialogRef, () => { if (!busy) onClose(); });
-  const usable = plugin.skills.filter((skill) => !skill.error).length;
+  const usable = [...plugin.skills, ...plugin.commands ?? []].filter((skill) => !skill.error).length;
   const problem = error
     || (plugin.installed ? t("skillsFinder.plugin.installed") : usable ? "" : t("skillsFinder.plugin.noSkills"));
 
@@ -45,25 +45,8 @@ export function PluginReviewDialog({ plugin, busy, error, onClose, onAdd }: {
         {plugin.description && <p dir="auto" className="mt-1 line-clamp-3 text-[13px] text-ink-secondary">{plugin.description}</p>}
 
         <div className="mt-4 flex min-h-0 flex-col gap-4 overflow-y-auto">
-          {plugin.skills.length > 0 && (
-            <section>
-              <h3 className="text-[12px] font-medium text-ink-tertiary">{t("skillsFinder.plugin.skills")}</h3>
-              <ul className="mt-1.5 flex flex-col gap-2.5">
-                {plugin.skills.map((skill, index) => (
-                  <li key={index} className="text-[13px]">
-                    <div className="font-medium text-ink">{skill.name}</div>
-                    {skill.description && <div dir="auto" className="line-clamp-2 text-ink-secondary">{skill.description}</div>}
-                    {skill.scripts > 0 && <div className="text-[12px] text-ink-tertiary">{t("skillsFinder.plugin.scripts", { count: skill.scripts })}</div>}
-                    {skill.error && <div className="text-[12px] text-danger">{t("skillsFinder.plugin.skipped", { reason: skill.error })}</div>}
-                    {skill.warnings.length > 0 && (
-                      <div className="text-[12px] text-warning">{joinSkillScanWarnings(skill.warnings)} · {t("skillsFinder.plugin.startsOff")}</div>
-                    )}
-                    {skill.needsPluginFiles && <div className="text-[12px] text-warning">{t("skillsFinder.plugin.needsFiles")}</div>}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          <ReviewedList title={t("skillsFinder.plugin.skills")} items={plugin.skills} />
+          <ReviewedList title={t("skillsFinder.plugin.personCommands")} items={plugin.commands ?? []} prefix="/" />
           {plugin.notAdded.length > 0 && (
             <section>
               <h3 className="text-[12px] font-medium text-ink-tertiary">{t("skillsFinder.plugin.notAdded")}</h3>
@@ -88,5 +71,28 @@ export function PluginReviewDialog({ plugin, busy, error, onClose, onAdd }: {
         </div>
       </div>
     </div>
+  );
+}
+
+function ReviewedList({ title, items, prefix = "" }: { title: string; items: readonly PluginReviewedSkill[]; prefix?: string }) {
+  if (!items.length) return null;
+  return (
+    <section>
+      <h3 className="text-[12px] font-medium text-ink-tertiary">{title}</h3>
+      <ul className="mt-1.5 flex flex-col gap-2.5">
+        {items.map((skill, index) => (
+          <li key={index} className="text-[13px]">
+            <div className="font-medium text-ink">{prefix}{skill.name}</div>
+            {skill.description && <div dir="auto" className="line-clamp-2 text-ink-secondary">{skill.description}</div>}
+            {skill.scripts > 0 && <div className="text-[12px] text-ink-tertiary">{t("skillsFinder.plugin.scripts", { count: skill.scripts })}</div>}
+            {skill.error && <div className="text-[12px] text-danger">{t("skillsFinder.plugin.skipped", { reason: skill.error })}</div>}
+            {skill.warnings.length > 0 && (
+              <div className="text-[12px] text-warning">{joinSkillScanWarnings(skill.warnings)} · {t("skillsFinder.plugin.startsOff")}</div>
+            )}
+            {skill.needsPluginFiles && <div className="text-[12px] text-warning">{t("skillsFinder.plugin.needsFiles")}</div>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

@@ -1646,6 +1646,9 @@
           "speakReplies": {
             "type": "boolean"
           },
+          "picture": {
+            "type": "string"
+          },
           "browserProfile": {
             "type": "string",
             "maxLength": 100

@@ -3,6 +3,7 @@ import { Download, FileText, Folder, FolderPlus, Image as ImageIcon, Pencil, Tra
 
 import type { TeamFileView, TeamFilesListing, TeamFilesRefusal } from "../../../shared/team-files";
 import { cn } from "@/lib/cn";
+import { dataTransferFiles, dataTransferHasFiles } from "@/lib/composer-attachments";
 import { filterableDepartments } from "@/lib/department-filter";
 import { departmentRootPath, ensureFolderAncestors, scopedBreadcrumbs } from "@/lib/department-files";
 import { t } from "@/lib/i18n";
@@ -92,6 +93,7 @@ export function TeamFilesPage() {
   const [problem, setProblem] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [editing, setEditing] = useState<Editing>(null);
   const [name, setName] = useState("");
   const [preview, setPreview] = useState<Preview>(null);
@@ -202,11 +204,34 @@ export function TeamFilesPage() {
       setPreview({ entry, text: "" });
     }
   };
-  const drop = (event: DragEvent) => {
+  const onDragEnter = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragOver = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
     event.preventDefault();
+    setDragging(true);
+  };
+  const onDragLeave = (event: DragEvent) => {
+    if (!dataTransferHasFiles(event.dataTransfer)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const drop = (event: DragEvent) => {
+    const hasFiles = dataTransferHasFiles(event.dataTransfer);
+    const wasDragging = dragDepth.current > 0 || dragging;
+    dragDepth.current = 0;
     setDragging(false);
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length) void upload(files);
+    if (!hasFiles && !wasDragging) return;
+    event.preventDefault();
+    const files = dataTransferFiles(event.dataTransfer);
+    if (files.length) {
+      void upload(files);
+      return;
+    }
+    setProblem(t("attach.dropUnavailable"));
   };
   const crumbs = scopedBreadcrumbs(folder, scopeRoot);
   const empty = Boolean(listing && listing.entries.length === 0 && !(failed && !listing));
@@ -231,8 +256,9 @@ export function TeamFilesPage() {
         className={cn("relative min-h-0 flex-1 overflow-y-auto", dragging && "bg-accent/5")}
         data-team-files={listing ? listing.entries.length : "loading"}
         data-team-files-scope={activeScope}
-        onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
         onDrop={drop}
       >
         <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">

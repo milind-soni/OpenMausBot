@@ -209,11 +209,15 @@ export interface AccountsBridge {
   /** How the browser's way ended, asked once the list changes: null until it has. */
   addResult(): Promise<{ outcome: "switched" | "added" | "already" | "failed"; email?: string } | null>;
   addCancel(): Promise<void>;
-  sheetPending(): Promise<boolean>;
+  /** What the sheet was asked to open on since the rail's page last asked: false for nothing. */
+  sheetPending(): Promise<AccountsSheetRequest | false>;
   sheetClosed(): Promise<void>;
   onChanged(callback: () => void): () => void;
-  onOpenSheet(callback: () => void): () => void;
+  onOpenSheet(callback: (request: AccountsSheetRequest) => void): () => void;
 }
+/** The accounts sheet on the rail's page: the accounts, an account's sign-in (`adding`, that account's address), or a
+ * switch's outcome said there (the menu bar's Server list asks, as a tab's click does). */
+export interface AccountsSheetRequest { adding?: string; outcome?: RailOpenResult["outcome"] }
 /** Any place's own page, from the person's click: the accounts sheet opens on the rail's page, and this page learns nothing of them. */
 export interface AccountSheetBridge {
   offered(): Promise<boolean>;
