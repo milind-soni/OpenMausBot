@@ -8658,6 +8658,8 @@
   "grokMove.copy": "拷贝这条消息",
   "grokMove.copied": "已拷贝",
   "grokMove.copyFailed": "无法拷贝",
+  "grokMove.allHint": "要搬多个 Bot？改为把这条消息发给其中任意一个。它会为每个能读取的 Bot 写一个文件，并列出读取不了的 Bot：给那些 Bot 发上面那条消息。",
+  "grokMove.copyAll": "拷贝发给所有 Bot 的消息",
   "grokMove.step2": "2. 把它写好的内容带回来",
   "grokMove.step2Hint": "把它的完整回复粘贴到这里，或拖入它生成的文件。",
   "grokMove.found": "在“下载”中找到：{names}",

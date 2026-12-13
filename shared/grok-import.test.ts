@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT, GROK_HANDOVER_FILE, GROK_NOTES_FILE, GrokImportError, grokExportDocument, grokMovePlan, mergeGrokBots, parseGrokExport, parseGrokExportWithConflicts, withGrokHandover, type GrokBot } from "./grok-import.ts";
+import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_FORMAT, GROK_EXPORT_PROMPT, GROK_HANDOVER_FILE, GROK_NOTES_FILE, GrokImportError, grokExportDocument, grokMovePlan, mergeGrokBots, parseGrokExport, parseGrokExportWithConflicts, withGrokHandover, type GrokBot } from "./grok-import.ts";
 import { parsePackageDocument } from "./package-format.ts";
 
 const TOKEN = "sk-abcdefghijklmnopqrstuvwx";
@@ -114,6 +114,25 @@ describe("reading what a Bot wrote", () => {
     expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
     expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens/);
     expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
+  });
+
+  it("asks one Bot for a file per Bot it can read, in the same shape and rules, naming the Bots it could not read", () => {
+    const shape = (prompt: string) => prompt.slice(prompt.indexOf("\n{\n"), prompt.indexOf("\n}\n") + 2);
+    expect(shape(GROK_EXPORT_ALL_PROMPT)).toBe(shape(GROK_EXPORT_PROMPT));
+    expect(shape(GROK_EXPORT_ALL_PROMPT)).toContain(`"format": "${GROK_EXPORT_FORMAT}"`);
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("every Bot in my account");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("grok-bot-export-<that Bot's name>.json");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("add the first 8 characters of each one's id after its name");
+    expect(GROK_EXPORT_ALL_PROMPT).toMatch(/If you cannot read a Bot's setup at all, write nothing for it, and end your reply with the names of those Bots/);
+    expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
+    expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("Do not change, pause or delete anything.");
+  });
+
+  it("brings every Bot from one reply that holds a document per Bot", () => {
+    const names = Array.from({ length: 24 }, (_, at) => `Bot ${at + 1}`);
+    const reply = names.map((name) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.` }] })}\n\`\`\``).join("\n\n");
+    expect(parseGrokExport(`Here are your Bots:\n${reply}\nI could not read: Quiet.`).map((bot) => bot.name)).toEqual(names);
   });
 });
 

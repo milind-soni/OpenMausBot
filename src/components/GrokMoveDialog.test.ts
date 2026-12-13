@@ -8,7 +8,7 @@ vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f
 vi.mock("@/lib/analytics", () => ({ track: f.track }));
 
 import { setLocale } from "@/lib/i18n";
-import { GROK_EXPORT_FORMAT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
+import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_FORMAT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { GROK_BOT_MARK_PATH } from "./GrokBotMark";
 import { GrokMoveDialog } from "./GrokMoveDialog";
@@ -498,6 +498,27 @@ describe("Move from Grok Bot", () => {
     await vi.waitFor(() => expect(host.querySelector("[data-grok-move]")).not.toBeNull());
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(start.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("copies the message for one Bot or the message for all Bots", async () => {
+    const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      await open();
+      expect(shown()).toContain("Moving several Bots?");
+      await act(async () => button("Copy the message for all Bots")!.click());
+      await tick();
+      expect(writeText).toHaveBeenLastCalledWith(GROK_EXPORT_ALL_PROMPT);
+      expect(host.querySelector("[data-grok-move-copy-all]")!.textContent).toBe("Copied");
+      expect(host.querySelector("[data-grok-move-copy]")!.textContent).toBe("Copy the message");
+      await act(async () => button("Copy the message")!.click());
+      await tick();
+      expect(writeText).toHaveBeenLastCalledWith(GROK_EXPORT_PROMPT);
+    } finally {
+      if (before) Object.defineProperty(navigator, "clipboard", before);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 
   it("scrolls inside the dialog, with its buttons always in view", async () => {

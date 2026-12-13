@@ -19,7 +19,8 @@ const SLICE_PREFIX = "sand.client.slice.account.";
 const ROSTER_SLICE = "roster.last-roster";
 const CHAT_SLICE = "transcript.replicas.";
 const MAX_SLICE_BYTES = 32 * 1024 * 1024;
-const MAX_EXPORT_FILES = 20;
+/** One file per Bot: as many Bots as the connector takes in one move. */
+const MAX_EXPORT_FILES = 100;
 const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 

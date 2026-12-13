@@ -9109,6 +9109,8 @@
   "grokMove.copy": "Salin pesan",
   "grokMove.copied": "Disalin",
   "grokMove.copyFailed": "Tidak dapat menyalin",
+  "grokMove.allHint": "Memindahkan beberapa Bot? Kirim pesan ini ke salah satunya saja. Bot itu menulis satu file untuk setiap Bot yang bisa dibacanya dan menyebutkan yang tidak bisa: kirimkan pesan di atas ke Bot tersebut.",
+  "grokMove.copyAll": "Salin pesan untuk semua Bot",
   "grokMove.step2": "2. Bawa kembali yang ditulisnya",
   "grokMove.step2Hint": "Tempel seluruh balasannya di sini, atau letakkan file yang dibuatnya.",
   "grokMove.found": "Ditemukan di Downloads: {names}",

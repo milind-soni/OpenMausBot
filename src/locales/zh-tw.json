@@ -7692,6 +7692,8 @@
   "grokMove.copy": "複製訊息",
   "grokMove.copied": "已複製",
   "grokMove.copyFailed": "無法複製",
+  "grokMove.allHint": "要搬多個 Bot？改把這則訊息傳給其中任一個。它會為每個能讀取的 Bot 寫一個檔案，並列出讀取不了的 Bot：對那些 Bot 傳上面那則訊息。",
+  "grokMove.copyAll": "複製給所有 Bot 的訊息",
   "grokMove.step2": "2. 帶回它寫的內容",
   "grokMove.step2Hint": "在這裡貼上它的完整回覆，或拖放它產生的檔案。",
   "grokMove.found": "在「下載」中找到：{names}",

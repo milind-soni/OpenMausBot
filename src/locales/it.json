@@ -8634,6 +8634,8 @@
   "grokMove.copy": "Copia il messaggio",
   "grokMove.copied": "Copiato",
   "grokMove.copyFailed": "Copia non riuscita",
+  "grokMove.allHint": "Sposti più Bot? Invia invece questo messaggio a uno solo di loro. Scrive un file per ogni Bot che riesce a leggere e nomina quelli che non riesce a leggere: a quelli invia il messaggio sopra.",
+  "grokMove.copyAll": "Copia il messaggio per tutti i Bot",
   "grokMove.step2": "2. Incolla ciò che ha prodotto",
   "grokMove.step2Hint": "Incolla l'intera risposta qui oppure trascina il file che ha creato.",
   "grokMove.found": "Trovati in Download: {names}",

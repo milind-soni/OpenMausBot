@@ -94,6 +94,12 @@ describe("what the desktop app finds about Grok Bot", () => {
     for (const path of [other, elsewhere, target]) expect(machine.opened).not.toContain(path);
   });
 
+  it("picks up a file for each of 24 Bots at once", () => {
+    const { home, put } = fixtureHome();
+    for (let at = 1; at <= 24; at += 1) put(`Downloads/grok-bot-export-bot-${at}.json`, `bot ${at}`);
+    expect(lookForGrokBot(machineAt(home)).files.map((file) => file.text).sort()).toEqual(Array.from({ length: 24 }, (_, at) => `bot ${at + 1}`).sort());
+  });
+
   it("deletes an old Cursor sign-in, and minds nothing when there is none", () => {
     const { home, put } = fixtureHome();
     const token = put("data/cursor-session.json", SECRET);

@@ -55,12 +55,14 @@ The message asks the Bot to write its whole setup as one file named `grok-bot-ex
 
 If the setup is too long for one message, the Bot splits it into several parts. Bring back all of them: MausBot puts them together.
 
+**Moving several Bots?** Choose **Copy the message for all Bots** instead, and send it to any one of your Bots. It asks that Bot to write the same file for itself and for each other Bot in your account whose setup it can read, one file per Bot, and to end its reply with the names of any Bots it couldn't read. Send each of those the message for one Bot. Which Bots one Bot can read is up to Grok Bot, so check the names under *Found in Downloads* or *What would come over* against your list of Bots.
+
 ### 3. Bring back what it wrote
 
 Any of these works:
 
 - **Paste** the Bot's whole reply into the box. Text around the JSON is fine, and so are the curly quotes and trailing commas a chat window adds.
-- **Choose a file**, or drop it on the dialog: the `.json`, `.md` or `.txt` file the Bot made, up to 4 MB.
+- **Choose a file**, or drop it on the dialog: the `.json`, `.md` or `.txt` file the Bot made, up to 4 MB. For the message for all Bots, choose or drop all its files at once.
 - **On the desktop app, with your bots on this computer:** MausBot looks in your Downloads folder for files named `grok-bot-export…` and shows *Found in Downloads* with the Bots' names. Choose **Use these**. It looks again whenever you come back to the window, so you can send the message to several Bots, then bring them all in at once.
 
 Then choose **Continue**.
@@ -122,7 +124,7 @@ If you moved Bots into MausBot on this computer before you had MausBot Cloud, yo
 
 Only while **Move from Grok Bot** is open in the desktop app, and only when your bots live on this computer:
 
-- files named `grok-bot-export…` (`.json`, `.md` or `.txt`) in your Downloads folder, up to 20 of them;
+- files named `grok-bot-export…` (`.json`, `.md` or `.txt`) in your Downloads folder, the newest 100 of them, up to 16 MB in all;
 - the names of your Bots, from the list the Grok Bot app keeps on this computer, to show *Your Bots on this computer*;
 - when you choose **Import**, the chat the Grok Bot app keeps for each Bot you move, and no other.
 

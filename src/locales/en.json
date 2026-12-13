@@ -9332,6 +9332,8 @@
   "grokMove.copy": "Copy the message",
   "grokMove.copied": "Copied",
   "grokMove.copyFailed": "Could not copy",
+  "grokMove.allHint": "Moving several Bots? Send this one to any one of them instead. It writes a file for each Bot it can read and names any it can't: send those the message above.",
+  "grokMove.copyAll": "Copy the message for all Bots",
   "grokMove.step2": "2. Bring back what it wrote",
   "grokMove.step2Hint": "Paste its whole reply here, or drop the file it made.",
   "grokMove.found": "Found in Downloads: {names}",
