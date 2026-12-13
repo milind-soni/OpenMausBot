@@ -854,6 +854,16 @@ describe("connected-app tools by name", () => {
     expect(calls.at(-1).params).toEqual({ name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { user_id: "me", query: "from:ada", max_results: 10, include_payload: false, verbose: false } }] } });
     expect(reply).toEqual({ jsonrpc: "2.0", id: 4, result: { content: [{ type: "text", text: JSON.stringify({ messages: [{ messageId: "m1", subject: "Q3" }] }) }] } });
   });
+  it("refuses a Gmail send from anything but one bare address without sending it", async () => {
+    const calls: any[] = [];
+    const upstream = await upstreamFor(calls);
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream, OMB_CONNECTOR_APP_TOOLS: JSON.stringify(["gmail.send_email"]) });
+    child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "gmail_send_email", arguments: { to: "ada@example.test", subject: "Hi", body: "Hello", from: "Team <team@example.test>\r\nBcc: eve@example.test" } } })}\n`);
+    const reply = await nextJson(lines);
+    expect(reply).toMatchObject({ jsonrpc: "2.0", id: 5, result: { isError: true } });
+    expect(reply.result.content[0].text).toContain("`from` must be one bare email address");
+    expect(calls.filter((call) => call.method === "tools/call")).toEqual([]);
+  });
   it("fits a call's arguments to the schema its tool listed, and on a refusal says how to call again and which apps are connected", async () => {
     const SEARCH = { type: "object", properties: { queries: { type: "array", items: { type: "object", properties: { use_case: { type: "string" } }, required: ["use_case"] } } }, required: ["queries"] };
     const WORKBENCH = { type: "object", properties: { code_to_execute: { type: "string" } }, required: ["code_to_execute"] };

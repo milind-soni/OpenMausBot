@@ -7,7 +7,8 @@ import { serverFetch } from "./relay-server";
 export interface EnvironmentDescriptor {
   environmentId: string;
   label: string;
-  platform: string;
+  /** Left out for a visitor not signed in, as is an unnamed server's label (""). */
+  platform?: string;
   version: string;
   capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
 }

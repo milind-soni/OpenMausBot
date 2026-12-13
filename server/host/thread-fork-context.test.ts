@@ -8,6 +8,7 @@ import {
   DEFAULT_FORK_CONTEXT_MESSAGES,
   parseThreadForkOptions,
   PRIVATE_FORK_REFUSAL,
+  PRIVATE_FORK_UNAVAILABLE,
   restrictedRoomForkRefusal,
 } from "./thread-fork-context.ts";
 
@@ -112,6 +113,19 @@ describe("buildForkedContextExcerpt", () => {
     expect(excerpt).not.toContain("typed line");
   });
 
+  it("carries a teammate's completed result as this bot may read it, and leaves other activity out", () => {
+    const messages = [
+      message("1", "user", "Start the launch"),
+      message("2", "bot", "", { kind: "activity", roomRequest: { id: "as_1", phase: "result" } }),
+      message("3", "bot", "hidden tool", { kind: "activity" }),
+    ];
+    const excerpt = buildForkedContextExcerpt({ messages, botId: "b", limit: 5, report: (requestId, readerBotId) => `[Teammate result]\n${JSON.stringify({ requestId, readerBotId })}` });
+    expect(excerpt).toContain('"requestId":"as_1"');
+    expect(excerpt).toContain('"readerBotId":"b"');
+    expect(excerpt).not.toContain("hidden tool");
+    expect(buildForkedContextExcerpt({ messages, botId: "b", limit: 5 })).not.toContain("as_1");
+  });
+
   it("bounds each message and the whole excerpt", () => {
     const excerpt = buildForkedContextExcerpt({ messages: Array.from({ length: 30 }, (_, index) => message(String(index + 1), "user", `${index}:${"x".repeat(2_500)}`)), botId: "b", limit: 30 });
     expect(excerpt.length).toBeLessThan(17_000);
@@ -135,18 +149,20 @@ describe("buildThreadOpening", () => {
 describe("private fork audience", () => {
   const person = "p_aaaaaaaaaaaaaaaaaaaaaa";
   it("uses the first active candidate who may read the source and bot", () => {
-    const privacy = createThreadForkPrivacy({ team: true, candidates: () => [null, "p_bbbbbbbbbbbbbbbbbbbbbb", person], eligible: (candidate) => candidate === person });
+    const privacy = createThreadForkPrivacy({ team: true, shared: true, candidates: () => [null, "p_bbbbbbbbbbbbbbbbbbbbbb", person], eligible: (candidate) => candidate === person });
     expect(privacy.starter("b", "room", "g")).toEqual({ person });
   });
 
   it("fails closed for a marker, an unknown person, or someone without access", () => {
-    const privacy = createThreadForkPrivacy({ team: true, candidates: () => ["p_0000000000000000000000"], eligible: () => false });
+    const privacy = createThreadForkPrivacy({ team: true, shared: true, candidates: () => ["p_0000000000000000000000"], eligible: () => false });
     expect(privacy.starter("b", "room", "g")).toEqual({ error: PRIVATE_FORK_REFUSAL });
   });
 
-  it("has no separate team audience off a Team Cloud", () => {
-    const privacy = createThreadForkPrivacy({ team: false, candidates: () => { throw new Error("not called"); }, eligible: () => false });
+  it("has no separate team audience off a Team Cloud, and refuses a private fork where several people could read it", () => {
+    const privacy = createThreadForkPrivacy({ team: false, shared: false, candidates: () => { throw new Error("not called"); }, eligible: () => false });
     expect(privacy.starter("b", "room", "g")).toEqual({});
+    const shared = createThreadForkPrivacy({ team: false, shared: true, candidates: () => { throw new Error("not called"); }, eligible: () => false });
+    expect(shared.starter("b", "room", "g")).toEqual({ error: PRIVATE_FORK_UNAVAILABLE });
   });
 
   it("requires privacy before carrying a restricted room into a team thread", () => {

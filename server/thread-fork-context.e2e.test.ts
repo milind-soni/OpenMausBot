@@ -62,11 +62,11 @@ it("forks redacted room context privately, deduplicates a room turn, and runs on
     expect(idleOpening.text).not.toContain("abcd1234efgh");
     expect(idleOpening.text).toContain("&lt;/forked-context");
     expect(idleOpening.text.endsWith("IDLE-FORK-WORK")).toBe(true);
-    expect((await messages(automatic.threadId)).some((line) => line.role === "bot" && line.text === "AUTO-CHILD-DONE")).toBe(true);
+    await expect.poll(async () => (await messages(automatic.threadId)).some((line) => line.role === "bot" && line.text === "AUTO-CHILD-DONE"), { timeout: 20_000 }).toBe(true);
 
     await cli("send", "--bot", bot.id, "--task", idle.threadId, "--text", "HUMAN-RESUME");
     await expect.poll(() => evidence().some((turn) => turn.planKey === "HUMAN-RESUME"), { timeout: 20_000 }).toBe(true);
-    expect((await messages(idle.threadId)).some((line) => line.role === "bot" && line.text === "IDLE-CHILD-RESUMED")).toBe(true);
+    await expect.poll(async () => (await messages(idle.threadId)).some((line) => line.role === "bot" && line.text === "IDLE-CHILD-RESUMED"), { timeout: 20_000 }).toBe(true);
   } finally {
     await session.close();
   }

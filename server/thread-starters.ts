@@ -7,6 +7,9 @@ const KEY = /^p_[\w-]{22}$/;
 const THREAD = /^[\w-]{1,128}$/;
 const MAX_ENTRIES = 50_000;
 
+/** A person `set` records; a marker such as nobody is not one, and a fork for nobody needs no owner on disk. */
+export const isThreadStarter = (person: string | null | undefined): person is string => typeof person === "string" && KEY.test(person);
+
 export class ThreadStarters {
   private readonly starters = new Map<string, string>();
   private readonly file: string;

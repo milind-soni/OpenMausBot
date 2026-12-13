@@ -380,6 +380,9 @@
           },
           "report_back": {
             "type": "boolean"
+          },
+          "helper": {
+            "type": "boolean"
           }
         },
         "required": [
