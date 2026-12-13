@@ -270,6 +270,34 @@ export async function mcpIntegration(
   };
 }
 
+const MAX_RELAY_RESPONSE_BYTES = 20 * 1024 * 1024;
+
+/** The cap has to bite while the body arrives, not after it is in memory: a chunked response, or one whose
+ * content-length understates the body, would otherwise allocate without bound before the size is known. */
+async function readBoundedBytes(response: Response): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_RELAY_RESPONSE_BYTES) throw new Error("Connected-app response exceeded 20 MB");
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RELAY_RESPONSE_BYTES) throw new Error("Connected-app response exceeded 20 MB");
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+  return out;
+}
+
 export async function relayMcp(
   cfg: AppConfig,
   payload: JsonValue,
@@ -313,10 +341,7 @@ export async function relayMcp(
     body: JSON.stringify(payload),
     signal: signal ?? AbortSignal.timeout(10 * 60_000),
   }));
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > 20 * 1024 * 1024) throw new Error("Connected-app response exceeded 20 MB");
-  const raw = new Uint8Array(await response.arrayBuffer());
-  if (raw.byteLength > 20 * 1024 * 1024) throw new Error("Connected-app response exceeded 20 MB");
+  const raw = await readBoundedBytes(response);
   if (forwardedTransportSessionId) rememberTransportSession(forwardedTransportSessionId, identity);
   const nextTransportSessionId = response.headers.get("mcp-session-id") ?? undefined;
   if (nextTransportSessionId) rememberTransportSession(nextTransportSessionId, identity);
