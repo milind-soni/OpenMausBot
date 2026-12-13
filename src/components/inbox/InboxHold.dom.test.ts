@@ -131,6 +131,23 @@ describe("reading a line in the inbox", () => {
     expect(document.querySelector("[data-inbox-done-toggle] .tabular-nums")?.textContent).toBe("2");
   });
 
+  it("keeps holding a line whose chat is open while the inbox briefly loses it", async () => {
+    setAdvancedMode(true);
+    openInbox();
+    const panel = createElement(InboxPanel);
+    await mountIn("rep-main", panel);
+    const before = listed();
+    await click(`[data-inbox-row="${reportRow.id}"] button`);
+    await mountIn(reportRow.origin!.threadId, panel);
+    await wait(READ_AFTER_MS);
+    const settled = currentInbox()!;
+    shown(inboxView(settled.rows.filter((row) => row.id !== reportRow.id)));
+    await mountIn(reportRow.origin!.threadId, panel);
+    shown(settled);
+    await mountIn(reportRow.origin!.threadId, panel);
+    expect(listed(), "nothing moves while its chat is open").toEqual(before);
+  });
+
   it("keeps a line reopened from Done until its chat opens, after the person read it there and went elsewhere", async () => {
     setAdvancedMode(true);
     openInbox();
@@ -150,15 +167,15 @@ describe("reading a line in the inbox", () => {
   it("lets a read finished line go when the reading pane it was open in closes", async () => {
     setAdvancedMode(true);
     const replied = { ...reportRow, replies: true as const };
-    shown(inboxView([approvalRow, questionRow, messageRow, replied]));
+    shown(inboxView([replied]));
     openInbox();
     await mount(createElement(InboxPanel));
-    const before = listed();
     await click(`[data-inbox-row="${replied.id}"] button`);
+    expect(document.querySelector('[aria-label="Back to the list"]'), "it opened in the reading pane").not.toBeNull();
     await wait(READ_AFTER_MS);
     expect(currentInbox()!.rows.find((row) => row.id === replied.id)!.tab).toBe("done");
-    await click('[aria-label="Back to the list"]');
-    expect(listed()).toEqual(before.filter((id) => id !== replied.id));
+    expect(document.querySelector('[aria-label="Back to the list"]'), "with no line after it, the pane closes").toBeNull();
+    expect(listed()).toEqual([]);
   });
 
   it("says so, with the same Undo, when opening its conversation read the line first", async () => {

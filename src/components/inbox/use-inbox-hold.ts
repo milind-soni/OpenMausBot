@@ -54,7 +54,7 @@ function useReadWithoutAnswer(row: InboxRow | undefined, onRead: (id: string) =>
 }
 
 /** The line the person opened last. It keeps its place in the list, read or settled, until they pick another or leave the
- * chat it opened, so no row moves under the pointer; it is read after a moment on screen, with an Undo for that. */
+ * pane or chat it opened, so no row moves under the pointer; it is read after a moment on screen, with an Undo for that. */
 export function useInboxHold(view: InboxView | null, reading: string | null, chat: string | null) {
   const [held, setHeld] = useState<string | null>(reading);
   const [marked, setMarked] = useState<string | null>(null);
@@ -70,9 +70,9 @@ export function useInboxHold(view: InboxView | null, reading: string | null, cha
   const heldRow = held ? view?.rows.find((one) => one.id === held) : undefined;
   const heldChat = heldRow ? heldRow.origin?.threadId ?? view?.threadId ?? null : null;
   useEffect(() => {
-    if (!held || !heldChat) return;
-    if (chat === heldChat) shownIn.current = held;
-    else if (shownIn.current === held && reading !== held) { shownIn.current = null; setHeld((now) => (now === held ? null : now)); }
+    if (!held || !heldRow) return;
+    if (reading === held || (heldChat && chat === heldChat)) shownIn.current = held;
+    else if (shownIn.current === held) { shownIn.current = null; setHeld((now) => (now === held ? null : now)); }
   }, [held, heldChat, chat, reading]);
   const row = held !== kept ? heldRow : undefined;
   useReadAfterLooking(row, (seen) => { readInboxRow(seen); setMarked(seen.id); });
