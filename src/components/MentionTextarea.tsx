@@ -19,6 +19,28 @@ export function onlyInserted(before: string, after: string): boolean {
   return head + tail === before.length;
 }
 
+/** Scroll the field so the caret's line is in view. The browser does this when the person types, but not when the app
+ * writes the text itself (as list numbering does), so a new line past the field's last row would stay hidden. */
+export function revealCaret(input: HTMLTextAreaElement): void {
+  const style = getComputedStyle(input);
+  const doc = input.ownerDocument;
+  const probe = doc.createElement("div");
+  for (const property of TEXT_LAYOUT) probe.style.setProperty(property, style.getPropertyValue(property));
+  Object.assign(probe.style, { position: "absolute", top: "0", left: "0", visibility: "hidden", boxSizing: "border-box",
+    width: `${input.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  probe.textContent = input.value.slice(0, input.selectionEnd);
+  const mark = probe.appendChild(doc.createElement("span"));
+  mark.textContent = "\u200b";
+  doc.body.appendChild(probe);
+  const top = mark.offsetTop;
+  const bottom = top + (parseFloat(style.lineHeight) || mark.offsetHeight);
+  probe.remove();
+  const lowest = bottom + (parseFloat(style.paddingBottom) || 0) - input.clientHeight;
+  const highest = top - (parseFloat(style.paddingTop) || 0);
+  if (input.scrollTop < lowest) input.scrollTop = lowest;
+  else if (input.scrollTop > highest) input.scrollTop = highest;
+}
+
 export function MentionTextarea({ inputRef, peers, everyone = false, wrapperClassName, ghost, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & {
   wrapperClassName?: string;
   /** Drawn over the empty field in its own text layout, in place of the placeholder. */

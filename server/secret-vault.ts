@@ -141,11 +141,19 @@ export class SecretVault {
     rmSync(file, { force: true });
     const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
     const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
+    let complete = false;
     try {
-      writeSync(fd, value);
+      const bytes = Buffer.from(value, "utf8");
+      let offset = 0;
+      while (offset < bytes.length) {
+        const written = writeSync(fd, bytes, offset, bytes.length - offset);
+        if (written <= 0) throw new Error("file write made no progress");
+        offset += written;
+      }
       fsyncSync(fd);
+      complete = true;
     } finally {
-      closeSync(fd);
+      try { closeSync(fd); } finally { if (!complete) rmSync(file, { force: true }); }
     }
     const shown = home.shown === home.host ? file : [home.shown, SECRET_FOLDER, owner.threadId, name].join("/");
     const until = this.now() + SECRET_FILE_TTL_MS;

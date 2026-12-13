@@ -23,6 +23,7 @@ let child: ChildProcess;
 let home: string;
 let fakeClaudeDump = "";
 let mentionerDump = "";
+let holdRelease = "";
 let stderr = "";
 const OUTSIDE_BOT = "Outside Bot";
 
@@ -181,6 +182,7 @@ beforeAll(async () => {
   home = mkdtempSync(join(tmpdir(), "omb-post-to-room-"));
   fakeClaudeDump = join(home, "fake-claude-dump.json");
   mentionerDump = join(home, "mentioner-dump.json");
+  holdRelease = join(home, "hold-release");
   mkdirSync(join(home, ".openmausbot"), { recursive: true });
   writeFileSync(
     join(home, ".openmausbot", "config.json"),
@@ -194,6 +196,12 @@ beforeAll(async () => {
             FAKE_CLAUDE_DUMP: mentionerDump,
             FAKE_CLAUDE_REPLIES: JSON.stringify([`@${OUTSIDE_BOT} what do you think?`]),
           },
+          config: { cli: FAKE_CLAUDE_CLI },
+        },
+        holding: {
+          driver: "claudeAgent",
+          displayName: "Holding fixture",
+          environment: { FAKE_CLAUDE_MODE: "hang", FAKE_CLAUDE_RELEASE: holdRelease },
           config: { cli: FAKE_CLAUDE_CLI },
         },
       },
@@ -417,6 +425,17 @@ describe("list_rooms discovery", () => {
     const borrowed = await internal("GET", `/api/internal/rooms?fromBotId=${a.id}&fromThreadId=${b.threadId}`);
     expect(borrowed.status).toBe(403);
   }, hostTimeout(40_000));
+
+  it("explains that rooms on the person's other places are not synced here", async () => {
+    const scout = await makeBot("Remote room scout", "Discovery");
+    await api("PUT", "/api/places/elsewhere", { v: 1, self: { name: "Garage server", kind: "server" }, places: [{ name: "Work laptop", kind: "computer", bots: ["Scout"] }] });
+    const listed = await internal("GET", `/api/internal/rooms?fromBotId=${scout.id}&fromThreadId=${scout.threadId}`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.rooms).toEqual([]);
+    expect(listed.body.elsewhere).toContain("Work laptop");
+    expect(listed.body.elsewhere).toContain("not synced");
+    await api("PUT", "/api/places/elsewhere", { v: 1, self: { name: "Garage server", kind: "server" }, places: [] });
+  }, hostTimeout(40_000));
 });
 
 describe("post_to_room", () => {
@@ -608,6 +627,50 @@ describe("post_to_room", () => {
     expect(str(third.body.error)).toMatch(/do not retry/i);
     expect(await messagesOf(room.threadId)).toHaveLength(2);
   }, hostTimeout(40_000));
+
+  it("takes every scheduled report unanswered, but still limits runs that did not start on their schedule", async () => {
+    const reporters = await Promise.all(["One", "Two", "Three"].map((name) => makeBot(`Report ${name}`, "Reports", "holding")));
+    const manual = await makeBot("Report Manual", "Reports", "holding");
+    const chatty = await makeBot("Report Chatty", "Reports");
+    const room = await makeRoom("Report room", [...reporters, manual, chatty].map((bot) => bot.id), "Reports");
+    const routineFor = async (botId: string, at: number): Promise<string> => {
+      const created = await api("POST", "/api/routines", { name: "Overnight report", prompt: "Report.", botId, schedule: { type: "once", at } });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      return str(field(created.body, "routine", "id"));
+    };
+    const runningThread = async (routineId: string): Promise<string> => {
+      let threadId = "";
+      await expect.poll(async () => {
+        const runs = (await api("GET", "/api/routines")).body.runs;
+        const run = Array.isArray(runs) ? runs.find((one) => field(one as Record<string, unknown>, "routineId") === routineId) as Record<string, unknown> | undefined : undefined;
+        threadId = str(run?.threadId);
+        return threadId ? run?.status : undefined;
+      }, { timeout: hostTimeout(20_000) }).toBe("running");
+      return threadId;
+    };
+
+    try {
+      const manualRoutine = await routineFor(manual.id, Date.now() + 86_400_000);
+      expect((await api("POST", `/api/routines/${manualRoutine}/run`)).status).toBeLessThan(300);
+      const manualThread = await runningThread(manualRoutine);
+      const scheduled = await Promise.all(reporters.map(async (bot) => routineFor(bot.id, Date.now() + 1_000)));
+      for (const [i, bot] of reporters.entries()) {
+        const posted = await post(bot.id, await runningThread(scheduled[i]), room.id, `overnight report ${i}`);
+        expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+      }
+      expect((await post(chatty.id, chatty.threadId, room.id, "first reply")).status).toBe(201);
+      expect((await post(manual.id, manualThread, room.id, "run by hand")).status).toBe(201);
+      expect((await post(chatty.id, chatty.threadId, room.id, "second reply")).status).toBe(429);
+      expect((await post(manual.id, manualThread, room.id, "run by hand again")).status).toBe(429);
+      expect(await messagesOf(room.threadId)).toHaveLength(5);
+    } finally {
+      writeFileSync(holdRelease, "");
+    }
+    await expect.poll(async () => {
+      const { bots } = (await api("GET", "/api/bots?messages=0")).body;
+      return Array.isArray(bots) && bots.length > 0 && bots.every((bot) => !field(bot as Record<string, unknown>, "busy"));
+    }, { timeout: hostTimeout(10_000) }).toBe(true);
+  }, hostTimeout(60_000));
 
   it("re-arms the room's ceiling once the person writes in it", async () => {
     const one = await makeBot("Answered One", "Answered");

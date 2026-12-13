@@ -50,7 +50,7 @@ ipcRenderer.on("desktop-notifications:open", (_event, target) => {
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
-  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "privacy", "features"]);
+  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "voice", "appearance", "privacy", "features"]);
 let pendingSettingsAction = null;
 const appSettingsListeners = new Set();
 ipcRenderer.on("app:open-settings", (_event, section) => {
@@ -79,6 +79,10 @@ function hearRailLook(cb) {
 const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
 let railUnread = null;
 if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
+// And where the rail's places sit as tabs in the top bar of the page beside, in the window's points: null at its left edge.
+const tabsRoomOf = (room) => (room && typeof room === "object" ? { x: Number(room.x), width: Number(room.width), height: Number(room.height) } : null);
+let railTabs = null;
+if (isLocalPage) ipcRenderer.on("rail:tabs", (_event, room) => { railTabs = tabsRoomOf(room); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
@@ -258,7 +262,8 @@ const bridge = {
   // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
     state: () => ipcRenderer.invoke("rail:offer").then(railState),
-    drawsFrame: (drawn) => ipcRenderer.invoke("rail:draws-frame", drawn !== false),
+    drawsFrame: (drawn, height) => ipcRenderer.invoke("rail:draws-frame", drawn !== false, ...(typeof height === "number" ? [height] : [])),
+    tabs: (room) => ipcRenderer.invoke("rail:tabs", tabsRoomOf(room)),
     setHidden: (hidden) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:hide", hidden === true).then(railState) : Promise.reject(new Error("Choose to hide or show your computers.")),
     onState: (cb) => {
@@ -288,6 +293,12 @@ const bridge = {
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
+      onTabs: (cb) => {
+        const handler = (_event, room) => cb(tabsRoomOf(room));
+        ipcRenderer.on("rail:tabs", handler);
+        cb(railTabs);
+        return () => ipcRenderer.removeListener("rail:tabs", handler);
+      },
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
       onSkin: (cb) => hearRailLook((look) => cb(look.skin)),
@@ -407,6 +418,11 @@ const bridge = {
       ...(typeof change?.key === "string" ? { key: change.key } : {}),
     }),
   },
+  ...(process.platform === "darwin" ? { pointAndAsk: {
+    state: () => ipcRenderer.invoke("point-and-ask:state"),
+    set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
+    voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }),
+  } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);
@@ -806,7 +822,7 @@ const bridge = {
       return () => ipcRenderer.removeListener("accounts:changed", handler);
     },
     onOpenSheet: cb => {
-      const handler = () => cb();
+      const handler = (_event, request) => cb(request && typeof request === "object" ? request : {});
       ipcRenderer.on("accounts:open-sheet", handler);
       return () => ipcRenderer.removeListener("accounts:open-sheet", handler);
     },
@@ -974,6 +990,11 @@ const bridge = {
       return () => { languageListeners.delete(listener); };
     },
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
+  },
+  /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
+  pointCaptures: (cb) => { if (!isLocalPage) return () => {};
+    const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
+    ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },
 };
 

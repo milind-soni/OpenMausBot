@@ -34,10 +34,11 @@ function scratchHome(files: Record<string, string>, parent = tmpdir()): string {
 }
 
 describe("decodeCodexSelection", () => {
-  it("forces official rows onto the ChatGPT provider", () => {
+  it("decodes a plain official row at Standard speed on the ChatGPT provider", () => {
     expect(decodeCodexSelection("gpt-5.6-sol")).toEqual({
       model: "gpt-5.6-sol",
       modelProvider: OFFICIAL_CODEX_PROVIDER,
+      serviceTier: "default",
     });
   });
 
@@ -45,6 +46,7 @@ describe("decodeCodexSelection", () => {
     expect(decodeCodexSelection("gpt-future-codex")).toEqual({
       model: "gpt-future-codex",
       modelProvider: OFFICIAL_CODEX_PROVIDER,
+      serviceTier: "default",
     });
   });
 
