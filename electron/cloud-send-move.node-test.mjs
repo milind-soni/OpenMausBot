@@ -699,7 +699,7 @@ test("a move never reads what a copy left as My Cloud's own: a part the two side
   s.cloud.get("bot:ember").parts.soul = "h:c";
   await send.compare();
   assert.deepEqual(s.deps.store.value.clouds[CLOUD].sent["bot:ember"].soul, ["h:c", "h:c"]);
-  assert.deepEqual(s.deps.store.value.clouds[CLOUD].theirs, { "bot:ember": ["soul"] }, "only a copy rewrites what a copy left");
+  assert.deepEqual(s.deps.store.value.clouds[CLOUD].theirs, {}, "the same on both sides, it is no longer My Cloud's own, whoever looked");
   edit("d");
   const moved = await send.send({ reason: "move" });
   assert.deepEqual(moved.result.failed, []);
