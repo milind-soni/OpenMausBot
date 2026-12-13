@@ -7,6 +7,11 @@ export function isFreshStart(message: Pick<Message, "kind" | "compaction">): boo
   return message.kind === "compaction" && message.compaction?.fresh === true;
 }
 
+export function latestCompaction(messages: readonly Message[]) {
+  const record = messages.findLast(message => message.kind === "compaction" && message.compaction && !isFreshStart(message));
+  return record?.compaction ? { ...record.compaction, id: record.id } : undefined;
+}
+
 /** The part of a conversation path a provider may read: everything after the newest divider. */
 export function sinceFreshStart<T extends Pick<Message, "kind" | "compaction">>(path: readonly T[]): T[] {
   return path.slice(path.findLastIndex(isFreshStart) + 1);
