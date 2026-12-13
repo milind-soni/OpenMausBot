@@ -97,6 +97,13 @@ const lastBreakdown = new Map<string, { moment: string; breakdown: ContextBreakd
 const newestRequest = new Map<string, number>();
 let requests = 0;
 
+function selectedModelKey(bot: Bot | undefined): string {
+  if (!bot) return "";
+  const task = bot.tasks?.find((entry) => entry.threadId === bot.threadId);
+  const selection = task?.modelSelection ?? bot.modelSelection;
+  return selection?.instanceId && selection.model ? `${selection.instanceId}:${selection.model}` : "";
+}
+
 /** The engine's own count, asked for while the panel is open in Advanced mode and again whenever a turn starts or ends. The last answer
  * shows until the new one lands; none is asked for or shown between a summary or fresh start and the end of the next turn,
  * and a count taken on one branch of the conversation is dropped when another is picked. */
@@ -105,7 +112,8 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
   const threadId = bot?.threadId;
   const busy = Boolean(bot?.busy);
   const messages = bot ? visibleMessages(bot) : [];
-  const slot = `${id}:${threadId ?? ""}`;
+  const selection = selectedModelKey(bot);
+  const slot = `${id}:${threadId ?? ""}:${selection}`;
   const withheld = summaryNotCounted(messages, busy);
   const leaf = messages.at(-1)?.id;
   const [path, setPath] = useState({ slot, leaf, switches: 0 });
@@ -114,7 +122,7 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
     const switched = path.slot === slot && !messages.some((message) => message.id === path.leaf) && Boolean(bot?.messages.some((message) => message.id === path.leaf));
     setPath({ slot, leaf, switches: path.slot === slot ? path.switches + Number(switched) : 0 });
   }
-  const moment = `${messages.filter((message) => message.kind === "compaction").length}:${withheld}:${path.switches}`;
+  const moment = `${selection}:${messages.filter((message) => message.kind === "compaction").length}:${withheld}:${path.switches}`;
   const [answer, setAnswer] = useState<{ slot: string; moment: string; breakdown: ContextBreakdown | null } | null>(null);
   useEffect(() => {
     if (!path.switches) return;

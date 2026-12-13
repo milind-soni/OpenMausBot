@@ -18,7 +18,7 @@ export function refusesModel(message: string | null | undefined, model: string):
 
 export interface QuickRoute {
   model: string;
-  own: { model: string; effort?: EffortLevel; variant?: string };
+  own: { instanceId?: string; model: string; effort?: EffortLevel; variant?: string };
   /** The conversation stops saying the quick model answered. */
   onFallback: () => void;
 }
@@ -90,6 +90,14 @@ export class QuickModelFallback {
   routedModel(threadId: string): string | undefined {
     const armed = this.armed.get(threadId);
     return armed && armed.phase !== "retrying" ? armed.quick.model : undefined;
+  }
+
+  /** The selection a quick turn came from, for as long as routedModel() names the quick model. */
+  ownSelection(threadId: string): { instanceId?: string; model: string } | undefined {
+    const armed = this.armed.get(threadId);
+    if (!armed || armed.phase === "retrying") return undefined;
+    const { instanceId, model } = armed.quick.own;
+    return { model, ...(instanceId ? { instanceId } : {}) };
   }
 
   sendTurn(engine: Engine, input: SendTurnInput, quick?: QuickRoute): Promise<TurnStartResult> {

@@ -1,5 +1,25 @@
 import { expect, it } from "vitest";
-import { compactBudget, compactionReading, contextWindowFor, shouldCompact, DEFAULT_CONTEXT_WINDOW } from "./context-budget.ts";
+import { compactBudget, compactionReading, contextMeasuredForSelection, contextWindowFor, shouldCompact, DEFAULT_CONTEXT_WINDOW } from "./context-budget.ts";
+import { modelContextWindow } from "./model-context-window.ts";
+
+it("tags a quick turn with the selection it came from and that model's window", () => {
+  const selection = { instanceId: "codex", model: "gpt-5.5" };
+  const quick = contextMeasuredForSelection(selection, { tokens: 40_000, window: 128_000 }, selection);
+  expect(quick).toEqual({ tokens: 40_000, window: modelContextWindow("gpt-5.5"), model: "codex:gpt-5.5" });
+  expect(contextMeasuredForSelection(
+    { instanceId: "local", model: "custom-x" },
+    { tokens: 12, window: 8_000 },
+    { model: "custom-x" },
+  )).toEqual({ tokens: 12, window: 8_000, model: "local:custom-x" });
+});
+
+it("keeps an engine-reported window when the turn was not moved to a quick model", () => {
+  const selection = { instanceId: "codex", model: "gpt-5.5" };
+  expect(contextMeasuredForSelection(selection, { tokens: 40_000, window: 400_000 })).toEqual({
+    tokens: 40_000, window: 400_000, model: "codex:gpt-5.5",
+  });
+  expect(contextMeasuredForSelection(selection, { tokens: 0, window: 400_000 })).toEqual({ tokens: 0, window: 400_000 });
+});
 
 it("keeps compaction reachable below small model windows", () => {
   expect(compactBudget(8_000)).toBe(6_400);

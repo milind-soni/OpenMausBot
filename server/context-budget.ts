@@ -13,6 +13,19 @@ export function contextWindowFor(model: string | undefined, catalog?: ModelCatal
   return positive(inferred) ? inferred : DEFAULT_CONTEXT_WINDOW;
 }
 
+/** A quick turn's reading is tagged with the selection it came from, and uses that model's window. */
+export function contextMeasuredForSelection(
+  selection: { instanceId: string; model: string },
+  measured: { tokens?: number; window?: number } | undefined,
+  quickOwn?: { instanceId?: string; model: string },
+): { tokens?: number; window?: number; model?: string } {
+  const model = quickOwn?.model ?? selection.model;
+  const instanceId = quickOwn?.instanceId ?? selection.instanceId;
+  const known = modelContextWindow(model);
+  const window = quickOwn ? known ?? measured?.window : measured?.window ?? known;
+  return { tokens: measured?.tokens, window, ...(positive(measured?.tokens) ? { model: `${instanceId}:${model}` } : {}) };
+}
+
 /** A "meter" reading (an ACP agent's own usage_update) is shown only; it never times OpenMausBot's compaction. */
 export function compactionReading<T>(capabilities: { contextReading?: "meter" } | undefined, reading: T | undefined): T | undefined {
   return capabilities?.contextReading === "meter" ? undefined : reading;

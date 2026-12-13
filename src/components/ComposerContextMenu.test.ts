@@ -382,6 +382,52 @@ describe("the composer's context button", () => {
     await press(trigger());
     expect([...panel()!.querySelector("[data-context-meter]")!.children].map((part) => part.textContent)).toEqual(["68% used136k of 200k tokens", ""]);
   });
+
+  it("does not keep the previous model's breakdown after the selection changes", async () => {
+    advancedMode();
+    const waiting: Array<(response: Response) => void> = [];
+    fetched.mockImplementation(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    const answer = (tokens: number, window = 200_000) => new Response(JSON.stringify({
+      threadId: "t1",
+      breakdown: { tokens, window, categories: [{ id: "messages", kind: "used", tokens }] },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    const grok = { instanceId: "grokBuild", model: "grok-4.6" };
+    const deepseek = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash" };
+    const context = { tokens: 390_940, window: 500_000, model: `${grok.instanceId}:${grok.model}` };
+    const botFor = (id: string, selection: { instanceId: string; model: string }) => chat(context, {
+      id,
+      modelSelection: selection,
+      tasks: [{ threadId: "t1", title: "Chat", createdAt: 1, modelSelection: selection, usage: { input: 0, output: 0, costUsd: null, turns: 1, context } }],
+    });
+
+    await render({ bot: botFor("b6", grok) });
+    await press(trigger());
+    await act(async () => { waiting[0]!(answer(111_000)); });
+    expect(words()).toContain("111k of 200k tokens");
+    await press(trigger());
+
+    await render({ bot: botFor("b6", deepseek) });
+    await press(trigger());
+    expect(words()).toContain("No reading yet");
+    expect(words()).not.toContain("111k");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    expect(trigger().getAttribute("aria-label")).toBe("Context");
+    await act(async () => { waiting[1]!(answer(222_000, 1_000_000)); });
+    expect(words()).toContain("222k of 1M tokens");
+    expect(words()).not.toContain("111k");
+    await press(trigger());
+
+    await render({ bot: botFor("b7", grok) });
+    await press(trigger());
+    expect(waiting).toHaveLength(3);
+    await render({ bot: botFor("b7", deepseek) });
+    await act(async () => { waiting[2]!(answer(111_000)); });
+    expect(words()).toContain("No reading yet");
+    expect(words()).not.toContain("111k");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    await act(async () => { waiting[3]!(answer(444_000, 1_000_000)); });
+    expect(words()).toContain("444k of 1M tokens");
+  });
 });
 
 describe("context readings", () => {
