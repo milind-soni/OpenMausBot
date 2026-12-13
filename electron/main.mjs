@@ -2121,7 +2121,7 @@ ipcMain.handle("desktop:skin", (event, skin) => {
   if (chromeRail.owns(event)) return true;
   try {
     talk.skin(skin); const { color } = skinChrome(skin);
-    const win = windowOf(event.sender) ?? mainWindow;
+    const win = windowOf(event.sender);
     if (win && !win.isDestroyed()) {
       try { win.setBackgroundColor(color); } catch {}
     }
@@ -2130,20 +2130,21 @@ ipcMain.handle("desktop:skin", (event, skin) => {
   return true;
 });
 
+// The sender's own window; a sender that belongs to no window moves none, never the main window.
 for (const [channel, act] of [
   ["window:minimize", (win) => win.minimize()],
   ["window:toggle-maximize", (win) => (win.isMaximized() ? win.unmaximize() : win.maximize())],
   ["window:close", (win) => win.close()],
 ]) {
   ipcMain.handle(channel, (event) => {
-    const win = windowOf(event.sender) ?? mainWindow;
+    const win = windowOf(event.sender);
     if (!win || win.isDestroyed()) return false;
     act(win);
     return true;
   });
 }
 ipcMain.handle("window:state", (event) => {
-  const win = windowOf(event.sender) ?? mainWindow;
+  const win = windowOf(event.sender);
   return { maximized: Boolean(win && !win.isDestroyed() && win.isMaximized()) };
 });
 
