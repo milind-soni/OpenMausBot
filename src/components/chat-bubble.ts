@@ -84,8 +84,8 @@ export interface TranscriptSlot {
   stamped?: boolean;
   /** The bot whose own row this is, so its cards sit close under its bubbles. */
   sender?: string | null;
-  /** Which person wrote a user bubble, where several people write. */
   person?: string | null;
+  card?: boolean;
 }
 
 /** Each row's joins to its neighbours: a bubble joins the nearest drawn row on either side when that row is a bubble
@@ -103,14 +103,12 @@ export function bubbleJoins(slots: readonly TranscriptSlot[]): BubbleJoin[] {
   return joins;
 }
 
-/** Which bubbles end their sender's run, so their time shows under them: nothing joins below, or the bubble below is
- * another person's. */
 export function runEnds(slots: readonly TranscriptSlot[], joins: readonly BubbleJoin[]): boolean[] {
   const shown = slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => !slot.hidden);
   const ends = joins.map((join) => !join.below);
   for (let at = 1; at < shown.length; at++) {
-    const upper = shown[at - 1]!;
-    if (upper.slot.person !== shown[at]!.slot.person) ends[upper.index] = true;
+    const upper = shown[at - 1]!, lower = shown[at]!;
+    if (upper.slot.person !== lower.slot.person || lower.slot.card) ends[upper.index] = true;
   }
   return ends;
 }
@@ -150,8 +148,10 @@ export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showT
     const hidden = !group && (quietRow(m, showToolCalls) || (m.role === "bot" && m.kind === "text" && !m.publishedPage && !m.template && !peerRequest(m, botId) && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length));
     const sender = m.role === "bot" && !peerLine(m) && !peerRequest(m, botId) ? botId : null;
     const person = group === "user" ? m.sender?.id ?? m.sender?.name ?? null : null;
-    return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation), breakAfter: Boolean(m.setupOffer), stamped, sender, person };
+    return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation), breakAfter: Boolean(m.setupOffer), stamped, sender, person, card: Boolean(m.media) };
   });
+  const belowDivider = dividerAt >= 0 && slots[dividerAt]!.hidden ? slots.findIndex((slot, i) => i > dividerAt && !slot.hidden) : -1;
+  if (belowDivider >= 0) slots[belowDivider] = { ...slots[belowDivider]!, breakBefore: true, stamped: true };
   const joins = bubbleJoins(slots);
   return { joins, tucks: cardTucks(slots), timeBelow: runEnds(slots, joins) };
 }
