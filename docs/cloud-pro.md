@@ -639,12 +639,6 @@ The grant (`automaticGrant`) is the same for every Cloud of the person's own:
   whose configured launch is a `.cmd` or `.bat` shim reaches a shell too:
   Windows starts it through `cmd.exe` (`electron/lent-mcp.mjs`).
 
-  One exception to "nothing starts once sharing stops", on macOS and Linux
-  only: those start a command server after an asynchronous PATH probe
-  (`electron/shell-path.mjs`; Windows reads PATH directly), and a request
-  already waiting on that probe can still start the server in the moment
-  sharing stops, because it is not yet on the list `close()` walks.
-
   Screen control is its own grant, and it can still act on a terminal that is
   already open. `computer_tools` and `computer_call` need `computer`, and a
   call's tool name and arguments are checked against a fixed lent-screen
