@@ -47,8 +47,9 @@ export function Sheen({ children, text }: { children: ReactNode; text: string })
   );
 }
 
-/** The Skill Burger in the chat: a small pill with the run's app marks, its count and one action. Its steps open above it
- * only when someone taps it, never on their own; the pill grows a little as marks are added, smoothly. */
+/** The Skill Burger in the chat: the run's app marks, its count and one action as quiet grey words, full ink while the
+ * pill or the latest exchange is hovered (hierarchy.css). Its steps open above it only when someone taps it, never on
+ * their own; the pill grows a little as marks are added, smoothly. */
 export function BurgerPill({ marks, label, tone = "normal", open, controls, toggleLabel, onToggle, action }: {
   marks: readonly PillMark[];
   label: ReactNode;
@@ -74,7 +75,7 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
   return (
     <div
       data-burger-pill=""
-      className="burger-pill h-9 max-w-full overflow-hidden rounded-full bg-raised shadow-sm transition-[width] duration-200 ease-out motion-reduce:transition-none"
+      className="burger-pill h-9 max-w-full overflow-hidden rounded-full transition-[width] duration-200 ease-out motion-reduce:transition-none"
       style={width === undefined ? undefined : { width }}
     >
       <div ref={inner} className="flex h-9 w-max items-center gap-1 pe-1">
@@ -92,7 +93,7 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
               <span
                 key={markKey(mark)}
                 className={cn(
-                  "flex size-6 items-center justify-center rounded-full bg-card ring-2 ring-[var(--color-raised)]",
+                  "flex size-6 items-center justify-center rounded-full bg-card ring-2 ring-[var(--color-app)]",
                   index > 0 && "-ms-2",
                   markKey(mark) === newest && "burger-mark-in",
                 )}
@@ -101,7 +102,7 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
               </span>
             ))}
           </span>
-          <span className={cn("min-w-0 whitespace-pre", tone === "danger" ? "text-danger" : "text-ink")}>{label}</span>
+          <span data-burger-quiet={tone === "danger" ? undefined : ""} className={cn("min-w-0 whitespace-pre", tone === "danger" ? "text-danger" : "text-ink-secondary")}>{label}</span>
         </button>
         {action}
       </div>
@@ -111,4 +112,4 @@ export function BurgerPill({ marks, label, tone = "normal", open, controls, togg
 
 /** The pill's one action: Add, Add the path, or Undo. */
 export const PILL_ACTION =
-  "flex h-7 shrink-0 items-center gap-1 rounded-full bg-ink/[0.06] px-3 text-[12px] font-medium text-accent-text outline-none transition-colors hover:bg-ink/[0.1] focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-default disabled:bg-transparent disabled:text-ink-tertiary motion-reduce:transition-none";
+  "burger-action flex h-7 shrink-0 items-center gap-1 rounded-full px-3 text-[12px] font-medium text-ink-secondary outline-none transition-colors hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-default disabled:bg-transparent disabled:text-ink-tertiary motion-reduce:transition-none";

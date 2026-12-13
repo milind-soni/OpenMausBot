@@ -822,7 +822,7 @@ const bridge = {
       return () => ipcRenderer.removeListener("accounts:changed", handler);
     },
     onOpenSheet: cb => {
-      const handler = () => cb();
+      const handler = (_event, request) => cb(request && typeof request === "object" ? request : {});
       ipcRenderer.on("accounts:open-sheet", handler);
       return () => ipcRenderer.removeListener("accounts:open-sheet", handler);
     },
@@ -928,8 +928,8 @@ const bridge = {
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     repair: () => ipcRenderer.invoke("home:repair"),
     updating: onHomePage && reloadedForUpdate(),
-    // My Cloud's own page, while its live stream is down: what the Admin says has it down (an update, resize, move...), or null.
-    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined,
+    // My Cloud's own page. `operation`: while its live stream is down, what the Admin says has it down (an update, resize, move...), or null.
+    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
   },
   updatesConsent: {
     state: () => ipcRenderer.invoke("updates-consent:state"),

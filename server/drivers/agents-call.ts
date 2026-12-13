@@ -119,6 +119,7 @@ const FORGOTTEN_SHOWN = 8;
 /** A preference saved once in the person's About me, which every bot reads in their work. */
 function preferText(r: Json): string {
   const whose = typeof r.person === "string" && r.person ? `${r.person}'s` : "the person's";
+  if (r.preference === "full") return `Nothing was saved: ${whose} About me is full. Tell them plainly that it is full, and that they can shorten it in Settings.`;
   return r.preference === "saved"
     ? `Saved in ${whose} About me, which every bot reads in their work. Don't pass it on to other bots or save it in your own notes too.`
     : `Already in ${whose} About me, or they removed it before: nothing to save or pass on.`;
@@ -426,6 +427,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}) };
     }
     if (args.report_back === true) body.reportBack = true;
+    if (args.helper === true) {
+      if (args.report_back !== true) return { text: "start_thread helper needs report_back true: a helper's result comes back here. Add report_back, or leave helper out.", isError: true };
+      body.helper = true;
+    }
     const r = await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
     if (r.error && r.state !== "failed") return { text: `Couldn't open that thread: ${String(r.error)}`, isError: true };
     if (r.reportBack === true) {

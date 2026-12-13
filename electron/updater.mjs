@@ -18,6 +18,7 @@ import { openBlankTerminal } from "./terminal-launch.mjs";
 import { UPDATE_TEXT } from "./update-errors.mjs";
 import { createUpdaterCoordinator } from "./updater-coordinator.mjs";
 import { createQuietInstall, installFailed, launchAfter, LOOK_EVERY_MS, updateSeen } from "./update-when-quiet.mjs";
+import { pageOf } from "./place-page.mjs";
 
 export { quietSignals } from "./update-when-quiet-main.mjs";
 
@@ -204,7 +205,7 @@ function setState(patch) {
     try { listener(view()); } catch {}
   }
   try {
-    const contents = win?.webContents;
+    const contents = pageOf(win);
     if (contents && pageAllowed({ sender: contents, senderFrame: contents.mainFrame })) contents.send("update:state", view());
   } catch {
   }

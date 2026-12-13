@@ -1011,7 +1011,7 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.inputSchema.required).toEqual(["title", "message"]);
-    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back"]);
+    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back", "helper"]);
     expect(start.description).toMatch(/^Use for separate jobs asked for, or a second model's opinion\. Opens a job on yourself/);
     expect(start.description).toContain('use coordinate_bots for teammates (thread "new" opens a fresh thread on them)');
     expect(start.description).toContain("do not retry it");
@@ -1085,6 +1085,25 @@ describe("agents-proxy MCP surface", () => {
       expect(text).toContain("finish your turn");
       expect(lastThreadBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", title: "Review: GPT", message: "Review the diff.",
         modelSelection, reportBack: true });
+    } finally {
+      threadResponse = previous;
+    }
+  });
+
+  it("start_thread helper forwards helper with report_back, and is refused without it", async () => {
+    const previous = threadResponse;
+    threadResponse = { receipts: [{ botId: "bot-asker", outcome: "queued", detail: "handed to the coordinator", requestId: "asg-help-1", threadId: "thread-help" }],
+      self: true, reportBack: true, title: "Research: lenses", botId: "bot-asker", threadId: "thread-help", requestId: "asg-help-1" };
+    try {
+      const res = await callTool("start_thread", { title: "Research: lenses", message: "Find three lens options.", report_back: true, helper: true });
+      expect(res.result.isError).toBeFalsy();
+      expect(lastThreadBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", title: "Research: lenses", message: "Find three lens options.",
+        reportBack: true, helper: true });
+      lastThreadBody = null;
+      const refused = await callTool("start_thread", { title: "Research: lenses", message: "Find three lens options.", helper: true });
+      expect(refused.result.isError).toBe(true);
+      expect(refused.result.content[0].text).toContain("helper needs report_back true");
+      expect(lastThreadBody).toBeNull();
     } finally {
       threadResponse = previous;
     }
