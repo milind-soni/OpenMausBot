@@ -181,13 +181,47 @@ as My Cloud's; a login, a secret and 1Password write one on first contact withou
 sides; and a real pair often has unequal halves (measured: a bot's access, a saved login, the 1Password token, a
 routine's runs). So `sent` still says what changed on which side, and `proof` alone says what a copy may write over.
 
-No part goes without proof, not even of a bot a send of this computer made there and did not finish filling. Right after
-`POST /api/bots` the send reads the new bot back (`GET /api/cloud-send?item=bot:<id>&move=1`, which My Cloud answers for
-a bot nobody used too) and proves what it was made with (`electron/cloud-send.mjs` `madeAs`, through `prove`). So a
-field that did not arrive, whether the copy was cut short or My Cloud answered 408, 429 or 5xx, goes on the next copy
-only while My Cloud still holds what the bot was made with; changed there since, it is My Cloud's and named. A copy cut
-between the POST and that read, or an older Cloud that does not answer it, gives no proof: those fields are left and
-named, never written blind. An empty part is not an exception either: emptied on My Cloud, it is My Cloud's.
+No part goes without proof, not even of a bot a send of this computer made there and did not finish filling.
+
+- **Made narrow.** A copy asks My Cloud to make a bot with `copied` (`server/routes/bots-create.ts`): My Cloud makes it
+  archived and at Ask, the narrowest access, whatever its own defaults, and keeps what it made it with, part by part
+  (`server/cloud-copy-made.ts`, `<data folder>/cloud-copy-made.json`). The copy's fields then raise it to the computer's
+  access, never wider, and show it; while a field waits to go (My Cloud answered 408, 429 or 5xx) it stays archived. An
+  older Cloud ignores `copied` and still makes it at Ask.
+- **Proved as made.** Right after `POST /api/bots` the send reads the bot back (`GET /api/cloud-send?item=bot:<id>&move=1`,
+  answered for a bot nobody used too, with `made` when My Cloud kept it) and proves what it was made with
+  (`electron/cloud-send-made.mjs` `madeAs`, through `prove`).
+- **Completed later.** Before a copy plans, each bot this computer's record shows it made there and not all proved is
+  read back once (`completeMade`). With My Cloud's record of what it made it with, the fields nobody changed there since
+  are proved and go, and the bot is shown; one changed there stays and is named; one deleted there stays deleted (the
+  bot reads as removed there). A bot My Cloud leaves out of its summary is planned like any bot on both sides, so it is
+  completed too. So a copy cut during `POST /api/bots` or before the read-back, the app killed included, is completed by
+  the next copy.
+- **Older Cloud.** One that neither reads back an unused bot nor keeps what it made gives no proof: those fields are left
+  and named, never written blind, and the bot stays at Ask.
+
+An empty part is not an exception either: emptied on My Cloud, it is My Cloud's.
+
+### What a summary does not say
+
+What a summary does not let this computer read is never taken for "My Cloud has none" (`parseSendSummary`). An item of a
+known kind whose key or parts cannot be read marks its kind `unread`; one read without some of its parts is `garbled`.
+A copy then holds back, and names with "My Cloud did not say whether it has this already.", every new item of that kind,
+every login (My Cloud saves over any login of the account) and the garbled item (`holdUnsaid`); something sent before
+and gone from such a summary is neither read as removed there nor sent, with what belongs to it (`unsaid`). A login's
+key is read up to 1024 characters after its site, more than a username (512) and a host can make. The other answers a
+copy reads, audited the same way:
+
+| Answer | What it drops | Why that is safe |
+|---|---|---|
+| `GET /api/cloud-send` | unreadable keys, parts, items past 200,000 | `unread`, `garbled` and `unsaid` above |
+| `GET /api/cloud-connections` | unreadable connections, past 200 | a key goes only to a Cloud that lists which keys it holds (`heldKeys`, an empty list too) and lists none it cannot read (`unsaidKeys`); otherwise it is held and named ("My Cloud needs an update…", or "did not say"). An MCP server or a mailbox My Cloud holds is refused or kept by My Cloud itself |
+| `GET /api/bots` | nothing | a bot the summary leaves out is looked up here |
+| `GET /api/cloud-send/files` | unreadable paths | a file is sent `new` only where My Cloud holds none; My Cloud refuses an existing path and the copy keeps its file beside |
+| `GET /api/cloud-send/chats` | unreadable conversations | settings go only to a conversation it lists; rows are added by id |
+| `GET /api/cloud-send/kind` | a skill it cannot read (404) | `absent`, refused by My Cloud |
+
+### What My Cloud's own save would write over
 
 ### What My Cloud's own save would write over
 
@@ -199,8 +233,12 @@ My Cloud's summary leaves out. A copy checks before such a write:
   is kept to it. In a copy a login goes only while My Cloud lists no other login of its site and username
   (`electron/cloud-send-parts.mjs` `holdSameAccount`), whether this computer's is new there or already there under its
   own key (two can become one account there later, as their hosts grow). Otherwise it is My Cloud's own: left, and named
-  among what was different on My Cloud; the check does not call it missing. Two logins of one site and username kept to
-  different hosts that never overlap are held too: the summary does not show the hosts.
+  among what was different on My Cloud; the check does not call it missing. Another login of the account that is this
+  computer's own, as this computer last put it there, stands in nobody's way: two logins here of one account both go,
+  and the copy says so once. Two logins of one site and username kept to different hosts that never overlap are held
+  when one is My Cloud's own: the summary does not show the hosts. Logins, secrets and 1Password whose fingerprints match
+  on both sides (the copy's check) are agreement, as for any part both hold alike, so one saved alike on both sides
+  before the first copy is not held when it changes here (`agreeSecrets`).
 - **An automation, an imported or a library skill.** My Cloud takes it under its id or name whether or not it holds one,
   and its summary leaves out some it holds (an automation of a bot it does not list, a skill it cannot read). A copy sends
   one it takes for new only after asking My Cloud for that id (`GET /api/cloud-send/kind`) and with `absent`, which My
@@ -208,7 +246,8 @@ My Cloud's summary leaves out. A copy checks before such a write:
   and named. An older Cloud ignores `absent`; it is still asked first, which finds an automation but not a skill it
   cannot read.
 - **A key.** A copy sends no key for a provider My Cloud has one for, also one My Cloud does not list because its model
-  address stays there (`heldKeys` in `GET /api/cloud-connections`). An older Cloud does not say, and gets the key.
+  address stays there (`heldKeys` in `GET /api/cloud-connections`). An older Cloud does not say: it is sent no key, and
+  each is named as needing My Cloud to update.
 
 Every write a copy makes, and what stands between it and My Cloud's own:
 
@@ -224,11 +263,11 @@ Every write a copy makes, and what stands between it and My Cloud's own:
 | Memory | memory route | Nothing: merged, every fact once | Adds only |
 | Chats, attachments | chats routes | Nothing: rows are added by id; a conversation's rows interleave by time, so the reply shown last can change | Adds only |
 | A file | files route | Only this computer's own earlier copy: a file is replaced when My Cloud holds exactly the bytes this computer last wrote there (`expect`); a different one is kept beside | My Cloud compares before it writes |
-| An AI key | `PATCH /api/config` | That provider's key | Not sent while My Cloud has one, listed or not (`heldKeys`) |
+| An AI key | `PATCH /api/config` | That provider's key | Not sent while My Cloud has one, listed or not (`heldKeys`), nor to a Cloud that cannot say |
 | An MCP server, a mailbox | their routes | Nothing: an MCP server of that name or a mailbox of that address is kept | Sent only when absent; My Cloud refuses or keeps its own |
 | The connected-apps account | connected-apps route | Nothing while My Cloud has connected apps of its own | My Cloud decides |
 | A conversation's settings | chats settings route | Nothing: only settings the conversation lacks | A copy sends each setting once (`settings` in `cloud-send.json`), so one cleared there stays cleared |
-| 1Password's item and vault choices | 1Password routes | Choices a token disconnected on My Cloud left behind, when no 1Password is connected there | None: they belong to no connected token; the token that arrives brings its own |
+| 1Password's item and vault choices | 1Password routes | Choices a token disconnected on My Cloud left behind, when no 1Password is connected there | None: they belong to no connected token, and the token that arrives brings its own. My Cloud says how many it held (`had`), and the result says they were replaced |
 | Where a bot came from | lineage | Its own record | Not the person's data |
 
 What the copy and the move share in the record, and who may rely on what:
@@ -241,6 +280,7 @@ What the copy and the move share in the record, and who may rely on what:
 | `off` | Both | "You" (the person kept it here): honoured. "Removed": only for something My Cloud does not hold (below) |
 | `created`, `creating` | Both | A bot this send made, whose fields are planned as on My Cloud's defaults; never leave to write (it is read back for proof); a refused creation clears `creating` |
 | `settings` | A copy | Each conversation's settings it sent or found there: sent once |
+| `twins` | A copy | The accounts it said this computer has two logins for: said once |
 | `brought` | A copy | Bots to tell My Cloud it brought |
 | `moved`, `on` | A move | Whether a move planned; never as proof |
 | `chats`, `files` | Both | Cursors: what is left to add |
@@ -310,8 +350,9 @@ never sent again, its automations never went, the copy's check passed, and a lat
   in `server/environment.ts`); an older Cloud is sent no Chief field.
 - Anything done on My Cloud counts as use, and the Chief stays: the starter was written to, renamed or otherwise
   changed (its look, voice, approval, tools, memory or habits differ from how a MausBot is made: `asMade`), has memory
-  or a second conversation; the copy found a login, a secret, 1Password, a skill, a key, an MCP server or a mailbox there
-  before it sent anything (`owned`; the connected-apps account a Cloud comes with does not count); there is a routine (other than the watch My Cloud made, unchanged), a
+  or a second conversation; the copy found a login, a secret, 1Password, a skill, a key, an MCP server, a mailbox, an
+  app the person connected or a profile filled in there before it sent anything (`owned`; the connected-apps account a
+  Cloud comes with does not count); there is a room; there is a routine (other than the watch My Cloud made, unchanged), a
   call, a webhook or an app event; or there is any other bot that this copy did not bring, or one it brought that the
   person has chats with there. The copy names the bots it made in the pass under way (`bringing`), and My Cloud adds
   the ones its own record says a copy brought; their chats and automations arrive after their fields, so in a first
