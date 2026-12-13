@@ -125,6 +125,11 @@ const HOME_PAGE = ["home", "onChatLink", "localApps", "onPackageInstall", "expor
 function updaterOffered() {
   try { return ipcRenderer.sendSync("update:offered") === true; } catch { return false; }
 }
+/** The self-hosted server chosen as home (main checks the sender again): its page is this app's too, for the app-level keys only. */
+const OWN_HOME_PAGE = ["exportDiagnostics", "openLogsFolder", "openAtLogin", "callActive"];
+function ownHomeProbe() {
+  try { return ipcRenderer.sendSync("own-home:page") === true; } catch { return false; }
+}
 function homePage() {
   try { return ipcRenderer.sendSync("home:page") === true; } catch { return false; }
 }
@@ -146,7 +151,8 @@ ipcRenderer.on("desktop-language:changed", (_event, language) => {
   for (const listener of languageListeners) listener(language);
 });
 const onHomePage = !isLocalPage && homePage();
-const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : [])]);
+const onOwnHomePage = !isLocalPage && !onHomePage && ownHomeProbe();
+const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([...REMOTE_SAFE, ...(updaterOffered() ? ["updater"] : []), ...(onHomePage ? HOME_PAGE : onOwnHomePage ? OWN_HOME_PAGE : [])]);
 
 // Keep in parity with shared/workspace-backup-client.ts (a sandboxed preload cannot import it).
 const COMPANY_BACKUP_CLIENT_KEYS = [
@@ -191,7 +197,7 @@ const bridge = {
   /** Linux without a GPU (electron/linux-gpu.mjs): the page drops its backdrop blurs. */
   softwareRendering: process.argv.includes("--omb-software-rendering=1"),
   /** This app's version, and whether this page is this app's own (served by this computer, not a server from the Server menu). */
-  app: { version: appVersion, ownPage: isLocalPage },
+  app: { version: appVersion, ownPage: isLocalPage, ownHomePage: onOwnHomePage },
   // Safe on a cloud page: the person chooses in a native menu, or a circle of the rail main listed (only for this app's
   // page and a hosted Cloud's, never addresses), and only from their click; no saved-list reads, host files or secrets.
   workspaces: {
