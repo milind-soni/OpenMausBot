@@ -25,6 +25,8 @@ export function FinderInspector({
   locationLabel,
   selectedFile,
   botContextId,
+  pluginSkills,
+  busy,
   startEditing,
   onClearStartEditing,
   onSelectFile,
@@ -35,6 +37,8 @@ export function FinderInspector({
   onDuplicate,
   onCopyToWorkspace,
   onRemove,
+  onTogglePlugin,
+  onRemovePlugin,
   onReveal,
   onClose,
 }: {
@@ -42,6 +46,8 @@ export function FinderInspector({
   locationLabel: string;
   selectedFile: string;
   botContextId?: string;
+  pluginSkills: readonly WorkspaceSkillItem[];
+  busy: boolean;
   startEditing?: boolean;
   onClearStartEditing?: () => void;
   onSelectFile: (file: string) => void;
@@ -52,6 +58,8 @@ export function FinderInspector({
   onDuplicate: (skill: WorkspaceSkillItem) => void;
   onCopyToWorkspace: (skill: WorkspaceSkillItem) => void;
   onRemove: (skill: WorkspaceSkillItem) => void;
+  onTogglePlugin: (name: string, enabled: boolean) => void;
+  onRemovePlugin: (name: string) => void;
   onReveal?: (path: string) => void;
   onClose: () => void;
 }) {
@@ -88,6 +96,10 @@ export function FinderInspector({
   }, [skill.id, selectedFile]);
 
   const enabledHere = botContextId ? skill.enabled && !skill.botOff.includes(botContextId) : skill.enabled;
+
+  const plugin = skill.plugin;
+  const pluginSkillsOn = pluginSkills.filter((item) => item.enabled);
+  const pluginOnHere = botContextId !== undefined && pluginSkillsOn.some((item) => !item.botOff.includes(botContextId));
 
   const save = async () => {
     setSaving(true);
@@ -190,6 +202,32 @@ export function FinderInspector({
             <button type="button" onClick={() => onCopyToWorkspace(skill)} className="ui-button ui-button-sm ui-button-primary self-start">
               <Copy size={13} aria-hidden="true" />
               {t("skillsFinder.addToWorkspace")}
+            </button>
+          </div>
+        )}
+
+        {plugin && (
+          <div className="flex flex-col gap-2 rounded-xl border border-hairline bg-card p-3">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1 text-[12px] text-ink-secondary">
+                <div dir="auto" className="break-words">
+                  {t("skillsFinder.plugin.partOf", { name: plugin.version ? `${plugin.name} ${plugin.version}` : plugin.name })}
+                </div>
+                <div className="text-ink-tertiary">{t("skillsFinder.plugin.skillCount", { count: pluginSkills.length })}</div>
+                {botContextId && !pluginSkillsOn.length && <div className="text-ink-tertiary">{t("skillsFinder.plugin.allOff")}</div>}
+              </div>
+              {botContextId && (
+                <Switch
+                  checked={pluginOnHere}
+                  disabled={busy || !pluginSkillsOn.length}
+                  aria-label={t("skillsFinder.plugin.useWithBot")}
+                  onClick={() => onTogglePlugin(plugin.name, !pluginOnHere)}
+                />
+              )}
+            </div>
+            <button type="button" disabled={busy} onClick={() => onRemovePlugin(plugin.name)} className="ui-button ui-button-sm self-start text-danger hover:bg-danger/10">
+              <Trash2 size={13} aria-hidden="true" />
+              {t("skillsFinder.plugin.remove")}
             </button>
           </div>
         )}

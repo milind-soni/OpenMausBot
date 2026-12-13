@@ -50,7 +50,7 @@ ipcRenderer.on("desktop-notifications:open", (_event, target) => {
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
-  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "privacy", "features"]);
+  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "voice", "appearance", "privacy", "features"]);
 let pendingSettingsAction = null;
 const appSettingsListeners = new Set();
 ipcRenderer.on("app:open-settings", (_event, section) => {
@@ -418,6 +418,11 @@ const bridge = {
       ...(typeof change?.key === "string" ? { key: change.key } : {}),
     }),
   },
+  ...(process.platform === "darwin" ? { pointAndAsk: {
+    state: () => ipcRenderer.invoke("point-and-ask:state"),
+    set: (enabled) => ipcRenderer.invoke("point-and-ask:set", { enabled: enabled === true }),
+    voice: (action, id) => ipcRenderer.invoke("local-voice", { action: String(action), id: typeof id === "string" ? id : null }),
+  } } : {}),
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);
@@ -817,7 +822,7 @@ const bridge = {
       return () => ipcRenderer.removeListener("accounts:changed", handler);
     },
     onOpenSheet: cb => {
-      const handler = () => cb();
+      const handler = (_event, request) => cb(request && typeof request === "object" ? request : {});
       ipcRenderer.on("accounts:open-sheet", handler);
       return () => ipcRenderer.removeListener("accounts:open-sheet", handler);
     },
@@ -923,8 +928,8 @@ const bridge = {
       ? ipcRenderer.invoke("home:sign-in") : Promise.reject(new Error("Choose Sign in to sign in again.")),
     repair: () => ipcRenderer.invoke("home:repair"),
     updating: onHomePage && reloadedForUpdate(),
-    // My Cloud's own page, while its live stream is down: what the Admin says has it down (an update, resize, move...), or null.
-    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined,
+    // My Cloud's own page. `operation`: while its live stream is down, what the Admin says has it down (an update, resize, move...), or null.
+    operation: onHomePage ? () => ipcRenderer.invoke("home:operation") : undefined, shareFolder: onHomePage ? () => (navigator.userActivation?.isActive === true ? ipcRenderer.invoke("files:share-from-cloud") : Promise.reject(new Error("Choose Share a folder to share one."))) : undefined, // on a click only: main's picker and question, then the folder's name (cloud-sync-main.mjs)
   },
   updatesConsent: {
     state: () => ipcRenderer.invoke("updates-consent:state"),
@@ -981,6 +986,11 @@ const bridge = {
       return () => { languageListeners.delete(listener); };
     },
     shown: language => { ipcRenderer.send("desktop-language:shown", String(language)); },
+  },
+  /** Point and ask's captures made while this window is in front; the callback says whether its message box took one. */
+  pointCaptures: (cb) => { if (!isLocalPage) return () => {};
+    const handler = (_event, kind, value) => { const answer = Promise.resolve().then(() => cb({ kind, value })).catch(() => false); if (kind === "capture") void answer.then((taken) => ipcRenderer.send("point:taken", value?.id, taken === true)); };
+    ipcRenderer.on("point:main", handler); return () => ipcRenderer.removeListener("point:main", handler);
   },
 };
 

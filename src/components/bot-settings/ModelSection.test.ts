@@ -17,7 +17,7 @@ vi.mock("../ModelPicker", () => ({
   EffortRow: () => null,
 }));
 
-const { FallbackChain, ImageModelRow, ModelSection } = await import("./ModelSection");
+const { FallbackChain, ImageModelRow, ModelSection, ThreadLimitRow } = await import("./ModelSection");
 const { BotEditorContext } = await import("./BotEditorContext");
 
 const engine = (instanceId: string, displayName: string, options: string[], authenticated = true) => ({
@@ -160,5 +160,23 @@ describe("the bot's model in Bot settings", () => {
     expect(show(false, picked)).toContain("New threads start on Codex GPT-B, the model last picked in a thread. Picking a model here changes that too.");
     expect(show(false, bot(undefined))).not.toContain("data-new-thread-model");
     expect(show(true, picked)).not.toContain("data-new-thread-model");
+  });
+});
+
+describe("a bot's own limit on threads running at once", () => {
+  const select = (tree: ReactNode) => (isValidElement(tree) ? (tree.props as { children: ReactNode[] }).children : []).find((child) =>
+    isValidElement(child) && (child.props as { id?: string }).id === "bot-thread-limit") as { props: { value: string; onChange(event: { target: { value: string } }): void } };
+
+  it("follows the number in Settings until one is picked, and clears back to it", () => {
+    const markup = renderToStaticMarkup(createElement(ThreadLimitRow, { bot: bot(undefined), settings: 3, onChange: vi.fn() }));
+    expect(markup).toContain('<option value="" selected="">Same as Settings (3)</option>');
+    expect(markup).toContain('<option value="16">16</option>');
+    expect(markup).not.toContain('<option value="17">');
+    const onChange = vi.fn();
+    const row = select(ThreadLimitRow({ bot: { ...bot(undefined), maxThreads: 1 } as Bot, settings: 3, onChange }));
+    expect(row.props.value).toBe("1");
+    row.props.onChange({ target: { value: "4" } });
+    row.props.onChange({ target: { value: "" } });
+    expect(onChange.mock.calls).toEqual([[4], [null]]);
   });
 });

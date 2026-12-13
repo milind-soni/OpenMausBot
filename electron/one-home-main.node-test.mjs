@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -280,4 +280,60 @@ test("a computer whose bots live on My Cloud hands its MCP link over from its ow
     assert.match(broken.logs.join("\n"), /mcp link:/u, "the record that could not be written is logged");
     broken.main.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("bots taken as home in a profile are never offered to move to My Cloud one by one: that would read the frozen copy", async () => {
+  const CLOUD = "https://omb-t-1.fly.dev";
+  const folder = mkdtempSync(join(tmpdir(), "omb-move-stayed-"));
+  const handlers = new Map();
+  let kept = { v: 1, phase: "back", kept: true, cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD } };
+  const main = installOneHome({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => ({ origin: CLOUD, grant: async () => ({ origin: CLOUD, code: "x" }) }),
+    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => join(folder, "cloud-send.json"),
+    window: () => null, localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404), localRequest: async () => json({ frozen: true }),
+    account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, machine: { status: "ready", origin: CLOUD, moves: true } }), pairHome: async () => { throw new Error("not in this test"); } }),
+    journalFile: () => join(folder, "one-home.json"), tempRoot: () => folder, journal: { read: () => kept, write: (value) => { kept = value; } }, keep: { read: () => ({ v: 1, on: true }), write: () => {} },
+  });
+  try {
+    const state = () => handlers.get("cloud-send:bot-move-state")({ page: "local" });
+    assert.equal(state().available, true, "home here as any bring-home leaves it: offered as before");
+    kept = { ...kept, profile: "default" };
+    assert.equal(state().available, false);
+    assert.equal(main.stayed(), "default");
+    assert.equal(handlers.get("one-home:keep")({ page: "local" }).stayed, true);
+  } finally { main.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test("the keep switch, turned on while My Cloud sleeps, takes the profile that holds the moved bots from this computer's own files", async () => {
+  const CLOUD = "https://omb-t-1.fly.dev";
+  const folder = mkdtempSync(join(tmpdir(), "omb-keep-profile-"));
+  const own = join(folder, ".openmausbot"), profile = join(`${own}-profiles`, "default");
+  mkdirSync(own, { recursive: true });
+  mkdirSync(profile, { recursive: true });
+  const bots = JSON.stringify([{ id: "b1" }, { id: "b2" }]);
+  writeFileSync(join(own, "bots.json"), bots);
+  writeFileSync(join(own, "moved.json"), JSON.stringify({ v: 1, at: 1, cloud: CLOUD }));
+  writeFileSync(join(profile, "bots.json"), bots);
+  // The profile changed after the freeze: its bots file is newer than the marker.
+  utimesSync(join(own, "moved.json"), 1, 1);
+  const handlers = new Map(), asked = [];
+  let kept = { v: 1, phase: "done", cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD }, doneAt: 1, lent: true }, choice = null;
+  const main = installOneHome({
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => null,
+    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => true }, file: () => join(folder, "cloud-send.json"), window: () => null,
+    localOrigin: () => "http://127.0.0.1:4100", fetch: async (url) => { asked.push(String(url)); return json({}, 404); }, localRequest: async () => json({ frozen: true }),
+    clean: { profile: () => "default", ownCopy: () => false, realCopy: (request) => request, holding: (work) => work() }, dataDir: () => own,
+    account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" },
+      machine: { status: "stopped", origin: CLOUD, moves: true } }), pairHome: async () => { throw new Error("My Cloud is asleep"); } }),
+    journalFile: () => join(folder, "one-home.json"), tempRoot: () => folder, journal: { read: () => kept, write: (value) => { kept = value; } },
+    keep: { read: () => choice, write: (value) => { choice = value; } },
+  });
+  try {
+    handlers.get("one-home:keep-set")({ page: "local" }, true);
+    await main.kick();
+    assert.equal(choice?.on, true);
+    assert.equal(kept.phase, "keeping");
+    assert.equal(kept.profile, "default", "chosen as the switch turned on, while My Cloud sleeps");
+    assert.equal(kept.cloudCopy, undefined, "nothing taken from a sleeping Cloud yet");
+  } finally { main.close(); rmSync(folder, { recursive: true, force: true }); }
 });
