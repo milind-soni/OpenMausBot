@@ -45,3 +45,10 @@ it("the offer says in one line what a copy would carry now, and nothing when thi
   expect(copyPreviewLine({ bots: 0, chats: 0, automations: 0 })).toBeNull();
   expect(copyPreviewLine({ bots: 0, chats: 2, automations: 0 })).toBe("To copy now: bots 0, chats 2, automations 0.");
 });
+
+it("says once that this computer has two logins of one account, and that My Cloud's own 1Password choices were replaced", () => {
+  expect(copyResultLines({ wereOn: [], wereOnMore: 0, signIns: [], theirs: [], filesKept: 0, left: [], twins: ["app.ex.test"], onePasswordReplaced: true })).toEqual([
+    "This computer has two logins for one account on app.ex.test. Both were copied as they are.",
+    "My Cloud's 1Password vault and item choices, kept from when 1Password was disconnected there, were replaced by this computer's.",
+  ]);
+});

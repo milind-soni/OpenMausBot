@@ -64,3 +64,45 @@ test("a bot My Cloud held before the pass, listed or not, is told as one it had;
   await side.moveKinds.copied(ctx, [{ id: "listed" }, { id: "quiet" }, { id: "new" }]);
   assert.deepEqual(side.sent.map(({ bots, seen }) => ({ bots, seen })), [{ bots: ["new"], seen: ["listed", "quiet"] }]);
 });
+
+test("a copy that connects 1Password where My Cloud kept choices from one disconnected there says it replaced them", async () => {
+  const { createCredentialSends } = await import("./cloud-send-credentials.mjs");
+  const run = async (had, state = "only-here") => {
+    const notes = [];
+    const sends = createCredentialSends({ handoff: async () => ({ onePassword: { token: "ops_fake", grants: {}, itemGrants: {} } }), refusedError: (_c, _a, m) => new Error(m), CloudSendError: Error, sentence: (v) => v, done: () => {} });
+    const session = { call: async (method, route) => (route === "/api/logins/1password/items" ? reply(200, { items: 0, ...(had === undefined ? {} : { had }) }) : reply(200, {})) };
+    await sends.sendOnePassword({ copy: true, session, cloudBots: new Set(), result: { notes, failed: [] } }, { key: "1password", state, parts: ["token", "vaults"] });
+    return notes;
+  };
+  assert.deepEqual(await run(3), [{ kind: "1password-replaced" }]);
+  assert.deepEqual(await run(0), []);
+  assert.deepEqual(await run(undefined), [], "an older Cloud does not say, and nothing is claimed");
+});
+
+test("credentials both sides hold alike, by fingerprint, are agreement: proof, and no longer My Cloud's own", async () => {
+  const { agreeSecrets } = await import("./cloud-send-check.mjs");
+  const kept = { proof: {}, theirs: { "login:ex.test|ops": ["saved"], "bot:x": ["soul"] } };
+  const there = { items: [{ key: "login:ex.test|ops", kind: "login", parts: { saved: "c1" } }] };
+  assert.equal(agreeSecrets(kept, ["login:ex.test|ops", "key:openai"], there), true);
+  assert.deepEqual(kept, { proof: { "login:ex.test|ops": { saved: "c1" } }, theirs: { "bot:x": ["soul"] } });
+  assert.equal(agreeSecrets(kept, ["login:ex.test|ops"], there), false);
+});
+
+test("two logins here of one account both go, and are said once; another of the account that is this computer's own, unchanged there, holds nothing back", async () => {
+  const { holdSameAccount, planSend } = await import("./cloud-send-parts.mjs");
+  const login = (key, saved) => ({ key, kind: "login", label: key.split("|").at(-1), detail: "ops", id: key, parts: { saved } });
+  const mine = { v: 1, items: [login("login:ex.test|ops", "l1"), login("login:ex.test|ops|app.ex.test", "l2")] };
+  const first = holdSameAccount(planSend({ local: mine, cloud: { v: 1, items: [] } }), { proof: {}, theirs: {} }, mine, { v: 1, items: [] });
+  assert.equal(first.held, false);
+  assert.deepEqual(first.twins.map((twin) => twin.labels), [["ops", "app.ex.test"]]);
+  // Both arrived; later one changes here. The other is this computer's as it put it there: no obstacle.
+  const theirs = { v: 1, items: [login("login:ex.test|ops", "c1"), login("login:ex.test|ops|app.ex.test", "c2")] };
+  const kept = { proof: { "login:ex.test|ops": { saved: "c1" }, "login:ex.test|ops|app.ex.test": { saved: "c2" } }, theirs: {} };
+  const changed = { v: 1, items: [login("login:ex.test|ops", "l1b"), login("login:ex.test|ops|app.ex.test", "l2")] };
+  const planned = planSend({ local: changed, cloud: theirs, sent: { "login:ex.test|ops": { saved: ["l1", "c1"] }, "login:ex.test|ops|app.ex.test": { saved: ["l2", "c2"] } } });
+  assert.equal(holdSameAccount(planned, kept, changed, theirs).held, false);
+  assert.deepEqual(kept.theirs, {});
+  // Changed on My Cloud, the other is My Cloud's own: held.
+  kept.proof["login:ex.test|ops|app.ex.test"].saved = "c0";
+  assert.equal(holdSameAccount(planSend({ local: changed, cloud: theirs, sent: { "login:ex.test|ops": { saved: ["l1", "c1"] } } }), kept, changed, theirs).held, true);
+});
