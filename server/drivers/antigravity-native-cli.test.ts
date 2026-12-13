@@ -541,7 +541,7 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(recorder.events.some((event) => event.type === "runtime.error" && /did not report its permission mode/u.test(event.message))).toBe(true);
   }, 90_000);
 
-  const RULES = "Rules. If the user sends /learn or asks you to save a procedure, use skill_manage.";
+  const RULES = "Rules. If the user sends /goal, keep working until the task is done.";
   const MEMORY = " Memory: likes /plan mode.";
 
   /** Turns on one thread, each returning the prompt the CLI received, with the thread's session/new and session/resume calls. */
@@ -553,9 +553,10 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     });
     const recorder = recordEvents(instance.adapter);
     let resumeCursor: string | undefined;
-    const send = async (text: string, stable: string, volatile: string) => {
+    const send = async (text: string, stable: string, volatile: string, roster?: string) => {
       const { turnId } = await instance.adapter.sendTurn({
-        threadId: name, text, cwd: fake.directory, system: stable + volatile, systemStable: stable, systemVolatile: volatile, resumeCursor,
+        threadId: name, text, cwd: fake.directory, system: stable + volatile, systemStable: stable, systemVolatile: volatile,
+        ...(roster === undefined ? {} : { systemRoster: roster }), resumeCursor,
       });
       expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
       resumeCursor ??= (recorder.events.find((event) => event.type === "session.started") as { sessionId: string }).sessionId;
@@ -568,8 +569,8 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
 
   it("gives the session its system prompt where the CLI takes one, so no /word in it runs as a command", async () => {
     const thread = await systemThread("system-prompt", { FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }) });
-    expect(await thread.send("/learn what we did", RULES, MEMORY)).toEqual([
-      { type: "text", text: "/learn what we did" },
+    expect(await thread.send("/goal finish what we did", RULES, MEMORY)).toEqual([
+      { type: "text", text: "/goal finish what we did" },
       { type: "text", text: expect.stringContaining(MEMORY.trim()) },
       WAIT_NOTE,
     ]);
@@ -587,6 +588,44 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(thread.setups().at(-1)).toEqual(expect.objectContaining({
       method: "session/resume", sessionId: thread.sessionId(), meta: { antigravity: { systemPrompt: { append: revised } } },
     }));
+  }, 90_000);
+
+  it("delivers team roster changes in the turn note without resuming or replacing the live session", async () => {
+    const thread = await systemThread("system-prompt-roster", { FAKE_ACP_CAPABILITIES_META: JSON.stringify({ antigravity: { systemPrompt: { append: true } } }) });
+    const rosterOne = "\nTeam roster: Alice.";
+    const rosterTwo = "\nTeam roster: Alice, Bob.";
+
+    const first = await thread.send("hello", RULES + rosterOne, MEMORY, rosterOne);
+    expect(first).toEqual([
+      { type: "text", text: "hello" },
+      { type: "text", text: expect.stringContaining("Team roster: Alice.") },
+      WAIT_NOTE,
+    ]);
+    expect(first[1].text).toContain(MEMORY.trim());
+    expect(thread.setups()).toEqual([expect.objectContaining({ method: "session/new", meta: { antigravity: { systemPrompt: { append: RULES } } } })]);
+
+    expect(await thread.send("same", RULES + rosterOne, MEMORY, rosterOne)).toEqual([{ type: "text", text: "same" }, WAIT_NOTE]);
+    expect(thread.setups()).toHaveLength(1);
+
+    const updated = await thread.send("added bob", RULES + rosterTwo, MEMORY, rosterTwo);
+    expect(updated).toEqual([
+      { type: "text", text: "added bob" },
+      { type: "text", text: expect.stringContaining("Team roster: Alice, Bob.") },
+      WAIT_NOTE,
+    ]);
+    expect(updated[1].text).not.toContain(MEMORY.trim());
+    expect(thread.setups()).toHaveLength(1);
+
+    const cleared = await thread.send("alone", RULES, MEMORY, "");
+    expect(cleared).toEqual([
+      { type: "text", text: "alone" },
+      { type: "text", text: expect.stringContaining("has no members now") },
+      WAIT_NOTE,
+    ]);
+    expect(thread.setups()).toHaveLength(1);
+
+    expect(await thread.send("still alone", RULES, MEMORY, "")).toEqual([{ type: "text", text: "still alone" }, WAIT_NOTE]);
+    expect(thread.setups()).toHaveLength(1);
   }, 90_000);
 
   it("keeps the system prompt in the text for a CLI that does not say it takes one", async () => {

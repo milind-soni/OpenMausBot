@@ -1086,10 +1086,9 @@ People). A server other people sign in to keeps the explicit **Share this
 computer?** flow above, and its bots stay where they are. Both sides need this
 release: an older server says to update it first.
 
-**Linking the server with your other places (preview, off by default).** With
-`allPlaces` and `placesWorkTogether` on in the desktop app's own `config.json`
-([feature-flags.md](feature-flags.md)), the app links a server that is yours
-alone beside My Cloud instead of moving bots: their bots stay where they are
+**Linking the server with your other places.** The desktop app links a server
+that is yours alone beside My Cloud instead of moving bots
+([multi-device.md](multi-device.md)): their bots stay where they are
 and hand each other work, and the server links My Cloud itself so that works
 with your computer closed. The server needs this release (its
 `/.well-known/openmausbot/environment` says `capabilities.botLink` 3, and
@@ -1153,8 +1152,10 @@ event stream, because `EventSource` cannot set headers:
 
 `GET /.well-known/openmausbot/environment` is public and tells a client what
 it is talking to: a stable `environmentId`, the label, the version and
-capabilities. Saved connections check the id so a reused address that now
-points at a different server is refused loudly.
+capabilities. A caller not signed in gets no host name (an unnamed server's
+label is "") and no operating system (`platform`). Saved connections check
+the id so a reused address that now points at a different server is refused
+loudly.
 
 An SSH tunnel still works, and is the right answer when the server has no
 address of its own:
