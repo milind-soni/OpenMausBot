@@ -2,20 +2,16 @@
 import type { Store } from "../store.ts";
 
 /**
- * Each post starts its own thread, titled from the post, as a line the person writes in the feed would. Like that line
- * it does not become the room's current thread, unless the person archived the current one: archiving hides a thread
- * but leaves it current, so the post's thread takes its place.
+ * Each post starts its own thread without becoming the room's current one, unless the person archived the current one:
+ * archiving hides a thread but leaves it current, so the post's thread takes its place.
  * A confined poster keeps posting into the current thread: a fresh thread would carry none of its confinement.
+ * Returns the post's new thread, or undefined when the post goes into the current one.
  */
 export function roomPostThread(
-  store: Pick<Store, "activeGroupTask" | "createGroupTask" | "titleGroupTaskFromFirstMessage">,
-  room: { id: string; threadId: string },
-  message: string,
+  store: Pick<Store, "activeGroupTask" | "createGroupTask">,
+  room: { id: string },
   confined: boolean,
-): string {
-  if (confined) return room.threadId;
-  const task = store.createGroupTask(room.id, undefined, Boolean(store.activeGroupTask(room.id)?.archivedAt));
-  if (!task) return room.threadId;
-  store.titleGroupTaskFromFirstMessage(room.id, message, task.threadId);
-  return task.threadId;
+): string | undefined {
+  if (confined) return undefined;
+  return store.createGroupTask(room.id, undefined, Boolean(store.activeGroupTask(room.id)?.archivedAt))?.threadId;
 }

@@ -50,7 +50,6 @@ async function withVoiceFixture(test: (f: any) => Promise<void>, options?: { fai
         ? readFileSync(planPath + ".evidence.jsonl", "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
         : [],
       messages: async (threadId: string) => (await api("/api/threads/" + threadId + "/messages")).messages,
-      // Each room post starts a thread of its own: every message in every thread of the room.
       roomMessages: async (roomId: string) => {
         const room = (await api("/api/bots")).groups.find((group: any) => group.id === roomId);
         return (await Promise.all((room?.tasks ?? []).map(async (task: any) => (await api("/api/threads/" + task.threadId + "/messages")).messages))).flat();

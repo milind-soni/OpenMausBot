@@ -107,7 +107,7 @@ interface StoredMessage {
   from?: { botId: string; name: string };
   peerPost?: { unattended?: boolean };
   tool?: { name: string; ok?: boolean };
-  comm?: { groupId: string; withName: string };
+  comm?: { groupId: string; threadId?: string; withName: string };
   card?: { requestId?: string; tool?: string; title?: string };
 }
 
@@ -121,7 +121,6 @@ const messagesOf = async (threadId: string): Promise<StoredMessage[]> => {
 type RoomTask = { threadId: string; title: string; archivedAt?: number; unread?: boolean };
 const roomNow = async (roomId: string) => (field((await api("GET", "/api/bots")).body, "groups") as Array<{ id: string; threadId: string; unread?: boolean; tasks?: RoomTask[] }>)
   .find((group) => group.id === roomId);
-/** Every message in every thread of the room, oldest first: each post starts a thread of its own. */
 const roomMessagesOf = async (roomId: string): Promise<StoredMessage[]> => {
   const threads = (await roomNow(roomId))?.tasks ?? [];
   return (await Promise.all(threads.map((task) => messagesOf(task.threadId)))).flat().sort((a, b) => a.at - b.at);
@@ -487,15 +486,25 @@ describe("post_to_room", () => {
     expect(receipt, "no receipt in the poster's own conversation").toBeDefined();
     expect(receipt?.tool?.ok, "the receipt never settled").toBe(true);
     expect(receipt?.comm).toMatchObject({ groupId: room.id, withName: "Standup" });
-    // The post is a new line in the room feed: a thread of its own, titled from it and marked unread, while the room's
-    // current thread stays as it was.
     const after = await roomNow(room.id);
     expect(after?.threadId, "the post moved the room's current thread").toBe(room.threadId);
     const line = after?.tasks?.find((task) => task.threadId !== room.threadId);
     expect(line).toMatchObject({ title: "deploy is green", unread: true });
+    expect(receipt?.comm?.threadId, "the receipt does not open the post's thread").toBe(line?.threadId);
     expect((await messagesOf(line!.threadId)).map((message) => message.text)).toEqual(["deploy is green"]);
     expect(await messagesOf(room.threadId)).toHaveLength(0);
     expect(after?.unread).toBe(true);
+  }, hostTimeout(40_000));
+
+  it("titles the post's thread from the masked post, never with a secret in it", async () => {
+    const poster = await makeBot("Key Poster", "Masked title");
+    const listener = await makeBot("Key Reader", "Masked title");
+    const room = await makeRoom("Keys", [poster.id, listener.id], "Masked title");
+    const posted = await post(poster.id, poster.threadId, room.id, "rotated AKIAABCDEFGHIJKLMNOP today");
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const line = (await roomNow(room.id))?.tasks?.find((task) => task.threadId !== room.threadId);
+    expect(line?.title).toMatch(/^rotated /);
+    expect(line?.title).not.toContain("AKIAABCDEFGHIJKLMNOP");
   }, hostTimeout(40_000));
 
   it("opens a new current thread when the person archived the room's current one, so the post stays visible", async () => {
@@ -518,7 +527,6 @@ describe("post_to_room", () => {
     expect((await messagesOf(after!.threadId)).map((message) => message.text)).toEqual(["morning brief is ready"]);
     expect(after?.tasks?.find((task) => task.threadId === room.threadId)?.archivedAt, "the archived thread was unarchived").toBeDefined();
 
-    // The next post is a line of its own too, and leaves the new current thread where it is.
     const second = await post(poster.id, poster.threadId, room.id, "risk report is ready");
     expect(second.status, JSON.stringify(second.body)).toBe(201);
     const later = await roomNow(room.id);
