@@ -116,7 +116,8 @@ describe("bot actions menu viewport placement", () => {
   it("lets Simple pin or unpin a bot first, and offers no folders", () => {
     const html = render();
     expect(html.indexOf(t("sidebar.bot.pin"))).toBeGreaterThan(-1);
-    expect(html.indexOf(t("sidebar.bot.pin"))).toBeLessThan(html.indexOf(t("sidebar.copyConversationId")));
+    expect(html.indexOf(t("sidebar.bot.pin"))).toBeLessThan(html.indexOf(t("sidebar.bot.more")));
+    expect(html, "a developer's row waits under More").not.toContain(t("sidebar.copyConversationId"));
     for (const key of ["folder.new", "task.folder.new"] as const) expect(html, key).not.toContain(`>${t(key)}<`);
   });
 

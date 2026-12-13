@@ -30,6 +30,8 @@ export type CoordinateBotsCall = {
   ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
   /** coordinate_bots thread "new": the thread it opens is this one hand-off's, so it closes once the result is back. */
   oneShot?: true;
+  /** start_thread helper: the own thread it opens stays folded under Helpers while it works and closes once its result is back. */
+  helper?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
   post?: { deliveryId: string; wake: boolean };
 };

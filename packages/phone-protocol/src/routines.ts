@@ -44,7 +44,7 @@ export type RoutineScheduleInput =
 
 export type RoutineRunOn = "maus" | "cloud";
 
-export type RoutineTarget = "bot" | "room-goal";
+export type RoutineTarget = "bot" | "room-goal" | "room-message";
 export type RoutineGoalStatus =
   | "completed"
   | "needs-input"
@@ -186,8 +186,11 @@ export interface Routine {
   botId: string;
   /** Present when a routine runs for several bots; the primary bot is first. */
   botIds?: string[];
-  /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
+  /** The room a room target runs in; a room goal without one runs in the bot's own one-on-one chat. */
   groupId?: string;
+  /** The bots picked from the @ list for a room message's words, so a name several bots share reaches the one meant.
+   * A pick never adds a bot the words do not name. */
+  mentions?: string[];
   runOn: RoutineRunOn;
   /** May use the computer the person lends this server; on only when they saved it on, on a server only they use. */
   useLentComputer?: true;
@@ -328,6 +331,9 @@ export interface RoutineInput {
   target?: RoutineTarget;
   botId: string;
   groupId?: string | null;
+  /** The bots picked from the @ list for a room message's words. `null` clears them; omission preserves them on an
+   * update that keeps the words. */
+  mentions?: string[] | null;
   runOn?: RoutineRunOn;
   /** May use the person's lent computer; only a bot routine on a server only they use can. */
   useLentComputer?: boolean;

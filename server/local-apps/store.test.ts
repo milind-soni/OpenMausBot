@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -31,7 +31,10 @@ describe("local apps store", () => {
   it("starts empty on a file it can't read", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-local-apps-"));
     writeFileSync(localAppsFile(dir), "{not json");
-    expect(new LocalAppsStore(dir).list()).toEqual([]);
+    const store = new LocalAppsStore(dir);
+    expect(store.list()).toEqual([]);
+    expect(() => store.add({ name: "Board", botId: "b1", threadId: "t1", messageId: "m1", versions: versions(1), manifest: { name: "Board" } })).toThrow(/can't be read/);
+    expect(readFileSync(localAppsFile(dir), "utf8")).toBe("{not json");
     writeFileSync(localAppsFile(dir), JSON.stringify({ version: 1, apps: [{ id: "la_short", name: "x" }] }));
     expect(localAppDocRefs(dir)).toEqual([]);
   });

@@ -340,7 +340,8 @@ export class LimitResetClock {
 
   async refresh(force: boolean): Promise<void> {
     if (this.loading) return this.loading;
-    const accounts = this.options.accounts();
+    // Antigravity's quota is shown, not acted on: only its runtime's own refusal holds the engine.
+    const accounts = this.options.accounts().filter((account) => account.driver !== "antigravity");
     this.loading = (async () => {
       try {
         if (!accounts.length) { this.checkedAt = this.now(); this.failures = 0; return; }

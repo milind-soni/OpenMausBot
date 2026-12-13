@@ -34,6 +34,7 @@ const limits = await import("@/lib/limit-resets");
 const { automationSentence, isDone, statusLine } = await import("@/lib/automations");
 const { LimitWarnings } = await import("./automations/LimitWarnings");
 const { UsageAlert, UsageBars, UsageRows } = await import("./EngineUsage");
+const { SimpleModelTrigger } = await import("./ModelPickerTrigger");
 const { FailedTurnRow } = await import("./ChatView");
 const { CalendarGrid } = await import("./RoutineCalendarPage");
 
@@ -162,6 +163,34 @@ describe("the bars", () => {
     for (const used of [0, 45, 89, 90, 95, 100]) expect(bars(used) === 1).toBe(limits.nearLimit({ usedPercent: used, blocked: false }) && used < 100);
     expect([limits.usageTone({ usedPercent: 89, blocked: false }), limits.usageTone({ usedPercent: 90, blocked: false }), limits.usageTone({ usedPercent: 10, blocked: true })])
       .toEqual(["fine", "near", "out"]);
+  });
+
+  it("colour a gauge by the share left, and light a week's blocks for the days until it resets", () => {
+    expect([100, 70, 69, 31, 30, 11, 10, 0].map(limits.leftTone)).toEqual(["plenty", "plenty", "some", "some", "low", "low", "out", "out"]);
+    const DAY = 24 * HOUR;
+    const lit = (resetsAt: number | null, left = 50) => limits.weekBlocks({ left, resetsAt }, NOW);
+    expect([lit(NOW + 1), lit(NOW + DAY), lit(NOW + DAY + 1), lit(NOW + 4.5 * DAY), lit(NOW + 9 * DAY), lit(NOW - HOUR)]).toEqual([1, 1, 2, 5, 7, 0]);
+    expect([lit(null, 100), lit(null, 48), lit(null, 5), lit(null, 0)]).toEqual([7, 3, 0, 0]);
+  });
+
+  it("ring the plain header button: light green while every window has room, amber when any is low, red at the limit", () => {
+    const active = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", snapshot: { state: "available", authenticated: true },
+      models: { default: "sonnet", options: [{ id: "sonnet", label: "Claude Sonnet 5" }] }, capabilities: { effortLevels: ["low", "high"] } } as InstanceInfo;
+    const ringed = (limit: EngineLimit | null, effort?: "high") => {
+      serve(limit ? [limit] : []);
+      const button = mount(createElement(SimpleModelTrigger, { active, selection: { instanceId: "claude", model: "sonnet", ...(effort ? { effort } : {}) },
+        attention: undefined, contained: false, size: "md", plain: true, summary: "Sonnet" })).querySelector("button")!;
+      const seen = { tone: button.querySelector("[data-usage-outline]")?.getAttribute("data-usage-outline"), text: button.textContent,
+        hoverOutline: button.className.includes("shadow-"), bars: button.querySelector("[data-usage-bars]") !== null };
+      root!.unmount();
+      return seen;
+    };
+    expect(ringed(claude(38))).toEqual({ tone: "some", text: "Sonnet 5 · AutoClaude: 38% used, resets 3:40 PM", hoverOutline: false, bars: false });
+    expect(ringed(claude(75), "high")).toMatchObject({ tone: "low", text: "Sonnet 5 · HighClaude: 75% used, resets 3:40 PM" });
+    expect(ringed(windows(10, 80)), "a low week lights the ring though the 5-hour window has room").toMatchObject({ tone: "low" });
+    expect(ringed(claude(92))).toMatchObject({ tone: "out" });
+    expect(ringed(claude(40, true))).toMatchObject({ tone: "out" });
+    expect(ringed(null)).toMatchObject({ tone: undefined, hoverOutline: true, text: "Sonnet 5 · Auto" });
   });
 
   it("show nothing for an engine that reports no usage", () => {

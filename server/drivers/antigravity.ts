@@ -160,6 +160,13 @@ function trackNative(instanceId: string, child: ChildProcess): void {
 }
 const tracked = (instanceId: string) => (child: ChildProcess) => trackNative(instanceId, child);
 
+/** A native CLI process started outside a turn (the quota read) waits out a sign-out and is tracked like a turn's, so the
+ * next sign-out stops it first. Call right before starting it, with nothing awaited between. */
+export async function antigravityCliProcessGate(instanceId: string): Promise<(child: ChildProcess) => void> {
+  await nativeSignOutDone(instanceId);
+  return tracked(instanceId);
+}
+
 const nativeRuntimeKey = (runtime: AntigravityRuntime) => `${runtime.executablePath}\0${runtime.version}`;
 
 /** Whether the native CLI accepts a session for this instance, as last learned. Throws when the CLI could not say: that
