@@ -41,9 +41,12 @@ const descriptor = (fields: object) => ({ ok: true, json: async () => ({ environ
 
 it("tells a signed-out visitor of an unnamed server no host name, version or OS", async () => {
   // What the server sends a visitor not signed in: an unnamed server's label is "", and no platform.
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "" })));
+  const fetch = vi.fn().mockResolvedValue(descriptor({ label: "" }));
+  vi.stubGlobal("fetch", fetch);
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
-  await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("Connect to this MausBot"));
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  await new Promise((settled) => setTimeout(settled, 20));
+  expect(host.querySelector("h1")?.textContent).toBe("Connect to this MausBot");
   expect(host.textContent).not.toContain("0.1.200");
   expect(host.textContent).not.toMatch(/Version /);
 });
