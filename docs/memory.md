@@ -453,7 +453,8 @@ Each row says who (bot, person, or import), how (in Settings, during a task,
 from which chat, changed outside the app, undo), which file, when, the
 before/after hashes, a short diff, and the full earlier text. **Undo** takes back
 that one change and keeps everything written later. It writes nothing and says
-why when a later change touched the same lines, when a line it would restore has
+why when a later change touched the same lines or changed the heading a
+removed line sat under, when a line it would restore has
 already been added again, when a deleted file or an edit made elsewhere gets in
 the way, or when the change is no longer in the file. Undo is itself a journaled
 change, so it can be undone in turn. Two kinds of row cannot be undone and say so: one

@@ -33,7 +33,6 @@ const undo = async (bot: string, id: string) => {
   return revertMemoryChange(bot, id);
 };
 
-/** The server's own end-of-turn line, the way index.ts writes it. */
 const turnLine = (bot: string, minute: number, text: string) => {
   const now = new Date(2026, 11, 13, 9, minute);
   const path = memoryLogPath(now);
@@ -400,5 +399,83 @@ describe("lines that only give a file its shape", () => {
     write(bot, "## Work\n- a\n\n## Home\n", MEMORY_INDEX);
     expect((await undo(bot, removed.id)).ok).toBe(true);
     expect(read(bot, MEMORY_INDEX).text).toBe("## Work\n- a\n\n## Home\n- cat\n");
+  });
+});
+
+describe("a restored line whose place has moved", () => {
+  const SECTIONS = "## Work\n- a\n## Home\n- cat\n";
+  const refused = { ok: false, status: 409, errorKey: "serverError.memory.undoChangedAgain" };
+
+  it.each([
+    ["the heading above it moved", SECTIONS, "## Work\n- a\n## Home\n", "## Home\n## Work\n- a\n"],
+    ["the heading above it was deleted", SECTIONS, "## Work\n- a\n## Home\n", "## Work\n- a\n"],
+    ["its section moved", "# A\n- one\n- two\n# B\n- x\n", "# A\n- one\n# B\n- x\n", "# B\n- x\n# A\n- one\n"],
+    ["a new heading came between", "## Home\n\n- cat\n", "## Home\n\n", "## Home\n## Other\n\n"],
+  ])("refuses when %s", async (_why, original, removed, later) => {
+    const bot = freshBot();
+    write(bot, original);
+    const row = write(bot, removed);
+    write(bot, later);
+    expect(await undo(bot, row.id)).toMatchObject(refused);
+    expect(read(bot).text).toBe(later);
+  });
+
+  it("does not bring back a blank line that was deleted later", async () => {
+    const bot = freshBot();
+    write(bot, "a\n\nb\n");
+    const row = write(bot, "\na\nb\n");
+    write(bot, "a\nb\n");
+    expect(await undo(bot, row.id)).toMatchObject(refused);
+    expect(read(bot).text).toBe("a\nb\n");
+  });
+
+  it("copes with a file of very many lines", () => {
+    const many = "\n".repeat(150_000);
+    expect(undoOnto(many, `${many}added\n`, `${many}added\ntail\n`)).toBe(`${many}tail\n`);
+  });
+});
+
+describe("restoring into the right section", () => {
+  it("refuses when the line above moved up past the heading", () => {
+    expect(undoOnto("## Home\n- cat\n## Work\n- a\n- b\n", "## Home\n- cat\n## Work\n- a\n", "## Home\n- cat\n- a\n## Work\n"))
+      .toMatchObject({ refused: "serverError.memory.undoChangedAgain" });
+  });
+
+  it("keeps a newer line under a heading that had only moved", () => {
+    expect(undoOnto("## H1\n- item\n## H3\n", "## H1\n## H3\n- item\n", "## H1\n## H3\n- item\n- new\n"))
+      .toBe("## H1\n- item\n## H3\n- new\n");
+  });
+
+  it.each([
+    [
+      "in the middle",
+      "## A\n- a\n## B\n- b\n## C\n- c\n", "## A\n- a\n## C\n- c\n", "## A\n- a\n- new\n## C\n- c\n",
+      "## A\n- a\n- new\n## B\n- b\n## C\n- c\n",
+    ],
+    ["at the end", "## A\n- a\n## B\n- b\n", "## A\n- a\n", "## A\n- a\n- new\n", "## A\n- a\n- new\n## B\n- b\n"],
+    ["at the top, keeping the title first", "# Log\n- a\n", "- a\n", "- a\n- new\n", "# Log\n- a\n- new\n"],
+  ])("restores a removed section without taking over newer lines %s", (_where, before, after, current, expected) => {
+    expect(undoOnto(before, after, current)).toBe(expected);
+  });
+
+  it.each([
+    [
+      "the line above was ticked off",
+      "## Work\n- a\n- b\n## Home\n- cat\n", "## Work\n- a\n## Home\n- cat\n", "## Work\n- a (done)\n## Home\n- cat\n",
+      "## Work\n- a (done)\n- b\n## Home\n- cat\n",
+    ],
+    [
+      "a line was added above it",
+      "## Work\n- a\n\n## Home\n- cat\n", "## Work\n- a\n\n## Home\n", "## Work\n- a\n- new\n\n## Home\n",
+      "## Work\n- a\n- new\n\n## Home\n- cat\n",
+    ],
+    ["a removed blank line was put back", "## Work\n\n- a\n- b\n", "## Work\n- a\n", "## Work\n\n- a\n", "## Work\n\n- a\n- b\n"],
+    [
+      "a new section followed a blank line",
+      "## W\n- a\n- b\n## H\n- c\n\n", "## W\n- a\n## H\n- c\n\n", "## W\n- a\n## H\n- c\n\n\n## New\n- z\n",
+      "## W\n- a\n- b\n## H\n- c\n\n\n## New\n- z\n",
+    ],
+  ])("still undoes when %s", (_why, before, after, current, expected) => {
+    expect(undoOnto(before, after, current)).toBe(expected);
   });
 });

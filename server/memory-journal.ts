@@ -85,12 +85,12 @@ function editScript(fullA: string[], fullB: string[]): Op[] {
       ops.push({ tag: " ", line: a[i] });
       i++;
       j++;
-    } else if (table[(i + 1) * cols + j] > table[i * cols + j + 1]
-      // On a tie, move the blank line, not the line with words: a heading must not change sides.
-      || (table[(i + 1) * cols + j] === table[i * cols + j + 1] && !(a[i].trim() !== "" && b[j].trim() === ""))) {
-      ops.push({ tag: "-", line: a[i++] });
     } else {
-      ops.push({ tag: "+", line: b[j++] });
+      const drop = table[(i + 1) * cols + j];
+      const add = table[i * cols + j + 1];
+      const wouldDropWordsForABlank = a[i].trim() !== "" && b[j].trim() === "";
+      if (drop > add || (drop === add && !wouldDropWordsForABlank)) ops.push({ tag: "-", line: a[i++] });
+      else ops.push({ tag: "+", line: b[j++] });
     }
   }
   while (i < a.length) ops.push({ tag: "-", line: a[i++] });
@@ -410,20 +410,33 @@ function lineHunks(from: string[], to: string[]): Hunk[] {
   return hunks;
 }
 
-/** Each non-blank line ends up as often as in `current`, less what the change added, plus what it removed. */
 function reversesExactly(before: string[], after: string[], current: string[], result: string[]): boolean {
   const [had, left, now, got] = [before, after, current, result].map((lines) => {
     const count = new Map<string, number>();
     for (const line of lines) count.set(line, (count.get(line) ?? 0) + 1);
     return count;
   });
-  return [...before, ...after].every((line) => line.trim() === ""
-    || (got!.get(line) ?? 0) === Math.max(0, (now!.get(line) ?? 0) - (left!.get(line) ?? 0) + (had!.get(line) ?? 0)));
+  return [...before, ...after].every((line) => {
+    const current = now!.get(line) ?? 0;
+    const expected = Math.max(0, current - (left!.get(line) ?? 0) + (had!.get(line) ?? 0));
+    return line.trim() === "" ? (got!.get(line) ?? 0) <= Math.max(expected, current) : (got!.get(line) ?? 0) === expected;
+  });
+}
+
+const isHeading = (line: string) => /^ {0,3}#{1,6}\s/.test(line);
+const firstLine = (hunk: Hunk) => hunk.lines.find((line) => line.trim() !== "") ?? "";
+const opensSection = (hunk: Hunk) => isHeading(firstLine(hunk));
+
+function lostItsHeading(base: string[], restore: Hunk, later: Hunk[]): boolean {
+  if (restore.start !== restore.end || opensSection(restore)) return false;
+  let heading = restore.start - 1;
+  while (heading >= 0 && !isHeading(base[heading])) heading--;
+  return later.some((hunk) => (hunk.start <= heading && heading < hunk.end)
+    || (hunk.start > heading && hunk.start < restore.start && hunk.lines.some(isHeading)));
 }
 
 type UndoRefusal = { refused: "serverError.memory.undoChangedAgain" | "serverError.memory.undoAlreadyBack" };
 
-/** Replays the step from `after` back to `before` on top of `current`. Refused when that could lose or repeat later text. */
 export function undoOnto(before: string, after: string, current: string): string | UndoRefusal {
   const base = splitLines(after);
   const later = lineHunks(base, splitLines(current));
@@ -433,20 +446,24 @@ export function undoOnto(before: string, after: string, current: string): string
   if (!undo.length) return current;
   if (undo.some((a) => later.some((b) => a.start < b.end && b.start < a.end))) return { refused: "serverError.memory.undoChangedAgain" };
   const added = new Set(later.flatMap((hunk) => hunk.lines));
-  // Blank lines, separators and code fences repeat everywhere, so they do not mean the text is back.
-  const says = (line: string) => /[\p{L}\p{N}]/u.test(line) && !/^\s*(```|~~~)/.test(line);
-  if (undo.some((hunk) => hunk.lines.some((line) => says(line) && added.has(line)))) {
+  const identifiesText = (line: string) => /[\p{L}\p{N}]/u.test(line) && !/^\s*(```|~~~)/.test(line);
+  if (undo.some((hunk) => hunk.lines.some((line) => identifiesText(line) && added.has(line)))) {
     return { refused: "serverError.memory.undoAlreadyBack" };
   }
+  if (undo.some((hunk) => lostItsHeading(base, hunk, later))) return { refused: "serverError.memory.undoChangedAgain" };
   const lines: string[] = [];
+  const keep = (from: string[]) => {
+    for (const line of from) lines.push(line);
+  };
   let at = 0;
-  // Stable: at one insertion point the restored lines stay ahead of the lines written later.
-  for (const hunk of [...undo, ...later].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    lines.push(...base.slice(at, hunk.start), ...hunk.lines);
+  const addsSection = (hunk: Hunk) => hunk.start > 0 && opensSection(hunk) && !base.includes(firstLine(hunk));
+  const rank = (hunk: Hunk) => (addsSection(hunk) ? 2 : 0) + (later.includes(hunk) ? 1 : 0);
+  for (const hunk of [...undo, ...later].sort((a, b) => a.start - b.start || a.end - b.end || rank(a) - rank(b))) {
+    keep(base.slice(at, hunk.start));
+    keep(hunk.lines);
     at = hunk.end;
   }
-  lines.push(...base.slice(at));
-  // A line a later change moved or deleted can slip past the overlap check and be left behind or brought back.
+  keep(base.slice(at));
   if (!reversesExactly(splitLines(before), base, splitLines(current), lines)) return { refused: "serverError.memory.undoChangedAgain" };
   return lines.length && (current || before).endsWith("\n") ? `${lines.join("\n")}\n` : lines.join("\n");
 }
