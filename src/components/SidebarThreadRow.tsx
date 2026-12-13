@@ -113,8 +113,11 @@ export const isWorking = (task: Pick<Task, "activity" | "busy">): boolean => tas
 const isWaitingOnTeammate = (task: Pick<Task, "waitingForTeammates">): boolean =>
   task.waitingForTeammates === true;
 
+const needsPerson = (task: ThreadRowTask, activeId: string) =>
+  task.threadId === activeId || task.activity === "waiting-on-you" || Boolean(task.unread);
+
 const demandsAttention = (task: ThreadRowTask, activeId: string) =>
-  task.threadId === activeId || task.activity === "waiting-on-you" || isWorking(task) || isWaitingOnTeammate(task) || Boolean(task.queued) || Boolean(task.unread);
+  needsPerson(task, activeId) || isWorking(task) || isWaitingOnTeammate(task) || Boolean(task.queued);
 
 export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], mainId?: string): { own: T[]; helpers: T[] } {
   if (query.trim()) return { own: tasks, helpers: [] };
@@ -122,7 +125,7 @@ export function partitionHelperThreads<T extends ThreadRowTask>(tasks: T[], acti
   const helpers: T[] = [];
   for (const task of tasks) {
     const filed = folders.some((folder) => folder.id === task.projectId);
-    const helper = Boolean(task.openedBy) && task.threadId !== mainId && task.pinned !== true && !filed && !demandsAttention(task, activeId) &&
+    const helper = Boolean(task.openedBy) && task.threadId !== mainId && task.pinned !== true && !filed && !(task.openedBy?.helper ? needsPerson : demandsAttention)(task, activeId) &&
       !task.closedBy && !isArchived(task) && !isSnoozed(task);
     (helper ? helpers : own).push(task);
   }
