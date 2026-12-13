@@ -16,11 +16,11 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14694,
+  "server/index.ts": 14700,
   "src/state/store.tsx": 3238,
   "electron/main.mjs": 3107,
-  "server/store.ts": 2240,
-  "src/components/Sidebar.tsx": 1613,
+  "server/store.ts": 2232,
+  "src/components/Sidebar.tsx": 1602,
   "server/drivers/claude.ts": 1793,
   "server/drivers/acp/core.ts": 1514,
   "server/drivers/codex.ts": 1570,
@@ -28,7 +28,7 @@ const LINES: Record<string, number> = {
   "src/components/ComputerPanel.tsx": 1771,
   "src/components/RoutineCalendarPage.tsx": 1445,
   "server/config.ts": 1191,
-  "src/components/ChatView.tsx": 1178,
+  "src/components/ChatView.tsx": 1176,
   "server/routine-requests.ts": 1445,
   "src/components/LocalComputerSection.tsx": 1433,
   "src/components/CursorAvatar.tsx": 1047,

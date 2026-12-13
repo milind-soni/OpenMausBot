@@ -24,6 +24,7 @@ import {
   speechHelperBinary,
   speechHelperBundle,
 } from "./build-speech-helper.mjs";
+import { pageOf } from "./place-page.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(__dirname, "resources", "speech-helper.swift");
@@ -62,7 +63,7 @@ function speechTarget(target) {
       recording: (line) => target.recording?.(line),
     };
   const send = (channel, body) => {
-    if (!target.isDestroyed()) target.webContents.send(channel, body);
+    if (!target.isDestroyed()) pageOf(target).send(channel, body);
   };
   return {
     owner: target,
@@ -71,7 +72,7 @@ function speechTarget(target) {
     replaced: () => {},
     whenGone: (listener) => {
       // Electron: a destroyed BrowserWindow throws when its webContents is read.
-      const contents = target.webContents;
+      const contents = pageOf(target);
       target.on("closed", listener);
       for (const event of PAGE_GONE) contents.on(event, listener);
       return () => {

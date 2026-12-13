@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot } from "@/state/store";
+import type { Bot, Group } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
@@ -24,6 +24,9 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-slash-skills", () => ({ useSlashSkills: () => [] }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => false }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
+vi.mock("./GroupCallView", () => ({ GroupCallButton: () => null }));
+const scheduled = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock("./RoomMessageSchedule", () => ({ RoomMessageSchedule: (props: unknown) => { scheduled.current = props; return createElement("div", { role: "dialog", "data-schedule-fixture": true }); } }));
 // A whole capabilities object: Advanced mode (on whenever a saved draft exists) renders the place chip, which reads
 // host.platform.
 vi.mock("./DesktopCapabilities", async () => {
@@ -105,6 +108,22 @@ describe("native dictation in the real composer", () => {
     expect(input().value).toBe("");
     expect(button(t("composer.dictation.start"))).not.toBeNull();
     expect(container.textContent).not.toContain(t("composer.dictation.failed"));
+  });
+
+  it("stops before the schedule editor opens, so late words cannot change the scheduled message", () => {
+    const room: Group = { id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id], defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [] };
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    restoreComposerDraft(roomDraft, { text: "/schedule Share the plan", attachments: [] });
+    flushSync(() => root.unmount());
+    root = createRoot(container);
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    click(t("composer.dictation.start"));
+    expect(button(t("composer.dictation.stop"))).not.toBeNull();
+    speechStop.mockClear();
+    flushSync(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(speechStop).toHaveBeenCalled();
+    expect(scheduled.current).toMatchObject({ description: "Share the plan" });
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 
   it("also stops on keyboard Send", () => {

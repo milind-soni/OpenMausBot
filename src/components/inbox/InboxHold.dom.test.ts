@@ -19,12 +19,13 @@ vi.mock("../../state/api", () => ({
   }),
 }));
 
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
 import { closeInbox, currentInbox, openInbox, replyToInboxRow, setInboxView } from "@/state/inbox";
 import { setTeamPeople } from "@/state/team-people";
 import { approvalRow, inboxView, messageRow, questionRow, reportRow } from "@/testing/inbox-fixture";
 import type { InboxView } from "../../../shared/inbox";
-import { SidebarInboxRow } from "../SidebarInboxRow";
+import { SidebarInboxButton, SidebarInboxRow } from "../SidebarInboxRow";
 import { InboxPanel } from "./InboxPanel";
 import { READ_AFTER_MS } from "./use-inbox-hold";
 
@@ -60,6 +61,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   vi.useRealTimers();
   vi.restoreAllMocks();
+  setAdvancedMode(false);
 });
 
 describe("reading a line in the inbox", () => {
@@ -89,6 +91,7 @@ describe("reading a line in the inbox", () => {
   });
 
   it("keeps a finished line in its place, muted, once read, until the person picks another", async () => {
+    setAdvancedMode(true);
     openInbox();
     await mount(createElement(InboxPanel));
     const before = listed();
@@ -133,6 +136,7 @@ describe("reading a line in the inbox", () => {
   });
 
   it("shows For you first and Activity after, calm when nothing is for the person", async () => {
+    setAdvancedMode(true);
     openInbox();
     await mount(createElement(InboxPanel));
     const group = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-inbox-group="${name}"] [data-inbox-row]`)].map((row) => row.dataset.inboxRow);
@@ -152,6 +156,26 @@ describe("reading a line in the inbox", () => {
     expect(document.querySelector('[data-inbox-view-count="all"]')?.textContent).toBe("1");
     await act(async () => { setTeamPeople(null); });
   });
+
+  it("says how many things need the person once, and only that group breathes", async () => {
+    openInbox();
+    await mount(createElement(InboxPanel));
+    const headline = () => document.querySelector("[data-inbox-headline]")?.textContent;
+    expect(headline()).toBe("3 things need you");
+    expect(document.querySelector("[data-inbox-tab-chip]"), "the headline is the panel's title").toBeNull();
+    expect(document.querySelector("[data-inbox-panel]")!.textContent).toContain("Open one to answer it in that bot's chat.");
+    expect([...document.querySelectorAll<HTMLElement>("[data-inbox-pulse]")].map((card) => card.dataset.inboxGroup)).toEqual(["for-you"]);
+    expect(document.querySelector('[data-inbox-group="for-you"] h3')?.className, "the group's name is for screen readers").toBe("sr-only");
+
+    await act(async () => { shown(inboxView([approvalRow])); });
+    expect(headline()).toContain("1 thing needs you");
+    await act(async () => { shown(inboxView([reportRow])); });
+    expect(headline()).toBe("All clear");
+    expect(document.querySelector("[data-inbox-caught-up]"), "all clear is said once").toBeNull();
+    await act(async () => { shown(inboxView([])); });
+    expect(document.querySelector("[data-inbox-panel]")!.textContent).toBe("All clearNothing is waiting for you right now.");
+    expect(document.querySelector("[data-inbox-pulse]")).toBeNull();
+  });
 });
 
 describe("the sidebar's Inbox row", () => {
@@ -167,5 +191,18 @@ describe("the sidebar's Inbox row", () => {
     expect(row().hasAttribute("data-inbox-activity")).toBe(true);
     expect(row().getAttribute("aria-label")).toBe("Inbox, new activity");
     expect(row().querySelector(".font-semibold")?.textContent).toBe("Inbox");
+  });
+
+  it("as Simple's round button, lights its icon for new activity instead of a dot", async () => {
+    await mount(createElement(SidebarInboxButton, { className: "size-9 text-ink-secondary", iconSize: 16, running: false }));
+    const button = () => document.querySelector<HTMLElement>("[data-sidebar-inbox]")!;
+    await act(async () => { shown(inboxView([])); });
+    expect(button().classList.contains("text-ink-secondary")).toBe(true);
+
+    await act(async () => { shown(inboxView([reportRow, { ...messageRow, unread: false }])); });
+    expect(button().hasAttribute("data-inbox-activity")).toBe(true);
+    expect(button().classList.contains("text-ink")).toBe(true);
+    expect(button().classList.contains("text-ink-secondary")).toBe(false);
+    expect(button().querySelector(".bg-accent")).toBeNull();
   });
 });
