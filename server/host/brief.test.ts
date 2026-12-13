@@ -259,6 +259,14 @@ describe("the brief", () => {
     expect(s.notified).toHaveLength(2);
   });
 
+  it("opens a Gmail email in the connected Gmail account, not the browser's first one", async () => {
+    const s = setup();
+    await s.brief.active("desktop", "UTC");
+    await s.brief.report({ routine: {} as never, at: s.now(), picked: [{ email: { ...ada, at: s.now() - 5 * MINUTE }, why: "Due Friday.", needsReply: true }], trouble: [] });
+    const opens = widgetActions(s.card()!.widget!.root as WidgetRoot).filter((entry) => entry.action.type === "open_url").map((entry) => [entry.label, entry.action.payload]);
+    expect(opens).toEqual([["Open in Gmail", { url: "https://mail.google.com/mail/?authuser=me%40x.test#all/t1" }]]);
+  });
+
   it("an answer that is not the JSON asked for fails the run and posts nothing", async () => {
     const s = setup();
     await s.brief.active("desktop", "UTC");
