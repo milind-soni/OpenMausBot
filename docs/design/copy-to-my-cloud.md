@@ -237,7 +237,7 @@ What the copy and the move share in the record, and who may rely on what:
 |---|---|---|
 | `sent` | Both | What changed on which side. Never as leave to write |
 | `proof` | `prove`, `agree` | The only leave to write over a part |
-| `theirs` | A copy's plan | Parts to leave and name. A move plans without it |
+| `theirs` | A copy's plan, and a copy holding back what My Cloud's own save would write over (`holdRow`); cleared by any plan that finds both sides the same (`agree`) and by a write of this computer's that My Cloud confirmed, a move's too (`prove`) | Parts to leave and name. A move plans without it |
 | `off` | Both | "You" (the person kept it here): honoured. "Removed": only for something My Cloud does not hold (below) |
 | `created`, `creating` | Both | A bot this send made, whose fields are planned as on My Cloud's defaults; never leave to write (it is read back for proof); a refused creation clears `creating` |
 | `settings` | A copy | Each conversation's settings it sent or found there: sent once |

@@ -1,11 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { itemKey } from "../electron/cloud-send-parts.mjs";
 import { CalendarCallManager } from "./calendar-calls.ts";
 import { automatedBot, importedSkillHash, kindRecord, moveItems, moveKindsRoute, type MoveKindsDeps } from "./cloud-send-kinds.ts";
-import { readImportedSkills } from "./imported-skills.ts";
+import { IMPORTED_SKILLS_DIR, readImportedSkills } from "./imported-skills.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import { installLibrarySkill, readSkillLibraryIndex } from "./skill-library.ts";
 import { WebhookManager } from "./webhooks.ts";
@@ -247,6 +247,14 @@ describe("what a copy takes for new", () => {
     expect("error" in installLibrarySkill({ name: "notes-held", description: "Mine.", instructions: "---\nname: notes-held\ndescription: Mine.\n---\n\nMine.\n", source: "cloud", reviewState: "disabled" })).toBe(false);
     expect(await ask(deps("/data"), "PUT", "", { v: 1, key: "library-skill:notes-held", dataDir: HERE, record: library, absent: true })).toMatchObject({ status: 409, body: { held: true } });
     expect(readSkillLibraryIndex()["notes-held"]).toMatchObject({ description: "Mine.", reviewState: "disabled" });
+    // An imported skill's folder My Cloud holds and does not list (no entry, nothing it can read) is its own too.
+    mkdirSync(join(IMPORTED_SKILLS_DIR, "loose-held"), { recursive: true });
+    writeFileSync(join(IMPORTED_SKILLS_DIR, "loose-held", "notes.md"), "Mine.\n");
+    expect(moveItems(deps("/data"), new Set()).map((item) => item.key)).not.toContain("imported-skill:loose-held");
+    const skill = { name: "loose-held", skillMd: "---\nname: loose-held\ndescription: Here.\n---\n\nHere.\n", files: [],
+      entry: { description: "Here.", source: "claudeCode", root: "~/.claude/skills", origin: "~/.claude/skills/loose-held", label: "Claude Code/loose-held", sha256: "b".repeat(64), warnings: [] } };
+    expect(await ask(deps("/data"), "PUT", "", { v: 1, key: "imported-skill:loose-held", dataDir: HERE, record: skill, absent: true })).toMatchObject({ status: 409, body: { held: true } });
+    expect(readImportedSkills()["loose-held"]).toBeUndefined();
   });
 
   it("a bot is in use once any automation names it: a routine among its bots, a call, a webhook, an app event; the watch as made is not use", () => {
