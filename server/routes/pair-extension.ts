@@ -26,6 +26,8 @@ export interface PairExtensionDeps {
   /** Why this server makes no codes for MausBot here (a hosted workspace), or null. */
   refusal(): string | null;
   serverName(): string;
+  /** What the page calls this server to someone not signed in: never its host name. Unset: serverName. */
+  publicName?(): string;
 }
 
 interface Ask { challenge: string; id: string; installation: string }
@@ -62,7 +64,7 @@ export async function pairExtensionRoute(deps: PairExtensionDeps, req: IncomingM
     const wanted = ask(url.searchParams, deps.extensionOrigins());
     if (!wanted) { page(res, 400, NOT_FROM_MAUSBOT); return true; }
     const session = signedIn(deps, req);
-    if (!session) { page(res, 401, `<h1>Sign in first</h1><p>Sign in to ${name} in this browser, then connect MausBot again.</p><p><a href="/">Open ${name}</a></p>`); return true; }
+    if (!session) { const outsider = escape(deps.publicName?.() ?? deps.serverName()); page(res, 401, `<h1>Sign in first</h1><p>Sign in to ${outsider} in this browser, then connect MausBot again.</p><p><a href="/">Open ${outsider}</a></p>`); return true; }
     const hidden = (field: keyof Ask) => `<input type="hidden" name="${field}" value="${escape(wanted[field])}">`;
     page(res, 200, `<h1>Connect MausBot?</h1><p>MausBot in Chrome will sign in to ${name} as you${session.scopes.includes("admin") ? "" : ", with your access"}. You can remove it in Settings &gt; Devices.</p>
 <form method="post" action="${PAIR_EXTENSION_PATH}">${hidden("challenge")}${hidden("id")}${hidden("installation")}<button name="answer" value="connect">Connect</button><button name="answer" value="cancel">Cancel</button></form>`, wanted.id);
@@ -84,7 +86,7 @@ export async function pairExtensionRoute(deps: PairExtensionDeps, req: IncomingM
   };
   if (form.get("answer") !== "connect") { back("error=denied"); return true; }
   const session = signedIn(deps, req);
-  if (!session) { page(res, 401, `<h1>Sign in first</h1><p>Sign in to ${name} in this browser, then connect MausBot again.</p>`); return true; }
+  if (!session) { page(res, 401, `<h1>Sign in first</h1><p>Sign in to ${escape(deps.publicName?.() ?? deps.serverName())} in this browser, then connect MausBot again.</p>`); return true; }
   if (session.membershipAuthority !== undefined) { page(res, 403, "<h1>Connect MausBot</h1><p>Sign MausBot in through your MausBot account for this place.</p>"); return true; }
   // Security: this page runs before the session gate, so it refuses what the gate would: a computer's link sign-in reaches
   // only the link's routes, and a script's token never renews, so neither may open a MausBot session that does.

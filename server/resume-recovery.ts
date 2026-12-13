@@ -42,15 +42,15 @@ export function recoveryPromptFor(input: RecoveryPromptInput): RecoveryPrompt {
 }
 
 export function rebuiltSessionNotice(engine: string): string {
-  return `${engine} could not reopen this conversation's session, so it went on in a new one started from the chat; results of earlier tool calls did not carry over.`;
+  return `${engine} lost its place in this conversation, so it started again from the chat. It may not remember the results of earlier steps.`;
 }
 
 export function busySessionNotice(engine: string): string {
-  return `${engine} could not reopen this conversation's session because another ${engine} app or process still has it open, so it went on in a new one started from the chat; results of earlier tool calls did not carry over.`;
+  return `Another ${engine} app has this conversation open, so ${engine} started again from the chat. It may not remember the results of earlier steps.`;
 }
 
 export function instructionsOverflowNotice(engine: string): string {
-  return `${engine} moved this conversation to a new session: its accumulated developer instruction blocks were close to the provider's system-prompt limit, so the superseded ones did not carry over.`;
+  return `${engine} started a fresh session for this conversation because its instructions had grown too long. Instructions that were already replaced were not carried over.`;
 }
 
 /** The notice for a session a driver replaced, naming a busy writer ahead of the other rebuild reasons. */

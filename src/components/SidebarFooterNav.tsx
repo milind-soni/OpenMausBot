@@ -1,4 +1,4 @@
-import { AppWindow, FolderOpen, FolderTree, Globe, Puzzle, Rocket, Sparkles, UsersRound, Zap } from "lucide-react";
+import { AppWindow, FolderOpen, FolderTree, Blocks, Globe, Rocket, Sparkles, UsersRound, Zap } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { useAppTriggers } from "@/lib/app-triggers";
@@ -82,12 +82,12 @@ export function SidebarAppsButton() {
         pluginsOpen ? "bg-raised text-accent" : "text-ink-secondary hover:bg-raised/50 hover:text-ink",
       )}
     >
-      <Puzzle size={16} />
+      <Blocks size={16} />
     </button>
   );
 }
 
-/** An unseen failed run of an automation the Automations page lists (the same list, so opening it clears the dot), or an app trigger in trouble. */
+/** An unseen failed run of an automation the Automations page lists (opening the automation, or leaving that page, marks it seen), or an app trigger in trouble. */
 export function useAutomationsNeedYou(): boolean {
   const { routines, webhooks, routineRuns, bots } = useStoreSelector((state) => ({ routines: state.routines, webhooks: state.webhooks, routineRuns: state.routineRuns, bots: state.bots }), sameFields);
   const appTriggers = useAppTriggers();
@@ -156,7 +156,7 @@ export function SidebarFooterNav({
     iconsOnly={iconsOnly}
     rail={rail}
     active={pluginsOpen}
-    icon={(active) => <Puzzle size={iconSize} className={tone(active)} />}
+    icon={(active) => <Blocks size={iconSize} className={tone(active)} />}
     onClick={() => dispatch({ type: "togglePlugins", open: true })}
   />;
   if (rail) return <nav data-tour="tools" aria-label={t("sidebar.tools")} className="flex flex-col items-center gap-0.5">{appsRow}</nav>;
