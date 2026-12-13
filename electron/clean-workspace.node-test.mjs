@@ -259,27 +259,18 @@ test("a Cloud that's gone still brings this computer home from the clean workspa
   assert.equal(w.journal.phase, "back");
 });
 
-test("forgetting the copy reaches the frozen copy only, and never empties the clean workspace", async (t) => {
-  const w = moved(t, { state: ready(), journal: done({ doneAt: 2, version: "0.1.141" }) });
-  await w.clean.enter();
-  writeFileSync(join(w.cleanDir, "made-here.txt"), "mine");
-  await w.main.kick();
-  assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [[w.dataDir, "POST", "/api/move/forget"]]);
-  assert.deepEqual(onClean(w), []);
-  assert.equal(readFileSync(join(w.cleanDir, "made-here.txt"), "utf8"), "mine");
-});
-
-test("forgetting the copy keeps the MCP link's secret only while My Cloud holds that link", async (t) => {
-  for (const [what, handed, keepLink] of [
-    ["no link handed over", null, undefined],
-    ["handed to another Cloud", { v: 1, origin: "https://omb-u-9.fly.dev", url: "https://mcp.test/mcp/move/a", at: Date.now() }, undefined],
-    ["held by My Cloud", { v: 1, origin: CLOUD, url: "https://mcp.test/mcp/move/a", at: Date.now() }, true],
-  ]) {
+test("long after the move, with My Cloud paid for, nothing asks this computer's copy to be deleted, whichever folder's server runs", async (t) => {
+  for (const clean of [false, true]) {
     const w = moved(t, { state: ready(), journal: done({ doneAt: 2, version: "0.1.141" }) });
-    if (handed) writeFileSync(join(w.dataDir, "..", "mcp-link-handed.json"), JSON.stringify(handed));
-    await w.main.kick();
-    const forgot = w.bodies.filter(([route]) => route === "/api/move/forget").map(([, body]) => (body ? JSON.parse(body).keepLink : undefined));
-    assert.deepEqual(forgot, [keepLink], what);
+    if (clean) { await w.clean.enter(); writeFileSync(join(w.cleanDir, "made-here.txt"), "mine"); }
+    writeFileSync(join(w.dataDir, "bots.json"), "[]");
+    for (let pass = 0; pass < 3; pass++) await w.main.kick();
+    assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), []);
+    assert.deepEqual(w.requests.filter(([, method]) => method === "DELETE"), []);
+    assert.equal(w.journal.phase, "done");
+    assert.equal(w.journal.forgot, undefined);
+    assert.equal(existsSync(join(w.dataDir, "bots.json")), true);
+    if (clean) { assert.deepEqual(onClean(w), []); assert.equal(readFileSync(join(w.cleanDir, "made-here.txt"), "utf8"), "mine"); }
   }
 });
 
@@ -418,11 +409,12 @@ test("a named local environment is never forgotten in place of this computer's c
   w.running = workFolder(w);
   await w.main.kick();
   assert.deepEqual(onWork(w), []);
-  assert.equal(w.journal.forgot, undefined, "deleted later, from the copy itself");
-  assert.equal(w.journal.version, "0.1.140", "the top-up waits too");
+  assert.equal(w.journal.forgot, undefined);
+  assert.equal(w.journal.version, "0.1.140", "the top-up waits");
   w.running = w.dataDir;
   await w.main.kick();
-  assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [[w.dataDir, "POST", "/api/move/forget"]]);
+  assert.deepEqual(w.requests.filter(([, , route]) => route === "/api/move/forget"), [], "its own copy is never deleted either");
+  assert.equal(w.journal.forgot, undefined);
 });
 
 test("a workspace opened in the background (together with My Cloud) starts only if it exists, and tells the swap to leave the window alone", async (t) => {

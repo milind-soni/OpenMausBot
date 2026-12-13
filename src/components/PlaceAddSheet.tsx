@@ -169,7 +169,7 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
           className={cn("inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors duration-[120ms] motion-reduce:transition-none",
             selected ? "border-accent/60 bg-accent/10 text-ink" : "border-hairline/40 bg-inset text-ink-secondary hover:border-hairline/70 hover:text-ink")}>
           {peer.found && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />}
-          <span>{peer.found?.label ?? peer.hostName}</span>
+          <span>{peer.found && !peer.found.unnamed ? peer.found.label : peer.hostName}</span>
           {peer.probing && <Loader2 size={11} aria-hidden="true" className="shrink-0 motion-safe:animate-spin text-ink-tertiary" />}
         </button>;
       })}</div>
@@ -196,7 +196,7 @@ export function OwnServerLink({ onBack, onConnected, connect = null, start = nul
     {canProbe && probing && !found && !shownProblem && <p data-connect-checking className="inline-flex items-center gap-1.5 text-[13px] text-ink-secondary">
       <Loader2 size={13} className="animate-spin" aria-hidden="true" />{t("connect.checking")}
     </p>}
-    {found && expect && nameKey(found.label) !== nameKey(expect) && <p data-connect-other-server="" className="flex items-start gap-1.5 text-[13px] leading-[18px] text-ink">
+    {found && expect && !found.unnamed && nameKey(found.label) !== nameKey(expect) && <p data-connect-other-server="" className="flex items-start gap-1.5 text-[13px] leading-[18px] text-ink">
       <CircleAlert size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-warning" />{t("servers.pairAgainOther", { found: found.label, name: expect })}
     </p>}
     <div className="flex flex-wrap items-center gap-2"><button type="submit" data-own-server-connect disabled={busy || !address.trim() || (canProbe && !found)} className="ui-button ui-button-primary inline-flex items-center gap-2">

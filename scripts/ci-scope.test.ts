@@ -197,7 +197,7 @@ describe("CI path scope", () => {
       expect(selectCiScope([file]).checks).toContain("windows-cua");
     });
 
-  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"]])("runs the server's checks for the desktop's %j", (file) => {
+  it.each([["electron/main.mjs"], ["build/icon.icns"], ["electron-builder.yml"], ["index.html"], ["rail.html"], ["point.html"], ["native/pointer/Package.swift"]])("runs the server's checks for the desktop's %j", (file) => {
     expect(selectCiScope([file])).toEqual({ areas: ["desktop"], checks: checks("server") });
   });
 
@@ -371,6 +371,7 @@ describe("CI outputs", () => {
       "server/places/place-servers.e2e.test.ts",
       "server/question-cards.e2e.test.ts",
       "server/recall-memory-layers.e2e.test.ts",
+      "server/self-hosted-member-profile.e2e.test.ts",
       "server/shared-computers.e2e.test.ts",
       "server/shared-computers.gate.test.ts",
       "server/team-move.e2e.test.ts",

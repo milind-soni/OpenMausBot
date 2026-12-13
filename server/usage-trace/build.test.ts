@@ -161,4 +161,72 @@ describe("trace service", () => {
     // routes/usage.ts has already decoded the path segment once, so an id holding a bare percent sign only misses its root.
     expect(await service.detail("worker~100%", T0, () => true)).toBeNull();
   });
+
+  it("redacts a secret the person pasted into the turn before it becomes the trace title", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-title-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    appendFileSync(join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`), JSON.stringify(timed("bot", "bot", "t1", 0, 5_000)) + "\n");
+    const service = createTraceService({
+      dataDir, recorder: { liveTurns: () => [] }, liveBot: () => null, now: () => T0 + 10_000,
+      messages: () => [{ id: "m1", role: "user", kind: "text", text: "why does api_key=sk-ant-oat01-abcdefghijklmnop fail?", at: T0 - 100 }],
+    });
+    const page = await service.list({ from: new Date(T0), to: new Date(T0 + 10_000) }, { offset: 0, limit: 10 }, () => true);
+    expect(page.roots[0]!.title).toContain("«redacted");
+    expect(page.roots[0]!.title).not.toContain("sk-ant-oat01-abcdefghijklmnop");
+  });
+
+  it("a message far longer than any title still redacts, and the work follows the title, not the message", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-title-long-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    appendFileSync(join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`), JSON.stringify(timed("bot", "bot", "t1", 0, 5_000)) + "\n");
+    const key = "sk-ant-oat01-abcdefghijklmnop";
+    const service = createTraceService({
+      dataDir, recorder: { liveTurns: () => [] }, liveBot: () => null, now: () => T0 + 10_000,
+      messages: () => [{ id: "m1", role: "user", kind: "text", text: `why does ${key} fail? ${"x".repeat(900_000)}`, at: T0 - 100 }],
+    });
+    const begin = performance.now();
+    const page = await service.list({ from: new Date(T0), to: new Date(T0 + 10_000) }, { offset: 0, limit: 10 }, () => true);
+    const ms = performance.now() - begin;
+    expect(page.roots[0]!.title).toContain("«redacted");
+    expect(page.roots[0]!.title).not.toContain(key);
+    // Redacting the whole 900 KB body instead would take hundreds of milliseconds; a title only keeps 140 characters.
+    expect(ms).toBeLessThan(100);
+  });
+
+  it("masks a secret the sample cut short, which the whole-text redaction would leave standing", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-title-cut-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    appendFileSync(join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`), JSON.stringify(timed("bot", "bot", "t1", 0, 5_000)) + "\n");
+    // A private key block whose END line falls past the 560-character sample, and a URL password whose `@` does.
+    const keyBody = `MIIEkeybody${"x".repeat(600)}`;
+    const text = `-----BEGIN RSA PRIVATE KEY-----\n${keyBody}\n-----END RSA PRIVATE KEY-----`;
+    const service = createTraceService({
+      dataDir, recorder: { liveTurns: () => [] }, liveBot: () => null, now: () => T0 + 10_000,
+      messages: () => [{ id: "m1", role: "user", kind: "text", text, at: T0 - 100 }],
+    });
+    const page = await service.list({ from: new Date(T0), to: new Date(T0 + 10_000) }, { offset: 0, limit: 10 }, () => true);
+    expect(page.roots[0]!.title).toContain("«redacted");
+    expect(page.roots[0]!.title).not.toContain("MIIEkeybody");
+  });
+
+  it("keeps a title short enough to read while masking a value only the clip would reach", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-trace-title-held-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    appendFileSync(join(dataDir, "usage", `${monthKey(new Date(T0))}.jsonl`), JSON.stringify(timed("bot", "bot", "t1", 0, 5_000)) + "\n");
+    // A saved password the person pasted after a run of spaces: the clip is what brings it into view.
+    const password = "AbCdEf0123456789".repeat(4);
+    const service = createTraceService({
+      dataDir, recorder: { liveTurns: () => [] }, liveBot: () => null, now: () => T0 + 10_000,
+      messages: () => [{ id: "m1", role: "user", kind: "text", text: `Check ${" ".repeat(514)}${password}`, at: T0 - 100 }],
+      heldValues: () => [password],
+    });
+    const page = await service.list({ from: new Date(T0), to: new Date(T0 + 10_000) }, { offset: 0, limit: 10 }, () => true);
+    const title = page.roots[0]!.title;
+    expect(title).not.toContain(password.slice(0, 40));
+    expect(title.length).toBeLessThanOrEqual(140);
+  });
 });
