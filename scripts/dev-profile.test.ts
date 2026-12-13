@@ -1,6 +1,8 @@
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { instanceConfigs } from "../server/config.ts";
 import { assertIsolated, DevProfileError, devConfig, devEnvironment, installedAppFolders, RESERVED_PORTS, resolveDevProfile } from "./dev-profile.ts";
 
 const home = join(homedir(), "fake-home");
@@ -17,6 +19,26 @@ describe("the development profile", () => {
   it("refuses a folder that is, holds or sits inside one the installed app owns", () => {
     for (const dir of [join(home, ".openmausbot"), join(home, ".openmausbot", "dev"), home, join(home, "AppData", "Roaming", "openmausbot")]) {
       expect(() => assertIsolated(profileIn(dir), installed), dir).toThrow(DevProfileError);
+    }
+  });
+
+  it("refuses the native profile folders of Linux and macOS", () => {
+    const native = installedAppFolders(home, join(home, "AppData", "Roaming"), join(home, ".config"));
+    for (const dir of [join(home, ".config", "OpenMausBot"), join(home, "Library", "Application Support", "openmausbot")]) {
+      expect(() => assertIsolated(profileIn(dir), native), dir).toThrow(DevProfileError);
+    }
+  });
+
+  it("refuses a folder that reaches an installed one through a symlink", () => {
+    const base = mkdtempSync(join(tmpdir(), "omb-dev-alias-"));
+    try {
+      const real = join(base, "installed");
+      mkdirSync(real);
+      symlinkSync(real, join(base, "alias"), "junction");
+      expect(() => assertIsolated(profileIn(join(base, "alias", "dev")), [real])).toThrow(DevProfileError);
+      expect(() => assertIsolated(profileIn(join(base, "elsewhere")), [real])).not.toThrow();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
     }
   });
 
@@ -44,9 +66,9 @@ describe("what the development profile runs with", () => {
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
   });
 
-  it("has the fake Claude as its only engine", () => {
-    const instances = (devConfig() as { instances: Record<string, { config: { cli: string } }> }).instances;
-    expect(Object.keys(instances)).toEqual(["claude"]);
-    expect(instances.claude.config.cli).toMatch(/fake-claude-cli\.ts$/);
+  it("has the fake Claude as its only engine once the server has loaded the config", () => {
+    const loaded = instanceConfigs(devConfig() as Parameters<typeof instanceConfigs>[0]);
+    expect(Object.keys(loaded)).toEqual(["fake"]);
+    expect((loaded.fake.config as { cli: string }).cli).toMatch(/fake-claude-cli\.ts$/);
   });
 });

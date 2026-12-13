@@ -1,9 +1,11 @@
 import path from "node:path";
-import { DESKTOP_PORTS } from "./desktop-ports.mjs";
+
+// Kept apart from DESKTOP_PORTS: a benchmark rewrites that list to its own ports.
+const INSTALLED_APP_PORTS = Object.freeze([8799, 18799, 28799]);
 
 /** The port a source checkout's window reads the server on; the installed app's own ports are never one. */
 export function devServerPort(env) {
-  return Number(env.OMB_PORT) || DESKTOP_PORTS[0];
+  return Number(env.OMB_PORT) || INSTALLED_APP_PORTS[0];
 }
 
 /** Why a source checkout must not start, or null: it would share the installed app's profile or server. */
@@ -14,7 +16,7 @@ export function devIsolationProblem({ packaged, userData, appData, serverPort })
   if (installed.some(dir => same(path.resolve(userData), path.resolve(dir)))) {
     return `its profile ${userData} is the installed app's; start it with pnpm dev:desktop`;
   }
-  if (DESKTOP_PORTS.includes(serverPort)) {
+  if (INSTALLED_APP_PORTS.includes(serverPort)) {
     return `port ${serverPort} is the installed app's server; start it with pnpm dev:desktop`;
   }
   return null;

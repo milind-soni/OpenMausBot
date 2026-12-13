@@ -135,7 +135,7 @@ function launch(name, { prime = false, screenshot = false } = {}) {
   };
   const env = {
     ...fixtureEnv(), OMB_BENCH_LAUNCH: JSON.stringify(config), NODE_OPTIONS: `--require ${staged.blocker}`,
-    ...(values.dev ? { ELECTRON_START_URL: `http://127.0.0.1:${DEV_PAGE_PORT}` } : {}),
+    ...(values.dev ? { ELECTRON_START_URL: `http://127.0.0.1:${DEV_PAGE_PORT}`, OMB_PORT: String(BENCH_PORTS[0]) } : {}),
   };
   const args = [staged.entry, "--use-mock-keychain", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost", `--user-data-dir=${paths.userData}`];
   return new Promise((done) => {

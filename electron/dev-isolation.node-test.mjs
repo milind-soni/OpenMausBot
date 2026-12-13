@@ -28,3 +28,7 @@ test("the dev port comes from OMB_PORT and falls back to the installed app's, wh
   assert.equal(devServerPort({ OMB_PORT: "18899" }), 18899);
   assert.equal(devServerPort({}), 8799);
 });
+
+test("a port a benchmark chose for itself is not the installed app's", () => {
+  assert.equal(devIsolationProblem({ ...base, serverPort: 38799 }), null);
+});

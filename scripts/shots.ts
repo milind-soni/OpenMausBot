@@ -50,7 +50,7 @@ export function parseShotsArgs(argv: string[]): ShotsOptions {
     allowPositionals: true,
     options: {
       name: { type: "string" },
-      url: { type: "string", default: "http://127.0.0.1:5299" },
+      url: { type: "string", default: `http://127.0.0.1:${process.env.OMB_DEV_UI_PORT || 5299}` },
       out: { type: "string", default: "shots" },
       wait: { type: "string", default: "#root > *" },
     },

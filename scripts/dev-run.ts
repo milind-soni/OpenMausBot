@@ -15,6 +15,13 @@ function command(target: Target, userData: string): { file: string; args: string
   return { file: electron, args: [ROOT, `--user-data-dir=${userData}`] };
 }
 
+/** Electron on Linux exits at startup without a connection to the display; nothing else of the parent's environment follows. */
+function displayVariables(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (process.platform !== "linux") return {};
+  const names = ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"];
+  return Object.fromEntries(names.filter((name) => parent[name]).map((name) => [name, parent[name]]));
+}
+
 function main(): number | null {
   const target = process.argv[2] as Target | undefined;
   if (!target || !TARGETS.includes(target)) throw new DevProfileError(`usage: dev-run.ts ${TARGETS.join("|")}`);
@@ -36,7 +43,7 @@ function main(): number | null {
     if (staged.status !== 0) return staged.status ?? 1;
   }
   const { file, args } = command(target, profile.userData);
-  const child = spawn(file, args, { cwd: ROOT, env, stdio: "inherit" });
+  const child = spawn(file, args, { cwd: ROOT, env: target === "desktop" ? { ...env, ...displayVariables(process.env) } : env, stdio: "inherit" });
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
   child.on("exit", (code) => process.exit(code ?? 1));
   return null;

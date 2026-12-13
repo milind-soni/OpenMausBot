@@ -1,7 +1,8 @@
 // The development profile: the one place `pnpm dev`, `pnpm dev:server` and `pnpm dev:desktop` get their data folder, home,
 // Electron profile and ports, so none of them can reach the installed app's data or ports.
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verificationServerEnvironment } from "./control-omb.ts";
 
@@ -46,6 +47,22 @@ export function resolveDevProfile(env: NodeJS.ProcessEnv, root = ROOT): DevProfi
   };
 }
 
+/** The path with every symlink in its existing part resolved, so a link into an installed folder cannot hide there. */
+function canonical(path: string): string {
+  const missing: string[] = [];
+  let existing = resolve(path);
+  for (;;) {
+    try {
+      return join(realpathSync(existing), ...missing.reverse());
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return resolve(path);
+      missing.push(existing.slice(parent.length).split(sep).filter(Boolean).join(sep));
+      existing = parent;
+    }
+  }
+}
+
 function overlaps(a: string, b: string): boolean {
   const inside = (parent: string, child: string) => {
     const rel = relative(parent, child);
@@ -54,9 +71,15 @@ function overlaps(a: string, b: string): boolean {
   return inside(a, b) || inside(b, a);
 }
 
-/** The folders the installed app owns: its data, its legacy data and its Electron profile. */
-export function installedAppFolders(home = homedir(), appData = process.env.APPDATA ?? join(home, "AppData", "Roaming")): string[] {
-  return [join(home, ".openmausbot"), join(home, ".opengrokbot"), join(appData, "openmausbot"), join(appData, "OpenMausBot")];
+/** The folders the installed app owns: its data, its legacy data and its Electron profile on each platform. */
+export function installedAppFolders(
+  home = homedir(),
+  appData = process.env.APPDATA ?? join(home, "AppData", "Roaming"),
+  configHome = process.env.XDG_CONFIG_HOME || join(home, ".config"),
+): string[] {
+  const names = ["openmausbot", "OpenMausBot"];
+  const profiles = [appData, configHome, join(home, "Library", "Application Support")].flatMap((base) => names.map((name) => join(base, name)));
+  return [join(home, ".openmausbot"), join(home, ".opengrokbot"), ...profiles];
 }
 
 /** Throws unless every folder and port of the profile is clear of the installed app. */
@@ -64,7 +87,7 @@ export function assertIsolated(profile: DevProfile, installed = installedAppFold
   const own = [profile.dir, profile.dataDir, profile.userData];
   for (const folder of installed) {
     for (const mine of own) {
-      if (overlaps(mine, folder)) {
+      if (overlaps(canonical(mine), canonical(folder))) {
         throw new DevProfileError(`${mine} overlaps ${folder}, which belongs to the installed app; choose another OMB_DEV_PROFILE_DIR`);
       }
     }
@@ -91,6 +114,6 @@ export function devEnvironment(profile: DevProfile, parentEnv: NodeJS.ProcessEnv
 export function devConfig(): Record<string, unknown> {
   return {
     features: { smartSetupChoices: false },
-    instances: { claude: { driver: "claudeAgent", displayName: "Development fake engine", config: { cli: FAKE_CLI } } },
+    instances: { fake: { driver: "claudeAgent", displayName: "Development fake engine", config: { cli: FAKE_CLI } } },
   };
 }
