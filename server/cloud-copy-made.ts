@@ -6,8 +6,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MOVE_BOT_PARTS } from "../electron/cloud-send-parts.mjs";
 import { writeFileAtomic } from "./atomic.ts";
+import { moveBotParts } from "./cloud-send-kinds.ts";
 import { botParts, partHash } from "./cloud-send.ts";
 import type { BotRecord } from "./store.ts";
 
@@ -26,9 +26,7 @@ function read(dataDir: string): Made {
 
 /** Every part of the bot as a copy compares it, picture aside (a bot is made without one). */
 export function madeParts(bot: BotRecord): Record<string, string> {
-  const fields = bot as unknown as Record<string, unknown>;
-  return { ...botParts(bot, () => null), ...Object.fromEntries(Object.entries(MOVE_BOT_PARTS).map(([part, names]) => [part,
-    partHash(names.length === 1 ? fields[names[0]!] : Object.fromEntries(names.map((name) => [name, fields[name]])))])) };
+  return { ...botParts(bot, () => null), ...moveBotParts(bot, partHash) };
 }
 
 export function recordMade(dataDir: string, bot: BotRecord, now = Date.now()): void {
