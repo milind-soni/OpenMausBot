@@ -10,7 +10,7 @@ import { otherOwnClouds } from "./cloud-list.mjs";
 import environments from "./environments.cjs";
 import localOrigin from "./local-origin.cjs";
 import { HOME_SCREEN_PATH, homeOf, installHomeWindowIpc, LOOK_MS, OPEN_MS, placeOf, QUIET_MS, routeOf, SPLASH_TEXT, splashText, TEAM_RENEW_EARLY_MS, TEAM_RENEW_MS, TEAM_RENEW_RETRY_MS, UPDATING_MS } from "./home-window.mjs";
-import { ACCOUNT, ACME, CLIENT, CLIENT_A, CLOUD, connected, done, LOCAL, TEAM, world } from "./fixtures/home-window-world.mjs";
+import { ACCOUNT, ACME, CLIENT, CLIENT_A, CLOUD, connected, done, LOCAL, TEAM, world } from "./fixtures/home-window-world.mjs"; import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 /** Everything already queued runs before this comes back: what the fake clock's callbacks left to flush. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -542,7 +542,7 @@ function pageIpc(overrides = {}) {
       restartNow: async (...args) => { calls.push(["restart-now", ...args]); return "restarting"; } }),
     homeWindow: { homePage: () => false }, ensureManagedDesktop: () => ({ whenRestored: async () => { calls.push(["restored"]); }, state: async () => overrides.organization ?? { status: "signed-out" } }),
     ...overrides,
-  });
+  }); withPlacePage(context);
   vm.runInContext(PAGE_IPC, context);
   return { handlers, calls, context, account, localContents, localFrame, cloudContents, cloudFrame };
 }
@@ -591,7 +591,7 @@ test("main shows the switcher at home only with somewhere else to go: My Cloud a
   const cloud = { id: "c", kind: "remote", name: "My Cloud", origin: CLOUD }, office = { id: "o", kind: "remote", name: "Office", origin: "https://office.example.test" };
   const workspaces = [];
   const context = vm.createContext({ homeWindow: { cloudOrigin: () => CLOUD }, otherPlaces: environments.otherPlaces, environmentsState: { environments: [cloud], activeId: "c" },
-    localProfiles: { places: () => workspaces } });
+    localProfiles: { places: () => workspaces } }); withPlacePage(context);
   vm.runInContext(`${MAIN.slice(start, end)}; this.homeAlone = homeAlone;`, context);
   assert.equal(context.homeAlone(), true, "My Cloud alone: no switcher");
   context.environmentsState = { environments: [cloud, office], activeId: "c" };

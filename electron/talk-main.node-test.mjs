@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createDesktopPrefs } from "./desktop-prefs.mjs";
+import { installPlacePage } from "./place-page.mjs";
 import { installTalk, isTalkPanel } from "./talk-main.mjs";
 import { TALK_LABELS } from "./talk-panel.mjs";
 import { TALK_SHORTCUT_UNAVAILABLE } from "./talk-shortcut.mjs";
@@ -47,6 +48,8 @@ function harness({ packaged = true, appleSpeech = true, windowsSpeech = false, r
   };
   const answer = route => serve(route) ?? new Promise(() => {});
   const guard = kind => (channel, handler) => { h.guards.set(channel, kind); return handler; };
+  // The window a sender belongs to comes from place-page.mjs, as main installs it.
+  installPlacePage({ window: () => null, BrowserWindow: FakeBrowserWindow });
   h.talk = installTalk({
     ipcMain: { handle: (channel, handler) => h.handlers.set(channel, handler) },
     localOnly: guard("localOnly"), localOrHome: guard("localOrHome"), BrowserWindow: FakeBrowserWindow, appleSpeech, windowsSpeech, language, platform: "linux",
