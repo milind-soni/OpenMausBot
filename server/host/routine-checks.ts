@@ -171,6 +171,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   forget(routineId: string): void;
   /** The person's own Gmail address, once a check has read it. */
   address(): string | undefined;
+  /** The Gmail address of the routine whose run has this key. */
+  addressOf(key: string): string | undefined;
   /** The account each app's calls in the run with this key must name; null when it holds no items. */
   accountsOf(key: string): AppAccounts | null;
   /** Those accounts' aliases, which a call may name instead. */
@@ -518,6 +520,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     aliasesOf: (key) => ownerOf(key)?.[1].aliases ?? null,
     inUse: (routineId) => ({ ...state.routines[routineId]?.named }),
     address: () => Object.values(state.routines).find((entry) => entry.address)?.address,
+    addressOf: (key) => { const owner = ownerOf(key); return owner ? state.routines[owner[0]]?.address : undefined; },
     pendingKeys: () => Object.values(state.routines).flatMap((entry) => Object.keys(entry.pending ?? {})),
     forget(routineId) {
       if (!state.routines[routineId]) return;
