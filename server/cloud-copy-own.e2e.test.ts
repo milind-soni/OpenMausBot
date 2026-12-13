@@ -4,7 +4,8 @@
 // arrival and was then changed there; a routine of two bots, one of them nobody wrote to; a conversation setting cleared
 // there; a move of another account the Admin paused. Disposable homes; no network.
 import { randomBytes } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
@@ -26,7 +27,7 @@ async function copyNow(): Promise<Done> {
   await expect.poll(() => fx.copy.state().running, { timeout: 240_000, interval: 250 }).toBe(false);
   return fx.copy.view() as Done;
 }
-type Bot = { id: string; threadId: string; soul?: string; title?: string };
+type Bot = { id: string; threadId: string; soul?: string; title?: string; hidden?: boolean; approvalMode?: string };
 const botOn = async (side: Side, id: string) => ((await side("GET", "/api/bots")).body.bots as Bot[]).find((bot) => bot.id === id);
 /** My Cloud's login of this key holds this password: by its fingerprint, so no secret is read back. */
 async function holds(key: string, password: string) {
@@ -60,6 +61,60 @@ it("a login of an account My Cloud keeps to one host is left as My Cloud's, name
   expect(again, fx.logs()).toMatchObject({ phase: "done" });
   expect(await holds(there, "CLOUD-PW-2")).toBe(true);
   expect(again.theirs).toContain("app.example.test");
+}, hostTimeout(600_000));
+
+it("a login with a username of 500 characters is seen like any other: My Cloud's own of its account stays and is named", async () => {
+  const { local, onCloud } = fx;
+  const user = `u${"x".repeat(499)}`;
+  expect((await local("POST", "/api/logins", { site: "ex3.test", username: user, password: "H-C" })).status).toBe(201);
+  expect((await onCloud("POST", "/api/logins", { site: "app.ex3.test", username: user, password: "C-C", exactHost: true })).status).toBe(201);
+  const there = `login:ex3.test|${user}|app.ex3.test`;
+  expect(await holds(there, "C-C")).toBe(true);
+  const done = await copyNow();
+  expect(done, fx.logs()).toMatchObject({ phase: "done" });
+  expect(await holds(there, "C-C"), "My Cloud's password is still its own").toBe(true);
+  expect(done.theirs, "named by this computer's login").toContain("ex3.test");
+  expect(done.left.map((entry) => entry.label)).not.toContain("ex3.test");
+}, hostTimeout(600_000));
+
+/** A copy with the app killed the moment it asks My Cloud for `id` back: nothing after is done, and what the app kept is
+ * what it had saved by then; then the app is opened again. */
+async function killedAtReadBack(id: string) {
+  const record = join(fx.root, "cloud-send.json");
+  let saved: string | null = null;
+  fx.intercept = (url) => {
+    if (saved !== null) throw new TypeError("fetch failed");
+    if (new URL(url).searchParams.get("item") !== `bot:${id}`) return null;
+    saved = readFileSync(record, "utf8");
+    throw new TypeError("fetch failed");
+  };
+  try { await copyNow(); } finally { fx.intercept = null; }
+  expect(saved, "it was made and then asked for").not.toBeNull();
+  writeFileSync(record, saved!);
+  await fx.relaunch({ kill: false });
+}
+
+it("the app killed between making a bot on My Cloud and reading it back: the bot waits archived and asking first, and the next copy completes it, leaving what was changed there", async () => {
+  const { local, onCloud } = fx;
+  const cut = (await local("POST", "/api/bots", { name: "Cut" })).body.bot as Bot;
+  expect((await local("PATCH", `/api/bots/${cut.id}`, { soul: "Cut, written here.", title: "Helper", approvalMode: "edits" })).status).toBe(200);
+  await killedAtReadBack(cut.id);
+  expect(await botOn(onCloud, cut.id), "made archived, asking before it acts, empty").toMatchObject({ hidden: true, approvalMode: "ask" });
+  expect((await botOn(onCloud, cut.id))?.soul ?? "").toBe("");
+  const done = await copyNow();
+  expect(done, fx.logs()).toMatchObject({ phase: "done", left: [] });
+  expect(await botOn(onCloud, cut.id), "completed").toMatchObject({ soul: "Cut, written here.", title: "Helper", approvalMode: "edits" });
+  expect((await botOn(onCloud, cut.id))?.hidden ?? false, "and shown").toBe(false);
+  expect(done.theirs).not.toContain("Cut");
+
+  const edited = (await local("POST", "/api/bots", { name: "Edited" })).body.bot as Bot;
+  expect((await local("PATCH", `/api/bots/${edited.id}`, { soul: "Edited, written here.", title: "Helper" })).status).toBe(200);
+  await killedAtReadBack(edited.id);
+  expect((await onCloud("PATCH", `/api/bots/${edited.id}`, { title: "Set on My Cloud." })).status).toBe(200);
+  const again = await copyNow();
+  expect(again, fx.logs()).toMatchObject({ phase: "done" });
+  expect(await botOn(onCloud, edited.id), "what nobody changed there arrives; what was changed there stays").toMatchObject({ soul: "Edited, written here.", title: "Set on My Cloud." });
+  expect(again.theirs).toContain("Edited");
 }, hostTimeout(600_000));
 
 it("a bot's field My Cloud did not take on its first arrival goes on the next copy, unless it was changed there since: then it stays and is named", async () => {

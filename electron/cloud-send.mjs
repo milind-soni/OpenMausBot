@@ -19,6 +19,7 @@ import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { createCredentialSends } from "./cloud-send-credentials.mjs";
+import { createMadeProof } from "./cloud-send-made.mjs";
 import { moveCheck, patientSession, rowIdChunks, unanswered } from "./cloud-send-check.mjs";
 import { addCounts, countsOf, parseSendState } from "./cloud-send-state.mjs";
 import nativeText from "./native-text.cjs";
@@ -221,6 +222,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     return { ok: response.ok, status: response.status };
   }
   const { sendLogin, sendSecret, sendOnePassword } = createCredentialSends({ handoff, refusedError, CloudSendError, sentence, done: (...args) => done(...args) });
+  // A bot a send made there is read back for proof of what it was made with, and a copy completes it later (cloud-send-made.mjs).
+  const { madeAs, completeMade } = createMadeProof({ entry, persist, scoped, parse: parseSendSummary });
   const kinds = createMoveKinds({ localJson, localBytes, localSend, entry, persist, refusal, space, scoped,
     progress: (value) => { progress = value; publish(); } });
 
@@ -376,6 +379,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
       }
       settleCreating(origin, theirs);
+      if (job.copy) await completeMade(session, origin, mine, theirs, move);
       const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy });
       if (job.copy && holdSameAccount(planned, entry(origin), mine, theirs)) persist();
       // What My Cloud's summary did not let this computer read is never taken for something it lacks.
@@ -652,14 +656,6 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     persist();
   }
 
-  /** A bot this send just made, read back before it is filled: what My Cloud made it with is proof (cloud-send-parts.mjs
-   * guardCopy), so a field that does not arrive now and is changed there later stays My Cloud's. A Cloud that does not
-   * answer for a bot nobody used gives none: such a field is then left and named, never written blind. */
-  async function madeAs(ctx, key) {
-    const answer = await ctx.session.call("GET", scoped(`/api/cloud-send?item=${encodeURIComponent(key)}${ctx.move ? "&move=1" : ""}`)).catch(() => null);
-    const made = answer?.ok ? parseSendSummary(answer.body)?.items.find((item) => item.key === key) : null;
-    if (made) { prove(entry(ctx.origin), null, made, made, Object.keys(made.parts)); persist(); }
-  }
   const done = (ctx, key, parts = null, keepCreated = false) => { ctx.sentKeys.add(key); if (parts) ctx.sentParts[key] = parts; if (keepCreated) ctx.keepCreated.add(key); };
   /** A bot this send made on My Cloud: its fields go whatever My Cloud's defaults are, until they are recorded, and it
    * counts as sent before, so one removed there before then stays removed. */
@@ -742,6 +738,9 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     // Kept before asking: a send cut short while My Cloud makes the bot still knows the bot is its own (settleCreating).
     entry(ctx.origin).creating[row.key] = true;
     persist();
+    // A copy has My Cloud make it archived and asking before it acts, never wider than here, until its fields arrive; and
+    // keep what it was made with (server/cloud-copy-made.ts). An older Cloud takes the narrowest access alone.
+    if (ctx.copy) Object.assign(base, { copied: true, settings: { approvalMode: "ask" } });
     let created = await ctx.session.call("POST", "/api/bots", { ...base, ...(model ? { modelSelection: model, requireAvailableModel: true } : {}) });
     let modelKept = Boolean(model) && created.ok;
     if (!created.ok && model && created.status === 400) {
@@ -756,7 +755,10 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     await madeAs(ctx, row.key);
     const parts = Object.keys(BOT_PARTS).filter((part) => part !== "name" && (part !== "model" || modelKept));
     const retry = new Set(), refused = await patchBot(ctx, bot, parts, retry);
-    if (ctx.move) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, Object.keys(MOVE_BOT_PARTS), true));
+    // Kept archived while a field waits to go, so it is never shown half there; it is shown once the rest arrives.
+    const waits = ctx.copy && retry.size > 0;
+    if (waits) retry.add("archived");
+    if (ctx.move) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, Object.keys(MOVE_BOT_PARTS).filter((part) => !(waits && part === "archived")), true));
     const picture = await sendPicture(ctx, bot, retry);
     if (picture) refused[PICTURE_PART] = picture;
     const accepted = retry.size ? Object.keys(ctx.localItems.get(row.key)?.parts ?? {}).filter((part) => !retry.has(part)) : null; // the parts to retry stay to send
@@ -778,7 +780,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const parts = row.parts ?? [];
     const fields = parts.filter((part) => part !== PICTURE_PART && !MOVE_BOT_PARTS[part]);
     const retry = new Set(), refused = fields.length ? await patchBot(ctx, bot, fields, retry) : {};
-    const moveParts = ctx.move ? parts.filter((part) => MOVE_BOT_PARTS[part]) : [];
+    if (ctx.copy && retry.size && parts.includes("archived")) retry.add("archived"); // shown once the rest arrives
+    const moveParts = ctx.move ? parts.filter((part) => MOVE_BOT_PARTS[part] && !retry.has(part)) : [];
     // A bot an earlier send made here and was cut short on is still arriving (`created`, until its fields are recorded).
     if (moveParts.length) Object.assign(refused, await kinds.sendBotFields(ctx, bot.id, moveParts, entry(ctx.origin).created[row.key] === true));
     if (parts.includes(PICTURE_PART)) { const picture = await sendPicture(ctx, bot, retry); if (picture) refused[PICTURE_PART] = picture; }

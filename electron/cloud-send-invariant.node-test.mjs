@@ -67,7 +67,7 @@ const FAULTS = ["408", "429", "503", "no answer", "answer lost", "app killed"];
  */
 function world(seed, { preset = null, only = null, older = false } = {}) {
   const rng = random(seed);
-  const here = new Map(), cloud = new Map(), owner = new Map(), unsure = new Set(), wrote = [], made = new Set(), known = new Set(), glimpsed = new Set(), deleted = new Set(), unlisted = new Set(), hidden = new Set(), blind = new Set();
+  const here = new Map(), cloud = new Map(), owner = new Map(), madeWith = new Map(), unsure = new Set(), wrote = [], made = new Set(), known = new Set(), glimpsed = new Set(), deleted = new Set(), unlisted = new Set(), hidden = new Set(), blind = new Set();
   const steps = [], faults = [];
   let mode = null, edits = 0, calls = 0, fault = null, dead = false, readback = null, outcome = null, hook = null, killAt = null;
   /** When each side last changed a routine's definition: a move takes the one changed last. */
@@ -133,7 +133,8 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
       if (!query.has("item")) looked(query.get("move") === "1");
       const one = query.get("item");
       const all = summary(cloud, hashThere, { move: query.get("move") === "1", keep: one && !older && kindOf(one) === "bot" ? one : null });
-      return reply(200, one ? { ...all, items: all.items.filter((entry) => entry.key === one) } : all);
+      // A bot a copy had it make is answered with what it was made with.
+      return reply(200, one ? { ...all, items: all.items.filter((entry) => entry.key === one).map((entry) => (madeWith.has(one) && !older ? { ...entry, made: madeWith.get(one) } : entry)) } : all);
     }
     if (method === "GET" && route === "/api/bots?messages=0") {
       // Its list of bots tells this computer of one the summary leaves out, too.
@@ -154,7 +155,10 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     if (method === "GET") return reply(200, {});
     if (method === "POST" && route === "/api/bots") {
       if (!make(itemKey.bot(body.id), "POST /api/bots")) return reply(409, { error: "a bot with this id is already here" });
-      blind.add(itemKey.bot(body.id));
+      // A newer Cloud keeps what it made the bot with for a copy; an older one keeps nothing, so until the send reads the
+      // bot back nothing proves it.
+      if (body.copied === true && !older) madeWith.set(itemKey.bot(body.id), Object.fromEntries(PARTS.bot.map((part) => [part, EMPTY])));
+      else blind.add(itemKey.bot(body.id));
       unlisted.add(itemKey.bot(body.id)); // nobody used it yet: My Cloud's summary leaves it out
       readback = itemKey.bot(body.id);
       return reply(201, { bot: { id: body.id } });
@@ -529,6 +533,31 @@ test("a copy the app was killed in, between making a bot and filling it, leaves 
     assert.equal(w.cloud.get("bot:fresh").soul, edited ? "Fresh, written on My Cloud." : "Fresh, written here.");
     assert.equal(w.cloud.get("bot:fresh").title, "t");
     if (edited) assert.ok(theirs(w).includes("fresh"), "named");
+  }
+});
+
+test("the app killed between making a bot and reading it back: a newer My Cloud's record of what it made completes it; an older one's is left and named; deleted there, it stays deleted", async () => {
+  for (const [older, edited, deleted] of [[false, false, false], [false, true, false], [true, false, false], [false, false, true]]) {
+    const w = world(6, { older });
+    w.add(w.here, "bot:fresh", { soul: "Fresh, written here.", title: "t" });
+    w.killAt = (method, route) => method === "GET" && route.startsWith(`/api/cloud-send?item=${encodeURIComponent("bot:fresh")}`);
+    await w.step("copy");
+    assert.deepEqual(w.cloud.get("bot:fresh"), { soul: "", title: "", description: "" }, "made, never read back nor filled");
+    if (edited) w.cloud.get("bot:fresh").title = "Set on My Cloud.";
+    if (deleted) { w.cloud.delete("bot:fresh"); }
+    await w.step("copy");
+    await w.step("copy");
+    const label = `${older ? "older" : "newer"}${edited ? ", edited there" : ""}${deleted ? ", deleted there" : ""}`;
+    if (deleted) { assert.ok(!w.cloud.has("bot:fresh"), `${label}: not made again`); continue; }
+    const there = w.cloud.get("bot:fresh");
+    if (older) {
+      assert.equal(there.soul, "", `${label}: nothing proves what it holds`);
+      assert.ok(theirs(w).includes("fresh"), `${label}: named`);
+    } else {
+      assert.equal(there.soul, "Fresh, written here.", `${label}: completed`);
+      assert.equal(there.title, edited ? "Set on My Cloud." : "t", label);
+      if (edited) assert.ok(theirs(w).includes("fresh"), `${label}: the field changed there is named`);
+    }
   }
 });
 

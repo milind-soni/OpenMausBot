@@ -320,14 +320,14 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
   if (!parsed.success) refuse(400, "send the bot's fields as this computer holds them");
   const fields = parsed.data!;
   // In a copy that leaves the Chief, this place's own MausBot stays the MausBot too, used or not.
-  let ownStays = false;
+  let ownStays = false, crowned = false;
   if (source.copy) {
     // A copy never changes which bot is this place's Chief or what the Chief manages. The one exception: the other
     // computer's own MausBot, arriving for the first time at a place where nothing was ever done (placeUntouched),
     // takes the role from the bot this place made for itself. It becomes the MausBot here too, and the unused one is
     // archived below, as in a move. Wherever anything was done here, the Chief stays.
     const takes = source.first === true && Boolean(fields.defaultBot) && !keptDefaultBot(deps.store, id) && placeUntouched(deps, id, source.bringing ?? [], source.owns === true);
-    if (takes) fields.chiefOfStaff = true;
+    if (takes) { fields.chiefOfStaff = true; crowned = true; }
     else { delete fields.chiefOfStaff; delete fields.managedSections; }
     ownStays = !takes;
   }
@@ -351,7 +351,8 @@ function applyBotFields(deps: MoveKindsDeps, id: string, raw: unknown, source: A
     patch.assignedSkills = fields.assignedSkills ? fields.assignedSkills.filter((name) => library[name]) : undefined;
   }
   if (Object.hasOwn(fields, "chiefOfStaff") && fields.chiefOfStaff !== true) patch.chiefOfStaff = fields.chiefOfStaff ?? undefined;
-  if (fields.chiefOfStaff === true) delete patch.hidden;
+  // The Chief is never archived; one a copy made (archived until filled) is shown as it takes the role.
+  if (fields.chiefOfStaff === true) { if (crowned) patch.hidden = undefined; else delete patch.hidden; }
   // A bot coming back here (bot-moves.ts) stays hidden until it arrived: its archived switch waits on its hold till then.
   // It never takes this place's Chief's crown or MausBot mark: those stay where they are (a Chief does not move back).
   const coming = (bot.movedTo as { back?: true } | undefined)?.back === true;
