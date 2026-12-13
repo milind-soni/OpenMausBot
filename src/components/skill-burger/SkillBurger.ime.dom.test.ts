@@ -92,45 +92,52 @@ afterEach(() => {
 });
 
 describe("skill-burger IME composition guards", () => {
-  it("keeps the SkillBurger summary input open during IME Enter/Escape and commits on plain Enter", async () => {
-    await act(async () => {
-      root.render(createElement(SkillBurgerSlot, {
-        botId: "scout",
-        threadId: "t1",
-        busy: false,
-        canWrite: true,
-        messages: [ask, step("m1", "GOOGLESHEETS_BATCH_GET"), step("m2", "GMAIL_SEND_EMAIL")],
-        liveTools: new Set<string>(),
-        transcriptKey: "scout:t1",
-      }));
-    });
-    const summaryButton = [...host.querySelectorAll("button")].find((node) => node.textContent?.includes("Email the sales sheet to Priya"))!;
-    await act(async () => summaryButton.click());
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Edit what this skill does"]')!;
-
-    for (const ev of [
-      composingKeyEvent("Enter", { isComposing: true }),
-      composingKeyEvent("Enter", { keyCode: 229 }),
-      composingKeyEvent("Escape", { isComposing: true }),
-      composingKeyEvent("Escape", { keyCode: 229 }),
-    ]) {
+  it("keeps the SkillBurger summary input open during IME Enter/Escape, stops composing Escape propagation, and commits on plain Enter", async () => {
+    const documentKeydown = vi.fn();
+    document.addEventListener("keydown", documentKeydown);
+    try {
       await act(async () => {
-        input.dispatchEvent(ev);
+        root.render(createElement(SkillBurgerSlot, {
+          botId: "scout",
+          threadId: "t1",
+          busy: false,
+          canWrite: true,
+          messages: [ask, step("m1", "GOOGLESHEETS_BATCH_GET"), step("m2", "GMAIL_SEND_EMAIL")],
+          liveTools: new Set<string>(),
+          transcriptKey: "scout:t1",
+        }));
       });
-      expect(ev.defaultPrevented).toBe(false);
-      expect(host.querySelector('input[aria-label="Edit what this skill does"]')).not.toBeNull();
-    }
+      const summaryButton = [...host.querySelectorAll("button")].find((node) => node.textContent?.includes("Email the sales sheet to Priya"))!;
+      await act(async () => summaryButton.click());
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="Edit what this skill does"]')!;
 
-    await act(async () => {
-      setInputValue(input, "Updated sales email");
-    });
-    const commitEv = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-    await act(async () => {
-      input.dispatchEvent(commitEv);
-    });
-    expect(commitEv.defaultPrevented).toBe(true);
-    expect(host.querySelector('input[aria-label="Edit what this skill does"]')).toBeNull();
-    expect(host.textContent).toContain("Updated sales email");
+      for (const ev of [
+        composingKeyEvent("Enter", { isComposing: true }),
+        composingKeyEvent("Enter", { keyCode: 229 }),
+        composingKeyEvent("Escape", { isComposing: true }),
+        composingKeyEvent("Escape", { keyCode: 229 }),
+      ]) {
+        await act(async () => {
+          input.dispatchEvent(ev);
+        });
+        expect(ev.defaultPrevented).toBe(false);
+        expect(host.querySelector('input[aria-label="Edit what this skill does"]')).not.toBeNull();
+      }
+      expect(documentKeydown).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        setInputValue(input, "Updated sales email");
+      });
+      const commitEv = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      await act(async () => {
+        input.dispatchEvent(commitEv);
+      });
+      expect(commitEv.defaultPrevented).toBe(true);
+      expect(host.querySelector('input[aria-label="Edit what this skill does"]')).toBeNull();
+      expect(host.textContent).toContain("Updated sales email");
+    } finally {
+      document.removeEventListener("keydown", documentKeydown);
+    }
   });
 
   it("keeps DraftInputs open during IME Enter/Escape and closes on plain Enter", async () => {

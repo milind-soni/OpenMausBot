@@ -108,7 +108,10 @@ export function SkillBurger({ run, layers, draft, summary: initialSummary, canSa
     if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) endEdit(true);
   };
   const editKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (imeComposing(event.nativeEvent)) return;
+    if (imeComposing(event.nativeEvent)) {
+      if (event.key === "Escape") event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter") { event.preventDefault(); endEdit(true); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); endEdit(false); }
   };
