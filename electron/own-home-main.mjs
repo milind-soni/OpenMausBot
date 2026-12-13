@@ -284,6 +284,9 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       if (!who?.signedIn) throw new Error(t("native.home.signedOut", { name: place.name }));
       if (!who.own) throw new Error(t("native.home.personalServerOnly", { name: place.name }));
       if (!who.takesMove || !who.environmentId) throw new Error(t("native.home.updateServer", { name: place.name }));
+      // A run from before Use this computer instead ends first, so it can't write its journal for the server chosen now.
+      if (home.busy()) await home.kick();
+      if (moving() || chosen()) throw new Error(t("native.home.alreadyMoving"));
       choice.write({ v: 1, id: place.id, origin: place.origin, environmentId: who.environmentId, name: place.name, at: now() });
       onChange();
       void kick().catch((error) => log(`own home: ${error?.message ?? error}`));

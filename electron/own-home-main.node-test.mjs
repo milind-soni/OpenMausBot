@@ -380,3 +380,41 @@ test("a run that started while Use this computer instead was opening the copy ca
   assert.equal(journal.read(), null, "the run's late write is let go of, so Make my home is offered again");
   own.close();
 });
+
+test("a server chosen while a run from before Use this computer instead is still in flight waits for that run, so its journal is never written for the new server", async () => {
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const writes = [];
+  const journal = memory({ v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+  const recorded = { read: () => journal.read(), write: (value) => { writes.push(value); journal.write(value); } };
+  const gate = () => { let open; const shut = new Promise((resolve) => { open = resolve; }); return { shut, open }; };
+  const opening = gate(), sending = gate();
+  let sendAsked = false;
+  const localRequest = async (route, init) => {
+    const method = init?.method ?? "GET";
+    if (route === "/api/move/freeze" && method === "DELETE") { await opening.shut; return Response.json({}); }
+    if (route === "/api/move/freeze") return new Response("", { status: 503 });
+    sendAsked = true;
+    await sending.shut;
+    return new Response("", { status: 503 });
+  };
+  const own = installOwnHome({
+    localRequest, fetch: servers({ [family.origin]: { own: true } }).fetch, environments: () => [garage, family], handoff: async () => ({}),
+    journal: recorded, choice: memory(kept), sendState: memory(), cloudJournal: () => null, version: "0.1.152", now: () => 5_000,
+  });
+  const usingHere = own.useHere();
+  const worker = own.kick();
+  for (let i = 0; i < 100 && !sendAsked; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sendAsked, "the run is in flight");
+  opening.open();
+  assert.equal(await usingHere, true);
+  const starting = own.start("f");
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  sending.open();
+  assert.deepEqual(await starting, { started: true });
+  await worker;
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(own.chosen()?.id, "f");
+  assert.deepEqual(writes.filter((value) => value?.cloud?.origin === garage.origin), [], "the old run's journal never comes back once the new server is chosen");
+  own.close();
+});
