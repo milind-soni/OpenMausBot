@@ -126,6 +126,25 @@ const renderBreakdown = (data: UsageInsights, metric: "cost" | "tokens" = "cost"
 });
 
 describe("Spending Overview plan vs billed separation", () => {
+  it("shows local model estimates as local and not billed, never as plan value", () => {
+    const data = baseInsights(
+      [modelEntry({ key: "model:openai-compat/qwen-local", label: "qwen-local", costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0 })],
+      { costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0 },
+    );
+    renderOverview(data, "cost");
+    const hero = host.querySelector('[data-testid="insight-hero"]')!;
+    expect(hero.querySelectorAll("span")[1]?.textContent).toBe("$0");
+    expect(hero.textContent).toContain("$0.40 estimated local model value · not billed");
+    expect(hero.textContent).not.toContain("on your plans");
+    expect(host.textContent).toContain("Local · not billed");
+    expect(host.textContent).toContain("Includes estimated local model value");
+
+    renderBreakdown(data, "cost");
+    expect(host.textContent).toContain("$0");
+    expect(host.textContent).toContain("$0.40 local · not billed");
+    expect(host.textContent).not.toContain("on plan");
+  });
+
   it("headlines $0.00 billed and labels subscription usage as estimated plan value", () => {
     const data = baseInsights(
       [modelEntry({ costUsd: 2.78, billedCostUsd: 0, planCostUsd: 2.78 })],

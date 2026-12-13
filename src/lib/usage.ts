@@ -137,8 +137,9 @@ export function usageChip(u: TaskUsage): string {
   return t("chat.usage.inputShort", { tokens: formatTokens(u.input) });
 }
 
-export function costCaption(billing: "metered" | "subscription" | undefined): string {
+export function costCaption(billing: "metered" | "subscription" | "local" | undefined): string {
   if (billing === "subscription") return t("chat.usage.captionSubscription");
+  if (billing === "local") return t("chat.usage.captionLocal");
   if (billing === "metered") return t("chat.usage.captionMetered");
   return t("chat.usage.captionEngine");
 }

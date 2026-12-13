@@ -491,7 +491,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
       ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
-      billing: "metered",
+      billing: servesLocalModel(config) ? "local" : "metered",
       includeUsageInCompleted: true,
       retryScale: Number(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ?? "1"),
       nativeLog: {

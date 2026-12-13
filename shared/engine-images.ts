@@ -11,7 +11,7 @@ export interface EngineImageFacts {
     /** The in-app "Continue with ChatGPT" plan sign-in, not Codex's own login. */
     chatgptPlan?: boolean;
     account?: { method?: "login" | "api-key" | "token" };
-    billing?: "metered" | "subscription";
+    billing?: "metered" | "subscription" | "local";
   };
 }
 

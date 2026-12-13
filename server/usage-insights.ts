@@ -75,7 +75,9 @@ function totalsOf(
     if (cost === null) totals.unpriced += 1;
     else {
       totals.costUsd = (totals.costUsd ?? 0) + cost;
-      if (isPlan(row)) {
+      if (row.billing === "local") {
+        totals.billedCostUsd ??= 0;
+      } else if (isPlan(row)) {
         totals.planCostUsd = (totals.planCostUsd ?? 0) + cost;
         totals.billedCostUsd ??= 0;
       } else {
@@ -110,7 +112,9 @@ function entries(
     const cost = price(row.costUsd);
     if (cost !== null) {
       entry.costUsd = (entry.costUsd ?? 0) + cost;
-      if (isPlan(row)) {
+      if (row.billing === "local") {
+        entry.billedCostUsd ??= 0;
+      } else if (isPlan(row)) {
         entry.planCostUsd = (entry.planCostUsd ?? 0) + cost;
         entry.billedCostUsd ??= 0;
       } else {
@@ -161,7 +165,8 @@ export function summarizeInsights(
     if (cost === null) day.unpriced += 1;
     else {
       day.costUsd += cost;
-      if (isPlan(row)) day.planCostUsd = (day.planCostUsd ?? 0) + cost;
+      if (row.billing === "local") day.billedCostUsd ??= 0;
+      else if (isPlan(row)) day.planCostUsd = (day.planCostUsd ?? 0) + cost;
       else day.billedCostUsd = (day.billedCostUsd ?? 0) + cost;
     }
     if (failed(row)) day.errors += 1;

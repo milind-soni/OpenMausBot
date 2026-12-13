@@ -129,6 +129,7 @@ describe("usage formatting", () => {
 
   it("captions cost by billing", () => {
     expect(costCaption("subscription")).toMatch(/not billed/);
+    expect(costCaption("local")).toMatch(/local model, not billed/);
     expect(costCaption("metered")).toMatch(/API key/);
     expect(costCaption(undefined)).toMatch(/reported/);
   });

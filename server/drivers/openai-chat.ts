@@ -111,7 +111,7 @@ interface RuntimeOptions<Config> {
   /** Cerebras rejects `reasoning_content` and takes `reasoning`. */ reasoningReplayField?: "reasoning_content" | "reasoning";
   /** Sent on reasoning-off by a provider with no `reasoning_effort: "none"`: its own switch, or `{}`. Unset sends "none". */ reasoningOffBody?: (model: string) => Record<string, unknown>;
   contentText?: (content: unknown) => string;
-  billing?: "metered";
+  billing?: "metered" | "local";
   includeUsageInCompleted?: boolean;
   noBodyError?: string;
   retryScale?: number;

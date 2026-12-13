@@ -70,6 +70,21 @@ describe("summarizeInsights", () => {
       planCostUsd: 0,
     });
   });
+
+  it("keeps local token and cache totals while excluding local estimates from billed and plan spend", () => {
+    const local = summarizeInsights([
+      row("2026-11-03T10:00:00Z", { instanceId: "qwen", driverKind: "openai-compat", model: "qwen-local", billing: "local", costUsd: 0.4 }),
+      row("2026-11-03T11:00:00Z", { instanceId: "hosted", driverKind: "openai-compat", model: "hosted", billing: "metered", costUsd: 0.6 }),
+      row("2026-11-03T12:00:00Z", { instanceId: "claude", billing: "subscription", costUsd: 0.2 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC", () => true);
+    expect(local.totals).toMatchObject({ turns: 3, input: 1_800, cachedInput: 1_200, output: 600, costUsd: 1.2, billedCostUsd: 0.6, planCostUsd: 0.2 });
+    expect(local.models.find((entry) => entry.label === "qwen-local")).toMatchObject({
+      turns: 1, input: 600, cachedInput: 400, output: 200, costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0,
+    });
+    expect(local.buckets[10]).toMatchObject({ costUsd: 0.4, billedCostUsd: 0, planCostUsd: 0 });
+    expect(local.buckets[11]).toMatchObject({ costUsd: 0.6, billedCostUsd: 0.6, planCostUsd: 0 });
+    expect(local.buckets[12]).toMatchObject({ costUsd: 0.2, billedCostUsd: 0, planCostUsd: 0.2 });
+  });
 });
 
 describe("insight helpers", () => {

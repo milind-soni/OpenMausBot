@@ -1383,6 +1383,24 @@ it("openai-compat preserves an explicit tools-off connection and rejects ambiguo
 });
 
 describe("a server marked local", () => {
+  it.each([
+    ["loopback", { url: "http://127.0.0.1:1234/v1", key: "fixture" }, "local"],
+    ["private network", { url: "http://192.168.1.20:1234/v1", key: "fixture" }, "local"],
+    ["explicit local tunnel", { url: "https://tunnel.example.test/v1", key: "fixture", local: true }, "local"],
+    ["hosted provider", { url: "https://api.groq.com/openai/v1", key: "fixture" }, "metered"],
+  ] as const)("marks %s billing without changing hosted metering", async (_name, raw, billing) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "billing-fixture", displayName: "Billing fixture", enabled: true,
+      config: OpenAICompatDriver.decodeConfig(raw), environment: {},
+    });
+    try {
+      expect((await instance.snapshot()).billing).toBe(billing);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
   it("keeps the mark only when it is true, and refuses a non-boolean", () => {
     expect(OpenAICompatDriver.decodeConfig({ url: "https://tunnel.example.test/v1", local: true })).toMatchObject({ local: true });
     expect(OpenAICompatDriver.decodeConfig({ url: "https://tunnel.example.test/v1", local: false })).not.toHaveProperty("local");

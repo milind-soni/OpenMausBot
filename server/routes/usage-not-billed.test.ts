@@ -23,9 +23,10 @@ describe("the part of a period's dollars nobody is billed", () => {
     const rows: UsageRow[] = [
       { ...row("claude", 0.75), billing: "subscription" },
       { ...row("openai", 1.25), billing: "metered" },
+      { ...row("qwen", 2), billing: "local" },
       row("openai", 0.5),
     ];
-    expect(notBilledShare(rows, onPlan)).toEqual({ usd: 1.25, turns: 2 });
+    expect(notBilledShare(rows, onPlan)).toEqual({ usd: 3.25, turns: 3, localUsd: 2, localTurns: 1 });
     expect(asked).toEqual(["openai"]);
   });
 });
