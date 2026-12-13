@@ -30,6 +30,7 @@ import { BotPanel } from "./bot-panel/PanelShell";
 import { LivesOnLine } from "./LivesOn";
 import { LibraryTab } from "./bot-panel/LibraryTab";
 import { BOT_PANEL_ID, sidePanelCls, useSidePanelLeave } from "./bot-panel/side-panel";
+import { edgeShown, readEdgePull } from "@/lib/edge-pull";
 import { sidePanelSectionBodyCls } from "./bot-panel/rows";
 import { HistoryRollbackDialog, useBotHistory, useBotOverview } from "./bot-settings/useBotOverview";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -98,7 +99,8 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = dialogRef.current;
-    dialog?.focus();
+    // Pulled in from the window's edge, or kept open there, it leaves the keyboard where the person is typing.
+    if (!edgeShown(readEdgePull(), "right")) dialog?.focus();
 
     const onKey = (event: KeyboardEvent) => {
       const nested = dialog?.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
