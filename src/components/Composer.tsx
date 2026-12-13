@@ -3,7 +3,7 @@ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
-import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
+import { isNewChatThread, newChatThreadId } from "@/state/new-chat"; import { useSideQuestion } from "@/state/side-question";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Mic, Square } from "lucide-react";
@@ -74,7 +74,7 @@ import {
   type Attachment,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer } from "@/lib/group-routing";
+import { goalCoordinatorForComposer, jevRoomRoutingOn, openTaskWorking, roomRouteForComposer, sameNameNotice, sideQuestionBotForComposer } from "@/lib/group-routing";
 import { composerForkOwner, composerPlaceholder, sendLabels, SIMPLE_COMPOSER, SIMPLE_CONTROL, slotColors } from "./composer-simple"; import { ComposerSendButton } from "./ComposerSendButton"; import { ComposerContextMenu } from "./ComposerContextMenu";
 import { PendingApprovalActions, PendingApprovalPanel, pendingApprovals } from "./PendingApproval";
 import { CallButton } from "./CallView";
@@ -101,7 +101,7 @@ import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@
 import {
   composerSlashTrigger,
   goalTextFromComposer,
-  builtInCommandText, SIDE_QUESTION_ALIASES, scheduleTextFromComposer,
+  builtInCommandText, SIDE_QUESTION_ALIASES, scheduleTextFromComposer, sideQuestionFromComposer,
   replaceComposerSlashTrigger,
   skillSlashCommands,
   slashCommandMatches,
@@ -246,7 +246,7 @@ export function Composer({
   const composerLayout = useComposerLayout(), { recording, ready: micReady, speechError, dismissSpeechError, toggle: toggleMic, stop: stopDictation } = useComposerDictation({ draftId, text, onText: editText });
   const fork = useComposerFork({ ownerId: forkOwnerId, kind: group ? "group" : "bot", threadId,
     branchLeafId: group ? undefined : bot?.activeLeafId ?? undefined, draftId, text, editText, stopDictation });
-  const side = useComposerSideQuestion({ target: !group && bot && forkOwnerId && threadId ? { botId: bot.id, threadId } : undefined, text, editText, stopDictation, focusComposer: () => inputRef.current?.focus() });
+  const openSide = useSideQuestion(), sideRoute = group ? sideQuestionBotForComposer(sideQuestionFromComposer(text) ?? "", members ?? [], group, picks.ids(text), openSide?.threadId === threadId ? openSide.botId : undefined) : null, sideBot = group ? sideRoute?.bot : bot; const side = useComposerSideQuestion({ target: sideBot && forkOwnerId && threadId ? { botId: sideBot.id, threadId } : undefined, text, editText: (next) => { editText(next); picks.clear(); }, stopDictation, focusComposer: () => inputRef.current?.focus() });
   const micShown = !locked && !busy && micReady;
   const [caret, setCaret] = useState(0);
   const shellRef = useRef<HTMLDivElement>(null); const composerFocus = useComposerFocusHandlers(threadId);
@@ -561,7 +561,7 @@ export function Composer({
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
     if (locked || attachmentPending) return;
-    if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
+    if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; } if (side.command && sideRoute?.sameName) return void dispatch({ type: "error", message: sameNameNotice(sideRoute.sameName) });
     if (fork.command || side.command) {
       setDismissedSlashAt(slash?.start ?? 0);
       (fork.command ? fork : side).submit();
@@ -718,13 +718,14 @@ export function Composer({
     setChannelMode((current) => current === "goal" ? "chat" : "goal");
   };
   const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
+  const showAndTellBotId = bot && !group && !isPlaceId(bot.id) ? bot.id : undefined;
 
   return (
     <div className={cn("pointer-events-none relative px-4", simpleDock ? "pb-4" : "pb-3")}>
       {speechError && <div className="pointer-events-auto mb-2 flex w-full items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
         <span role="status" className="min-w-0 flex-1 break-words">{speechError}</span><DismissWarning onDismiss={() => { dismissSpeechError(); inputRef.current?.focus(); }} /></div>}
       <div className="pointer-events-auto relative w-full">
-        {side.target && <SideQuestionDrawer target={side.target} onClosed={side.focusComposer} />}{fork.error && <ComposerForkError message={fork.error} onRetry={() => { inputRef.current?.focus(); send(); }} />}
+        {side.target && <SideQuestionDrawer target={side.target} onClosed={side.focusComposer} forkable={!group} answerer={group ? members?.find((member) => member.id === side.target?.botId)?.name : undefined} />}{fork.error && <ComposerForkError message={fork.error} onRetry={() => { inputRef.current?.focus(); send(); }} />}
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} onDismiss={(failed) => requeueFileComments(failed.threadId, failed.commentIds ?? [])} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
           onPick={pickCommand} onHighlight={setHighlight} />
@@ -786,7 +787,7 @@ export function Composer({
               onAttach={() => fileInput.current?.click()}
               goal={goal}
               approval={approvalChoice && modeBot && { name: modeBot.name, choice: approvalChoice }}
-              callBotId={bot && !group ? bot.id : undefined}
+              callBotId={bot && !group ? bot.id : undefined} showAndTellBotId={showAndTellBotId}
               place={place}
             />
           </div>
@@ -807,7 +808,7 @@ export function Composer({
           />
           {!locked && simpleDock && (
             <div className="flex items-center gap-1 shrink-0">
-              <ComposerPlusMenu onAttach={() => fileInput.current?.click()} goal={goal} />
+              <ComposerPlusMenu onAttach={() => fileInput.current?.click()} goal={goal} showAndTellBotId={showAndTellBotId} />
               {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
               {goal?.on && <GoalToggle {...goal} />}
               {approvalChoice && profile && bot && approvalModeFor(bot) !== approvalModeFor(profile) && <ApprovalChip choice={approvalChoice} />}
@@ -929,7 +930,7 @@ export function Composer({
           />
           {stacked && (
             <ComposerAdvancedTools profile={profile} bot={modeBot} task={composerTask} locked={locked} remoteClient={remoteClient}
-              onAttach={() => fileInput.current?.click()} goal={goal} approval={approvalChoice}
+              onAttach={() => fileInput.current?.click()} goal={goal} approval={approvalChoice} showAndTellBotId={showAndTellBotId}
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
               onPin={pinPlace} />
           )}

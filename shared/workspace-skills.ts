@@ -74,7 +74,13 @@ export interface PluginReview {
   digest: string;
   /** A plugin with this name was added before. */
   installed: boolean;
-  skills: Array<{
+  skills: PluginReviewedSkill[];
+  /** Commands, added as skills only a person runs as `/name`. A server from before them leaves this out. */
+  commands?: PluginReviewedSkill[];
+  notAdded: PluginNotAdded[];
+}
+
+export interface PluginReviewedSkill {
     name: string;
     description: string;
     scripts: number;
@@ -83,8 +89,6 @@ export interface PluginReview {
     needsPluginFiles?: true;
     /** Why this one cannot be added. */
     error?: string;
-  }>;
-  notAdded: PluginNotAdded[];
 }
 
 export interface ComputerSkillLocation {

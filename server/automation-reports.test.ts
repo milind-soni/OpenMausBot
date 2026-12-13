@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
-import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview } from "./automation-reports.ts";
+import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
 import { DATA_DIR } from "./config.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
@@ -39,6 +39,15 @@ describe("readRunReply", () => {
     expect(readRunReply("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?")).toEqual({
       quiet: false, text: "I drafted a reply to Acme.\nShould I send it?", question: "Should I send it?",
     });
+  });
+});
+
+describe("routineRunPushLine", () => {
+  it("gives the person's line only to a run that fully succeeded and posts its own report", () => {
+    expect(routineRunPushLine({ pushLine: "Stock check done" })).toBe("Stock check done");
+    expect(routineRunPushLine({ pushLine: "Stock check done", partial: true })).toBeUndefined();
+    expect(routineRunPushLine({ pushLine: "Stock check done", deliver: "brief" })).toBeUndefined();
+    expect(routineRunPushLine({})).toBeUndefined();
   });
 });
 
