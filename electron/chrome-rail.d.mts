@@ -1,6 +1,7 @@
 export declare const CHROME_RAIL_WIDTH: number;
 export declare const CHROME_RAIL_PATH: string;
 export declare const RAIL_OFFER_GRACE_MS: number;
+export declare const TABS_LOADING_GRACES: number;
 export declare const TABS_ROOM_CSS: string;
 export declare const TABS_ROOM_MAX_HEIGHT: number;
 /** Where the places sit as tabs in the top bar of the page beside the rail: from its left, how wide and how tall. The page
@@ -8,6 +9,9 @@ export declare const TABS_ROOM_MAX_HEIGHT: number;
 export interface TabsRoom { x: number; width: number; height: number }
 /** A room a page asked for, in the window's points at its zoom, if it is a thin strip along the window's top. */
 export declare function readTabsRoom(value: unknown, zoom?: number): TabsRoom | null;
+export declare const TABS_ROOM_MIN_WIDTH: number;
+/** Whether a page's room for the tabs is squeezed to nothing: its bar before it heard there are several places. */
+export declare function collapsedTabsRoom(value: unknown, zoom?: number): boolean;
 export type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about";
 export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
