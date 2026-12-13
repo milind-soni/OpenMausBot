@@ -3,9 +3,10 @@
 // forward to the first free port; a pinned child (the desktop parent,
 // `openmausbot serve`, the verification harness) gets exactly one attempt —
 // it must stay on the port its parent polls and simply fail. The webhook
-// receiver binds in its own walk after the main port resolves so a busy
-// webhook port cannot drag the main port forward and the walk never steals
-// the resolved main port.
+// receiver takes one port — the caller's own, else the resolved main port's
+// neighbour — and never walks: a receiver URL that is published and paired
+// with the main port must not move under the callers that pair them, so a
+// busy receiver port leaves the receiver unavailable instead.
 import type { Server } from "node:http";
 
 import { createWorkspaceAccess, type WorkspaceAccess } from "../enterprise.ts";
@@ -21,19 +22,16 @@ function isEaddrinuse(error: unknown): boolean {
 }
 
 /** Bind at `start` or the first free port above it while EADDRINUSE lets the
- * walk continue; a pinned server gets exactly one attempt. `exclude` keeps the
- * webhook walk off the port the main listener already resolved. Null when
- * every candidate was busy. */
+ * walk continue; a pinned server gets exactly one attempt. Null when every
+ * candidate was busy. */
 async function bindFirstFreePort(options: {
   start: number;
   pinned: boolean;
-  exclude?: (port: number) => boolean;
   bind: (port: number) => Promise<void>;
 }): Promise<number | null> {
   const attempts = options.pinned ? 1 : PORT_FALLBACK_ATTEMPTS + 1;
   for (let offset = 0; offset < attempts; offset++) {
     const candidate = options.start + offset;
-    if (options.exclude?.(candidate)) continue;
     try {
       await options.bind(candidate);
       return candidate;
@@ -67,7 +65,8 @@ export async function bootServer(options: {
   server: Server;
   host: string;
   port: number;
-  webhookPort: number;
+  /** The receiver port the caller asked for; unset follows the resolved main port. */
+  webhookPort?: number;
   pinned: boolean;
   /** Writes each candidate back before its bind so live readers never see a stale port mid-walk. */
   assignPort: (port: number) => void;
@@ -104,13 +103,14 @@ export async function bootServer(options: {
   let workspaceAccessTimer: NodeJS.Timeout | null = null;
   let webhookIngress: WebhookIngress | null = null;
   let webhookIngressError: string | null = null;
-  let webhookPort = options.webhookPort;
-  // True until the receiver walk settles below: a status read between the main
-  // bind and that walk must answer starting, or the launcher relaunches a healthy child.
+  let boundPort = 0;
+  let webhookPort = options.webhookPort ?? 0;
+  // True until the receiver bind settles below: a status read between the main
+  // bind and that bind must answer starting, or the launcher relaunches a healthy child.
   let webhookBindPending = true;
   const webhookIngressStatus = () => ({
     available: Boolean(webhookIngress),
-    baseUrl: webhookIngress?.baseUrl ?? `http://${options.host}:${webhookPort}`,
+    baseUrl: webhookIngress?.baseUrl ?? `http://${options.host}:${webhookPort || boundPort + 1}`,
     ...(webhookBindPending ? { starting: true } : {}),
     ...(webhookIngressError ? { error: webhookIngressError } : {}),
   });
@@ -118,6 +118,7 @@ export async function bootServer(options: {
     start: options.port,
     pinned: options.pinned,
     bind: async (candidatePort) => {
+      boundPort = candidatePort;
       options.assignPort(candidatePort);
       await new Promise<void>((resolve, reject) => {
         const onListening = () => {
@@ -153,22 +154,16 @@ export async function bootServer(options: {
   }
   log(`openmausbot server on http://${options.host}:${port}`);
 
+  // The receiver's port: the caller's own when it named one, else the resolved
+  // main port's neighbour so the pair stays contiguous.
+  webhookPort = options.webhookPort ?? port + 1;
   try {
-    const bound = await bindFirstFreePort({
-      start: options.webhookPort,
-      pinned: options.pinned,
-      exclude: (candidate) => candidate === port,
-      bind: async (candidateWebhookPort) => {
-        webhookIngress = await listenWebhookIngress(options.webhooks, {
-          port: candidateWebhookPort, socketPath: options.webhookSocketPath, publicBaseUrl: options.webhookPublicUrl,
-          claimRequest: options.webhookClaimRequest, door: options.webhookDoor,
-        });
-      },
+    webhookIngress = await listenWebhookIngress(options.webhooks, {
+      port: webhookPort, socketPath: options.webhookSocketPath, publicBaseUrl: options.webhookPublicUrl,
+      claimRequest: options.webhookClaimRequest, door: options.webhookDoor,
     });
-    if (bound === null) throw new Error(`no free loopback port at or above ${options.webhookPort}`);
-    webhookPort = bound;
-    const advertised = options.webhookPublicUrl ? ` (advertised as ${webhookIngress!.baseUrl})` : "";
-    log(`openmausbot webhook receiver on http://${webhookIngress!.host}:${webhookIngress!.port}${webhookIngress!.socketServer ? ` and ${options.webhookSocketPath}` : ""}${advertised}`);
+    const advertised = options.webhookPublicUrl ? ` (advertised as ${webhookIngress.baseUrl})` : "";
+    log(`openmausbot webhook receiver on http://${webhookIngress.host}:${webhookIngress.port}${webhookIngress.socketServer ? ` and ${options.webhookSocketPath}` : ""}${advertised}`);
   } catch (ingressError) {
     webhookIngressError = ingressError instanceof Error ? ingressError.message : String(ingressError);
     error(`openmausbot webhook receiver unavailable: ${webhookIngressError}`);

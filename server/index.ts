@@ -14541,7 +14541,10 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
   maintenance: () => workspaceMaintenance.active || providerFleetReloading || providerAuthSessions.active || browserEngineInstall !== null } }));
 
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
-const bound = await bootServer({ server, host: listenHost(server), port: PORT, webhookPort: WEBHOOK_PORT,
+const bound = await bootServer({ server, host: listenHost(server), port: PORT,
+  // The receiver follows the resolved main port unless the caller named one:
+  // the harness and the launcher pair the two ports themselves.
+  webhookPort: process.env.OMB_WEBHOOK_PORT ? WEBHOOK_PORT : undefined,
   // A supervised child must stay on the port its parent polls; an unpinned server walks to a free port.
   pinned: process.env.OMB_PORT_PINNED === "1" || DESKTOP_MANAGED, assignPort: (candidate) => { PORT = candidate; },
   onBoundState: (state) => void ({ sessionCookie: SESSION_COOKIE, workspaceAccess, workspaceAccessTimer, webhookIngressStatus: liveIngressStatus } = state),

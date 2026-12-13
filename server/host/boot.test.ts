@@ -120,4 +120,57 @@ describe("bootServer", () => {
     expect(status.error).toContain("EADDRINUSE");
     expect(status.starting).toBeUndefined();
   });
+
+  it("leaves the receiver unavailable when its port is busy instead of moving it", async () => {
+    // The receiver URL is published and paired with the main port: an unpinned
+    // server walks its main port forward, but the receiver keeps the port it
+    // was given so a busy receiver port is reported, never silently moved.
+    const base = await freePortBlock([0, 1, 2]);
+    await holdPort(base + 1);
+    const bound = await bootServer({
+      server: mainListener(),
+      host: HOST,
+      port: base,
+      webhookPort: base + 1,
+      pinned: false,
+      assignPort: () => {},
+      onListening: () => {},
+      environmentId: ENVIRONMENT_ID,
+      sessions: {} as SessionRegistry,
+      closeSessionStreams: () => {},
+      webhooks: {} as WebhookManager,
+      webhookClaimRequest: () => () => {},
+      log: () => {},
+      error: () => {},
+    });
+    expect(bound.port).toBe(base);
+    expect(bound.webhookPort).toBe(base + 1);
+    const status = bound.webhookIngressStatus();
+    expect(status.available).toBe(false);
+    expect(status.error).toContain("EADDRINUSE");
+  });
+
+  it("gives the receiver the resolved main port's neighbour when the caller named none", async () => {
+    const base = await freePortBlock([0, 1, 2]);
+    await holdPort(base);
+    const bound = await bootServer({
+      server: mainListener(),
+      host: HOST,
+      port: base,
+      pinned: false,
+      assignPort: () => {},
+      onListening: () => {},
+      environmentId: ENVIRONMENT_ID,
+      sessions: {} as SessionRegistry,
+      closeSessionStreams: () => {},
+      webhooks: {} as WebhookManager,
+      webhookClaimRequest: () => () => {},
+      log: () => {},
+      error: () => {},
+    });
+    expect(bound.port).toBe(base + 1);
+    expect(bound.webhookPort).toBe(base + 2);
+    expect(bound.webhookIngressStatus().available).toBe(true);
+    bound.webhookIngress?.server.close();
+  });
 });
