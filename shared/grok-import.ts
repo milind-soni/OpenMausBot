@@ -23,6 +23,8 @@ const MAX_ROUTINES = 50;
 const BOT_COLORS = ["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"] as const;
 /** Failed brace matches before a reply stops being searched: each one scans to the end of the text. */
 const MAX_UNBALANCED = 50;
+/** How an export document opens, before its first Bot: its format line or its list of Bots. */
+const OPENS_EXPORT = /"format"\s*:\s*"(?:grok-bot-export|openmaus\.grok)|"bots"\s*:\s*\[/;
 
 const EXPORT_SHAPE = `{
   "format": "${GROK_EXPORT_FORMAT}",
@@ -57,7 +59,7 @@ const EXPORT_SHAPE = `{
 
 const NO_SECRETS = "Never include passwords, API keys, tokens, webhook keys, cookies or card numbers: leave those out entirely. Output valid JSON only (no comments).";
 
-const SPLIT_LARGE = `Never write a file larger than 3.5 MB. If one document would pass that, split it first: send several documents, each complete and valid in this same shape with the same bot name, each holding the part the others do not, and each under 3.5 MB. They are imported together.
+const SPLIT_LARGE = `Never write a file larger than 3.5 MB. If one document would pass that, split it first: send several documents, each complete and valid in this same shape with the same bot name, each holding the part the others do not, and each under 3.5 MB. Save each part as its own file, with -part-2, -part-3 and so on after the name in the later parts' file names, so no part replaces another. They are imported together.
 Put title, description and instructions in the first document only: the later documents carry the same bot name with those three fields empty, so no text is repeated or lost.
 `;
 
@@ -74,7 +76,7 @@ ${SPLIT_LARGE}`;
  * account it can read, and names the Bots it could not read, which then get GROK_EXPORT_PROMPT. */
 export const GROK_EXPORT_ALL_PROMPT = `I'm moving to another assistant and need a complete, machine-readable copy of the setup of every Bot in my account: yours and each other Bot's you can read. Do not change, pause or delete anything.
 
-For each Bot, write one JSON document with exactly the shape below, holding only that Bot, where "you" and "your" mean that Bot. Save each one as grok-bot-export-<that Bot's name>.json (the name in lowercase, spaces as hyphens; when several Bots share a name, add the first 8 characters of each one's id after its name, in the document and in the file name): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach them all to your reply. If you cannot attach files, put each document in its own \`\`\`json code block instead, at most 3.5 MB of them in one reply: when they don't fit, end the reply there and send the rest in your next replies, so I can paste each reply on its own.
+For each Bot, write one JSON document with exactly the shape below, holding only that Bot, where "you" and "your" mean that Bot. Save each one as grok-bot-export-<that Bot's name>.json (the name in lowercase, spaces as hyphens; when two Bots would get the same file name, add the first 8 characters of each one's id after its name, in the document and in the file name): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach them all to your reply. If you cannot attach files, put each document in its own \`\`\`json code block instead, at most 3.5 MB of them in one reply, with all of one Bot's documents in the same reply: when they don't fit, end the reply there and send the rest in your next replies, so I can paste each reply on its own. A Bot whose documents together pass 3.5 MB fits in no reply: write no code blocks for it and name it at the end of your reply, so I can send it the message for one Bot.
 
 ${EXPORT_SHAPE}
 
@@ -181,10 +183,11 @@ function looseJson(text: string): unknown {
   return undefined;
 }
 
-/** Every top-level {…} in a chat reply, by brace matching that respects JSON strings. */
-function bracedObjects(text: string): string[] {
+/** Every top-level {…} in a chat reply, by brace matching that respects JSON strings, and whether an export document
+ * opens and never closes: the whole ones beside it would otherwise come over and that Bot be lost without a word. */
+function bracedObjects(text: string): { found: string[]; cutOff: boolean } {
   const found: string[] = [];
-  let unbalanced = 0;
+  let unbalanced = 0, cutOff = false;
   for (let at = text.indexOf("{"); at >= 0 && unbalanced < MAX_UNBALANCED;) {
     let depth = 0, quoted = false, end = -1;
     for (let i = at; i < text.length && end < 0; i += 1) {
@@ -197,14 +200,16 @@ function bracedObjects(text: string): string[] {
       else if (ch === "}" && --depth === 0) end = i;
     }
     if (end < 0) {
+      const next = text.indexOf("{", at + 1);
+      cutOff ||= OPENS_EXPORT.test(text.slice(at, next < 0 ? undefined : next));
       unbalanced += 1;
-      at = text.indexOf("{", at + 1);
+      at = next;
     } else {
       found.push(text.slice(at, end + 1));
       at = text.indexOf("{", end + 1);
     }
   }
-  return found;
+  return { found, cutOff };
 }
 
 const isExportDocument = (value: unknown): value is Record<string, unknown> =>
@@ -221,7 +226,9 @@ function documentsIn(text: string): Array<Record<string, unknown>> {
     if (isExportDocument(whole)) return [whole];
     if (looksLikeBot(whole)) return [{ bots: [whole] }];
     if (Array.isArray(whole) && whole.length && whole.every(looksLikeBot)) return [{ bots: whole }];
-    const documents = bracedObjects(version).map(looseJson).filter(isExportDocument);
+    const braced = bracedObjects(version);
+    const documents = braced.found.map(looseJson).filter(isExportDocument);
+    if (documents.length && braced.cutOff) throw new GrokImportError("cutOff");
     if (documents.length) return documents;
   }
   return [];

@@ -8655,7 +8655,7 @@
   "grokMove.error.credentials": "Contiene password o chiavi, quindi non è stato letto: {keys}. Chiedi al Bot di riscriverlo senza.",
   "grokMove.error.newerVersion": "È stato creato con una versione più recente di OpenMausBot. Aggiorna l'app e riprova.",
   "grokMove.error.unusable": "Non è stato possibile creare un bot da questo export. Chiedi al Bot di riscriverlo.",
-  "grokMove.notRead": "Non letto: in Download ci sono troppi file di export da leggere insieme, quindi a un Bot trovato potrebbe mancare una parte. Sposta i Bot trovati, togli i loro file da Download, poi riapri questa finestra.",
+  "grokMove.notRead": "Non letto: in Download ci sono troppi file di export da leggere insieme, quindi a un Bot trovato potrebbe mancare una parte e per ora non si può spostare da qui. Togli da Download i file di alcuni Bot, tenendo insieme tutte le parti di ogni Bot, poi riapri questa finestra. Oppure scegli i file di un solo Bot, tutte le sue parti insieme, con il pulsante qui sotto.",
   "grokMove.popup.body": "Porta qui i tuoi bot, con skill, routine e memoria.",
   "grokMove.popup.start": "Iniziamo",
   "grokMove.count.skills": "Skills",

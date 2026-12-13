@@ -230,6 +230,21 @@ describe("Move from Grok Bot", () => {
     expect(host.querySelector('[data-grok-move="preview"]')).not.toBeNull();
   });
 
+  it("moves nothing from Downloads while export files there were left unread, and says why", async () => {
+    vi.stubGlobal("ogb", { remoteClient: { active: false } });
+    f.api.mockImplementation(async (path: string) => (path === "/api/setup-import/grok"
+      ? { files: [{ name: "grok-bot-export-drew.json", modifiedAt: 1, text: EXPORT }], skipped: ["grok-bot-export-drew-part-2.json"], bots: [] }
+      : path === "/api/mcp/servers" ? { servers: [] } : {}));
+    await open();
+    expect(shown()).toContain("Found in Downloads: Job Search");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("grok-bot-export-drew-part-2.json");
+    const use = button("Use these")!;
+    expect(use.disabled).toBe(true);
+    await act(async () => use.click());
+    await tick();
+    expect(host.querySelector('[data-grok-move="preview"]')).toBeNull();
+  });
+
   it("on the desktop app says each Bot's chat comes over, then counts it or says why it didn't", async () => {
     vi.stubGlobal("ogb", { remoteClient: { active: false } });
     let history: unknown = { messages: 214 };

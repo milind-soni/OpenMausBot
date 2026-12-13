@@ -149,7 +149,7 @@ function BringBack({ connect, local, look, found, reply, error, onReply, onFiles
         {found.bots.length > 0 && (
           <div data-grok-move-found className="mt-1 flex items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2">
             <span className="min-w-0 break-words text-[13px] text-ink">{t("grokMove.found", { names: found.bots.map((bot) => bot.name).join(", ") })}</span>
-            <button type="button" data-grok-move-use-found onClick={onFound} className={cn(PRIMARY, "shrink-0")}>{t("grokMove.useFound")}</button>
+            <button type="button" data-grok-move-use-found onClick={onFound} disabled={look.skipped.length > 0} className={cn(PRIMARY, "shrink-0")}>{t("grokMove.useFound")}</button>
           </div>
         )}
         {found.refused.map((item) => <p key={item.file} role="alert" className="text-[13px] leading-relaxed text-danger">{t("grokMove.refused", { file: item.file, reason: item.error })}</p>)}

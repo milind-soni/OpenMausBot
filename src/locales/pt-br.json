@@ -9205,7 +9205,7 @@
   "grokMove.error.credentials": "Isso tem senhas ou chaves, por isso não lemos nada: {keys}. Peça ao seu bot que escreva novamente sem elas.",
   "grokMove.error.newerVersion": "Isso é para uma versão mais recente do OpenMausBot. Atualize o app e tente novamente.",
   "grokMove.error.unusable": "Não foi possível transformar isso em um bot. Peça ao seu bot que escreva novamente.",
-  "grokMove.notRead": "Não lido: há arquivos de exportação demais em Downloads para ler de uma vez, então pode faltar uma parte de um bot encontrado. Mova os bots encontrados, tire os arquivos deles de Downloads e abra isto de novo.",
+  "grokMove.notRead": "Não lido: há arquivos de exportação demais em Downloads para ler de uma vez, então pode faltar uma parte de um bot encontrado e ele ainda não pode ser movido daqui. Tire de Downloads os arquivos de alguns bots, mantendo juntas todas as partes de cada bot, e abra isto de novo. Ou escolha os arquivos de um só bot, todas as partes de uma vez, com o botão abaixo.",
   "grokMove.popup.body": "Traga seus bots para cá com as habilidades, rotinas e memórias deles.",
   "grokMove.popup.start": "Começar",
   "grokMove.count.skills": "Habilidades",

@@ -114,6 +114,7 @@ describe("reading what a Bot wrote", () => {
     expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
     expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens/);
     expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
+    for (const prompt of [GROK_EXPORT_PROMPT, GROK_EXPORT_ALL_PROMPT]) expect(prompt).toContain("Save each part as its own file, with -part-2, -part-3");
   });
 
   it("asks one Bot for a file per Bot it can read, in the same shape and rules, naming the Bots it could not read", () => {
@@ -123,6 +124,9 @@ describe("reading what a Bot wrote", () => {
     expect(GROK_EXPORT_ALL_PROMPT).toContain("every Bot in my account");
     expect(GROK_EXPORT_ALL_PROMPT).toContain("grok-bot-export-<that Bot's name>.json");
     expect(GROK_EXPORT_ALL_PROMPT).toContain("add the first 8 characters of each one's id after its name");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("when two Bots would get the same file name");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("with all of one Bot's documents in the same reply");
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("A Bot whose documents together pass 3.5 MB fits in no reply: write no code blocks for it and name it");
     expect(GROK_EXPORT_ALL_PROMPT).toMatch(/If you cannot read a Bot's setup at all, write nothing for it, and end your reply with the names of those Bots/);
     expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
     expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
@@ -134,6 +138,17 @@ describe("reading what a Bot wrote", () => {
     const names = Array.from({ length: 24 }, (_, at) => `Bot ${at + 1}`);
     const reply = names.map((name) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.` }] })}\n\`\`\``).join("\n\n");
     expect(parseGrokExport(`Here are your Bots:\n${reply}\nI could not read: Quiet.`).map((bot) => bot.name)).toEqual(names);
+  });
+
+  it("says a reply was cut off when its last document never closes, though the ones before it are whole", () => {
+    const whole = (name: string) => `\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name, instructions: `Be ${name}.`, routines: [{ name: "Daily", prompt: "Go." }] }] })}\n\`\`\``;
+    const cut = whole("Cut").slice(0, -60);
+    expect(refused(`${whole("Ana")}\n\n${whole("Ben")}\n\n${cut}`).code).toBe("cutOff");
+    expect(refused(`${whole("Ana")}\n\n${cut}\n\n${whole("Ben")}`).code).toBe("cutOff");
+    expect(parseGrokExport(`Here { is the start. ${whole("Ana")}\nNext: {Quiet}`).map((bot) => bot.name)).toEqual(["Ana"]);
+    expect(parseGrokExport(`${whole("Ana")}\nEach file has "format": "${GROK_EXPORT_FORMAT}" and a "bots": [...] list.`).map((bot) => bot.name)).toEqual(["Ana"]);
+    const pretty = JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Cara", instructions: "Be Cara." }] }, null, 2);
+    expect(refused(`${whole("Ana")}\n\n\`\`\`json\n${pretty.slice(0, -20)}`).code).toBe("cutOff");
   });
 });
 
