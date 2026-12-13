@@ -326,7 +326,7 @@ describe("an Antigravity account's usage", () => {
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: load });
     await instance.refresh(true);
     expect(load.mock.calls.map(([asked]) => asked.map((account) => account.id))).toEqual([["claude", "antigravity"]]);
-    expect(instance.limit("antigravity")).toMatchObject({ driver: "antigravity", window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR, blocked: false,
+    expect(instance.limit("antigravity")).toMatchObject({ driver: "antigravity", meter: "Gemini", window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR, blocked: false,
       windows: [{ window: "5-hour", usedPercent: 100, resetsAt: NOW + 2 * HOUR }, { window: "weekly", usedPercent: 50, resetsAt: NOW + 90 * HOUR }] });
     expect(instance.blockedUntil("antigravity")).toBeNull();
     expect(instance.resetAt("antigravity")).toBeNull();
@@ -334,6 +334,8 @@ describe("an Antigravity account's usage", () => {
     instance.noteRefusal("antigravity", NOW + 5 * HOUR);
     expect(instance.blockedUntil("antigravity")).toBe(NOW + 5 * HOUR);
     expect(instance.limit("antigravity")).toMatchObject({ blocked: true, held: true, resetsAt: NOW + 5 * HOUR });
+    // A refusal holds the whole engine, so its row is the engine's own and carries no meter.
+    expect(instance.limit("antigravity")?.meter).toBeUndefined();
   });
 
   it("never ends a refusal's hold or sends a conversation back, however much room it shows", async () => {

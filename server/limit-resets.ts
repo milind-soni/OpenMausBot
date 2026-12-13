@@ -36,6 +36,7 @@ export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   if (!row.ok || !REPORTED_DRIVERS.has(row.driver)) return null;
   const windows = [windowLine("5-hour", row.fiveHour), windowLine("weekly", row.weekly)].filter((line) => line !== null);
   const base = { engine: row.id, name: row.name, driver: row.driver as Driver,
+    ...(SHOWN_ONLY_DRIVERS.has(row.driver) ? { meter: "Gemini" } : {}),
     windows: windows.map(({ window, used, resetsAt }) => ({ window, usedPercent: used, resetsAt })) };
   if (!windows.length) return { ...base, window: null, usedPercent: null, resetsAt: null, blocked: false };
   const full = windows.filter((line) => line.used >= 100);
