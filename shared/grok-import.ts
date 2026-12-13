@@ -23,8 +23,9 @@ const MAX_ROUTINES = 50;
 const BOT_COLORS = ["green", "blue", "red", "orange", "purple", "cyan", "pink", "yellow", "teal", "coral"] as const;
 /** Failed brace matches before a reply stops being searched: each one scans to the end of the text. */
 const MAX_UNBALANCED = 50;
-/** How an export document opens, before its first Bot: its format line or its list of Bots. */
-const OPENS_EXPORT = /"format"\s*:\s*"(?:grok-bot-export|openmaus\.grok)|"bots"\s*:\s*\[/;
+/** Whether text opens an export document, before its first Bot: its format line or its list of Bots. */
+const opensExport = (head: string) =>
+  head.includes(`"${GROK_EXPORT_FORMAT}"`) || head.includes(`"${OLD_EXPORT_FORMAT}"`) || /"bots"\s*:\s*\[/.test(head);
 
 const EXPORT_SHAPE = `{
   "format": "${GROK_EXPORT_FORMAT}",
@@ -201,7 +202,7 @@ function bracedObjects(text: string): { found: string[]; cutOff: boolean } {
     }
     if (end < 0) {
       const next = text.indexOf("{", at + 1);
-      cutOff ||= OPENS_EXPORT.test(text.slice(at, next < 0 ? undefined : next));
+      cutOff ||= opensExport(text.slice(at, next < 0 ? undefined : next));
       unbalanced += 1;
       at = next;
     } else {
