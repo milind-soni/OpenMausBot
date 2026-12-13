@@ -433,7 +433,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const listing: AppsFilter = searching && filter === "connected" ? "all" : filter;
   const shownHosted = new Set(HOSTED_MCP_APPS.filter((app) => hostedShown(app, search, listing, hostedConnected)).map((app) => app.id));
   const showEmail = (!search || `email mail imap smtp mailbox ${t("email.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && emailConnected !== false));
-  const showICloud = (!search || `icloud apple calendar caldav ${t("icloudCalendar.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && icloudConnected !== false));
+  const showICloud = matchesCatalogSearch(`iCloud Apple calendar CalDAV ${t("icloudCalendar.title")} ${t("icloudCalendar.description")}`, search) && (listing === "all" || (listing === "connected" && icloudConnected !== false));
   const showX = (!search || `${X_CARD_SEARCH} ${t("apps.x.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && xConnected !== false));
   const showGithub = githubShown && (!search || `${GITHUB_CARD_SEARCH} ${t("githubSignIn.pitch")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && githubSignedIn === true));
   const showGoogle = (!search || `${GOOGLE_CARD_SEARCH} ${t("google.description")}`.toLowerCase().includes(search.toLowerCase().trim())) && (listing === "all" || (listing === "connected" && googleConnected !== false));

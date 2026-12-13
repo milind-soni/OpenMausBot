@@ -31,8 +31,9 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
   useEffect(() => { void load(); }, [load, refreshKey]);
   useEffect(() => { onConnection?.(status ? status.state === "connected" : null); }, [status, onConnection]);
 
+  const canConnect = !busy && appleId.trim() !== "" && password !== "";
   const connect = async () => {
-    if (busy || !appleId.trim() || !password) return;
+    if (!canConnect) return;
     setBusy(true);
     setError(null);
     setDone(null);
@@ -42,7 +43,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
       setPassword("");
       setOpen(false);
       setDone(t("icloudCalendar.connected", { count: answer.calendars.length }));
-      await load();
+      setStatus({ state: "connected", account: answer.account });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -89,7 +90,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
             <input type="email" autoComplete="username" spellCheck={false} dir="ltr" aria-label={t("icloudCalendar.appleId")} placeholder={t("icloudCalendar.appleId")} value={appleId} onChange={(event) => setAppleId(event.target.value)} className={EMAIL_FIELD} />
             <input type="password" autoComplete="new-password" spellCheck={false} dir="ltr" aria-label={t("icloudCalendar.password")} placeholder={t("icloudCalendar.password")} value={password} onChange={(event) => setPassword(event.target.value)} className={EMAIL_FIELD} />
             <a href={ICLOUD_APP_PASSWORD_URL} target="_blank" rel="noopener noreferrer" className={EMAIL_LINK}>{t("icloudCalendar.passwordHelp")}</a>
-            <button type="submit" disabled={busy || !appleId.trim() || !password} className={`${EMAIL_PILL} self-start`}>
+            <button type="submit" disabled={!canConnect} className={`${EMAIL_PILL} self-start`}>
               {busy ? <Loader2 size={14} className="animate-spin" aria-label={t("common.checking")} /> : t("connectors.action.connect")}
             </button>
           </form>

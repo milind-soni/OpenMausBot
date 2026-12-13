@@ -5,13 +5,10 @@
 export const ICLOUD_CALENDAR_SLUG = "icloudcalendar";
 /** The MCP server name bots see (tools arrive as mcp__icloudcalendar__ICLOUDCALENDAR_<ACTION>). */
 export const ICLOUD_CALENDAR_MCP_SERVER = "icloudcalendar";
-/** What a bot passes as request_credential's credential_id for the iCloud Calendar card. */
-export const ICLOUD_CALENDAR_CREDENTIAL = "icloudCalendar";
 /** Where the person makes the app-specific password the card asks for. */
 export const ICLOUD_APP_PASSWORD_URL = "https://account.apple.com/account/manage";
 
-export const ICLOUD_CALENDAR_READ_TOOL_NAMES = ["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS"] as const;
-export const ICLOUD_CALENDAR_TOOL_NAMES = [...ICLOUD_CALENDAR_READ_TOOL_NAMES] as const;
+export const ICLOUD_CALENDAR_TOOL_NAMES = ["ICLOUDCALENDAR_LIST_CALENDARS", "ICLOUDCALENDAR_LIST_EVENTS"] as const;
 export type ICloudCalendarToolName = (typeof ICLOUD_CALENDAR_TOOL_NAMES)[number];
 
 export interface ICloudCalendarConnectRequest {

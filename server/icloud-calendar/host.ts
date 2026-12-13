@@ -61,8 +61,7 @@ const failed = (text: string): ICloudCalendarToolResult => ({ content: [{ type: 
 export function createICloudCalendarHost(deps: ICloudCalendarHostDeps) {
   const { service } = deps;
   const allowedHere = () => deps.appAllowed?.() ?? true;
-  const shown = iCloudCalendarAllowedFor;
-  const mounts = (bot: ICloudCalendarBot) => allowedHere() && service.mounted() && shown(bot);
+  const mounts = (bot: ICloudCalendarBot) => allowedHere() && service.mounted() && iCloudCalendarAllowedFor(bot);
 
   return {
     mounts,
@@ -73,7 +72,7 @@ export function createICloudCalendarHost(deps: ICloudCalendarHostDeps) {
       return { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, ICLOUD_CALENDAR_MCP_SERVER], env: { ...AGENTS_NODE_FLAG, [harnessMcpTokenEnv(ICLOUD_CALENDAR_MCP_SERVER)]: mint(), OMB_HARNESS_URL: harnessUrl } };
     },
     prompt(bot: ICloudCalendarBot): string {
-      if (!allowedHere() || service.status().state === "unavailable" || !shown(bot)) return "";
+      if (!allowedHere() || service.status().state === "unavailable" || !iCloudCalendarAllowedFor(bot)) return "";
       const account = service.store.get();
       if (!account) return ICLOUD_CALENDAR_TO_CONNECT_PROMPT;
       const scopes = bot.connectorScopes ? { apps: { [ICLOUD_CALENDAR_SLUG]: bot.connectorScopes.apps[ICLOUD_CALENDAR_SLUG]! } } : undefined;
@@ -88,10 +87,8 @@ export function createICloudCalendarHost(deps: ICloudCalendarHostDeps) {
     async handle(body: unknown, capability: { botId: string; threadId: string }, assertActive: () => void, signal?: AbortSignal): Promise<{ tools: typeof ICLOUD_CALENDAR_TOOLS[number][]; instructions: string } | ICloudCalendarToolResult> {
       const request = (body ?? {}) as { method?: unknown; params?: unknown };
       // Re-read the live bot on every call, so a permission change wins over a request authenticated under the old one.
-      const verdict = (name: string): Verdict => {
-        const bot = deps.bot(capability.botId);
-        return bot ? iCloudCalendarAccess(bot, name) : { ok: false, text: "This bot no longer exists.", rule: "bot" };
-      };
+      const bot = deps.bot(capability.botId);
+      const verdict = (name: string): Verdict => (bot ? iCloudCalendarAccess(bot, name) : { ok: false, text: "This bot no longer exists.", rule: "bot" });
       if (request.method === "tools/list") {
         assertActive();
         return { tools: ICLOUD_CALENDAR_TOOLS.filter((tool) => verdict(tool.name).ok), instructions: ICLOUD_CALENDAR_INSTRUCTIONS };
@@ -104,7 +101,6 @@ export function createICloudCalendarHost(deps: ICloudCalendarHostDeps) {
       const name = params.name;
       assertActive();
       const allowed = verdict(name);
-      const bot = deps.bot(capability.botId);
       appendDecision(deps.dataDir, { threadId: capability.threadId, botId: capability.botId, ...(bot ? { botName: bot.name } : {}), tool: name, decision: allowed.ok ? "auto-approved" : "auto-denied", source: "connector-scope", rule: allowed.rule });
       if (!allowed.ok) return failed(allowed.text);
       const result = await callICloudCalendarTool(service, name, args, signal);

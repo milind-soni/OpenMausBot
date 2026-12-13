@@ -37,7 +37,7 @@ describe("iCloud Calendar host", () => {
       const { service, host } = setup(BOT, fake.origin);
       expect(host.available()).toBe(false);
       expect(host.integration(BOT, () => "token", "http://127.0.0.1:1")).toBeNull();
-      expect(host.prompt(BOT)).toContain("request_credential");
+      expect(host.prompt(BOT)).toContain("connect it in Apps (iCloud Calendar)");
       await service.connect(LOGIN);
       expect(host.available()).toBe(true);
       const spec = host.integration(BOT, () => "token", "http://127.0.0.1:1");

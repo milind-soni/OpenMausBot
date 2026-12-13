@@ -751,7 +751,7 @@ describe("Apps pop-up", () => {
   it("doesn't call the Connected view empty while an MCP server is listed there", () => {
     fixture.overrides.set(STATUS, {});
     fixture.overrides.set(TAB, "connected");
-    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false); fixture.overrides.set(GOOGLE_CONNECTED, false); fixture.overrides.set(ICLOUD_CONNECTED, false);
+    for (const index of [X_CONNECTED, POSTIZ_CONNECTED, EMAIL_CONNECTED, GOOGLE_CONNECTED, ICLOUD_CONNECTED]) fixture.overrides.set(index, false);
     fixture.overrides.set(18, Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])));
     const emptyTitle = connectedInventoryCopy("ready").title;
     expect(render().html).toContain(emptyTitle);

@@ -12,12 +12,12 @@ export const ICLOUD_CALENDAR_PROMPT = (appleId: string) =>
 
 /** The system prompt part for a bot that could use iCloud Calendar when it isn't connected yet. */
 export const ICLOUD_CALENDAR_TO_CONNECT_PROMPT =
-  " iCloud Calendar isn't connected. When a task needs the person's iCloud or Apple calendar, call request_credential with credential_id icloudCalendar: one card asks for their Apple ID and an app-specific password, then end the turn. Never ask for the password in chat.";
+  " iCloud Calendar isn't connected. When a task needs the person's iCloud or Apple calendar, ask the person to connect it in Apps (iCloud Calendar) with their Apple ID and an app-specific password, then end the turn. Never ask for the password in chat.";
 
 /** The failed-call text when iCloud Calendar isn't connected. */
 export const ICLOUD_CALENDAR_NOT_CONNECTED_TEXT =
-  "OpenMausBot note: iCloud Calendar isn't connected, so this call did not run. Call request_credential with credential_id icloudCalendar, then end this turn.";
+  "OpenMausBot note: iCloud Calendar isn't connected, so this call did not run. Ask the person to connect it in Apps (iCloud Calendar), then end this turn.";
 
 /** The failed-call text when iCloud stopped accepting the saved password. */
 export const ICLOUD_CALENDAR_SIGN_IN_TEXT =
-  "OpenMausBot note: iCloud stopped accepting the saved app-specific password. Ask the person to connect it again with request_credential, credential_id icloudCalendar, then end this turn.";
+  "OpenMausBot note: iCloud stopped accepting the saved app-specific password. Ask the person to connect it again in Apps (iCloud Calendar), then end this turn.";
