@@ -240,6 +240,7 @@ function harness({ flag = true, available = true, trusted = false, localVoice = 
     getBounds() { return this.bounds; }
     setPosition(x, y) { this.bounds = { ...this.bounds, x, y }; }
     showInactive() { this.visible = true; this.shown += 1; }
+    moveTop() { this.raised = (this.raised ?? 0) + 1; }
     focus() { this.focused += 1; }
     hide() { this.visible = false; }
     isVisible() { return this.visible; }
@@ -397,6 +398,8 @@ test("a capture lands in the input under it in the app's own session; more captu
   h.helper().say({ ...CAPTURE, id: 3, point: { x: 900, y: 600 }, element: undefined, path: undefined, what: "spot" });
   assert.deepEqual(card.bounds, placed, "a second capture joins the open input where it is");
   assert.equal(card.webContents.sent.at(-1)[1].id, 3);
+  assert.ok(card.raised >= 1, "and puts it back in front, in case macOS took it off screen");
+  assert.equal(card.focused, 1, "without taking the keys again");
 
   card.webContents.emit("ipc-message", {}, "point-card:size", { width: 380, height: 300 });
   assert.equal(card.bounds.width, 380);
