@@ -5077,7 +5077,7 @@ const memoryUpkeep = createMemoryUpkeep({
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
   engine: (botId) => sideJobs.text("memory", teamHost.baseBotId(botId)),
   busy: (botId) => botHasActiveTurn(teamHost.baseBotId(botId)),
-  addToAboutMe: (from, texts) => ((layer) => { const learned = layer ? aboutMeFacts.learn({ botId: layer, botName: from.botName }, texts) : 0; return learned === "full" ? 0 : learned; })(teamHost.aboutMeLayer(from.botId, from.threadIds)),
+  addToAboutMe: (from, texts) => { const learned = aboutMeFacts.learn(from, texts); return learned === "full" ? 0 : learned; },
   sourceLabel: (botId, threadId) => memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }),
   mayCapture: (botId, threadId) => {
     const room = store.groupByThread(threadId);
@@ -12918,7 +12918,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (method === "POST" && path === "/api/internal/memory") {
         const body = await readInternalBody();
         const ownersAsk = CLOUD_TEAM || (!store.groupByThread(internalCapability.threadId) && ownersOwnAsk(store.activePath(internalCapability.threadId)));
-        /* Forgetting asks the About me layer the facts were learned into, a member's own when this conversation is theirs; the notes keep the layer they already had. */ const result = await ownersWrite(() => scopedMemoryUpdate(teamHost.layer(internalSender.id, internalCapability.threadId), body, { source: memorySource(), aboutMe: ownersAsk ? { forget: (_layer: string, mentions: (text: string) => boolean) => aboutMeFacts.forget(teamHost.aboutMeLayer(internalSender.id, [internalCapability.threadId]) ?? internalSender.id, mentions) } : null,
+        const result = await ownersWrite(() => scopedMemoryUpdate(teamHost.layer(internalSender.id, internalCapability.threadId), body, { source: memorySource(), aboutMe: ownersAsk ? aboutMeFacts : null,
           prefer: body?.action === "prefer" ? personPreference.target(internalCapability, internalSender) : null }, threadScoped(internalSender.id, internalCapability.threadId) ? { botId: internalSender.id, threadId: internalCapability.threadId } : null)); if (result.ok && "scope" in result) threadSaveLines.saved(internalCapability.threadId);
         return json(res, result.ok ? 200 : result.code === "conflict" ? 409 : 400, result);
       }

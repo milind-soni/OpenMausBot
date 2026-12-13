@@ -61,9 +61,7 @@ export interface UpkeepDeps {
   bot: (id: string) => UpkeepBot | undefined;
   engine: (botId: string) => UpkeepEngine | null;
   busy: (botId: string) => boolean;
-  /** `threadIds`: the conversations the facts were stated in, so the caller can send them to the About me of the person
-   * whose own those conversations are. Absent for facts no conversation can be named for. */
-  addToAboutMe: (from: { botId: string; botName: string; threadIds?: readonly string[] }, texts: readonly string[]) => number;
+  addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[]) => number;
   sourceLabel: (botId: string, threadId: string) => string;
   /** Asked again at capture, so a turn queued before a visibility change is dropped. */
   mayCapture?: (botId: string, threadId: string) => boolean;
@@ -201,20 +199,6 @@ function takePending(): PendingCapture["batches"] {
   } catch {
     return [];
   }
-}
-
-/** About me facts grouped by the set of conversations each was stated in, so each group goes to one About me. A fact
- * stated across two people's conversations is nobody's alone, and the caller keeps it nowhere rather than guessing. */
-function byConversations(facts: readonly { text: string; threadIds: readonly string[] }[]): { threadIds: readonly string[]; texts: string[] }[] {
-  const groups = new Map<string, { threadIds: readonly string[]; texts: string[] }>();
-  for (const fact of facts) {
-    const threadIds = [...new Set(fact.threadIds)].sort();
-    const key = threadIds.join("\n");
-    const group = groups.get(key) ?? { threadIds, texts: [] };
-    group.texts.push(fact.text);
-    groups.set(key, group);
-  }
-  return [...groups.values()];
 }
 
 function dropPending(botId: string): void {
@@ -516,10 +500,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       });
       return { added, topics };
     });
-    const learned = filed.filter((item) => item.aboutMe).map((item) => ({ text: item.candidate.text, threadIds: [conversations[item.at]!.threadId] }));
-    const aboutMe = learned.length && learnsAboutMe(bot)
-      ? byConversations(learned).reduce((count, group) => count + deps.addToAboutMe({ botId: id, botName: bot.name, threadIds: group.threadIds }, group.texts), 0)
-      : 0;
+    const learned = filed.filter((item) => item.aboutMe).map((item) => item.candidate.text);
+    const aboutMe = learned.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
     const organized = await organize(id);
     const report: CaptureReport = { at, added, topics, aboutMe, organized };
     if (cancelled(started)) return report;
@@ -851,13 +833,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const { kept } = candidates.length ? fileCandidates(botId, candidates, { source, via: "dream" }) : { kept: [] };
       return { outdated, kept, stale };
     });
-    // A dream fact cites at least two conversations, so it can belong to two people; `threadIds` carries all of them and
-    // the caller keeps such a fact nowhere rather than putting one person's words in another's About me.
-    const aboutUser = dreamt.learned.filter((item) => item.aboutUser)
-      .map((item) => ({ text: item.text, threadIds: item.from.map((at) => conversations[at - 1]?.threadId).filter((threadId): threadId is string => typeof threadId === "string") }));
-    const aboutMe = aboutUser.length && learnsAboutMe(bot)
-      ? byConversations(aboutUser).reduce((count, group) => count + deps.addToAboutMe({ botId, botName: bot.name, threadIds: group.threadIds }, group.texts), 0)
-      : 0;
+    const aboutUser = dreamt.learned.filter((item) => item.aboutUser).map((item) => item.text);
+    const aboutMe = aboutUser.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId, botName: bot.name }, aboutUser) : 0;
     const done: DreamReport = {
       at,
       conversations: conversations.length,

@@ -179,15 +179,6 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.profileFor("boss-chat", server), "the person the profile no longer names is now a member, so their own empty one, never the server's").toEqual({ aboutMe: "" });
   });
 
-  it("the layer a member's forget asks for is the one their facts were learned into", () => {
-    const host = selfHosted();
-    host.saveOwnProfile(JO, { aboutMe: "Line one." });
-    // One conversation is what a single turn's forget hands in; it must resolve the same way a learned fact did.
-    expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe(layerId("scout", memberAudience(joKey)));
-    expect(host.aboutMeLayer("scout", ["boss-chat"]), "the owner's own: the server's one About me").toBe("scout");
-    expect(host.aboutMeLayer("scout", ["room-chat"]), "a room: the server's one About me").toBe("scout");
-  });
-
   it("tells a bot a member's own About me on their very first turn, before any record of them exists", () => {
     // Nothing writes a per-person record until a member's own session reads or saves a profile, and a member can hold a
     // token and open a conversation without ever doing that. The owner's About me must not be the stand-in meanwhile.
@@ -195,8 +186,7 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     const server = { aboutMe: "OWNER-ONLY: the owner lives in Kuala Lumpur.", name: "Boss" };
     expect(host.profileFor("jo-chat", server)).toEqual({ aboutMe: "", person: "Jo" });
     expect(host.selfHostedThreadPerson("jo-chat")).toBe(joKey);
-    // And a fact their first turn states goes to them, not into the owner's one About me.
-    expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe(layerId("scout", memberAudience(joKey)));
+    // And a preference their own turn saves goes to them, not into the owner's one About me.
     expect(host.learnAbout(layerId("scout", memberAudience(joKey)), () => ({ next: "Jo keeps bees.", count: 1 }))).toBe(1);
     expect(host.ownProfile(JO)!.aboutMe).toBe("Jo keeps bees.");
     expect(host.profileFor("boss-chat", server), "and the owner's own is untouched by any of it").toBe(server);
@@ -213,7 +203,6 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(host.hasOwnProfile(JO), "nobody is a member with no address in the server's profile").toBe(false);
     expect(host.selfHostedThreadPerson("jo-chat"), "so an email session's conversation is the server's, not a member's").toBeNull();
     expect(host.profileFor("jo-chat", server)).toBe(server);
-    expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe("scout");
     expect(host.learnAbout(layerId("scout", memberAudience(joKey)), () => ({ next: "Jo keeps bees.", count: 1 })),
       "null sends the fact to the server's one About me").toBeNull();
   });
@@ -275,58 +264,6 @@ describe("a member of a self-hosted server keeps a profile of their own", () => 
     expect(team.saveOwnProfile(JO, { aboutMe: "x" })).toBeNull();
     expect(team.selfHostedThreadPerson("jo-chat")).toBeNull();
     expect(team.learnAbout("scout", () => ({ next: "x", count: 1 })), "a team keeps 0, so the server profile never takes a team layer's facts").toBe(0);
-  });
-});
-
-describe("the About me a fact noticed in a conversation belongs to", () => {
-  const OWNER = "boss@example.test";
-  const JO = { id: "s-jo", email: "jo@example.test" };
-  const RAY = { id: "s-ray", email: "ray@example.test" };
-  const joKey = personKey(JO), rayKey = personKey(RAY);
-
-  const setup = () => {
-    const dir = mkdtempSync(join(tmpdir(), "omb-about-me-layer-")); dirs.push(dir);
-    const host = createCloudTeamHost({
-      team: null, dataDir: dir,
-      store: { groupByThread: (threadId) => (threadId === "room-chat" ? { id: "launch" } : undefined) },
-      starters: new Map([["jo-chat", joKey], ["jo-errand", joKey], ["ray-chat", rayKey], ["boss-chat", personKey({ id: "", email: OWNER })], ["room-chat", joKey]]),
-      markers: new Set(["nobody"]),
-      selfHosted: { member: (session) => selfHostedMember(session, OWNER), name: () => undefined, ownerKey: () => personKey({ id: "", email: OWNER }), ownDevice: () => false, turnWindow: () => null },
-    });
-    host.saveOwnProfile(JO, { aboutMe: "" });
-    host.saveOwnProfile(RAY, { aboutMe: "" });
-    return host;
-  };
-
-  it("the member's own layer when every conversation it was stated in is theirs", () => {
-    const host = setup();
-    expect(host.aboutMeLayer("scout", ["jo-chat"])).toBe(`scout--member-${joKey}`);
-    expect(host.aboutMeLayer("scout", ["jo-chat", "jo-errand"])).toBe(`scout--member-${joKey}`);
-  });
-
-  it("the bot's own id, so the server's one About me takes it, when no conversation is a member's", () => {
-    const host = setup();
-    expect(host.aboutMeLayer("scout", ["boss-chat"])).toBe("scout");
-    expect(host.aboutMeLayer("scout", ["room-chat"]), "a room keeps the server's profile").toBe("scout");
-    expect(host.aboutMeLayer("scout", ["never-seen"])).toBe("scout");
-    expect(host.aboutMeLayer("scout", []), "no conversation named").toBe("scout");
-    expect(host.aboutMeLayer("scout", undefined)).toBe("scout");
-  });
-
-  it("nobody's when it spans more than one person's conversations, rather than the wrong person's", () => {
-    const host = setup();
-    expect(host.aboutMeLayer("scout", ["jo-chat", "ray-chat"])).toBeNull();
-    expect(host.aboutMeLayer("scout", ["jo-chat", "boss-chat"])).toBeNull();
-    expect(host.aboutMeLayer("scout", ["jo-chat", "room-chat"])).toBeNull();
-  });
-
-  it("the layer it was handed on a server that keeps no per-person profiles, and on a team", () => {
-    const dir = mkdtempSync(join(tmpdir(), "omb-about-me-layer-plain-")); dirs.push(dir);
-    const plain = createCloudTeamHost({ team: null, dataDir: dir, store: { groupByThread: () => undefined }, starters: new Map([["jo-chat", joKey]]), markers: new Set() });
-    expect(plain.aboutMeLayer("scout", ["jo-chat"])).toBe("scout");
-    const teamDir = mkdtempSync(join(tmpdir(), "omb-about-me-layer-team-")); dirs.push(teamDir);
-    const team = createCloudTeamHost({ team: { id: "team-acme-1", name: "Acme" }, dataDir: teamDir, store: { groupByThread: () => undefined }, starters: new Map([["jo-chat", joKey]]), markers: new Set() });
-    expect(team.aboutMeLayer(`scout--member-${joKey}`, ["jo-chat"]), "on a team the layer is already the conversation's").toBe(`scout--member-${joKey}`);
   });
 });
 

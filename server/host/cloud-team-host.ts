@@ -215,17 +215,6 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     selfHostedThreadPerson,
     /** Whose About me and whose saved preference this self-hosted turn belongs to. */
     profilePersonFor: (threadId: string, turn: ProfileTurn): "server" | string | null => (team || !deps.selfHosted ? "server" : profilePersonFor(threadId, turn)),
-    /** The layer whose About me facts stated in these conversations belong to: a member's own layer of the bot when
-     * every one of those conversations is that member's, the bot's own id when none of them is any member's (so the
-     * facts reach the server's one About me exactly as before), and null when they span more than one person's, which
-     * is nobody's to keep. On a team the layer handed in is already the conversation's, so that answers unchanged. */
-    aboutMeLayer(botId: string, threadIds: readonly string[] | undefined): string | null {
-      if (team || !deps.selfHosted || !threadIds?.length) return botId;
-      const owners = new Set(threadIds.map((threadId) => selfHostedThreadPerson(threadId)));
-      if (owners.size !== 1) return null;
-      const owner = [...owners][0]!;
-      return owner ? layerId(baseBotId(botId), memberAudience(owner)) : botId;
-    },
     /** What a turn in this conversation reads: its own layer and the team's (the bot's own folder). */
     memoryIds(botId: string, threadId: string): string[] {
       const own = layer(botId, threadId);
@@ -238,7 +227,10 @@ export function createCloudTeamHost(deps: CloudTeamHostDeps) {
     },
     /** Captured facts about the person, into that person's own "About you"; nothing for the team's or a room's layer.
      * Off a team: a member's own layer on a self-hosted server, and null for every other layer there, which sends the
-     * facts to the server's one About me (the owner's) as before. */
+     * facts to the server's one About me (the owner's) as before. Off a team only a preference a member's own turn
+     * saved (host/person-preference.ts) names a member's layer: memory upkeep and a bot's forget take only lines that
+     * name no sender, which are the server's own person's even in a conversation a member started, so they hand in the
+     * bot's own id and reach the server's one About me. */
     learnAbout(layerOrBotId: string, plan: (current: string) => { next: string; count: number } | null): number | "full" | null {
       const person = team ? ownPerson(layerAudience(layerOrBotId)) : selfHostedLayerPerson(layerOrBotId);
       if (!person) return team ? 0 : null;
