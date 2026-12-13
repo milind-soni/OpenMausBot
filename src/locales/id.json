@@ -9125,7 +9125,7 @@
   "grokMove.another": "Pindahkan Bot lain",
   "grokMove.previewTitle": "Yang akan dipindahkan",
   "grokMove.error.notExport": "Ini tidak tampak seperti tulisan Bot Anda. Salin seluruh balasannya, atau pilih file yang dibuatnya.",
-  "grokMove.error.cutOff": "Balasan Bot Anda tampaknya terpotong: ada dokumen di dalamnya yang tidak pernah selesai. Hapus dokumen yang belum selesai itu dari yang Anda tempel atau pilih, dan simpan dokumen yang lengkap. Lalu minta Bot Anda mengirimnya lagi dalam pesan baru, dibagi menjadi beberapa dokumen lengkap yang lebih kecil jika tidak muat dalam satu pesan, dan masukkan juga.",
+  "grokMove.error.cutOff": "Balasan Bot Anda tampaknya terpotong: ada dokumen di dalamnya yang tidak pernah selesai. Minta Bot Anda mengirim dokumen itu lagi dalam pesan baru, dibagi menjadi beberapa dokumen lengkap yang lebih kecil jika tidak muat dalam satu pesan. Lalu masukkan dokumen yang lengkap dan yang baru bersama-sama, sekaligus: Bot yang sudah dipindahkan tidak menerima bagian yang dimasukkan belakangan.",
   "grokMove.error.tooLarge": "Ukurannya lebih dari 4 MB. Minta Bot Anda membaginya menjadi beberapa pesan.",
   "grokMove.error.credentials": "Isinya memuat kata sandi atau kunci, jadi tidak ada yang dibaca: {keys}. Minta Bot Anda menulisnya lagi tanpa itu.",
   "grokMove.error.newerVersion": "Ini ditulis untuk OpenMausBot versi yang lebih baru. Perbarui aplikasi, lalu coba lagi.",

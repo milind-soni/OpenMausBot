@@ -188,33 +188,57 @@ function looseJson(text: string): unknown {
   return undefined;
 }
 
-/** Every top-level {…} in a chat reply, by brace matching that respects JSON strings, and whether an export document
- * opens and never closes: the whole ones beside it would otherwise come over and that Bot be lost without a word. */
-function bracedObjects(text: string): { found: string[]; cutOff: boolean } {
-  const found: string[] = [];
+/** Where the {…} that opens at `at` closes, by brace matching that respects JSON strings; -1 when it never does. */
+function closingBrace(text: string, at: number): number {
+  let depth = 0, quoted = false;
+  for (let i = at; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === "\\") i += 1;
+      else if (ch === '"') quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === "{") depth += 1;
+    else if (ch === "}" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+const repairQuotes = (text: string) => text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+const exportIn = (text: string) => {
+  const value = looseJson(text);
+  return isExportDocument(value) ? value : undefined;
+};
+
+/** Every export document in a chat reply, and whether one opens and never closes: the whole ones beside it would otherwise
+ * come over and that Bot be lost without a word. A document a chat window gave curly quotes is read with them made
+ * straight, on its own, so the repair can neither break an ASCII document beside it nor close an unfinished one. */
+function exportsIn(text: string): { documents: Array<Record<string, unknown>>; cutOff: boolean } {
+  const documents: Array<Record<string, unknown>> = [];
+  const repaired = repairQuotes(text);
   let unbalanced = 0, cutOff = false;
   for (let at = text.indexOf("{"); at >= 0 && unbalanced < MAX_UNBALANCED;) {
-    let depth = 0, quoted = false, end = -1;
-    for (let i = at; i < text.length && end < 0; i += 1) {
-      const ch = text[i];
-      if (quoted) {
-        if (ch === "\\") i += 1;
-        else if (ch === '"') quoted = false;
-      } else if (ch === '"') quoted = true;
-      else if (ch === "{") depth += 1;
-      else if (ch === "}" && --depth === 0) end = i;
+    const end = closingBrace(text, at);
+    const asWritten = end < 0 ? undefined : exportIn(text.slice(at, end + 1));
+    if (asWritten) {
+      documents.push(asWritten);
+      at = text.indexOf("{", end + 1);
+      continue;
     }
-    if (end < 0) {
-      const next = text.indexOf("{", at + 1);
-      cutOff ||= opensExport(text.slice(at, next < 0 ? undefined : next));
+    const next = text.indexOf("{", at + 1);
+    const opens = opensExport(text.slice(at, next < 0 ? undefined : next));
+    const repairedEnd = opens && repaired !== text ? closingBrace(repaired, at) : -1;
+    const fixed = repairedEnd < 0 ? undefined : exportIn(repaired.slice(at, repairedEnd + 1));
+    if (fixed) {
+      documents.push(fixed);
+      at = text.indexOf("{", repairedEnd + 1);
+    } else if (end >= 0) at = text.indexOf("{", end + 1);
+    else {
+      cutOff ||= opens;
       unbalanced += 1;
       at = next;
-    } else {
-      found.push(text.slice(at, end + 1));
-      at = text.indexOf("{", end + 1);
     }
   }
-  return { found, cutOff };
+  return { documents, cutOff };
 }
 
 const isExportDocument = (value: unknown): value is Record<string, unknown> =>
@@ -223,24 +247,18 @@ const looksLikeBot = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && Boolean(str(value.name)) && ["instructions", "memories", "user_facts", "skills", "routines", "apps", "handover"].some((key) => key in value);
 
 /** Inside a reply only export-shaped objects count: an example list of routines is not a Bot. A file that is nothing but
- * JSON may also be a bare Bot or a bare list of Bots. Repairs run only once the text as written has found nothing. */
+ * JSON may also be a bare Bot or a bare list of Bots, its quotes repaired only when it doesn't read as written. */
 function documentsIn(text: string): Array<Record<string, unknown>> {
-  const repaired = text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  const repaired = repairQuotes(text);
   for (const version of repaired === text ? [text] : [text, repaired]) {
     const whole = looseJson(version.trim());
     if (isExportDocument(whole)) return [whole];
     if (looksLikeBot(whole)) return [{ bots: [whole] }];
     if (Array.isArray(whole) && whole.length && whole.every(looksLikeBot)) return [{ bots: whole }];
-    const braced = bracedObjects(version);
-    const documents = braced.found.map(looseJson).filter(isExportDocument);
-    // A curly-quoted document is only cut off when it still never closes once its quotes are repaired: as written, a
-    // brace in its text would count.
-    if (documents.length && braced.cutOff && (version === repaired || bracedObjects(repaired).cutOff)) {
-      throw new GrokImportError("cutOff");
-    }
-    if (documents.length) return documents;
   }
-  return [];
+  const { documents, cutOff } = exportsIn(text);
+  if (documents.length && cutOff) throw new GrokImportError("cutOff");
+  return documents;
 }
 
 function readApp(app: unknown): GrokApp[] {

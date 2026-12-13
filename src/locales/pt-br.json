@@ -9200,7 +9200,7 @@
   "grokMove.another": "Mover outro bot",
   "grokMove.previewTitle": "O que viria para cá",
   "grokMove.error.notExport": "Isso não parece uma resposta do seu bot. Copie a resposta inteira dele ou escolha o arquivo que ele criou.",
-  "grokMove.error.cutOff": "A resposta do seu bot parece incompleta: um documento nela nunca termina. Remova esse documento incompleto do que você colou ou escolheu e mantenha os que estão completos. Depois peça ao bot que o envie de novo em uma nova mensagem, dividido em documentos completos menores se não couber em uma só, e traga esse também.",
+  "grokMove.error.cutOff": "A resposta do seu bot parece incompleta: um documento nela nunca termina. Peça ao bot que envie esse documento de novo em uma nova mensagem, dividido em documentos completos menores se não couber em uma só. Depois traga os documentos completos e os novos juntos, de uma só vez: um bot que já foi movido não recebe partes trazidas depois.",
   "grokMove.error.tooLarge": "Isso tem mais de 4 MB. Peça ao seu bot que divida em várias mensagens.",
   "grokMove.error.credentials": "Isso tem senhas ou chaves, por isso não lemos nada: {keys}. Peça ao seu bot que escreva novamente sem elas.",
   "grokMove.error.newerVersion": "Isso é para uma versão mais recente do OpenMausBot. Atualize o app e tente novamente.",

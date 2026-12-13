@@ -162,7 +162,12 @@ describe("reading what a Bot wrote", () => {
   it("says a curly-quoted document was cut off beside a whole one, and reads prose that only names the format", () => {
     expect(refused(`${whole("Ana")}\n\n${curlyQuotes(whole("Desk").slice(0, -60))}`).code).toBe("cutOff");
     const braceInText = curlyQuotes(JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Desk", instructions: "Start with { then go." }] }));
-    expect(parseGrokExport(`${whole("Ana")}\n\n${braceInText}`).map((bot) => bot.name)).toEqual(["Ana"]);
+    expect(parseGrokExport(`${whole("Ana")}\n\n${braceInText}`).map((bot) => bot.name)).toEqual(["Ana", "Desk"]);
+    expect(parseGrokExport(`${whole("Ana")}\n\n${curlyQuotes(whole("Desk"))}`).map((bot) => bot.name)).toEqual(["Ana", "Desk"]);
+    const quotedAna = JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Ana", instructions: "Say \u201chi\u201d." }] });
+    expect(parseGrokExport(`${quotedAna}\n\n${curlyQuotes(whole("Desk"))}`).map((bot) => [bot.name, bot.instructions])).toEqual([["Ana", "Say \u201chi\u201d."], ["Desk", "Be Desk."]]);
+    const closesOnlyOnceRepaired = `{"format":"${GROK_EXPORT_FORMAT}","bots":[{"name":"Desk","instructions":"Use \u201c}}\u201d to close templates."`;
+    expect(refused(`${whole("Ana")}\n\n${closesOnlyOnceRepaired}`).code).toBe("cutOff");
     expect(parseGrokExport(`Here { is the "${GROK_EXPORT_FORMAT}" file:\n${whole("Ana")}`).map((bot) => bot.name)).toEqual(["Ana"]);
     expect(parseGrokExport(`Each { holds a "bots": [ list.\n${whole("Ana")}`).map((bot) => bot.name)).toEqual(["Ana"]);
   });
