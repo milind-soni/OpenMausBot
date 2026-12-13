@@ -272,7 +272,7 @@ async function startEmbedded(binary, signal, askPermissions) {
   // The packaged app ships no general node_modules, so a bare package import only works in dev.
   const sdk = await loadEmbeddedSdk();
   signal.throwIfAborted();
-  // CUA's embedding contract needs grants before the daemon starts, asked from Electron main so macOS attributes them here.
+  // CUA's embedding contract needs grants before the daemon starts; asked only on request, from Electron main so macOS attributes them here.
   if (process.platform === "darwin") {
     const permissionStatus = askPermissions ? sdk.requestMacOSPermissions()
       : { accessibility: systemPreferences.isTrustedAccessibilityClient(false), screenRecording: systemPreferences.getMediaAccessStatus("screen") === "granted" };
