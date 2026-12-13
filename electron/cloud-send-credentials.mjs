@@ -60,8 +60,11 @@ export function createCredentialSends({ handoff, refusedError, CloudSendError, s
       if (!kept.ok && !(kept.status === 405 && !Object.keys(items).length)) {
         throw refusedError("refused", kept, "My Cloud could not keep its 1Password logins to the same bots. Update My Cloud and send again.");
       }
+      return kept;
     };
-    await putItems(true);
+    const first = await putItems(true);
+    // My Cloud kept vault and item choices of a 1Password disconnected there: a copy connecting this computer's replaces them, and says so.
+    if (ctx.copy && row.state === "only-here" && Number(first.body?.had) > 0) ctx.result.notes.push({ kind: "1password-replaced" });
     if (connecting) {
       const connected = await ctx.session.call("POST", "/api/logins/1password", { token: onePassword.token });
       if (!connected.ok) throw onePasswordRefusal(connected);

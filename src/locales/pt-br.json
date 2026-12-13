@@ -14110,6 +14110,8 @@
   "cloudCopy.result.theirsMore": "Estes estavam diferentes no My Cloud e ficaram como estão lá: {list} e mais {count}.",
   "cloudCopy.result.fileKept": "1 arquivo estava diferente no My Cloud. As duas versões estão lá agora.",
   "cloudCopy.result.filesKept": "{count} arquivos estavam diferentes no My Cloud. As duas versões estão lá agora.",
+  "cloudCopy.result.twins": "Este computador tem dois logins para uma mesma conta em {list}. Os dois foram copiados como estão.",
+  "cloudCopy.result.onePasswordReplaced": "As escolhas de cofres e itens do 1Password no My Cloud, guardadas de quando o 1Password foi desconectado lá, foram substituídas pelas deste computador.",
   "cloudCopy.settings.group": "Copiar para o My Cloud",
   "cloudCopy.settings.title": "Copiar os bots deste computador",
   "cloudCopy.settings.line": "Seus bots vão para o My Cloud com as conversas, a memória, as skills, os arquivos e as automações. Nada muda neste computador, e copiar de novo só adiciona e atualiza.",

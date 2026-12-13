@@ -37,11 +37,18 @@ const PICTURE_TYPES = { png: "image/png", jpg: "image/jpeg", gif: "image/gif", w
 /** Whole sends, which carry the chats too; a send of some items (Use this computer's, one login) never does. */
 const CHAT_REASONS = new Set(["button", "my-cloud", "menu", "move", "copy"]);
 const OUTDATED_FOR_MOVE = "My Cloud is updating. Your bots move there by themselves when it's done.";
-/** What only the person puts on My Cloud, besides bots and automations: a login, a secret, 1Password, a skill. */
+/** What only the person puts on My Cloud, besides bots and automations: a login, a secret, 1Password, a skill (and their profile, below). */
 const OWN_KINDS = new Set(["login", "secret", "1password", "skill", "library-skill", "imported-skill"]);
-/** My Cloud has a key, an MCP server or a mailbox of its own (its connected-apps account comes with it); unknown counts as yes. */
-const ownConnections = (session) => session.call("GET", "/api/cloud-connections").then((answer) => !answer.ok || !Array.isArray(answer.body?.connections)
-  || answer.body.connections.some((item) => item?.kind !== "composio") || (Array.isArray(answer.body?.heldKeys) && answer.body.heldKeys.length > 0), () => true);
+/** My Cloud has a key, an MCP server, a mailbox or a connected app of its own (the connected-apps account it comes with
+ * is not one); unknown counts as yes. */
+const ownConnections = async (session) => {
+  const listed = await session.call("GET", "/api/cloud-connections").catch(() => null);
+  if (!listed?.ok || !Array.isArray(listed.body?.connections) || listed.body.connections.some((item) => item?.kind !== "composio")
+    || (Array.isArray(listed.body?.heldKeys) && listed.body.heldKeys.length > 0)) return true;
+  const apps = await session.call("GET", "/api/connectors/connected").catch(() => null);
+  if (!apps?.ok) return true;
+  return Object.values(apps.body?.services ?? {}).some((state) => state?.connected === true);
+};
 /** A copy's word for what it held back because My Cloud's answer did not say whether it has it. */
 export const UNSAID = "My Cloud did not say whether it has this already.";
 const OUTDATED = "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.";
@@ -172,7 +179,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   function safeRead(source) { try { return source.read(); } catch { return null; } }
   function persist() { try { store.write(saved); } catch {} }
   const entry = (origin) => (saved.clouds[origin] ??= { sent: {}, proof: {}, theirs: {}, off: {}, dismissed: "", last: null, whole: null, arrived: countsOf(null), chats: {}, created: {}, creating: {}, brought: {}, release: [], files: {}, on: {},
-    verified: {}, stamped: {}, settings: {} });
+    verified: {}, stamped: {}, settings: {}, twins: {} });
   /** What a move ignores of what the person kept here: everything goes but what was removed on My Cloud. */
   const removedOnly = (off) => Object.fromEntries(Object.entries(off).filter(([, why]) => why === "removed"));
   const connectionLocal = { json: (route) => localJson(route), handoff: (what) => handoff(what) };
@@ -373,7 +380,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (move) {
         takes = await assertTakesMove(session, outdated);
         // Anything of the person's own on My Cloud before this copy sent a thing keeps its Chief (cloud-send-kinds.mjs sendBotFields).
-        if (job.copy && Number(takes?.copyChief) >= 1) owned = theirs.items.some((item) => OWN_KINDS.has(item.kind)) || await ownConnections(session);
+        if (job.copy && Number(takes?.copyChief) >= 1) owned = theirs.items.some((item) => OWN_KINDS.has(item.kind) || (item.key === "setting:profile" && Object.values(item.parts).some((hash) => hash !== EMPTY))) || await ownConnections(session);
         // A bot moving into a team carries nothing of the person's: their apps and keys stay.
         // A sign-in that refreshes itself stays with the bots that stay: only one place can hold it.
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
@@ -381,7 +388,12 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       settleCreating(origin, theirs);
       if (job.copy) await completeMade(session, origin, mine, theirs, move);
       const planned = plan(origin, mine, theirs, force, { everything: move, copy: job.copy });
-      if (job.copy && holdSameAccount(planned, entry(origin), mine, theirs)) persist();
+      if (job.copy) {
+        const same = holdSameAccount(planned, entry(origin), mine, theirs), kept = entry(origin);
+        // Two logins here of one account: said once, by the copy that first sees them.
+        for (const twin of same.twins.filter((twin) => !kept.twins[twin.account])) { kept.twins[twin.account] = true; result.notes.push({ kind: "twins", item: twin.labels[0] }); }
+        if (same.held || same.twins.length) persist();
+      }
       // What My Cloud's summary did not let this computer read is never taken for something it lacks.
       if (job.copy) for (const row of holdUnsaid(planned, theirs)) result.failed.push({ key: row.key, kind: row.kind, label: row.label, error: UNSAID });
       const wanted = keys ? new Set(keys) : null;

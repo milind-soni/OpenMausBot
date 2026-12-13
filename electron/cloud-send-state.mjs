@@ -37,7 +37,8 @@ function seedProof(entry) {
  * (`release`), the bot files a move put there (`files`, path to sha256), when a move last planned (`moved`), whether each automation a move carried was
  * on here (`on`), the conversations a move's check found whole (`verified`: this computer's newest row and row count
  * then, and how many rows My Cloud's manifest said it had), those whose earlier rows My Cloud made its owner's
- * (`stamped`), and the conversation settings a copy sent or found there (`settings`, by conversation). */
+ * (`stamped`), the conversation settings a copy sent or found there (`settings`, by conversation), and the accounts a
+ * copy said this computer has two logins for (`twins`). */
 export function parseSendState(value) {
   const clouds = {};
   if (record(value?.clouds)) {
@@ -65,6 +66,7 @@ export function parseSendState(value) {
           && typeof seen.newest === "string" && Number.isSafeInteger(seen.rows) && Number.isSafeInteger(seen.there))) : {},
         settings: record(entry.settings) ? Object.fromEntries(Object.entries(entry.settings).filter(([threadId, keys]) => /^[\w-]{1,200}$/u.test(threadId) && Array.isArray(keys)
           && keys.every((key) => typeof key === "string" && key.length <= 60)).map(([threadId, keys]) => [threadId, keys.slice(0, 50)])) : {},
+        twins: record(entry.twins) ? Object.fromEntries(Object.entries(entry.twins).filter(([account, on]) => account.startsWith("login:") && account.length <= 1300 && on === true).slice(0, 500)) : {},
         stamped: record(entry.stamped) ? Object.fromEntries(Object.entries(entry.stamped).filter(([threadId, on]) => /^[\w-]{1,200}$/u.test(threadId) && on === true)) : {},
       };
     }

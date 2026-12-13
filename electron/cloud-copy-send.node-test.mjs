@@ -452,12 +452,14 @@ test("a copy never sends which bot is Chief or what it manages, when a bot first
 
 test("a copy offers the Chief's role only with this computer's own MausBot arriving for the first time, and only to a Cloud that knows the rule", async () => {
   const here = [bot("maus", { soul: "s", chief: "c1", pinned: "p1" }), bot("ember", { soul: "s", chief: "c2" })];
-  const run = async ({ knows = true, there = [], reason = "copy", kept = null } = {}) => {
+  const run = async ({ knows = true, there = [], reason = "copy", kept = null, apps = {} } = {}) => {
     const sentFields = [];
     const s = sides({ here, bots: { maus: { soul: "s" }, ember: { soul: "s" } }, there,
       onCall: (method, route, body) => {
         if (route === "/.well-known/openmausbot/environment") return reply(200, { capabilities: { cloudHome: true, move: 1, ...(knows ? { copyChief: 1 } : {}) } });
-        if (method === "PUT" && route === "/api/cloud-send/kind" && body.key.startsWith("bot:")) { sentFields.push({ key: body.key, chief: Object.hasOwn(body.record, "chiefOfStaff"), manages: Object.hasOwn(body.record, "managedSections"), copy: body.copy, first: body.first, ...(body.bringing ? { bringing: [...body.bringing].sort() } : {}) }); return reply(200, { v: 1, ok: true }); }
+        if (route === "/api/cloud-connections") return reply(200, { computer: { environmentId: "env-cloud", label: "My Cloud" }, connections: [{ id: "composio", kind: "composio", label: "Connected apps" }], heldKeys: [], engines: [], commands: [] });
+        if (route === "/api/connectors/connected") return reply(200, { configured: true, services: apps });
+        if (method === "PUT" && route === "/api/cloud-send/kind" && body.key.startsWith("bot:")) { sentFields.push({ key: body.key, chief: Object.hasOwn(body.record, "chiefOfStaff"), manages: Object.hasOwn(body.record, "managedSections"), copy: body.copy, first: body.first, ...(body.bringing ? { bringing: [...body.bringing].sort() } : {}), ...(body.owned ? { owned: true } : {}) }); return reply(200, { v: 1, ok: true }); }
         return null;
       } });
     if (kept) s.deps.store = stored({ v: 1, clouds: { [CLOUD]: kept } });
@@ -481,6 +483,9 @@ test("a copy offers the Chief's role only with this computer's own MausBot arriv
   assert.deepEqual((await run({ there: [bot("maus", made)], kept: { sent: { "bot:maus": {} }, created: { "bot:maus": true }, brought: { "bot:maus": true }, proof: { "bot:maus": made } } }))["bot:maus"],
     { chief: true, manages: true, copy: true, first: true, bringing: ["maus"] }, "made by a copy that was cut short before its fields went, it is still arriving");
   assert.deepEqual(await run({ there: [bot("maus", made)], kept: { sent: { "bot:maus": {} }, created: { "bot:maus": true }, brought: { "bot:maus": true } } }), { "bot:ember": { chief: false, manages: false, copy: true, first: undefined } }, "cut short before it was read back: none of its fields goes");
+  assert.deepEqual((await run({ apps: { gmail: { connected: true } } }))["bot:maus"], { chief: true, manages: true, copy: true, first: true, bringing: ["maus"], owned: true },
+    "an app the person connected on My Cloud is something done there: My Cloud keeps its Chief");
+  assert.deepEqual((await run({ there: [{ key: "setting:profile", kind: "setting", label: "profile", parts: { name: "-", email: "-", about: "habout" } }] }))["bot:maus"]?.owned, true, "so is a profile filled in there");
   assert.deepEqual((await run({ reason: "move" }))["bot:maus"], { chief: true, manages: true, copy: undefined, first: undefined }, "a move is not marked a copy");
 });
 

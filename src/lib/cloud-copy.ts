@@ -9,7 +9,7 @@ export const LINE_NAMES = 5;
 /** What a copy left for the person to do, one line each: the automations that are on here and arrived switched off on My
  * Cloud, by name; the tools whose sign-in stayed here; and what did not arrive, each with why. `most`: how many names a
  * line says before it counts the rest. */
-export function copyResultLines(done: Pick<CloudCopyDone, "wereOn" | "wereOnMore" | "signIns" | "theirs" | "filesKept" | "left">, most = Infinity): string[] {
+export function copyResultLines(done: Pick<CloudCopyDone, "wereOn" | "wereOnMore" | "signIns" | "theirs" | "filesKept" | "left" | "twins" | "onePasswordReplaced">, most = Infinity): string[] {
   const lines: string[] = [];
   const named = done.wereOn.slice(0, most), more = done.wereOnMore + done.wereOn.length - named.length;
   if (named.length) lines.push(more ? t("cloudCopy.result.wereOnMore", { list: listOf(named), count: more }) : t("cloudCopy.result.wereOn", { list: listOf(named) }));
@@ -18,6 +18,8 @@ export function copyResultLines(done: Pick<CloudCopyDone, "wereOn" | "wereOnMore
     const kept = done.theirs.slice(0, most), rest = done.theirs.length - kept.length;
     lines.push(rest ? t("cloudCopy.result.theirsMore", { list: listOf(kept), count: rest }) : t("cloudCopy.result.theirs", { list: listOf(kept) }));
   }
+  if (done.twins?.length) lines.push(t("cloudCopy.result.twins", { list: listOf(done.twins.slice(0, most)) }));
+  if (done.onePasswordReplaced) lines.push(t("cloudCopy.result.onePasswordReplaced"));
   if (done.filesKept) lines.push(t(done.filesKept === 1 ? "cloudCopy.result.fileKept" : "cloudCopy.result.filesKept", { count: done.filesKept }));
   if (done.left.length) lines.push([t("cloudCopy.result.left"), ...done.left.map((item) => `${item.label}: ${item.error}`)].join(" "));
   return lines;

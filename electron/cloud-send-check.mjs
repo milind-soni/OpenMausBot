@@ -316,6 +316,21 @@ export async function checkChats({ localJson, session, threads, skip = () => fal
   }
 }
 
+/** Credentials both sides hold alike (`equal`, by fingerprint): what My Cloud holds of each is proof, and none is My Cloud's
+ * own any more. True when the record changed. */
+export function agreeSecrets(kept, equal, there) {
+  const held = new Map(list(there?.items).filter(record).map((item) => [item.key, item]));
+  let changed = false;
+  for (const key of equal) {
+    const item = held.get(key);
+    if (!item || !record(item.parts)) continue;
+    const proof = ((kept.proof ??= {})[key] ??= {});
+    for (const [part, hash] of Object.entries(item.parts)) if (proof[part] !== hash) { proof[part] = hash; changed = true; }
+    if (kept.theirs?.[key]) { delete kept.theirs[key]; changed = true; }
+  }
+  return changed;
+}
+
 /** A move's check passes when nothing is missing: no gap, every conversation's rows there on a path that holds with
  * each line of the owner's carrying them, and every attachment and credential there as it is here. */
 export const checkPassed = ({ gaps, chats, attachments, secrets }) => noGaps(gaps)
@@ -425,10 +440,13 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   step("attachments", 0, names.length);
   const attachments = await missingAttachments(session, names, { patience, onProgress: (done, total) => step("attachments", done, total) });
   step("credentials");
-  // A login a copy left as My Cloud's own (another of its account is there) is not missing.
-  const secrets = handoff ? await patience.run(() => checkSecrets({ handoff, session, skip: new Set([...removed, ...refused, ...(copy ? Object.keys(kept.theirs ?? {}) : [])]) }), { counts: false }) : { equal: [], differs: [], missing: [] };
-  // A copy leaves a key or app My Cloud already has as it is there, so one that differs is My Cloud's own, not a gap.
-  if (copy) Object.assign(secrets, { theirs: secrets.differs, differs: [] });
+  const secrets = handoff ? await patience.run(() => checkSecrets({ handoff, session, skip: new Set([...removed, ...refused]) }), { counts: false }) : { equal: [], differs: [], missing: [] };
+  // A copy leaves a key or app My Cloud already has as it is there, so one that differs is My Cloud's own, not a gap; and a
+  // login it left as My Cloud's own (another of its account is there) is not missing.
+  if (copy) Object.assign(secrets, { theirs: secrets.differs, differs: [], missing: secrets.missing.filter((id) => !kept.theirs?.[id]) });
+  // The same secret on both sides, whoever saved it: that is agreement, as for any part both sides hold alike
+  // (cloud-send-parts.mjs agree). A login, a secret or 1Password can only be compared so, by fingerprint.
+  if (copy && agreeSecrets(kept, secrets.equal, there)) persist();
   const ok = checkPassed({ gaps, chats, attachments, secrets });
   // What the person knows things by, for what stayed behind (move-gaps.mjs): bots and rooms by name, and the bot or room
   // each conversation the check found short belongs to.
@@ -436,7 +454,8 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   const named = ok ? {} : Object.fromEntries([...list(here.items).filter((item) => item.kind === "bot" && item.id).map((item) => [item.id, item.label]),
     ...list(here.rooms).map((room) => [`room:${room.id}`, room.name])]);
   const owners = ok ? {} : Object.fromEntries(list(here.conversations).filter((head) => short.has(head.threadId)).map((head) => [head.threadId, head.bot ?? `room:${head.room}`]));
-  return { ok, gaps, chats, attachments, secrets, names: named, owners, automations: automationsOf(here, there) };
+  const labels = Object.fromEntries(list(here.items).filter((item) => record(item) && [...secrets.theirs ?? [], ...secrets.missing].includes(item.key)).map((item) => [item.key, item.label]));
+  return { ok, gaps, chats, attachments, secrets, names: named, owners, automations: automationsOf(here, there), labels };
 }
 
 /** Each automation of this computer's by key, with its name, whether it is on here, and whether it is on on My Cloud

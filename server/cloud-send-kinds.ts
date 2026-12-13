@@ -57,7 +57,7 @@ export const MOVE_BOT_FIELDS: readonly string[] = Object.values(MOVE_BOT_PARTS).
 
 export interface MoveKindsDeps {
   dataDir: string;
-  store: Pick<Store, "bots" | "bot" | "group" | "patchBot" | "setChiefOfStaff" | "appendMessage" | "messagesFor">;
+  store: Pick<Store, "bots" | "bot" | "group" | "patchBot" | "setChiefOfStaff" | "appendMessage" | "messagesFor"> & { groups?: Store["groups"] };
   routines(): Pick<RoutineManager, "listRoutines" | "listRuns" | "adopt"> | null;
   calls(): Pick<CalendarCallManager, "list" | "adopt"> | null;
   webhooks(): Pick<WebhookManager, "list" | "adopt"> | null;
@@ -306,6 +306,8 @@ function asMade(bot: BotRecord): boolean {
 function placeUntouched(deps: MoveKindsDeps, arriving: string, bringing: readonly string[], owns = false): boolean {
   const starter = unusedStarterChief(deps.store, deps.dataDir);
   if (owns || !starter || !asMade(starter) || memoryFiles(starter.id).length > 0 || journalIds(starter.id).length > 0) return false;
+  // A room the person made here is use too.
+  if ((deps.store.groups ?? []).some((group) => !group.dm)) return false;
   if ((deps.routines()?.listRoutines() ?? []).some((routine) => !watchAsMade(routine)) || (deps.calls()?.list() ?? []).length > 0
     || (deps.webhooks()?.list() ?? []).length > 0 || (deps.appEvents()?.list() ?? []).length > 0) return false;
   const brought = new Set([...bringing, ...Object.keys(copiedBots(deps.dataDir))]);

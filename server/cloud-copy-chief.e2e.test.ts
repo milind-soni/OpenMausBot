@@ -42,3 +42,18 @@ it("a login saved on My Cloud keeps its Chief", async () => {
   });
   expect(after.chiefs).toEqual([after.starter]);
 }, hostTimeout(600_000));
+
+it("a profile filled in on My Cloud keeps its Chief", async () => {
+  const after = await copiedAfter(async (fx) => {
+    expect((await fx.onCloud("PATCH", "/api/config", { profile: { aboutMe: "I run a small studio." } })).status).toBe(200);
+  });
+  expect(after.chiefs).toEqual([after.starter]);
+}, hostTimeout(600_000));
+
+it("a room made on My Cloud keeps its Chief", async () => {
+  const after = await copiedAfter(async (fx, starter) => {
+    const room = await fx.onCloud("POST", "/api/groups", { name: "Studio", memberIds: [starter] });
+    expect(room.status, JSON.stringify(room.body)).toBeLessThan(300);
+  });
+  expect(after.chiefs).toEqual([after.starter]);
+}, hostTimeout(600_000));

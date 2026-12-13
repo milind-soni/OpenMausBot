@@ -243,21 +243,29 @@ export function holdRow(row, kept, parts) {
 const accountOf = (item) => `${item.key.slice(0, item.key.indexOf("|"))}|${String(item.detail ?? "").toLowerCase()}`;
 
 /** My Cloud saves a login over any login it holds of the same account, also one kept to a host and so listed under
- * another key. In a copy a login goes only while My Cloud holds no other login of its account: otherwise it is My
- * Cloud's own, left and named. True when something was held. */
+ * another key. In a copy a login goes only while My Cloud holds no other login of its account that may be its own:
+ * otherwise it is My Cloud's own, left and named. Another of the account that is this computer's too, as this computer
+ * last put it there, stands in nobody's way. Returns whether something was held, and the logins of each account this
+ * computer has more than one of, by label, for the copy to say once (`twins`). */
 export function holdSameAccount(planned, kept, mine, theirs) {
   const here = new Map((mine?.items ?? []).map((item) => [item.key, item]));
-  const accounts = new Map();
+  const there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
+  const accounts = new Map(), ours = new Map();
   for (const item of theirs?.items ?? []) if (item.kind === "login") accounts.set(accountOf(item), [...(accounts.get(accountOf(item)) ?? []), item.key]);
-  let held = false;
+  for (const item of mine?.items ?? []) if (item.kind === "login") ours.set(accountOf(item), [...(ours.get(accountOf(item)) ?? []), item]);
+  const ownHere = (key) => here.has(key) && kept.proof?.[key]?.saved !== undefined && kept.proof[key].saved === there.get(key)?.parts.saved;
+  const heldAccounts = new Set();
   for (const row of planned.rows) {
     const item = here.get(row.key);
     if (row.kind !== "login" || !item || (row.state !== "only-here" && row.state !== "to-update")) continue;
-    if (!(accounts.get(accountOf(item)) ?? []).some((key) => key !== row.key)) continue;
+    if (!(accounts.get(accountOf(item)) ?? []).some((key) => key !== row.key && !ownHere(key))) continue;
     holdRow(row, kept, Object.keys(item.parts));
-    held = true;
+    heldAccounts.add(accountOf(item));
   }
-  return held;
+  // Said only where both went as they are.
+  const twins = [...ours.entries()].filter(([account, items]) => items.length > 1 && !heldAccounts.has(account)).map(([account, items]) => ({ account, labels: items.map((item) => item.label) }));
+  const held = heldAccounts.size > 0;
+  return { held, twins };
 }
 
 /** Both sides hold the same in these parts now: that is proof, whoever wrote them, and a part a copy left as My

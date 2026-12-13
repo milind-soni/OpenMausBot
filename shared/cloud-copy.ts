@@ -3,8 +3,11 @@
 
 /** What a copy did. `wereOn`: the automations that are on here and arrived switched off on My Cloud, by name
  * (`wereOnMore`: how many more); `signIns`: the tools whose sign-in stayed here; `theirs`: what was different on My Cloud
- * and was left as it is there; `filesKept`: files kept beside a different one of My Cloud's; `left`: what did not arrive. */
-export interface CloudCopyDone { at: number; wereOn: string[]; wereOnMore: number; signIns: string[]; theirs: string[]; filesKept: number; left: Array<{ label: string; error: string }> }
+ * and was left as it is there; `filesKept`: files kept beside a different one of My Cloud's; `left`: what did not arrive;
+ * `twins`: logins this computer has two of for one account (said once); `onePasswordReplaced`: My Cloud's own 1Password
+ * vault and item choices, kept from a 1Password disconnected there, were replaced by this computer's. */
+export interface CloudCopyDone { at: number; wereOn: string[]; wereOnMore: number; signIns: string[]; theirs: string[]; filesKept: number; left: Array<{ label: string; error: string }>;
+  twins?: string[]; onePasswordReplaced?: boolean }
 /** The offer; a copy under way, at its pass (`copy`, `chats`) or its check; what it did, until closed; or why it stopped. */
 export type CloudCopyView =
   | { phase: "offer" }

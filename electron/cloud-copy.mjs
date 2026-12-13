@@ -27,6 +27,7 @@ function parseLast(value) {
   const base = { account: value.account, at: value.at, ...(value.seen === true ? { seen: true } : {}) };
   if (value.ok !== true) return { ...base, ok: false, error: sentence(value.error) ?? "" };
   return { ...base, ok: true, wereOn: names(value.wereOn), wereOnMore: whole(value.wereOnMore), signIns: names(value.signIns), theirs: names(value.theirs), filesKept: whole(value.filesKept),
+    ...(names(value.twins).length ? { twins: names(value.twins) } : {}), ...(value.onePasswordReplaced === true ? { onePasswordReplaced: true } : {}),
     left: list(value.left).filter((entry) => record(entry) && typeof entry.label === "string" && typeof entry.error === "string").slice(0, LEFT_MAX)
       .map((entry) => ({ label: entry.label.slice(0, 120), error: entry.error.slice(0, 300) })) };
 }
@@ -167,9 +168,11 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
     const signIns = [...new Set(notes.filter((note) => note?.kind === "sign-in" && typeof note.connection === "string").map((note) => note.connection))];
     // What was different on My Cloud and was left as it is there: things by name, keys and apps by their id's own name.
     const theirs = [...new Set([...notes.filter((note) => note?.kind === "theirs" && typeof note.item === "string").map((note) => note.item),
-      ...list(report?.secrets?.theirs).filter((id) => typeof id === "string").map((id) => id.replace(/^(?:mcp|key|secret|login):/u, ""))])];
+      ...list(report?.secrets?.theirs).filter((id) => typeof id === "string").map((id) => report?.labels?.[id] ?? id.replace(/^(?:mcp|key|secret|login):/u, ""))])];
+    const twins = [...new Set(notes.filter((note) => note?.kind === "twins" && typeof note.item === "string").map((note) => note.item))];
     return { account, at: now(), ok: true, wereOn: on.slice(0, NAMED_MAX), wereOnMore: Math.max(0, on.length - NAMED_MAX), signIns: signIns.slice(0, NAMED_MAX), theirs: theirs.slice(0, NAMED_MAX),
-      filesKept, left: leftOf(outcome, report, t) };
+      filesKept, left: leftOf(outcome, report, t), ...(twins.length ? { twins: twins.slice(0, NAMED_MAX) } : {}),
+      ...(notes.some((note) => note?.kind === "1password-replaced") ? { onePasswordReplaced: true } : {}) };
   }
 
   /** Copies now. Refused while a move holds this computer or My Cloud is not ready; a copy already running is that one. */
@@ -207,7 +210,8 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
     const mine = cloud();
     const last = mine ? lastOf(mine.account) : null;
     if (!last || last.seen) return null;
-    return last.ok ? { phase: "done", at: last.at, wereOn: last.wereOn, wereOnMore: last.wereOnMore, signIns: last.signIns, theirs: last.theirs, filesKept: last.filesKept, left: last.left } : { phase: "failed", at: last.at, error: last.error };
+    return last.ok ? { phase: "done", at: last.at, wereOn: last.wereOn, wereOnMore: last.wereOnMore, signIns: last.signIns, theirs: last.theirs, filesKept: last.filesKept, left: last.left,
+      ...(last.twins ? { twins: last.twins } : {}), ...(last.onePasswordReplaced ? { onePasswordReplaced: true } : {}) } : { phase: "failed", at: last.at, error: last.error };
   }
 
   return {
