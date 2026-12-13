@@ -347,3 +347,36 @@ test("a move's journal left without its server, with this computer's own copy op
   assert.equal(late.journal.read(), null, "a run in flight that writes the journal back after Use this computer instead is let go of too");
   late.own.close();
 });
+
+test("a run that started while Use this computer instead was opening the copy can't write the move's journal back, even when the copy then can't say it is open", async () => {
+  const cloud = { origin: garage.origin, account: `own:${ID}`, machine: garage.origin, name: "Garage server" };
+  const kept = { v: 1, id: "g", origin: garage.origin, environmentId: ID, name: "Garage server", at: 1 };
+  const journal = memory({ v: 1, phase: "done", cloud, doneAt: 1_000, version: "0.1.151", lent: true, told: true });
+  const gate = () => { let open; const shut = new Promise((resolve) => { open = resolve; }); return { shut, open }; };
+  const opening = gate(), sending = gate();
+  let sendAsked = false;
+  const localRequest = async (route, init) => {
+    const method = init?.method ?? "GET";
+    if (route === "/api/move/freeze" && method === "DELETE") { await opening.shut; return Response.json({}); }
+    if (route === "/api/move/freeze") return new Response("", { status: 503 });
+    sendAsked = true;
+    await sending.shut;
+    return new Response("", { status: 503 });
+  };
+  const own = installOwnHome({
+    localRequest, fetch: async () => new Response("", { status: 502 }), environments: () => [garage], handoff: async () => ({}), journal, choice: memory(kept),
+    sendState: memory(), cloudJournal: () => null, version: "0.1.152", now: () => 5_000,
+  });
+  const usingHere = own.useHere();
+  const worker = own.kick();
+  for (let i = 0; i < 100 && !sendAsked; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(sendAsked, "the run is in flight");
+  opening.open();
+  assert.equal(await usingHere, true);
+  assert.equal(journal.read(), null);
+  sending.open();
+  await worker;
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(journal.read(), null, "the run's late write is let go of, so Make my home is offered again");
+  own.close();
+});

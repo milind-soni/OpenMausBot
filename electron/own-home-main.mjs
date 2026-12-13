@@ -149,7 +149,9 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
   }
   const home = createOneHome({
-    journal,
+    // A move's journal belongs to a chosen server. Once Use this computer instead let the server go, a run still in flight
+    // can't write one back.
+    journal: { read: () => journal.read(), write: (value) => { if (value === null || chosen()) journal.write(value); } },
     cloud: target,
     send: {
       move(options) {
@@ -212,8 +214,8 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
   const cloudMoving = () => { const kept = parseJournal(cloudJournal()); return Boolean(kept) && (kept.phase !== "back" || typeof kept.profile === "string"); };
   let retry = null;
   /** A move's journal with no server chosen, while this computer's own copy is open, is what Use this computer instead
-   * left behind: a journal write that failed, or a run in flight that wrote it back. It is let go of, so no move counts
-   * as under way. A frozen copy keeps its journal. */
+   * left behind when its journal write failed. It is let go of, so no move counts as under way. A frozen copy keeps its
+   * journal. */
   async function letGoOfLeftover() {
     if (chosen() || !moving() || home.busy()) return;
     const open = await local.json("/api/move/freeze").then((said) => said?.frozen !== true, () => false);
