@@ -338,7 +338,7 @@ describe("scoped remote MCP subprocess", () => {
   it("carries those fields on the catalog pages the proxy builds itself", async () => {
     fixture = await remoteFixture("http", { requireDiscoveryMeta: true });
     // A directory reads the whole catalog with requests of its own, never the engine's.
-    start(mcpStdioServer(fixture.spec, { directory: { name: "notes" } })!);
+    start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", directory: true, toolScope: { allow: ["mcp:notes:read", "mcp:notes:write"] } })!);
     await initialize();
     send({ id: 2, method: "server/discover", params: { _meta: {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
