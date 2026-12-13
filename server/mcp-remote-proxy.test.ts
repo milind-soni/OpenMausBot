@@ -74,7 +74,7 @@ async function remoteFixture(mode: "http" | "event-stream" | "sse", options: {
           }));
         }
       }
-      if (options.requireMatchingVersion && typeof meta === "object" && meta !== null
+      if (options.requireMatchingVersion && frame.method !== "server/discover" && frame.method !== "initialize" && typeof meta === "object" && meta !== null
         && typeof (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"] === "string"
         && req.headers["mcp-protocol-version"] !== (meta as Record<string, unknown>)["io.modelcontextprotocol/protocolVersion"]) {
         return res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({
@@ -374,7 +374,6 @@ describe("scoped remote MCP subprocess", () => {
     fixture = await remoteFixture("http", { requireDiscoveryMeta: true, requireMatchingVersion: true });
     start(gateServer({ name: "notes", server: fixture.spec, budget: 0, threadId: "fixture", toolScope: { allow: ["mcp:notes:read"] } })!);
     await initialize();
-    expect(fixture.headers[0]?.["mcp-protocol-version"]).toBe("2025-11-25");
     send({ id: 2, method: "server/discover", params: { _meta: {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
       "io.modelcontextprotocol/clientInfo": { name: "codex", version: "0.177.3" },
@@ -384,7 +383,9 @@ describe("scoped remote MCP subprocess", () => {
     send({ id: 3, method: "tools/list" });
     const listed = await answer();
     expect(listed.error).toBeUndefined();
+    const discovered = fixture.frames.findIndex((frame) => frame.method === "server/discover");
     const upstreamList = fixture.frames.findIndex((frame) => frame.method === "tools/list");
+    expect(fixture.headers[discovered]?.["mcp-protocol-version"]).toBe("2025-11-25");
     expect(fixture.headers[upstreamList]?.["mcp-protocol-version"]).toBe("2026-07-28");
   });
 
