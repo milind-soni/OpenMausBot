@@ -86,7 +86,7 @@ import { EMAIL_APP_VERIFY_PATH, EMAIL_START_PATH, EMAIL_VERIFY_PATH, emailSignIn
 import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
-import { createToolTurnMessages } from "./host/tool-turn-messages.ts";
+import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
@@ -246,7 +246,7 @@ const SESSION_READ_MAX_CHARS = 8_000;
 import { personOf, promptWithReply, replyTargetIn, speakerOf, transcriptText, type PersonName, type ReplyTarget } from "./replies.ts";
 import type { DataContext } from "./data-context.ts";
 import { promptWithDataContext } from "../shared/data-context.ts";
-import { admit, roomTurnHolds } from "./admission.ts";
+import { admit, engineAcceptsImageSteer, roomTurnHolds } from "./admission.ts";
 import {
   drainSteeredMessages,
   hasQueuedPersonMessage, hasQueuedSteeredMessages,
@@ -525,7 +525,7 @@ import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-sign
 import { pairingLinkBase, signInMailTarget } from "./pairing-base.ts"; import { lanUrl, listenHost, reachableAddresses } from "./lan-address.ts"; import { createLanShare } from "./lan-share.ts"; import { createShareComputerRoutes } from "./routes/share-computer.ts"; import { createTailnetShare } from "./tailnet-listener.ts";
 import { ProviderAuthSessions } from "./provider-auth-sessions.ts"; import { createSignInTrace } from "./sign-in-trace.ts";
 import {
-  clearSessionCookie, hasAuthenticatedRequest,
+  hasAuthenticatedRequest,
   isLoopbackHost,
   isProxied,
   pairingWireFromRequest,
@@ -537,7 +537,7 @@ import {
   serializeSessionCookie,
   sessionCookieName, ownerOrAdmin, acceptLegacyOrigins,
 } from "./request-auth.ts";
-import { cookieMaxAgeSeconds, SessionRegistry, type SessionRecord } from "./sessions.ts"; import { createPairingCode } from "./routes/pairing-code.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts";
+import { cookieMaxAgeSeconds, SessionRegistry, type SessionRecord } from "./sessions.ts"; import type { PairingErrorCode } from "../shared/pairing-code.ts";
 import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import {
@@ -594,6 +594,7 @@ import { createUpdateCheckRoutes, updateRouteDeps } from "./routes/update-check.
 import { createBrowserSiteRoutes } from "./routes/browser-sites.ts";
 import { createInternalSignInRoutes } from "./routes/sign-in.ts";
 import { createTeamMapRoutes } from "./routes/team-map.ts";
+import { createAuthSessionRoutes } from "./routes/auth-sessions.ts";
 import { createInternalMcpRoutes } from "./routes/internal-mcp.ts";
 import { createInternalAppSettingsRoutes, createWindowPrefs } from "./routes/app-settings.ts"; import { createCustomDomainRoutes } from "./routes/custom-domain.ts"; import { createThemeRoutes } from "./themes/routes.ts"; import { createThemeStore } from "./themes/store.ts"; import { createThemeTool } from "./themes/tool.ts";
 import { createAppSettings } from "./app-settings/host.ts"; import { createPictureFiles } from "./app-settings/picture-file.ts";
@@ -6085,8 +6086,7 @@ function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string
 }
 
 function engineSteersImages(instance: ReturnType<typeof registry.get> | undefined): boolean {
-  const capabilities = instance?.adapter.capabilities;
-  return Boolean(capabilities?.queueing && capabilities.steerImages && capabilities.nativeImageInput && instance?.adapter.steer);
+  return engineAcceptsImageSteer(instance);
 }
 
 function providerTransitionForTurn(
@@ -6358,6 +6358,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (requestOwner && event.turnId && !requestOwner.turnId && event.type === "turn.started" &&
       directTurnDispatchClaims.get(event.threadId)?.id === requestOwner.generation) requestOwner.turnId = event.turnId;
   const liveTurnId = event.turnId ?? liveTurnByThread.get(event.threadId);
+  const toolActivityHost = { turnMessages: toolTurnMessages, messagesFor: (t: string) => store.messagesFor(t), patchMessage: (t: string, m: string, p: { tool: NonNullable<Message["tool"]> }) => store.patchMessage(t, m, p), bridgedTitle: bridgedToolTitle, narrate: narrateTool, scrub: scrubHeldSecrets, whose: (t: string, n: string, i?: string) => teamConnections.toolWhose(t, activeInternalGenerationByThread.get(t), n, i) };
   switch (event.type) {
     case "turn.started":
       turnStartedAt.set(event.threadId, Date.now()); if (!replayed) automaticTitles.turnStarted(event.threadId, event.turnId, Boolean(group));
@@ -6391,35 +6392,31 @@ bus.subscribe((event: RuntimeEvent) => {
           });
         }
       } else if (event.itemType === "tool" && event.itemId) {
-        const messageId = toolTurnMessages.take(event.threadId, liveTurnId, event.itemId);
-        let toolName = "tool";
+        const entry = toolTurnMessages.takeEntry(event.threadId, liveTurnId, event.itemId);
+        const messageId = entry?.messageId;
+        let canonicalToolName = entry?.toolName ?? "tool";
         if (messageId) {
           // The whole tool object is replaced, so carry `spoken` across.
           const existing = store.messagesFor(event.threadId).find((m) => m.id === messageId)?.tool;
-          toolName = existing?.name ?? "tool";
+          const displayName = existing?.name ?? "tool";
+          canonicalToolName = entry?.toolName ?? displayName;
           store.patchMessage(event.threadId, messageId, {
-            tool: { ...existing, name: toolName, ok: event.ok, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output, eventBotId), ...mcpToolProblem(toolName, event.ok, event.output, cfg.mcpServers ?? {}, threadLanguage(event.threadId)) },
-          }); void connectionHealth.toolStep({ threadId: event.threadId, generation: activeInternalGenerationByThread.get(event.threadId), tool: toolName, ok: event.ok, output: event.output }).catch(() => {}); noteToolStep(bot?.id ?? speaker?.botId, toolName, Object.keys(cfg.mcpServers ?? {}));
+            tool: { ...existing, name: displayName, ok: event.ok, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output, eventBotId), ...mcpToolProblem(canonicalToolName, event.ok, event.output, cfg.mcpServers ?? {}, threadLanguage(event.threadId)) },
+          }); void connectionHealth.toolStep({ threadId: event.threadId, generation: activeInternalGenerationByThread.get(event.threadId), tool: canonicalToolName, ok: event.ok, output: event.output }).catch(() => {}); noteToolStep(bot?.id ?? speaker?.botId, canonicalToolName, Object.keys(cfg.mcpServers ?? {}));
         }
         if (bot) { // Only computer tools change the screen, and each capture competes with the agent for the Boat's command endpoint.
-          const touches = screenTouchingTool(toolName);
-          if (touches || /computer|screenshot|click|type_text|press_key|scroll|open_url|wait_for|browser_/i.test(toolName)) {
-            pokeScreenPoller(event.threadId, touches, screenSurfaceForTool(toolName), screenPictureTool(toolName));
+          const touches = screenTouchingTool(canonicalToolName);
+          if (touches || /computer|screenshot|click|type_text|press_key|scroll|open_url|wait_for|browser_/i.test(canonicalToolName)) {
+            pokeScreenPoller(event.threadId, touches, screenSurfaceForTool(canonicalToolName), screenPictureTool(canonicalToolName));
           }
         }
       }
       break;
     case "item.started":
-      if (event.itemType === "tool") {
-        const name = bridgedToolTitle(event.threadId, event.title ?? "tool", event.input);
-        const message = pushMessage({
-          role: "bot",
-          kind: "activity",
-          tool: { name, spoken: narrateTool(name) ?? undefined, ...(event.step ? { step: event.step } : {}), summary: event.summary, input: event.input === undefined ? undefined : scrubHeldSecrets(event.input, eventBotId), itemId: event.itemId ?? event.eventId, ...teamConnections.toolWhose(event.threadId, activeInternalGenerationByThread.get(event.threadId), name, event.input) },
-          turnId: liveTurnId,
-        });
-        if (event.itemId) toolTurnMessages.start(event.threadId, liveTurnId, event.itemId, message.id, event.providerInstanceId);
-      }
+      startToolActivity(toolActivityHost, event, liveTurnId, eventBotId, pushMessage);
+      break;
+    case "item.updated":
+      applyToolItemUpdate(toolActivityHost, event, liveTurnId, eventBotId);
       break;
     case "request.opened": {
       if (event.requestId && askMessageByRequest.has(`${event.threadId}:${event.requestId}`)) break; // an ask the provider repeats (a reconnect, a re-delivered event) keeps its live card: no second card or notification
@@ -7171,7 +7168,7 @@ async function acceptDirectSend(
         const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           const prompt = withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId));
-          steered = await (steerInput.images.length > 0
+          steered = await (steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
             ? instance.adapter.steer(threadId, prompt, steerInput.images)
             : instance.adapter.steer(threadId, prompt))
             .catch((): SteerOutcome => "indeterminate");
@@ -12449,6 +12446,15 @@ ROUTES.push(
     visibleFor: (auth) => visibleTo(viewerFor(auth)),
     liveEdges: () => coordinator.liveEdges(),
   }),
+  createAuthSessionRoutes({
+    sessions,
+    cookieName: SESSION_COOKIE,
+    publicUrl,
+    relay: () => phoneRelay,
+    phoneSecretsReady: () => phoneSecrets.ready,
+    serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label,
+    sessionPersonName,
+  }),
 );
 
 const toolResults = new ToolResults();
@@ -12664,25 +12670,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             } satisfies SignedInSessionResponse,
       );
     }
-    if (method === "POST" && path === "/api/auth/stream-ticket") {
-      if (auth.kind === "loopback") return json(res, 200, { ticket: null, reason: "loopback needs no ticket" });
-      return json(res, 200, sessions.issueStreamTicket(auth.session.id));
-    }
-    if (method === "POST" && path === "/api/auth/logout") {
-      if (auth.kind === "session") sessions.revoke(auth.session.id);
-      res.setHeader("set-cookie", clearSessionCookie(SESSION_COOKIE));
-      return json(res, 200, { ok: true });
-    }
-    if (method === "POST" && path === "/api/auth/pairing") {
-      return createPairingCode(req, res, auth, { sessions, publicUrl, relay: () => phoneRelay, phoneSecretsReady: () => phoneSecrets.ready,
-        serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label });
-    }
-    if (method === "GET" && path === "/api/auth/pairing") return json(res, 200, { pairings: sessions.openPairings(), publicUrl: publicUrl(), ...(phoneRelay ? { relay: phoneRelay.status() } : {}) });
-    m = path.match(/^\/api\/auth\/pairing\/([\w-]+)$/);
-    if (m && method === "DELETE") {
-      const cancelled = sessions.cancelPairing(m[1]);
-      return json(res, cancelled ? 200 : 404, cancelled ? { ok: true } : { error: "no such pairing code" });
-    }
     // Grants nothing by itself: it only keeps local bot turns and a remote screen action from using the screen at once.
     if (method === "POST" && path === "/api/desktop/shared-computer-control" && (sharedComputersEnabled(cfg) || DESKTOP_MANAGED)) {
       if (auth.kind !== "loopback") return json(res, 403, { error: "Local desktop only" });
@@ -12697,15 +12684,6 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const busy = sharedComputerControl.acquire(body.id); if (busy) return json(res, 409, { error: busy, code: "bot" });
       }
       return json(res, 200, { ok: true });
-    }
-    if (method === "GET" && path === "/api/auth/sessions") {
-      return json(res, 200, { sessions: sessions.list(sessionPersonName), current: auth.kind === "session" ? auth.session.id : null });
-    }
-    m = path.match(/^\/api\/auth\/sessions\/([\w-]+)$/);
-    if (m && method === "DELETE") {
-      const revoked = sessions.removeDevice(m[1]);
-      if (auth.kind === "session" && auth.session.id === m[1]) res.setHeader("set-cookie", clearSessionCookie(SESSION_COOKIE));
-      return json(res, revoked ? 200 : 404, revoked ? { ok: true } : { error: "no such session" });
     }
     // Test-only routes exist only when the launcher sets a high-entropy test key, which production builds never set.
     if (method === "POST" && path === "/api/testing/org-library") {
