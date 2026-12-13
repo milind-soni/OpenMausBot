@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, Check, Loader2 } from "lucide-react";
 
 import { api } from "@/state/store";
@@ -21,10 +21,15 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // Bumped by connect and disconnect, so a status read that started before one of them can't overwrite its answer.
+  const changes = useRef(0);
 
   const load = useCallback(async () => {
+    const seen = changes.current;
     try {
-      setStatus(await api("/api/icloud-calendar") as ICloudCalendarStatus);
+      const next = await api("/api/icloud-calendar") as ICloudCalendarStatus;
+      if (changes.current !== seen) return;
+      setStatus(next);
       setLoadFailed(false);
     } catch { setLoadFailed(true); }
   }, []);
@@ -43,6 +48,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
       setPassword("");
       setOpen(false);
       setDone(t("icloudCalendar.connected", { count: answer.calendars.length }));
+      changes.current += 1;
       setStatus({ state: "connected", account: answer.account });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -54,8 +60,16 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
   const disconnect = async () => {
     setDone(null);
     setError(null);
-    try { setStatus(await api("/api/icloud-calendar", { method: "DELETE" }) as ICloudCalendarStatus); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    setBusy(true);
+    try {
+      const next = await api("/api/icloud-calendar", { method: "DELETE" }) as ICloudCalendarStatus;
+      changes.current += 1;
+      setStatus(next);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (status?.state === "unavailable") return null;
@@ -78,8 +92,8 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
             ? <button type="button" onClick={() => void load()} className={EMAIL_PILL}>{t("connectors.action.retry")}</button>
             : <button type="button" disabled className={EMAIL_PILL} aria-label={t("common.checking")}><Loader2 size={14} className="animate-spin" /></button>
         ) : account
-          ? <button type="button" onClick={() => void disconnect()} className={EMAIL_PILL}>{t("connectors.disconnect")}</button>
-          : <button type="button" onClick={() => { setOpen(!open); setError(null); }} className={EMAIL_PILL} aria-expanded={open}>{open ? t("common.cancel") : t("connectors.action.connect")}</button>}
+          ? <button type="button" disabled={busy} onClick={() => void disconnect()} className={EMAIL_PILL}>{t("connectors.disconnect")}</button>
+          : <button type="button" disabled={busy} onClick={() => { setOpen(!open); setError(null); }} className={EMAIL_PILL} aria-expanded={open}>{open ? t("common.cancel") : t("connectors.action.connect")}</button>}
       </div>
       <div className="flex flex-col gap-2 ps-[52px]">
         {done && <p role="status" className="mt-1.5 text-[12px] text-ink-secondary">{done}</p>}

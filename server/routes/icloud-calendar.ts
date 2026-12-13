@@ -15,7 +15,7 @@ export function createICloudCalendarRoutes(deps: { service: ICloudCalendarServic
   const { service } = deps;
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (path !== "/api/icloud-calendar") return PASS;
-    if (!auth.scopes.includes("admin")) return json(res, 403, userError("serverError.mailbox.adminOnly"));
+    if (!auth.scopes.includes("admin")) return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
     res.setHeader("Cache-Control", "no-store");
     if (method === "GET") return json(res, 200, service.status());
     if (method === "DELETE") return json(res, 200, service.disconnect());

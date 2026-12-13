@@ -116,6 +116,35 @@ describe("the iCloud Calendar card in Apps", () => {
     expect(onConnection).toHaveBeenLastCalledWith(false);
   });
 
+  it("keeps a connect's answer when the first status read comes back after it, and locks the card while connecting", async () => {
+    let answerFirstRead!: () => void;
+    await mount({});
+    const firstRead = new Promise<void>((resolve) => { answerFirstRead = resolve; });
+    const serveNow = fixture.api.getMockImplementation()!;
+    let reads = 0;
+    let answerConnect!: () => void;
+    const connecting = new Promise<void>((resolve) => { answerConnect = resolve; });
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "GET" && reads++ === 0) { const stale = { state: "signed-out" }; await firstRead; return stale; }
+      if (method === "POST") await connecting;
+      return serveNow(path, init);
+    });
+    await act(async () => root.render(createElement(ICloudCalendarCard, { onConnection, refreshKey: 1 })));
+    await click("Connect");
+    await type(input("email"), "tester@example.com");
+    await type(input("password"), APP_PASSWORD);
+    await submit();
+    expect(button("Cancel")?.disabled).toBe(true);
+    await act(async () => { answerConnect(); });
+    await settle();
+    expect(card()?.dataset.icloudCalendarState).toBe("connected");
+    await act(async () => { answerFirstRead(); });
+    await settle();
+    expect(card()?.dataset.icloudCalendarState).toBe("connected");
+    expect(onConnection).toHaveBeenLastCalledWith(true);
+  });
+
   it("stays out of Apps where iCloud Calendar can't run", async () => {
     await mount({ status: { state: "unavailable", reason: "not here" } });
     expect(card()).toBeNull();
