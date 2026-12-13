@@ -801,6 +801,34 @@ function secureTokenMatch(actual: string | undefined, expected: string): boolean
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+/** Whether a public read (GET /.well-known/openmausbot/environment) comes from someone signed in here, by the same rules
+ * resolveRequestAuth lets them in by: a live session (bearer, or a cookie on a same-origin request), this computer's
+ * desktop app, a paired phone through the companion with its token, or a non-browser caller on this machine (the CLI,
+ * deploy/update.sh, a bot's shell). Renews nothing and checks no scope. Security: never a browser page or a proxied,
+ * LAN or companion request without its credential. */
+export function hasAuthenticatedRequest(
+  req: IncomingMessage,
+  options: Pick<ResolveOptions, "sessions" | "cookieName" | "loopbackMutationToken" | "companionMutationToken" | "loopbackTrust" | "trustLocalBrowser">,
+): boolean {
+  const bearer = bearerToken(req.headers.authorization);
+  if (bearer?.startsWith("omb_sess_")) {
+    const session = options.sessions.authenticate(bearer);
+    return Boolean(session && !session.cookieOnly);
+  }
+  const cookie = parseCookies(headerValue(req.headers.cookie)).get(options.cookieName);
+  if (cookie) return isSameOrigin(req) && Boolean(options.sessions.authenticate(cookie));
+  if (isProxied(req) || !isLoopbackHost(headerValue(req.headers.host)) || !isAllowedOrigin(headerValue(req.headers.origin))) return false;
+  // The companion marks everything it forwards, and adds its token only for a phone that is paired.
+  if (req.headers["x-openmausbot-companion"] !== undefined || req.headers["x-openmausbot-companion-auth"] !== undefined) {
+    return options.loopbackMutationToken !== undefined && req.headers["x-openmausbot-companion"] === "1"
+      && secureTokenMatch(headerValue(req.headers["x-openmausbot-companion-auth"]), options.companionMutationToken ?? "");
+  }
+  const desktopOwner = options.loopbackMutationToken !== undefined &&
+    secureTokenMatch(headerValue(req.headers[DESKTOP_OWNER_HEADER]), options.loopbackMutationToken) && fromOwnPage(req);
+  if (fromBrowser(req)) return desktopOwner || (options.trustLocalBrowser === true && options.loopbackTrust !== "service");
+  return true;
+}
+
 export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions): RequestAuthResult {
   const method = req.method ?? "GET";
   const path = options.url.pathname;

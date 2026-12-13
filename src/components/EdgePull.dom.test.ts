@@ -68,7 +68,7 @@ it("the right edge opens the bot panel and lets it go; closing a kept panel some
   expect(readEdgePull().pinned.right, "its X closed it").toBe(false);
 });
 
-it("Keep open is a pin named in its label; Esc lets every panel go and keeps none", async () => {
+it("Keep open is a pin named in its label; Esc lets a pulled panel go and keeps a docked one", async () => {
   await show();
   const toggle = container.querySelector<HTMLButtonElement>('[data-keep-open="left"]')!;
   expect(toggle.getAttribute("aria-label")).toBe("Keep the sidebar open");
@@ -76,9 +76,10 @@ it("Keep open is a pin named in its label; Esc lets every panel go and keeps non
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   await rest("top");
   await wait(ARM_MS);
+  expect(readEdgePull().open.top).toBe(true);
   await press({ key: "Escape" });
-  expect(readEdgePull()).toMatchObject({ open: { top: false, left: false, right: false }, pinned: { top: false, left: false, right: false } });
-  expect(toggle.getAttribute("aria-label")).toBe("Keep the sidebar open");
+  expect(readEdgePull()).toMatchObject({ open: { top: false, left: false, right: false }, pinned: { top: false, left: true, right: false } });
+  expect(toggle.getAttribute("aria-pressed"), "Esc never undocks the sidebar").toBe("true");
 });
 
 it("in full screen the cursor leaving through the top of the screen, into macOS's menu bar, brings the top bar down", async () => {

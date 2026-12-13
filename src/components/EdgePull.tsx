@@ -3,7 +3,7 @@ import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import {
-  armEdge, closeEdges, disarmEdge, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
+  armEdge, closeEdges, disarmEdge, dismissEdges, EDGES, edgeShown, leaveEdge, openEdge, readEdgePull, setEdgePin, stayOnEdge, toggleEdgePin, useEdgePull, type Edge,
 } from "@/lib/edge-pull";
 import { t } from "@/lib/i18n";
 import { isMacPlatform } from "@/lib/keyboard-shortcuts";
@@ -76,7 +76,7 @@ export function EdgePull({ top, botPanel, canOpenBotPanel, captionRoom = 0 }: { 
     const keys = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const now = readEdgePull();
-      if (event.key === "Escape" && !document.querySelector('[aria-modal="true"], dialog[open]') && EDGES.some((edge) => edgeShown(now, edge) || now.arming === edge)) closeEdges();
+      if (event.key === "Escape" && !document.querySelector('[aria-modal="true"], dialog[open]') && EDGES.some((edge) => now.open[edge] || now.arming === edge)) dismissEdges();
       else if (event.key === "." && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); toggleEdgePin("right"); }
     };
     document.addEventListener("pointermove", move, { passive: true });
