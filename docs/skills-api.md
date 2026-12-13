@@ -88,23 +88,28 @@ Send **exactly one** of:
 - `enabled` (boolean): approve or disable the skill.
 - `everyBot` (boolean): offer it to every bot.
 - `departments` (string array): the departments that may use it.
-- `rename` (string) **with** `sha256` (64 hex chars): rename it. The hash guards
-  against renaming a skill that changed since it was read, but no route in this
-  surface reports it: `GET` returns the `SKILL.md` text only, and the list route
-  carries no `sha256`. A caller that only has HTTP has to hash the `text` it read
-  with SHA-256 over the exact bytes returned; anything else — a re-serialized or
-  re-encoded copy — answers `409` forever.
+- `rename` (string) **with** `sha256` (exactly 64 lowercase hex characters —
+  uppercase is rejected with `400`): rename it. The hash guards against renaming
+  a skill that changed since it was read, but no route in this surface reports
+  it: `GET` returns the `SKILL.md` text only, and the list route carries no
+  `sha256`. A caller that only has HTTP parses the `GET` body as JSON, encodes
+  its `text` field as UTF-8, and hashes those bytes with SHA-256. Hashing the raw
+  response body instead hashes the JSON wrapper, so it never matches.
 
 Anything else — two of them, none of them, or a malformed hash — answers `400`.
 For `enabled`, `everyBot` and `departments`, `404` means the skill named in the
 path does not exist and `422` means the change was rejected for another reason
 (an invalid or conflicting value).
 
-`rename` answers `409` when the hash does not match the skill as it is now — the
-file changed since it was read, or the skill is gone — so a rename never
-distinguishes "changed" from "removed": both mean read again before retrying.
-`422` covers a name that is not a valid skill name, the same name as before, or
-one already in the library.
+`rename` answers `409` in two cases. The skill's `SKILL.md` changed since it was
+read, or the skill is gone: both mean read it again before retrying, and a rename
+never distinguishes "changed" from "removed". An imported skill also carries a
+digest of its auxiliary folder, and `409` comes back when one of those files
+changed even though `SKILL.md` and the hash sent are unchanged. `GET` keeps
+returning the same `text`, so a read-and-retry does not clear that one: it needs
+the skill re-imported, and it is worth reporting the unchanged hash rather than
+looping. `422` covers a name that is not a valid skill name, the same name as
+before, or one already in the library.
 
 ### Assign the library to a bot
 
