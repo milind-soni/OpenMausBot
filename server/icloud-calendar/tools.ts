@@ -5,6 +5,7 @@ import type { ValidateFunction } from "ajv";
 import { ICLOUD_CALENDAR_TOOL_NAMES, type ICloudCalendarToolName } from "../../shared/icloud-calendar.ts";
 import { compileToolSchema, schemaProblems } from "../mcp-schema-validator.ts";
 import { CalDavError } from "./caldav.ts";
+import { ICLOUD_CALENDAR_NOT_CONNECTED_TEXT, ICLOUD_CALENDAR_SIGN_IN_TEXT } from "./instructions.ts";
 import type { ICloudCalendarService } from "./service.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -72,7 +73,7 @@ export async function callICloudCalendarTool(service: ICloudCalendarService, nam
     const events = (await service.events(args.calendar_id as string, from, to, signal)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
     return text({ time_min: from.toISOString(), time_max: to.toISOString(), events: events.slice(0, limit), ...(events.length > limit ? { more: events.length - limit } : {}) });
   } catch (failure) {
-    if (failure instanceof CalDavError) return error(failure.message);
+    if (failure instanceof CalDavError) return error(failure.code === "signin" ? ICLOUD_CALENDAR_SIGN_IN_TEXT : failure.code === "unavailable" ? ICLOUD_CALENDAR_NOT_CONNECTED_TEXT : failure.message);
     throw failure;
   }
 }

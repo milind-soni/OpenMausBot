@@ -9,7 +9,8 @@ export const ICLOUD_CALDAV_ORIGIN = "https://caldav.icloud.com";
 const REQUEST_MS = 30_000;
 const ANSWER_BYTES = 8 * 1024 * 1024;
 
-export type CalDavErrorCode = "signin" | "unreachable" | "server";
+/** `unavailable`: there is no sign-in to use, so nothing was asked of iCloud. */
+export type CalDavErrorCode = "signin" | "unreachable" | "server" | "unavailable";
 
 export class CalDavError extends Error {
   readonly code: CalDavErrorCode;

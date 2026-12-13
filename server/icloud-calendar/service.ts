@@ -43,8 +43,8 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
   /** Runs one read as the saved sign-in, noting on the account when iCloud refuses the password and clearing it once it works. */
   async function asAccount<T>(read: (client: CalDavClient, home: URL) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const account = store.get();
-    if (deps.refusal) throw new CalDavError("signin", deps.refusal);
-    if (!account) throw new CalDavError("signin", "iCloud Calendar isn't connected. Ask the person to connect it on its card first.");
+    if (deps.refusal) throw new CalDavError("unavailable", deps.refusal);
+    if (!account) throw new CalDavError("unavailable", "iCloud Calendar isn't connected. Ask the person to connect it on its card first.");
     const client = createCalDavClient(account, deps.caldav);
     try {
       if (home?.account !== account) home = { account, url: await client.homeOf(signal) };
