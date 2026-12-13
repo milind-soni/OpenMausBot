@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { APP_TOOLS, appToolAnswer, appToolCall, appToolEntries, appToolsFor } from "./connector-app-tools.ts";
+import { APP_TOOLS, appToolAnswer, appToolCall, appToolEntries, AppToolRefused, appToolsFor } from "./connector-app-tools.ts";
 
 const CONNECTED = ["gmail", "googlecalendar", "github"];
 const READS = ["gmail.search_emails", "gmail.read_email", "gmail.read_email_thread", "gmail.list_drafts", "gmail.read_draft", "googlecalendar.list_events", "googlecalendar.list_calendars"];
@@ -80,7 +80,26 @@ describe("a call to one", () => {
     const argsOf = (from: string) => (appToolCall("gmail.send_email", { to: `${"a".repeat(400)}@example.test`, subject: "Hi", body: "x", from })!.frame(1) as { params: { arguments: { tools: Array<{ arguments: Record<string, unknown> }> } } }).params.arguments.tools[0]!.arguments;
     const longest = `${"t".repeat(241)}@example.test`;
     expect(JSON.stringify(argsOf(longest)).slice(0, 400)).toContain(longest);
-    expect(argsOf(`${"t".repeat(300)}@example.test`)).not.toHaveProperty("from_email");
+    expect(() => argsOf(`${"t".repeat(300)}@example.test`)).toThrow(AppToolRefused);
+  });
+
+  it("refuses a sender that is not one bare address, and says what to send instead", () => {
+    const send = (from: unknown) => appToolCall("gmail.send_email", { to: "ada@example.test", subject: "Hi", body: "Hello", from });
+    for (const from of [
+      "Team <team@example.test>", "<team@example.test>", "\"Team\" team@example.test", "team@example.test, max@example.test", "team@example.test;max@example.test",
+      "team@example.test\r\nBcc: eve@example.test", "team@example.test\nBcc: eve@example.test", "team@example.test\r", "team", "team@", "@example.test", "team@localhost",
+      "team@example", "team@@example.test", "team @example.test", "team@exa mple.test", "team@-example.test", "team@example.t", ["team@example.test"], { address: "team@example.test" }, 42,
+    ]) {
+      expect(() => send(from), JSON.stringify(from)).toThrow(AppToolRefused);
+    }
+    expect(() => send("Team <team@example.test>")).toThrow(/one bare email address/);
+    expect(() => appToolCall("gmail.send_email", { to: "ada@example.test", subject: "Hi", body: "Hello", from_email: "Team <team@example.test>" })).toThrow(AppToolRefused);
+    for (const from of ["team@example.test", "first.last+news@mail.example.co.uk", "o'brien@example.test", "TEAM@Example.Test"]) {
+      expect(send(from)!.frame(1)).toMatchObject({ params: { arguments: { tools: [{ arguments: { from_email: from } }] } } });
+    }
+    for (const from of [undefined, null, "", "   "]) {
+      expect((send(from)!.frame(1) as { params: { arguments: { tools: Array<{ arguments: Record<string, unknown> }> } } }).params.arguments.tools[0]!.arguments).not.toHaveProperty("from_email");
+    }
   });
 
   it("runs its Composio tool through the multi-execute tool, by either name, with the arguments it takes", () => {
