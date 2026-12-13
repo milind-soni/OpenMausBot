@@ -90,8 +90,8 @@ test("the input sits under a small element let go over, else under the trail, el
 });
 
 test("development switches never reach a packaged app, and a picture is only taken from its own folder", () => {
-  assert.deepEqual(pointerDevArgs({ OMB_POINT_CAPTURABLE: "1", OMB_POINT_SIMULATED: "1" }, true), []);
-  assert.deepEqual(pointerDevArgs({ OMB_POINT_CAPTURABLE: "1", OMB_POINT_SIMULATED: "1" }, false), ["--dev-capturable", "--dev-simulated"]);
+  assert.deepEqual(pointerDevArgs({ OMB_POINT_SIMULATED: "1" }, true), []);
+  assert.deepEqual(pointerDevArgs({ OMB_POINT_SIMULATED: "1" }, false), ["--dev-simulated"]);
   assert.deepEqual(pointerDevArgs({}, false), []);
   const dir = mkdtempSync(path.join(os.tmpdir(), "omb-point-test-"));
   const other = mkdtempSync(path.join(os.tmpdir(), "omb-point-other-"));
@@ -364,7 +364,7 @@ test("a capture lands in the input under it in the app's own session; more captu
   assert.equal(card.options.webPreferences.session, undefined);
   assert.equal(card.options.webPreferences.partition, undefined);
   assert.equal(card.options.webPreferences.sandbox, true);
-  assert.equal(card.protectedContent, true);
+  assert.equal(card.protectedContent, false, "screen recordings and screen sharing see it");
   assert.deepEqual(card.top, [true, "screen-saver"]);
   assert.equal(isTalkPanel(card), true);
   card.webContents.emit("did-finish-load");
