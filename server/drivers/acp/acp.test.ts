@@ -15,6 +15,7 @@ import { publishedMessages } from "../../harness/text-items.testkit.ts";
 import { promptSplitFingerprints, writePromptSplitReceipt } from "../prompt-split.ts";
 import { classifyError } from "../retry.ts";
 import { createAcpDriver, skipSubscriptionAuthForLocalInject, type AcpSupport } from "./core.ts";
+import { CustomAcpDriver } from "./custom.ts";
 import { acpMediaUri } from "./media-links.ts";
 import { DEFAULT_ACP_PROMPT_IDLE_MS } from "./quiet-status.ts";
 import { openCodePromptUnreachedModel } from "./opencode-go.ts";
@@ -2393,6 +2394,50 @@ describe("ACP turns (fake CLI)", () => {
     expect(started).toMatchObject({ model: "m-two" });
     const done = await recorder.until((e) => e.type === "turn.completed");
     expect(done).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    { driver: CustomAcpDriver, model: "glm-5.3", expected: "glm-5.3", variant: "low" },
+    { driver: SelectModelDriver, model: "glm-5.3", expected: "glm-5.3", variant: "low" },
+    { driver: CustomAcpDriver, model: "agent-default", expected: "glm-5.3-flash", variant: "medium" },
+  ])("$driver.driverKind honors $model after an idle model change", async ({ driver, model, expected, variant }) => {
+    const cli = fileURLToPath(new URL("../../testing/fake-custom-acp-models.ts", import.meta.url));
+    instance = await driver.create({
+      instanceId: "acp-test", displayName: "ACP Test", enabled: true,
+      environment: { FAKE_CUSTOM_ACP_DIRECTORY: scratch },
+      config: { cli: `${JSON.stringify(process.execPath)} --experimental-strip-types ${JSON.stringify(cli)}`, fullAuto: false },
+    });
+    recorder = recordEvents(instance.adapter);
+    const threadId = `t-idle-${driver.driverKind}-${model}`;
+    const turn = async (text: string) => {
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text, model });
+      expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).toMatchObject({ ok: true });
+      return recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId);
+    };
+    const first = await turn("ACP_PICKER_IDLE");
+    const eventsAfterFirstTurn = recorder.events.length;
+    writeFileSync(join(scratch, "switch-model"), "");
+    const log = join(NATIVE_DIR, `${threadId}.ndjson`);
+    await expect.poll(() => readFileSync(log, "utf8"), { timeout: 10_000 }).toContain('"sessionUpdate":"config_option_update"');
+    expect(recorder.events).toHaveLength(eventsAfterFirstTurn);
+    const second = await turn("ACP_PICKER_NEXT");
+
+    const calls = () => readFileSync(join(scratch, "receipts.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const correctionCalls = calls();
+    const { pid, sessionId } = calls()[0];
+    expect(first).toMatchObject({ sessionId, model: "glm-5.3" });
+    expect(second).toMatchObject({ sessionId, model: expected });
+    expect(correctionCalls).toMatchObject([
+      { method: "session/new" },
+      { method: "session/prompt", pid, sessionId, model: "glm-5.3", variant: "low" },
+      { method: "config_option_update", pid, sessionId, model: "glm-5.3-flash", variant: "medium" },
+      ...(model === "agent-default" ? [] : [{ method: "session/set_config_option", pid, sessionId, configId: "model", value: model }]),
+      { method: "session/prompt", pid, sessionId, model: expected, variant },
+    ]);
+    await turn("ACP_PICKER_UNCHANGED");
+    const unchangedCalls = calls().slice(correctionCalls.length);
+    expect(unchangedCalls.filter((entry) => entry.method === "session/set_config_option")).toEqual([]);
+    expect(unchangedCalls.at(-1)).toMatchObject({ method: "session/prompt", pid, sessionId, model: expected });
   });
 
   it("a model the session does not advertise fails the turn instead of running another", async () => {

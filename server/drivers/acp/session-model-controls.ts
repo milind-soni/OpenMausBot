@@ -28,6 +28,21 @@ interface ModelControlsInput {
 
 type Request = (method: string, params: unknown, timeoutMs: number, receive?: (result: any) => void) => Promise<any>;
 
+export function receiveConfigOptionUpdate(
+  session: Pick<AcpSession, "sessionId" | "current" | "appliedConfig" | "sessionConfigResult">,
+  sessionId: unknown,
+  update: { configOptions?: unknown },
+): void {
+  if (!session.sessionId || sessionId !== session.sessionId) return;
+  const { current } = session;
+  if (current && !current.state.settled) return current.receiveModelVariants(update);
+
+  session.appliedConfig.clear();
+  if (Array.isArray(update.configOptions)) {
+    session.sessionConfigResult = { ...session.sessionConfigResult, configOptions: update.configOptions };
+  }
+}
+
 export class SessionModelControls {
   private revision = 0;
   private readonly input: ModelControlsInput;
