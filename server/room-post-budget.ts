@@ -38,8 +38,8 @@ const ESCALATE_MAX = 2;
 const RETENTION_MS = Math.max(SENDER_WINDOW_MS, DUPLICATE_WINDOW_MS, RING_WINDOW_MS, ESCALATE_WINDOW_MS);
 
 /**
- * Read fresh every time, in every room thread active within the window, since a person may answer in a post's own thread.
- * A line stamped via the HTTP API does not count, so a bot cannot re-arm the ceiling it just spent.
+ * Read fresh every time, in the current thread and every post's own thread active within the window, since a person may answer a post there.
+ * A line stamped via the HTTP API does not count, so a bot cannot re-arm the ceiling it just spent; nor does a thread a scheduled run opened with its prompt.
  */
 export function lastHumanRoomMessageAt(
   store: Pick<Store, "groupTasks" | "messagesFor">,
@@ -49,7 +49,9 @@ export function lastHumanRoomMessageAt(
   const recent = store.groupTasks(group.id).filter((task) => now - (task.updatedAt ?? task.createdAt) < ESCALATE_WINDOW_MS);
   let latest: number | undefined;
   for (const threadId of new Set([group.threadId, ...recent.map((task) => task.threadId)])) {
-    const human = store.messagesFor(threadId).findLast((message) => message.role === "user" && message.kind === "text" && !message.via);
+    const messages = store.messagesFor(threadId);
+    if (threadId !== group.threadId && messages[0]?.peerPost === undefined) continue;
+    const human = messages.findLast((message) => message.role === "user" && message.kind === "text" && !message.via);
     if (human && (latest === undefined || human.at > latest)) latest = human.at;
   }
   return latest;

@@ -237,7 +237,7 @@ describe("decideRoomPost", () => {
 
 describe("lastHumanRoomMessageAt", () => {
   const person = (at: number, via?: string) => ({ role: "user", kind: "text", at, ...(via ? { via } : {}) });
-  const bot = (at: number) => ({ role: "bot", kind: "text", at });
+  const roomPost = (at: number) => ({ role: "bot", kind: "text", at, peerPost: {} });
   const roomStore = (tasks: Array<{ threadId: string; updatedAt: number; messages: object[] }>) => ({
     groupTasks: () => tasks.map(({ threadId, updatedAt }) => ({ threadId, updatedAt, createdAt: T0 - 60 * 60_000, title: "" })),
     messagesFor: (threadId: string) => tasks.find((task) => task.threadId === threadId)?.messages ?? [],
@@ -247,7 +247,7 @@ describe("lastHumanRoomMessageAt", () => {
   it("counts a person's reply in a post's own thread, not only in the current one", () => {
     const store = roomStore([
       { threadId: "current", updatedAt: T0 - 60_000, messages: [person(T0 - 60_000)] },
-      { threadId: "post", updatedAt: T0 - 1_000, messages: [bot(T0 - 2_000), person(T0 - 1_000)] },
+      { threadId: "post", updatedAt: T0 - 1_000, messages: [roomPost(T0 - 2_000), person(T0 - 1_000)] },
     ]);
     expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 1_000);
   });
@@ -258,5 +258,13 @@ describe("lastHumanRoomMessageAt", () => {
       { threadId: "api", updatedAt: T0 - 1_000, messages: [person(T0 - 1_000, "api")] },
     ]);
     expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 10 * 60_000);
+  });
+
+  it("skips a scheduled run's prompt that opens its own room thread", () => {
+    const store = roomStore([
+      { threadId: "current", updatedAt: T0 - 60_000, messages: [person(T0 - 60_000)] },
+      { threadId: "routine", updatedAt: T0 - 1_000, messages: [person(T0 - 1_000)] },
+    ]);
+    expect(lastHumanRoomMessageAt(store as never, room, T0)).toBe(T0 - 60_000);
   });
 });
