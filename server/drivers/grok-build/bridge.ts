@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
+import type { CursorConfigureOptions, SettingSource, StoredSdkCredentials } from "@cursor/sdk";
 import { readStdioLines } from "../../stdio-lines.ts";
 import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
 
@@ -17,6 +17,7 @@ export const LOGIN_LINK_PREFIX = "Open a browser and navigate to this link: ";
 
 interface SdkModule extends GrokBuildSdk {
   Cursor: NonNullable<GrokBuildSdk["Cursor"]> & { auth: { login(options: Record<string, unknown>): Promise<{ apiKey: string; email?: string; apiKeyExpiresAtMs: number }> } };
+  configureCursorSdk(options: CursorConfigureOptions): void;
 }
 
 /** The SDK from OpenMausBot's native module folder (outside the app archive), else beside this file. A test's fake module
@@ -24,7 +25,10 @@ interface SdkModule extends GrokBuildSdk {
 function loadSdk(sdkDir: string | undefined, fake: string | undefined): SdkModule {
   if (fake) return createRequire(import.meta.url)(fake) as SdkModule;
   const anchor = sdkDir ? join(sdkDir, "node_modules", "openmausbot-grok-build-anchor.js") : import.meta.url;
-  return createRequire(anchor)("@cursor/sdk") as SdkModule;
+  const sdk = createRequire(anchor)("@cursor/sdk") as SdkModule;
+  // Cursor SDK 1.5.3's HTTP/2 transport ignores NODE_USE_ENV_PROXY; its public HTTP/1.1 switch uses Node's proxy-aware client.
+  if (process.env.NODE_USE_ENV_PROXY === "1") sdk.configureCursorSdk({ local: { useHttp1ForAgent: true } });
+  return sdk;
 }
 
 function settingSources(value: string | undefined): SettingSource[] {
