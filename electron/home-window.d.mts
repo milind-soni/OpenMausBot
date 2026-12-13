@@ -163,7 +163,7 @@ export function createHomeWindow(deps: {
   timers?: Timers;
   hosts?(): { clearHostResolverCache(): Promise<void>; resolveHost(host: string, options?: { cacheUsage?: "allowed" | "staleAllowed" | "disallowed" }): Promise<{ endpoints: unknown[] }> } | null;
   readyStore?: { read(): unknown; write(value: unknown): void } | null;
-  /** Opens this computer's own copy again instead of the person's own server it moved to (own-home-main.mjs useHere). */
+  /** Opens this computer's own copy again instead of the person's own server it moved to. */
   useHere?(): Promise<boolean>;
   log?(line: string): void;
   t?(key: string, params?: Record<string, string | number>): string;

@@ -78,12 +78,14 @@ function RemoveFromList({ name, remove }: { name: string; remove: () => Promise<
   </div>;
 }
 
-/** Use this computer instead, while the person's own server their bots moved to doesn't answer: asked first, in plain words
- * (what was done there since stays there, and automations stay off here); then this computer's own copy opens. */
 function UseThisComputer({ name, useHere }: { name: string; useHere: () => Promise<boolean> }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const ask = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null), opened = useRef(false);
+  useEffect(() => {
+    if (asking) { opened.current = true; cancel.current?.focus(); } else if (opened.current) ask.current?.focus();
+  }, [asking]);
   const confirm = () => {
     setBusy(true); setFailed(false);
     void useHere().catch(() => false).then((done) => { setBusy(false); if (!done) { setAsking(false); setFailed(true); } });
@@ -94,10 +96,10 @@ function UseThisComputer({ name, useHere }: { name: string; useHere: () => Promi
         <p className="text-[13px] leading-relaxed text-ink">{t("homeScreen.useHereAsk", { name })}</p>
         <div className="flex gap-2">
           <button type="button" data-home-use-here-confirm className="ui-button ui-button-primary" disabled={busy} onClick={confirm}>{t("homeScreen.useHereYes")}</button>
-          <button type="button" className="ui-button" disabled={busy} onClick={() => setAsking(false)}>{t("homeScreen.useHereNo")}</button>
+          <button type="button" ref={cancel} data-home-use-here-cancel className="ui-button" disabled={busy} onClick={() => setAsking(false)}>{t("homeScreen.useHereNo")}</button>
         </div>
       </div>
-      : <button type="button" data-home-use-here-ask className="text-[13px] text-ink-secondary underline-offset-2 hover:text-ink hover:underline" onClick={() => { setFailed(false); setAsking(true); }}>{t("homeScreen.useHere")}</button>}
+      : <button type="button" ref={ask} data-home-use-here-ask className="text-[13px] text-ink-secondary underline-offset-2 hover:text-ink hover:underline" onClick={() => { setFailed(false); setAsking(true); }}>{t("homeScreen.useHere")}</button>}
     {failed && <p role="alert" className="text-[13px] text-danger">{t("homeScreen.useHereFailed")}</p>}
   </div>;
 }
@@ -106,8 +108,7 @@ function UseThisComputer({ name, useHere }: { name: string; useHere: () => Promi
  * This computer's own screen in the desktop window while a place can't be shown (My Cloud once it is home, or asked for while
  * the Admin sets it up, a team's Cloud, or another Cloud of the person's own): why, in plain words, and at most one thing to
  * press: Sign in when this device's sign-in has ended, Try again when it didn't answer, or, for a Cloud that isn't running,
- * Buy again, Continue or Update your card, with Remove from list for one its owner may take off their list, and Use this
- * computer instead while the person's own server their bots moved to doesn't answer. It looks again by
+ * Buy again, Continue or Update your card, with Remove from list for one its owner may take off their list. It looks again by
  * itself (main's timer), when the network comes back and when the window comes to the front.
  */
 export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: () => Promise<void> }) {

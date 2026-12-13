@@ -96,3 +96,26 @@ test("a frozen copy's server that doesn't answer offers Use this computer instea
   assert.equal(older.home.view().here, undefined);
   assert.equal(await older.home.useHere(), false);
 });
+
+test("a look again that starts while Use this computer instead waits never puts the offline screen back over this computer's page", async () => {
+  const marker = { frozen: true, cloud: "https://garage.example.test", place: "Garage server" };
+  let finishHere = () => {};
+  const w = world({ journal: null, marker, state: { status: "signed-out" }, url: `${LOCAL}${HOME_SCREEN_PATH}`,
+    deps: { useHere: () => new Promise((resolve) => { finishHere = resolve; }) } });
+  w.reopenAnswer = false;
+  await w.home.show();
+  assert.equal(w.home.view().here, true);
+  const choosing = w.home.useHere();
+  let releaseLook = () => {};
+  w.reopenGate = new Promise((resolve) => { releaseLook = resolve; });
+  await w.later(3_600_000);
+  for (let i = 0; i < 200 && w.reopened.length === 1; i++) await tick();
+  assert.equal(w.reopened.length, 2, "the timer's look again is under way");
+  w.marker = null;
+  finishHere(true);
+  assert.equal(await choosing, true);
+  releaseLook();
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(w.url, `${LOCAL}/`, "this computer's own page stays");
+  assert.notEqual(w.home.view().screen, "offline");
+});

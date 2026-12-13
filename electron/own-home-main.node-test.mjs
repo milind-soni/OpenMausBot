@@ -298,6 +298,12 @@ test("from the offline screen, Use this computer instead opens this computer's o
   assert.deepEqual(failed.choice.read(), kept);
   failed.own.close();
 
+  const unsaved = run();
+  unsaved.choice.write = () => { throw new Error("disk full"); };
+  await assert.rejects(unsaved.own.useHere());
+  assert.notEqual(unsaved.journal.read(), null, "a choice that can't be let go keeps the move's journal, so no new move starts");
+  unsaved.own.close();
+
   const moving = run({ phase: "final" });
   assert.equal(await moving.own.useHere(), false, "not while the move is under way");
   assert.deepEqual(moving.asked, []);

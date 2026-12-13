@@ -101,11 +101,14 @@ it("the person's own server their bots moved to doesn't answer: Use this compute
   expect(host.querySelector("[data-home-use-here] [role='alertdialog'] p")?.textContent)
     .toBe("Use this computer instead of Garage server? Your bots open here as they were when they moved. Anything they did on Garage server since stays there, and their automations stay off here until you turn them on.");
   expect(useHere, "nothing changes before the person says yes").not.toHaveBeenCalled();
+  expect(document.activeElement, "the question takes focus, on Cancel").toBe(host.querySelector("[data-home-use-here-cancel]"));
+  await click("[data-home-use-here-cancel]");
+  expect(document.activeElement, "Cancel gives focus back to the choice").toBe(host.querySelector("[data-home-use-here-ask]"));
+  await click("[data-home-use-here-ask]");
   await click("[data-home-use-here-confirm]");
   expect(useHere).toHaveBeenCalledTimes(1);
   expect(host.querySelector("[data-home-use-here] [role='alert']")?.textContent).toBe("This computer couldn't open your bots. Try again in a moment.");
   await act(async () => root?.unmount());
-  // Only for that screen, and only with an app that has the way back.
   await mount(bridgeOf(view));
   expect(host.querySelector("[data-home-use-here]"), "an older app without the channel: no such choice").toBeNull();
   await act(async () => root?.unmount());

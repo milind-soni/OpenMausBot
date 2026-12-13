@@ -282,8 +282,8 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       if (!home.away() || home.busy()) return false;
       await unfreeze({ automations: "off" });
       if (retry) { clearTimeout(retry); retry = null; }
-      journal.write(null);
       choice.write(null);
+      journal.write(null);
       log("own home: this computer's own copy is open again, with every automation off");
       onChange();
       return true;

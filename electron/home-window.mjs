@@ -359,7 +359,7 @@ export function createHomeWindow(deps) {
   };
   const clearRetry = () => { if (retry) timers.clear(retry); retry = null; };
   /** The person's own server that this computer's frozen copy moved to doesn't answer: `here` while this app can open the
-   * copy here again instead (own-home-main.mjs useHere). */
+   * copy here again instead. */
   const parkedScreen = (parkedAt) => ({ screen: "offline", name: parkedAt.place, reason: `Your bots are on ${parkedAt.place}.`, ...(useHere ? { here: true } : {}) });
   /** Whatever was being opened for an earlier click stops; the window still shows what it showed. */
   function stopOpening() { opens++; recovering = null; clearRetry(); screen = null; status = null; }
@@ -785,7 +785,7 @@ export function createHomeWindow(deps) {
     async useHere() {
       if (!screen?.here || !useHere) return false;
       if (!(await useHere())) return false;
-      screen = null; status = null; clearRetry();
+      stopOpening(); away = true;
       await show();
       return true;
     },
