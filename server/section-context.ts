@@ -52,6 +52,8 @@ interface SectionContextFile {
   defaults?: Record<string, DepartmentBotDefaults>;
   /** Each coloured department's colour, a bot palette name (keyed by department name). */
   colors?: Record<string, MausColor>;
+  /** The team deleted its "Everyone" room; cleared when it is opened again. */
+  everyoneRemoved?: true;
 }
 
 const sectionContextRecordSchema = z.object({ text: z.string(), updatedAt: z.number().finite() });
@@ -89,6 +91,7 @@ const sectionContextFileSchema = z.object({
   defaults: z.record(z.string(), departmentBotDefaultsSchema).optional(),
   // Any string loads: a colour this build does not know is dropped below, not a reason to refuse the whole file.
   colors: z.record(z.string(), z.string()).optional(),
+  everyoneRemoved: z.literal(true).optional(),
   contexts: z.record(
     z.string(),
     sectionContextRecordSchema,
@@ -156,6 +159,7 @@ function loadFile(forWrite = false): SectionContextFile {
       ...(coordination ? { coordination } : {}),
       ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
       ...(Object.keys(colors).length > 0 ? { colors } : {}),
+      ...(candidate.data.everyoneRemoved ? { everyoneRemoved: true } : {}),
       sections,
       contexts,
     };
@@ -349,6 +353,16 @@ export function writeDepartmentMembers(section: string, rawPeople: readonly Part
   return cleaned;
 }
 
+/** Records whether the team deleted its "Everyone" room; returns true when that changed. */
+export function writeEveryoneRemoved(removed: boolean): boolean {
+  const data = loadFile(true);
+  if (Boolean(data.everyoneRemoved) === removed) return false;
+  if (removed) data.everyoneRemoved = true;
+  else delete data.everyoneRemoved;
+  saveFile(data);
+  return true;
+}
+
 /** Reads the workspace's inter-department coordination policy. */
 export function readDepartmentCoordination(): DepartmentCoordination {
   const file = loadFile();
@@ -424,6 +438,7 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
       : { ...DEFAULT_DEPARTMENT_COORDINATION },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
     ...(file.colors ? { colors: { ...file.colors } } : {}),
+    ...(file.everyoneRemoved ? { everyoneRemoved: true } : {}),
   };
   const floor = teamCoordinationRules()?.reach;
   if (floor) snapshot.ruleFloor = floor;
