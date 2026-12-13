@@ -246,7 +246,7 @@ const SESSION_READ_MAX_CHARS = 8_000;
 import { personOf, promptWithReply, replyTargetIn, speakerOf, transcriptText, type PersonName, type ReplyTarget } from "./replies.ts";
 import type { DataContext } from "./data-context.ts";
 import { promptWithDataContext } from "../shared/data-context.ts";
-import { admit, roomTurnHolds } from "./admission.ts";
+import { admit, engineAcceptsImageSteer, roomTurnHolds } from "./admission.ts";
 import {
   drainSteeredMessages,
   hasQueuedPersonMessage, hasQueuedSteeredMessages,
@@ -6085,8 +6085,7 @@ function runningTurnInstance(bot: BotRecord | null | undefined, threadId: string
 }
 
 function engineSteersImages(instance: ReturnType<typeof registry.get> | undefined): boolean {
-  const capabilities = instance?.adapter.capabilities;
-  return Boolean(capabilities?.queueing && capabilities.steerImages && capabilities.nativeImageInput && instance?.adapter.steer);
+  return engineAcceptsImageSteer(instance);
 }
 
 function providerTransitionForTurn(
@@ -7171,7 +7170,7 @@ async function acceptDirectSend(
         const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           const prompt = withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId));
-          steered = await (steerInput.images.length > 0
+          steered = await (steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
             ? instance.adapter.steer(threadId, prompt, steerInput.images)
             : instance.adapter.steer(threadId, prompt))
             .catch((): SteerOutcome => "indeterminate");
