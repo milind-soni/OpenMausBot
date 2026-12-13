@@ -131,6 +131,22 @@ describe("reading a line in the inbox", () => {
     expect(document.querySelector("[data-inbox-done-toggle] .tabular-nums")?.textContent).toBe("2");
   });
 
+  it("keeps a line reopened from Done until its chat opens, after the person read it there and went elsewhere", async () => {
+    setAdvancedMode(true);
+    openInbox();
+    const panel = createElement(InboxPanel);
+    await mountIn("rep-main", panel);
+    await click(`[data-inbox-row="${reportRow.id}"] button`);
+    await mountIn(reportRow.origin!.threadId, panel);
+    await wait(READ_AFTER_MS);
+    await click(`[data-inbox-row="${questionRow.id}"] button`);
+    await mountIn("rep-main", panel);
+    await click('[aria-label="Back to the list"]');
+    await click("[data-inbox-done-toggle]");
+    await click(`[data-inbox-row="${reportRow.id}"] button`);
+    expect(rowOf(reportRow.id)?.hasAttribute("data-inbox-current"), "still held while its chat is on the way").toBe(true);
+  });
+
   it("lets a read finished line go when the reading pane it was open in closes", async () => {
     setAdvancedMode(true);
     const replied = { ...reportRow, replies: true as const };

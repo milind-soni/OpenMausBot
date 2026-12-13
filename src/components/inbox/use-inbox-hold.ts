@@ -59,7 +59,9 @@ export function useInboxHold(view: InboxView | null, reading: string | null, cha
   const [held, setHeld] = useState<string | null>(reading);
   const [marked, setMarked] = useState<string | null>(null);
   const [kept, setKept] = useState<string | null>(null);
+  const shownIn = useRef<string | null>(null);
   const pick = useCallback((row: Pick<InboxRow, "id">) => {
+    if (shownIn.current !== row.id) shownIn.current = null;
     setHeld(row.id);
     setMarked(null);
     setKept(null);
@@ -67,11 +69,10 @@ export function useInboxHold(view: InboxView | null, reading: string | null, cha
   useEffect(() => { if (reading) pick({ id: reading }); }, [reading, pick]);
   const heldRow = held ? view?.rows.find((one) => one.id === held) : undefined;
   const heldChat = heldRow ? heldRow.origin?.threadId ?? view?.threadId ?? null : null;
-  const shownIn = useRef<string | null>(null);
   useEffect(() => {
     if (!held || !heldChat) return;
     if (chat === heldChat) shownIn.current = held;
-    else if (shownIn.current === held && reading !== held) { shownIn.current = null; setHeld(null); }
+    else if (shownIn.current === held && reading !== held) { shownIn.current = null; setHeld((now) => (now === held ? null : now)); }
   }, [held, heldChat, chat, reading]);
   const row = held !== kept ? heldRow : undefined;
   useReadAfterLooking(row, (seen) => { readInboxRow(seen); setMarked(seen.id); });
