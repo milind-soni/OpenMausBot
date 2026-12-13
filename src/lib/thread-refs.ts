@@ -122,6 +122,16 @@ const plainId = (value: string): string | null => {
   return value;
 };
 
+// DNS caps a host name at 253 characters; the port is checked apart from it.
+const HOST_LIMIT = 253;
+
+const linkServer = (value: string): string | null => {
+  const host = value.replace(/:\d{1,5}$/, "");
+  // oxlint-disable-next-line no-control-regex -- a host never carries C0, DEL or C1 control characters
+  if (!host || host.length > HOST_LIMIT || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  return value;
+};
+
 /** `server` names the computer the chat lives on (`&server=<host>`), so a phone with several saved servers opens it there. */
 export function threadRefUrl(ref: { botId: string; threadId: string }, server?: string | null): string {
   return THREAD_URL_PREFIX + encodeURIComponent(ref.threadId) + "?bot=" + encodeURIComponent(ref.botId) + (server ? "&server=" + encodeURIComponent(server) : "");
@@ -188,7 +198,7 @@ export function parseThreadRefUrl(value: string): ThreadRefAddress | null {
   if (keys.some((key) => key !== "bot" && key !== "server") || new Set(keys).size !== keys.length) return null;
   const bot = url.searchParams.get("bot");
   const server = url.searchParams.get("server");
-  if ((bot !== null && !bot) || (server !== null && !plainId(server))) return null;
+  if ((bot !== null && !bot) || (server !== null && !linkServer(server))) return null;
   const thread = plainId(threadId);
   const owner = bot === null ? undefined : plainId(bot);
   if (!thread || owner === null) return null;

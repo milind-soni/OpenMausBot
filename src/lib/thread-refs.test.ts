@@ -189,9 +189,15 @@ describe("canonical thread links", () => {
       `openmausbot://thread/${uuid}?bot=scout&server=`,
       `openmausbot://thread/${uuid}?bot=scout&server=a&server=b`,
       `openmausbot://thread/${uuid}?bot=a&bot=b`,
+      `openmausbot://thread/${uuid}?bot=scout&server=%7F`,
+      `openmausbot://thread/${uuid}?bot=scout&server=chat%C2%85.example`,
+      `openmausbot://thread/${uuid}?bot=scout&server=${"a".repeat(254)}:8443`,
     ]) {
       expect(parseThreadRefUrl(miss)).toBeNull();
     }
+    const longHost = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
+    expect(longHost).toHaveLength(253);
+    expect(parseThreadRefUrl(threadRefUrl({ botId: "scout", threadId: uuid }, `${longHost}:8443`))).toEqual({ threadId: uuid, botId: "scout" });
     expect(threadLinkServer("https://chat.example/")).toBe("chat.example");
     expect(threadLinkServer("https://chat.example:443/app")).toBe("chat.example");
     expect(threadLinkServer("http://10.0.0.5:8810/")).toBe("10.0.0.5:8810");
