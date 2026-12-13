@@ -596,3 +596,80 @@ describe("DeepSeek Harness when a turn's tools change", () => {
     expect(agentsServer).toContain("token-two");
   });
 });
+
+describe("DeepSeek Harness config update while no turn runs", () => {
+  const flash = '["deepseek-official","deepseek-v4-flash"]';
+  const pro = '["deepseek-official","deepseek-v4-pro"]';
+  const flashPicker = "deepseek-official/deepseek-v4-flash";
+  const proPicker = "deepseek-official/deepseek-v4-pro";
+  const fixtures: Array<{ scratch: string; instance: ProviderInstance; recorder: ReturnType<typeof recordEvents> }> = [];
+  afterEach(async () => {
+    for (const entry of fixtures.splice(0)) {
+      entry.recorder.stop();
+      await entry.instance.dispose();
+      await removeTempDir(entry.scratch);
+    }
+  });
+
+  // `modelsFile` is what the CLI lists; `env` carries what it does on its own once a turn ends.
+  const open = async (env: Record<string, string> = {}) => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-deepseek-idle-"));
+    const modelsFile = join(scratch, "models");
+    writeFileSync(modelsFile, `${flash}\n${pro}\n`);
+    const rpc = join(scratch, "rpc.jsonl");
+    const dump = join(scratch, "dump");
+    const instance = await DeepSeekAgentDriver.create({
+      instanceId: "deepseek-idle", displayName: "DeepSeek Harness", enabled: true,
+      config: { cli: FAKE_CLI, fullAuto: false, workspace: scratch },
+      environment: {
+        HOME: scratch, USERPROFILE: scratch, DSH_HOME: join(scratch, "dsh"), DEEPSEEK_API_KEY: "sk-fixture",
+        FAKE_ACP_MODELS_FILE: modelsFile,
+        FAKE_ACP_RPC_APPEND_FILE: rpc, FAKE_ACP_DUMP: dump,
+        ...env,
+      },
+    });
+    const recorder = recordEvents(instance.adapter);
+    fixtures.push({ scratch, instance, recorder });
+    const run = async (model: string) => {
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-idle", text: "hello", model });
+      const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      return { done };
+    };
+    const modelSetters = (): unknown[] => {
+      const file = `${dump}.config.json`;
+      if (!existsSync(file)) return [];
+      return (JSON.parse(readFileSync(file, "utf8")) as Array<{ method: string; params?: { configId?: string; value?: unknown } }>)
+        .filter((request) => request.method === "session/set_config_option" && request.params?.configId === "model")
+        .map((request) => request.params?.value);
+    };
+    return { run, modelSetters };
+  };
+
+  it("switches back to the requested model after an idle update moved the session off it", async () => {
+    const f = await open({ FAKE_ACP_IDLE_MODEL_UPDATE: pro });
+    expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // The CLI reported `pro` between turns, so the session runs it now. Asking for `flash` again has to send the
+    // setter: the update replaced what the driver believed was current, and skipping it would leave the agent on
+    // `pro` for a turn the caller asked to run on `flash`.
+    expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
+    // The first turn already runs on `flash`, so only the second one has to set it back.
+    expect(f.modelSetters()).toEqual([flash]);
+  });
+
+  it("ignores an idle update that names another session", async () => {
+    const f = await open({
+      // The blocked path: a CLI sends the update for a session id the driver never opened. Without the guard the
+      // driver would store it as this session's current model.
+      FAKE_ACP_IDLE_MODEL_UPDATE_SESSION: "someone-elses-session",
+      FAKE_ACP_IDLE_MODEL_UPDATE: pro,
+    });
+    expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    // The update names another session, so this one still runs `flash`: asking for it again needs no setter.
+    expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
+    expect(f.modelSetters()).toEqual([]);
+  });
+});

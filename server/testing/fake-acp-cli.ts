@@ -85,6 +85,9 @@
 //   FAKE_ACP_HANG_ON_MODEL  set_config_option never answers a switch to this model, as a stuck account can; other requests
 //     are still answered
 //   FAKE_ACP_VARIANTS  JSON map model -> {id?, currentValue?, options} of ACP select values
+//   FAKE_ACP_IDLE_MODEL_UPDATE_SESSION  the session id that idle model update names (default: this turn's)
+//   FAKE_ACP_IDLE_MODEL_UPDATE  after a turn settles, move the session to this model and report it in a
+//     config_option_update, as a CLI does when its catalog or server-side default changes while no turn runs
 //   FAKE_ACP_CONFIG_UPDATES  JSON [{after, sessionId?, configOptions, replay?}] emitted after the named response
 //   FAKE_ACP_USAGE_ROOT  usage at the prompt result's root, as opencode 1.18.18 sends it
 //   FAKE_ACP_USAGE_UPDATES_FILE  JSON numbers re-read per prompt, each sent as usage_update {used, size: 200000}
@@ -689,6 +692,7 @@ async function listMcpTools(entry: AnyMcpEntry, handshake: unknown, hold = false
 }
 let liveSession: string | null = null;
 let idleModeUpdateSent = false;
+let idleModelUpdateSent = false;
 let modeUpdateAfterSetModeSent = false;
 let modeUpdateOnSetModelSent = false;
 const openCopies = new Map<string, number>();
@@ -1546,12 +1550,25 @@ function handle(msg: any) {
       const complete = () => {
         emitSessionReports();
         recordMethod("session/prompt.result");
+        // Report an idle model move in the same write as the result, so it lands after the turn settles and the
+        // driver sees it as a change between turns rather than inside one.
         result(
           msg.id,
           process.env.FAKE_ACP_USAGE_ROOT
             ? { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: {} }
             : { stopReason: "end_turn", _meta: { inputTokens: 10, outputTokens: 5 } },
         );
+        // A change the CLI makes once the turn is over. It has to arrive after the result is settled, not in the
+        // same write, or the driver takes it for an update that belongs to the turn that just ended.
+        const idleModel = process.env.FAKE_ACP_IDLE_MODEL_UPDATE;
+        if (idleModel && !idleModelUpdateSent) {
+          idleModelUpdateSent = true;
+          const sid = process.env.FAKE_ACP_IDLE_MODEL_UPDATE_SESSION ?? msg.params?.sessionId ?? liveSession;
+          setTimeout(() => {
+            currentModel = idleModel;
+            out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } });
+          }, Number(process.env.FAKE_ACP_IDLE_UPDATE_MS ?? 25));
+        }
         const idleMode = process.env.FAKE_ACP_IDLE_MODE_UPDATE;
         if (idleMode && !idleModeUpdateSent) {
           idleModeUpdateSent = true;
