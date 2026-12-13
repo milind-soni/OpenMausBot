@@ -57,6 +57,28 @@ describe("parseEvents", () => {
     ]);
   });
 
+  it("keeps every repeat a series skips and adds, with its time zone", () => {
+    const text = calendar(
+      "BEGIN:VEVENT",
+      "UID:standup",
+      "SUMMARY:Standup",
+      "DTSTART;TZID=Asia/Kolkata:20261214T093000",
+      "RRULE:FREQ=DAILY",
+      "EXDATE;TZID=Asia/Kolkata:20261215T093000,20261216T093000",
+      "EXDATE;TZID=Asia/Kolkata:20261218T093000",
+      "RDATE;VALUE=DATE:20261220",
+      "END:VEVENT",
+    );
+    expect(parseEvents(text)).toEqual([{
+      uid: "standup",
+      title: "Standup",
+      start: { dateTime: "2026-12-14T09:30:00", timeZone: "Asia/Kolkata" },
+      repeats: "FREQ=DAILY",
+      skips: ["2026-12-15T09:30:00", "2026-12-16T09:30:00", "2026-12-18T09:30:00"].map((dateTime) => ({ dateTime, timeZone: "Asia/Kolkata" })),
+      adds: [{ date: "2026-12-20" }],
+    }]);
+  });
+
   it("says which repeat a changed one replaces, and reads a quoted parameter with a colon in it", () => {
     const text = calendar(
       "BEGIN:VEVENT",

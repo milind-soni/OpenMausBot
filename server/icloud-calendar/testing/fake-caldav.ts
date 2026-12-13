@@ -16,7 +16,7 @@ export interface Seen {
   body: string;
 }
 
-export type Answer = { status: number; body: string };
+export type Answer = { status: number; body: string; location?: string };
 
 /** A CalDAV server on this computer: `answer` picks the reply to each request, and every request is kept in `seen`. */
 export async function fakeServer(answer: (seen: Seen) => Answer): Promise<{ server: Server; origin: string; seen: Seen[] }> {
@@ -27,7 +27,7 @@ export async function fakeServer(answer: (seen: Seen) => Answer): Promise<{ serv
     const one: Seen = { method: request.method ?? "", path: request.url ?? "", depth: request.headers.depth as string | undefined, authorization: request.headers.authorization, body };
     seen.push(one);
     const reply = answer(one);
-    response.writeHead(reply.status, { "content-type": "application/xml" }).end(reply.body);
+    response.writeHead(reply.status, { "content-type": "application/xml", ...(reply.location ? { location: reply.location } : {}) }).end(reply.body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
@@ -58,4 +58,4 @@ export function icloud(homeOrigin: () => string, events = ""): (seen: Seen) => A
 }
 
 /** The client as the server makes it, reaching this computer's test server over plain http. */
-export const local = (origin: string): CalDavDeps => ({ origin, trusted: (url) => url.hostname === "127.0.0.1", send: (request) => publicFetch(request, { allowed: () => true }) });
+export const local = (origin: string): CalDavDeps => ({ origin, trusted: (url) => url.hostname === "127.0.0.1", send: (request, redirects) => publicFetch(request, { allowed: () => true, ...redirects }) });

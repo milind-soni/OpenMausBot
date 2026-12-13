@@ -39,7 +39,7 @@ export interface CalDavDeps {
   origin?: string;
   /** Which addresses may get the Apple ID and password. */
   trusted?: (url: URL) => boolean;
-  send?: (request: CalDavRequest) => Promise<{ status: number; body: string }>;
+  send?: (request: CalDavRequest, redirects: { redirectRefusal(next: URL): string | null }) => Promise<{ status: number; body: string }>;
 }
 
 export interface ICloudCalendar {
@@ -81,11 +81,13 @@ const textIn = (props: XmlNode, name: string) => childNamed(props, name)?.text.t
 
 export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
   const trusted = deps.trusted ?? isICloudAddress;
-  const send = deps.send ?? ((request: CalDavRequest) => publicFetch(request, { maxBytes: ANSWER_BYTES }));
+  const notICloud = (url: URL) => `The iCloud calendar server pointed to ${url.origin}, which isn't iCloud, so the Apple ID wasn't sent there.`;
+  const send = deps.send ?? ((request: CalDavRequest, redirects: { redirectRefusal(next: URL): string | null }) => publicFetch(request, { maxBytes: ANSWER_BYTES, ...redirects }));
+  const redirects = { redirectRefusal: (next: URL) => (trusted(next) ? null : notICloud(next)) };
   const authorization = `Basic ${Buffer.from(`${login.appleId}:${login.password}`).toString("base64")}`;
 
   async function call(url: URL, method: string, depth: "0" | "1", body: string, signal: AbortSignal | undefined): Promise<{ href: string; props: XmlNode }[]> {
-    if (!trusted(url)) throw new CalDavError("server", `The iCloud calendar server pointed to ${url.origin}, which isn't iCloud, so the Apple ID wasn't sent there.`);
+    if (!trusted(url)) throw new CalDavError("server", notICloud(url));
     const timeout = AbortSignal.timeout(REQUEST_MS);
     let answer: { status: number; body: string };
     try {
@@ -95,7 +97,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
         headers: { authorization, depth, "content-type": 'application/xml; charset="utf-8"' },
         body,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
+      }, redirects);
     } catch (error) {
       if (signal?.aborted) throw error;
       const reason = timeout.aborted ? "it didn't answer in 30 seconds" : error instanceof Error ? error.message : String(error);
@@ -141,7 +143,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
   async function listEvents(home: URL, calendarId: string, from: Date, to: Date, signal?: AbortSignal): Promise<ICalEvent[]> {
     const calendar = new URL(calendarId, home);
     if (calendar.origin !== home.origin || !calendar.pathname.startsWith(home.pathname)) throw new CalDavError("server", `${calendarId} isn't one of this account's calendars. Use the id list_calendars gives.`);
-    const query = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${DAV}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${utc(from)}" end="${utc(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+    const query = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${DAV}><d:prop><d:getetag/><c:calendar-data><c:limit-recurrence-set start="${utc(from)}" end="${utc(to)}"/></c:calendar-data></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${utc(from)}" end="${utc(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
     const found = await call(calendar, "REPORT", "1", query, signal);
     return found.flatMap(({ props }) => parseEvents(childNamed(props, "calendar-data")?.text ?? ""));
   }

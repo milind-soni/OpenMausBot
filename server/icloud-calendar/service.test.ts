@@ -34,6 +34,19 @@ describe("iCloud Calendar service", () => {
     }
   });
 
+  it("saves nothing from a connect that was still checking when the calendar was disconnected", async () => {
+    const { server, origin } = await fakeServer(icloud(() => origin));
+    try {
+      const service = createICloudCalendarService({ dataDir: dataDir(), caldav: local(origin) });
+      const pending = service.connect(LOGIN);
+      expect(service.disconnect()).toEqual({ state: "signed-out" });
+      expect((await pending).ok).toBe(false);
+      expect(service.status()).toEqual({ state: "signed-out" });
+    } finally {
+      await close(server);
+    }
+  });
+
   it("saves nothing when iCloud refuses the password, and says an app-specific password is needed", async () => {
     const { server, origin } = await fakeServer(icloud(() => origin));
     try {

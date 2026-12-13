@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createICloudCalendarService } from "./service.ts";
 import { close, fakeServer, found, icloud, LOGIN, local } from "./testing/fake-caldav.ts";
-import { callICloudCalendarTool, iCloudCalendarToolCallProblem, ICLOUD_CALENDAR_TOOLS } from "./tools.ts";
+import { callICloudCalendarTool, iCloudCalendarToolCallProblem, ICLOUD_CALENDAR_TOOLS, startInstant } from "./tools.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -63,6 +63,30 @@ describe("iCloud Calendar tools", () => {
     try {
       const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min: "2026-12-14", limit: 1 });
       expect(parsed(result)).toMatchObject({ events: [{ uid: "berlin", start: { dateTime: "2026-12-15T12:30:00", timeZone: "Europe/Berlin" } }], more: 1 });
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("reads a local time across a clock change as the instant it really is", () => {
+    const newYork = (dateTime: string) => new Date(startInstant({ dateTime, timeZone: "America/New_York" })).toISOString();
+    expect(newYork("2026-03-07T03:30:00")).toBe("2026-03-07T08:30:00.000Z");
+    expect(newYork("2026-03-08T03:30:00")).toBe("2026-03-08T07:30:00.000Z");
+    // 02:30 doesn't exist that day: the offset from before the change, as RFC 5545 says.
+    expect(newYork("2026-03-08T02:30:00")).toBe("2026-03-08T07:30:00.000Z");
+    // 01:30 happens twice: the first one.
+    expect(newYork("2026-11-01T01:30:00")).toBe("2026-11-01T05:30:00.000Z");
+  });
+
+  it("refuses a date that doesn't exist instead of moving it to the next month", async () => {
+    const { server, service, seen } = await connected();
+    try {
+      const before = seen.length;
+      for (const time_min of ["2026-02-30", "2026-02-30T10:00:00Z", "2026-13-01"]) {
+        const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min });
+        expect(result.isError).toBe(true);
+      }
+      expect(seen.length).toBe(before);
     } finally {
       await close(server);
     }

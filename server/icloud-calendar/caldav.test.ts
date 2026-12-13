@@ -36,6 +36,7 @@ describe("CalDAV client", () => {
       const report = seen.at(-1)!;
       expect([report.method, report.depth]).toEqual(["REPORT", "1"]);
       expect(report.body).toContain('<c:time-range start="20261213T183000Z" end="20261221T000000Z"/>');
+      expect(report.body).toContain('<c:calendar-data><c:limit-recurrence-set start="20261213T183000Z" end="20261221T000000Z"/></c:calendar-data>');
     } finally {
       await close(server);
     }
@@ -59,6 +60,20 @@ describe("CalDAV client", () => {
       const client = createCalDavClient(LOGIN, local(origin));
       const refused = await client.homeOf().then((home) => client.listCalendars(home)).catch((error: unknown) => error);
       expect((refused as CalDavError).code).toBe("server");
+      expect((refused as Error).message).toContain("isn't iCloud");
+      expect(elsewhere.seen).toEqual([]);
+    } finally {
+      await close(server);
+      await close(elsewhere.server);
+    }
+  });
+
+  it("doesn't follow a redirect away from iCloud", async () => {
+    const elsewhere = await fakeServer(() => multistatus());
+    const { server, origin } = await fakeServer(() => ({ status: 307, body: "", location: `${elsewhere.origin.replace("127.0.0.1", "localhost")}/` }));
+    try {
+      const refused = await createCalDavClient(LOGIN, local(origin)).homeOf().catch((error: unknown) => error);
+      expect((refused as CalDavError).code).toBe("unreachable");
       expect((refused as Error).message).toContain("isn't iCloud");
       expect(elsewhere.seen).toEqual([]);
     } finally {

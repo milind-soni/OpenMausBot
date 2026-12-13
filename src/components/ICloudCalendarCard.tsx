@@ -23,12 +23,16 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
   const [done, setDone] = useState<string | null>(null);
   // Bumped by connect and disconnect, so a status read that started before one of them can't overwrite its answer.
   const changes = useRef(0);
+  const reads = useRef(0);
+  /** When the account the "Connected" line is about was connected. */
+  const doneFor = useRef<string | null>(null);
 
   const load = useCallback(async () => {
-    const seen = changes.current;
+    const seen = changes.current, read = ++reads.current;
     try {
       const next = await api("/api/icloud-calendar") as ICloudCalendarStatus;
-      if (changes.current !== seen) return;
+      if (changes.current !== seen || reads.current !== read) return;
+      if (next.state !== "connected" || next.account.connectedAt !== doneFor.current) setDone(null);
       setStatus(next);
       setLoadFailed(false);
     } catch { setLoadFailed(true); }
@@ -48,6 +52,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
       setPassword("");
       setOpen(false);
       setDone(t("icloudCalendar.connected", { count: answer.calendars.length }));
+      doneFor.current = answer.account.connectedAt;
       changes.current += 1;
       setStatus({ state: "connected", account: answer.account });
     } catch (cause) {
@@ -101,7 +106,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
         {error && <p role="alert" className="mt-1.5 text-[12px] text-danger">{error}</p>}
         {open && !account && (
           <form data-icloud-calendar-form className="mt-2 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void connect(); }}>
-            <input type="email" autoComplete="username" spellCheck={false} dir="ltr" aria-label={t("icloudCalendar.appleId")} placeholder={t("icloudCalendar.appleId")} value={appleId} onChange={(event) => setAppleId(event.target.value)} className={EMAIL_FIELD} />
+            <input type="text" autoComplete="username" spellCheck={false} dir="ltr" aria-label={t("icloudCalendar.appleId")} placeholder={t("icloudCalendar.appleId")} value={appleId} onChange={(event) => setAppleId(event.target.value)} className={EMAIL_FIELD} />
             <input type="password" autoComplete="new-password" spellCheck={false} dir="ltr" aria-label={t("icloudCalendar.password")} placeholder={t("icloudCalendar.password")} value={password} onChange={(event) => setPassword(event.target.value)} className={EMAIL_FIELD} />
             <a href={ICLOUD_APP_PASSWORD_URL} target="_blank" rel="noopener noreferrer" className={EMAIL_LINK}>{t("icloudCalendar.passwordHelp")}</a>
             <button type="submit" disabled={!canConnect} className={`${EMAIL_PILL} self-start`}>

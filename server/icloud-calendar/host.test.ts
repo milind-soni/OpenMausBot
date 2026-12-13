@@ -13,11 +13,11 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function setup(bot: ICloudCalendarBot | null, origin = "http://127.0.0.1:9") {
+function setup(bot: ICloudCalendarBot | null, origin = "http://127.0.0.1:9", appAllowed?: () => boolean) {
   const dir = mkdtempSync(join(tmpdir(), "icloud-calendar-host-"));
   dirs.push(dir);
   const service = createICloudCalendarService({ dataDir: dir, caldav: local(origin) });
-  const host = createICloudCalendarHost({ service, dataDir: dir, bot: () => bot });
+  const host = createICloudCalendarHost({ service, dataDir: dir, bot: () => bot, ...(appAllowed ? { appAllowed } : {}) });
   return { service, host };
 }
 
@@ -61,5 +61,16 @@ describe("iCloud Calendar host", () => {
     const gone = setup(null).host;
     const refused = await gone.handle({ method: "tools/call", params: { name: "ICLOUDCALENDAR_LIST_CALENDARS", arguments: {} } }, capability, active);
     expect("isError" in refused && refused.isError).toBe(true);
+  });
+
+  it("stops a turn that already has the tools once the organisation turns the app off", async () => {
+    let allowed = true;
+    const { host } = setup(BOT, undefined, () => allowed);
+    allowed = false;
+    const listed = await host.handle({ method: "tools/list" }, capability, active);
+    expect("tools" in listed && listed.tools).toEqual([]);
+    const refused = await host.handle({ method: "tools/call", params: { name: "ICLOUDCALENDAR_LIST_CALENDARS", arguments: {} } }, capability, active);
+    expect("isError" in refused && refused.isError).toBe(true);
+    expect("content" in refused && refused.content[0]!.text).toContain("organisation");
   });
 });

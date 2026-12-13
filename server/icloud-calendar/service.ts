@@ -30,9 +30,11 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
   const store = new ICloudCalendarStore(deps.dataDir);
   const now = deps.now ?? Date.now;
   /** Masks the saved password, in every form it might be written, in whatever a bot or a transcript can read. */
-  const scrub = (text: string) => store.secretValues().flatMap(secretForms).reduce((safe, form) => (safe.includes(form) ? safe.split(form).join(HELD_SECRET_MASK) : safe), text);
+  const scrub = (text: string, held: readonly string[] = []) => [...new Set([...held, ...store.secretValues()])].flatMap(secretForms).reduce((safe, form) => (safe.includes(form) ? safe.split(form).join(HELD_SECRET_MASK) : safe), text);
   /** The saved sign-in's calendar home, found once. */
   let home: { account: ICloudCalendarAccount; url: URL } | null = null;
+  /** Bumped by every connect and disconnect, so a connect that finishes after a later one saves nothing. */
+  let generation = 0;
 
   const status = (): ICloudCalendarStatus => {
     if (deps.refusal) return { state: "unavailable", reason: deps.refusal };
@@ -75,6 +77,7 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
       const password = request.password.trim();
       if (!APPLE_ID.test(appleId)) return { ok: false, error: "Enter your Apple ID: the email address or phone number you sign in to iCloud with." };
       if (!password) return { ok: false, error: "Enter an app-specific password for this Apple ID." };
+      const mine = ++generation;
       const client = createCalDavClient({ appleId, password }, deps.caldav);
       let calendars: string[];
       let url: URL;
@@ -85,12 +88,14 @@ export function createICloudCalendarService(deps: ICloudCalendarServiceDeps) {
         if (!(error instanceof CalDavError)) throw error;
         return { ok: false, error: error.code === "signin" ? SIGN_IN_HELP : error.message };
       }
+      if (mine !== generation) return { ok: false, error: "iCloud Calendar was connected or disconnected elsewhere while this was checking. Look at its card and try again if needed." };
       store.put({ appleId, password, connectedAt: now() });
       home = { account: store.get()!, url };
       return { ok: true, account: view(store.get()!), calendars };
     },
 
     disconnect(): ICloudCalendarStatus {
+      generation += 1;
       store.remove();
       home = null;
       return status();

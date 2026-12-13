@@ -21,8 +21,10 @@ describe("ICloudCalendarStore", () => {
     const dir = dataDir();
     new ICloudCalendarStore(dir).put({ appleId: "someone@example.com", password: PASSWORD, connectedAt: 1 });
     expect(readFileSync(join(dir, ICLOUD_CALENDAR_FILE)).toString("latin1")).not.toContain(PASSWORD);
-    expect(statSync(join(dir, ICLOUD_CALENDAR_FILE)).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, ICLOUD_CALENDAR_KEY_FILE)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(statSync(join(dir, ICLOUD_CALENDAR_FILE)).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, ICLOUD_CALENDAR_KEY_FILE)).mode & 0o777).toBe(0o600);
+    }
     const again = new ICloudCalendarStore(dir);
     expect(again.get()).toEqual({ appleId: "someone@example.com", password: PASSWORD, connectedAt: 1 });
     expect(again.secretValues()).toEqual([PASSWORD]);

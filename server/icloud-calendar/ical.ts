@@ -18,6 +18,10 @@ export interface ICalEvent {
   repeats?: string;
   /** On a changed repeat, which one it replaces. */
   replaces?: ICalTime;
+  /** Repeats the series skips (EXDATE). */
+  skips?: ICalTime[];
+  /** Times the series also happens, beyond its rule (RDATE). */
+  adds?: ICalTime[];
 }
 
 interface ContentLine {
@@ -63,23 +67,32 @@ export function parseEvents(text: string): ICalEvent[] {
   const events: ICalEvent[] = [];
   const open: string[] = [];
   let fields = new Map<string, ContentLine>();
+  let lists: Record<"EXDATE" | "RDATE", ICalTime[]> = { EXDATE: [], RDATE: [] };
   for (const raw of text.replace(/\r?\n[ \t]/gu, "").split(/\r?\n/u)) {
     const line = contentLine(raw);
     if (!line) continue;
     if (line.name === "BEGIN") {
       open.push(line.value.toUpperCase());
-      if (line.value.toUpperCase() === "VEVENT") fields = new Map();
+      if (line.value.toUpperCase() === "VEVENT") {
+        fields = new Map();
+        lists = { EXDATE: [], RDATE: [] };
+      }
     } else if (line.name === "END") {
       if (open.pop() === "VEVENT") {
-        const event = eventOf(fields);
+        const event = eventOf(fields, lists);
         if (event) events.push(event);
+      }
+    } else if (open.at(-1) === "VEVENT" && (line.name === "EXDATE" || line.name === "RDATE")) {
+      for (const value of line.value.split(",")) {
+        const time = timeOf({ ...line, value });
+        if (time) lists[line.name].push(time);
       }
     } else if (open.at(-1) === "VEVENT" && !fields.has(line.name)) fields.set(line.name, line);
   }
   return events;
 }
 
-function eventOf(fields: Map<string, ContentLine>): ICalEvent | null {
+function eventOf(fields: Map<string, ContentLine>, lists: Record<"EXDATE" | "RDATE", ICalTime[]>): ICalEvent | null {
   const uid = fields.get("UID")?.value;
   const startLine = fields.get("DTSTART");
   const start = startLine && timeOf(startLine);
@@ -99,6 +112,8 @@ function eventOf(fields: Map<string, ContentLine>): ICalEvent | null {
     status: fields.get("STATUS")?.value,
     repeats: fields.get("RRULE")?.value,
     replaces: (replacesLine && timeOf(replacesLine)) || undefined,
+    skips: lists.EXDATE.length ? lists.EXDATE : undefined,
+    adds: lists.RDATE.length ? lists.RDATE : undefined,
   };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) Object.assign(event, { [key]: value });
   return event;
