@@ -15,6 +15,7 @@ import {
   hashMemoryText,
   readMemoryDoc,
   writeMemoryDoc,
+  overSizeLimit,
 } from "./memory-store.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { memoryFilesOnDisk, readMemoryText, workspaceDir } from "./workspace.ts";
@@ -325,9 +326,13 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
   let canRevert = true;
   let revertUnavailableReason: string | undefined;
   if (before !== null) {
-    if (Buffer.byteLength(before, "utf8") > BEFORE_CAP) {
+    const size = Buffer.byteLength(before, "utf8");
+    if (size > BEFORE_CAP) {
       canRevert = false;
       revertUnavailableReason = "The earlier version was too large to keep, so this change cannot be reverted.";
+    } else if (overSizeLimit(before) && (!change.path.startsWith("memory/log/") || size >= Buffer.byteLength(after ?? "", "utf8"))) {
+      canRevert = false;
+      revertUnavailableReason = "The earlier version is over the size limit for memory files, so this change cannot be reverted.";
     } else {
       keptBefore = redactSecretsInText(before, botId);
       if (keptBefore !== before) {

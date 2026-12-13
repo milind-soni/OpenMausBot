@@ -8,6 +8,9 @@ import type { Bot } from "@/state/store";
 const fixture = vi.hoisted(() => ({
   fetchMemoryDoc: vi.fn(),
   saveMemoryDoc: vi.fn(),
+  revertMemoryChange: vi.fn(),
+  tidyMemoryNow: vi.fn(),
+  journal: [] as unknown[],
 }));
 
 const LOG = "memory/log/2026-12-08.md";
@@ -43,7 +46,9 @@ vi.mock("@/state/store-select", async (importOriginal) => ({
 vi.mock("@/lib/memory", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/memory")>()),
   fetchMemoryOverview: async () => overview,
-  fetchMemoryJournal: async () => [],
+  fetchMemoryJournal: async () => fixture.journal,
+  revertMemoryChange: (...args: unknown[]) => fixture.revertMemoryChange(...args),
+  tidyMemoryNow: (...args: unknown[]) => fixture.tidyMemoryNow(...args),
   fetchMemoryDoc: (...args: unknown[]) => fixture.fetchMemoryDoc(...args),
   saveMemoryDoc: (...args: unknown[]) => fixture.saveMemoryDoc(...args),
 }));
@@ -86,6 +91,9 @@ beforeEach(async () => {
   setLocale("en");
   fixture.saveMemoryDoc.mockReset();
   fixture.fetchMemoryDoc.mockReset();
+  fixture.revertMemoryChange.mockReset();
+  fixture.tidyMemoryNow.mockReset();
+  fixture.journal = [{ id: "r1", at: 0, botId: "scout", path: LOG, actor: "person", via: "ui", kind: "edited", beforeHash: "a", afterHash: "b", diff: "", added: 0, removed: 1, canRevert: true }];
   fixture.fetchMemoryDoc.mockImplementation(async (_bot: string, path: string) =>
     path === LOG ? { path, text: WRONG + RIGHT, hash: "h1", exists: true } : { path, text: "", hash: "i1", exists: true });
   host = document.createElement("div");
@@ -204,5 +212,186 @@ describe("a slow or lost save", () => {
     await click(t("memory.save"));
 
     expect(fixture.saveMemoryDoc.mock.calls[2]).toEqual(["scout", LOG, edited, "h2"]);
+  });
+});
+
+describe("typing while something else is running", () => {
+  const later = (mock: ReturnType<typeof vi.fn>) => {
+    let resolve!: (value: unknown) => void;
+    mock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    return (value: unknown) => act(async () => resolve(value));
+  };
+
+  it("is kept when an Undo finishes", async () => {
+    const reply = later(fixture.revertMemoryChange);
+    await click(t("memory.undo"));
+    await type(RIGHT);
+    await reply({ ok: true, text: WRONG, hash: "h9", overview });
+
+    expect(textarea().value).toBe(RIGHT);
+  });
+
+  it("is kept when a tidy-up finishes", async () => {
+    const reply = later(fixture.tidyMemoryNow);
+    await click(t("memory.upkeep.tidyNow"));
+    await type(RIGHT);
+    await reply({ report: {}, overview });
+
+    expect(textarea().value).toBe(RIGHT);
+  });
+
+  it("is kept when the file is read again as the panel comes back", async () => {
+    const show = (active: boolean) => act(async () => root.render(createElement(MemorySection, { bot, active, onToggle: vi.fn() })));
+    await show(false);
+    const reply = later(fixture.fetchMemoryDoc);
+    await show(true);
+    await type(RIGHT);
+    await reply({ path: LOG, text: WRONG + RIGHT, hash: "h1", exists: true });
+
+    expect(textarea().value).toBe(RIGHT);
+  });
+});
+
+describe("telling your unsent lines from the bot's", () => {
+  it("does not swallow a bot line that starts like your unfinished one", async () => {
+    const unfinished = `${WRONG}${RIGHT}- `;
+    fixture.saveMemoryDoc
+      .mockResolvedValueOnce(changed(WRONG + RIGHT + ADDED, "h2"))
+      .mockResolvedValueOnce(saved("merged", "h3"));
+
+    await type(unfinished);
+    await click(t("memory.save"));
+
+    expect(fixture.saveMemoryDoc.mock.calls[1][2]).toBe(`${unfinished}\n${ADDED}`);
+  });
+
+  it("does not bring back a line you removed when that save never landed", async () => {
+    fixture.saveMemoryDoc
+      .mockRejectedValueOnce(new Error("Failed to fetch"))
+      .mockResolvedValueOnce(changed(WRONG + RIGHT + ADDED, "h2"))
+      .mockResolvedValueOnce(saved(WRONG + ADDED, "h3"));
+
+    await type(WRONG);
+    await click(t("memory.save"));
+    await click(t("memory.save"));
+
+    expect(fixture.saveMemoryDoc.mock.calls[2][2]).toBe(WRONG + ADDED);
+  });
+
+  it("does not repeat lines from a lost reply after you typed more", async () => {
+    const first = `${WRONG}${RIGHT}- my note\n`;
+    const second = `${first}- and another\n`;
+    fixture.saveMemoryDoc
+      .mockRejectedValueOnce(new Error("Failed to fetch"))
+      .mockResolvedValueOnce(changed(first + ADDED, "h2"))
+      .mockResolvedValueOnce(saved(second + ADDED, "h3"));
+
+    await type(first);
+    await click(t("memory.save"));
+    await type(second);
+    await click(t("memory.save"));
+
+    expect(fixture.saveMemoryDoc.mock.calls[2][2]).toBe(second + ADDED);
+  });
+});
+
+describe("saves whose reply never arrived", () => {
+  const BASE = WRONG + RIGHT;
+  const MINE = `${BASE}- my note\n`;
+  const MORE = `${MINE}- and another\n`;
+  const lost = new Error("Failed to fetch");
+  const sent = (call: number) => fixture.saveMemoryDoc.mock.calls[call][2];
+  const save = () => click(t("memory.save"));
+
+  it("keeps a bot line that was merged into the save that got no reply", async () => {
+    fixture.saveMemoryDoc
+      .mockResolvedValueOnce(changed(BASE + ADDED, "h2"))
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce(changed(MINE + ADDED, "h3"))
+      .mockResolvedValueOnce(saved(MINE + ADDED, "h3"));
+
+    await type(MINE);
+    await save();
+    expect(textarea().value).toBe(MINE + ADDED);
+    await save();
+
+    expect(sent(fixture.saveMemoryDoc.mock.calls.length - 1)).toBe(MINE + ADDED);
+  });
+
+  it("does not repeat a merged bot line when that save never landed", async () => {
+    fixture.saveMemoryDoc
+      .mockResolvedValueOnce(changed(BASE + ADDED, "h2"))
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce(saved(MINE + ADDED, "h3"));
+
+    await type(MINE);
+    await save();
+    await save();
+
+    expect(fixture.saveMemoryDoc.mock.calls[2]).toEqual(["scout", LOG, MINE + ADDED, "h2"]);
+  });
+
+  it("remembers an earlier save that landed after a later one failed", async () => {
+    fixture.saveMemoryDoc
+      .mockRejectedValueOnce(lost)
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce(changed(MINE, "h2"))
+      .mockResolvedValueOnce(saved(MORE, "h3"));
+
+    await type(MINE);
+    await save();
+    await type(MORE);
+    await save();
+    await save();
+
+    expect(sent(3)).toBe(MORE);
+  });
+
+  it("does not bring back a line you replaced after it had landed", async () => {
+    const replaced = `${BASE}- my better note\n`;
+    fixture.saveMemoryDoc
+      .mockRejectedValueOnce(lost)
+      .mockRejectedValueOnce(lost)
+      .mockResolvedValueOnce(changed(MINE + ADDED, "h2"))
+      .mockResolvedValueOnce(saved(replaced + ADDED, "h3"));
+
+    await type(MINE);
+    await save();
+    await type(replaced);
+    await save();
+    await save();
+
+    expect(sent(3)).toBe(replaced + ADDED);
+  });
+});
+
+describe("a reply that arrives late", () => {
+  const later = (mock: ReturnType<typeof vi.fn>) => {
+    let resolve!: (value: unknown) => void;
+    mock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    return (value: unknown) => act(async () => resolve(value));
+  };
+
+  it("from a re-read does not replace the file you switched to", async () => {
+    const show = (active: boolean) => act(async () => root.render(createElement(MemorySection, { bot, active, onToggle: vi.fn() })));
+    await show(false);
+    const reply = later(fixture.fetchMemoryDoc);
+    await show(true);
+    await click(t("memory.backToIndex"));
+    await type("- my index draft\n");
+    await reply({ path: LOG, text: WRONG + RIGHT, hash: "h1", exists: true });
+
+    expect(textarea().value).toBe("- my index draft\n");
+  });
+
+  it("from an Undo does not put older text over a newer save", async () => {
+    const reply = later(fixture.revertMemoryChange);
+    fixture.saveMemoryDoc.mockResolvedValueOnce(saved(RIGHT, "h2"));
+    await click(t("memory.undo"));
+    await type(RIGHT);
+    await click(t("memory.save"));
+    await reply({ ok: true, text: WRONG, hash: "h0", overview });
+
+    expect(textarea().value).toBe(RIGHT);
   });
 });

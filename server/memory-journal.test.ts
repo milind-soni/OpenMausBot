@@ -478,3 +478,42 @@ describe("turn boundary", () => {
     expect(() => beginMemoryTurn("bad/id", "t2")).not.toThrow();
   });
 });
+
+describe("a version larger than memory files may be", () => {
+  const LOG = "memory/log/2026-12-08.md";
+  const over = `- ${"x".repeat(1_000)}\n`.repeat(270);
+
+  const seed = () => {
+    const bot = freshBot();
+    ensureWorkspace(bot);
+    mkdirSync(join(workspaceDir(bot), "memory", "log"), { recursive: true });
+    writeFileSync(join(workspaceDir(bot), LOG), over);
+    return bot;
+  };
+
+  it("is not offered for Undo after a trim", () => {
+    const bot = seed();
+    const { entry } = journalMemoryWrite(bot, LOG, over.slice(over.indexOf("\n") + 1), { actor: "person", via: "ui" });
+
+    expect(entry).toMatchObject({ canRevert: false, revertUnavailableReason: expect.stringContaining("size limit") });
+  });
+
+  it("is still offered for Undo after lines were only added", () => {
+    const bot = seed();
+    const entry = recordMemoryChange(bot, { path: LOG, actor: "bot", via: "turn", before: over, after: `${over}- one more\n` });
+
+    expect(entry).toMatchObject({ canRevert: true });
+  });
+
+  it("is not offered for Undo when a file that cannot be trimmed past the limit grew", () => {
+    const bot = freshBot();
+    const entry = recordMemoryChange(bot, { path: MEMORY_INDEX, actor: "upkeep", via: "tidy", before: over, after: `${over}- one more\n` });
+
+    expect(entry).toMatchObject({ canRevert: false });
+  });
+
+  it("is not offered for Undo after a delete", () => {
+    const bot = seed();
+    expect(journalMemoryDelete(bot, LOG, { actor: "person", via: "ui" })).toMatchObject({ canRevert: false });
+  });
+});

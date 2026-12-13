@@ -53,8 +53,8 @@ interface Editing {
   path: string;
   text: string;
   hash: string;
-  /** The file as last read or saved, to tell what arrived since. */
   base: string;
+  unanswered?: string[];
   dirty: boolean;
 }
 
@@ -68,12 +68,15 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const isLog = (path: string) => path.startsWith("memory/log/");
 
-/** The edit plus what was appended since `base`, or null when something else changed. */
-function keepAppended(edited: string, base: string, current: string): string | null {
-  if (!current.startsWith(base)) return null;
-  // An earlier save that landed without its reply: those lines are yours, not new ones.
-  if (edited.startsWith(base) && current.startsWith(edited)) base = edited;
-  const added = current.slice(base.length).replace(/^\n/, "");
+const addsLinesTo = (current: string, earlier: string) => current.startsWith(earlier)
+  && (earlier === "" || earlier.endsWith("\n") || current.length === earlier.length || current[earlier.length] === "\n");
+
+function keepAppended(edited: string, { base, unanswered }: Pick<Editing, "base" | "unanswered">, current: string): string | null {
+  const known = [base, ...(unanswered ?? [])]
+    .filter((text) => addsLinesTo(current, text))
+    .sort((a, b) => b.length - a.length)[0];
+  if (known === undefined) return null;
+  const added = current.slice(known.length).replace(/^\n/, "");
   return edited && !edited.endsWith("\n") ? `${edited}\n${added}` : edited + added;
 }
 
@@ -161,7 +164,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     setJournal(nextJournal);
     if (openPath) {
       const doc = await fetchMemoryDoc(bot.id, openPath);
-      setEditing({ path: doc.path, text: doc.text, hash: doc.hash, base: doc.text, dirty: false });
+      setEditing((shown) => (shown && (shown.dirty || shown.path !== doc.path) ? shown : { path: doc.path, text: doc.text, hash: doc.hash, base: doc.text, dirty: false }));
     }
   };
 
@@ -189,17 +192,24 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
     }
   };
 
+  const showStored = (path: string, text: string, hash: string) =>
+    setEditing((shown) => (shown?.path === path && !shown.dirty && shown.hash === editing?.hash ? { path, text, hash, base: text, dirty: false } : shown));
+
   const save = async (expectedHash: string | undefined) => {
     if (!editing) return;
     setSaving(true);
     setError(null);
+    let { text, base } = editing;
+    const showWhatIsSent = (hash: string) =>
+      setEditing((shown) => (shown?.path === editing.path ? { ...shown, text, base, hash } : shown));
     try {
-      let result = await saveMemoryDoc(bot.id, editing.path, editing.text, expectedHash);
-      // A bot adds to the end of its log after every turn, so a few of those must not block the save.
+      let result = await saveMemoryDoc(bot.id, editing.path, text, expectedHash);
       for (let retry = 0; !result.ok && isLog(editing.path) && retry < 3; retry++) {
-        const merged = keepAppended(editing.text, editing.base, result.current);
+        const merged = keepAppended(text, { base, unanswered: editing.unanswered }, result.current);
         if (merged === null) break;
-        result = await saveMemoryDoc(bot.id, editing.path, merged, result.currentHash);
+        [text, base] = [merged, result.current];
+        showWhatIsSent(result.currentHash);
+        result = await saveMemoryDoc(bot.id, editing.path, text, result.currentHash);
       }
       if (!result.ok) {
         setConflict({ path: editing.path, current: result.current, currentHash: result.currentHash });
@@ -207,10 +217,11 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       }
       setConflict(null);
       setSavedDraft(null);
-      setEditing((shown) => (shown?.path === editing.path ? { ...shown, text: result.doc.text, hash: result.doc.hash, base: result.doc.text, dirty: false } : shown));
+      setEditing((shown) => (shown?.path === editing.path ? { ...shown, text: result.doc.text, hash: result.doc.hash, base: result.doc.text, unanswered: undefined, dirty: false } : shown));
       setOverview(result.overview);
       setJournal(await fetchMemoryJournal(bot.id));
     } catch (e) {
+      setEditing((shown) => (shown?.path === editing.path ? { ...shown, unanswered: [...(shown.unanswered ?? []), text] } : shown));
       setError(errorText(e));
     } finally {
       setSaving(false);
@@ -220,7 +231,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   const reloadFromConflict = () => {
     if (!conflict || !editing) return;
     setSavedDraft(editing.text);
-    setEditing({ ...editing, text: conflict.current, hash: conflict.currentHash, base: conflict.current, dirty: false });
+    setEditing({ ...editing, text: conflict.current, hash: conflict.currentHash, base: conflict.current, unanswered: undefined, dirty: false });
     setConflict(null);
   };
 
@@ -256,7 +267,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       setOverview(result.overview);
       setJournal(await fetchMemoryJournal(bot.id));
       if (editing?.path === row.path && !editing.dirty) {
-        setEditing({ ...editing, text: result.text, hash: result.hash, base: result.text });
+        showStored(row.path, result.text, result.hash);
       }
       setNotice(t("memory.restored", { path: row.path }));
     } catch (e) {
@@ -307,7 +318,10 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
       setOverview(next);
       const [nextJournal] = await Promise.all([fetchMemoryJournal(bot.id), upkeep.reload()]);
       setJournal(nextJournal);
-      if (editing && !editing.dirty) await open(editing.path);
+      if (editing && !editing.dirty) {
+        const doc = await fetchMemoryDoc(bot.id, editing.path);
+        showStored(doc.path, doc.text, doc.hash);
+      }
       setNotice(`${localizedTidySummary(report)}.${report.note ? ` ${report.note}` : ""}`);
     } catch (e) {
       setError(errorText(e));
