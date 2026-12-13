@@ -525,7 +525,7 @@ import { allowedScopes, createEmailSignIn, parseAllowList } from "./account-sign
 import { pairingLinkBase, signInMailTarget } from "./pairing-base.ts"; import { lanUrl, listenHost, reachableAddresses } from "./lan-address.ts"; import { createLanShare } from "./lan-share.ts"; import { createShareComputerRoutes } from "./routes/share-computer.ts"; import { createTailnetShare } from "./tailnet-listener.ts";
 import { ProviderAuthSessions } from "./provider-auth-sessions.ts"; import { createSignInTrace } from "./sign-in-trace.ts";
 import {
-  clearSessionCookie,
+  clearSessionCookie, hasAuthenticatedRequest,
   isLoopbackHost,
   isProxied,
   pairingWireFromRequest,
@@ -12481,7 +12481,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (await pairExtensionRoute({ sessions, cookieName: SESSION_COOKIE, extensionOrigins: () => EXTENSION_ORIGINS, refusal: () => (HOSTED_WORKSPACE ? "Sign in through the workspace portal." : null), serverName: () => cfg.computerName || environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED }).label }, req, res, url)) return;
     if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && (moveFreeze.screen(path) ? (res.writeHead(302, { location: moveFreeze.screen(path)!, "cache-control": "no-store" }).end(), true) : serveStatic(res, path, STATIC_DIR, req))) return;
     if (method === "GET" && path === "/.well-known/openmausbot/environment") {
-      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, extensionLogin: DESKTOP_MANAGED && EXTENSION_ORIGINS.size > 0, extensionTrusted: EXTENSION_ORIGINS.size > 0, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove(), cloudBotMove: cloudTakesMove(), botLink: botLink.accepts(),
+      // Its answer depends on who asks (a stranger gets no host name or OS: environmentDescriptor `signedIn`), so no cache keeps one for another.
+      res.setHeader("cache-control", "private, no-store"); res.setHeader("vary", "Cookie, Authorization");
+      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, signedIn: hasAuthenticatedRequest(req, { sessions, cookieName: SESSION_COOKIE, loopbackMutationToken: desktopMutationToken, companionMutationToken, loopbackTrust: LOOPBACK.trust, trustLocalBrowser: LOOPBACK.localBrowsers }), extensionLogin: DESKTOP_MANAGED && EXTENSION_ORIGINS.size > 0, extensionTrusted: EXTENSION_ORIGINS.size > 0, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, ownHome: ownHome.takesMove(), cloudBotMove: cloudTakesMove(), botLink: botLink.accepts(),
         emailApp: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled() && EXTENSION_ORIGINS.size > 0, hostedApp: HOSTED_WORKSPACE && Boolean(workspaceAccess) && EXTENSION_ORIGINS.size > 0 }));
     }
     const domainCheck = /^\/\.well-known\/openmausbot\/domain-check\/([a-f0-9]{64})$/.exec(path);

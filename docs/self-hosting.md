@@ -1152,8 +1152,10 @@ event stream, because `EventSource` cannot set headers:
 
 `GET /.well-known/openmausbot/environment` is public and tells a client what
 it is talking to: a stable `environmentId`, the label, the version and
-capabilities. Saved connections check the id so a reused address that now
-points at a different server is refused loudly.
+capabilities. A caller not signed in gets no host name (an unnamed server's
+label is "") and no operating system (`platform`). Saved connections check
+the id so a reused address that now points at a different server is refused
+loudly.
 
 An SSH tunnel still works, and is the right answer when the server has no
 address of its own:
