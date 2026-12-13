@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ARM_MS, armEdge, closeEdges, disarmEdge, EDGE_PINS_KEY, edgeShown, LEAVE_MS, leaveEdge, readEdgePull, readPins, stayOnEdge, toggleEdgePin,
+  ARM_MS, armEdge, closeEdges, DEFAULT_PINS, disarmEdge, dismissEdges, EDGE_PINS_KEY, edgeShown, LEAVE_MS, leaveEdge, readEdgePull, readPins, stayOnEdge, toggleEdgePin,
 } from "./edge-pull";
 
 beforeEach(() => { vi.useFakeTimers(); closeEdges(); });
@@ -50,9 +50,22 @@ describe("pulling a panel in from the window's edge", () => {
     expect(readPins(localStorage.getItem(EDGE_PINS_KEY)).top).toBe(false);
   });
 
-  it("reads only plain yes-or-no pins from storage", () => {
-    expect(readPins('{"top":true,"left":"yes","right":1}')).toEqual({ top: true, left: false, right: false });
-    expect(readPins("not json")).toEqual({ top: false, left: false, right: false });
-    expect(readPins(null)).toEqual({ top: false, left: false, right: false });
+  it("reads only plain yes-or-no pins from storage; an edge never chosen keeps its default, the sidebar docked", () => {
+    expect(DEFAULT_PINS).toEqual({ top: false, left: true, right: false });
+    expect(readPins('{"top":true,"left":"yes","right":1}')).toEqual({ top: true, left: true, right: false });
+    expect(readPins('{"top":false,"left":false,"right":false}'), "a person who undocked the sidebar keeps it undocked").toEqual({ top: false, left: false, right: false });
+    expect(readPins("not json")).toEqual(DEFAULT_PINS);
+    expect(readPins(null)).toEqual(DEFAULT_PINS);
+  });
+
+  it("Esc lets a pulled panel go but keeps a docked one docked", () => {
+    toggleEdgePin("left");
+    armEdge("right");
+    vi.advanceTimersByTime(ARM_MS);
+    expect(readEdgePull().open.right).toBe(true);
+    dismissEdges();
+    expect(readEdgePull().open.right).toBe(false);
+    expect(readEdgePull().pinned.left, "the docked sidebar stays").toBe(true);
+    expect(readPins(localStorage.getItem(EDGE_PINS_KEY)).left).toBe(true);
   });
 });
