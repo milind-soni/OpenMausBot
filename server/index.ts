@@ -13614,16 +13614,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             if (lane?.created) createdThread = lane.threadId;
             if (lane) delegatedLevel.apply(internalSender, internalCapability.threadId, internalCapability.roomHandoffId ?? generation, recipient, lane.threadId);
             if (!room) {
-              const opened = { botId: internalSender.id, name: internalSender.name, threadId: address.threadId, at: Date.now(), ...(lends ? { forOwner: true as const } : {}) }, level = call.ownThread ? call.ownThread.approvalMode : EXTERNAL || mode === "consult" ? undefined : ownThreads.levelFor(recipient, undefined, address);
-              let ownerSaved = !isThreadStarter(opener);
-              const startedFor = (created: { threadId: string }) => { ownerSaved = threadStarters.set(created.threadId, opener) || ownerSaved; };
+              const opened = { botId: internalSender.id, name: internalSender.name, threadId: address.threadId, at: Date.now(), ...(lends ? { forOwner: true as const } : {}) }, level = call.ownThread ? call.ownThread.approvalMode : EXTERNAL || mode === "consult" ? undefined : ownThreads.levelFor(recipient, undefined, address); let ownerSaved = !isThreadStarter(opener); const startedFor = (created: { threadId: string }) => { ownerSaved = threadStarters.set(created.threadId, opener) || ownerSaved; };
               const task = continued ?? (fresh
                 ? store.createTask(target.botId, call.title ?? (call.message.replace(/\s+/g, " ").trim().slice(0, 60) || `From ${internalSender.name}`), false, call.projectId, call.oneShot ? { ...opened, oneShot: true as const, ...(call.helper ? { helper: true as const } : {}) } : opened, level, call.ownThread?.modelSelection, folder.cwd, startedFor)
                 : store.createTask(target.botId, `@${internalSender.name} · work`, false, undefined, { ...opened, kind: "work" }, level, undefined, folder.cwd, startedFor));
               if (!task) throw new Error("The recipient no longer exists");
-              target.threadId = task.threadId;
-              if (!continued) createdThread = task.threadId;
-              // Security: a thread whose owner is not on disk reads as the whole team's, so it never carries on with work.
+              target.threadId = task.threadId; if (!continued) createdThread = task.threadId; // Security: a thread whose owner is not on disk reads as the whole team's, so it never carries on with work.
               if (!continued && !ownerSaved) throw new Error("couldn't record who that thread is for, so it was not opened");
               delegatedLevel.apply(internalSender, internalCapability.threadId, internalCapability.roomHandoffId ?? generation, recipient, target.threadId, !continued); if (lends && !levelWithin(approvalModeForTurn(store.projectBotForTask(recipient.id, target.threadId) ?? recipient, true, target.threadId), approvalModeForTurn(store.projectBotForTask(internalSender.id, address.threadId) ?? internalSender, internalCapability.depth > 0, address.threadId))) { lends = false; handedInUnproven(target.threadId); }
             }
@@ -13923,8 +13919,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const toBotId = typeof body.toBotId === "string" && body.toBotId.trim() ? body.toBotId.trim() : from.id;
         const target = store.bot(toBotId);
-        if (!target) return json(res, 404, { error: "no such bot" });
-        const parsedFork = parseThreadForkOptions(body, target.id === from.id, body.reportBack === true); if (!parsedFork.ok) return json(res, 400, { error: parsedFork.error }); const forkOptions = parsedFork.options;
+        if (!target) return json(res, 404, { error: "no such bot" }); const parsedFork = parseThreadForkOptions(body, target.id === from.id, body.reportBack === true); if (!parsedFork.ok) return json(res, 400, { error: parsedFork.error }); const forkOptions = parsedFork.options;
         const folder = typeof body.folder === "string" ? body.folder.trim() : "";
         let projectId: string | undefined;
         if (folder) {
