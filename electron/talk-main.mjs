@@ -68,8 +68,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
 
   return {
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
-     * so its own copy is frozen. `starting()`: this computer's server is on its way up. `dataDir()`: the data folder
-     * this process runs. `origin()`: where the app's own page loads from. */
+     * so its own copy is frozen, and no profile of its own is on screen. `starting()`: this computer's server is on its
+     * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from. */
     start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
