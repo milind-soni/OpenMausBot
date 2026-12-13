@@ -239,7 +239,7 @@ export function routeOf(url, origin) {
  * team or other Cloud shown last time, with its name and origin as saved; `remember(place)`: what to open next time;
  * `left(name)`: the team shown is no longer this person's, so the window says so once; `drop(place)`: the Admin said so
  * (404 on its pairing), so the team (with that line) or the Cloud leaves the switcher now. `rehomed(home)`: home as worked
- * out changed.
+ * out changed, or the profile on screen did (once its server runs).
  */
 export function createHomeWindow(deps) {
   const { journal, frozen, account, restored = async () => {}, window, ensureWindow, localOrigin, cookieFetch, power, go, showLocal, clean = null,
@@ -253,6 +253,13 @@ export function createHomeWindow(deps) {
   const waits = createPairWait({ now });
   /** The profile (clean-workspace.mjs) the person opened from the rail while My Cloud is home, until they pick a place. */
   let profileShown = null;
+  /** The profile `rehomed` last heard of. */
+  let profileTold = null;
+  const tellProfile = () => {
+    if (profileShown === profileTold) return;
+    profileTold = profileShown;
+    try { rehomed(home); } catch {}
+  };
   /** My Cloud asked for before the move made it home (`{ open }`), until its page loads or the person goes elsewhere;
    * `naming`: since when, and how often, a brand-new My Cloud's name was not found. */
   let asked = null, naming = null;
@@ -597,6 +604,7 @@ export function createHomeWindow(deps) {
       clearRenewal();
       if (await clean.open(profileShown)) {
         if (!wanted(token)) return;
+        tellProfile();
         // `away`: a Cloud's page may still be on its way (a click just before this one); this page's load replaces it.
         const leaving = away || onScreen() || !shows(localOrigin());
         ensureWindow(); clearRetry(); screen = null; status = null; shown = null; away = false;
@@ -605,6 +613,7 @@ export function createHomeWindow(deps) {
       profileShown = null;
       if (!wanted(token)) return;
     }
+    tellProfile();
     // Nobody signed in has nothing to open but the clean workspace; the place stays remembered for when they're back.
     const target = current.clean && signedOut() ? { kind: "cloud" } : placeOf({ ask: place, remembered: remembered(), state: state() });
     if (target.kind === "cloud" && target.left) { left(target.left); remember(null); }
