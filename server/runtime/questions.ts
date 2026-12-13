@@ -37,11 +37,14 @@ const PHONE_CALL = "(?<!\\b(?:api|tool|function|method|rpc|http|rest|graphql|sys
 const REACHING_OUT = `send|sends|sending|reply|replies|respond|forward|post|tweet|retweet|broadcast|invite|share|email|e-?mail|mail|message|dm|sms|whatsapp|telegram|slack|notify|announce|${PHONE_CALL}|dial|upload|submit|deliver|dispatch`
   + "|senden|schicken|mailen|posten|teilen|anrufen|weiterleiten|benachrichtigen";
 
+// A sentence ends at its period, but a dot inside a URL or an abbreviation ("example.com", "e.g.", "z. B.") does not end one.
+const SAME_SENTENCE = "[^.?!]*?(?:(?:\\.(?=\\S)|\\b(?:e\\.g|i\\.e|z\\. ?B|etc|vs|Mr|Mrs|Ms|Dr|Prof|approx)\\.\\s)[^.?!]*?)*?";
+
 // What only the person may authorize below Full access, however a bot words it: publishing what they keep to themselves,
 // or reaching someone outside the app with a send, a post or a call. English and German stems; the wording, the format
 // and the scope of work a bot settles for itself are not here.
 const OUTWARD_ONLY = new RegExp([...MAKING_PUBLIC,
-  "(?:may|can|could|should|shall|(?:do you )?want me to|would you (?:like (?:me )?to|prefer (?:me )?to|mind if (?:i|we))|(?:is it|would it be) (?:ok|okay|alright|fine) (?:to|if (?:i|we))|darf ich|soll ich|kann ich|könnte ich|möchtest du(?:, dass)? ich|wäre es (?:ok|okay|in ordnung),? (?:wenn ich|zu))\\b[^.?!]*?"
+  "(?:may|can|could|should|shall|(?:do you )?want me to|would you (?:like (?:me )?to|prefer (?:me )?to|mind if (?:i|we))|(?:is it|would it be) (?:ok|okay|alright|fine) (?:to|if (?:i|we))|darf ich|soll ich|kann ich|könnte ich|möchtest du(?:, dass)? ich|wäre es (?:ok|okay|in ordnung),? (?:wenn ich|zu))\\b" + SAME_SENTENCE
     + `\\b(?:${REACHING_OUT})\\b`,
 ].map((stem) => `\\b${stem}`).join("|"), "iu");
 

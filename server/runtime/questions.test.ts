@@ -44,6 +44,9 @@ describe("outwardOnly", () => {
       "Should I call the it team?",
       "Should I call it support?",
       "Should I, after checking the final figures with the finance team and confirming the address with our contact, send the report to the client?",
+      "Should I, after reviewing example.com, send the report to the client?",
+      "Should I, e.g. the quarterly figures, send the report to the client?",
+      "Soll ich den Bericht, z. B. den Quartalsbericht, an den Kunden senden?",
     ]) expect(outwardOnly(question), question).toBe(true);
   });
 
@@ -54,7 +57,8 @@ describe("outwardOnly", () => {
       "Should I call the IT API?",
       "What should I call it?",
       "Should I call it done?",
-      "The report is ready to send; CSV or Excel?", "Before I email the client, CSV or Excel?"]) expect(outwardOnly(question), question).toBe(false);
+      "The report is ready to send; CSV or Excel?", "Before I email the client, CSV or Excel?",
+      "Should I use CSV. Send the report by email.", "Soll ich CSV nehmen. Den Bericht an den Kunden senden."]) expect(outwardOnly(question), question).toBe(false);
   });
 });
 

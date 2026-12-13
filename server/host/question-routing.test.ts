@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; delegates?: boolean; answeredByBot?: string[]; farSide?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; delegates?: boolean; answeredByBot?: string[]; farSide?: string[]; patchesFail?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -30,6 +30,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
       return full;
     },
     patchMessage: (threadId: string, id: string, patch: Partial<Message>) => {
+      if (options.patchesFail === true) throw new Error("database is locked");
       const list = rows(threadId);
       const at = list.findIndex((message) => message.id === id);
       list[at] = { ...list[at]!, ...patch };
@@ -128,6 +129,17 @@ describe("below Full access a question asked with an ask tool", () => {
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Should I wire the money?" })).toBeUndefined();
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask",
       question: "Should I, after checking the final figures with the finance team and confirming the address with our contact, send the report to the client?" })).toBeUndefined();
+  });
+
+  it("keeps a request that answers with one of its own options on the person's card when it parsed into no questions, and leaves a parsed ask to the bot", () => {
+    const w = world({ delegates: true });
+    w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "", choices: ["Blue", "Green"] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "", choices: ["Blue", "Green"] })).toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which format?", choices: ["CSV", "Excel"],
+      asks: [{ question: "Which format?", options: [{ label: "CSV" }, { label: "Excel" }] }] })).not.toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?", choices: [] })).not.toBeUndefined();
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "ask", question: "Which color?" })).not.toBeUndefined();
   });
 
   it("reaches the person when the bot that handed the work on is the asker, has ended, waits on a question or a card itself, or already answered this work once, and in a turn driven from the far side", () => {
@@ -253,6 +265,16 @@ describe("a bot's answer to a live question card", () => {
     expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", answers: "as_live" })).toMatchObject({ outcome: "failed" });
     expect(w.recorded).toEqual([]);
     expect(w.routing.notAsked(ask)).not.toBeUndefined();
+  });
+
+  it("counts once the turn took the answer, though updating the card then fails", async () => {
+    const ask = { botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" } as const;
+    const w = world({ delegates: true, live: ["req-1"], patchesFail: true });
+    w.node({ id: "as_live", status: "running", origin: { kind: "user", request: "Export the report" } });
+    asks(w);
+    await expect(w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Ja", answers: "as_live" })).rejects.toThrow("database is locked");
+    expect(w.recorded).toEqual([{ id: "as_live", botId: "fuchs" }]);
+    expect(w.routing.notAsked(ask)).toBeUndefined();
   });
 });
 
@@ -428,6 +450,14 @@ describe("a Chief's answer, for the person, to a question a teammate asks them",
     const node = w.node({ id: "as_person", threadId: "chat", status: "running" });
     asks(w, "chat");
     expect(await answer(w, "chat")).toMatchObject({ outcome: "injected" });
+    expect(w.recorded).toEqual([{ id: node.id, botId: "fuchs" }]);
+  });
+
+  it("counts once the turn took the answer, though updating the card then fails", async () => {
+    const w = world({ live: ["req-p"], patchesFail: true });
+    const node = w.node({ id: "as_person", threadId: "chat", status: "running" });
+    asks(w, "chat");
+    await expect(answer(w, "chat")).rejects.toThrow("database is locked");
     expect(w.recorded).toEqual([{ id: node.id, botId: "fuchs" }]);
   });
 

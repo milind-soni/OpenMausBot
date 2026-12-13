@@ -78,11 +78,13 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   }
 
   /** Security: outside-origin, private-chat, person-only, and (below Full access) outward-authorization questions stay on the person's card; fail closed on read errors. */
-  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[]; tool?: string }): string | undefined {
+  function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string; asks?: readonly AskQuestion[]; choices?: readonly string[]; tool?: string }): string | undefined {
     const offered = input.asks?.flatMap((ask) => ask.options.flatMap((option) => [option.label, option.description ?? ""])) ?? [];
     const words = [input.question, ...(input.asks?.map((ask) => ask.question) ?? []), ...offered];
     // Security: an MCP elicitation form reads its answer back into the server's own schema, so an instruction is never an answer for it.
-    if (input.tool === "mcp" || input.tool?.startsWith("mcp__") || input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1 || words.some(personOnly)) return undefined;
+    // Security: a request that answers with one of its own option ids and no free text stays on the card when it parsed into no questions.
+    if (input.tool === "mcp" || input.tool?.startsWith("mcp__") || input.asks?.some((ask) => ask.custom === false) || (input.asks?.length ?? 0) > 1
+      || (!input.asks?.length && (input.choices?.length ?? 0) > 0) || words.some(personOnly)) return undefined;
     let who = "your requester";
     try {
       const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
@@ -150,9 +152,9 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     if (!input.lends) deps.handedInUnproven(pick.threadId);
     if (pick.card) {
       if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${message}`))) return refused();
+      if (pick.node) deps.recordBotAnswer(pick.node.id, sender.id);
       const card = store.messagesFor(pick.threadId).find((row) => row.id === pick.card!.id)?.card;
       if (card) store.patchMessage(pick.threadId, pick.card.id, { card: { ...card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
-      if (pick.node) deps.recordBotAnswer(pick.node.id, sender.id);
     } else {
       const node = pick.node!;
       if (!deps.answerNode(node.id, message, by)) return refused();
@@ -219,10 +221,10 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId,
         detail: `${target.name}'s question "${question}" was answered or closed meanwhile; nothing was sent` });
     }
-    const settled = store.messagesFor(threadId).find((one) => one.id === row.id)?.card;
-    if (settled) store.patchMessage(threadId, row.id, { card: { ...settled, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
     const waiting = deps.active().find((node) => node.threadId === threadId && node.botId === target.id && node.status === "running");
     if (waiting) deps.recordBotAnswer(waiting.id, sender.id);
+    const settled = store.messagesFor(threadId).find((one) => one.id === row.id)?.card;
+    if (settled) store.patchMessage(threadId, row.id, { card: { ...settled, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
     store.appendMessage(input.senderThreadId, { role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },
       tool: { name: serverLine(conversationLanguage(input.senderThreadId), "server.teammates.answeredForPerson", { name: target.name }), ok: true, output: question.slice(0, 400) },
       threadRef: { botId: target.id, threadId, title: task.title } });
