@@ -60,6 +60,7 @@ vi.mock("./GoogleCard", () => ({ GOOGLE_CARD_SEARCH: "google gmail calendar driv
 vi.mock("./EmailCard", () => ({
   EmailCard: () => createElement("div", { "data-email-card": true }, "Email"),
 }));
+vi.mock("./ICloudCalendarCard", () => ({ ICloudCalendarCard: () => null }));
 vi.mock("./PostizCard", () => ({
   PostizCard: () => createElement("div", { "data-postiz-card": true }, "Postiz"),
 }));
@@ -79,6 +80,7 @@ const CATEGORY = 20;
 const POSTIZ_CONNECTED = 22;
 const EMAIL_CONNECTED = 23;
 const GOOGLE_CONNECTED = 24;
+const ICLOUD_CONNECTED = 34;
 const MODE = 4;
 const SEARCH = 15;
 const HOSTED_CONNECTED = 18;
@@ -749,7 +751,7 @@ describe("Apps pop-up", () => {
   it("doesn't call the Connected view empty while an MCP server is listed there", () => {
     fixture.overrides.set(STATUS, {});
     fixture.overrides.set(TAB, "connected");
-    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false); fixture.overrides.set(GOOGLE_CONNECTED, false);
+    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false); fixture.overrides.set(GOOGLE_CONNECTED, false); fixture.overrides.set(ICLOUD_CONNECTED, false);
     fixture.overrides.set(18, Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])));
     const emptyTitle = connectedInventoryCopy("ready").title;
     expect(render().html).toContain(emptyTitle);
