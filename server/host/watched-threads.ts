@@ -2,6 +2,7 @@
 import { hasQueuedSteeredMessages } from "../steer-queue.ts";
 import { queuedChannelSends } from "../channel-queue.ts";
 import { chiefTidies } from "../chief-of-staff.ts";
+import { archivedOnResult } from "./finished-work.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
 import { reachablePeers } from "../peer-roster.ts";
 import { recallRooms } from "../recall.ts";
@@ -51,7 +52,8 @@ export function createWatchedThreads(deps: WatchedThreadsDeps) {
     return found ? { threadId, title: found.room ? found.title : found.task.title } : null;
   }
 
-  /** Waiting on the person (a question or a card) counts as settled: nothing runs there until they answer. */
+  /** Waiting on the person (a question or a card) counts as settled: nothing runs there until they answer. A hand-off
+   * thread its finished work archived is still watched; one the person archived is not. */
   function busy(watcher: { botId: string }, threadId: string, shown: (threadId: string) => boolean): boolean | undefined {
     const bot = store.bot(watcher.botId);
     const found = bot ? find(bot, threadId, shown) : null;
@@ -62,7 +64,7 @@ export function createWatchedThreads(deps: WatchedThreadsDeps) {
       return deps.roomThreadWorking(groupId, threadId) || queued.room(threadId)
         || coordinator.active().some((node) => node.groupId === groupId && node.threadId === threadId && !ENDED.has(node.status) && !(node.status === "waiting" && node.cards?.length));
     }
-    if (found.task.archivedAt !== undefined) return undefined;
+    if (found.task.archivedAt !== undefined && !archivedOnResult(found.task)) return undefined;
     return deps.threadBusy(found.ownerId, threadId) || queued.direct(found.ownerId, threadId)
       || coordinator.activeDirect(threadId, true) || coordinator.awaitingTeammateThreads().has(threadId);
   }

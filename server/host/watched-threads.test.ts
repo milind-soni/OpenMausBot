@@ -12,6 +12,8 @@ function world() {
   const coder = bot("coder", [
     task("c-main", "Coder main"),
     task("c-asked", "Asked by Scout", { openedBy: { kind: "work", botId: "scout", name: "scout", threadId: "s-main", at: 2 } } as Partial<TaskRecord>),
+    task("c-done", "Done for Scout", { openedBy: { kind: "work", botId: "scout", name: "scout", threadId: "s-main", at: 2 }, closedBy: { botId: "scout", name: "scout", at: 9 }, archivedAt: 9 } as Partial<TaskRecord>),
+    task("c-filed", "Archived by the person", { openedBy: { kind: "work", botId: "scout", name: "scout", threadId: "s-main", at: 2 }, archivedAt: 9 } as Partial<TaskRecord>),
     task("c-other", "Asked by Writer", { openedBy: { kind: "work", botId: "writer", name: "writer", threadId: "w-main", at: 2 } } as Partial<TaskRecord>),
   ]);
   const writer = bot("writer", [task("w-main", "Writer main")]);
@@ -87,12 +89,20 @@ describe("whether a watched thread still has work", () => {
     expect(busy()).toBe(false);
   });
 
+  it("still watches a hand-off thread its finished work archived, so that work reads as finished", () => {
+    const { state, watched } = world();
+    expect(watched.busy({ botId: "scout" }, "c-done", all)).toBe(false);
+    state.busy.add("coder/c-done");
+    expect(watched.busy({ botId: "scout" }, "c-done", all)).toBe(true);
+  });
+
   it("knows nothing of a thread that is archived, deleted or out of sight, or once the waiting bot is gone", () => {
     const { scout, state, watched } = world();
     state.busy.add("scout/s-old");
     expect(watched.busy({ botId: "scout" }, "s-old", all)).toBeUndefined();
     expect(watched.busy({ botId: "scout" }, "r-2", all)).toBeUndefined();
     expect(watched.busy({ botId: "scout" }, "c-other", all)).toBeUndefined();
+    expect(watched.busy({ botId: "scout" }, "c-filed", all)).toBeUndefined();
     expect(watched.busy({ botId: "scout" }, "s-notes", () => false)).toBeUndefined();
     expect(watched.busy({ botId: "nobody" }, "s-notes", all)).toBeUndefined();
     scout.tasks!.splice(1, 1);
