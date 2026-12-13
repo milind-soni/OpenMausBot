@@ -84,6 +84,8 @@ export interface TranscriptSlot {
   stamped?: boolean;
   /** The bot whose own row this is, so its cards sit close under its bubbles. */
   sender?: string | null;
+  /** Which person wrote a user bubble, where several people write. */
+  person?: string | null;
 }
 
 /** Each row's joins to its neighbours: a bubble joins the nearest drawn row on either side when that row is a bubble
@@ -99,6 +101,18 @@ export function bubbleJoins(slots: readonly TranscriptSlot[]): BubbleJoin[] {
     joins[lower.index]!.above = true;
   }
   return joins;
+}
+
+/** Which bubbles end their sender's run, so their time shows under them: nothing joins below, or the bubble below is
+ * another person's. */
+export function runEnds(slots: readonly TranscriptSlot[], joins: readonly BubbleJoin[]): boolean[] {
+  const shown = slots.map((slot, index) => ({ slot, index })).filter(({ slot }) => !slot.hidden);
+  const ends = joins.map((join) => !join.below);
+  for (let at = 1; at < shown.length; at++) {
+    const upper = shown[at - 1]!;
+    if (upper.slot.person !== shown[at]!.slot.person) ends[upper.index] = true;
+  }
+  return ends;
 }
 
 /** Simple mode: a card sits 12px under its own bot's bubble, and a bubble 12px under its card, instead of the 20px
@@ -124,7 +138,7 @@ export function needsStamp(prev: Message | undefined, first: Message, simple: bo
 /** How Simple mode lays out a transcript's rows: which bubbles join, and which cards tuck under their bot's bubble. */
 export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showToolCalls, unreadIds }: {
   botId: string; showToolCalls: boolean; unreadIds: ReadonlySet<string> | null;
-}): { joins: BubbleJoin[]; tucks: boolean[] } {
+}): { joins: BubbleJoin[]; tucks: boolean[]; timeBelow: boolean[] } {
   const rowsOf = (item: TranscriptItem) => item.kind === "message" ? [item.message] : item.messages;
   const dividerAt = unreadIds ? items.findIndex((item) => rowsOf(item).some((row) => unreadIds.has(row.id))) : -1;
   const slots = items.map((item, i): TranscriptSlot => {
@@ -135,7 +149,9 @@ export function simpleRowLayout(items: readonly TranscriptItem[], { botId, showT
     const group = isCancelledTranscriptRow(m) ? null : bubbleGroup(m, botId);
     const hidden = !group && (quietRow(m, showToolCalls) || (m.role === "bot" && m.kind === "text" && !m.publishedPage && !m.template && !peerRequest(m, botId) && isPureLeakedSystemHarnessMessage(m.text) && !m.attachments?.length));
     const sender = m.role === "bot" && !peerLine(m) && !peerRequest(m, botId) ? botId : null;
-    return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation), breakAfter: Boolean(m.setupOffer), stamped, sender };
+    const person = group === "user" ? m.sender?.id ?? m.sender?.name ?? null : null;
+    return { group, hidden, breakBefore: stamped || i === 0 || Boolean(m.automation), breakAfter: Boolean(m.setupOffer), stamped, sender, person };
   });
-  return { joins: bubbleJoins(slots), tucks: cardTucks(slots) };
+  const joins = bubbleJoins(slots);
+  return { joins, tucks: cardTucks(slots), timeBelow: runEnds(slots, joins) };
 }

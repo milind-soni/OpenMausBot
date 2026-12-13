@@ -71,3 +71,17 @@ describe.each([["Simple", false], ["Advanced", true]])("%s mode", (_name, advanc
     }
   });
 });
+
+it("ends a run where another person's bubble follows, where several people write", () => {
+  mode.advanced = false;
+  const ada = { ...line("a1", "user", 0), sender: { id: "ada", name: "Ada" } };
+  const bob = { ...line("o1", "user", 1), sender: { id: "bob", name: "Bob" } };
+  scout.messages = [ada, bob];
+  try {
+    draw();
+    expect(rowOf("a1")?.querySelector("[data-message-time]")?.textContent).toBe(formatTime(ada.at));
+    expect(rowOf("o1")?.querySelector("[data-message-time]")?.textContent).toBe(formatTime(bob.at));
+  } finally {
+    scout.messages = transcript;
+  }
+});
