@@ -72,26 +72,38 @@ describe("InlineName IME composition guard", () => {
     expect(onDone).toHaveBeenCalledWith("Renamed board");
   });
 
-  it("cancels rename with null on plain Escape after ignored composition keys", async () => {
+  it("cancels rename with null on plain Escape and keeps composing Escape from bubbling to ancestor listeners", async () => {
     const onDone = vi.fn();
-    await act(async () => {
-      root.render(createElement(InlineName, { name: "Sales board", onDone }));
-    });
-    const input = host.querySelector<HTMLInputElement>("[data-local-app-name-field]")!;
+    const documentKeydown = vi.fn();
+    document.addEventListener("keydown", documentKeydown);
+    try {
+      await act(async () => {
+        root.render(createElement(InlineName, { name: "Sales board", onDone }));
+      });
+      const input = host.querySelector<HTMLInputElement>("[data-local-app-name-field]")!;
 
-    const imeEsc = composingKeyEvent("Escape", { isComposing: true });
-    await act(async () => {
-      input.dispatchEvent(imeEsc);
-    });
-    expect(imeEsc.defaultPrevented).toBe(false);
-    expect(onDone).not.toHaveBeenCalled();
+      for (const imeEsc of [
+        composingKeyEvent("Escape", { isComposing: true }),
+        composingKeyEvent("Escape", { keyCode: 229 }),
+      ]) {
+        await act(async () => {
+          input.dispatchEvent(imeEsc);
+        });
+        expect(imeEsc.defaultPrevented).toBe(false);
+      }
+      expect(documentKeydown).not.toHaveBeenCalled();
+      expect(onDone).not.toHaveBeenCalled();
 
-    const plainEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    await act(async () => {
-      input.dispatchEvent(plainEsc);
-    });
-    expect(plainEsc.defaultPrevented).toBe(true);
-    expect(onDone).toHaveBeenCalledTimes(1);
-    expect(onDone).toHaveBeenCalledWith(null);
+      const plainEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      await act(async () => {
+        input.dispatchEvent(plainEsc);
+      });
+      expect(plainEsc.defaultPrevented).toBe(true);
+      expect(documentKeydown).not.toHaveBeenCalled();
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(onDone).toHaveBeenCalledWith(null);
+    } finally {
+      document.removeEventListener("keydown", documentKeydown);
+    }
   });
 });

@@ -28,7 +28,10 @@ export function InlineName({ name, onDone }: { name: string; onDone: (next: stri
     <input ref={field} dir="auto" value={value} maxLength={80} aria-label={t("localApps.card.nameLabel")} data-local-app-name-field=""
       onChange={(event) => setValue(event.target.value)} onBlur={() => finish(value)}
       onKeyDown={(event) => {
-        if (imeComposing(event.nativeEvent)) return;
+        if (imeComposing(event.nativeEvent)) {
+          if (event.key === "Escape") event.stopPropagation();
+          return;
+        }
         if (event.key === "Enter") { event.preventDefault(); finish(value); }
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(null); }
       }}
