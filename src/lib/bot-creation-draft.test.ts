@@ -10,6 +10,12 @@ describe("isolated creation draft", () => {
     expect(draft.bot.toolScope).toBeUndefined();
     expect(draft.export().profile.toolScope).toBeNull();
   });
+  it("shows cleared app and phone limits as absent while the template remembers the clear", () => {
+    const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn());
+    draft.patch({ connectorTools: null, phoneApps: null });
+    expect([draft.bot.connectorTools, draft.bot.phoneApps]).toEqual([undefined, undefined]);
+    expect(draft.export().profile).toEqual({ connectorTools: null, phoneApps: null });
+  });
   it("keeps profile, memory and routine edits local until commitment", async () => {
     const network = vi.fn();
     const draft = new BotCreationDraft(EMPTY_BOT_DEFAULTS, vi.fn(), network as typeof api);
