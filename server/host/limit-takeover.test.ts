@@ -272,6 +272,22 @@ describe("which AI carries on while one is limited", () => {
     expect(instance.weighBackups("kai", on("codex", "gpt-6")).backups).toEqual([on("claude", "claude-opus-5-5")]);
     expect(readFileSync(holds, "utf8"), "a real turn's weighing clears it").not.toBe(saved);
   });
+
+  it("weighs a dry run's backups without clearing an engine refusal that has run out", () => {
+    const dir = freshDir(), holds = join(dir, "limit-holds.json");
+    const at = { now: NOW };
+    const clock = new LimitResetClock({ file: holds, accounts: () => [], now: () => at.now });
+    clock.noteRefusal("claude", NOW + HOUR);
+    const { instance } = takeover({ chosen: () => [on("claude", "claude-opus-5-5")],
+      blockedUntil: (id, model) => clock.blockedUntil(id, model), blockedUntilReadOnly: (id, model) => clock.blockedUntilReadOnly(id, model) });
+    expect(instance.previewBackups("kai", on("codex", "gpt-6")).backups, "a refusal that still stands holds the backup").toEqual([]);
+    at.now = NOW + 2 * HOUR;
+    const saved = readFileSync(holds, "utf8");
+    expect(instance.previewBackups("kai", on("codex", "gpt-6")).backups, "a refusal that has run out holds nothing").toEqual([on("claude", "claude-opus-5-5")]);
+    expect(readFileSync(holds, "utf8"), "the dry run clears and saves nothing").toBe(saved);
+    expect(instance.weighBackups("kai", on("codex", "gpt-6")).backups).toEqual([on("claude", "claude-opus-5-5")]);
+    expect(readFileSync(holds, "utf8"), "a real turn's weighing clears it").not.toBe(saved);
+  });
 });
 
 describe("a model's own limit", () => {

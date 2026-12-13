@@ -57,6 +57,8 @@ export interface LimitTakeoverDeps {
   context: DefaultSelectionContext;
   /** Until when this engine refuses work, or null. */
   blockedUntil(instanceId: string, model?: string): number | null;
+  /** The same answer for a dry run, which clears a refusal that ran out and saves nothing. */
+  blockedUntilReadOnly?(instanceId: string, model?: string): number | null;
   /** What holds this engine for a model now: the account ("engine"), only some of its models ("model", OpenCode's Go
    * subscription's meter), or null. Asked whenever `blockedUntil` holds one, to decide who may carry on. */
   holdScope?(instanceId: string, model?: string): "engine" | "model" | null;
@@ -185,7 +187,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!engine) return { why: "not-configured" };
     if (!readyToRun(engine, deps.context)) return { why: "not-ready", detail: notReady(engine) };
-    if (deps.blockedUntil(engine.instanceId, selection.model) !== null) return { why: "limited" };
+    if ((readOnly && deps.blockedUntilReadOnly ? deps.blockedUntilReadOnly(engine.instanceId, selection.model) : deps.blockedUntil(engine.instanceId, selection.model)) !== null) return { why: "limited" };
     if ((readOnly ? modelHeldReadOnly(selection) : modelHeld(selection)) !== null) return { why: "model-held" };
     if (engine.instanceId !== current.instanceId) {
       if (signedOutHeld(engine.instanceId)) return { why: "signed-out" };

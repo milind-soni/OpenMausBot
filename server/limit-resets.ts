@@ -162,6 +162,16 @@ export class LimitResetClock {
     return until > now ? until : null;
   }
 
+  /** The same answer for a dry run: a refusal that ran out still counts as none, and stays kept and unsaved. */
+  blockedUntilReadOnly(engine: string, model?: string): number | null {
+    const now = this.now();
+    const at = this.refusals.get(engine);
+    const refused = at !== undefined && at >= now - REFUSAL_GRACE_MS ? at : null;
+    const usage = this.meterFor(engine, model);
+    const until = Math.max(refused ?? 0, usage?.blocked && usage.resetsAt !== null ? usage.resetsAt : 0);
+    return until > now ? until : null;
+  }
+
   /** Whether this engine's usage, read at or after `since`, shows room for `model` now and nothing holds it: the same
    * reading the usage widget shows. A conversation moved off it at `since` may go back, whatever reset it was told. */
   roomSince(engine: string, model: string | undefined, since: number): boolean {
