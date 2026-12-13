@@ -1518,6 +1518,55 @@ describe("Antigravity driver over shared ACP", () => {
     expect(Number(readFileSync(launches, "utf8"))).toBe(afterFirst + 1);
   });
 
+  it.each([
+    { change: "the app bearer", agentsToken: (turn: number) => `bearer-${turn}`, computerToken: () => "pc-stable", fresh: true },
+    { change: "only a lent PC's per-turn key", agentsToken: () => "bearer-stable", computerToken: (turn: number) => `pc-${turn}`, fresh: false },
+  ])("after $change changes, rebuilds the Antigravity session from history: $fresh", async ({ agentsToken, computerToken, fresh }) => {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const rpcDump = join(fake.directory, "rpc.json");
+    const instanceId = `antigravity-bearer-rebuild-${fresh}`;
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    instance = await AntigravityDriver.create({
+      instanceId,
+      displayName: "Antigravity",
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal",
+        FAKE_ACP_MODELS: "gemini-3.8-flash-high",
+        FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_RPC_DUMP: rpcDump,
+      },
+      enabled: true,
+      config: { cli: fake.executable, fullAuto: false },
+    });
+    await instance.startupModelRefresh;
+    recorder = recordEvents(instance.adapter);
+    const turn = async (index: number) => {
+      const { turnId } = await instance!.adapter.sendTurn({
+        threadId: "thread-bearer-rebuild",
+        text: `turn ${index}`,
+        approvalMode: "ask",
+        model: "gemini-3.8-flash-high",
+        cwd: fake.directory,
+        ...(index ? { resumeCursor: "fake-acp-session", recoveryText: "user: turn 0\nassistant: done" } : {}),
+        integrations: {
+          agents: { command: "agents-mcp", args: [], env: { OMB_COMMS_TOKEN: agentsToken(index) } },
+          localComputer: { command: "computer-mcp", args: [], env: { CUA_KEY: computerToken(index) } },
+        },
+      });
+      const started = await recorder!.until((event) => event.type === "session.started" && event.turnId === turnId);
+      expect(await recorder!.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: true });
+      return started;
+    };
+    await turn(0);
+    const second = await turn(1);
+    const methods = JSON.parse(readFileSync(rpcDump, "utf8")) as string[];
+    expect(methods.includes("session/resume")).toBe(!fresh);
+    expect((second as { rebuilt?: boolean }).rebuilt === true).toBe(fresh);
+  });
+
   it.each(["empty", "error"] as const)(
     "never prompts a pooled session whose stricter mode was not confirmed (%s answer), and replaces its process",
     async (answer) => {

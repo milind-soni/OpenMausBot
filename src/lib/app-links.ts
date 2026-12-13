@@ -4,6 +4,7 @@ export const DOCS_URL = `${APP_REPOSITORY}/tree/main/docs`;
 export const HELP_CENTER_URL = DOCS_URL;
 export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
 export const PASSKEY_HELP_URL = "https://docs.openmausbot.com/docs/troubleshooting/google-sign-in-cloud-browser";
+export const NOTES_CHANGED_HELP_URL = "https://docs.openmausbot.com/docs/troubleshooting/notes-changed-card";
 /** What "Share usage data and fetch website icons" and "Daily check-in" send, and every host the app contacts. */
 export const PRIVACY_DOCS_URL = "https://docs.openmausbot.com/docs/security/analytics";
 export const FEEDBACK_URL = "https://discord.gg/9Wb8MEpXRs";

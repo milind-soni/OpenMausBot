@@ -50,6 +50,7 @@ let lastThreadBody: any = null;
 let threadCalls = 0;
 let threadsList: unknown = { threads: [] };
 let closeReply: unknown = {};
+let lastCloseBody: unknown = null;
 let lastThreadsUrl = "";
 let threadResponse: unknown = { threadId: "thread-new", title: "QA: PR #1", botId: "bot-asker", botName: "Asker", self: true, state: "running", limit: 3 };
 let computerRequests: { method: string; url: string; body: unknown }[] = [];
@@ -277,8 +278,13 @@ beforeAll(async () => {
       return;
     }
     if (req.method === "POST" && /^\/api\/internal\/threads\/[\w-]+\/close$/.test(req.url ?? "")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(closeReply));
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        lastCloseBody = JSON.parse(data || "{}");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(closeReply));
+      });
       return;
     }
     if (req.method === "POST" && req.url === "/api/internal/threads") {
@@ -1353,6 +1359,34 @@ describe("agents-proxy MCP surface", () => {
     assignmentStatusResponse = DONE_ASSIGNMENT;
   });
 
+  it("assignment_status and list_threads retain a settled result after nothing is outstanding", async () => {
+    const recentlySettled = [{ id: "asg-done", botId: "bot-helper", botName: "Helper", status: "completed", finishedAt: 1_700_000_000_000, resultPreview: "Export verified." }];
+    assignmentStatusResponse = { outstanding: [], recentlySettled };
+    threadsList = { threads: [], recentlySettled };
+    try {
+      const status = (await callTool("assignment_status", {})).result.content[0].text;
+      expect(status).toContain("Nothing outstanding: no assignment of this conversation is still open.");
+      expect(status).toContain("Recently settled assignments (1):");
+      expect(status).toContain("- asg-done → @Helper: completed, finished 2023-11-14T22:13:20.000Z — Export verified.");
+      expect(status).toContain("Use assignment_status with an id for the full result.");
+      const threads = (await callTool("list_threads", {})).result.content[0].text;
+      expect(threads).not.toContain("No threads yet");
+      expect(threads).toContain("Recently settled assignments (1):");
+      expect(threads).toContain("Export verified.");
+      threadsList = { threads: [], total: 101, page: 3, pageSize: 100, recentlySettled };
+      const emptyPage = (await callTool("list_threads", { page: 3 })).result.content[0].text;
+      expect(emptyPage).toContain("No threads on page 3");
+      expect(emptyPage).toContain("Export verified.");
+      assignmentStatusResponse = { outstanding: [{ id: "asg-open", botId: "bot-helper", botName: "Helper", status: "running" }], recentlySettled };
+      const mixed = (await callTool("assignment_status", {})).result.content[0].text;
+      expect(mixed).toContain("Outstanding assignments of this conversation (1)");
+      expect(mixed).toContain("Export verified.");
+    } finally {
+      assignmentStatusResponse = DONE_ASSIGNMENT;
+      threadsList = { threads: [] };
+    }
+  });
+
   it("assignment_status and list_threads say why a queued handoff has not started, with its handoff id", async () => {
     const waiting = "waiting for a free thread slot: Ops is already running 3 of 3 threads at once";
     assignmentStatusResponse = { outstanding: [{ id: "asg-q", botId: "bot-ops", botName: "Ops", status: "queued", waiting }] };
@@ -1380,6 +1414,17 @@ describe("agents-proxy MCP surface", () => {
       closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: false };
       expect((await callTool("close_thread", { thread_id: "t-1" })).result.content[0].text)
         .toBe("#Export CSV on @Ops was already closed by @Clive, so nothing changed. It stays in the person's sidebar, idle.");
+      expect(lastCloseBody).not.toHaveProperty("archive");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed and archived #Export CSV on @Ops: it is out of the person's sidebar, in its Archived list, with a note that you closed it.");
+      expect(lastCloseBody).toMatchObject({ archive: true });
+      closeReply = { closed: true, alreadyClosed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", closedBy: "Clive", archived: true, archivedNow: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("#Export CSV on @Ops was already closed by @Clive; it is now archived, out of the person's sidebar.");
+      closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: false, pinned: true };
+      expect((await callTool("close_thread", { thread_id: "t-1", archive: true })).result.content[0].text)
+        .toBe("Closed #Export CSV on @Ops. It stays in the person's sidebar, idle, with a note that you closed it. The person pinned it, so it was not archived.");
       threadsList = { threads: [{ threadId: "t-1", botId: "bot-ops", botName: "Ops", title: "Export CSV", state: "closed", archived: true, own: false, unread: false, openedAt: 1 }] };
       expect((await callTool("list_threads", {})).result.content[0].text)
         .toBe("Threads, newest first:\n- #Export CSV (on @Ops, closed, archived: no longer in the person's sidebar) [thread id: t-1]");
@@ -2150,7 +2195,7 @@ describe("agents-proxy MCP surface", () => {
     lastProfileRequestBody = null;
     const res = await callTool("propose_profile", { reason: "asked" });
     expect(res.result.isError).toBe(true);
-    expect(res.result.content[0].text).toContain("needs at least one of name, title, description, soul, cwd, notifications, speakReplies, or browserProfile");
+    expect(res.result.content[0].text).toContain("needs at least one of name, title, description, soul, cwd, notifications, speakReplies, browserProfile, or picture");
     expect(lastProfileRequestBody).toBeNull();
   });
 

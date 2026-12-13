@@ -2,6 +2,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { ENTRY_PAGES } from "../shared/entry-pages.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html",
@@ -21,8 +22,7 @@ const MIME: Record<string, string> = {
 /** Never framed (a hidden frame could act on a pair or sign-in page unseen), and no Referer. */
 const PAGE_HEADERS = { "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY", "referrer-policy": "no-referrer" } as const;
 
-/** Pages with an entry of their own: the app, and the desktop window's rail of places. */
-const PAGES: Record<string, string> = { "/": "/index.html", "/rail": "/rail.html" };
+const PAGES: Record<string, string> = { "/": "/index.html", ...Object.fromEntries(ENTRY_PAGES.map((name) => [`/${name}`, `/${name}.html`])) };
 
 /** Bounded stat-validated cache for small hot files (SPA HTML shells & small assets) to avoid repeated blocking reads. */
 const MAX_CACHED_FILE_BYTES = 512 * 1024;

@@ -1,0 +1,56 @@
+---
+title: AdPlug
+description: Connect Google Ads, Meta Ads, LinkedIn Ads, Microsoft Ads and Reddit Ads to your bots through AdPlug's MCP server.
+icon: Megaphone
+---
+
+[AdPlug](https://adplug.app/?utm_source=MausBot&utm_medium=website&utm_campaign=partnership) is an MCP server for ad accounts, and a MausBot sponsor. Add it once and your bots can read live campaign data, run reports, and prepare changes that only go through after you approve them.
+
+One AdPlug connection covers Google Ads, Meta Ads (Facebook and Instagram), LinkedIn Ads, Microsoft Ads and Reddit Ads. AdPlug signs in to each ad platform with that platform's own sign-in, so neither MausBot nor your bots ever see your ad account passwords.
+
+## What you need
+
+- **An AdPlug account.** The free plan is view only and is enough to set this up and try it. AdPlug's plans page has the current limits.
+- **Access to the ad accounts.** A login with at least read access to the accounts you want your bots to work on. On Google Ads, a manager account (MCC) login covers every account under it.
+
+## Setup
+
+1. **Create an AdPlug account.** Go to [AdPlug](https://adplug.app/?utm_source=MausBot&utm_medium=website&utm_campaign=partnership) and sign up with Google or email. A short onboarding ends on your AdPlug dashboard.
+2. **Connect your ad platforms in AdPlug.** On the dashboard, choose **Connect** on each platform you want (for example **Connect Google Ads**) and finish that platform's sign-in.
+3. **Add AdPlug to MausBot.** Open **Apps** in the sidebar and choose **Add MCP server**. Paste this address and choose **Add**:
+
+   ```
+   https://api.adplug.app/mcp
+   ```
+
+   That address carries every platform you connected in AdPlug, so a bot can compare them in one answer. To give bots a single platform only, use its own address instead (see [One platform only](#one-platform-only)).
+4. **Sign in to AdPlug.** The server shows **Needs sign-in**. Choose **Sign in**, sign in to AdPlug in your browser with the same account you used in step 1, and choose **Approve**. The server then shows **Signed in** and lists AdPlug's tools.
+5. **Try it.** Every compatible bot can use AdPlug from its next task, with no restart. Open a chat with a bot and ask: *List my Google Ads accounts.*
+
+Bots never sign in for you: until you finish step 4, AdPlug is left out of every bot's tools. If the sign-in ends on a page that can't load (for example when you use MausBot Cloud from another computer), copy that page's full address and paste it into the server's sign-in box.
+
+## One platform only
+
+AdPlug also has one address per platform. Add the ones you want, each as its own MCP server, the same way as in step 3:
+
+| Platform | Address |
+|---|---|
+| Google Ads | `https://api.adplug.app/mcp/google-ads` |
+| Meta Ads | `https://api.adplug.app/mcp/meta-ads` |
+| LinkedIn Ads | `https://api.adplug.app/mcp/linkedin-ads` |
+| Microsoft Ads | `https://api.adplug.app/mcp/microsoft-ads` |
+| Reddit Ads | `https://api.adplug.app/mcp/reddit-ads` |
+
+## Changes to your campaigns
+
+AdPlug's write tools, such as adding negative keywords, pausing a campaign or changing a budget, always preview first: the bot shows the exact change, with the current value and the new one, and nothing changes until you confirm. MausBot's own [approval cards](../features/approvals-and-inspector.mdx) apply on top, so a bot asks before it calls those tools unless you've allowed them.
+
+A good first request:
+
+> Find search terms with more than $50 spent and zero conversions in the last 60 days. Preview adding them as campaign-level negatives. Don't run it until I confirm.
+
+## Disconnect
+
+To stop bots from using AdPlug, turn the server off or remove it in **Apps**. You can also disconnect a platform in your AdPlug dashboard, or revoke AdPlug from that platform's own account settings.
+
+AdPlug's own guides, with screenshots, are at [adplug.app](https://adplug.app/?utm_source=MausBot&utm_medium=website&utm_campaign=partnership).
