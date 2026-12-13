@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { typedOpenCodeModel, typedOpenCodeModelId } from "../../../shared/opencode-model-id.ts";
+import { readStartupModelCache } from "../../startup-model-catalog.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import type { ModelCatalog, ProviderInstance } from "../../contracts.ts";
 import {
+  canRunOpenCode,
   createOpenCodeDriver,
   discoverOpenCodeModels,
+  openCodeLimitFacts,
   openCodeSpawnFingerprint,
   resetOpenCodeModelCache,
   type OpenCodeCatalogLoader,
@@ -51,17 +54,40 @@ function home(cached: string, offered: string) {
 
 const ids = (catalog: ModelCatalog) => catalog.options.map((option) => option.id);
 
+function provider(model: string) {
+  const { env, scratch } = home(model, model);
+  const failure = join(scratch, "failure.json");
+  const rpc = join(scratch, "rpc.jsonl");
+  delete env.FAKE_ACP_MODELS_REFRESH_FROM;
+  Object.assign(env, {
+    USERPROFILE: scratch, LOCALAPPDATA: scratch, OPENCODE_API_KEY: "", OPENCODE_AUTH_CONTENT: "", OPENCODE_CONFIG_CONTENT: "",
+    FAKE_ACP_MODELS_LIST: "v2",
+    FAKE_ACP_RPC_APPEND_FILE: rpc, FAKE_ACP_RPC_FAILURE_FILE: failure, FAKE_ACP_RPC_FAILURE_METHOD: "initialize",
+  });
+  const calls = () => existsSync(rpc) ? readFileSync(rpc, "utf8").trim().split("\n").filter(Boolean)
+    .map((line) => JSON.parse(line) as { method: string; pid: number }) : [];
+  return {
+    env, calls,
+    fail: () => writeFileSync(failure, JSON.stringify({ code: -32603, message: "fixture unavailable" })),
+    recover: () => rmSync(failure),
+  };
+}
+
+const probe: OpenCodeCatalogLoader = (env, cli, options) => discoverOpenCodeModels(env, cli, { ...options, settleMs: 0 });
+const offline = { now: () => 0, liveLists: [] };
+
 async function start(
   name: string,
   environment: Record<string, string | undefined>,
   loader: OpenCodeCatalogLoader = discoverOpenCodeModels,
   schedule: OpenCodeRefreshSchedule = {},
 ) {
-  const instance = await createOpenCodeDriver(loader, schedule).create({
+  const input = {
     instanceId: name, displayName: "OpenCode", enabled: true,
     config: { cli: FAKE_CLI, fullAuto: false, workspace: environment.HOME },
     environment: Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)),
-  });
+  };
+  const instance = await createOpenCodeDriver(loader, schedule).create(input);
   const recorder = recordEvents(instance.adapter);
   live.push({ instance, recorder });
   await instance.startupModelRefresh;
@@ -70,10 +96,156 @@ async function start(
     const done = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId, 20_000);
     return { done, events: recorder.events.filter((event) => event.turnId === turnId) };
   };
-  return { instance, run };
+  return { instance, run, environment: input.environment };
 }
 
 describe("OpenCode Refresh", () => {
+  it("keeps B's models and saved default when B fails after A refreshed the same CLI", async () => {
+    const a = provider("provider-a/model-a");
+    const b = provider("provider-b/model-b");
+    b.env.FAKE_ACP_VARIANTS = JSON.stringify({
+      "provider-b/model-b": { currentValue: "default", options: [{ value: "high", name: "High" }, { value: "default", name: "Default" }] },
+    });
+    const { instance: first } = await start("catalog-a", a.env, probe, offline);
+    const { instance: second } = await start("catalog-b", b.env, probe, offline);
+    await second.refreshModels!();
+    const expected = {
+      default: "provider-b/model-b",
+      options: [{
+        id: "provider-b/model-b", label: "Provider B · model-b",
+        variants: [{ id: "high", label: "High" }, { id: "default", label: "Default" }],
+      }],
+    };
+    expect(second.models).toEqual(expected);
+    await first.refreshModels!();
+    b.fail();
+    await second.refreshModels!();
+    expect(b.calls().filter((call) => call.method === "initialize.error")).toHaveLength(2);
+    expect(second.models).toEqual(expected);
+    expect(readStartupModelCache(second.instanceId)).toEqual(expected);
+    expect(ids(first.models)).toEqual(["provider-a/model-a"]);
+  });
+
+  it("keeps a new instance cold even when its CLI and environment match a working instance", async () => {
+    const f = provider("provider/first");
+    const { instance: first } = await start("catalog-owner", f.env, probe, offline);
+    expect(ids(first.models)).toEqual(["provider/first"]);
+    f.fail();
+    const { instance: cold } = await start("catalog-cold", f.env, probe, offline);
+    expect(cold.models).toEqual({ default: "", options: [] });
+    expect(await cold.snapshot()).toMatchObject({ state: "available", authenticated: false });
+    expect(await first.snapshot()).toMatchObject({ state: "available", authenticated: true });
+    expect(readStartupModelCache(cold.instanceId)).toBeNull();
+  });
+
+  it("does not restore the previous provider after a key change on the same instance", async () => {
+    const f = provider("provider/old");
+    const environment = { ...f.env, NANO_GPT_API_KEY: "fixture-old" };
+    const { instance } = await start("catalog-keys", environment, probe, offline);
+    expect(ids(instance.models)).toEqual(["provider/old"]);
+    await instance.dispose();
+    f.fail();
+    const { instance: changed } = await start(instance.instanceId, { ...environment, NANO_GPT_API_KEY: "fixture-new" }, probe, offline);
+    expect(changed.models).toEqual({ default: "", options: [] });
+    expect(await changed.snapshot()).toMatchObject({ authenticated: false });
+    expect(readStartupModelCache(instance.instanceId)).toBeNull();
+  });
+
+  it("drops the previous listing when a live instance changes config and accepts the next successful read", async () => {
+    const f = provider("provider/old");
+    const { instance, environment } = await start("catalog-live-config", f.env, probe, offline);
+    expect(ids(instance.models)).toEqual(["provider/old"]);
+    f.fail();
+    environment.OPENCODE_CONFIG_CONTENT = '{"model":"provider/new"}';
+    await instance.refreshModels!();
+    expect(instance.models).toEqual({ default: "", options: [] });
+    expect(readStartupModelCache(instance.instanceId)).toBeNull();
+    f.recover();
+    writeFileSync(environment.FAKE_ACP_MODELS_FILE, "provider/new");
+    environment.OPENCODE_CONFIG_CONTENT = '{"model":"provider/new","provider":{}}';
+    await instance.refreshModels!();
+    expect(ids(instance.models)).toEqual(["provider/new"]);
+  });
+
+  it("does not borrow a catalog or readiness when only a custom provider key differs", async () => {
+    const f = provider("provider/owned");
+    const env = { ...f.env, CUSTOM_API_KEY: "fixture-a" };
+    const own = await probe(env, FAKE_CLI);
+    expect(own.default).toBe("provider/owned");
+    f.fail();
+    env.CUSTOM_API_KEY = "fixture-b";
+    expect(await canRunOpenCode(env, FAKE_CLI)).toBe(false);
+    expect(await probe(env, FAKE_CLI)).toEqual({ default: "", options: [] });
+    expect(await probe({ ...env, CUSTOM_API_KEY: "fixture-a" }, FAKE_CLI)).toEqual(own);
+  });
+
+  it.each([0, 1])("keeps concurrent catalogs separate when instance %i finishes first", async (first) => {
+    const providers = [provider("provider/a"), provider("provider/b")];
+    const gates = providers.map(({ env }) => join(env.HOME!, "release"));
+    providers.forEach(({ env }, i) => { env.FAKE_ACP_RPC_FAILURE_GATE = gates[i]; });
+    const previous = await Promise.all(providers.map(({ env }) => probe(env, FAKE_CLI)));
+    expect(previous.map(ids)).toEqual([["provider/a"], ["provider/b"]]);
+    const counts = providers.map((f) => f.calls().length);
+    const pending = providers.map((f) => {
+      f.fail();
+      return probe(f.env, FAKE_CLI, { refresh: true });
+    });
+    try {
+      await expect.poll(() => providers.map((f, i) => f.calls()[counts[i]]?.method), { timeout: 10_000 }).toEqual(["initialize", "initialize"]);
+      writeFileSync(gates[first], "release");
+      await pending[first];
+    } finally {
+      for (const gate of gates) writeFileSync(gate, "release");
+      await Promise.all(pending);
+    }
+    expect(await Promise.all(pending)).toEqual(previous);
+  });
+
+  it("holds only this account's models of a limited provider", async () => {
+    const a = provider("provider/one\nprovider/two\nother/three");
+    const b = provider("provider/four\nopencode-go/another");
+    const own = await probe(a.env, FAKE_CLI);
+    await probe(b.env, FAKE_CLI);
+    expect(openCodeLimitFacts("Monthly usage limit reached", "provider/one", own))
+      .toEqual({ limit: "model", limitModels: ["provider/one", "provider/two"] });
+    expect(openCodeLimitFacts("GoUsageLimitError", "other/three", own)).toEqual({ limit: "engine" });
+  });
+
+  it("compares each refresh with its own IDs even when they now match the other catalog", async () => {
+    const a = provider("provider/a");
+    const b = provider("provider/b");
+    await probe(a.env, FAKE_CLI);
+    await probe(b.env, FAKE_CLI);
+    const beforeA = openCodeSpawnFingerprint(a.env, FAKE_CLI);
+    const beforeB = openCodeSpawnFingerprint(b.env, FAKE_CLI);
+    writeFileSync(a.env.FAKE_ACP_MODELS_FILE!, "provider/b");
+    expect(ids(await probe(a.env, FAKE_CLI, { refresh: true }))).toEqual(["provider/b"]);
+    expect(openCodeSpawnFingerprint(a.env, FAKE_CLI)).not.toBe(beforeA);
+    expect(openCodeSpawnFingerprint(b.env, FAKE_CLI)).toBe(beforeB);
+    const changed = openCodeSpawnFingerprint(a.env, FAKE_CLI);
+    a.fail();
+    await probe(a.env, FAKE_CLI, { refresh: true });
+    expect(openCodeSpawnFingerprint(a.env, FAKE_CLI)).toBe(changed);
+  });
+
+  it("reuses a running process across another instance's refresh and replaces it after its own", async () => {
+    const a = provider("provider/a");
+    const b = provider("provider/b");
+    const first = await start("catalog-process-a", a.env, probe, offline);
+    const second = await start("catalog-process-b", b.env, probe, offline);
+    const prompt = async () => {
+      expect((await first.run("catalog-thread", "provider/a")).done).toMatchObject({ ok: true });
+      return a.calls().filter((call) => call.method === "session/prompt").at(-1)!.pid;
+    };
+    const original = await prompt();
+    writeFileSync(b.env.FAKE_ACP_MODELS_FILE!, "provider/b\nprovider/extra");
+    await second.instance.refreshModels!();
+    expect(await prompt()).toBe(original);
+    writeFileSync(a.env.FAKE_ACP_MODELS_FILE!, "provider/a\nprovider/new");
+    await first.instance.refreshModels!();
+    expect(await prompt()).not.toBe(original);
+  });
+
   it("re-reads the provider's models past OpenCode's own models cache", async () => {
     const { env } = home(STALE, FRESH);
     expect(ids(await discoverOpenCodeModels(env, FAKE_CLI))).not.toContain("venice/deepseek-v4-1-flash-uncensored");
