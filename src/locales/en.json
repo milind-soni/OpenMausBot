@@ -9353,6 +9353,7 @@
   "grokMove.error.credentials": "This has passwords or keys in it, so nothing was read: {keys}. Ask your Bot to write it again without them.",
   "grokMove.error.newerVersion": "This was written for a newer OpenMausBot. Update the app, then try again.",
   "grokMove.error.unusable": "This couldn't be turned into a bot. Ask your Bot to write it again.",
+  "grokMove.notRead": "Not read: there are too many export files in Downloads to read at once, so a Bot found may be missing a part. Move the Bots found, take their files out of Downloads, then open this again.",
   "grokMove.popup.body": "Bring your Bots here, with their skills, routines and memories.",
   "grokMove.popup.start": "Let's start",
   "grokMove.count.skills": "Skills",

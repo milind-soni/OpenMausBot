@@ -19,7 +19,6 @@ const SLICE_PREFIX = "sand.client.slice.account.";
 const ROSTER_SLICE = "roster.last-roster";
 const CHAT_SLICE = "transcript.replicas.";
 const MAX_SLICE_BYTES = 32 * 1024 * 1024;
-/** One file per Bot: as many Bots as the connector takes in one move. */
 const MAX_EXPORT_FILES = 100;
 const MAX_EXPORT_BYTES = 16 * 1024 * 1024;
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -27,6 +26,8 @@ const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export interface GrokFoundFile { name: string; modifiedAt: number; text: string }
 export interface GrokLook {
   files: GrokFoundFile[];
+  /** Export files left unread: past the file count or the bytes read together. */
+  skipped: string[];
   /** Bots the Grok Bot app lists on this computer; empty when it is not here or could not be read. */
   bots: string[];
 }
@@ -130,24 +131,30 @@ export function readGrokChat(machine: SetupMachine, exportName: string): GrokCha
 }
 
 /** The exports in Downloads, newest first. A symlink is refused: only a real file with that name counts. */
-function readExportFiles(machine: SetupMachine): GrokFoundFile[] {
+function readExportFiles(machine: SetupMachine): Pick<GrokLook, "files" | "skipped"> {
   const folder = join(machine.home, "Downloads");
   const found = (machine.fs.readdir(folder) ?? []).filter((name) => GROK_EXPORT_FILE.test(name)).flatMap((name) => {
     const stats = machine.fs.lstat(join(folder, name));
     return stats?.isFile() && stats.size <= GROK_EXPORT_MAX_CHARS ? [{ name, modifiedAt: stats.mtimeMs, size: stats.size }] : [];
-  }).sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, MAX_EXPORT_FILES);
+  }).sort((a, b) => b.modifiedAt - a.modifiedAt);
+  const files: GrokFoundFile[] = [];
+  const skipped = found.slice(MAX_EXPORT_FILES).map(({ name }) => name);
   let budget = MAX_EXPORT_BYTES;
-  return found.flatMap(({ name, modifiedAt, size }) => {
-    if (size > budget) return [];
+  for (const { name, modifiedAt, size } of found.slice(0, MAX_EXPORT_FILES)) {
+    if (size > budget) {
+      skipped.push(name);
+      continue;
+    }
     const raw = machine.fs.read(join(folder, name), GROK_EXPORT_MAX_CHARS, false);
-    if (!raw) return [];
+    if (!raw) continue;
     budget -= raw.length;
-    return [{ name, modifiedAt, text: raw.toString("utf8") }];
-  });
+    files.push({ name, modifiedAt, text: raw.toString("utf8") });
+  }
+  return { files, skipped };
 }
 
 export function lookForGrokBot(machine: SetupMachine): GrokLook {
-  return { files: readExportFiles(machine), bots: rosterBots(machine) };
+  return { ...readExportFiles(machine), bots: rosterBots(machine) };
 }
 
 /** Security: a Cursor sign-in saved by an older version may still be here. Nothing reads it, so no live token stays behind. */

@@ -68,10 +68,10 @@ describe("what the desktop app finds about Grok Bot", () => {
 
   it("works without the app, and with an unreadable or foreign cache", () => {
     const empty = fixtureHome();
-    expect(lookForGrokBot(machineAt(empty.home))).toEqual({ files: [], bots: [] });
+    expect(lookForGrokBot(machineAt(empty.home))).toEqual({ files: [], skipped: [], bots: [] });
     const broken = fixtureHome();
     broken.put(slice("roster.last-roster"), "not json");
-    expect(lookForGrokBot(machineAt(broken.home))).toEqual({ files: [], bots: [] });
+    expect(lookForGrokBot(machineAt(broken.home))).toEqual({ files: [], skipped: [], bots: [] });
     const foreign = fixtureHome();
     foreign.put(slice("roster.last-roster"), JSON.stringify({ value: { rows: "nope" } }));
     expect(lookForGrokBot(machineAt(foreign.home)).bots).toEqual([]);
@@ -98,6 +98,20 @@ describe("what the desktop app finds about Grok Bot", () => {
     const { home, put } = fixtureHome();
     for (let at = 1; at <= 24; at += 1) put(`Downloads/grok-bot-export-bot-${at}.json`, `bot ${at}`);
     expect(lookForGrokBot(machineAt(home)).files.map((file) => file.text).sort()).toEqual(Array.from({ length: 24 }, (_, at) => `bot ${at + 1}`).sort());
+  });
+
+  it("names the export files it left unread, past the file count or the bytes read together", () => {
+    const many = fixtureHome();
+    for (let at = 0; at <= 100; at += 1) utimesSync(many.put(`Downloads/grok-bot-export-bot-${at}.json`, `bot ${at}`), new Date(1_000 + at), new Date(1_000 + at));
+    const look = lookForGrokBot(machineAt(many.home));
+    expect(look.files).toHaveLength(100);
+    expect(look.skipped).toEqual(["grok-bot-export-bot-0.json"]);
+    const large = fixtureHome();
+    const part = "x".repeat(3.5 * 1024 * 1024);
+    for (let at = 0; at < 5; at += 1) utimesSync(large.put(`Downloads/grok-bot-export-x-${at}.json`, part), new Date(1_000 + at), new Date(1_000 + at));
+    const big = lookForGrokBot(machineAt(large.home));
+    expect(big.files.map((file) => file.name)).toEqual(["grok-bot-export-x-4.json", "grok-bot-export-x-3.json", "grok-bot-export-x-2.json", "grok-bot-export-x-1.json"]);
+    expect(big.skipped).toEqual(["grok-bot-export-x-0.json"]);
   });
 
   it("deletes an old Cursor sign-in, and minds nothing when there is none", () => {

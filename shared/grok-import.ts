@@ -74,7 +74,7 @@ ${SPLIT_LARGE}`;
  * account it can read, and names the Bots it could not read, which then get GROK_EXPORT_PROMPT. */
 export const GROK_EXPORT_ALL_PROMPT = `I'm moving to another assistant and need a complete, machine-readable copy of the setup of every Bot in my account: yours and each other Bot's you can read. Do not change, pause or delete anything.
 
-For each Bot, write one JSON document with exactly the shape below, holding only that Bot, where "you" and "your" mean that Bot. Save each one as grok-bot-export-<that Bot's name>.json (the name in lowercase, spaces as hyphens; when several Bots share a name, add the first 8 characters of each one's id after its name, in the document and in the file name): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach them all to your reply. If you cannot attach files, put each document in its own \`\`\`json code block instead.
+For each Bot, write one JSON document with exactly the shape below, holding only that Bot, where "you" and "your" mean that Bot. Save each one as grok-bot-export-<that Bot's name>.json (the name in lowercase, spaces as hyphens; when several Bots share a name, add the first 8 characters of each one's id after its name, in the document and in the file name): in my Downloads folder if you can write to my computer, otherwise in your workspace, and attach them all to your reply. If you cannot attach files, put each document in its own \`\`\`json code block instead, at most 3.5 MB of them in one reply: when they don't fit, end the reply there and send the rest in your next replies, so I can paste each reply on its own.
 
 ${EXPORT_SHAPE}
 

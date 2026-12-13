@@ -191,7 +191,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   }, [refresh]);
   useEffect(() => root.current?.focus({ preventScroll: true }), [preview, report]);
 
-  const found = useMemo(() => foundExports(look.files), [look.files]);
+  const found = useMemo(() => foundExports(look.files, look.skipped), [look.files, look.skipped]);
 
   const onStart = !preview && !report;
   const [connector, setConnector] = useState(NO_CONNECTOR);

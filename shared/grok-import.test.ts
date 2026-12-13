@@ -126,6 +126,7 @@ describe("reading what a Bot wrote", () => {
     expect(GROK_EXPORT_ALL_PROMPT).toMatch(/If you cannot read a Bot's setup at all, write nothing for it, and end your reply with the names of those Bots/);
     expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
     expect(GROK_EXPORT_ALL_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
+    expect(GROK_EXPORT_ALL_PROMPT).toContain("at most 3.5 MB of them in one reply");
     expect(GROK_EXPORT_ALL_PROMPT).toContain("Do not change, pause or delete anything.");
   });
 

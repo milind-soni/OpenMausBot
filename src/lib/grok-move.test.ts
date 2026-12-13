@@ -291,6 +291,12 @@ describe("files found on this computer", () => {
     expect(found.refused).toEqual([{ file: "grok-bot-export-bad.json", error: expect.stringContaining("passwords or keys") }]);
   });
 
+  it("names a file the desktop left unread, since it may hold a missing part of a Bot found", () => {
+    const found = foundExports([file("grok-bot-export-drew.json", [{ name: "Drew" }])], ["grok-bot-export-drew-2.json"]);
+    expect(found.bots.map((bot) => bot.name)).toEqual(["Drew"]);
+    expect(found.refused).toEqual([{ file: "grok-bot-export-drew-2.json", error: expect.stringContaining("Not read") }]);
+  });
+
   it("keeps the newest file's title when two files disagree, as a newer export replaces an older one", () => {
     const found = foundExports([
       file("grok-bot-export-desk-b.json", [{ name: "Desk", title: "Customer success desk" }], 1),

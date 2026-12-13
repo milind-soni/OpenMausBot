@@ -7713,6 +7713,7 @@
   "grokMove.error.credentials": "其中含有密碼或金鑰，因此沒有讀取任何內容：{keys}。請你的 Bot 去掉這些後重新撰寫。",
   "grokMove.error.newerVersion": "這是為較新版的 OpenMausBot 撰寫的。請更新應用程式後再試一次。",
   "grokMove.error.unusable": "無法將這個內容轉成機器人。請你的 Bot 重新撰寫。",
+  "grokMove.notRead": "未讀取：「下載」中的匯出檔案太多，無法一次讀取，因此找到的 Bot 可能缺少一部分。請先移動找到的 Bot，把它們的檔案移出「下載」，再重新開啟這裡。",
   "grokMove.popup.body": "把你的 Bot 連同它們的技能、例行工作和記憶帶到這裡。",
   "grokMove.popup.start": "開始吧",
   "grokMove.count.skills": "技能",
