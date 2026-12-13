@@ -143,18 +143,18 @@ export function ConfirmDialogCard({
           type="button"
           onClick={onCancel}
           disabled={pending}
-          className="rounded-xl px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
+          className="rounded-full px-4 py-2 text-[13px] text-ink-secondary hover:bg-raised hover:text-ink"
         >
           {cancelLabel}
         </button>
         {alternative && <button type="button" data-confirm-alternative onClick={alternative.onClick} disabled={pending}
-          className="rounded-xl bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110">{alternative.label}</button>}
+          className="rounded-full bg-accent px-4 py-2 text-[13px] font-medium text-white hover:brightness-110">{alternative.label}</button>}
         <button
           type="button"
           onClick={onConfirm}
           disabled={pending || confirmDisabled}
           className={cn(
-            "rounded-xl px-4 py-2 text-[13px] font-medium",
+            "rounded-full px-4 py-2 text-[13px] font-medium",
             danger ? "bg-danger text-white hover:brightness-110" : "bg-accent text-white hover:brightness-110",
           )}
         >

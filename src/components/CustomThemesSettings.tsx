@@ -181,9 +181,9 @@ export function CustomThemesSettings() {
         <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(event) => { void importFile(event.target.files?.[0]); event.target.value = ""; }} />
       </>}
       footnote={status}>
-      <SettingsRows>
+      {/* No themes yet: the description and New theme already say it, so no second line repeats them. */}
+      {(safeLook() || Boolean(list?.themes.length)) && <SettingsRows>
         {safeLook() && <SettingsEmptyRow>{t("settings.customThemes.safe")}</SettingsEmptyRow>}
-        {list && !list.themes.length && <SettingsEmptyRow>{t("settings.customThemes.empty")}</SettingsEmptyRow>}
         {list?.themes.map((theme) => (
           editing === theme.id
             ? <ThemeEditor key={theme.id} id={theme.id} act={act} onClose={() => { setEditing(null); void refresh(); }} onDelete={() => void remove(theme.id, theme.name)} />
@@ -199,8 +199,13 @@ export function CustomThemesSettings() {
               </SettingRow>
             )
         ))}
+      </SettingsRows>}
+    </SettingsGroup>
+    {/* Resetting undoes every look choice, not only a theme of your own, so it is not one of the themes' rows. */}
+    <SettingsGroup block="reset-look">
+      <SettingsRows>
         <SettingRow title={t("settings.customThemes.reset")} subtitle={t("settings.customThemes.resetHint", { keys })}>
-          <button type="button" className="ui-button" onClick={() => { resetLook(); void refresh(); }}>{t("settings.customThemes.reset")}</button>
+          <button type="button" className="ui-button" aria-label={t("settings.customThemes.reset")} onClick={() => { resetLook(); void refresh(); }}>{t("engines.reset")}</button>
         </SettingRow>
       </SettingsRows>
     </SettingsGroup>

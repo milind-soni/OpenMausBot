@@ -13,9 +13,27 @@ if arguments.contains("--probe") {
 }
 #endif
 
+// Development builds only: `--dev-simulated` takes holds over stdin instead of watching the keys. A release build
+// never does.
+#if DEBUG
+let simulated = arguments.contains("--dev-simulated")
+#else
+let simulated = false
+#endif
+
+// `--voice-only`: no keys, no drawing, only the local speech model, for the app's mics.
+if arguments.contains("--voice-only") {
+    let voice = Voice()
+    Pipe.listen { command in
+        if case .voice(let ask) = command { voice.command(ask) } else if command == .quit { exit(0) }
+    }
+    voice.start()
+    dispatchMain()
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let pointer = Pointer(ownerPid: argument(after: "--owner-pid").flatMap { Int32($0) } ?? getppid())
+let pointer = Pointer(ownerPid: argument(after: "--owner-pid").flatMap { Int32($0) } ?? getppid(), simulated: simulated)
 Pipe.listen { pointer.command($0) }
 pointer.start()
 app.run()

@@ -39,9 +39,13 @@ const GOAL_COPY = {
   { label: LocaleKey; tone: string }
 >;
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function compactDetail(value: string | undefined): string {
   const clean = value?.replace(/\s+/g, " ").trim() ?? "";
-  return clean.length > DETAIL_LIMIT ? `${clean.slice(0, DETAIL_LIMIT - 1).trimEnd()}…` : clean;
+  if (clean.length <= DETAIL_LIMIT) return clean;
+  const boundary = graphemes.segment(clean).containing(DETAIL_LIMIT - 1)?.index ?? DETAIL_LIMIT - 1;
+  return `${clean.slice(0, boundary).trimEnd()}…`;
 }
 
 export function hasRoutineExecutionTask(
