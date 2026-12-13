@@ -232,8 +232,9 @@ export function holdSameAccount(planned, kept, mine, theirs) {
   return held;
 }
 
-/** Both sides hold the same in these parts now: that is proof, whoever wrote them. And whatever both sides hold is
- * known to be on My Cloud from here on, so that gone from there later it reads as removed there, never as new. */
+/** Both sides hold the same in these parts now: that is proof, whoever wrote them, and a part a copy left as My
+ * Cloud's own is no longer (whatever made them the same: a person, or a move in between). And whatever both sides hold
+ * is known to be on My Cloud from here on, so that gone from there later it reads as removed there, never as new. */
 export function agree(kept, mine, theirs) {
   const there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
   let changed = false;
@@ -241,7 +242,14 @@ export function agree(kept, mine, theirs) {
     const on = there.get(item.key);
     if (on && !kept.sent[item.key]) { kept.sent[item.key] = {}; changed = true; }
     for (const [part, hash] of Object.entries(on ? item.parts : {})) {
-      if (hash !== (on.parts[part] ?? EMPTY) || kept.proof?.[item.key]?.[part] === hash) continue;
+      if (hash !== (on.parts[part] ?? EMPTY)) continue;
+      const left = kept.theirs?.[item.key];
+      if (left?.includes(part)) {
+        kept.theirs[item.key] = left.filter((other) => other !== part);
+        if (!kept.theirs[item.key].length) delete kept.theirs[item.key];
+        changed = true;
+      }
+      if (kept.proof?.[item.key]?.[part] === hash) continue;
       ((kept.proof ??= {})[item.key] ??= {})[part] = hash;
       changed = true;
     }
@@ -257,7 +265,11 @@ export function prove(kept, row, mine, theirs, recorded) {
   const all = !row || row.state === "only-here" || !BY_PART.has(mine.kind);
   for (const part of recorded) {
     const cloudHash = theirs.parts[part] ?? EMPTY;
-    if (all || row.parts?.includes(part) || mine.parts[part] === cloudHash) proof[part] = cloudHash;
+    if (!(all || row.parts?.includes(part) || mine.parts[part] === cloudHash)) continue;
+    proof[part] = cloudHash;
+    // This computer's own is what My Cloud holds there now (a move wrote it): the part is no longer My Cloud's own.
+    const left = kept.theirs?.[mine.key];
+    if (left?.includes(part)) { kept.theirs[mine.key] = left.filter((other) => other !== part); if (!kept.theirs[mine.key].length) delete kept.theirs[mine.key]; }
   }
 }
 

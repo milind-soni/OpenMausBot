@@ -302,6 +302,8 @@ describe("CI outputs", () => {
       "server/cloud-lent-mcp.e2e.test.ts",
       "server/cloud-personal-slack.e2e.test.ts",
       "server/cloud-copy.e2e.test.ts",
+      "server/cloud-copy-chief.e2e.test.ts",
+      "server/cloud-copy-own.e2e.test.ts",
       "server/cloud-send-all-bots.e2e.test.ts",
       "server/cloud-send-kinds.e2e.test.ts",
       "server/cloud-send-move.e2e.test.ts",

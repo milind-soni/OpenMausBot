@@ -28,7 +28,7 @@ import { createCloudSend } from "./cloud-send.mjs";
 const CLOUD = "https://omb-u-1.fly.dev";
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
 const reply = (status, body) => ({ status, ok: status < 400, body });
-const stored = (value = null) => ({ read: () => value, write(next) { value = structuredClone(next); }, get value() { return value; } });
+const stored = (value = null, saved = () => {}) => ({ read: () => value, write(next) { value = structuredClone(next); saved(); }, get value() { return value; } });
 
 /** A small seeded generator (mulberry32): the same seed gives the same sequence everywhere. */
 function random(seed) {
@@ -67,7 +67,7 @@ const FAULTS = ["408", "429", "503", "no answer", "answer lost", "app killed"];
  */
 function world(seed, { preset = null, only = null, older = false } = {}) {
   const rng = random(seed);
-  const here = new Map(), cloud = new Map(), owner = new Map(), known = new Set(), glimpsed = new Set(), deleted = new Set(), unlisted = new Set(), hidden = new Set(), blind = new Set();
+  const here = new Map(), cloud = new Map(), owner = new Map(), unsure = new Set(), wrote = [], made = new Set(), known = new Set(), glimpsed = new Set(), deleted = new Set(), unlisted = new Set(), hidden = new Set(), blind = new Set();
   const steps = [], faults = [];
   let mode = null, edits = 0, calls = 0, fault = null, dead = false, readback = null, outcome = null, hook = null, killAt = null;
   /** When each side last changed a routine's definition: a move takes the one changed last. */
@@ -83,14 +83,21 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
   const looked = (move) => {
     for (const [key, parts] of cloud) {
       if ((!move && MOVE_ONLY.has(kindOf(key))) || !listed(cloud, key)) continue;
-      // Known to this computer once its send got as far as keeping what it saw (see `noted`).
+      // Known to this computer, and agreed, once the send kept what it saw (`noted`, at its next save).
       glimpsed.add(key);
       if (kindOf(key) === "login" || !here.has(key)) continue;
-      for (const [part, text] of Object.entries(parts)) if (here.get(key)[part] === text) owner.get(key)[part] = text;
+      for (const [part, text] of Object.entries(parts)) if (here.get(key)[part] === text) agreed.push([key, part, text]);
     }
   };
-  /** What a send saw is kept by it once it planned: before its first write, or when it ends. */
-  const noted = () => { for (const key of glimpsed) known.add(key); glimpsed.clear(); };
+  /** What a send saw is the app's once it saved after seeing it, nothing having failed yet (it plans, and saves, before
+   * it writes anything; the app killed before then saved nothing of it). */
+  const agreed = [];
+  const noted = (seen = glimpsed, alike = agreed) => {
+    for (const key of seen) known.add(key);
+    for (const [key, part, text] of alike) if (owner.has(key) && cloud.get(key)?.[part] === text) { owner.get(key)[part] = text; unsure.delete(`${key}#${part}`); }
+  };
+  /** The saves of the send under way, each with what it had seen by then. */
+  let saves = null;
   /** A send writes these parts of an item on My Cloud. */
   const write = (key, values, how) => {
     const parts = cloud.get(key);
@@ -103,6 +110,8 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
       if (mode === "copy" && owner.get(key)[part] !== parts[part] && parts[part] !== text) wrong(`a copy wrote over My Cloud's own ${key} ${part}: "${parts[part]}" became "${text}" (${how})`);
       parts[part] = text;
       owner.get(key)[part] = text;
+      unsure.delete(`${key}#${part}`);
+      wrote.push(`${key}#${part}`);
       if (kindOf(key) === "routine") changed.cloud.set(key, changed.here.get(key) ?? 0);
     }
   };
@@ -110,6 +119,7 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     if (cloud.has(key)) return false;
     if (deleted.has(key) && known.has(key)) wrong(`${how} brought back ${key}, which was removed on My Cloud`);
     cloud.set(key, Object.fromEntries(PARTS[kindOf(key)].map((part) => [part, ""])));
+    made.add(key);
     owner.set(key, Object.fromEntries(PARTS[kindOf(key)].map((part) => [part, ""])));
     deleted.delete(key);
     return true;
@@ -125,7 +135,12 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
       const all = summary(cloud, hashThere, { move: query.get("move") === "1", keep: one && !older && kindOf(one) === "bot" ? one : null });
       return reply(200, one ? { ...all, items: all.items.filter((entry) => entry.key === one) } : all);
     }
-    if (method === "GET" && route === "/api/bots?messages=0") return reply(200, { bots: [...cloud.keys()].filter((key) => kindOf(key) === "bot").map((key) => ({ id: idOf(key) })) });
+    if (method === "GET" && route === "/api/bots?messages=0") {
+      // Its list of bots tells this computer of one the summary leaves out, too.
+      const bots = [...cloud.keys()].filter((key) => kindOf(key) === "bot");
+      for (const key of bots) glimpsed.add(key);
+      return reply(200, { bots: bots.map((key) => ({ id: idOf(key) })) });
+    }
     const kind = /^\/api\/cloud-send\/kind\?key=(.+)$/u.exec(route);
     if (method === "GET" && kind) {
       const key = decodeURIComponent(kind[1]);
@@ -186,7 +201,6 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
       readback = null;
       const forced = hook?.(method, route, body);
       if (forced) return forced;
-      if (method !== "GET") noted();
       const now = fault && (n === fault.at || fault.when?.(method, route) === true);
       if (now) {
         fault.fired = true;
@@ -203,7 +217,9 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     upload: async (route) => { wrong(`an upload this world cannot account for: ${route}`); return reply(201, {}); },
     close: async () => {},
   };
-  const store = stored(preset);
+  // A look keeps what it saw when it saves. A send's saves are weighed when it ends: a send that stopped saves its
+  // failure last, maybe before it planned, and the app killed kept only what it saved before then.
+  const store = stored(preset, () => { if (!saves) { noted(); glimpsed.clear(); agreed.length = 0; } else saves.push({ seen: [...glimpsed], alike: [...agreed], after: Boolean(fault?.fired || dead) }); });
   const deps = {
     local: async (route, init) => {
       if (init?.method && init.method !== "GET") return json({ v: 1 });
@@ -248,11 +264,18 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     killAt = null;
     mode = reason === "button" ? "send" : reason;
     let done = null;
-    glimpsed.clear();
+    wrote.length = 0;
+    saves = [];
     try { done = await send.send({ reason }); } catch {}
-    if (done) noted();
-    glimpsed.clear();
     const hit = fault?.fired ? fault : null;
+    const kept = hit?.kind === "app killed" ? saves.filter((save) => !save.after) : done ? saves : saves.slice(0, -1);
+    saves = null;
+    if (kept.length) noted(kept.at(-1).seen, kept.at(-1).alike);
+    glimpsed.clear();
+    agreed.length = 0;
+    // A send something failed in may not have kept what it wrote (its answer lost, or the app killed before it saved):
+    // that part is this computer's, and the app may not know it.
+    if (hit) for (const id of wrote) unsure.add(id);
     if (hit?.kind === "app killed") {
       dead = false;
       store.write(hit.saved);
@@ -268,7 +291,7 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
    * computer last put there (or than both sides were seen holding alike), and anything My Cloud holds without listing
    * it, or that a send made and could not read back. */
   const inTheWay = (key) => {
-    if (blind.has(key) || hidden.has(key) || (kindOf(key) === "login" && LOGINS.some((other) => other !== key && cloud.has(other)))) return true;
+    if (blind.has(key) || hidden.has(key) || [...unsure].some((id) => id.startsWith(`${key}#`)) || (kindOf(key) === "login" && LOGINS.some((other) => other !== key && cloud.has(other)))) return true;
     if (!cloud.has(key)) return false;
     const theirs = cloud.get(key);
     return Object.entries(theirs).some(([name, held]) => !history(key, name) && held !== owner.get(key)[name] && (kindOf(key) === "login" || held !== here.get(key)[name]));
@@ -302,14 +325,14 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     "My Cloud holds its own, unlisted": () => {
       // Of an id this computer has too, that this computer never sent: an automation of a bot it does not list, or a
       // library skill it cannot read (an older Cloud would write over that one, so it is not made for one).
-      const free = ["webhook:w1", "routine:r1", ...(older ? [] : ["library-skill:notes"])].filter((key) => (only ? only.includes(key) : true) && !cloud.has(key) && !known.has(key));
+      const free = ["webhook:w1", "routine:r1", ...(older ? [] : ["library-skill:notes"])].filter((key) => (only ? only.includes(key) : true) && !cloud.has(key) && !known.has(key) && !made.has(key) && !deleted.has(key));
       if (!free.length) return null;
       const key = rng.pick(free);
       add(cloud, key, Object.fromEntries(PARTS[kindOf(key)].map((name) => [name, `c-${text()}`])));
       hidden.add(key);
       return key;
     },
-    look: async () => { glimpsed.clear(); if (await send.compare().then(() => true, () => false)) noted(); glimpsed.clear(); return ""; },
+    look: async () => { await send.compare().catch(() => {}); glimpsed.clear(); agreed.length = 0; return ""; },
     send: async () => said(await run("button", false)),
     copy: async () => said(await run("copy", false)),
     "copy, failing": async () => said(await run("copy", true)),
@@ -317,7 +340,7 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
     move: async () => {
       // What a move must carry: a part only this computer changed, of something My Cloud lists.
       const owed = [...cloud.keys()].filter((key) => here.has(key) && listed(cloud, key) && ["bot", "setting", "webhook", "routine"].includes(kindOf(key)))
-        .flatMap((key) => Object.keys(cloud.get(key)).filter((name) => !history(key, name) && owner.get(key)[name] === cloud.get(key)[name]).map((name) => [key, name]));
+        .flatMap((key) => Object.keys(cloud.get(key)).filter((name) => !history(key, name) && owner.get(key)[name] === cloud.get(key)[name] && !unsure.has(`${key}#${name}`)).map((name) => [key, name]));
       const ran = await run("move", false);
       if (ran.done && !ran.done.result.failed.length) for (const [key, name] of owed) {
         if (cloud.has(key) && cloud.get(key)[name] !== here.get(key)[name]) wrong(`a move left ${key} ${name} behind: My Cloud holds "${cloud.get(key)[name]}", this computer "${here.get(key)[name]}"`);

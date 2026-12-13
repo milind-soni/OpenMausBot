@@ -138,13 +138,14 @@ export function roomsRemovedThere(here, there, chats) {
  * a learned fact, a journal row, a bot file, a routine's finished run or a conversation's own setting it lacks. A part
  * counts as carried when it is equal on both sides, or when, since it last went (`sent`: what each side held then, as
  * cloud-send.mjs keeps it), this computer did not change it or My Cloud did (then My Cloud's is kept).
- * In a copy's check (`copy`), a part the copy left as My Cloud's own (`theirs`) is not missing either, nor a thing it left
+ * In a copy's check (`copy`), a part the copy left as My Cloud's own (`theirs`) is not missing either, nor a conversation
+ * setting it sent once (`settled`) and My Cloud cleared since, nor a thing it left
  * whole because My Cloud holds its own under another key or leaves it out of its list (a login of the same account, an
  * automation My Cloud already holds).
  * Left out: what was removed on My Cloud (`removed`, by key, `room:<id>` or conversation id), what this computer never
  * sends (`skip`), and a room no bot of which goes, with its conversations (roomsThatGo).
  */
-export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = false, removed = new Set(), skip = new Set() } = {}) {
+export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = false, removed = new Set(), skip = new Set(), settled = {} } = {}) {
   const gaps = { items: [], parts: [], memory: [], rooms: [], connections: [], conversations: [], files: [], runs: [], journal: [], learned: [], teams: [], settings: [] };
   if (!record(here) || !record(there)) return null;
   const theirs = new Map(list(there.items).map((item) => [item.key, item]));
@@ -202,7 +203,8 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
     if (removed.has(head.threadId) || (head.bot && !bots.has(head.bot)) || (head.room && (!going.has(head.room) || removed.has(`room:${head.room}`)))) continue;
     const held = conversations.get(head.threadId);
     if (!held) { gaps.conversations.push(head.threadId); continue; }
-    if (Object.keys(record(head.settings) ? head.settings : {}).some((key) => !record(held.settings) || held.settings[key] === undefined)) gaps.settings.push(head.threadId);
+    // A copy sends a conversation's setting once: one cleared on My Cloud since is My Cloud's (`settled`).
+    if (Object.keys(record(head.settings) ? head.settings : {}).some((key) => (!record(held.settings) || held.settings[key] === undefined) && !(copy && settled[head.threadId]?.includes(key)))) gaps.settings.push(head.threadId);
   }
   const files = new Map(list(there.files).map((file) => [file.path, file]));
   for (const file of list(here.files)) {
@@ -398,7 +400,7 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   const going = new Set(list(here.items).filter((item) => item.kind === "bot" && !removed.has(item.key) && !refused.has(item.key)).map((item) => item.id));
   bots = going.size;
   if (!Array.isArray(there.files)) there.files = await cloudFiles(list(here.files), going, ask, step, scoped);
-  const gaps = manifestGaps(here, there, { sent: kept.sent, theirs: kept.theirs, copy, removed, skip: refused });
+  const gaps = manifestGaps(here, there, { sent: kept.sent, theirs: kept.theirs, copy, removed, skip: refused, settled: kept.settings ?? {} });
   const rooms = roomsThatGo(here, going);
   const threads = list(here.conversations).filter((head) => !removed.has(head.threadId)
     && (head.room ? rooms.has(head.room) && !removed.has(`room:${head.room}`) : going.has(head.bot))).map((head) => head.threadId);

@@ -40,9 +40,9 @@ const CHAT_REASONS = new Set(["button", "my-cloud", "menu", "move", "copy"]);
 const OUTDATED_FOR_MOVE = "My Cloud is updating. Your bots move there by themselves when it's done.";
 /** What only the person puts on My Cloud, besides bots and automations: a login, a secret, 1Password, a skill. */
 const OWN_KINDS = new Set(["login", "secret", "1password", "skill", "library-skill", "imported-skill"]);
-/** My Cloud has a key, an MCP server, a mailbox or connected apps of its own; unknown counts as yes. */
+/** My Cloud has a key, an MCP server or a mailbox of its own (its connected-apps account comes with it); unknown counts as yes. */
 const ownConnections = (session) => session.call("GET", "/api/cloud-connections").then((answer) => !answer.ok || !Array.isArray(answer.body?.connections)
-  || answer.body.connections.length > 0 || (Array.isArray(answer.body?.heldKeys) && answer.body.heldKeys.length > 0), () => true);
+  || answer.body.connections.some((item) => item?.kind !== "composio") || (Array.isArray(answer.body?.heldKeys) && answer.body.heldKeys.length > 0), () => true);
 const OUTDATED = "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
