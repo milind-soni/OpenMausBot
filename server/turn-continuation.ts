@@ -80,7 +80,7 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
 }
 
 /** Matched from the start of the failure, so a provider's error text ("HTTP 429: Rate limit reached") never reads as a spent budget. */
-const CAP_STOP = /^(?:stopped after \d+ [a-z ]+ without a final answer|model-call limit reached)/i;
+const CAP_STOP = /^(?:stopped after \d+ [a-z ]+ without a final answer|model-call limit reached|the reply was still cut at the output limit after \d+ continuations)/i;
 
 /** Only a spent budget continues: a provider error would fail the same way again, and a denied tool would be retried unattended. */
 export function classifyContinuable(_stopReason: string | null | undefined, failure: string | undefined): "cap" | null {

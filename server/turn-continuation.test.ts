@@ -108,6 +108,7 @@ describe("classifyContinuable", () => {
     ["budget cap message", "error", "Stopped after 64 steps without a final answer. The steps so far already ran, so ask only for what's left.", "cap"],
     ["legacy limit message", "error", "model-call limit reached before a final response", "cap"],
     ["tool-call cap message", "error", "Stopped after 200 tool calls without a final answer. The steps so far already ran, so ask only for what's left.", "cap"],
+    ["output continuation cap", "error", "The reply was still cut at the output limit after 8 continuations; the turn was stopped.", "cap"],
     ["provider rate limit (429)", "error", "upstream HTTP 429: {\"error\":{\"message\":\"Rate limit reached\"}}", null],
     ["provider quota", "error", "upstream HTTP 429: {\"error\":{\"message\":\"Monthly usage limit reached\"}}", null],
     ["provider body quoting the cap", "error", "upstream HTTP 500: Stopped after 3 steps without a final answer", null],

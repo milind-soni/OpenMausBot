@@ -703,7 +703,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               contextTokens: completion.usage.input + completion.usage.output, ...(contextWindow ? { contextWindow } : {}) });
           }
           // Reasoning on a tool-call round belongs to the protocol, not a final reply.
-          const reply = completion.text.trim() ? completion.text : completion.toolCalls.length || unreadable || cutOff ? "" : completion.reasoning;
+          const reply = completion.text.trim() ? completion.text : completion.toolCalls.length || unreadable || cutOff || completion.finishReason === "length" ? "" : completion.reasoning;
           const shownReply = prefix || willContinue || completion.text.trim() ? maskSecrets(prefix + completion.text, !willContinue).visible : safeText(reply);
           const replied = Boolean(reply.trim() || prefix); if (replied) answer.add(shownReply);
           if (!willContinue) answer.end();
@@ -723,11 +723,11 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             continue;
           }
           if (!completion.toolCalls.length) {
-            if (!reply.trim()) throw new ChatProtocolError("provider returned an empty response");
             if (cutReplyContinues(cutReplies, completion, Boolean(options.localModel && tools.definitions.length))) {
               messages.push(assistantReply(model, completion, completion.text), { role: "user", content: CUT_REPLY_NOTE });
               continue;
             }
+            if (!reply.trim()) throw new ChatProtocolError("provider returned an empty response");
             if (completion.finishReason && completion.finishReason !== "stop") {
               throw new ChatProtocolError(`provider did not finish the response (${completion.finishReason})`);
             }
