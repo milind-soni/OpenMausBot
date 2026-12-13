@@ -4,6 +4,8 @@
 // presented cookie before the header, refusing it on every launch. The server's rule stays; the app drops its own ended
 // cookie for its own server and loads the page again.
 
+import { pageOf } from "./place-page.mjs";
+
 /** At most one repair a minute, so a page that still can't sign in shows the pairing page instead of reloading forever. */
 export const LOCAL_REPAIR_EVERY_MS = 60_000;
 
@@ -20,6 +22,6 @@ export function createLocalSignInRepair({ ready, origin, port, cookies, window, 
     for (const { name } of ended) await jar.remove(url, name);
     log(`own window read signed out: ${ended.length} session cookie(s) dropped, loading it again`);
     const win = window();
-    if (win && !win.isDestroyed()) win.webContents.reload();
+    if (win && !win.isDestroyed()) pageOf(win).reload();
   };
 }

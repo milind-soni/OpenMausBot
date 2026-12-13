@@ -23,11 +23,11 @@ const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
 const ID = /^[\w-]{1,128}$/;
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** Development only, from the environment: `capturable` leaves the overlay and the input in screenshots, `simulated`
- * takes holds from `dev-hold` commands instead of the keys (so a check never fires on the real ⌃⌥). */
+/** Development only, from the environment: `simulated` takes holds from `dev-hold` commands instead of the keys (so a
+ * check never fires on the real ⌃⌥). */
 export function pointerDevArgs(env, packaged) {
   if (packaged) return [];
-  return [...(env.OMB_POINT_CAPTURABLE === "1" ? ["--dev-capturable"] : []), ...(env.OMB_POINT_SIMULATED === "1" ? ["--dev-simulated"] : [])];
+  return env.OMB_POINT_SIMULATED === "1" ? ["--dev-simulated"] : [];
 }
 
 /** The picture the helper wrote, read once and removed: only a file directly inside `dir` is taken. */
@@ -113,7 +113,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {
