@@ -64,9 +64,12 @@ const roomConfigSchema = z.object({
 });
 const mcpConfigSchema = z.object({
   /** Minutes one bot MCP tool call may run; default 10. */
-  callTimeoutMinutes: z.number().int().min(MIN_MCP_CALL_TIMEOUT_MINUTES).max(MAX_MCP_CALL_TIMEOUT_MINUTES).optional(),
-  /** Allow non-public https origins (e.g. Tailscale Serve *.ts.net, .local, private IPs) to publish an OAuth client ID metadata document; off unless true. */
-  allowPrivateClientMetadataOrigin: z.boolean().optional(),
+  callTimeoutMinutes: z
+    .number()
+    .int()
+    .min(MIN_MCP_CALL_TIMEOUT_MINUTES)
+    .max(MAX_MCP_CALL_TIMEOUT_MINUTES)
+    .optional(),
 }).strict();
 interface StoredBrowserProfileMigration {
   profiles: BrowserProfile[];

@@ -191,8 +191,6 @@ export interface PeopleConnectionsOptions {
   clientMetadataOrigin?: () => string | null;
   /** Candidate https origins, in priority order, where this server may publish its app ID. */
   clientMetadataOrigins?: () => ReadonlyArray<string | null | undefined>;
-  /** Whether non-public https origins may also publish this server's app ID. Off unless true. */
-  allowPrivateClientMetadataOrigin?: () => boolean;
   isOwnerLive: (owner: string) => boolean;
   /** Each member's sign-in ending, as McpOAuthManager's own option hears it. */
   onSettled?: (name: string, phase: McpSignInPhase, owner: string) => void;
@@ -407,7 +405,6 @@ export class PeopleConnections {
         file: join(this.dir, "mcp-oauth", `${person}.json`), seal: PLAIN_SIGN_INS, clients: this.options.clients, isOwnerLive: this.options.isOwnerLive,
         ...(this.options.clientMetadataOrigin ? { clientMetadataOrigin: this.options.clientMetadataOrigin } : {}),
         ...(this.options.clientMetadataOrigins ? { clientMetadataOrigins: this.options.clientMetadataOrigins } : {}),
-        ...(this.options.allowPrivateClientMetadataOrigin ? { allowPrivateClientMetadataOrigin: this.options.allowPrivateClientMetadataOrigin } : {}),
         onSettled: (name: string, phase: McpSignInPhase, owner: string) => {
           if (phase === "succeeded") this.options.onChanged?.(person, "mcp", name);
           this.options.onSettled?.(name, phase, owner);

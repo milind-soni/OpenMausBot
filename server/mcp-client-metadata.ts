@@ -1,6 +1,5 @@
 import type { IncomingMessage } from "node:http";
 
-import { mcpAllowsPrivateClientMetadataOrigin } from "./mcp-public-url.ts";
 import { requestOrigin } from "./request-auth.ts";
 
 export const MCP_OAUTH_CALLBACK_PATH = "/mcp-oauth/callback";
@@ -61,33 +60,6 @@ export function mcpCallbackOrigin(browserOrigin: string | null, configured: Read
   const proven = httpsOrigin(browserOrigin);
   if (proven && (known.length === 0 || known.includes(proven))) return proven;
   return known[0] ?? null;
-}
-
-export function mcpClientMetadataOrigins(sources: {
-  publicOrigins: ReadonlyArray<string | null | undefined>;
-  privateOrigin?: string | null | undefined;
-  allowPrivate?: boolean;
-}): Array<string | null | undefined> {
-  return [...sources.publicOrigins, ...(sources.allowPrivate ? [sources.privateOrigin] : [])];
-}
-
-export function mcpClientMetadataCallbacks(sources: {
-  cfg: () => { mcp?: { allowPrivateClientMetadataOrigin?: boolean } };
-  publicOrigins: () => ReadonlyArray<string | null | undefined>;
-  privateOrigin: () => string | null | undefined;
-}): {
-  clientMetadataOrigins: () => Array<string | null | undefined>;
-  allowPrivateClientMetadataOrigin: () => boolean;
-} {
-  const allowPrivateClientMetadataOrigin = () => mcpAllowsPrivateClientMetadataOrigin(sources.cfg());
-  return {
-    allowPrivateClientMetadataOrigin,
-    clientMetadataOrigins: () => mcpClientMetadataOrigins({
-      publicOrigins: sources.publicOrigins(),
-      privateOrigin: sources.privateOrigin(),
-      allowPrivate: allowPrivateClientMetadataOrigin(),
-    }),
-  };
 }
 
 export async function mcpOAuthPublicAnswer(

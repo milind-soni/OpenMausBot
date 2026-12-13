@@ -19,8 +19,8 @@ import {
   mcpClientMetadataUrl,
   type McpClientMetadataDocument,
 } from "./mcp-client-metadata.ts";
-import { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, mcpAllowsPrivateClientMetadataOrigin, publicMcpUrl } from "./mcp-public-url.ts";
-export { ALLOW_PRIVATE_CLIENT_METADATA_ORIGIN_ENV, MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpAllowsPrivateClientMetadataOrigin, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
+import { publicMcpUrl } from "./mcp-public-url.ts";
+export { MCP_OAUTH_CALLBACK_PATH, MCP_OAUTH_CLIENT_METADATA_PATH, mcpCallbackOrigin, mcpClientMetadataAnswer, mcpClientMetadataDocument, mcpClientMetadataUrl, type McpClientMetadataDocument };
 import type { McpOAuthClientConfig } from "./mcp-registry.ts";
 import { neverSent, postForm, tokensFrom, type ClientAuth, type TokenAuthMethod } from "./mcp-oauth-form.ts";
 
@@ -205,7 +205,6 @@ export class McpOAuthManager {
   private readonly clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
   private readonly clientMetadataOrigins: () => ReadonlyArray<string | null | undefined>;
   private readonly isPublicOrigin: (url: string) => Promise<boolean>;
-  private readonly allowPrivateClientMetadataOrigin: () => boolean;
   private readonly onSettled: (name: string, phase: McpSignInPhase, owner: string) => void;
   private readonly onRefresh: (name: string, outcome: McpRefreshOutcome) => void;
   private disposed = false;
@@ -223,8 +222,6 @@ export class McpOAuthManager {
     clientMetadataOrigins?: () => ReadonlyArray<string | null | undefined>;
     /** Whether an address is out on the public internet, where an authorization server fetches that published app ID. */
     isPublicOrigin?: (url: string) => Promise<boolean>;
-    /** Whether non-public https origins may also publish this server's app ID. Off unless true. */
-    allowPrivateClientMetadataOrigin?: boolean | (() => boolean);
     onSettled?(name: string, phase: McpSignInPhase, owner: string): void;
     onRefresh?(name: string, outcome: McpRefreshOutcome): void;
     google?: GoogleSignIn; seal?: SignInSeal;
@@ -237,8 +234,6 @@ export class McpOAuthManager {
     this.clients = options.clients ?? (() => undefined);
     this.clientMetadataOrigins = () => [...(options.clientMetadataOrigin ? [options.clientMetadataOrigin()] : []), ...(options.clientMetadataOrigins?.() ?? [])];
     this.isPublicOrigin = options.isPublicOrigin ?? ((url) => publicMcpUrl(url));
-    const allowPrivate = options.allowPrivateClientMetadataOrigin;
-    this.allowPrivateClientMetadataOrigin = typeof allowPrivate === "function" ? allowPrivate : () => allowPrivate === true;
     this.google = options.google ?? GOOGLE_SIGN_IN;
   }
 
@@ -638,13 +633,12 @@ export class McpOAuthManager {
   }
 
   private async selectPublishedClientId(browserOrigin: string | null | undefined): Promise<string | null> {
-    const allowPrivate = this.allowPrivateClientMetadataOrigin();
     const seen = new Set<string>();
     for (const origin of [browserOrigin, ...this.clientMetadataOrigins()]) {
       const publishedUrl = mcpClientMetadataUrl(origin);
       if (!publishedUrl || seen.has(publishedUrl)) continue;
       seen.add(publishedUrl);
-      if (allowPrivate || await this.isPublicOrigin(publishedUrl)) return publishedUrl;
+      if (await this.isPublicOrigin(publishedUrl)) return publishedUrl;
     }
     return null;
   }
