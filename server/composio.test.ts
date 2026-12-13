@@ -653,6 +653,27 @@ describe.sequential("Composio Sessions", () => {
     }
   });
 
+  it("refuses a relayed response while it streams past the cap, even with no content-length", async () => {
+    setManagedBrokerAccess({ url: `${origin}/broker`, token: "a".repeat(64) });
+    const chunk = new Uint8Array(1024 * 1024);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 21; i += 1) controller.enqueue(chunk);
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+    try {
+      await expect(relayMcp({}, { jsonrpc: "2.0", id: 111, method: "tools/call", params: { name: "x", arguments: {} } }))
+        .rejects.toThrow(/exceeded 20 MB/u);
+    } finally {
+      fetchSpy.mockRestore();
+      setManagedBrokerAccess(null);
+    }
+  });
+
   it("uses a user-owned project for every connector operation even when the managed broker is available", async () => {
     const cfg: AppConfig = {
       composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" },

@@ -2875,7 +2875,7 @@ app.whenReady().then(async () => { launchRecord.mark("ready");
   setLocalOrigin(rendererOrigin());
   session.defaultSession.webRequest.onCompleted({ urls: ["https://*/api/*"] }, details => homeWindow.responded(details));
   appPermissions = appPermissionHandlers({
-    rendererOrigin,
+    rendererOrigin, systemMicrophone: () => nativeActions.appleMediaPermissions ? systemPreferences.getMediaAccessStatus?.("microphone") ?? "unknown" : "unsupported", askSystemMicrophone: () => askForMicrophone({ available: nativeActions.appleMediaPermissions, systemPreferences }),
     mainContents: () => (placePage()),
     cloudHomeOrigin: myCloud,
     cloudHomeRestoring: () => cloudAccountRestoring ? cloudAccountRestored() : null,
