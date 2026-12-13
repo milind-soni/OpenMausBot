@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { APP_LIMITS, APP_PAGE_VERSIONS, type AppPayload } from "../shared/app.ts";
@@ -1120,7 +1120,7 @@ describe("a live folder page", () => {
 
     it("is dropped when update_html replaces the page, when live is turned off, and when the bot loses the folder", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      let roots = ["/"];
+      let roots = [parse(tmpdir()).root];
       const { apps, dash, row, show, folders } = await held({ liveRoots: () => roots });
       const holdIt = async (id: string) => {
         tooBig(dash);

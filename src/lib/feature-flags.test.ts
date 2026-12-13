@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allPlacesEnabled, placesWorkTogetherEnabled, builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
+import { builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
 
 describe("experimental feature flags", () => {
   it("keeps skill authoring on by default, before and after the config arrives", () => {
@@ -91,14 +91,6 @@ describe("experimental feature flags", () => {
   });
 });
 
-describe("all places flag", () => {
-  it("is off unless this computer's server says it is on", () => {
-    expect([allPlacesEnabled(null), allPlacesEnabled({}), allPlacesEnabled({ features: {} }), allPlacesEnabled({ features: { allPlaces: false } })]).toEqual([false, false, false, false]);
-    expect(allPlacesEnabled({ features: { allPlaces: true } })).toBe(true);
-    expect([placesWorkTogetherEnabled(null), placesWorkTogetherEnabled({ features: { placesWorkTogether: true } }), placesWorkTogetherEnabled({ features: { allPlaces: true } })]).toEqual([false, false, false]);
-    expect(placesWorkTogetherEnabled({ features: { allPlaces: true, placesWorkTogether: true } })).toBe(true);
-  });
-});
 
 describe("saved steps flag", () => {
   it("is on unless the config turns it off", () => {

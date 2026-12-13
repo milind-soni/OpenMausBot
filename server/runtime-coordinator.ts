@@ -369,6 +369,11 @@ export class RuntimeCoordinator implements Coordinator {
     return { scopes, rows: [...rows.values()].sort((a, b) => a.createdAt - b.createdAt) };
   }
 
+  requestedFrom(threadId: string, since: number): Assignment[] {
+    this.ready();
+    return this.store.all({ ownerThreadId: threadId, openSince: since });
+  }
+
   private subtree(start: Assignment): Assignment[] {
     const out = [start];
     const seen = new Set([start.id]);

@@ -26,8 +26,8 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/use-slash-skills", () => ({
-  useSlashSkills: (_botId: string | undefined, _threadId: string, active: boolean) =>
-    active ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
+  useSlashSkills: (botIds: readonly string[] | undefined, _threadId: string, active: boolean) =>
+    active && botIds?.length ? [{ name: "standup", description: "Writes the weekly standup note." }, { name: "fork-release", description: "Prepares a release." }] : [],
 }));
 vi.mock("./CallView", () => ({ CallButton: () => null }));
 const sideApi = vi.hoisted(() => vi.fn());
@@ -92,7 +92,7 @@ describe("the / menu in the composer", () => {
 
   it("offers the built-in commands and skills at the start of a message", () => {
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork", "/btw", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
   });
 
   it("opens the current conversation's context reading without sending a message", () => {
@@ -148,7 +148,7 @@ describe("the / menu in the composer", () => {
   it("leaves the conversation commands out of a blank New thread", () => {
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, tasks: [] } })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork", "/btw", "/fork-release", "/standup"]);
   });
 
   it("submits a complete /fork as a fork action instead of a message", () => {
@@ -168,7 +168,7 @@ describe("the / menu in the composer", () => {
     const blankDraft = `bot:${bot.id}:${blank}`;
     flushSync(() => root.render(createElement(Composer, { bot: { ...bot, threadId: blank } })));
     fill("/", 1, blankDraft);
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork-release", "/standup"]);
     const input = fill("/fork", 5, blankDraft);
     press(input, "Escape");
     expect(options()).toEqual([]);
@@ -242,6 +242,68 @@ describe("the / menu in the composer", () => {
     expect(document.activeElement).toBe(drawer.querySelector("textarea"));
   });
 
+  it("asks a /btw question in a room: the lead answers, or the member it names, with no fork", async () => {
+    const quill: Bot = { ...bot, id: "quill-bot", threadId: "quill-thread", name: "Quill", tasks: [] };
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id, quill.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot, quill] })));
+    expect(fill("/", 1, roomDraft) && labels()).toContain("/btw");
+    sideApi.mockResolvedValueOnce({ sideId: "side-1", text: "The test copy." });
+    press(fill("/btw what is staging?", undefined, roomDraft), "Enter");
+    expect(JSON.parse(sideApi.mock.calls[0]![1].body)).toEqual({ botId: bot.id, threadId: room.threadId, text: "what is staging?" });
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("sendGroup");
+    await vi.waitFor(() => expect(currentSideQuestion()?.status).toBe("idle"));
+    let drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
+    expect(drawer.textContent).toContain("AtlasThe test copy.");
+    expect(drawer.textContent).not.toContain("Convert to fork");
+
+    sideApi.mockImplementation(async (_path: string, init?: { method?: string }) => init?.method === "POST" ? { sideId: "side-2", text: "Quill did." } : {});
+    fill("/btw @Quill who wrote the docs?", undefined, roomDraft);
+    const input = [...container.querySelectorAll("textarea")].find((field) => !field.closest("[data-side-question]"))!;
+    expect(input.value).toBe("/btw @Quill who wrote the docs?");
+    expect(container.querySelector("[data-side-question]")?.textContent).toContain("The test copy.");
+    press(input, "Enter");
+    expect(sideApi.mock.calls.slice(1).map(([path, init]) => [path, init.method])).toEqual([["/api/side-question/side-1", "DELETE"], ["/api/side-question", "POST"]]);
+    expect(JSON.parse(sideApi.mock.calls.at(-1)![1].body)).toEqual({ botId: quill.id, threadId: room.threadId, text: "@Quill who wrote the docs?" });
+    await vi.waitFor(() => expect(currentSideQuestion()).toMatchObject({ botId: quill.id, status: "idle" }));
+    drawer = container.querySelector<HTMLElement>("[data-side-question]")!;
+    expect(drawer.textContent).toContain("QuillQuill did.");
+    expect(drawer.textContent).not.toContain("The test copy.");
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("holds a room /btw that names a shared name until one bot is picked", () => {
+    const twin: Bot = { ...bot, id: "twin-bot", threadId: "twin-thread", tasks: [] };
+    const room: Group = {
+      id: "twins", threadId: "twins-thread", name: "Twins", memberIds: [bot.id, twin.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot, twin] })));
+    const input = fill(`/btw @${bot.name} summarize`, undefined, roomDraft);
+    press(input, "Enter");
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: expect.stringContaining(`Two bots here are named "${bot.name}"`) });
+    expect(dispatch.mock.calls.map(([action]) => action.type)).not.toContain("sendGroup");
+    expect(sideApi).not.toHaveBeenCalled();
+    expect(input.value).toBe(`/btw @${bot.name} summarize`);
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("offers no /btw in a bot-to-bot channel", () => {
+    const pair: Group = {
+      id: "pair", threadId: "pair-thread", name: "Pair", memberIds: [bot.id], dm: true,
+      defaultResponder: { kind: "mentions" }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    const pairDraft = `group:${pair.id}:${pair.threadId}`;
+    flushSync(() => root.render(createElement(Composer, { group: pair, members: [bot] })));
+    fill("/", 1, pairDraft);
+    expect(labels()).not.toContain("/btw");
+    restoreComposerDraft(pairDraft, { text: "", attachments: [] });
+  });
+
   it("completes /fo with Tab and forks on submission", () => {
     const input = fill("/fo");
     flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
@@ -268,7 +330,7 @@ describe("the / menu in the composer", () => {
     const started: Bot = { ...bot, messages: [{ id: "visible-leaf", role: "user", kind: "text", text: "Earlier", at: 1 }] };
     flushSync(() => root.render(createElement(Composer, { bot: started })));
     fill("/");
-    expect(labels()).toEqual(["/goal", "/learn", "/setup", "/burst", "/fork", "/btw", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
+    expect(labels()).toEqual(["/goal", "/setup", "/burst", "/fork", "/btw", "/new", "/archive", "/delete", "/compact", "/context", "/fork-release", "/standup"]);
     const input = fill("/new");
     press(input, "Enter");
     expect(dispatch).toHaveBeenCalledWith({ type: "newTask", botId: bot.id });
@@ -350,6 +412,18 @@ describe("the / menu in the composer", () => {
     const again = fill("/new ship the notes", "/new ship the notes".length, roomDraft);
     press(again, "Enter");
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "sendGroup", groupId: room.id, text: "/new ship the notes" }));
+    restoreComposerDraft(roomDraft, { text: "", attachments: [] });
+  });
+
+  it("offers the room's shared skills in a room", () => {
+    const room: Group = {
+      id: "room", threadId: "room-thread", name: "Launch", memberIds: [bot.id],
+      defaultResponder: { kind: "member", botId: bot.id }, bulletin: "", unread: false, createdAt: 1, messages: [],
+    };
+    flushSync(() => root.render(createElement(Composer, { group: room, members: [bot] })));
+    const roomDraft = `group:${room.id}:${room.threadId}`;
+    fill("/", 1, roomDraft);
+    expect(labels()).toEqual(expect.arrayContaining(["/fork-release", "/standup"]));
     restoreComposerDraft(roomDraft, { text: "", attachments: [] });
   });
 

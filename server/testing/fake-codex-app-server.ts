@@ -75,6 +75,7 @@
 //     later, and the dump records mcpReadyAtTurnStart
 //   FAKE_CODEX_CALL_LOG  append {pid, method, params} per request, across every process launched
 //   FAKE_CODEX_THREAD_IDS  "distinct": thread/start names its thread codex-thread-<pid>-<n>, not always codex-thread-1
+//   FAKE_CODEX_TURN_USAGE  JSON tokenUsage override for the turn
 //   FAKE_CODEX_CONTEXT_TOKENS  the context reading (last.inputTokens) turns report, 7 by default: one number, or one per finished turn
 //     separated by commas (the last repeats);
 //     FAKE_CODEX_CONTEXT_TOKENS_AFTER_COMPACT  the reading once a thread/compact/start has completed
@@ -522,6 +523,7 @@ const finishTurn = () => {
     total: { inputTokens: carried.inputTokens + 7 * ++turnsFinished + compactedUsage.inputTokens, cachedInputTokens: carried.cachedInputTokens + 4 * turnsFinished + compactedUsage.cachedInputTokens, outputTokens: carried.outputTokens + 3 * turnsFinished + compactedUsage.outputTokens },
     last: { inputTokens: contextReading(), cachedInputTokens: 4, outputTokens: 3 },
     modelContextWindow: 272000,
+    ...(process.env.FAKE_CODEX_TURN_USAGE ? JSON.parse(process.env.FAKE_CODEX_TURN_USAGE) : {}),
   } });
   if (process.env.FAKE_CODEX_ROLLOUT) {
     const line = (payload: unknown) => `${JSON.stringify({ timestamp: new Date().toISOString(), type: "response_item", payload })}\n`;

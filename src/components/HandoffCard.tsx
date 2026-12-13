@@ -40,7 +40,7 @@ export function HandoffSettledRow({ place, summary, action, error }: { place: Su
  * Take over. Take over (or the picture) opens that place full size, already in their control. Once answered it folds to
  * one row. Security: the person types any password or card number into the page; nothing they type passes through here.
  */
-export function HandoffCard({ botId, botName, color: _color, threadId, message, showPreview }: {
+export function HandoffCard({ botId, botName, color: _color, threadId, message, showPreview, onSettled }: {
   botId: string;
   botName: string;
   color?: Bot["color"];
@@ -48,6 +48,7 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
   message: Message;
   /** Only the newest open request shows the live picture; by default it is worked out from the bot's messages. */
   showPreview?: boolean;
+  onSettled?: () => void;
 }) {
   const dispatch = useStoreDispatch();
   const card = message.signIn!;
@@ -71,6 +72,7 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
     setLocalError(null);
     try {
       await answerSignIn(ref, choice, note);
+      onSettled?.();
       returnFocusToComposer();
     } catch {
       setLocalError(t("handoff.error"));
@@ -158,10 +160,10 @@ export function HandoffCard({ botId, botName, color: _color, threadId, message, 
       {importFor && (
         <CookieImportDialog open={importing} botId={botId} botName={botName} threadId={importFor.threadId} site={importFor.site}
           onClose={() => setImporting(false)}
-          onImported={(imported) => void answerSignIn(ref, "done", `imported the person's sign-in for ${imported.site} from their own ${imported.browser}`).catch(() => undefined)} />
+          onImported={(imported) => void answerSignIn(ref, "done", `imported the person's sign-in for ${imported.site} from their own ${imported.browser}`).then(() => onSettled?.(), () => undefined)} />
       )}
       {suggested && (
-        <HandoffSuggestion app={suggested.card} status={suggested.status} request={ref} botName={botName} />
+        <HandoffSuggestion app={suggested.card} status={suggested.status} request={ref} botName={botName} onSettled={onSettled} />
       )}
     </>
   );

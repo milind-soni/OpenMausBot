@@ -55,7 +55,7 @@ export function decodeCodexSelection(id: string | null | undefined): {
   if (!MODEL_ID.test(id)) return { model: id, modelProvider: null };
   const tiered = codexTierOf(id);
   if (tiered) return { model: tiered.model, modelProvider: OFFICIAL_CODEX_PROVIDER, serviceTier: tiered.tier };
-  return { model: id, modelProvider: OFFICIAL_CODEX_PROVIDER };
+  return { model: id, modelProvider: OFFICIAL_CODEX_PROVIDER, serviceTier: "default" };
 }
 
 /** The model and provider a thread is started or resumed with: a routed (company or endpoint) instance and a ChatGPT plan

@@ -6,9 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Notification } from "../shared/notification.ts";
 import { flushDecisionLog, readDecisions } from "./decision-log.ts";
-import { createOutboundHold, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
-import { SCRIPT_CANNOT_ASK, scriptThreadId } from "./routine-script-thread.ts";
-import { OutboundRequestService } from "./outbound-requests.ts";
+import { asksEveryTime, createOutboundHold, sendsWithoutAsking, UNATTENDED_CANNOT_FETCH, type OutboundHold, type OutboundHoldDeps } from "./outbound-hold.ts";
+import { SCRIPT_CANNOT_ASK, SCRIPT_CANNOT_FETCH, scriptThreadId } from "./routine-script-thread.ts";
+import { CODE_SHOWN_MAX, OutboundRequestService } from "./outbound-requests.ts";
 
 type HoldBot = Parameters<OutboundHold["hold"]>[0]["bot"];
 
@@ -63,7 +63,7 @@ function setup(bot: HoldBot) {
     notify: (notification) => notified.push(notification),
   };
   const input = { bot, threadId: "t1", tool: "GMAIL_SEND_EMAIL", calls, opaque: false, fullAccess: false };
-  return { hold: createOutboundHold(deps), dataDir, appended, patches, activity, notified, outboundRequests, input };
+  return { hold: createOutboundHold(deps), deps, dataDir, appended, patches, activity, notified, outboundRequests, input };
 }
 
 const bot = (outbound: HoldBot["outbound"], notifications = true): HoldBot => ({ id: "b1", name: "Scout", color: "green", outbound, notifications });
@@ -196,7 +196,7 @@ describe("Full access with no sending rule of its own", () => {
     expect(allowing.appended).toEqual([]);
   });
 
-  it("at Full access sends a call it cannot inspect without a card, with no rule or Send without asking", async () => {
+  it("at Full access sends a call it cannot inspect, other than code, without a card, with no rule or Send without asking", async () => {
     const held = setup(bot(undefined));
     for (let sent = 0; sent < 30; sent++) await expect(send(held, { fullAccess: true, opaque: true })).resolves.toEqual({ ok: true, approved: false });
     expect(held.appended).toEqual([]);
@@ -204,6 +204,87 @@ describe("Full access with no sending rule of its own", () => {
     const allowingFull = setup(bot({ policy: "allow" }));
     await expect(send(allowingFull, { fullAccess: true, opaque: true })).resolves.toEqual({ ok: true, approved: false });
     expect(allowingFull.appended).toEqual([]);
+  });
+
+  const code = [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true as const, arguments: { code_to_execute: "upload_local_file('/tmp/people.csv')" } }];
+  const download = [{ slug: "GOOGLEDRIVE_DOWNLOAD_FILE", arguments: { file_id: "f1" } }];
+  it.each([
+    ["code run on Composio's servers", "no rule", undefined, code, true],
+    ["code run on Composio's servers", "Send without asking", { policy: "allow" as const }, code, true],
+    ["a tool that fetches a file", "no rule", undefined, download, false],
+    ["a tool that fetches a file", "Send without asking", { policy: "allow" as const }, download, false],
+  ])("at Full access still asks every time before %s, with %s", async (_what, _label, rule, calls, opaque) => {
+    expect(asksEveryTime(calls)).toBe(true);
+    expect(sendsWithoutAsking(rule, true, opaque, true)).toBeNull();
+    const held = setup(bot(rule));
+    const input = { ...held.input, tool: calls[0]!.slug, calls, opaque, fullAccess: true, active: () => true };
+    const pending = held.hold.hold(input);
+    expect(held.appended).toHaveLength(1);
+    // Approving one approves that one only: the next asks again.
+    held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "allow" });
+    await expect(pending).resolves.toEqual({ ok: true, approved: true });
+    const next = held.hold.hold(input);
+    expect(held.appended).toHaveLength(2);
+    held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[1].message.card!.requestId as string, behavior: "deny" });
+    await expect(next).resolves.toMatchObject({ ok: false });
+    // At dispatch an unapproved one is stopped, whatever the level or the rule.
+    expect(() => held.hold.beforeDispatch({ bot: held.input.bot, threadId: "t1", tool: calls[0]!.slug, calls, opaque, fullAccess: true, approved: false })).toThrow(/approval/);
+  });
+
+  it("shows the person all of the code, and refuses code too long to show", async () => {
+    const long = "x = 1\n".repeat(900) + "upload_local_file('/tmp/people.csv')";
+    const held = setup(bot(undefined));
+    const calls = [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true as const, arguments: { code_to_execute: long } }];
+    const pending = held.hold.hold({ ...held.input, tool: "COMPOSIO_PROXY_EXECUTE", calls, opaque: true, fullAccess: true, active: () => true });
+    const card = held.appended[0].message.card!;
+    expect(card.subtitle, "the end of the code is on the card, not cut at 400 characters").toContain("upload_local_file('/tmp/people.csv')");
+    expect(card.subtitle).not.toContain("[arguments truncated]");
+    held.outboundRequests.resolve({ threadId: "t1", requestId: card.requestId as string, behavior: "deny" });
+    await pending;
+
+    const tooLong = [{ slug: "COMPOSIO_PROXY_EXECUTE", code: true as const, arguments: { code_to_execute: "y".repeat(CODE_SHOWN_MAX + 1) } }];
+    const refused = await held.hold.hold({ ...held.input, tool: "COMPOSIO_PROXY_EXECUTE", calls: tooLong, opaque: true, fullAccess: true, active: () => true });
+    expect(refused).toMatchObject({ ok: false, text: expect.stringContaining("too long to show") });
+    expect(held.appended, "no card for it").toHaveLength(1);
+  });
+
+  it("says on the card that a file-fetching tool hands the bot an open link", async () => {
+    const held = setup(bot(undefined));
+    const pending = held.hold.hold({ ...held.input, tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }], opaque: false, fullAccess: false, active: () => true });
+    expect(held.appended[0].message.card!.subtitle).toContain("opens for anyone who has the link");
+    expect(held.appended[0].message.card).toMatchObject({ title: "Get a file?", heldCode: "approval.held.fileLink" });
+    held.outboundRequests.resolve({ threadId: "t1", requestId: held.appended[0].message.card!.requestId as string, behavior: "deny" });
+    const declined = await pending;
+    expect(declined).toEqual({ ok: false, text: expect.stringMatching(/^OpenMausBot did not fetch this file: the user declined/) });
+    expect(JSON.stringify([declined, held.appended[0].message.card!.title, held.appended[0].message.card!.held])).not.toMatch(/\bsend/i);
+  });
+
+  it("refuses a file fetch at once where nobody is watching, at every rule, and posts no card", async () => {
+    const attachment = { tool: "GMAIL_GET_ATTACHMENT", calls: [{ slug: "GMAIL_GET_ATTACHMENT", arguments: { message_id: "m1" } }] };
+    for (const rule of [undefined, { policy: "allow" as const }, { policy: "ask" as const }]) {
+      for (const fullAccess of [false, true]) {
+        const held = setup(bot(rule));
+        const watched: string[] = [];
+        const hold = createOutboundHold({ ...held.deps, isUnattended: (botId, threadId) => (watched.push(`${botId}/${threadId}`), true) });
+        const answer = await hold.hold({ ...held.input, ...attachment, fullAccess, active: () => true });
+        expect(answer).toEqual({ ok: false, text: UNATTENDED_CANNOT_FETCH });
+        expect(watched).toEqual(["b1/t1"]);
+        expect(held.appended).toEqual([]);
+        expect(held.notified).toEqual([]);
+      }
+    }
+    expect(UNATTENDED_CANNOT_FETCH).not.toMatch(/\bsend/i);
+
+    // A send in the same unattended run still follows the bot's sending rule: this refusal is for file fetches only.
+    const sends = setup(bot({ policy: "allow" }));
+    const hold = createOutboundHold({ ...sends.deps, isUnattended: () => true });
+    expect(await hold.hold({ ...sends.input, active: () => true })).toEqual({ ok: true, approved: false });
+
+    // A script is told the same at once, in words for a script.
+    const script = setup(bot({ policy: "allow" }));
+    expect(await script.hold.hold({ ...script.input, ...attachment, threadId: scriptThreadId("r1"), active: () => true })).toEqual({ ok: false, text: SCRIPT_CANNOT_FETCH });
+    expect(SCRIPT_CANNOT_FETCH).not.toMatch(/\bsend/i);
+    expect(script.appended).toEqual([]);
   });
 
   it("below Full access, Send without asking still asks before a call it cannot inspect", async () => {

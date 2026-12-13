@@ -182,25 +182,34 @@ function processGrowth(why: string): () => Promise<number> {
 
 /** Ends the run when its thread holds more than the cap, typed arrays and other memory outside the heap included. Never
  * skipped: without worker.getHeapStatistics (it came in Node 24), or when it fails, the process's growth since the run
- * began is the measure, which counts every thread's, so a run beside another's large one may be the one stopped. */
-function watchMemory(worker: Worker, over: () => void): () => void {
+ * began is the measure, which counts every thread's, so a run beside another's large one may be the one stopped. A check
+ * still going when the run ends or its thread exits fails ("Worker instance not running"): that says nothing about the
+ * runtime, so it is let go. Exported for tests. */
+export function watchMemory(worker: Worker, over: () => void): () => void {
   let measure = typeof worker.getHeapStatistics === "function"
     ? () => worker.getHeapStatistics().then((heap) => heap.used_heap_size + heap.external_memory)
     : processGrowth("no worker.getHeapStatistics");
-  let checking = false;
+  let checking = false, ended = false;
+  worker.once("exit", () => {
+    ended = true;
+  });
   const timer = setInterval(() => {
     if (checking) return;
     checking = true;
     measure().then((bytes) => {
       if (bytes > MEMORY_BYTES) over();
     }, (error: unknown) => {
+      if (ended) return;
       measure = processGrowth(`worker.getHeapStatistics failed: ${error instanceof Error ? error.message : String(error)}`);
     }).finally(() => {
       checking = false;
     });
   }, MEMORY_CHECK_MS);
   timer.unref?.();
-  return () => clearInterval(timer);
+  return () => {
+    ended = true;
+    clearInterval(timer);
+  };
 }
 
 /** Runs a program once, in a thread of its own. It never takes longer than its limit once its turn comes, whatever the

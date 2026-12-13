@@ -133,6 +133,7 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   /** Read by nothing: a conversation keeps no mark of the outside work it held, and a saved one stays only so a record still loads. */ outside?: true;
   /** An outside caller opened this thread through the bot's API, so only it may continue it; such a thread is outside too. */ botApi?: true; /** Opened with a key its owner marked as acting for them: at the bot's own level, not outside, while that key still does (server/bot-api-host.ts). */ botApiAsOwner?: true;
   /** Set when a bot, not a person, opened this thread. */ openedBy?: TaskOpenedBy;
+  /** Show and tell's own conversation with this bot: its turns end without a "done" notice or an unread mark. */ quiet?: true;
   /** On a team's server: one person's conversation, seen by them alone (never by another member or an admin). */
   private?: true;
   /** On a team's server: a private conversation its person shared, never private again. `sharedWith`: shared with one person,
@@ -341,6 +342,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   toolsOff?: ToolGroup[];
   /** Queue direct-chat messages behind outstanding delegated work. */
   parkDirectMessages?: boolean; /** Questions the bots this one hands work to ask: "me" also puts this bot's eligible questions to it below Full access, as a turn it answers; "person" (and absent) leaves that as it is, so Full access already puts eligible questions to it and the person is asked below it. What only the person can give, what only they may authorize below Full access, and every question in work an outside event started, always reaches the person. */ delegateQuestions?: "me" | "person";
+  /** Its own limit on threads running at once, 1 to 16. Absent: the number in Settings. */
+  maxThreads?: number;
   /** true after an edit/branch-switch rewound the visible conversation. */
   rewound?: boolean;
   pinned?: boolean;
@@ -573,10 +576,9 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
    * Team incidents report about that bot's thread
    * in `threadId`, not its words; `notified`: the person was already buzzed. */
   peerAsk?: { botId: string; name: string; unattended?: boolean; incident?: { threadId: string; notified?: boolean } };
-  /** One reaction per person (shared/reactions.ts REACTIONS). `by` is "user"
-   * on a workspace one person uses, otherwise that person's opaque key, the
-   * one GET /api/auth/session returns as `reactor`. `name` is attribution
-   * only; `at` is when they chose it. */
+  /** One reaction per reactor (shared/reactions.ts REACTIONS). `by` is "user"
+   * on a workspace one person uses, a person's opaque key, or a bot's id.
+   * `name` is attribution only; `at` is when they chose it. */
   reactions?: Array<{ emoji: string; by: string; name?: string; at?: number }>;
   /** user lines a 👍 or 👎 made: the person reacted with this emoji to
    * `replyToId` instead of typing. Clients show the reaction on that message
