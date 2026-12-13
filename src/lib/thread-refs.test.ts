@@ -8,6 +8,7 @@ import {
   serializeThreadRefs,
   splitThreadRefsForDisplay,
   takeThreadLinkFromLocation,
+  threadLinkServer,
   threadRefUrl,
   threadWebRefUrl,
   threadTokenFromPaste,
@@ -175,6 +176,27 @@ describe("canonical thread links", () => {
       "https://thread/" + uuid,
     ]) {
       expect(parseThreadRefUrl(miss)).toBeNull();
+    }
+  });
+
+  it("names the server a chat lives on, and still opens that link here", () => {
+    expect(threadRefUrl({ botId: "scout", threadId: uuid }, "chat.example")).toBe(`openmausbot://thread/${uuid}?bot=scout&server=chat.example`);
+    expect(threadRefUrl({ botId: "scout", threadId: uuid }, null)).toBe(`openmausbot://thread/${uuid}?bot=scout`);
+    expect(parseThreadRefUrl(threadRefUrl({ botId: "scout", threadId: uuid }, "10.0.0.5:8810"))).toEqual({ threadId: uuid, botId: "scout" });
+    expect(parseThreadRefUrl(`openmausbot://thread/${uuid}?server=chat.example&bot=scout`)).toEqual({ threadId: uuid, botId: "scout" });
+    expect(parseThreadRefUrl(`openmausbot://thread/${uuid}?server=chat.example`)).toEqual({ threadId: uuid });
+    for (const miss of [
+      `openmausbot://thread/${uuid}?bot=scout&server=`,
+      `openmausbot://thread/${uuid}?bot=scout&server=a&server=b`,
+      `openmausbot://thread/${uuid}?bot=a&bot=b`,
+    ]) {
+      expect(parseThreadRefUrl(miss)).toBeNull();
+    }
+    expect(threadLinkServer("https://chat.example/")).toBe("chat.example");
+    expect(threadLinkServer("https://chat.example:443/app")).toBe("chat.example");
+    expect(threadLinkServer("http://10.0.0.5:8810/")).toBe("10.0.0.5:8810");
+    for (const refused of ["ftp://chat.example/", "https://me:pw@chat.example/", "not an address"]) {
+      expect(threadLinkServer(refused)).toBeNull();
     }
   });
 
