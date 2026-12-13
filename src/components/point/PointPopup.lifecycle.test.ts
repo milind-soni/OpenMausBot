@@ -109,6 +109,18 @@ describe("capture and send lifecycle regressions", () => {
     expect(sent).toHaveLength(2); expect(sent[0].text).toBe(sent[1].text);
     expect(sent[0].sendId).toBe(sent[1].sendId);
   });
+  it("asks for the conversation again with the same identity after its answer was lost", async () => {
+    answers(); const original = calls.answer!; let first = true;
+    calls.answer = (path, init) => {
+      if (path.endsWith("/tasks") && first) { first = false; return Promise.reject(new Error("response lost after the conversation was made")); }
+      return original(path, init);
+    };
+    await settle(); await capture(104); await say({ kind: "picture", value: { id: 104, error: "no-access" } }); await type("Only one conversation"); await send(); await send();
+    const made = posts("/tasks").map((c) => JSON.parse(String(c.init!.body)));
+    expect(made).toHaveLength(2);
+    expect(made[1].sendId).toBe(made[0].sendId);
+    expect(JSON.parse(String(posts("/messages")[0]!.init!.body)).sendId).toBe(made[0].sendId);
+  });
   it("keeps the recipient fixed until task creation and delivery finish", async () => {
     const made = deferred<unknown>();
     const both = { bots: [...BOTS.bots, { id: "helper", name: "Helper", tasks: [] }] };

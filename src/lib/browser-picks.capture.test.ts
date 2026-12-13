@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PointCapturesBridge } from "../../shared/point-and-ask";
 import type { ScreenPick } from "../../shared/screen-pick";
 import { browserPicksFor, takeAllPointed, usePickPictureIntake, useBrowserPicks } from "./browser-picks";
+import { isDraftAttachmentPending } from "./drafts";
 
 const PICK: ScreenPick = {
   kind: "screen", what: "trail", app: { name: "Notes" }, display: { width: 1440, height: 900 }, point: { x: 140, y: 212 },
@@ -67,7 +68,9 @@ describe("Show and tell captures in the app's own message box", () => {
     const [chip] = browserPicksFor("t-1");
     expect(chip).toMatchObject({ kind: "screen", what: "trail", app: { name: "Notes" } });
     expect(chip!.picture).toMatch(/^Notes-[\w-]+-7\.jpg$/);
+    expect(isDraftAttachmentPending("bot:scout:t-1"), "Send waits for the picture").toBe(true);
     await answer({ kind: "picture", value: { id: 7, bytes: new Uint8Array([1, 2, 3]), width: 10, height: 10 } });
+    expect(isDraftAttachmentPending("bot:scout:t-1"), "and stops waiting once it is in").toBe(false);
     expect(offered.map((file) => [file.name, file.type])).toEqual([[chip!.picture, "image/jpeg"]]);
     expect(takeAllPointed("t-1", [{ kind: "image", name: chip!.picture }])?.pointed).toEqual([{ ...PICK, picture: chip!.picture }]);
   });
@@ -107,6 +110,7 @@ describe("Show and tell captures in the app's own message box", () => {
     await answer(capture(11, { ...PICK, what: "spot", path: undefined }));
     await answer({ kind: "picture", value: { id: 11, error: "no-access" } });
     expect(offered).toEqual([]);
+    expect(isDraftAttachmentPending("bot:scout:t-5")).toBe(false);
     expect(takeAllPointed("t-5", [])?.pointed[0]).not.toHaveProperty("picture");
   });
 

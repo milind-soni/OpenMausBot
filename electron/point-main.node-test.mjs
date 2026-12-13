@@ -701,3 +701,14 @@ test("a renderer acknowledgement never releases a newer capture still in transit
   assert.deepEqual(card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id), [2]);
   h.point.close();
 });
+
+test("the reload buffer keeps only the newest 32 captures the popup has not released", async () => {
+  const h = harness(); h.point.start(); await settle();
+  const card = h.card(); card.webContents.emit("did-finish-load");
+  for (let id = 1; id <= 40; id += 1) h.helper().say({ ...CAPTURE, id });
+  card.webContents.sent.length = 0;
+  card.webContents.emit("did-start-loading"); card.webContents.emit("did-finish-load");
+  const replayed = card.webContents.sent.filter(([channel]) => channel === "point-card:capture").map(([, value]) => value.id);
+  assert.deepEqual(replayed, Array.from({ length: 32 }, (_, index) => index + 9));
+  h.point.close();
+});
