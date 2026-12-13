@@ -2213,7 +2213,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const routine = stateRef.current.routines.find((candidate) => candidate.id === action.routineId);
           if (!routine) return [];
           const ids = new Set([routine.botId]);
-          if (routine.target === "room-goal" && routine.groupId) {
+          if (routine.target !== "bot" && routine.groupId) {
             const group = stateRef.current.groups.find((candidate) => candidate.id === routine.groupId);
             for (const memberId of group?.memberIds ?? []) ids.add(memberId);
           }

@@ -23,7 +23,7 @@ const SKILL: WorkspaceSkillItem = {
   importedAt: "2026-12-11T00:00:00.000Z", plugin: { name: "release-kit" },
 };
 const REVIEW: PluginReview = {
-  name: "other-kit", description: "", digest: "d", installed: false, notAdded: [],
+  name: "other-kit", description: "", digest: "d", installed: false, notAdded: [], commands: [],
   skills: [{ name: "tagger", description: "Tags", scripts: 0, warnings: [] }],
 };
 

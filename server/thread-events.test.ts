@@ -1,9 +1,21 @@
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readThreadEvents } from "./thread-events.ts";
+const readSync = vi.hoisted(() => ({ at: [] as number[] }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readSync: (fd: number, buffer: Buffer, offset: number, length: number, position: number | null) => {
+      readSync.at.push(typeof position === "number" ? position : fd);
+      return actual.readSync(fd, buffer, offset, length, position);
+    },
+  };
+});
+
+import { readRecentLines, readThreadEvents } from "./thread-events.ts";
 
 const dirs: string[] = [];
 function tmp() {
@@ -259,5 +271,43 @@ describe("readThreadEvents", () => {
     const eventsDir = tmp();
     const nativeDir = tmp();
     expect(() => readThreadEvents({ eventsDir, nativeDir, threadId: "../bots" })).toThrow(/thread id/);
+  });
+});
+
+describe("readRecentLines", () => {
+  /** A 9 MB log: beyond MAX_TAIL_BYTES, so a tail-only read never reaches position 0, but the whole-file
+   * count scan does. */
+  const bigLog = () => {
+    const pad = "x".repeat(6_000);
+    const rows = Array.from({ length: 1_500 }, (_, i) =>
+      line(runtime({ eventId: `e${i}`, createdAt: "2026-08-17T10:00:00.000Z", type: "turn.started", text: pad })));
+    rows.push(line(runtime({ eventId: "latest", createdAt: "2026-08-17T10:00:01.000Z", type: "turn.started" })));
+    return rows.join("");
+  };
+
+  it("reads just the tail for a caller that wants no totals", () => {
+    const eventsDir = tmp();
+    const file = join(eventsDir, "t1.ndjson");
+    writeFileSync(file, bigLog());
+    readSync.at.length = 0;
+    const wanted = readRecentLines(file, 300, (value): value is Record<string, unknown> => typeof value === "object" && value !== null, { total: false });
+    expect(wanted.total).toBe(0);
+    expect(wanted.lines.at(-1)).toMatchObject({ eventId: "latest" });
+    expect(wanted.lines).toHaveLength(300);
+    // Every read stayed inside the tail budget: the whole-file count scan never ran.
+    expect(readSync.at.every((position) => position >= 0 && readSync.at.length > 0)).toBe(true);
+    expect(readSync.at).not.toContain(0);
+  });
+
+  it("keeps exact totals for a caller that asks for them", () => {
+    const eventsDir = tmp();
+    const file = join(eventsDir, "t1.ndjson");
+    writeFileSync(file, bigLog());
+    readSync.at.length = 0;
+    const wanted = readRecentLines(file, 300, (value): value is Record<string, unknown> => typeof value === "object" && value !== null);
+    expect(wanted.total).toBe(1_501);
+    expect(wanted.lines.at(-1)).toMatchObject({ eventId: "latest" });
+    // The count scan reads the whole file, position 0 included.
+    expect(readSync.at).toContain(0);
   });
 });

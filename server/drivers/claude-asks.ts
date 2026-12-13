@@ -127,7 +127,8 @@ export function claudeCanUseTool(asks: ClaudeAsks): CanUseTool {
       // `npm test` is not a yes to every command, and a later command still opens a card with its own checks.
       // Claude, not OpenMausBot, remembers the allow.
       const rules: PermissionUpdate[] = [
-        ...(options.suggestions ?? []),
+        // The CLI may suggest saving a rule to a settings file; the button says "for this session", so it stays there.
+        ...(options.suggestions ?? []).map((update) => ({ ...update, destination: "session" as const })),
         ...(SHELL_TOOLS.has(toolName) ? [] : [{ type: "addRules", rules: [{ toolName }], behavior: "allow", destination: "session" } satisfies PermissionUpdate]),
       ];
       const updatedPermissions: PermissionUpdate[] | undefined = answer.always && rules.length ? rules : undefined;
