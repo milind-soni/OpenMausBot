@@ -146,7 +146,6 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return null;
   };
 
-  /** The same answer for a dry run: a hold that has run out counts as none, and stays kept and unsaved. */
   const modelHeldReadOnly = (selection: ModelSelection): ModelHold | null => {
     const held = heldModels.get(modelKey(selection));
     return held && held.until > now() ? held : null;
@@ -232,7 +231,6 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return { backups: out, skipped: left };
   }
 
-  /** The same backups a turn would weigh, for a dry run: nothing expired is cleared or saved. */
   function previewBackups(botId: string, from: ModelSelection, scope: TakeoverScope = "engine", approval?: ApprovalMode, chosen?: readonly ModelSelection[]): { backups: ModelSelection[]; skipped: SkippedBackup[] } {
     return weighBackups(botId, from, scope, approval, chosen, true);
   }

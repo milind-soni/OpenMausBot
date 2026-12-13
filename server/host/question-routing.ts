@@ -92,11 +92,9 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return requester?.botId === senderId && !requester.groupId && !ENDED.has(requester.status);
   };
 
-  /** The work a message names in its own `threadId`: handed on by its sender, not sent this turn, and reachable from the sender's conversation. */
   const ownWork = (input: { sender: BotRecord; senderThreadId: string; threadId?: string; sentThisTurn?: ReadonlySet<string> }, node: HandoffView | undefined): node is HandoffView =>
     node !== undefined && node.threadId === input.threadId && !input.sentThisTurn?.has(node.id) && handedOnBy(node, input.sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
 
-  /** The waiting question a message would answer instead of becoming new work, or undefined when it goes into none. */
   function relayedTo(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; answers?: string;
     threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string> }): Waiting | undefined {
     const waiting = waitingOn(input.target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
@@ -105,11 +103,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
         ?? waiting.find((one) => ownWork(input, one.node) && (one.card !== undefined || !one.node.cards?.length));
   }
 
-  /** A question in words only the person can answer; a wait on a card (a sign-in) is still settled from elsewhere. */
   const onlyPersonAnswers = (pick: Waiting): boolean => personOnly(pick.question) && !pick.node?.cards?.length;
 
-  /** Read-only: the question a message would answer instead of becoming new work, or undefined when it goes into none, or
-   * into a question in words only the person can answer. */
   function answersInstead(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; answers?: string;
     threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string> }): { threadId: string; question: string } | undefined {
     const pick = relayedTo(input);
