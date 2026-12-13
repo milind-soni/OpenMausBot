@@ -34,10 +34,14 @@ import { READ_AFTER_MS } from "./use-inbox-hold";
 let root: Root;
 let focused = true;
 const reporter = { id: "reporter", name: "Reporter", color: "orange", threadId: "rep-main", tasks: [{ threadId: "rep-daily", title: "Daily digest", createdAt: 0 }] } as unknown as Bot;
-const mount = (child: ReactElement) => act(async () => {
+const render = (state: AppState, child: ReactElement) => act(async () => {
   root.render(createElement(StoreContext.Provider,
-    { value: { state: { ...initialState, bots: [reporter] } as AppState, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
+    { value: { state, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, child));
 });
+const mount = (child: ReactElement) => render({ ...initialState, bots: [reporter] } as AppState, child);
+/** The store as it stands after the person moved: `chat` is the conversation open in the main window. */
+const mountIn = (chat: string, child: ReactElement) =>
+  render({ ...initialState, activeView: "chat", selectedId: reporter.id, bots: [{ ...reporter, threadId: chat }] } as AppState, child);
 const click = (selector: string) => act(async () => { document.querySelector<HTMLElement>(selector)!.click(); });
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const shown = (view: InboxView) => { server.view = view; setInboxView(view); };
@@ -108,6 +112,37 @@ describe("reading a line in the inbox", () => {
     expect(document.querySelector("[data-inbox-marked]"), "the note goes with the pick").toBeNull();
     await click('[aria-label="Back to the list"]');
     expect(listed()).toEqual(before.filter((id) => id !== reportRow.id));
+  });
+
+  it("lets a read finished line go once the person leaves the chat it opened, and not before", async () => {
+    setAdvancedMode(true);
+    openInbox();
+    const panel = createElement(InboxPanel);
+    await mountIn("rep-main", panel);
+    const before = listed();
+    await click(`[data-inbox-row="${reportRow.id}"] button`);
+    await mountIn(reportRow.origin!.threadId, panel);
+    await wait(READ_AFTER_MS);
+    expect(currentInbox()!.rows.find((row) => row.id === reportRow.id)!.tab, "the server settled it").toBe("done");
+    expect(listed(), "nothing moves while its chat is open").toEqual(before);
+
+    await mountIn("rep-main", panel);
+    expect(listed(), "leaving that chat lets it go to Done").toEqual(before.filter((id) => id !== reportRow.id));
+    expect(document.querySelector("[data-inbox-done-toggle] .tabular-nums")?.textContent).toBe("2");
+  });
+
+  it("lets a read finished line go when the reading pane it was open in closes", async () => {
+    setAdvancedMode(true);
+    const replied = { ...reportRow, replies: true as const };
+    shown(inboxView([approvalRow, questionRow, messageRow, replied]));
+    openInbox();
+    await mount(createElement(InboxPanel));
+    const before = listed();
+    await click(`[data-inbox-row="${replied.id}"] button`);
+    await wait(READ_AFTER_MS);
+    expect(currentInbox()!.rows.find((row) => row.id === replied.id)!.tab).toBe("done");
+    await click('[aria-label="Back to the list"]');
+    expect(listed()).toEqual(before.filter((id) => id !== replied.id));
   });
 
   it("says so, with the same Undo, when opening its conversation read the line first", async () => {
