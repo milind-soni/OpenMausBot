@@ -6,7 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
-import { fromPageOf, installPlacePage, isPlacePage, menuPage, pageOf, pageSize, pageToWindow, placePage, placePageIsLocal, placeWindow, windowOf } from "./place-page.mjs";
+import { EventEmitter } from "node:events";
+import { BLANK_PAGE_PREFERENCES, PAGE_VIEW_SWITCH, fromPageOf, installPlacePage, isPlacePage, menuPage, pageOf, pageSize, pageToWindow, pageViewWanted, placePage, placePageIn, placePageIsLocal, placeWindow, placeWindowPreferences, windowOf } from "./place-page.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -38,8 +39,8 @@ const OWN_PAGES = {
   "local-app-windows.mjs": { "win": 6 },
   // The lending activity window.
   "lending-activity-window.mjs": { "opened": 2, "win": 1 },
-  // Launch timing marks every window as it is made, before a page is placed in it, by the first page it loads. When the
-  // place page has a view of its own this has to time that view's page too; until then the window's page is that page.
+  // Launch timing marks every window as it is made, before a page is placed in it, by the first page it loads; a place
+  // page in a view of its own is handed to it by main (watchPage), never read from the window.
   "launch-record.mjs": { "win": 1 },
 };
 // Sizes of the whole window's content area, where the window itself is meant, not the page's area (use pageSize).
@@ -158,7 +159,7 @@ const fakeWindow = (page = fakePage()) => {
   return win;
 };
 
-test("today the place's page is the place window's own page, and nothing once that window is gone", () => {
+test("without a page view the place's page is the place window's own page, and nothing once that window is gone", () => {
   const win = fakeWindow();
   let current = null;
   installPlacePage({ window: () => current });
@@ -218,7 +219,7 @@ test("whether the place's page shows this computer's server, closed when there i
   }
 });
 
-test("today the page fills the window's content area: its size and its coordinates are the window's", () => {
+test("without a page view the page fills the window's content area: its size and its coordinates are the window's", () => {
   const win = fakeWindow();
   assert.deepEqual(pageSize(win), [900, 700]);
   const bounds = { x: 10, y: 40, width: 300, height: 200 };
@@ -269,5 +270,165 @@ test("main's window controls and skin act on the sender's own window, and on non
   call("desktop:skin", page, "x");
   call("desktop:skin", otherPage, "y");
   assert.deepEqual(acts, [["minimize", "other"], ["background", "main", "#123456"], ["rail-skin", "x"], ["background", "other", "#123456"]]);
+  installPlacePage({ window: () => null });
+});
+
+// Behind the internal switch the place's page is a child view's that fills the window; the window's own page is blank.
+const PAGE_PREFERENCES = Object.freeze({ contextIsolation: true, preload: "/app/electron/preload.cjs", additionalArguments: ["--omb-app-version=1.0.0"] });
+const eventPage = (url = "http://127.0.0.1:9/") => {
+  const page = Object.assign(new EventEmitter(), { mainFrame: { url }, getURL: () => url, destroyed: false, focuses: 0, closes: [] });
+  page.isDestroyed = () => page.destroyed;
+  page.focus = () => { page.focuses += 1; };
+  page.close = (options) => { page.closes.push(options); };
+  return page;
+};
+const viewWindow = () => {
+  const win = Object.assign(new EventEmitter(), { destroyed: false, size: [900, 700], children: [] });
+  win.isDestroyed = () => win.destroyed;
+  win.getContentSize = () => [...win.size];
+  win.webContents = eventPage("about:blank");
+  win.contentView = { addChildView: (view, index) => win.children.splice(index ?? win.children.length, 0, view) };
+  return win;
+};
+const viewMaker = () => {
+  const made = [];
+  const createView = (options) => {
+    const view = { options, webContents: eventPage(), bounds: null, background: null };
+    view.setBounds = (bounds) => { view.bounds = bounds; };
+    view.setBackgroundColor = (color) => { view.background = color; };
+    made.push(view);
+    return view;
+  };
+  return { made, createView };
+};
+
+test("the switch is read from the launch's command line only, and is off without it", () => {
+  assert.equal(PAGE_VIEW_SWITCH, "omb-place-page-view");
+  assert.equal(pageViewWanted({ hasSwitch: (name) => name === "omb-place-page-view" }), true);
+  assert.equal(pageViewWanted({ hasSwitch: () => false }), false);
+  assert.equal(pageViewWanted(undefined), false);
+  assert.equal(pageViewWanted({}), false);
+});
+
+test("with the switch off the window is made exactly as before and no view is made", () => {
+  const win = viewWindow();
+  installPlacePage({ window: () => win });
+  assert.equal(placeWindowPreferences(PAGE_PREFERENCES), PAGE_PREFERENCES, "the very same preferences object");
+  assert.equal(placePageIn(win, PAGE_PREFERENCES), null);
+  assert.deepEqual(win.children, []);
+  assert.equal(win.listenerCount("resize") + win.listenerCount("focus") + win.listenerCount("closed"), 0);
+  assert.equal(win.webContents.listenerCount("will-navigate"), 0);
+  assert.equal(pageOf(win), win.webContents);
+  assert.equal(placePage(), win.webContents);
+  installPlacePage({ window: () => null });
+});
+
+test("with the switch on the place's page is a view's that fills the window, under every other view; the window's page is blank", () => {
+  const win = viewWindow(), rail = { rail: true };
+  win.children.push(rail);
+  const { made, createView } = viewMaker();
+  installPlacePage({ window: () => win, createView, BrowserWindow: { fromWebContents: (contents) => (contents === made[0]?.webContents || contents === win.webContents ? win : null) } });
+  assert.deepEqual(placeWindowPreferences(PAGE_PREFERENCES), BLANK_PAGE_PREFERENCES);
+  assert.equal(BLANK_PAGE_PREFERENCES.preload, undefined, "the window's own page has no preload");
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  assert.equal(made.length, 1);
+  const [view] = made;
+  assert.equal(page, view.webContents);
+  assert.deepEqual(view.options, { webPreferences: PAGE_PREFERENCES }, "the page keeps the preload and arguments the window's page had");
+  assert.deepEqual(win.children, [view, rail], "lowest of the window's views");
+  assert.equal(view.background, "#00000000");
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 900, height: 700 });
+  assert.equal(pageOf(win), page);
+  assert.equal(placePage(), page);
+  assert.equal(isPlacePage(page), true);
+  assert.equal(isPlacePage(win.webContents), false);
+  assert.equal(windowOf(page), win);
+  assert.equal(fromPageOf({ sender: page, senderFrame: page.mainFrame }, win), true);
+  assert.equal(fromPageOf({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, win), false, "the blank page is not the place's");
+  assert.deepEqual(pageSize(win), [900, 700]);
+  assert.deepEqual(pageToWindow(win, { x: 10, y: 40, width: 300, height: 200 }), { x: 10, y: 40, width: 300, height: 200 });
+  installPlacePage({ window: () => null });
+});
+
+test("main lays the page view out again as the window resizes, maximises, restores or goes full screen", () => {
+  const win = viewWindow();
+  const { made, createView } = viewMaker();
+  installPlacePage({ window: () => win, createView });
+  placePageIn(win, PAGE_PREFERENCES);
+  const [view] = made;
+  const sizes = { resize: [840, 620], maximize: [1440, 875], unmaximize: [1000, 760], restore: [1001, 761], "enter-full-screen": [1512, 982], "leave-full-screen": [1000, 700], "enter-html-full-screen": [1512, 982], "leave-html-full-screen": [990, 690] };
+  for (const [event, size] of Object.entries(sizes)) {
+    win.size = size;
+    win.emit(event);
+    assert.deepEqual(view.bounds, { x: 0, y: 0, width: size[0], height: size[1] }, event);
+    assert.deepEqual(pageSize(win), size, event);
+  }
+  win.destroyed = true;
+  win.size = [1, 1];
+  win.emit("resize");
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 990, height: 690 }, "a destroyed window lays out nothing");
+  installPlacePage({ window: () => null });
+});
+
+test("the page view takes the keyboard when the window gains focus and no other view of it has it", () => {
+  const win = viewWindow(), other = eventPage();
+  let focused = null;
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView, webContents: { getFocusedWebContents: () => focused, getAllWebContents: () => [] } });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  win.emit("focus");
+  assert.equal(page.focuses, 1, "nothing focused");
+  focused = win.webContents;
+  win.emit("focus");
+  assert.equal(page.focuses, 2, "Electron gave it to the window's own blank page");
+  focused = other;
+  win.emit("focus");
+  assert.equal(page.focuses, 2, "the rail's sheet or a pane keeps it");
+  focused = page;
+  win.emit("focus");
+  assert.equal(page.focuses, 2);
+  focused = null;
+  page.destroyed = true;
+  win.emit("focus");
+  assert.equal(page.focuses, 2);
+  installPlacePage({ window: () => null });
+});
+
+test("a View menu command from the window's blank page acts on the place's page", () => {
+  const win = viewWindow(), stray = eventPage();
+  let focused = null;
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView, BrowserWindow: { fromWebContents: (contents) => (contents === stray ? null : win) },
+    webContents: { getFocusedWebContents: () => focused, getAllWebContents: () => [] } });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  focused = win.webContents;
+  assert.equal(menuPage(), page);
+  assert.equal(menuPage(false), page);
+  focused = page;
+  assert.equal(menuPage(), page);
+  focused = stray;
+  assert.equal(menuPage(), stray);
+  installPlacePage({ window: () => null });
+});
+
+test("nothing loads in the window's own page, and the page view closes with the window after its unload", () => {
+  const win = viewWindow();
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  let prevented = false;
+  win.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, "https://example.test/");
+  assert.equal(prevented, true);
+  assert.deepEqual(page.closes, []);
+  win.emit("closed");
+  assert.deepEqual(page.closes, [{ waitForBeforeUnload: true }]);
+  let kept = true;
+  page.emit("will-prevent-unload", { preventDefault: () => { kept = false; } });
+  assert.equal(kept, false, "a page that would stay is unloaded anyway: its window is gone");
+  const gone = viewWindow();
+  const gonePage = placePageIn(gone, PAGE_PREFERENCES);
+  gonePage.destroyed = true;
+  gone.emit("closed");
+  assert.deepEqual(gonePage.closes, []);
   installPlacePage({ window: () => null });
 });
