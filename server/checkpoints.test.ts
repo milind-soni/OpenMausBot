@@ -1165,8 +1165,11 @@ describe("keep and putBack", () => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "one");
     const hash = await snapshot(bot, cwd, "turn");
-    let free!: () => void;
-    const held = serialize(shadowOf(bot, cwd), () => new Promise<void>((resolve) => { free = resolve; }));
+    let free!: () => void, started!: () => void;
+    const holding = new Promise<void>((resolve) => { started = resolve; });
+    const held = serialize(shadowOf(bot, cwd), () => new Promise<void>((resolve) => { free = resolve; started(); }));
+    // The shadow's queue may still be finishing the snapshot: the hold must have begun before keep waits behind it.
+    await holding;
     expect(await keep(bot, cwd, "turn-1", hash!, Date.now, 50)).toBe(false);
     free();
     await held;
