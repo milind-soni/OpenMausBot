@@ -163,7 +163,7 @@ describe("CalDAV writes", () => {
       put = () => ({ status: 412, body: "" });
       await expect(add()).rejects.toMatchObject({ code: "changed", message: expect.stringContaining("already in the calendar") });
       put = () => ({ status: 303, body: "", location: `${origin}/moved` });
-      await expect(add()).rejects.toMatchObject({ code: "server", message: expect.stringContaining("nothing was written") });
+      await expect(add()).rejects.toMatchObject({ code: "server", message: expect.stringContaining("may or may not have been saved") });
       const offline = createCalDavClient(LOGIN, { ...local(origin), send: async (request, redirects) => (request.method === "PUT" ? Promise.reject(new Error("socket hang up")) : local(origin).send!(request, redirects)) });
       const offlineHome = await offline.homeOf();
       await expect(offline.createEvent(offlineHome, "/1234/calendars/home/", { title: "x", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW)).rejects.toMatchObject({ code: "unreachable", message: expect.stringContaining("may have been saved") });

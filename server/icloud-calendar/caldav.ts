@@ -98,7 +98,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
       answer = await send({ url: url.href, method, headers: { authorization, ...headers }, body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, follow);
     } catch (error) {
       if (signal?.aborted) throw error;
-      if (movedTo) throw new CalDavError("server", "The iCloud calendar server sent the event elsewhere instead of saving it, so nothing was written. List the events, then try again.");
+      if (movedTo) throw new CalDavError("server", "The iCloud calendar server answered with a redirect, so the event may or may not have been saved. List the events before trying again.");
       const reason = timeout.aborted ? "it didn't answer in 30 seconds" : error instanceof Error ? error.message : String(error);
       throw new CalDavError("unreachable", `Couldn't reach the iCloud calendar server: ${reason}`);
     }
