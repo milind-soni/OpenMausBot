@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CalDavError, createCalDavClient, isICloudAddress } from "./caldav.ts";
-import { close, fakeServer, found, icloud, LOGIN, local, multistatus } from "./testing/fake-caldav.ts";
+import { type Answer, close, fakeServer, found, icloud, LOGIN, local, multistatus, storing } from "./testing/fake-caldav.ts";
 
 describe("CalDAV client", () => {
   it("finds the account's event calendars through its principal and calendar home", async () => {
@@ -126,5 +126,74 @@ describe("isICloudAddress", () => {
     expect(isICloudAddress(new URL("http://caldav.icloud.com/"))).toBe(false);
     expect(isICloudAddress(new URL("https://evil-icloud.com/"))).toBe(false);
     expect(isICloudAddress(new URL("https://caldav.icloud.com.example.net/"))).toBe(false);
+  });
+});
+
+describe("CalDAV writes", () => {
+  const NOW = new Date("2026-12-14T03:00:00Z");
+
+  it("adds an event only as new, under its own uid, as text/calendar", async () => {
+    const fake = storing(() => origin);
+    const { server, origin, seen } = await fakeServer(fake.answer);
+    try {
+      const client = createCalDavClient(LOGIN, local(origin));
+      const home = await client.homeOf();
+      const event = await client.createEvent(home, "/1234/calendars/home/", { title: "Lunch", start: { instant: new Date("2026-12-15T07:00:00Z") }, end: { instant: new Date("2026-12-15T08:00:00Z") } }, NOW);
+      expect(event).toMatchObject({ title: "Lunch", start: { dateTime: "2026-12-15T07:00:00Z" } });
+      const put = seen.at(-1)!;
+      expect([put.method, put.path, put.headers["if-none-match"], put.headers["content-type"]]).toEqual(["PUT", `/1234/calendars/home/${event.uid}.ics`, "*", "text/calendar; charset=utf-8"]);
+      expect(event.uid).toMatch(/^[0-9A-F-]{36}$/u);
+      for (const id of ["/1234/calendars/", "/1234/calendars/home/x/"]) await expect(client.createEvent(home, id, { title: "x", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW)).rejects.toThrow("isn't one of this account's calendars");
+      await expect(client.createEvent(home, "/elsewhere/", { title: "x", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW)).rejects.toThrow("isn't one of this account's calendars");
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("tells a calendar that can't be written from a refused password, and says a timed-out add may be saved", async () => {
+    const fake = storing(() => origin);
+    let put: (() => Answer) | undefined;
+    const { server, origin } = await fakeServer((request) => (request.method === "PUT" && put ? put() : fake.answer(request)));
+    try {
+      const client = createCalDavClient(LOGIN, local(origin));
+      const home = await client.homeOf();
+      const add = () => client.createEvent(home, "/1234/calendars/home/", { title: "x", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW);
+      put = () => ({ status: 403, body: "" });
+      await expect(add()).rejects.toMatchObject({ code: "server", message: expect.stringContaining("read-only") });
+      put = () => ({ status: 412, body: "" });
+      await expect(add()).rejects.toMatchObject({ code: "changed", message: expect.stringContaining("already in the calendar") });
+      const offline = createCalDavClient(LOGIN, { ...local(origin), send: async (request, redirects) => (request.method === "PUT" ? Promise.reject(new Error("socket hang up")) : local(origin).send!(request, redirects)) });
+      const offlineHome = await offline.homeOf();
+      await expect(offline.createEvent(offlineHome, "/1234/calendars/home/", { title: "x", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW)).rejects.toMatchObject({ code: "unreachable", message: expect.stringContaining("may have been saved") });
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("changes an event over the version it read, and says so when it changed in between", async () => {
+    const fake = storing(() => origin);
+    let beforePut: ((path: string) => void) | undefined;
+    const { server, origin, seen } = await fakeServer((request) => {
+      if (request.method === "PUT") beforePut?.(request.path);
+      return fake.answer(request);
+    });
+    try {
+      const client = createCalDavClient(LOGIN, local(origin));
+      const home = await client.homeOf();
+      const { uid } = await client.createEvent(home, "/1234/calendars/home/", { title: "Lunch", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW);
+      const changed = await client.updateEvent(home, "/1234/calendars/home/", uid, { title: "Team lunch" }, NOW);
+      expect(changed).toMatchObject({ uid, title: "Team lunch", start: { date: "2026-12-15" } });
+      const [find, put] = seen.slice(-2);
+      expect(find!.body).toContain(`<c:prop-filter name="UID"><c:text-match collation="i;octet">${uid}</c:text-match></c:prop-filter>`);
+      expect([put!.method, put!.headers["if-match"]]).toEqual(["PUT", '"1"']);
+
+      // Someone else saves the event between the read and the write.
+      beforePut = (path) => fake.stored.set(path, { ...fake.stored.get(path)!, etag: '"99"' });
+      await expect(client.updateEvent(home, "/1234/calendars/home/", uid, { title: "Again" }, NOW)).rejects.toMatchObject({ code: "changed" });
+      beforePut = undefined;
+      await expect(client.updateEvent(home, "/1234/calendars/home/", "NOPE", { title: "x" }, NOW)).rejects.toMatchObject({ code: "changed", message: expect.stringContaining("no event with uid NOPE") });
+    } finally {
+      await close(server);
+    }
   });
 });

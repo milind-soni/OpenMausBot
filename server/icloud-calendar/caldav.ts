@@ -1,16 +1,18 @@
 // Talks CalDAV (RFC 4791) to iCloud: finds the account's calendars (its principal, then its calendar home, then the
-// calendars there) and reads the events in a time range. The Apple ID and app-specific password go only to https
+// calendars there), reads the events in a time range, and adds or changes an event. The Apple ID and app-specific password go only to https
 // addresses on icloud.com; every request reaches public addresses only (publicFetch).
+import { randomUUID } from "node:crypto";
 import { publicFetch } from "../host/routine-script-fetch.ts";
-import { type ICalEvent, parseEvents } from "./ical.ts";
-import { childNamed, childrenNamed, parseXml, type XmlNode } from "./xml.ts";
+import { editEvent, type ICalChanges, type ICalEvent, type ICalNewEvent, parseEvents, utcStamp, writeEvent } from "./ical.ts";
+import { childNamed, childrenNamed, encodeXml, parseXml, type XmlNode } from "./xml.ts";
 
 export const ICLOUD_CALDAV_ORIGIN = "https://caldav.icloud.com";
 const REQUEST_MS = 30_000;
 const ANSWER_BYTES = 8 * 1024 * 1024;
 
-/** `unavailable`: there is no sign-in to use, so nothing was asked of iCloud. */
-export type CalDavErrorCode = "signin" | "unreachable" | "server" | "unavailable";
+/** `unavailable`: there is no sign-in to use, so nothing was asked of iCloud. `changed`: the event can't be written as
+ * asked (it was changed or removed elsewhere, or it repeats), so nothing was written. */
+export type CalDavErrorCode = "signin" | "unreachable" | "server" | "unavailable" | "changed";
 
 export class CalDavError extends Error {
   readonly code: CalDavErrorCode;
@@ -55,8 +57,6 @@ export const isICloudAddress = (url: URL) => url.protocol === "https:" && (url.h
 const DAV = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"';
 const propfind = (props: string) => `<?xml version="1.0" encoding="utf-8"?><d:propfind ${DAV} xmlns:a="http://apple.com/ns/ical/"><d:prop>${props}</d:prop></d:propfind>`;
 
-/** A time as CalDAV's time-range takes it: UTC, to the second. */
-const utc = (time: Date) => time.toISOString().replace(/[-:]/gu, "").replace(/\.\d{3}/u, "");
 
 /** Each `response` in a 207 multistatus: its href and the properties it found (a 200 propstat). */
 function multistatus(body: string): { href: string; props: XmlNode }[] {
@@ -78,6 +78,7 @@ function multistatus(body: string): { href: string; props: XmlNode }[] {
 
 const hrefIn = (props: XmlNode, name: string) => childNamed(childNamed(props, name), "href")?.text.trim();
 const textIn = (props: XmlNode, name: string) => childNamed(props, name)?.text.trim() || undefined;
+const within = (url: URL, base: URL) => url.origin === base.origin && url.pathname.startsWith(base.pathname);
 
 export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
   const trusted = deps.trusted ?? isICloudAddress;
@@ -86,26 +87,62 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
   const redirects = { redirectRefusal: (next: URL) => (trusted(next) ? null : notICloud(next)) };
   const authorization = `Basic ${Buffer.from(`${login.appleId}:${login.password}`).toString("base64")}`;
 
-  async function call(url: URL, method: string, depth: "0" | "1", body: string, signal: AbortSignal | undefined): Promise<{ href: string; props: XmlNode }[]> {
+  async function exchange(url: URL, method: string, headers: Record<string, string>, body: string, signal: AbortSignal | undefined): Promise<{ status: number; body: string }> {
     if (!trusted(url)) throw new CalDavError("server", notICloud(url));
     const timeout = AbortSignal.timeout(REQUEST_MS);
     let answer: { status: number; body: string };
     try {
-      answer = await send({
-        url: url.href,
-        method,
-        headers: { authorization, depth, "content-type": 'application/xml; charset="utf-8"' },
-        body,
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      }, redirects);
+      answer = await send({ url: url.href, method, headers: { authorization, ...headers }, body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, redirects);
     } catch (error) {
       if (signal?.aborted) throw error;
       const reason = timeout.aborted ? "it didn't answer in 30 seconds" : error instanceof Error ? error.message : String(error);
       throw new CalDavError("unreachable", `Couldn't reach the iCloud calendar server: ${reason}`);
     }
-    if (answer.status === 401 || answer.status === 403) throw new CalDavError("signin", "iCloud didn't accept the Apple ID and app-specific password. Make a new app-specific password and connect again.");
+    // A write iCloud refuses is about the calendar (shared read-only, a reminders list), not the password.
+    if (answer.status === 401 || (answer.status === 403 && method !== "PUT")) throw new CalDavError("signin", "iCloud didn't accept the Apple ID and app-specific password. Make a new app-specific password and connect again.");
+    return answer;
+  }
+
+  async function call(url: URL, method: string, depth: "0" | "1", body: string, signal: AbortSignal | undefined): Promise<{ href: string; props: XmlNode }[]> {
+    const answer = await exchange(url, method, { depth, "content-type": 'application/xml; charset="utf-8"' }, body, signal);
     if (answer.status !== 207) throw new CalDavError("server", `The iCloud calendar server answered ${answer.status} to ${method}.`);
     return multistatus(answer.body);
+  }
+
+  /** One of the account's calendars, by the id list_calendars gives: a collection just inside the calendar home. */
+  function calendarUrl(home: URL, calendarId: string): URL {
+    const calendar = new URL(calendarId, home);
+    if (!within(calendar, home) || !/^[^/]+\/?$/u.test(calendar.pathname.slice(home.pathname.length))) throw new CalDavError("server", `${calendarId} isn't one of this account's calendars. Use the id list_calendars gives.`);
+    return calendar;
+  }
+
+  /** Stores an event's whole calendar object: only as new (`If-None-Match: *`), or only over the version read (`If-Match`). */
+  async function put(url: URL, text: string, condition: { "if-none-match": "*" } | { "if-match": string }, signal: AbortSignal | undefined): Promise<void> {
+    let answer: { status: number; body: string };
+    try {
+      answer = await exchange(url, "PUT", { "content-type": "text/calendar; charset=utf-8", ...condition }, text, signal);
+    } catch (error) {
+      if (error instanceof CalDavError && error.code === "unreachable") throw new CalDavError("unreachable", `${error.message}. The event may have been saved anyway: list the events before trying again.`);
+      throw error;
+    }
+    if (answer.status === 412) throw new CalDavError("changed", "if-none-match" in condition ? "An event with this id is already in the calendar, so nothing was written. List the events before adding it again." : "The event changed in the calendar while this was being saved, so nothing was written. List the events again and retry.");
+    if (answer.status === 403) throw new CalDavError("server", "iCloud didn't let this calendar be changed: it may be shared with the person read-only, or hold reminders rather than events.");
+    if (answer.status < 200 || answer.status > 299) throw new CalDavError("server", `The iCloud calendar server answered ${answer.status} to PUT.`);
+  }
+
+  /** The stored calendar object of event `uid`: where it is, its version and its text. */
+  async function findEvent(calendar: URL, uid: string, signal: AbortSignal | undefined): Promise<{ url: URL; etag: string; text: string }> {
+    const query = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${DAV}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="UID"><c:text-match collation="i;octet">${encodeXml(uid)}</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+    // text-match also matches a uid that only contains this one, so each answer is checked.
+    for (const { href, props } of await call(calendar, "REPORT", "1", query, signal)) {
+      const text = childNamed(props, "calendar-data")?.text ?? "";
+      const url = new URL(href, calendar);
+      if (!within(url, calendar) || !parseEvents(text).some((event) => event.uid === uid)) continue;
+      const etag = textIn(props, "getetag");
+      if (!etag) throw new CalDavError("server", "The iCloud calendar server didn't give the event's version, so it wasn't changed.");
+      return { url, etag, text };
+    }
+    throw new CalDavError("changed", `There is no event with uid ${uid} in this calendar any more. List the events again.`);
   }
 
   async function homeOf(signal?: AbortSignal): Promise<URL> {
@@ -141,14 +178,31 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
   /** The events in one calendar that happen at least partly between `from` and `to`. A repeating event comes once, with its
    * rule, when any of its repeats falls in the range. */
   async function listEvents(home: URL, calendarId: string, from: Date, to: Date, signal?: AbortSignal): Promise<ICalEvent[]> {
-    const calendar = new URL(calendarId, home);
-    if (calendar.origin !== home.origin || !calendar.pathname.startsWith(home.pathname)) throw new CalDavError("server", `${calendarId} isn't one of this account's calendars. Use the id list_calendars gives.`);
-    const query = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${DAV}><d:prop><d:getetag/><c:calendar-data><c:limit-recurrence-set start="${utc(from)}" end="${utc(to)}"/></c:calendar-data></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${utc(from)}" end="${utc(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+    const calendar = calendarUrl(home, calendarId);
+    const query = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${DAV}><d:prop><d:getetag/><c:calendar-data><c:limit-recurrence-set start="${utcStamp(from)}" end="${utcStamp(to)}"/></c:calendar-data></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${utcStamp(from)}" end="${utcStamp(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
     const found = await call(calendar, "REPORT", "1", query, signal);
     return found.flatMap(({ props }) => parseEvents(childNamed(props, "calendar-data")?.text ?? ""));
   }
 
-  return { homeOf, listCalendars, listEvents };
+  /** Adds an event to one calendar and gives it as stored. */
+  async function createEvent(home: URL, calendarId: string, event: ICalNewEvent, now: Date, signal?: AbortSignal): Promise<ICalEvent> {
+    const calendar = calendarUrl(home, calendarId);
+    const uid = randomUUID().toUpperCase();
+    const text = writeEvent(uid, event, now);
+    await put(new URL(`${calendar.pathname.replace(/\/?$/u, "/")}${uid}.ics`, calendar), text, { "if-none-match": "*" }, signal);
+    return parseEvents(text)[0]!;
+  }
+
+  /** Changes an event (the whole series when it repeats), only if nobody changed it since it was read, and gives it as stored. */
+  async function updateEvent(home: URL, calendarId: string, uid: string, changes: ICalChanges, now: Date, signal?: AbortSignal): Promise<ICalEvent | { uid: string }> {
+    const stored = await findEvent(calendarUrl(home, calendarId), uid, signal);
+    const edited = editEvent(stored.text, uid, changes, now);
+    if ("problem" in edited) throw new CalDavError("changed", edited.problem);
+    await put(stored.url, edited.text, { "if-match": stored.etag }, signal);
+    return parseEvents(edited.text).find((event) => event.uid === uid && !event.replaces) ?? { uid };
+  }
+
+  return { homeOf, listCalendars, listEvents, createEvent, updateEvent };
 }
 
 export type CalDavClient = ReturnType<typeof createCalDavClient>;
