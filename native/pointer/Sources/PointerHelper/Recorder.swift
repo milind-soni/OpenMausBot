@@ -20,7 +20,7 @@ final class Recorder {
     private(set) var isRecording = false
     private var starting = false
     private var timeline = RecordingTimeline()
-    private let video = ScreenVideo()
+    private var video: ScreenVideo?
     private let pill = RecordingPill()
     private let hits: HitTester
     private var tap: ActionTap?
@@ -30,6 +30,8 @@ final class Recorder {
     private var appWatch: NSObjectProtocol?
     private var safety: Timer?
     private var excluded: Set<CGWindowID> = []
+    /// A start cancelled before its video began is not carried on with.
+    private var generation = 0
 
     init(hits: HitTester) {
         self.hits = hits
@@ -37,15 +39,16 @@ final class Recorder {
 
     var isBusy: Bool { isRecording || starting }
 
-    /// Security: without Screen Recording nothing is asked of ScreenCaptureKit; macOS is asked once, by its own dialog.
+    /// Security: without Screen Recording nothing is asked of ScreenCaptureKit; Electron asks for it the way pictures do.
     func start(directory: URL, stop: String, excluded windows: Set<CGWindowID>) {
         guard !isBusy else { return }
         guard CGPreflightScreenCaptureAccess() else {
-            _ = CGRequestScreenCaptureAccess()
             Pipe.send(.recording(.failed(noAccess: true)))
             return
         }
         starting = true
+        generation += 1
+        let mine = generation
         self.directory = directory
         let screen = Screens.screen(containing: Screens.pointer())
         let displayID = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) } ?? CGMainDisplayID()
@@ -55,10 +58,17 @@ final class Recorder {
         excluded = windows
         let left = windows.union(pill.windowNumber.map { [$0] } ?? [])
         let file = directory.appendingPathComponent("recording.mp4")
-        Task { [weak self] in
-            guard let self else { return }
-            let started = await self.video.start(to: file, display: displayID, excluding: left)
-            await MainActor.run { self.began(started) }
+        let video = ScreenVideo()
+        Task {
+            let started = await video.start(to: file, display: displayID, excluding: left)
+            await MainActor.run { [weak self] in
+                guard let self, mine == self.generation else {
+                    if started { Task { _ = await video.stop() } }
+                    return
+                }
+                self.video = started ? video : nil
+                self.began(started)
+            }
         }
     }
 
@@ -79,7 +89,9 @@ final class Recorder {
         appWatch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let self, self.isRecording, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != getpid() else { return }
             self.refreshPlace()
-            self.timeline.appSwitch(at: CACurrentMediaTime(), place: self.place)
+            let now = CACurrentMediaTime()
+            self.noteSecureFocus(at: now)
+            self.timeline.appSwitch(at: now, place: self.place)
         }
         safety = Timer.scheduledTimer(withTimeInterval: Self.longest, repeats: false) { [weak self] _ in self?.stop() }
         Pipe.send(.recording(.started(at: CACurrentMediaTime())))
@@ -89,13 +101,14 @@ final class Recorder {
         excluded = windows
         guard isRecording else { return }
         let left = windows.union(pill.windowNumber.map { [$0] } ?? [])
-        Task { await video.exclude(left) }
+        Task { [video] in await video?.exclude(left) }
     }
 
     /// A Control-Option hold let go while recording: a moment on the timeline, nothing more.
     func pointed(at point: CGPoint, still: Bool) {
         guard isRecording else { return }
         let time = CACurrentMediaTime()
+        noteSecureFocus(at: time)
         hits.resolve(point) { [weak self] found in
             guard let self, self.isRecording else { return }
             let place = RecordedPlace(app: found?.app?.name ?? self.place.app, window: found?.windowTitle ?? self.place.window)
@@ -109,9 +122,11 @@ final class Recorder {
         timeline.finish()
         let steps = timeline
         let display = self.display
+        let video = self.video
+        self.video = nil
         Task { [weak self] in
             guard let self else { return }
-            let result = await self.video.stop()
+            let result = await video?.stop()
             var frames: [RecordingSummary.Frame] = []
             if let result {
                 frames = await Self.frames(of: steps, from: directory.appendingPathComponent("recording.mp4"), firstFrameAt: result.firstFrameAt, display: display, into: directory)
@@ -127,11 +142,14 @@ final class Recorder {
     }
 
     func cancel() {
-        if starting { starting = false }
+        generation += 1
+        starting = false
         guard isRecording else { pill.hide(); return }
         finishWatching()
         pill.hide()
-        Task { [video] in _ = await video.stop() }
+        let video = self.video
+        self.video = nil
+        Task { _ = await video?.stop() }
     }
 
     private func finishWatching() {
@@ -154,7 +172,10 @@ final class Recorder {
                 refreshPlace()
                 timeline.finish()
                 let place = self.place
+                noteSecureFocus(at: action.time)
                 hits.resolve(action.location) { [weak self] found in
+                    // The click has moved the keys by now: a password field that has them keeps this frame out too.
+                    self?.noteSecureFocus(at: action.time)
                     guard let self, self.isRecording, let found else { return }
                     let at = RecordedPlace(app: found.app?.name ?? place.app, window: found.windowTitle ?? place.window)
                     self.timeline.click(at: action.time, point: action.location, place: at, label: Self.words(found.element), role: found.element?.role)
@@ -168,6 +189,12 @@ final class Recorder {
                 timeline.scroll(at: action.time, point: action.location, place: place, dx: action.dx, dy: action.dy)
             }
         }
+    }
+
+    /// Security: no frame is taken from a moment a password field has the keys.
+    private func noteSecureFocus(at time: Double) {
+        guard isRecording, IsSecureEventInputEnabled() || Self.focusedRole() == "AXSecureTextField" else { return }
+        timeline.secure(at: time)
     }
 
     private func refreshPlace() {

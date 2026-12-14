@@ -78,7 +78,11 @@ export function PointedChips({ threadId, onPictureRemoved }: {
             return (
               <span key={pick.id} data-browser-pick-chip="recording" data-pick-id={pick.id} title={pick.narration ?? label} className={CHIP}>
                 <Film size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
-                {noteButton(pick.id, label, chips.length + index + 1, t("point.recording.steps", { count: pick.steps.length }), undefined)}
+                <button type="button" data-recording-open={pick.id} onClick={() => setEditing(editing === pick.id ? null : pick.id)} aria-expanded={editing === pick.id} className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 text-[12px] font-semibold text-accent-text">{chips.length + index + 1}</span>
+                  <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
+                  <span className="shrink-0 text-[12px] text-ink-tertiary">{t("point.recording.steps", { count: pick.steps.length })}</span>
+                </button>
                 <button type="button" onClick={remove} aria-label={t("chat.preview.removePoint", { label })} className={REMOVE}>
                   <X size={12} />
                 </button>

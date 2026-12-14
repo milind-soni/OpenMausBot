@@ -60,6 +60,15 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(RecordingTimeline.chord(keyCode: 48, characters: "\t", control: true, option: false, shift: true, command: false), "⌃⇧⇥")
     }
 
+    func testAClickDescribedLateStillSitsAtItsTime() {
+        var timeline = RecordingTimeline()
+        timeline.appSwitch(at: 0, place: notes)
+        timeline.key(at: 2, key("a"), place: notes)
+        timeline.finish()
+        timeline.click(at: 1, point: .zero, place: notes, label: "Field", role: "AXTextField")
+        XCTAssertEqual(timeline.steps.map(\.kind), [.app, .click, .type])
+    }
+
     func testStepsAndTextStayWithinWhatASendCarries() {
         var timeline = RecordingTimeline()
         for index in 0..<260 {

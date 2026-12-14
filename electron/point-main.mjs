@@ -152,6 +152,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   const recording = createPointRecording({
     helper: { send: (type, fields) => helper.send(type, fields) }, speech, voice: localVoice, voiceInUse, tmpdir, ownerPid, log, setTimer, clearTimer,
     stop: () => t("native.point.stopRecording"),
+    // Asked as a picture's Allow asks: macOS's own dialog once, then its pane; a grant starts a fresh helper.
+    noScreenAccess: () => { askedScreen = true; helper.send("ask-screen-access"); },
     deliver: (made) => {
       const id = ++captures;
       const at = screen.getCursorScreenPoint?.() ?? { x: 0, y: 0 };

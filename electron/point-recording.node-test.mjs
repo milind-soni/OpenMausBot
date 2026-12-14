@@ -66,6 +66,7 @@ test("a recording's folder is read only for files directly inside it, and frames
 
 /** A recording with a fake Pointer helper, Speech helper and local model. */
 function harness({ mic = "authorized", model = true, busy = false } = {}) {
+  let asked = 0;
   const base = mkdtempSync(join(tmpdir(), "point-recording-run-"));
   const sent = [], started = [], stopped = [], finished = [], delivered = [], heard = [], timers = [];
   const speech = {
@@ -78,7 +79,7 @@ function harness({ mic = "authorized", model = true, busy = false } = {}) {
   const voice = { ref: () => (model ? { model: "whisper-base" } : null), hear: async (file, start, trail, options) => { heard.push({ file, start, options }); rmSync(file, { force: true }); return { text: "first open mail" }; } };
   const recording = createPointRecording({
     helper: { send: (type, fields) => { sent.push({ type, ...fields }); return true; } }, speech, voice, tmpdir: base, ownerPid: 4242,
-    deliver: (made) => delivered.push(made), setTimer: (run, ms) => { timers.push({ run, ms }); return timers.length; }, clearTimer: () => {},
+    deliver: (made) => delivered.push(made), noScreenAccess: () => { asked += 1; }, setTimer: (run, ms) => { timers.push({ run, ms }); return timers.length; }, clearTimer: () => {},
   });
   /** The helper finished: it wrote the video, a frame and the timeline into the folder it was given. */
   const helperFinished = (ok = true) => {
@@ -94,7 +95,7 @@ function harness({ mic = "authorized", model = true, busy = false } = {}) {
     owner.recording({ recorded: options.record, start: 50, seconds: 3 });
     owner.end({ code: 0, reason: "completed" });
   };
-  return { base, sent, started, stopped, finished, delivered, heard, timers, recording, helperFinished, speechFinished, done: () => rmSync(base, { recursive: true, force: true }) };
+  return { asked: () => asked, base, sent, started, stopped, finished, delivered, heard, timers, recording, helperFinished, speechFinished, done: () => rmSync(base, { recursive: true, force: true }) };
 }
 
 test("a triple tap records the screen and the narration; the next one stops both, and one recording arrives with the words heard", async () => {
@@ -214,5 +215,43 @@ test("a finished recording from another folder is ignored", () => {
     h.recording.event({ type: "recorded", directory: elsewhere, ok: true });
     assert.equal(h.delivered.length, 0);
     assert.equal(h.recording.recording(), true);
+  } finally { h.done(); }
+});
+
+test("a narration that never closes, or a helper that never finishes, never leaves the next triple tap stuck", async () => {
+  const h = harness();
+  try {
+    h.recording.toggle();
+    h.recording.event({ type: "recording", state: "started", at: 10 });
+    await tick();
+    h.recording.toggle();
+    h.helperFinished();
+    await tick();
+    assert.equal(h.delivered.length, 0);
+    h.timers.at(-1).run();
+    await tick(); await tick();
+    assert.equal(h.delivered.length, 1);
+    assert.equal(h.delivered[0].pick.narration, undefined);
+    assert.deepEqual(h.stopped, [h.started[0].owner]);
+    assert.equal(h.recording.recording(), false);
+    h.recording.toggle();
+    h.recording.event({ type: "recording", state: "started", at: 20 });
+    await tick();
+    h.recording.toggle();
+    h.timers.at(-1).run();
+    assert.equal(h.recording.recording(), false);
+    assert.deepEqual(readdirSync(h.base), []);
+  } finally { h.done(); }
+});
+
+test("without Screen Recording the app asks for it, as a picture does", () => {
+  const h = harness();
+  try {
+    h.recording.toggle();
+    h.recording.event({ type: "recording", state: "failed", reason: "no-access" });
+    assert.equal(h.asked(), 1);
+    h.recording.toggle();
+    h.recording.event({ type: "recording", state: "failed", reason: "failed" });
+    assert.equal(h.asked(), 1);
   } finally { h.done(); }
 });

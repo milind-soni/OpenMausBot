@@ -241,6 +241,9 @@ export async function takeCapturePicture(picture: PointPictureView): Promise<voi
   } finally { finishCapture(picture.id); }
 }
 
+/** A taken recording's chip, by the recording's number, for the input taking it after all. */
+const takenRecordings = new Map<number, { target: CaptureTarget; chip: string }>();
+
 /** A finished recording lands as one chip in a single bot's message box that can be seen, its frames as the message's
  * pictures and its video kept here to play. Anywhere else it goes to the input. */
 export async function takeRecording(view: PointRecordingView): Promise<boolean> {
@@ -254,6 +257,8 @@ export async function takeRecording(view: PointRecordingView): Promise<boolean> 
     return false;
   }
   if (view.video) keepRecordingVideo(chip.id, view.video);
+  takenRecordings.set(view.id, { target, chip: chip.id });
+  for (const old of [...takenRecordings.keys()].slice(0, -32)) takenRecordings.delete(old);
   const named = new Set(demonstrationPictures(view.pick));
   const files = view.frames.filter((frame) => named.has(frame.name)).map((frame) => new File([new Uint8Array(frame.bytes)], frame.name, { type: "image/jpeg" }));
   if (files.length) {
@@ -269,6 +274,10 @@ function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
   if (message.kind === "picture") void takeCapturePicture(message.value);
   else if (message.kind === "words") takeCaptureWords(message.value);
   else {
+    const recording = takenRecordings.get(message.value.id);
+    takenRecordings.delete(message.value.id);
+    const removed = recording ? removeBrowserPick(recording.target.threadId, recording.chip) : null;
+    if (recording && removed?.kind === "demonstration") for (const name of demonstrationPictures(removed)) removeDraftPicture(recording.target.draftId, name);
     const taken = takenCaptures.get(message.value.id);
     takenCaptures.delete(message.value.id);
     finishCapture(message.value.id);

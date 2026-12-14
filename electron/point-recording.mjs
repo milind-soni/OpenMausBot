@@ -5,15 +5,19 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
-/** shared/demonstration.ts DEMONSTRATION_LIMITS and DEMONSTRATION_MAX_MS (point-recording.test.mjs keeps them equal). */
+/** shared/demonstration.ts DEMONSTRATION_LIMITS and DEMONSTRATION_MAX_MS (point-protocol.test.mjs keeps them equal). */
 export const RECORDING_LIMITS = Object.freeze({ steps: 200, text: 200, app: 80, window: 200, role: 40, narration: 4_000, pictures: 10, duration: 16 * 60_000, coordinate: 100_000 });
 export const RECORDING_MAX_MS = 15 * 60_000;
 const KINDS = new Set(["click", "type", "key", "scroll", "app", "point", "mark"]);
 const FRAME = /^frame-\d{1,3}\.jpg$/;
 const FRAME_MAX_BYTES = 8 * 1024 * 1024;
-/** 15 minutes at the helper's bit rate is about 170 MB. */
-const VIDEO_MAX_BYTES = 400 * 1024 * 1024;
+/** 15 minutes at the helper's bit rate is about 170 MB, which a page takes in a few seconds. */
+const VIDEO_MAX_BYTES = 256 * 1024 * 1024;
 const TIMELINE_MAX_BYTES = 1024 * 1024;
+/** Once the video is in, the narration has this long to close before the recording goes without words. */
+const NARRATION_CLOSE_MS = 5_000;
+/** A stop the helper never answers lets the next triple tap start afresh. */
+const STOP_WAIT_MS = 60_000;
 /** A narration is heard by the local model for at most this long. */
 const HEAR_WAIT_MS = 10 * 60_000;
 const SECURE = "AXSecureTextField";
@@ -99,7 +103,7 @@ export function readRecording(dir, { narration = "", tag = randomBytes(3).toStri
  * (point-main.mjs sweepPictureFolders).
  */
 export function createPointRecording({ helper, speech, voice = null, deliver, voiceInUse = () => false, tmpdir, ownerPid = process.pid, stop: stopWord = () => "Stop",
-  log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, read } = {}) {
+  noScreenAccess = () => {}, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, read } = {}) {
   /** idle, starting, recording, stopping */
   let state = "idle", current = null, number = 0;
 
@@ -145,6 +149,7 @@ export function createPointRecording({ helper, speech, voice = null, deliver, vo
   function settle(session) {
     if (session.settling || !session.finished || (session.narration && !session.narration.ended)) return;
     session.settling = true;
+    clearTimer(session.timer);
     void hear(session).catch(() => "").then((narration) => {
       const made = session.finished.ok ? readRecording(session.dir, { narration, id: session.id, read }) : null;
       try { rmSync(session.dir, { recursive: true, force: true }); } catch {}
@@ -171,6 +176,7 @@ export function createPointRecording({ helper, speech, voice = null, deliver, vo
     if (state !== "recording") return;
     state = "stopping";
     clearTimer(session.timer);
+    session.timer = setTimer(() => { if (current === session && !session.finished) drop("the helper did not finish the recording"); }, STOP_WAIT_MS);
     const narration = session.narration;
     if (narration && !narration.ended) {
       if (narration.started) speech.finish(narration.owner);
@@ -189,7 +195,11 @@ export function createPointRecording({ helper, speech, voice = null, deliver, vo
         const session = current;
         if (event.state === "stop-asked") { stop(); return true; }
         if (!session || state !== "starting") return true;
-        if (event.state === "failed") { drop(event.reason === "no-access" ? "Screen Recording is not allowed" : "the capture did not start"); return true; }
+        if (event.state === "failed") {
+          drop(event.reason === "no-access" ? "Screen Recording is not allowed" : "the capture did not start");
+          if (event.reason === "no-access") noScreenAccess();
+          return true;
+        }
         state = "recording";
         session.timer = setTimer(stop, RECORDING_MAX_MS);
         narrate(session);
@@ -198,8 +208,20 @@ export function createPointRecording({ helper, speech, voice = null, deliver, vo
       if (event.type === "recorded") {
         const session = current;
         if (session && path.resolve(event.directory) === path.resolve(session.dir)) {
+          clearTimer(session.timer);
           session.finished = { ok: event.ok };
-          if (session.narration && !session.narration.ended && !session.narration.started) session.narration.ended = true;
+          const narration = session.narration;
+          if (narration && !narration.ended && !narration.started) narration.ended = true;
+          // speech.mjs: a session something else stopped never says it ended.
+          if (narration && !narration.ended) {
+            session.timer = setTimer(() => {
+              if (narration.ended) return;
+              narration.ended = true;
+              narration.recorded = null;
+              speech.stop(narration.owner);
+              settle(session);
+            }, NARRATION_CLOSE_MS);
+          }
           settle(session);
         }
         return true;

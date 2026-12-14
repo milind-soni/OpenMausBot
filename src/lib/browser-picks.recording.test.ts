@@ -87,6 +87,13 @@ describe("a Show and tell recording in the app's own message box", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:video");
   });
 
+  it("drops its chip when the input took it after all", async () => {
+    await show("r-4");
+    expect(await answer({ kind: "recording", value: VIEW })).toBe(true);
+    await answer({ kind: "drop", value: { id: VIEW.id } });
+    expect(browserPicksFor("r-4")).toEqual([]);
+  });
+
   it("says no when its chip could not be seen, so the recording goes to the input", async () => {
     await show("r-3");
     box = { ...SHOWN, width: 0, height: 0 } as DOMRect;

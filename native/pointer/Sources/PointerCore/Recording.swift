@@ -215,7 +215,9 @@ public struct RecordingTimeline: Sendable {
         kept.text = step.text.map { String($0.prefix(Self.textLimit)) }
         kept.app = step.app.map { String($0.prefix(80)) }
         kept.window = step.window.map { String($0.prefix(200)) }
-        steps.append(kept)
+        // A click is described once accessibility answers, after any key typed meanwhile: steps stay in time order.
+        let at = steps.lastIndex { $0.at <= kept.at }.map { $0 + 1 } ?? 0
+        steps.insert(kept, at: at)
     }
 
     /// The name of a shortcut, as macOS writes it: "⌘S", "⌃⇧Tab". Nil without Command or Control.
