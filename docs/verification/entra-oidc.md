@@ -108,12 +108,17 @@ non-browser requests fail. Recovery uses the same stable issuer/tenant/object
 person key as normal Entra sign-in and never changes OTP or persistent role
 configuration. Revoke the recovery session after repairing normal sign-in.
 
+## Redacted source diagnostics
+
+Durable start and callback diagnostics carry a 12-character base64url HMAC-SHA-256 fingerprint of the same validated source used by flow binding, plus a trusted forwarding-hop count capped at 64. The HMAC key is 32 random, non-secret bytes generated in memory at process startup; it is never persisted, so fingerprints rotate on restart and provide no stable cross-process identifier. Direct clients cannot influence either value with forwarding headers. Raw addresses, forwarding headers and all other request credentials remain excluded from diagnostics.
+
 ## Fake-Entra verification
 
 Run the focused suites from the repository root:
 
 ```sh
 pnpm exec vitest run \
+  server/entra-source-diagnostics.test.ts \
   server/entra-oidc-config.test.ts server/entra-oidc.test.ts \
   server/entra-sessions.test.ts server/entra-otp.test.ts \
   server/routes/entra-sign-in.test.ts server/entra-sign-in.e2e.test.ts \

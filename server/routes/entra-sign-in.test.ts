@@ -37,13 +37,36 @@ describe("public Entra routes", () => {
     expect(r.status()).toBe(404);
   });
 
-  it("redirects to Microsoft with only a secure host flow cookie", async () => {
+  it("redirects to Microsoft with only a secure host flow cookie and a durable redacted start", async () => {
     const h = fixture(), r = response();
+    let row: Record<string, unknown> | undefined;
+    const writeAudit: NonNullable<EntraSignInRouteDeps["writeAudit"]> = async (_dataDir, value) => { row = value; };
     const entra = { start: async () => ({ authorizationUrl: "https://login.microsoftonline.com/authorize?state=hidden", flowCookie: "a".repeat(43), expiresAt: Date.now() + 600_000 }) } as unknown as EntraOidc;
-    await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir }, request("/api/auth/entra/start"), r.res, new URL("https://app.example.com/api/auth/entra/start"));
+    await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir, podIdentity: "fixture-pod", writeAudit }, request("/api/auth/entra/start"), r.res, new URL("https://app.example.com/api/auth/entra/start"));
     expect(r.status()).toBe(303);
     expect(r.headers.get("set-cookie")).toBe(`__Host-omb_entra_flow=${"a".repeat(43)}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=600`);
     expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(row).toMatchObject({ category: "session", action: "session.entra_start", after: { outcome: "start", route: "/api/auth/entra/start", podIdentity: "fixture-pod", sourceFingerprint: expect.stringMatching(/^[A-Za-z0-9_-]{12}$/), sourceHops: 0 } });
+    expect(JSON.stringify(row)).not.toContain("192.0.2.1");
+  });
+
+  it("uses matching fingerprints for one source and different fingerprints for a changed source", async () => {
+    const h = fixture();
+    const rows: Record<string, unknown>[] = [];
+    const writeAudit: NonNullable<EntraSignInRouteDeps["writeAudit"]> = async (_dataDir, value) => { rows.push(value); };
+    const entra = {
+      start: async () => ({ authorizationUrl: "https://login.microsoftonline.com/authorize", flowCookie: "a".repeat(43), expiresAt: Date.now() + 600_000 }),
+      callback: async () => { throw new EntraOidcError("flow", { subreason: "state_mismatch" }); },
+    } as unknown as EntraOidc;
+    const deps = { entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir, writeAudit };
+    await entraSignInRoute(deps, request("/api/auth/entra/start"), response().res, new URL("https://app.example.com/api/auth/entra/start"));
+    await entraSignInRoute(deps, request("/api/auth/entra/callback"), response().res, new URL("https://app.example.com/api/auth/entra/callback"));
+    const changed = request("/api/auth/entra/callback");
+    changed.socket = { remoteAddress: "192.0.2.2" } as IncomingMessage["socket"];
+    await entraSignInRoute(deps, changed, response().res, new URL("https://app.example.com/api/auth/entra/callback"));
+    const fingerprints = rows.map(row => (row.after as { sourceFingerprint: string }).sourceFingerprint);
+    expect(fingerprints[1]).toBe(fingerprints[0]);
+    expect(fingerprints[2]).not.toBe(fingerprints[0]);
   });
 
   it("sets a fixed local cookie and redirects only to / without exposing claims or tokens", async () => {
@@ -83,7 +106,7 @@ describe("public Entra routes", () => {
     expect(r.status()).toBe(401);
     expect(r.body()).toBe('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Microsoft sign-in</title><main><h1>Microsoft sign-in</h1><p role="alert">This Microsoft sign-in expired, was already used, or was denied. Start again.</p><p><a href="/">Return to OpenMausBot</a></p></main></html>');
     expect(row).toMatchObject({ category: "session", action: "session.entra_flow", after: { outcome: "flow", route: "/api/auth/entra/callback", podIdentity: "fixture-pod", ...flowDiagnostic } });
-    expect(row?.after).toMatchObject({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(row?.after).toMatchObject({ requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), sourceFingerprint: expect.stringMatching(/^[A-Za-z0-9_-]{12}$/), sourceHops: 0 });
     expect(JSON.stringify(row)).not.toMatch(/raw-code|raw-state|192\.0\.2\.1|a{43}/);
   });
 
@@ -120,7 +143,12 @@ describe("public Entra routes", () => {
     const entra = { callback: async () => { throw new EntraOidcError(kind); } } as unknown as EntraOidc;
     await entraSignInRoute({ entra, sessions: h.sessions, cookieName: "session", dataDir: h.dir }, request("/api/auth/entra/callback?code=do-not-leak"), r.res, new URL("https://app.example.com/api/auth/entra/callback?code=do-not-leak"));
     expect(r.status()).toBe(kind === "provider" ? 502 : 401);
-    expect(r.body()).toContain('role="alert"');
+    const message = {
+      flow: "This Microsoft sign-in expired, was already used, or was denied. Start again.",
+      provider: "Microsoft sign-in is temporarily unavailable. Your existing local sessions are unchanged.",
+      validation: "Microsoft sign-in could not be validated. Start again or contact your administrator.",
+    }[kind];
+    expect(r.body()).toBe(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width"><title>Microsoft sign-in</title><main><h1>Microsoft sign-in</h1><p role="alert">${message}</p><p><a href="/">Return to OpenMausBot</a></p></main></html>`);
     expect(r.body()).not.toContain("do-not-leak");
     expect(r.headers.get("referrer-policy")).toBe("no-referrer");
     expect(r.headers.get("set-cookie")).toContain("Max-Age=0");

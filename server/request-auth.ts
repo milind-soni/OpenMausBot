@@ -253,14 +253,21 @@ export function provesSameOrigin(req: IncomingMessage): boolean {
   return headerValue(req.headers["sec-fetch-site"])?.trim().toLowerCase() === "same-origin";
 }
 
-/** Remote clients arrive through a local proxy whose X-Forwarded-For names the source (Caddy overwrites the client's). */
-export function requestSource(req: IncomingMessage): string {
+function forwardedHops(req: IncomingMessage): string[] {
   const peer = req.socket?.remoteAddress || "unknown";
   const viaLocalProxy = ipcPeer(req) || peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+  return viaLocalProxy ? (headerValue(req.headers["x-forwarded-for"]) ?? "").split(",").map((h) => h.trim()).filter(Boolean) : [];
+}
+
+/** Remote clients arrive through a local proxy whose X-Forwarded-For names the source (Caddy overwrites the client's). */
+export function requestSource(req: IncomingMessage): string {
   // Only the LAST hop was written by the trusted same-machine proxy.
-  const hops = viaLocalProxy ? (headerValue(req.headers["x-forwarded-for"]) ?? "").split(",").map((h) => h.trim()).filter(Boolean) : [];
-  const forwarded = hops.length ? hops[hops.length - 1] : undefined;
-  return sanitizeSource(forwarded || peer);
+  const hops = forwardedHops(req);
+  return sanitizeSource(hops[hops.length - 1] || req.socket?.remoteAddress || "unknown");
+}
+
+export function requestSourceHopCount(req: IncomingMessage): number {
+  return Math.min(forwardedHops(req).length, 64);
 }
 
 /** Bounded and address-shaped, so a hostile header cannot put control characters in logs or grow the lockout map. */
