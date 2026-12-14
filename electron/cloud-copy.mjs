@@ -171,15 +171,15 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
     if (closed) return;
     settleCutShort();
     const mine = target();
-    const last = mine ? lastOf(mine.account) : null;
+    const failed = () => { const last = lastOf(mine.account); return Boolean(last && !last.ok && !last.seen); };
     let next = false;
-    if (mine && !running && !blocked() && asks() && !read().asked[mine.account] && !(last && !last.ok && !last.seen)) {
+    if (mine && !running && !blocked() && asks() && !read().asked[mine.account] && !failed()) {
       // A Cloud that would refuse the copy (one from before copies, or one asleep or not answering, which may be) is
       // not offered one: the offer waits for it.
       next = !(await moveStarts().catch(() => true)) && !(await frozen().catch(() => true)) && (await bots().catch(() => 0)) > 0
         && (await knowsCopy(mine)) === true;
-      // A move may have begun while this asked: its line says what happens then, never the offer beside it.
-      if (closed || running || blocked()) next = false;
+      // A move or a copy may have begun while this asked: its line says what happens then, never the offer beside it.
+      if (closed || running || blocked() || failed()) next = false;
     }
     if (next !== offering) { offering = next; publish(); }
   }

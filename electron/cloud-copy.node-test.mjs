@@ -248,7 +248,7 @@ test("My Cloud is asked whether it knows a copy at most once an hour until it sa
   assert.deepEqual(other.copy.view(), { phase: "offer" }, "another Cloud is asked for itself");
 });
 
-test("a copy refused before it wrote anything (My Cloud too old, or not reached) is not the person's answer: the offer comes back once My Cloud knows a copy, and \"Not now\" stays", async () => {
+test("a copy refused before it wrote anything (My Cloud too old, or not reached) is not the person's answer: the offer comes back once its line is closed, and \"Not now\" stays", async () => {
   const refused = () => Object.assign(new CloudSendError("outdated", OUTDATED), { began: false });
   const unreached = () => Object.assign(new TypeError("fetch failed"), { began: false });
   for (const [why, error, said] of [["too old", refused(), OUTDATED], ["not reached", unreached(), UNREACHED]]) {
@@ -459,6 +459,12 @@ test("in the app: the copy is there with moves off, only on this computer's page
     await main.copy.look();
     await main.copy.look();
     assert.equal(described.length, 1, "and once it said yes, not again");
+    // Asleep after its yes: still not asked, and the offer stays: pressing it is the person's own, as the button in Settings is.
+    asleep = true;
+    await main.copy.look();
+    assert.deepEqual(main.copy.view(), { phase: "offer" });
+    assert.equal(described.length, 1);
+    asleep = false;
     kept = { v: 1, phase: "copy", paused: true, thaw: true, cloud: { origin: CLOUD, account: "acct-1" } };
     assert.equal(ask("cloud-copy:state", "local").available, false, "its freeze is not lifted yet");
     assert.equal(main.copy.view(), null, "and the offer is gone with it");
