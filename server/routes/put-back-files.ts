@@ -6,7 +6,7 @@ export type PutBackFiles = (botId: string, key: string, undoKey: string, paths: 
 
 export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patchMessage">, putBackFiles: PutBackFiles = putBack) {
   const running = new Set<string>();
-  return async (bot: BotRecord, turnId: string, undo: boolean, anyBotBusy: () => boolean): Promise<{ status: number; body: object }> => {
+  const putBackTurnFiles = async (bot: BotRecord, turnId: string, undo: boolean, anyBotBusy: () => boolean): Promise<{ status: number; body: object }> => {
     const turn = store.messagesFor(bot.threadId).find((msg) => msg.kind === "digest" && msg.turnId === turnId);
     const files = turn?.digest?.files;
     if (!turn || !files?.kept || files.truncated || turn.digest!.botId !== bot.id) return { status: 404, body: userError("serverError.files.notKept") };
@@ -33,6 +33,7 @@ export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patch
       running.delete(flight);
     }
   };
+  return Object.assign(putBackTurnFiles, { running: (botId: string, turnId: string) => running.has(`${botId}:${turnId}`) });
 }
 
 type PutBackTurnFiles = ReturnType<typeof createPutBackTurnFiles>;
@@ -42,15 +43,19 @@ type PutBackTurnFiles = ReturnType<typeof createPutBackTurnFiles>;
 export async function redoStep(store: Pick<Store, "activePath">, putBackTurnFiles: PutBackTurnFiles, bot: BotRecord, turnId: string, requestId: string,
   anyBotBusy: () => boolean, threadBusy: () => boolean): Promise<{ status: number; body: object } | null> {
   const latestStep = () => {
-    const step = store.activePath(bot.threadId).findLast((msg) => msg.kind === "digest");
-    return step?.digest && step.turnId === turnId && step.requestMessageId === requestId && step.digest.botId === bot.id ? step.digest : null;
+    const path = store.activePath(bot.threadId);
+    const at = path.findLastIndex((msg) => msg.kind === "digest");
+    const step = path[at];
+    const askedSince = path.slice(at + 1).some((msg) => msg.role === "user" && msg.kind === "text");
+    return step?.digest && !askedSince && step.turnId === turnId && step.requestMessageId === requestId && step.digest.botId === bot.id ? step.digest : null;
   };
   const notLatest = { status: 409, body: userError("serverError.chat.notLatestStep") };
   const step = latestStep();
   if (!step) return notLatest;
+  if (putBackTurnFiles.running(bot.id, turnId)) return { status: 409, body: userError("serverError.files.putBackRunning") };
   const files = step.files;
-  // A cut-short list never carries kept (digest.ts boundFiles), so it is refused here rather than rerun as a step that kept nothing.
   if (files?.truncated) return { status: 404, body: userError("serverError.files.notKept") };
+  if (files?.kept === false) return { status: 410, body: userError("serverError.files.noLongerKept") };
   if (!files?.kept || files.putBack) return null;
   const answer = await putBackTurnFiles(bot, turnId, false, anyBotBusy);
   if (answer.status !== 200) return answer;

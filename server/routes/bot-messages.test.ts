@@ -1344,4 +1344,34 @@ describe("putting a turn's files back", () => {
     expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
     expect(state.started).toEqual([]);
   });
+
+  it("refuses the redo when someone asked again after the step, when its kept files were found gone, and while its files are going back or being undone", async () => {
+    let finish = (): void => undefined;
+    let entered = (): void => undefined;
+    const going = new Promise<void>((resolve) => { entered = resolve; });
+    let reason: "gone" | "wait" = "gone";
+    const { store, bot, threadId, state, edit, putBackFiles } = await fixture({ putBackFiles: async () => {
+      if (reason === "gone") return { ok: false, reason: "gone" };
+      entered();
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { ok: true };
+    } });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 410, body: { error: "these files are no longer kept" } });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 410, body: { error: "these files are no longer kept" } });
+    const next = store.appendMessage(threadId, { role: "user", kind: "text", text: "Sort the notes" });
+    const backStep = digestOf(store, threadId, bot.id, "turn-back", { kept: true, putBack: true });
+    store.patchMessage(threadId, backStep.id, { requestMessageId: next.id });
+    reason = "wait";
+    const undo = putBackFiles("turn-back", { threadId, undo: true });
+    await going;
+    expect(await edit(next.id, { threadId, text: next.text, redoTurnId: "turn-back" })).toMatchObject({ status: 409, body: { error: "these files are being put back or undone — try again when that finishes" } });
+    finish();
+    expect((await undo).status).toBe(200);
+    store.appendMessage(threadId, { role: "user", kind: "text", text: "only for people", peopleOnly: true });
+    expect(await edit(next.id, { threadId, text: next.text, redoTurnId: "turn-back" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(state.started).toEqual([]);
+  });
 });
