@@ -338,6 +338,16 @@ describe("an Antigravity account's usage", () => {
     expect(instance.limit("antigravity")?.meter).toBeUndefined();
   });
 
+  it("names the group each window came from when another group than Gemini is tightest", () => {
+    const limit = engineLimitFromUsage(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.9, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0.4, reset_time: iso(NOW + 90 * HOUR) }] },
+      { name: "Other Models", buckets: [{ window: "5h", remaining_fraction: 0.1, reset_time: iso(NOW + 3 * HOUR) }, { window: "weekly", remaining_fraction: 0.8, reset_time: iso(NOW + 80 * HOUR) }] },
+    ] } } })));
+    expect(limit).toMatchObject({ meter: "Other Models", window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, blocked: false,
+      windows: [{ window: "5-hour", usedPercent: 90, resetsAt: NOW + 3 * HOUR, meter: "Other Models" }, { window: "weekly", usedPercent: 60, resetsAt: NOW + 90 * HOUR, meter: "Gemini Models" }] });
+    expect(nearLimitNote(limit!, "Antigravity", "UTC")).toBe("");
+  });
+
   it("never ends a refusal's hold or sends a conversation back, however much room it shows", async () => {
     let usage = report(antigravity(0, 0.5));
     const accounts = planAccountsFromInstances({ antigravity: { driver: "antigravityAgent" } });
