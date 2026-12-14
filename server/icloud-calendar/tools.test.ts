@@ -80,6 +80,8 @@ describe("iCloud Calendar tools", () => {
     const berlin = (dateTime: string) => new Date(startInstant({ dateTime, timeZone: "Europe/Berlin" })).toISOString();
     expect(berlin("2026-10-25T02:30:00")).toBe("2026-10-25T00:30:00.000Z");
     expect(berlin("2026-03-29T02:30:00")).toBe("2026-03-29T01:30:00.000Z");
+    // A year below 100 stays that year (Berlin then ran on local mean time, 00:53:28 ahead of UTC).
+    expect(berlin("0099-12-14T09:00:00")).toBe("0099-12-14T08:06:32.000Z");
   });
 
   it("refuses a date that doesn't exist instead of moving it to the next month", async () => {

@@ -76,7 +76,9 @@ export function startInstant(start: { date: string } | { dateTime: string; timeZ
     const format = new Intl.DateTimeFormat("en-US", { timeZone: start.timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
     const offsetAt = (instant: number) => {
       const parts = Object.fromEntries(format.formatToParts(instant).map((part) => [part.type, Number(part.value)]));
-      return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!, parts.second!) - instant;
+      const wall = new Date(Date.UTC(1970, 0, 1, parts.hour!, parts.minute!, parts.second!));
+      wall.setUTCFullYear(parts.year!, parts.month! - 1, parts.day!);
+      return wall.getTime() - instant;
     };
     // A clock change near this time gives the zone two offsets, so take the offsets a day either side and keep the earliest
     // instant that reads back as this local time (RFC 5545: the first of a repeated hour). A skipped hour has none, and takes
