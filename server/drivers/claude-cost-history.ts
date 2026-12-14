@@ -45,9 +45,8 @@ export function turnCostFromRunningTotal(total: number | null, previous: number 
   return Number((total - previous).toFixed(10));
 }
 
-/** A model's running modelUsage: [input, cache read, cache write, output, cost]. Snapshots written
- * before the per-model cost was kept have four counts. */
-export type ClaudeModelCounts = [number, number, number, number, number?];
+/** A model's running modelUsage; four counts only when cost was omitted. */
+export type ClaudeModelCounts = [input: number, cacheRead: number, cacheWrite: number, output: number, cost?: number];
 
 const tokensOf = (counts: ClaudeModelCounts): [number, number, number, number] => [counts[0], counts[1], counts[2], counts[3]];
 

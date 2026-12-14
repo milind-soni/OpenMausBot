@@ -97,12 +97,10 @@ it("books a delegated teammate's turn to the model it ran, not the Chief's", asy
       const text = readFileSync(file, "utf8");
       return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)) as Array<{ botId: string; model: string; turnId?: string }>;
     };
-    // The turns themselves: a teammate's reply also costs its requester a one-word status check, booked as a side job with no turn.
-    const turns = () => rows().filter((row) => row.turnId);
-    await expect.poll(() => turns().filter((row) => row.botId === chief.id).length === 2 && turns().some((row) => row.botId === researcher.id), { timeout: 20_000, interval: 250 }).toBe(true);
-    // The teammate ran on its own model; the Chief's own turns, the resume after the reply included, stay on the Chief's.
-    expect(turns().filter((row) => row.botId === researcher.id).map((row) => row.model)).toEqual(["claude-haiku-5-5"]);
-    expect(turns().filter((row) => row.botId === chief.id).map((row) => row.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
+    const rowsWithTurnId = () => rows().filter((row) => row.turnId);
+    await expect.poll(() => rowsWithTurnId().filter((row) => row.botId === chief.id).length === 2 && rowsWithTurnId().some((row) => row.botId === researcher.id), { timeout: 20_000, interval: 250 }).toBe(true);
+    expect(rowsWithTurnId().filter((row) => row.botId === researcher.id).map((row) => row.model)).toEqual(["claude-haiku-5-5"]);
+    expect(rowsWithTurnId().filter((row) => row.botId === chief.id).map((row) => row.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
   } finally {
     await session.close();
   }

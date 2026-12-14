@@ -6656,6 +6656,20 @@ bus.subscribe((event: RuntimeEvent) => {
       turnUsage.delete(event.threadId);
       const lastContext = turnContext.get(event.threadId);
       turnContext.delete(event.threadId);
+      const bookCompletedModels = (
+        booked: Omit<UsageRow, "at" | "costSource" | "model" | "input" | "output" | "costUsd">,
+        fallbackModel: string,
+        tokens: { input?: number; output?: number; cachedInput?: number } | undefined,
+      ) => {
+        const trace = usageTrace.settle(booked.threadId);
+        if (event.modelUsage) {
+          for (const [model, share] of Object.entries(event.modelUsage)) {
+            bookTurnUsage({ ...booked, model, input: share.input, output: share.output, cachedInput: share.cachedInput, costUsd: share.costUsd }, true, undefined, trace);
+          }
+          return;
+        }
+        bookTurnUsage({ ...booked, model: fallbackModel, input: tokens?.input ?? 0, output: tokens?.output ?? 0, ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}), costUsd: event.cost ?? null }, Boolean(tokens), undefined, trace);
+      };
       if (bot) {
         const resourceOwner = turnResourceOwners.get(event.threadId);
         const generation = directTurnGenerationByThread.get(event.threadId);
@@ -6715,21 +6729,7 @@ bus.subscribe((event: RuntimeEvent) => {
               : turnTriggers.get(event.threadId) ?? { kind: "owner" },
         } satisfies Omit<UsageRow, "at" | "costSource" | "model" | "input" | "output" | "costUsd">;
         // One turn that ran several models is a row each, so a model's spend is its own; the trace settles once for all of them.
-        const trace = usageTrace.settle(event.threadId);
-        if (event.modelUsage) {
-          for (const [model, share] of Object.entries(event.modelUsage)) {
-            bookTurnUsage({ ...booked, model, input: share.input, output: share.output, cachedInput: share.cachedInput, costUsd: share.costUsd }, true, undefined, trace);
-          }
-        } else {
-          bookTurnUsage({
-            ...booked,
-            model: routedModel ?? selection.model,
-            input: tokens?.input ?? 0,
-            output: tokens?.output ?? 0,
-            ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
-            costUsd: event.cost ?? null,
-          }, Boolean(tokens), undefined, trace);
-        }
+        bookCompletedModels(booked, routedModel ?? selection.model, tokens);
         const digestSettled = completedTurnId ? scheduleTurnDigest({
             botId: bot.id,
             botName: bot.name,
@@ -6776,21 +6776,17 @@ bus.subscribe((event: RuntimeEvent) => {
         roomMemberContexts.record(event.threadId, speaker.botId, compactionReading(registry.get(event.providerInstanceId ?? selection?.instanceId ?? "")?.adapter.capabilities, lastContext), selection?.model, selection && registry.get(selection.instanceId)?.models);
         const promptBytes = turnPromptBytes.get(event.threadId);
         turnPromptBytes.delete(event.threadId);
-        bookTurnUsage({
+        const booked = {
           botId: speaker.botId, botName: speaker.name,
           threadId: event.threadId,
           instanceId: selection?.instanceId ?? "unknown",
           driverKind: (selection && registry.get(selection.instanceId)?.driverKind) ?? "unknown",
-          model: selection?.model ?? "unknown",
-          input: tokens?.input ?? 0,
-          output: tokens?.output ?? 0,
-          ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
           ...(promptBytes ? { promptBytes } : {}),
-          costUsd: event.cost ?? null,
           trigger: routineRun
             ? { kind: "routine", routineId: routineRun.routineId, label: routineRun.routineName, runId: routineRun.id }
             : turnTriggers.get(event.threadId) ?? { kind: "owner" },
-        }, Boolean(tokens));
+        } satisfies Omit<UsageRow, "at" | "costSource" | "model" | "input" | "output" | "costUsd">;
+        bookCompletedModels(booked, selection?.model ?? "unknown", tokens);
         void flushUsageLedger(DATA_DIR).then(() => {
           groupUsageReader.refresh();
           const current = store.group(group.id);

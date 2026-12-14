@@ -120,11 +120,9 @@ describe("ClaudeDriver.decodeConfig", () => {
       sonnet: { input: 12, output: 5, cachedInput: 2, costUsd: 0.01 },
       haiku: { input: 120, output: 20, cachedInput: 20, costUsd: 0.02 },
     });
-    // The turn's cost is shared out by the models' own cost, so the rows always add up to it.
     const shares = turnModelShares(before, after, usage, 0.06)!;
     expect(Object.values(shares).reduce((sum, share) => sum + share.costUsd!, 0)).toBeCloseTo(0.06, 10);
     expect(shares.haiku!.costUsd).toBe(0.04);
-    // One model, growth that does not add up to the turn's usage, or a baseline the counts fell below: one row.
     expect(turnModelShares(null, state(0.01, { sonnet: { tokens: [10, 2, 0, 5], cost: 0.01 } }), { input: 12, output: 5, cachedInput: 2 }, 0.01)).toBeNull();
     expect(turnModelShares(before, after, { ...usage, input: 133 }, 0.03)).toBeNull();
     expect(turnModelShares(after, before, { input: 12, output: 5, cachedInput: 2 }, 0.03)).toBeNull();
