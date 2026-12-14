@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BOT_SOUL_MAX_BYTES } from "./bot-profile.ts";
 import { mascotBodyColorSchema, mascotFaceColorSchema, mascotMaterialSchema } from "./bot-avatar.ts";
 
 import { CONNECTOR_SLUG_PATTERN, CONNECTOR_TOOL_NAME_PATTERN, MAUS_COLOR_NAMES } from "./wire.ts";
@@ -129,8 +130,8 @@ const backupSchema = z.object({
     title: z.string().max(2_000),
     description: z.string().max(200_000),
     // Same UTF-8 limit as the profile editor (this schema also runs in the browser).
-    soul: z.string().refine((value) => new TextEncoder().encode(value).byteLength <= 24_000, {
-      error: "standing instructions must be at most 24000 bytes",
+    soul: z.string().refine((value) => new TextEncoder().encode(value).byteLength <= BOT_SOUL_MAX_BYTES, {
+      error: `standing instructions must be at most ${BOT_SOUL_MAX_BYTES} bytes`,
     }).optional(),
     color,
     mascotExpression: z.string().max(80).optional(),

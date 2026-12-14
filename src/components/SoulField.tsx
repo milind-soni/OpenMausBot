@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { useStoreActions } from "@/state/store-select";
+import { useStoreActions, useStoreSelector } from "@/state/store-select";
 
 import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile";
 import { cn } from "@/lib/cn";
@@ -24,10 +24,11 @@ export function SoulField({
   simple?: { label: string; placeholder: string };
 }) {
   const { dispatch, flushBotPatches } = useStoreActions();
+  const configuredLimit = useStoreSelector((state) => state.config?.soulLimit);
   const { request: api } = useBotEditor();
-  const limit = BOT_PROFILE_LIMITS.soul;
   const [draft, setDraft] = useState(bot.soul ?? "");
   const [info, setInfo] = useState<SoulRead | null>(null);
+  const limit = configuredLimit ?? info?.limit ?? BOT_PROFILE_LIMITS.soul;
   const [resolving, setResolving] = useState(false);
   const [large, setLarge] = useState(false);
   const advanced = useAdvancedMode();

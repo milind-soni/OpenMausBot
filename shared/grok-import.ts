@@ -9,7 +9,7 @@ import {
   AGENT_MAX_SKILLS, PACKAGE_FORMAT, PACKAGE_MAX_CONNECTIONS, PACKAGE_V2_VERSION, SEED_FILE_MAX_BYTES,
   parsePackageDocument, utf8Bytes, type PackageDocument, type PackageRoutineSchedule,
 } from "./package-format.ts";
-import { BOT_PROFILE_LIMITS } from "./bot-profile.ts";
+import { BOT_SOUL_MAX_BYTES } from "./bot-profile.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { normalizeCronSchedule } from "./routine-schedule.ts";
 import { parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, yamlFrontmatterValue } from "./skill-md.ts";
@@ -562,7 +562,7 @@ export function grokMovePlan(bot: GrokBot, options: { timeZone?: string; takenSe
   const timeZone = options.timeZone?.trim() || "UTC";
   const name = clip(bot.name || "Grok Bot", 100);
   const agentKey = slug(name, 60) || "grok-bot";
-  const soul = fitBytes(bot.instructions.trim(), BOT_PROFILE_LIMITS.soul);
+  const soul = fitBytes(bot.instructions.trim(), BOT_SOUL_MAX_BYTES);
 
   const skillNames = new Set<string>();
   const skillSlugs = new Map<string, string>();

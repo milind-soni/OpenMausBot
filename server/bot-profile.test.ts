@@ -189,6 +189,15 @@ describe("soul (standing instructions)", () => {
     });
   });
 
+  it("uses an installation's configured byte limit", () => {
+    const soul = "x".repeat(48_000);
+    expect(parseBotProfilePatch({ soul }, true, 48_000).ok).toBe(true);
+    expect(parseBotProfilePatch({ soul }, true, 47_999)).toEqual({
+      ok: false,
+      error: "standing instructions must be at most 47999 bytes",
+    });
+  });
+
   it("rejects a non-string soul", () => {
     expect(parseBotProfilePatch({ soul: 5 } as never)).toEqual({ ok: false, error: "soul must be a string" });
   });

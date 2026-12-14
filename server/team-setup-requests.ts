@@ -4,6 +4,7 @@ import { z } from "zod";
 import { soulDiffLines } from "../shared/line-diff.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
 import { fitsOnOneLine, parseBotProfilePatch } from "./bot-profile.ts";
+import { soulLimit } from "./config.ts";
 import { profileSnapshot } from "./profile-revision.ts";
 import { recordProfileChange, type HistoryActor } from "./profile-versions.ts";
 import { validateBotCwd } from "./bot-cwd.ts";
@@ -153,7 +154,7 @@ export class TeamSetupRequestService {
   private fields(input: z.infer<typeof fieldsSchema>, current?: BotRecord): TeamSetupFields {
     const { section: targetSection, modelSelection, chiefOfStaff, cwd: rawCwd, mcpServers, ...profile } = input;
     const safe = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, redactSecretsInText(value!)]));
-    const parsed = parseBotProfilePatch(safe, true);
+    const parsed = parseBotProfilePatch(safe, true, soulLimit());
     if (!parsed.ok) throw new TeamSetupError(parsed.error);
     const result: TeamSetupFields = { ...parsed.patch };
     if (targetSection !== undefined) result.section = targetSection;

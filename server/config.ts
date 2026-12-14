@@ -5,7 +5,7 @@ import { signInFromEnv } from "./sign-in-env.ts";
 export { signInFromEnv }; import { boatSignInUsed } from "./boat-sign-in-use.ts";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { z } from "zod";
+import { z } from "zod"; import { soulLimitConfigSchema } from "./soul-limit-config.ts"; export { soulLimit } from "./soul-limit-config.ts";
 import type { ImageGenerationConfig } from "../shared/image-generation.ts"; import type { PrivacyConfig } from "../shared/privacy.ts";
 import { videoGenConfigSchema, videoGenPatchSchema, type VideoGenerationConfig } from "./video-generation-config.ts";
 import { imageGenConfigSchema, imageGenPatchSchema, imageGenWithEnv, keepKeysOutOfImageModels, type ImageGenCredentialPatch } from "./image-generation-config.ts";
@@ -272,8 +272,7 @@ const threadsPatchSchema = threadsConfigSchema.extend({
   eventLogRetentionDays: threadsConfigSchema.shape.eventLogRetentionDays.nullable(),
 });
 const appConfigSchema = z.object({
-  /** Set only by the verified domain endpoint, never by a config patch. */
-  customDomain: z.string().optional(),
+  soulLimit: soulLimitConfigSchema.optional(), customDomain: z.string().optional(), // Set only by the verified domain endpoint, never by a config patch.
   /** Who may sign in with an emailed code: addresses or `@domain` entries; admins get every scope, members chat only. */
   signIn: z.object({ admins: z.array(z.string().max(320)).max(500).optional(), members: z.array(z.string().max(320)).max(5000).optional() }).optional(),
   defaultModelSelection: defaultModelSelectionSchema.optional(),
@@ -389,7 +388,7 @@ const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers:
   .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional(), decider: deciderPatchSchema.optional(), ...configSwitchesPatchShape }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
-export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls"> {
+export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls" | "soulLimit"> {
   customDomain?: string;
   signIn?: { admins?: string[]; members?: string[] };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
@@ -867,7 +866,7 @@ export function saveConfig(
   keepImageModels();
   if (checkedPatch.vps !== undefined) disk.vps = normalizeVpsConfig(checkedPatch.vps, disk.vps);
   // vpsServers is kept even when empty: the running config is updated by Object.assign, which cannot drop a key.
-  for (const key of ["language", "computerName", "everyBotRules", "vpsServers", "teammateSkills", "maxTurnToolCalls"] as const) if (checkedPatch[key] === null) delete disk[key]; else if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key] as JsonValue;
+  for (const key of ["language", "computerName", "everyBotRules", "vpsServers", "teammateSkills", "maxTurnToolCalls", "soulLimit"] as const) if (checkedPatch[key] === null) delete disk[key]; else if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key] as JsonValue;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
   if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
   // Replace the section so clearing a backup cannot revive the old selection.

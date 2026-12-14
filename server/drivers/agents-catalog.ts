@@ -1,5 +1,6 @@
 // The agents tool catalog and which tools a turn sees: definitions only, no environment, no calls.
 import { CREDENTIAL_TARGETS } from "../../shared/credential-request.ts";
+import { BOT_SOUL_MAX_BYTES } from "../../shared/bot-profile.ts";
 import { EMAIL_CREDENTIAL } from "../../shared/email.ts";
 import { OPTIONS_CARD_LIMITS, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
 import { FILE_MAX_BYTES, limitMegabytes } from "../../shared/upload-limits.ts";
@@ -684,7 +685,7 @@ const TOOL_DEFINITIONS = [
         name: { type: "string", maxLength: 100 },
         title: { type: "string", maxLength: 200 },
         description: { type: "string", maxLength: 4000, description: "One line shown in rosters." },
-        soul: { type: "string", description: "The whole new SOUL.md, at most 24000 bytes." },
+        soul: { type: "string", description: `The whole new SOUL.md, at most ${BOT_SOUL_MAX_BYTES} bytes.` },
         cwd: { type: "string", maxLength: 1024, description: "An existing absolute folder for your tools; \"\" = your private workspace." },
         notifications: { type: "boolean", description: "Completion and attention alerts on the host and paired clients." },
         speakReplies: { type: "boolean", description: "Speak replies aloud as they settle." },

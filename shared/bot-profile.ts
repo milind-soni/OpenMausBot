@@ -10,6 +10,8 @@ export const BOT_PROFILE_LIMITS = {
   soul: 24_000,
 } as const;
 
+export const BOT_SOUL_MAX_BYTES = 64_000;
+
 /** A name or title is quoted inside prompts and cards as one line, so text that
  * can break out of it (a newline, a control byte, the Unicode separators) is
  * refused at the door. A scan, since the linter refuses a control-character

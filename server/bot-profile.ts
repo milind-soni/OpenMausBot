@@ -11,7 +11,7 @@ import {
   mascotMaterialSchema,
   MASCOT_MATERIALS,
 } from "../shared/bot-avatar.ts";
-import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "../shared/bot-profile.ts";
+import { BOT_PROFILE_LIMITS, BOT_SOUL_MAX_BYTES, fitsOnOneLine } from "../shared/bot-profile.ts";
 import { REPLY_STYLES } from "../shared/reply-style.ts";
 import { BOT_BODY_IDS, botBodySchema } from "../shared/bot-body.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../shared/voice-playback.ts";
@@ -59,8 +59,8 @@ export const profilePatchSchema = z.object({
     .optional(),
   soul: z
     .string({ error: "soul must be a string" })
-    .refine((value) => Buffer.byteLength(value, "utf8") <= BOT_PROFILE_LIMITS.soul, {
-      error: "standing instructions must be at most 24000 bytes",
+    .refine((value) => Buffer.byteLength(value, "utf8") <= BOT_SOUL_MAX_BYTES, {
+      error: `standing instructions must be at most ${BOT_SOUL_MAX_BYTES} bytes`,
     })
     .optional(),
   notifications: z.boolean({ error: "notifications must be true or false" }).optional(),
@@ -118,7 +118,7 @@ export type BotProfilePatchResult =
 
 /** Paired clients use strict=true, so a future bot field never silently becomes remotely writable. A cleared avatarUrl is
  * `undefined` here (persistence omits it) and goes to clients as null, so Codable and object-spread clients both clear it. */
-export function parseBotProfilePatch(input: BotProfilePatchInput, strict = false): BotProfilePatchResult {
+export function parseBotProfilePatch(input: BotProfilePatchInput, strict = false, soulMaxBytes: number = BOT_PROFILE_LIMITS.soul): BotProfilePatchResult {
   const parsed = (strict ? profilePatchSchema.strict() : profilePatchSchema).safeParse(input);
   if (!parsed.success) {
     const unsupported = parsed.error.issues.find((issue) => issue.code === "unrecognized_keys");
@@ -144,6 +144,9 @@ export function parseBotProfilePatch(input: BotProfilePatchInput, strict = false
       return { ok: false, error: `mascotMaterial must be ${MASCOT_MATERIALS.join(", ")}, or null` };
     }
     return { ok: false, error: issue?.message ?? "invalid profile patch" };
+  }
+  if (parsed.data.soul !== undefined && Buffer.byteLength(parsed.data.soul, "utf8") > soulMaxBytes) {
+    return { ok: false, error: `standing instructions must be at most ${soulMaxBytes} bytes` };
   }
 
   const { avatarUrl, voicePlaybackRate, ...fields } = parsed.data;

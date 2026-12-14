@@ -7,7 +7,7 @@
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
-import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "./bot-profile.ts";
+import { BOT_SOUL_MAX_BYTES, fitsOnOneLine } from "./bot-profile.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { normalizeCronSchedule } from "./routine-schedule.ts";
 import { isToolGroup } from "./tool-groups.ts";
@@ -101,8 +101,8 @@ const portableSkillSchema = z.object({
   instructions: skillInstructions,
   files: skillFilesSchema,
 });
-const soulSchema = z.string().refine((value) => utf8Bytes(value) <= BOT_PROFILE_LIMITS.soul, {
-  error: "standing instructions must be at most 24000 bytes",
+const soulSchema = z.string().refine((value) => utf8Bytes(value) <= BOT_SOUL_MAX_BYTES, {
+  error: `standing instructions must be at most ${BOT_SOUL_MAX_BYTES} bytes`,
 });
 const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const intervalWeekdays = z.array(z.number().int().min(0).max(6)).min(1).max(7).refine(

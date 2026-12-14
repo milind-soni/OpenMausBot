@@ -5,7 +5,7 @@ import type { MausColor } from "./store.ts";
 import { botBodyId, type BotBodyId } from "../shared/bot-body.ts";
 import { takeImportName } from "../shared/import-name.ts";
 import { MAUS_COLOR_NAMES } from "../shared/wire.ts";
-import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
+import { BOT_SOUL_MAX_BYTES } from "../shared/bot-profile.ts";
 import { optionalText, requiredText } from "../shared/package-format.ts";
 
 export const TEAM_MANIFEST_FORMAT = "openmaus.team" as const;
@@ -35,8 +35,8 @@ const memberSchema = z.object({
   name: requiredText(100),
   title: optionalText(200),
   description: optionalText(4_000),
-  soul: z.string().refine((value) => Buffer.byteLength(value, "utf8") <= BOT_PROFILE_LIMITS.soul, {
-    error: "standing instructions must be at most 24000 bytes",
+  soul: z.string().refine((value) => Buffer.byteLength(value, "utf8") <= BOT_SOUL_MAX_BYTES, {
+    error: `standing instructions must be at most ${BOT_SOUL_MAX_BYTES} bytes`,
   }).optional(),
   appearance: z.object({
     color: z.enum(MAUS_COLOR_NAMES, { error: "is not supported" }),

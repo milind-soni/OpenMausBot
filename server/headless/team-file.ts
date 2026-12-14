@@ -6,6 +6,7 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
 import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "../../shared/bot-profile.ts";
+import { soulLimit } from "../config.ts";
 import { normalizeCronSchedule, type RoutineCronSchedule } from "../../shared/routine-schedule.ts";
 import { ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MIN_MINUTES } from "../../shared/routines.ts";
 import { parseSkillMd } from "../../shared/skill-md.ts";
@@ -248,7 +249,7 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
     }
     const soul = kept(text(dir, bot.soul, `${where} soul`), `${where}: its soul`);
     const description = kept(bot.description, `${where}: its description`);
-    if (soul !== undefined && Buffer.byteLength(soul.trimEnd(), "utf8") > BOT_PROFILE_LIMITS.soul) throw usageError(`${where}: soul is over ${BOT_PROFILE_LIMITS.soul} bytes`);
+    if (soul !== undefined && Buffer.byteLength(soul.trimEnd(), "utf8") > soulLimit()) throw usageError(`${where}: soul is over ${soulLimit()} bytes`);
     let tools: ToolScope | null | undefined;
     if (bot.tools) {
       const scope = parseToolScope(bot.tools);

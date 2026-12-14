@@ -5,6 +5,7 @@ import { freshLook, NEW_BOT_FINISH } from "../bot-look.ts";
 import { LINK_PREFIX } from "../bot-link/protocol.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
+import { soulLimit } from "../config.ts";
 import { parseVisibility } from "../bot-visibility.ts";
 import type { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import type { AppConfig } from "../config.ts";
@@ -201,7 +202,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
           .filter((key) => body[key] !== undefined)
           .map((key) => [key, body[key]]),
       );
-      const profile = parseBotProfilePatch(profileInput, true);
+      const profile = parseBotProfilePatch(profileInput, true, soulLimit());
       if (!profile.ok) return json(res, 400, { error: profile.error });
       let section: string | undefined;
       if (body.section !== undefined && body.section !== null) {

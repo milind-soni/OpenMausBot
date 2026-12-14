@@ -57,6 +57,11 @@ const reloaded = (patch: object, cfg: AppConfig = {}) =>
   changedInstanceIds(engineLaunches(instanceConfigs(cfg), {}), engineLaunches(instanceConfigs({ ...cfg, ...patch } as AppConfig), {}));
 
 describe("configuration boundaries", () => {
+  it("accepts a bounded standing-instructions limit", () => {
+    expect(parseConfigPatch({ soulLimit: 48_000 })).toEqual({ soulLimit: 48_000 });
+    expect(() => parseConfigPatch({ soulLimit: 23_999 })).toThrow();
+    expect(() => parseConfigPatch({ soulLimit: 64_001 })).toThrow();
+  });
   it("keeps the optional promotions preference in stored config and patches", () => {
     expect(parseStoredConfig({ features: { promotions: false } }).features).toEqual({ promotions: false });
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
@@ -854,12 +859,13 @@ describe("a config.json saved with a byte order mark", () => {
       mcpServers: { notes: { command: "npx", args: ["notes-mcp"] } },
     }, null, 2));
     try {
-      saveConfig({ budgets: { monthlyUsd: 25, warnAtPercent: 70 } });
+      saveConfig({ budgets: { monthlyUsd: 25, warnAtPercent: 70 }, soulLimit: 48_000 });
       const disk = JSON.parse(readFileSync(path, "utf8"));
       expect(disk).toMatchObject({
         xai: { key: "xai-fixture" },
         mcpServers: { notes: { command: "npx", args: ["notes-mcp"] } },
         budgets: { monthlyUsd: 25, warnAtPercent: 70 },
+        soulLimit: 48_000,
       });
     } finally {
       rmSync(path, { force: true });

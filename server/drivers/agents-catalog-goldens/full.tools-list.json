@@ -2411,7 +2411,7 @@
           },
           "soul": {
             "type": "string",
-            "description": "The whole new SOUL.md, at most 24000 bytes."
+            "description": "The whole new SOUL.md, at most 64000 bytes."
           },
           "cwd": {
             "type": "string",

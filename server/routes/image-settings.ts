@@ -4,6 +4,7 @@ import { z } from "zod";
 import { IMAGE_DEFAULT_MODELS, IMAGE_MODEL_CHOICES, IMAGE_PROVIDERS, type ImageProvider, type ImageProviderTest } from "../../shared/image-generation.ts";
 import { avatarGenerationRequestSchema, generateAvatarImage } from "../avatar-image.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
+import { soulLimit } from "../config.ts";
 import { createOpenRouterModelCatalog } from "../decider/openrouter-models.ts";
 import { higgsfieldReady } from "../higgsfield-mcp.ts";
 import { customImageUrl, imageProviderKey, imageSlots, type ImageCredentials } from "../image-generation.ts";
@@ -87,7 +88,7 @@ export function createImageSettingsRoutes(deps: { config: () => ImageCredentials
     if (method === "POST" && path === "/api/bot-defaults/avatar") {
       const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "avatar preview must be a JSON object" });
-      const profile = parseBotProfilePatch(body.profile, true);
+      const profile = parseBotProfilePatch(body.profile, true, soulLimit());
       if (!profile.ok) return json(res, 400, { error: profile.error });
       const checked = avatarGenerationRequestSchema.safeParse({ prompt: body.prompt });
       if (!checked.success) return json(res, 400, { error: checked.error.message });

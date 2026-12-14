@@ -1,4 +1,4 @@
-import { BOT_PROFILE_LIMITS } from "../../shared/bot-profile.ts";
+import { soulLimit } from "../config.ts";
 import type { WireBot } from "../../shared/wire.ts";
 import { readSoulDrift, soulFile, writeSoulMirror } from "../bot-folder.ts";
 import type { BotOverview } from "../bot-overview.ts";
@@ -33,7 +33,7 @@ export function createBotSoulHistoryRoutes(deps: BotSoulHistoryRouteDeps): Route
         soul,
         revision: profileRevision(bot),
         bytes: Buffer.byteLength(soul, "utf8"),
-        limit: BOT_PROFILE_LIMITS.soul,
+        limit: soulLimit(),
         file: soulFile(bot.id),
         drift: drift.drift,
         ...(drift.drift ? { fileText: drift.fileText } : {}),
@@ -52,7 +52,7 @@ export function createBotSoulHistoryRoutes(deps: BotSoulHistoryRouteDeps): Route
       if (typeof body?.fileText !== "string" || body.fileText !== drift.fileText) {
         return json(res, 409, { error: "SOUL.md changed since you read it; reload and look again" });
       }
-      const parsed = parseBotProfilePatch({ soul: drift.fileText });
+      const parsed = parseBotProfilePatch({ soul: drift.fileText }, false, soulLimit());
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       // store.bot() returns the live record and setSoul mutates it in place: snapshot before the call.
       const beforeProfile = profileSnapshot(bot);
@@ -131,7 +131,7 @@ export function createBotSoulHistoryRoutes(deps: BotSoulHistoryRouteDeps): Route
       if (!row.canRestore) {
         return json(res, 400, { error: row.restoreUnavailableReason });
       }
-      const parsed = parseBotProfilePatch({ soul: row.before });
+      const parsed = parseBotProfilePatch({ soul: row.before }, false, soulLimit());
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       const before = profileSnapshot(bot);
       const updated = store.setSoul(bot.id, parsed.patch.soul ?? "");

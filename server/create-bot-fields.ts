@@ -1,5 +1,5 @@
 // create_bot's copyFromBotId: a Chief replacing a bot starts the new one from that bot's SOUL.md, role and model.
-import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
+import { soulLimit } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { canManage, type RosterMember } from "./peer-roster.ts";
 
@@ -25,8 +25,8 @@ export function createBotFields(body: Record<string, unknown>, chief: RosterMemb
   }
   // Extra instructions come after the copied ones, so a handover note can add to them.
   const soul = [(source.soul ?? "").trim(), instructions].filter(Boolean).join("\n\n");
-  if (Buffer.byteLength(soul) > BOT_PROFILE_LIMITS.soul) {
-    return { status: 400, error: `the copied instructions plus yours are over ${BOT_PROFILE_LIMITS.soul} bytes; shorten instructions` };
+  if (Buffer.byteLength(soul) > soulLimit()) {
+    return { status: 400, error: `the copied instructions plus yours are over ${soulLimit()} bytes; shorten instructions` };
   }
   return { name, role: role || source.title?.trim() || "", instructions, soul, modelSelection: source.modelSelection };
 }

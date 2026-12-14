@@ -6,6 +6,7 @@ import { deleteAttachment, saveImage } from "../attachments.ts";
 import { MAX_ALWAYS_ALLOW, withAlwaysAllowKey } from "../always-allow.ts";
 import { avatarGenerationRequestSchema, avatarGenerationStateMatches, generateAvatarImage, snapshotAvatarGenerationState } from "../avatar-image.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
+import { soulLimit } from "../config.ts";
 import { commandAllowlistCandidate, type CommandAllowlistStore } from "../command-allowlist.ts";
 import type { AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
@@ -107,7 +108,7 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/profile$/);
     if (m && method === "PATCH") {
-      const parsed = parseBotProfilePatch(await readBody(req), true);
+      const parsed = parseBotProfilePatch(await readBody(req), true, soulLimit());
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       if (parsed.patch.avatarUrl && !storedAvatarExists(parsed.patch.avatarUrl)) {
         return json(res, 400, { error: "avatarUrl must reference an existing stored image" });

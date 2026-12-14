@@ -1,6 +1,7 @@
 // propose_profile applies at once with an Undo. The owner's card (direct-apply.ts) is re-validated at confirm time, since it can sit open for days.
 import { soulDiffLines } from "../shared/line-diff.ts";
 import { BOT_PROFILE_LIMITS } from "../shared/bot-profile.ts";
+import { soulLimit } from "./config.ts";
 import { PROFILE_REQUEST_FIELDS, type ProfileRequestCardData, type ProfileRequestChanges } from "../shared/profile-request.ts";
 import {
   browserProfileLabel, checkBrowserProfileChange, resolveBrowserProfile, settleBrowserChange,
@@ -142,7 +143,7 @@ function parseChanges(input: unknown): ProfileRequestChanges {
     cwdChange = checked.cwd ?? "";
   }
   const parsed = Object.keys(profileInput).length
-    ? parseBotProfilePatch(profileInput as BotProfilePatchInput, true)
+    ? parseBotProfilePatch(profileInput as BotProfilePatchInput, true, soulLimit())
     : { ok: true as const, patch: {} as Partial<Record<string, unknown>> };
   if (!parsed.ok) throw new ProfileRequestError(parsed.error, 400);
   const changes: ProfileRequestChanges = {};
@@ -160,8 +161,8 @@ function parseChanges(input: unknown): ProfileRequestChanges {
     const redacted = redactSecretsInText(value);
     // A redaction mask can be longer than the secret, so the cap is checked again after scrubbing.
     if (field === "soul") {
-      if (Buffer.byteLength(redacted, "utf8") > BOT_PROFILE_LIMITS.soul) {
-        throw new ProfileRequestError("standing instructions must be at most 24000 bytes");
+      if (Buffer.byteLength(redacted, "utf8") > soulLimit()) {
+        throw new ProfileRequestError(`standing instructions must be at most ${soulLimit()} bytes`);
       }
     } else {
       const limit = BOT_PROFILE_LIMITS[field];
