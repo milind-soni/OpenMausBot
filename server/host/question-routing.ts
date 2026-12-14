@@ -50,8 +50,9 @@ export interface QuestionRoutingDeps {
   handedInUnproven(threadId: string): void;
   /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
   answeredByBot(id: string): boolean;
-  /** A question of this work that its requester was to decide went to the person instead: it was left unanswered. */
-  wentToPerson(id: string): boolean;
+  /** A question of this work that its requester was to decide went to the person instead, as it was left unanswered:
+   * "waiting" while the work still waits on that question, "settled" once it moved on. */
+  wentToPerson(id: string): "waiting" | "settled" | undefined;
   /** A bot answered the live question card this work's turn waited on: recorded once the turn took the answer. */
   recordBotAnswer(id: string, botId: string): void;
   /** The turn in `threadId` is driven from the far side (a guest, the bot API or a linked place): nothing is answered for the person there. */
@@ -100,7 +101,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       if (deps.farSide(node.threadId) || !deps.mayReach(requester.threadId, node.threadId)) return false;
       if (node.reply === "none" || node.botId === requester.botId || ENDED.has(requester.status)) return false;
       if (deps.parkedFor(requester.botId).some(parked => parked.id === requester.id) || deps.hasLive(requester.threadId)) return false;
-      if (deps.answeredByBot(node.id) || deps.wentToPerson(node.id)) return false;
+      if (deps.answeredByBot(node.id) || deps.wentToPerson(node.id) !== undefined) return false;
       return levelWithin(level, deps.levelOf(requester.botId, requester.threadId));
     } catch {
       return false;
@@ -212,9 +213,9 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
-    // A question the turn carried went to the person when it was left unanswered, and was answered there: a late answer
-    // from that turn is not a second one, nor a message into the work that carries on.
-    const late = pick ? undefined : input.senderNode?.carrying?.map((id) => deps.node(id)).find((node) => node?.botId === target.id && deps.wentToPerson(node.id));
+    // A question the turn carried went to the person when it was left unanswered, and the work moved on since: a late
+    // answer from that turn is not a second one, nor an answer to a later question, nor a message into the work.
+    const late = input.senderNode?.carrying?.map((id) => deps.node(id)).find((node) => node?.botId === target.id && deps.wentToPerson(node.id) === "settled");
     if (late) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: late.threadId,
         detail: `${target.name}'s question went to the person because it was not answered in time, and it was answered there; nothing was sent` });

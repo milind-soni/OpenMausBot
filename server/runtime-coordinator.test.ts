@@ -2338,8 +2338,9 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", question: "Two formats would work.\nNEEDS INPUT: CSV or Excel?\nDefault: CSV".replace(/^[\s\S]*NEEDS INPUT: /, "") });
     expect(w.coordinator.node(node.id)?.decide).toBeUndefined();
     expect(w.host.parks.map(p => p.node.decide), "parked again, on the person").toEqual([{ default: "CSV" }, undefined]);
-    expect(w.coordinator.wentToPerson(node.id)).toBe(true);
+    expect(w.coordinator.wentToPerson(node.id)).toBe("waiting");
     expect(w.coordinator.answerNode(node.id, "Excel")).toBe(true);
+    expect(w.coordinator.wentToPerson(node.id), "the work moved on from that question").toBe("settled");
     w.coordinator.tick(); await flush();
     const answered = w.host.runs.filter(run => run.node.id === node.id).at(-1)!;
     expect(answered.text).toContain('The person answered: "Excel".');
@@ -2387,7 +2388,7 @@ describe("RuntimeCoordinator: who answers a teammate's question", () => {
     const { node } = send(w, chief, "gen-1", undefined, builder, "Export the report");
     ended(w, "gen-1");
     for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
-    expect(w.coordinator.wentToPerson(node.id)).toBe(true);
+    expect(w.coordinator.wentToPerson(node.id)).toBe("waiting");
     expect(w.coordinator.answerNode(node.id, "CSV")).toBe(true);
     for (let i = 0; i < 3; i++) { w.coordinator.tick(); await flush(); }
     expect(w.coordinator.node(node.id)).toMatchObject({ status: "waiting", question: "Comma or semicolon?" });

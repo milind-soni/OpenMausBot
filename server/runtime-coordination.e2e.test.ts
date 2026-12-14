@@ -42,7 +42,7 @@ function readRuntimeDb(dataDir: string): RuntimeDb {
 }
 
 // Mira's question is a typed NEEDS INPUT line, which carries no type of its own: below Full access it waits on the person,
-// not on Clive (docs/runtime-contract.md).
+// not on Clive.
 const ASKED = "which repository?";
 const chipText = (message: any): string => [message.tool?.name, message.tool?.output, message.text].filter(Boolean).join("\n");
 

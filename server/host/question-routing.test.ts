@@ -11,7 +11,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: string[]; farSide?: string[]; patchesFail?: boolean } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; wentToPerson?: Record<string, "waiting" | "settled">; farSide?: string[]; patchesFail?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -72,7 +72,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
-    wentToPerson: (id) => (options.wentToPerson ?? []).includes(id),
+    wentToPerson: (id) => options.wentToPerson?.[id],
     recordBotAnswer: (id, botId) => { recorded.push({ id, botId }); },
     farSide: (threadId) => (options.farSide ?? []).includes(threadId),
     levelOf: (botId) => options.levels?.[botId] ?? "ask",
@@ -245,7 +245,7 @@ describe("below Full access a question asked with an ask tool", () => {
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
-      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => false,
+      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false, wentToPerson: () => undefined,
       recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "full",
     });
     expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
@@ -332,7 +332,7 @@ describe("the kind of request an ask is", () => {
   });
 
   it("goes to the person, not the bot that handed the work on, once that bot left a question of this work unanswered", () => {
-    const w = running({ wentToPerson: ["as_1"] });
+    const w = running({ wentToPerson: { as_1: "settled" } });
     expect(w.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).toBeUndefined();
   });
 });
@@ -345,7 +345,7 @@ describe("a question that went to the person because the bot that handed the wor
   };
 
   it("takes that bot's late answer while it still waits, once: the first answer wins", async () => {
-    const w = world({ wentToPerson: ["as_1"] });
+    const w = world({ wentToPerson: { as_1: "waiting" } });
     const node = parked(w);
     const turn = { id: "root", carrying: [node.id] } as HandoffView;
     expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Kurz" })).toMatchObject({ outcome: "injected", requestId: node.id });
@@ -354,7 +354,7 @@ describe("a question that went to the person because the bot that handed the wor
   });
 
   it("refuses that bot's late answer once the person answered: nothing is steered into the work that carries on, and no new work starts", async () => {
-    const w = world({ wentToPerson: ["as_1"] });
+    const w = world({ wentToPerson: { as_1: "settled" } });
     const node = parked(w);
     w.nodes.set(node.id, { ...w.nodes.get(node.id)!, status: "running", question: undefined });
     const turn = { id: "root", carrying: [node.id] } as HandoffView;
@@ -367,8 +367,17 @@ describe("a question that went to the person because the bot that handed the wor
     expect(w.steered).toEqual([]);
   });
 
+  it("does not let that bot's late answer settle a later question the work parked on since", async () => {
+    const w = world({ wentToPerson: { as_1: "settled" } });
+    const node = parked(w);
+    w.nodes.set(node.id, { ...w.nodes.get(node.id)!, question: "Welche Schriftart?" });
+    const turn = { id: "root", carrying: [node.id] } as HandoffView;
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: turn, target: DACHS, message: "Kurz" })).toMatchObject({ outcome: "failed" });
+    expect(w.answeredNodes).toEqual([]);
+  });
+
   it("leaves a later turn's message into that work alone: only the turn that carried the question is held back", async () => {
-    const w = world({ wentToPerson: ["as_1"] });
+    const w = world({ wentToPerson: { as_1: "settled" } });
     const node = parked(w);
     w.nodes.set(node.id, { ...w.nodes.get(node.id)!, status: "running", question: undefined });
     expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", senderNode: { id: "root-2" } as HandoffView, target: DACHS, message: "Prüf auch die Tests", threadId: "work" }))

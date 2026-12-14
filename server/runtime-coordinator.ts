@@ -445,9 +445,12 @@ export class RuntimeCoordinator implements Coordinator {
     return this.store.events(id).some(event => event.kind === "bot_answered" || (event.kind === "answered" && event.detail?.includes("answered by ") === true));
   }
 
-  wentToPerson(id: string): boolean {
+  wentToPerson(id: string): "waiting" | "settled" | undefined {
     this.ready();
-    return this.store.events(id).some(event => event.kind === "to_person");
+    const events = this.store.events(id);
+    const at = events.findLastIndex(event => event.kind === "to_person");
+    if (at < 0) return undefined;
+    return events.slice(at + 1).some(event => event.kind !== "reminded" && event.kind !== "restart_reconciled" && event.kind !== "held") ? "settled" : "waiting";
   }
 
   /** A bot answered the live question card this work's turn waited on. Nothing changes for the assignment, which is
@@ -785,7 +788,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (!parent || a.origin.kind === "outside" || a.reply === "none" || isTerminal(parent) || parent.status === "needs_input") return false;
     if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;
     try {
-      if (this.answeredByBot(a.id) || this.wentToPerson(a.id)) return false;
+      if (this.answeredByBot(a.id) || this.wentToPerson(a.id) !== undefined) return false;
       return this.host.answersDelegates?.(node, this.project(parent), a.level, question) === true;
     } catch (error) {
       this.log(`requesterAnswers(${a.id}) threw: ${String(error)}`);

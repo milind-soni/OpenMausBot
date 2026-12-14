@@ -20,7 +20,7 @@ const SETTLED = "Your downstream room requests have settled.";
 const REPORT_FROM_MIRA = "[From @Mira (bot) · report on assignment";
 const QUESTION_FROM_MIRA = "[From @Mira (bot) · question on assignment";
 // Mira's question is a typed NEEDS INPUT line, which carries no type of its own: below Full access it waits on the person,
-// not on Clive (docs/runtime-contract.md).
+// not on Clive.
 const ASKED = "which repository?";
 
 

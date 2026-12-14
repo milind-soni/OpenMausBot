@@ -1,9 +1,5 @@
-// Below Full access, a question the bot that handed the work on was to decide, and left unanswered, goes to the person
-// (docs/runtime-contract.md §2): end to end on a Team Cloud, where Marco's Chief Fuchs, whose chat is his inbox, hands
-// work to Dachs, both on "Ask for approval". Dachs asks with its question tool, so the question goes to Fuchs first. When
-// Fuchs's turn ends without an answer, or Fuchs has not answered within the wait (OMB_HANDOFF_DECIDE_WAIT_MS, shortened
-// here), the card that said Fuchs decides becomes Marco's question: he is notified, it is in his inbox, Dachs never goes
-// on with its own default, and Fuchs's late answer never comes on top of Marco's. The engine is the scripted synthetic Claude CLI.
+// On a Team Cloud Marco's Chief Fuchs, whose chat is his inbox, hands work to Dachs, both on "Ask for approval". The
+// engine is the scripted synthetic Claude CLI, so this proves where things land, not a model's judgement.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -61,13 +57,11 @@ async function say(bot: Bot, threadId: string, text: string) {
 }
 const handOn = (job: string) => ({ key: `${job}-L`, match: [`${job}-JOB`], steps: [{ arguments: { bot_ids: [dachs.id], message: `${job}-BRIEF: Prüfe den Abschlusstext.` } }], reply: `${job}-L: weitergegeben.` });
 const done = (job: string) => ({ key: `${job}-L-DONE`, match: [SETTLED, `${job}-JOB`], reply: `${job}-L-DONE: fertig.` });
-/** Dachs asks with its question tool, which sends the question to Fuchs, and ends its turn on it with a default. */
 const asksFuchs = (job: string, question: string) => [
   { key: `${job}-B2`, match: [`${job}-BRIEF`, "answered: "], reply: `${job}-B2: erledigt.` },
   { key: `${job}-B`, match: [`${job}-BRIEF`], timeoutMs: 120_000, steps: [{ server: "ogb", tool: "ask_user", arguments: { question } }],
     reply: `Geprüft.\nNEEDS INPUT: ${question}\nDefault: Kurz` },
 ];
-/** The question card in Dachs's work thread, once it asks Marco: no longer one Fuchs decides. */
 const openForMarco = async (work: string, question: string) =>
   (await messages(work)).find((line) => line.card?.subtitle === question && line.card.requestId?.startsWith("needs-input-") && !line.card.answered && !line.card.answeredBy);
 const copyInInbox = async (question: string) => (await messages(inbox)).find((line) => line.inbox?.kind === "ask" && line.card?.subtitle === question);
@@ -129,7 +123,7 @@ describe("below Full access a question the bot that handed the work on leaves un
     const question = "Soll der Abschlusstext das Datum nennen?";
     script(fuchs.id, handOn("F2"), done("F2"),
       { key: "F2-L-ASKED", match: ["yours to answer", "F2-JOB"], timeoutMs: 120_000,
-        steps: [{ delayMs: 15 * WAIT_MS, arguments: { bot_ids: [dachs.id], message: "Ohne Datum." } }], reply: "F2-L-ASKED: zu spät." });
+        steps: [{ gateFile: file("f2-gate"), arguments: { bot_ids: [dachs.id], message: "Ohne Datum." } }], reply: "F2-L-ASKED: zu spät." });
     script(dachs.id, ...asksFuchs("F2", question));
     await say(fuchs, inbox, "F2-JOB: Lass Dachs den Abschlusstext prüfen.");
     await until(() => keys(fuchs.id, "F2").includes("F2-L"), 90_000);
@@ -139,6 +133,8 @@ describe("below Full access a question the bot that handed the work on leaves un
     await until(async () => Boolean(await copyInInbox(question)));
     const answered = await team.as(marco, "POST", `/api/threads/${inbox}/respond`, { requestId: (await copyInInbox(question))!.card!.requestId, behavior: "answer", message: "Ja, mit Datum" });
     expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    await until(() => keys(dachs.id, "F2").includes("F2-B2"), 90_000);
+    writeFileSync(file("f2-gate"), "go");
     await until(() => keys(fuchs.id, "F2").includes("F2-L-ASKED"), 120_000);
     const late = JSON.stringify(turns(fuchs.id).find((turn) => turn.planKey === "F2-L-ASKED")?.evidence ?? "");
     expect(late).toContain("question went to the person because it was not answered in time, and it was answered there; nothing was sent");
@@ -154,10 +150,11 @@ describe("below Full access a question the bot that handed the work on leaves un
     const question = "Soll der Abschlusstext die Uhrzeit nennen?";
     script(fuchs.id, handOn("F3"), done("F3"),
       { key: "F3-L-ASKED", match: ["yours to answer", "F3-JOB"], timeoutMs: 120_000,
-        steps: [{ delayMs: 3 * WAIT_MS, arguments: { bot_ids: [dachs.id], message: "Ohne Uhrzeit." } }], reply: "F3-L-ASKED: beantwortet." });
+        steps: [{ gateFile: file("f3-gate"), arguments: { bot_ids: [dachs.id], message: "Ohne Uhrzeit." } }], reply: "F3-L-ASKED: beantwortet." });
     script(dachs.id, ...asksFuchs("F3", question));
     await say(fuchs, inbox, "F3-JOB: Lass Dachs den Abschlusstext prüfen.");
     await until(async () => (await workThread()) !== undefined && Boolean(await openForMarco((await workThread())!, question)), 90_000);
+    writeFileSync(file("f3-gate"), "go");
     await until(() => keys(dachs.id, "F3").includes("F3-B2"), 120_000);
     expect(told(dachs.id, "F3-B2")).toContain('@Fuchs answered: \\"Ohne Uhrzeit.\\"');
     const work = (await workThread())!;

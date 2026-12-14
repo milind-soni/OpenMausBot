@@ -231,8 +231,9 @@ export interface Coordinator {
   answerNode(id: string, text: string, by?: Answerer): boolean;
   /** A bot already answered a question this work was parked on, or the live question card its turn waited on. */
   answeredByBot(id: string): boolean;
-  /** A question of this work that its requester was to decide went to the person instead: it was left unanswered. */
-  wentToPerson(id: string): boolean;
+  /** A question of this work that its requester was to decide went to the person instead, as it was left unanswered:
+   * "waiting" while the work still waits on that question, "settled" once it moved on. */
+  wentToPerson(id: string): "waiting" | "settled" | undefined;
   /** A bot answered the live question card this work's turn waited on; the turn took the answer and goes on running. */
   recordBotAnswer(id: string, botId: string): void;
   answerRoot(id: string, text: string): boolean;
