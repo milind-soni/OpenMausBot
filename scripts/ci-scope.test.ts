@@ -279,6 +279,7 @@ describe("CI outputs", () => {
       "scripts/testing/department-reach-ui.e2e.test.ts",
       "scripts/testing/key-readback.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
+      "scripts/testing/point-and-tell.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
       "scripts/testing/routine-model-ui.e2e.test.ts",
       "scripts/testing/secret-card-descriptions.test.ts",

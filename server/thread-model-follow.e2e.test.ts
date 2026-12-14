@@ -12,7 +12,7 @@ const lines = (path: string): unknown[] => existsSync(path)
   ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
 const notice = (message: any) => typeof message.tool?.name === "string" && message.tool.name.includes("isn't available, so it now uses");
 
-type Engines = { spare?: "missing" | "disabled" | "signed-out"; claude?: "signed-out" };
+type Engines = { spare?: "missing" | "disabled" | "signed-out"; claude?: "unavailable" | "signed-out" };
 type Fixture = {
   api: (method: string, path: string, body?: unknown) => Promise<any>;
   control: (...args: string[]) => Promise<any>;
@@ -40,7 +40,10 @@ async function withEngines(check: (fixture: Fixture) => Promise<void>) {
     const configPath = join(dataDir, "config.json");
     const config = JSON.parse(readFileSync(configPath, "utf8"));
     const signedOut = { FAKE_CLAUDE_AUTH: "out", FAKE_CLAUDE_MODE: "not-logged-in" };
-    config.instances.claude = { ...config.instances.claude, environment: {
+    config.instances.claude = { ...config.instances.claude, config: {
+      ...config.instances.claude.config,
+      ...(engines.claude === "unavailable" ? { cli: join(dataDir, "missing-claude") } : {}),
+    }, environment: {
       FAKE_CLAUDE_PROMPTS: promptFile("claude"), ...(engines.claude === "signed-out" ? signedOut : {}),
     } };
     delete config.instances[SPARE];
@@ -143,5 +146,17 @@ it("keeps the sign-in failure when the bot's model is on the same signed-out eng
       .toMatchObject({ ok: false, setup: true });
     expect(fixture.prompts("claude")).toHaveLength(1);
     expect(await thread()).toMatchObject({ modelSelection: { instanceId: "claude", model: "claude-opus-5" }, followsBotModel: false });
+  });
+}, 120_000);
+
+it("keeps the picked model and thinking level when its engine and the bot's engine are unavailable", async () => {
+  await withEngines(async (fixture) => {
+    const own = { instanceId: "claude", model: "claude-opus-5", effort: "high" };
+    const { bot, threadId, thread } = await botWithOwnModel(fixture, own);
+    await fixture.restart({ claude: "unavailable" });
+    const messages = await sendAndSettle(fixture, bot.id, threadId, "SAME_ENGINE_UNAVAILABLE_8P", "failed");
+    expect(messages.filter(notice)).toHaveLength(0);
+    expect(fixture.prompts("claude")).toHaveLength(0);
+    expect(await thread()).toMatchObject({ modelSelection: own, followsBotModel: false });
   });
 }, 120_000);
