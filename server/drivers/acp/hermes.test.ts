@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { botBox } from "../../bot-box/box.ts";
 import * as boxPlan from "../../bot-box/plan.ts";
+import { serverOnlyHomePaths, signInMasks } from "../../bot-box/sign-in-masks.ts";
 import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { resetPathCache } from "../../env-path.ts";
@@ -998,6 +999,42 @@ describe("Hermes explicit existing profile", () => {
     } finally {
       privatePath.mockRestore();
       enabled.mockRestore();
+      await removeTempDir(scratch);
+    }
+  });
+
+  it.skipIf(!process.getuid?.())("rejects a profile beneath a server-only folder, including its resolved alias", async () => {
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "omb-hermes-profile-hidden-")));
+    const serverHome = join(scratch, "server-home");
+    const dataDir = join(serverHome, ".openmausbot");
+    const hidden = join(serverHome, "private-folder");
+    const profileHome = join(hidden, "hermes");
+    const selected = join(scratch, "selected-profile");
+    const launchMarker = join(scratch, "acp-started");
+    const cli = join(scratch, "hermes");
+    const isHidden = vi.spyOn(botBox, "hidesServerHomePath").mockImplementation((path) =>
+      serverOnlyHomePaths(serverHome, dataDir).some((base) => boxPlan.under(path, base)));
+    try {
+      mkdirSync(profileHome, { recursive: true });
+      symlinkSync(hidden, join(serverHome, ".omb-edge"));
+      symlinkSync(profileHome, selected);
+      const config = join(profileHome, "config.yaml");
+      writeFileSync(config, "model: fixture-owner-model\n");
+      writeFileSync(cli, `#!/bin/sh\ntouch '${launchMarker}'\n`, { mode: 0o700 });
+      expect(signInMasks({ home: serverHome, dataDir, env: {} }).hidden).toEqual([hidden]);
+      for (const path of [join(serverHome, ".omb-edge", "hermes"), selected]) {
+        await expect(HermesAgentDriver.create({
+          instanceId: "hidden-hermes-profile", displayName: "Existing Hermes", enabled: true,
+          environment: { HOME: scratch, HERMES_HOME: join(scratch, "unselected") },
+          config: { cli, fullAuto: false, profileHome: path },
+        })).rejects.toThrow(/server-only directory hidden by the bot box/);
+      }
+      expect(isHidden).toHaveBeenCalledWith(profileHome);
+      expect(existsSync(launchMarker)).toBe(false);
+      expect(existsSync(join(scratch, "unselected"))).toBe(false);
+      expect(readFileSync(config, "utf8")).toBe("model: fixture-owner-model\n");
+    } finally {
+      isHidden.mockRestore();
       await removeTempDir(scratch);
     }
   });
