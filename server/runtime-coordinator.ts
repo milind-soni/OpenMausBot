@@ -445,6 +445,11 @@ export class RuntimeCoordinator implements Coordinator {
     return this.store.events(id).some(event => event.kind === "bot_answered" || (event.kind === "answered" && event.detail?.includes("answered by ") === true));
   }
 
+  wentToPerson(id: string): boolean {
+    this.ready();
+    return this.store.events(id).some(event => event.kind === "to_person");
+  }
+
   /** A bot answered the live question card this work's turn waited on. Nothing changes for the assignment, which is
    * running: the note is what `answeredByBot` reads, so a bot that answered this work once is not asked to again. */
   recordBotAnswer(id: string, botId: string): void {
@@ -773,14 +778,14 @@ export class RuntimeCoordinator implements Coordinator {
 
   /** Below Full access the bot that handed this work on answers its question when it could have decided it itself (its own
    * level is at least this work's) and can take this one now: it is not the asker, it is not itself parked on a question or a card, and it has not answered
-   * this work once already. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
+   * this work once already, nor left a question of it unanswered. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
    * throws asks the person rather than failing the turn. Security: a bot is not the person's authority for an outward
    * send or for making private material public, so those stay on the person path whatever the bot asked for. */
   private requesterAnswers(a: Assignment, parent: Assignment | undefined, node: HandoffView): boolean {
     if (!parent || a.origin.kind === "outside" || a.reply === "none" || isTerminal(parent) || parent.status === "needs_input") return false;
     if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;
     try {
-      if (this.answeredByBot(a.id)) return false;
+      if (this.answeredByBot(a.id) || this.wentToPerson(a.id)) return false;
       return this.host.answersDelegates?.(node, this.project(parent), a.level) === true;
     } catch (error) {
       this.log(`requesterAnswers(${a.id}) threw: ${String(error)}`);
