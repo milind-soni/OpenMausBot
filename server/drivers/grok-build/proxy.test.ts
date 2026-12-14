@@ -132,7 +132,10 @@ describe("Grok Build behind the bot-box egress proxy", () => {
       expect(paths).toContain("/auth/exchange_user_api_key");
       expect(paths).toContain("/v1/models");
       expect(paths).toContain("/agent.v1.AgentService/RunSSE");
-      expect(errors).toBe("");
+      const unexpectedErrors = errors
+        .replace(/^(?:\(node:\d+\) )?ExperimentalWarning: Type Stripping is an experimental feature[^\n]*\r?\n?(?:\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)\r?\n?)?/gm, "")
+        .trim();
+      expect(unexpectedErrors).toBe("");
     } finally {
       if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       await waitForExit(child);
