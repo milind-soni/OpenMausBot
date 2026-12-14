@@ -89,10 +89,12 @@ it("takes a settling turn's own files and any the thread parked under another tu
 });
 
 it("holds review media across unfinished steps and only releases it for an accepted review", () => {
-  const step = { accepted: false, continues: false, stopped: false, rework: false };
+  const step = { accepted: false, continues: false, stoppedByPerson: false, interrupted: false, rework: false };
   expect(supervisorFileDisposition({ ...step, continues: true })).toBe("hold");
   expect(supervisorFileDisposition({ ...step, accepted: true })).toBe("publish");
   expect(supervisorFileDisposition(step)).toBe("discard");
-  expect(supervisorFileDisposition({ ...step, continues: true, stopped: true })).toBe("discard");
+  expect(supervisorFileDisposition({ ...step, continues: true, interrupted: true })).toBe("hold");
+  expect(supervisorFileDisposition({ ...step, continues: true, interrupted: true, stoppedByPerson: true })).toBe("discard");
+  expect(supervisorFileDisposition({ ...step, interrupted: true })).toBe("discard");
   expect(supervisorFileDisposition({ ...step, continues: true, rework: true })).toBe("discard");
 });

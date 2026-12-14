@@ -354,6 +354,27 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     } finally { w.coordinator.close(); }
   });
 
+  it.each([false, true])("prevents replay of a failed review only if a delivery may have happened (%s)", async (mayHaveDelivered) => {
+    const w = world();
+    try {
+      const root = "delivery-review";
+      w.host.chiefs.add(chief.threadId);
+      begun(w, chief, root, "Review", { supervisorMode: true });
+      send(w, chief, root, undefined, tester, "Prepare a result");
+      let attempts = 0;
+      w.host.script = node => {
+        if (node.id !== root) return undefined;
+        attempts++;
+        if (mayHaveDelivered) w.coordinator.markReviewDelivery(root, false);
+        return { ok: false, text: "provider stopped" };
+      };
+      ended(w, root);
+      for (let i = 0; i < 6; i++) { w.coordinator.tick(); await flush(); }
+      expect(attempts).toBe(mayHaveDelivered ? 1 : 2);
+      expect(w.coordinator.node(root)?.status).toBe("failed");
+    } finally { w.coordinator.close(); }
+  });
+
   it("carries a capped review through a card wait without consuming reports or opening the publication gate", async () => {
     const w = world();
     try {

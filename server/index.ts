@@ -5637,6 +5637,14 @@ function supervisorReviewHasRework(review: NonNullable<ReturnType<typeof activeS
   return review.withholdResult || review.relay === "rework"
     || coordinator.children(review.root).some(child => !review.before.has(child.id) && child.reply !== "none");
 }
+function noteSupervisorDelivery(threadId: string, generation: string, rework: boolean): void {
+  const review = activeSupervisorReview(threadId);
+  if (!review?.reviewingResults || review.generation !== generation) return;
+  review.relay = rework || review.relay === "rework" ? "rework" : "delivered";
+  try { coordinator.markReviewDelivery(review.root, review.relay === "rework"); }
+  catch (error) { console.warn("Could not persist supervisor review delivery", error); }
+}
+
 function acceptedSupervisorReview(event: Extract<RuntimeEvent, { type: "turn.completed" }>): boolean {
   const review = activeSupervisorReview(event.threadId);
   if (!review?.reviewingResults || !event.ok || event.stopReason === "interrupted"
@@ -6461,10 +6469,11 @@ bus.subscribe((event: RuntimeEvent) => {
       files.unshift(...takeSupervisorFiles(review.root));
       const node = coordinator.node(review.root);
       const continues = turnStops.read(event.threadId, completedTurnId)?.handoffPath !== undefined
-        || parkedSeats.has(review.root) || (node && !ENDED.has(node.status) && directCoordinationCards(node).length > 0);
+        || parkedSeats.has(review.root) || computerParks.has(review.generation) || (node && !ENDED.has(node.status) && directCoordinationCards(node).length > 0);
       const disposition = supervisorFileDisposition({
         accepted: supervisorAccepted, continues: Boolean(continues), rework: supervisorReviewHasRework(review),
-        stopped: event.stopReason === "interrupted" || personStops.stopped(event.threadId, completedTurnId),
+        interrupted: event.stopReason === "interrupted",
+        stoppedByPerson: personStops.stopped(event.threadId, completedTurnId),
       });
       if (disposition === "hold") {
         if (files.length) heldSupervisorFiles.set(review.root, { threadId: event.threadId, files });
@@ -13728,7 +13737,15 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             const bridged = personalReach.bridgeOnly(internalSender, recipient), folder = inMyFolderCwd(call.inMyFolder, { outsideRoom: !room, bridged }, store.taskByThread(internalSender.id, address.threadId)?.cwd, DATA_DIR), opener = personalReach.opener(internalSender, recipient, (room ? null : handOnFor) ?? openerFrom(address.threadId)); if (!room) personalReach.checkHandOn(internalSender, recipient, address.threadId, opener, call.answers ? { threadId: coordinator.node(call.answers)?.threadId } : undefined);
             // A Chief answers, for the person, the question a teammate it manages waits on in a thread the Chief did not open.
             if (CLOUD_HOME && !bridged && mode === "work") await lendingMemory?.prime(internalCapability.botId); let lends = !bridged && mode === "work" && (CLOUD_HOME ? handsOnLending(internalCapability) : !store.groupByThread(internalCapability.threadId) && sharedComputerPrincipal(internalCapability) === OWN_SERVER_LENDER); const forPerson = EXTERNAL || room || fresh || post || call.answers || linkLimits.held(internalCapability.threadId) || mode !== "work" || call.thread === "standing" || !teammatePrompts.actsForPerson(internalSender, internalCapability.threadId) || !canManage(internalSender, recipient) || !threadReadableFrom(internalCapability.threadId)(call.thread) || !asksActingPerson(internalCapability.threadId, store.groupByThread(internalCapability.threadId) ? internalCapability.generation : undefined)(call.thread, recipient.id) ? undefined : await questionRouting.answerForPerson({ lends, sender: internalSender, senderThreadId: address.threadId, target: recipient, threadId: call.thread, message: call.message });
-            if (forPerson) { if (forPerson.outcome === "failed") refused.push(forPerson.detail); else answeredForPerson.add(forPerson); receipts.push(forPerson); continue; }
+            if (forPerson) {
+              if (forPerson.outcome === "failed") refused.push(forPerson.detail);
+              else {
+                answeredForPerson.add(forPerson);
+                noteSupervisorDelivery(address.threadId, generation, false);
+              }
+              receipts.push(forPerson);
+              continue;
+            }
             const startedHere = (task: TaskRecord) => !CLOUD_TEAM || threadStarters.get(task.threadId) === opener, reachable = (task: TaskRecord) => outsideLineage.mayReach(address.threadId, task.threadId), standing = room || fresh ? undefined : workThreadFor(store, { botId: target.botId, botName: recipient.name, fromBotId: internalSender.id, fromThreadId: address.threadId, thread: call.thread, notice: mode === "notify", any: Boolean(post),
               answering: coordinator.answersTo(internalCapability.roomHandoffId ?? generation), also: startedHere, reach: reachable });
             const continued = standing && !post && !call.answers && !call.rework && call.thread === "standing" ? besideBusy(store, standing, { botId: target.botId, fromBotId: internalSender.id, fromThreadId: address.threadId, fits: (task) => startedHere(task) && reachable(task), busy: (threadId) => threadBusy(target.botId, threadId), idle: (threadId) => !threadBusy(target.botId, threadId) && !coordinator.active().some((node) => node.botId === target.botId && node.threadId === threadId), full: botAtThreadCapacity(target.botId, undefined, true) || Boolean(activeGroupTurnForBot(target.botId)), keeps: (threadId) => [...internalCapability.delegatedThisTurn ?? []].some((id) => coordinator.node(id)?.threadId === threadId) || coordinator.outstandingDirect(address.threadId).some((node) => node.botId === target.botId && node.threadId === threadId) }) : standing; const relayed = EXTERNAL || post || (!call.answers && (room || fresh || mode === "consult")) ? undefined : await questionRouting.relay({ lends, sender: internalSender, senderThreadId: address.threadId,
@@ -13736,13 +13753,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               ...(internalCapability.delegatedThisTurn ? { sentThisTurn: internalCapability.delegatedThisTurn } : {}) });
             if (relayed) {
               if (relayed.outcome === "failed") refused.push(relayed.detail);
-              else if (!EXTERNAL) {
-                const review = activeSupervisorReview(address.threadId);
-                if (review?.reviewingResults && review.generation === generation) {
-                  review.relay = call.rework || review.relay === "rework" ? "rework" : "delivered";
-                  try { coordinator.markReviewDelivery(review.root, review.relay === "rework"); }
-                  catch (error) { console.warn("Could not persist delivered review action", error); }
-                }
+              if (!EXTERNAL && (relayed.outcome !== "failed" || relayed.deliveryUncertain)) {
+                noteSupervisorDelivery(address.threadId, generation, call.rework === true && relayed.outcome !== "failed");
               }
               receipts.push(relayed);
               continue;

@@ -162,8 +162,9 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
         `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
   }
 
-  function followupReceipt(target: BotRecord, assignment: HandoffView, detail: string): PeerDeliveryReceipt {
-    return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: assignment.threadId, requestId: assignment.id, detail });
+  function followupReceipt(target: BotRecord, assignment: HandoffView, detail: string, deliveryUncertain = false): PeerDeliveryReceipt {
+    return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: assignment.threadId, requestId: assignment.id, detail,
+      ...(deliveryUncertain ? { deliveryUncertain: true } : {}) });
   }
 
   const amendmentText = (message: string, doneWhen?: string) => doneWhen ? `${message}\n\nUpdated acceptance criterion: ${doneWhen}` : message;
@@ -177,7 +178,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     }
     if (!input.lends) deps.handedInUnproven(running.threadId);
     const outcome = await deps.steer(running.threadId, composeAddition(running.id, sender.name, update, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
-    if (outcome === "indeterminate") return followupReceipt(target, running, "The engine may have received the update, but delivery was not confirmed. No new assignment was created. Do not send it again automatically.");
+    if (outcome === "indeterminate") return followupReceipt(target, running, "The engine may have received the update, but delivery was not confirmed. No new assignment was created. Do not send it again automatically.", true);
     if (outcome === "refused") return input.explicitFollowup
       ? followupReceipt(target, running, "The original assignment could not take the live update. Nothing was sent and no new assignment was created.")
       : undefined;

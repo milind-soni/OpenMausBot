@@ -23,10 +23,10 @@ export function settleParkedFiles(
   return { land, discard };
 }
 
-export function supervisorFileDisposition(step: { accepted: boolean; continues: boolean; stopped: boolean; rework: boolean }): "publish" | "hold" | "discard" {
-  if (step.stopped || step.rework) return "discard";
-  if (step.accepted) return "publish";
-  return step.continues ? "hold" : "discard";
+export function supervisorFileDisposition(step: { accepted: boolean; continues: boolean; stoppedByPerson: boolean; interrupted: boolean; rework: boolean }): "publish" | "hold" | "discard" {
+  if (step.stoppedByPerson || step.rework) return "discard";
+  if (step.continues) return "hold";
+  return step.accepted && !step.interrupted ? "publish" : "discard";
 }
 
 /** Where a thread's turn parks its files until it settles. */

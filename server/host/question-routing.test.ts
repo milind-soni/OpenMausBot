@@ -352,6 +352,7 @@ describe("a message to the thread where work the sender handed on is running", (
     const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Add tax",
       threadId: "work", explicitFollowup: true, sentThisTurn: new Set([node.id]) });
     expect(receipt).toMatchObject({ outcome, requestId: node.id, threadId: "work", detail: expect.stringContaining(detail) });
+    expect(receipt?.deliveryUncertain).toBe(steers === "indeterminate" ? true : undefined);
     expect(w.steered).toHaveLength(status === "running" && steers !== "refused" ? 1 : 0);
     expect(w.rows("work")).toHaveLength(outcome === "injected" ? 1 : 0);
     expect(w.amendments).toEqual(status === "queued" || outcome === "injected" ? [{ id: node.id, text: "Add tax" }] : []);
