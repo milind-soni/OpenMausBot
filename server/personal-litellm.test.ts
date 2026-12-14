@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { personKey } from "./person-key.ts";
 import {
-  WonderWorkLiteLLMBroker, wonderWorkServiceToken,
+  LITELLM_BASE_URL, WonderWorkLiteLLMBroker, wonderWorkServiceToken,
 } from "./personal-litellm.ts";
 import { SessionRegistry } from "./sessions.ts";
 
@@ -49,14 +49,14 @@ describe("WWMB PR15 contract", () => {
     expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toEqual({ iss: "mausbot", sub: "mausbot", aud: "wonderwork-mausbot-litellm-broker", scope: "litellm:read", iat: 10, exp: 70 });
   });
 
-  it("posts only verified ids and an audit-only request id, with no forwarding header", async () => {
+  it("accepts the exact live broker response and posts only verified ids", async () => {
     const { sessions, a } = fixture();
     let init: RequestInit | undefined;
     const broker = new WonderWorkLiteLLMBroker(sessions, { now: () => 1_700_000_000_000, fetch: async (_url, request) => {
       init = request;
-      return okJson({ secret: KEY_A, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" });
+      return okJson({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1_794_417_014 });
     } });
-    await expect(broker.resolve({ person: a })).resolves.toMatchObject({ secret: KEY_A, keyId: "active" });
+    await expect(broker.resolve({ person: a })).resolves.toEqual({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1_794_417_014 });
     expect(init?.method).toBe("POST");
     expect(init?.redirect).toBe("error");
     expect(init?.headers).not.toHaveProperty("x-forwarded-for");
@@ -66,14 +66,39 @@ describe("WWMB PR15 contract", () => {
     expect(String(init?.headers && (init.headers as Record<string, string>).authorization)).toBe(`Bearer ${wonderWorkServiceToken("fixture-service-secret", 1_700_000_000)}`);
   });
 
-  it("rejects unsafe broker addresses, cache policy, schemas and upstream URLs", async () => {
+  it("pins the canonical URL and accepts trailing slashes only", async () => {
+    expect(LITELLM_BASE_URL).toBe("http://litellm.litellm.svc.cluster.local:4000/v1");
     const { sessions, a } = fixture();
-    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl: "https://evil.test/v1", keyId: "active", updatedAt: "1" }) });
-    await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 502 });
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl: `${LITELLM_BASE_URL}/`, keyId: "default", updatedAt: 0 }) });
+    await expect(broker.resolve({ person: a })).resolves.toMatchObject({ baseUrl: `${LITELLM_BASE_URL}/`, updatedAt: 0 });
+  });
+
+  it.each(["1794417014", -1, 1.5, null, true, [], {}])("rejects invalid updatedAt value %j", async (updatedAt) => {
+    const { sessions, a } = fixture();
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt }) });
+    await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 502, message: "Personal credential service returned an invalid response." });
+  });
+
+  it.each([
+    "https://litellm.musixmatch.com/v1",
+    "http://evil.test/v1",
+    "http://litellm.litellm.svc.cluster.local:4001/v1",
+    "http://user@litellm.litellm.svc.cluster.local:4000/v1",
+    "http://litellm.litellm.svc.cluster.local:4000/v1?key=secret",
+    "http://litellm.litellm.svc.cluster.local:4000/v1#fragment",
+  ])("rejects unexpected upstream URL %s", async (baseUrl) => {
+    const { sessions, a } = fixture();
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl, keyId: "default", updatedAt: 1 }) });
+    await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 502, message: "Personal credential service returned an unexpected LiteLLM address." });
+  });
+
+  it("rejects unsafe broker addresses and missing no-store", async () => {
+    const { sessions, a } = fixture();
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }) });
     process.env.WONDERWORK_INTERNAL_URL = "http://wonderwork.example.test";
     await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 503 });
     process.env.WONDERWORK_INTERNAL_URL = "https://wonderwork.example.test";
-    const noStore = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => Response.json({ secret: KEY_A, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }) });
+    const noStore = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => Response.json({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }) });
     await expect(noStore.resolve({ person: a })).rejects.toMatchObject({ status: 502 });
   });
 
