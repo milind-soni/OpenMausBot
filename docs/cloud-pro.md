@@ -2694,8 +2694,8 @@ only the Admin), so they have no card.
 counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud
 (`cloudOfferFor`: this computer's page in a packaged, unbranded app with no organization or team, Promotional messages on,
 no Cloud plan). It says how many scheduled runs were missed in the last 7 days because this computer was asleep or the app
-was not running: the runs' missed rows closed in that window for that reason, each counting the occurrences it stands for,
-only when the computer was down at least an hour, and leaving out automations kept on this computer or the Local VM (or
+was not running: the runs' missed rows closed in that window for that reason, each counting only its occurrences inside
+the window (pro-rated, rounded down, when its downtime began before it), only when the computer was down at least an hour, and leaving out automations kept on this computer or the Local VM (or
 whose bot works on one). **Add a Cloud** opens the Add a Cloud dialog with source `app_missed_runs`; **Not now** hides it for
 good (`missed-runs-cloud` in the workspace record). Nothing shows at zero, and someone who already has a Cloud sees nothing.
 

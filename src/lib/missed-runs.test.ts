@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 import { track } from "@/lib/analytics";
 import type { Routine, RoutineRun } from "@/lib/routines";
-import { MISSED_RUNS_MIN_DOWN_MS, MISSED_RUNS_WINDOW_MS, missedRunsCount, needsThisComputer, reportMissedRuns } from "./missed-runs";
+import { MISSED_RUNS_MIN_DOWN_MS, MISSED_RUNS_WINDOW_MS, missedRunsCount, needsThisComputer, occurrencesSince, reportMissedRuns } from "./missed-runs";
 
 const NOW = Date.UTC(2026, 11, 14, 12), HOUR = 3_600_000, DAY = 24 * HOUR;
 const OFF = "routines.server.part.computerOff";
@@ -26,9 +26,47 @@ describe("missed runs the computer could not start", () => {
   });
 
   it("only rows closed in the last 7 days", () => {
-    expect(count([missed({}, NOW - MISSED_RUNS_WINDOW_MS)])).toBe(3);
-    expect(count([missed({}, NOW - MISSED_RUNS_WINDOW_MS - 1)])).toBe(0);
     expect(count([missed({}, NOW - 6 * DAY), missed({}, NOW - 8 * DAY)])).toBe(3);
+    expect(count([missed({}, NOW - MISSED_RUNS_WINDOW_MS - 1)])).toBe(0);
+  });
+
+  it("only the occurrences inside the window, never a whole downtime that began before it", () => {
+    // A daily automation, the computer off for 21 days: 21 occurrences on one row closed this morning.
+    const daily = (days: number, closedAt = NOW - HOUR) => {
+      const lastAt = closedAt - 2 * HOUR, firstAt = lastAt - (days - 1) * DAY;
+      return missed({ scheduledFor: firstAt, skipped: { count: days, firstAt, lastAt } }, closedAt);
+    };
+    const shown = count([daily(21)]);
+    expect(shown).toBeLessThanOrEqual(7);
+    expect(shown).toBe(7);
+    expect(count([daily(30)])).toBe(7);
+    // Every occurrence inside: all of them.
+    expect(count([daily(5)])).toBe(5);
+    // Closed inside the window, but every occurrence it stands for was before it: none.
+    const old = missed({ scheduledFor: NOW - 9 * DAY, skipped: { count: 4, firstAt: NOW - 9 * DAY, lastAt: NOW - 8 * DAY } }, NOW - DAY);
+    expect(count([old])).toBe(0);
+    // Its last occurrence just inside: at least that one.
+    const edge = missed({ scheduledFor: NOW - 20 * DAY, skipped: { count: 2, firstAt: NOW - 20 * DAY, lastAt: NOW - MISSED_RUNS_WINDOW_MS + HOUR } }, NOW - DAY);
+    expect(count([edge])).toBe(1);
+    // A row without a count: only when its own scheduled time is inside.
+    const told = (scheduledFor: number) => missed({ scheduledFor, skipped: undefined, errorParams: { why: OFF, hours: 12 } }, NOW - DAY);
+    expect(count([told(NOW - 3 * DAY)])).toBe(1);
+    expect(count([told(NOW - MISSED_RUNS_WINDOW_MS - HOUR)])).toBe(0);
+  });
+
+  it("the pro-rated share never exceeds the evenly spaced occurrences really inside the window", () => {
+    const since = NOW - MISSED_RUNS_WINDOW_MS;
+    for (const spacing of [15 * 60_000, HOUR, 6 * HOUR, DAY, 2 * DAY]) {
+      for (const total of [2, 3, 10, 40, 200]) {
+        for (const lastBack of [0, HOUR, 3 * DAY, 6 * DAY + 23 * HOUR]) {
+          const lastAt = NOW - 2 * HOUR - lastBack, firstAt = lastAt - (total - 1) * spacing;
+          const really = Array.from({ length: total }, (_, index) => firstAt + index * spacing).filter((at) => at >= since).length;
+          const got = occurrencesSince({ scheduledFor: firstAt, skipped: { count: total, firstAt, lastAt } }, since);
+          expect(got, `${total} every ${spacing}ms, last ${lastBack}ms back`).toBeLessThanOrEqual(really);
+          if (really > 0) expect(got).toBeGreaterThanOrEqual(1);
+        }
+      }
+    }
   });
 
   it("only after at least an hour down, measured from the first occurrence (or the row's own time) to when the row closed", () => {

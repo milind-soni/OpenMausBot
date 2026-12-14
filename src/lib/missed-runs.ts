@@ -34,17 +34,30 @@ export function needsThisComputer(run: Pick<RunFacts, "routineId" | "botId" | "c
   return computer !== undefined && THIS_COMPUTER.has(computer);
 }
 
+/** How many of a row's occurrences fell at or after `since`. A row without a count stands for its own scheduled time.
+ * One whose occurrences began before `since` is pro-rated as if they were evenly spaced from its first to its last,
+ * rounded down but at least 1 while its last is inside: for evenly spaced occurrences never more than really fell there. */
+export function occurrencesSince(run: Pick<RunFacts, "scheduledFor" | "skipped">, since: number): number {
+  const skipped = run.skipped;
+  if (!skipped) return run.scheduledFor >= since ? 1 : 0;
+  const count = Math.max(1, skipped.count);
+  if (skipped.lastAt < since) return 0;
+  if (skipped.firstAt >= since) return count;
+  return Math.min(count, Math.max(1, Math.floor(count * (skipped.lastAt - since) / (skipped.lastAt - skipped.firstAt))));
+}
+
 /** How many scheduled runs were missed in the last 7 days because this computer was asleep or the app was not running,
- * counting only rows closed after at least an hour down and leaving out automations that need this computer. A row
- * stands for every occurrence it counts (`skipped.count`), all of them counted once the row was closed in the window. */
+ * counting only rows closed after at least an hour down and leaving out automations that need this computer. Only the
+ * occurrences inside the window count, never a whole downtime that began before it (occurrencesSince). */
 export function missedRunsCount({ runs, routines, bots, now }: { runs: readonly RunFacts[]; routines: readonly RoutineFacts[]; bots: readonly BotFacts[]; now: number }): number {
+  const since = now - MISSED_RUNS_WINDOW_MS;
   let count = 0;
   for (const run of runs) {
     if (run.status !== "missed" || run.errorParams?.why !== COMPUTER_OFF || run.finishedAt === undefined) continue;
-    if (run.finishedAt < now - MISSED_RUNS_WINDOW_MS) continue;
+    if (run.finishedAt < since) continue;
     if (run.finishedAt - (run.skipped?.firstAt ?? run.scheduledFor) < MISSED_RUNS_MIN_DOWN_MS) continue;
     if (needsThisComputer(run, routines, bots)) continue;
-    count += Math.max(1, run.skipped?.count ?? 1);
+    count += occurrencesSince(run, since);
   }
   return count;
 }
