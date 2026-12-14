@@ -112,8 +112,8 @@ export function usageFileFor(dataDir: string, at: Date): string {
   return join(dataDir, DIR, `${monthKey(at)}.jsonl`);
 }
 
-export function usageRowKey(row: Pick<UsageRow, "at" | "threadId" | "botId">): string {
-  return `${row.at}|${row.threadId}|${row.botId}`;
+export function usageRowKey(row: Pick<UsageRow, "at" | "threadId" | "botId" | "model">): string {
+  return `${row.at}|${row.threadId}|${row.botId}|${row.model}`;
 }
 
 export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: string }): Promise<boolean> {
@@ -382,12 +382,20 @@ export function isOnPlanRow(
   return cache.get(row.instanceId)!;
 }
 
+const firstInTurn = (seen: Set<string>, row: UsageRow): boolean => {
+  if (!row.turnId) return true;
+  const id = `${row.threadId}\0${row.turnId}`;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+};
+
 /** Books one row into a group, keeping its raw aggregates and its additive bar total. */
-function add(group: UsageGroup, row: UsageRow, prices: PriceList | null): void {
+function add(group: UsageGroup, row: UsageRow, prices: PriceList | null, countTurn = true): void {
   const input = clean(row.input);
   const output = clean(row.output);
   const cachedInput = clean(row.cachedInput);
-  group.turns += 1;
+  if (countTurn) group.turns += 1;
   group.input += input;
   group.output += output;
   group.cachedInput += cachedInput;
@@ -415,8 +423,11 @@ export function summarizeUsage(
   splitBy: UsageSplitBy | null = null,
 ): UsageSummary {
   const groups = new Map<string, UsageGroup>();
+  const groupSeen = new Map<string, Set<string>>();
   const total = emptyGroup("total", "total");
+  const totalSeen = new Set<string>();
   const splits = new Map<string, Map<string, UsageGroup>>();
+  const pieceSeen = new Map<string, Map<string, Set<string>>>();
   const split = splitBy && splitBy !== groupBy ? splitBy : null;
   for (const row of rows) {
     const { key, label } = usageGroupOf(row, groupBy);
@@ -424,22 +435,25 @@ export function summarizeUsage(
     if (!group) {
       group = emptyGroup(key, label);
       groups.set(key, group);
+      groupSeen.set(key, new Set());
     }
-    add(group, row, prices);
-    add(total, row, prices);
+    add(group, row, prices, firstInTurn(groupSeen.get(key)!, row));
+    add(total, row, prices, firstInTurn(totalSeen, row));
     if (!split) continue;
     let inside = splits.get(key);
     if (!inside) {
       inside = new Map();
       splits.set(key, inside);
+      pieceSeen.set(key, new Map());
     }
     const pieceOf = usageGroupOf(row, split);
     let piece = inside.get(pieceOf.key);
     if (!piece) {
       piece = emptyGroup(pieceOf.key, pieceOf.label);
       inside.set(pieceOf.key, piece);
+      pieceSeen.get(key)!.set(pieceOf.key, new Set());
     }
-    add(piece, row, prices);
+    add(piece, row, prices, firstInTurn(pieceSeen.get(key)!.get(pieceOf.key)!, row));
   }
   for (const [key, inside] of splits) {
     groups.get(key)!.segments = [...inside.values()].sort((a, b) => barTokensOf(b) - barTokensOf(a));

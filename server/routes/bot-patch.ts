@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
@@ -399,8 +400,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         } else {
           const parsed = parseConnectorTools(body.connectorTools);
           if (!parsed.ok) return json(res, 400, { error: parsed.error });
+          // A grant the bot already holds stays, so an app disconnected since then cannot block other edits.
+          const changed = Object.fromEntries(Object.entries(parsed.grants)
+            .filter(([slug, grant]) => !isDeepStrictEqual(existingBot?.connectorTools?.[slug], grant)));
           // An unreachable backend never blocks the patch: the call-time check stays the authority.
-          const semantic = await composio.validateConnectorGrants(cfg, parsed.grants);
+          const semantic = await composio.validateConnectorGrants(cfg, changed);
           if (semantic) return json(res, 400, { error: semantic });
           patch.connectorTools = parsed.grants;
         }

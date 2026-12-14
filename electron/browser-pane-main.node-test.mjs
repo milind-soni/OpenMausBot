@@ -614,6 +614,7 @@ test("writes an import's cookies into the pane partition and counts what Chromiu
   // A cookie Chromium would not hold, or another partition, never reaches cookies.set.
   send({ op: "set-cookies", req: 8, partition: "persist:someone-else", cookies: [cookie] });
   send({ op: "set-cookies", req: 9, partition: PARTITION, cookies: [{ ...cookie, value: "x".repeat(5000) }] });
+  send({ op: "set-cookies", req: 10, cookies: [cookie] });
   await tick();
   assert.equal(last("cookies-set").req, 7);
   const said = JSON.stringify([logged, posted.filter((message) => message.op !== "set-cookies")]);
