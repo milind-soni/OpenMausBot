@@ -2729,5 +2729,10 @@
   "settings.voice.parakeetCredit": "از NVIDIA، CC BY 4.0",
   "settings.voice.retry": "تلاش دوباره",
   "chat.pinThread": "سنجاق کردن رشته",
-  "chat.unpinThread": "برداشتن سنجاق رشته"
+  "chat.unpinThread": "برداشتن سنجاق رشته",
+  "automations.missedRuns.one": "در ۷ روز گذشته ۱ اجرای زمان‌بندی‌شده از دست رفت، چون این کامپیوتر در حالت خواب بود یا {app} اجرا نمی‌شد.",
+  "automations.missedRuns.many": "در ۷ روز گذشته {count} اجرای زمان‌بندی‌شده از دست رفت، چون این کامپیوتر در حالت خواب بود یا {app} اجرا نمی‌شد.",
+  "automations.missedRuns.cloud": "یک Cloud وقتی این کامپیوتر خاموش است، خودکارسازی‌های شما را اجرا می‌کند.",
+  "automations.missedRuns.addCloud": "افزودن Cloud",
+  "automations.missedRuns.notNow": "الان نه"
 }

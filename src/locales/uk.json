@@ -5248,5 +5248,10 @@
   "settings.voice.languagesMany": "близько 100 мов",
   "settings.voice.languagesEuropean": "25 європейських мов",
   "settings.voice.parakeetCredit": "від NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Повторити"
+  "settings.voice.retry": "Повторити",
+  "automations.missedRuns.one": "За останні 7 днів пропущено 1 запланований запуск: цей комп’ютер спав або {app} не був запущений.",
+  "automations.missedRuns.many": "Пропущено запланованих запусків за останні 7 днів: {count}. Цей комп’ютер спав або {app} не був запущений.",
+  "automations.missedRuns.cloud": "Cloud виконує ваші автоматизації, поки цей комп’ютер вимкнено.",
+  "automations.missedRuns.addCloud": "Додати Cloud",
+  "automations.missedRuns.notNow": "Не зараз"
 }
