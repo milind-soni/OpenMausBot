@@ -551,7 +551,7 @@ import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry
 import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import { configurePersonalLiteLLM, liveEntraPrincipal, personalModelSelectionError, withPersonalRequest } from "./personal-litellm.ts";
-import { automationGrantId, PersonalAutomationGrantStore, type AutomationGrantPurpose } from "./personal-automation-grants.ts";
+import { automationGrantId, PersonalAutomationGrantStore, revokePersonalAutomationGrantsForEmail, type AutomationGrantPurpose } from "./personal-automation-grants.ts";
 import { createPersonalModelSelection, currentPersonalModelOperation } from "./personal-model-selection.ts";
 import {
   appendAdminAction,
@@ -858,6 +858,20 @@ function grantAutomationForSession(auth: RequestAuth, purpose: AutomationGrantPu
 function grantAutomationForInternal(threadId: string, generation: string, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
   const person = actingPeople.requester(threadId, generation);
   if (person) grantAutomationForPerson(person, purpose, automationId, explicitlyEnabled);
+}
+
+function validateAutomationGrantForSession(auth: RequestAuth, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
+  if (!explicitlyEnabled || auth.kind !== "session" || !sessions.isLive(auth.session.id)) return;
+  const { sessionId: _sessionId, ...principal } = liveEntraPrincipal(sessions, personKey(auth.session));
+  personalAutomationGrants.assertCanIssue(purpose, automationId, principal);
+}
+
+function validateAutomationGrantForInternal(threadId: string, generation: string, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
+  if (!explicitlyEnabled) return;
+  const person = actingPeople.requester(threadId, generation);
+  if (!person) return;
+  const { sessionId: _sessionId, ...principal } = liveEntraPrincipal(sessions, person);
+  personalAutomationGrants.assertCanIssue(purpose, automationId, principal);
 }
 
 /** On a Team Cloud, whose conversation this is: the member's own, or the routine run's writer. */
@@ -9469,7 +9483,7 @@ const webhookIngressStatus = () => ({
   baseUrl: webhookIngress?.baseUrl ?? `http://127.0.0.1:${WEBHOOK_PORT}`,
   ...(webhookIngressError ? { error: webhookIngressError } : {}),
 });
-ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)), grant: (auth, id, enabled) => grantAutomationForSession(auth, "webhook", id, enabled), revoke: (id) => personalAutomationGrants.revokeAutomation("webhook", id) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
+ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)), grant: (auth, id, enabled) => grantAutomationForSession(auth, "webhook", id, enabled), validateGrant: (auth, id, enabled) => validateAutomationGrantForSession(auth, "webhook", id, enabled), revoke: (id) => personalAutomationGrants.revokeAutomation("webhook", id) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
 
 const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0;
@@ -12226,7 +12240,7 @@ const taskRoutes = createTaskRoutes({
   revokeInternalCapabilitiesForThread,
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
-}); ROUTES.push(taskRoutes); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, references: attachmentReferences, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { personalAutomationGrants.revokePerson(person); logins.forgetPerson(person); githubSignIn.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: async (email) => (await forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access))).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "MausBot Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
+}); ROUTES.push(taskRoutes); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeAutomationGrants: (email) => revokePersonalAutomationGrantsForEmail(personalAutomationGrants, sessions, email), revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, references: attachmentReferences, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); githubSignIn.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: async (email) => (await forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access))).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "MausBot Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
 ROUTES.push(createTeamRoutes({
   store,
   authorName: (auth) => CLOUD_TEAM ? (auth.kind === "session" ? teamHost.memberProfile(auth.session).name || undefined : undefined) : cfg.profile?.name?.trim(),
@@ -13259,6 +13273,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (request.kind === "webhook") {
           // Its calls start the owner's bot: a turn the Cloud's owner did not drive cannot add or change one.
           if (cloudGuestDriven(fromThreadId)) return json(res, 403, { error: "Only the Cloud's owner can set up or change webhook triggers. Tell the person to ask from their own conversation." });
+          const operationEnabled = request.operation.action === "create"
+            ? (request.operation.webhook as { enabled?: unknown } | undefined)?.enabled
+            : request.operation.action === "resume" ? true
+              : request.operation.action === "pause" ? false
+                : (request.operation.changes as { enabled?: unknown } | undefined)?.enabled;
+          validateAutomationGrantForInternal(fromThreadId, internalCapability.generation, "webhook", request.operation.action === "update" ? request.operation.webhookId ?? "pending" : "pending", operationEnabled === true);
           let applied: Awaited<ReturnType<WebhookRequestService["submit"]>>;
           try {
             applied = await webhookRequests.submit({ botId: from.id, threadId: fromThreadId, operation: { ...request.operation, forBot }, from: sender, canCommit: () => internalCapabilityIsActive(internalCapability) });
@@ -13266,9 +13286,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return json(res, error instanceof WebhookRequestError ? error.status : (error as { status?: number }).status ?? 400, { error: error instanceof Error ? error.message : String(error) });
           }
           if (applied.resultId) {
-            const enabled = (request.operation as { enabled?: unknown }).enabled;
-            if (enabled === false || (applied.action === "update" && (request.operation as { forBot?: unknown }).forBot)) personalAutomationGrants.revokeAutomation("webhook", applied.resultId);
-            else grantAutomationForInternal(fromThreadId, internalCapability.generation, "webhook", applied.resultId, enabled === true);
+            if (operationEnabled === false || (applied.action === "update" && (request.operation as { forBot?: unknown }).forBot)) personalAutomationGrants.revokeAutomation("webhook", applied.resultId);
+            else grantAutomationForInternal(fromThreadId, internalCapability.generation, "webhook", applied.resultId, operationEnabled === true);
           }
           appendDecision(DATA_DIR, { threadId: fromThreadId, requestId: applied.requestId, botId: from.id, botName: from.name,
             tool: applied.action === "create" ? "create_trigger" : "manage_trigger", summary: applied.summary, decision: "auto-approved", source: "routine" });
@@ -13283,6 +13302,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const ownersTurn = !outside && !othersWait && (cloudOwnerOnlyThread(fromThreadId) || cloudRoutineRunIsOwners(run, from.id, fromThreadId));
         const ownersLevel = !outside && !othersWait && CLOUD_HOME && !cloudGuestDriven(fromThreadId) && (proposedInput.action === "create" ||
           cloudRoutineAuthors?.writer(String(proposedInput.routineId)) === CLOUD_OWNER_KEY) && (run?.threadId === fromThreadId || ownerSpokeOnly(store.messagesFor(fromThreadId), cloudThreadStarters(fromThreadId), cloudProvenOwnerPerson, cloudCardAnswerer));
+        const routineEnabled = proposedInput.action === "create"
+          ? (proposedInput.routine as { enabled?: unknown } | undefined)?.enabled
+          : proposedInput.action === "resume" ? true
+            : proposedInput.action === "pause" ? false
+              : (proposedInput.changes as { enabled?: unknown } | undefined)?.enabled;
+        validateAutomationGrantForInternal(fromThreadId, internalCapability.generation, "routine", proposedInput.action === "update" ? proposedInput.routineId ?? "pending" : "pending", routineEnabled === true);
         const proposed = await routineRequests.submit({
           botId: from.id,
           threadId: fromThreadId,
@@ -13295,9 +13320,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const applied = CLOUD_HOME && proposed.state === "applied" && "result" in proposed ? proposed.result : undefined;
         const grantedApplied = proposed.state === "applied" && "result" in proposed ? proposed.result : undefined;
         if (grantedApplied?.resultId) {
-          const enabled = (proposedInput as { enabled?: unknown }).enabled;
-          if (enabled === false || (grantedApplied.action === "update" && proposedInput.forBot)) personalAutomationGrants.revokeAutomation("routine", grantedApplied.resultId);
-          else grantAutomationForInternal(fromThreadId, internalCapability.generation, "routine", grantedApplied.resultId, enabled === true);
+          if (routineEnabled === false || (grantedApplied.action === "update" && proposedInput.forBot)) personalAutomationGrants.revokeAutomation("routine", grantedApplied.resultId);
+          else grantAutomationForInternal(fromThreadId, internalCapability.generation, "routine", grantedApplied.resultId, routineEnabled === true);
         }
         if (applied?.resultId && ownersTurn) cloudOwnerApplied(applied.action, applied.resultId, wasOwners);
         else if (applied?.resultId && (applied.action === "create" || applied.action === "update")) {
@@ -14514,6 +14538,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const body = await readBody(req);
       const refused = routineBodyRefusal(body); if (refused) return json(res, refused.status, { error: refused.error });
       const writer = auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY;
+      validateAutomationGrantForSession(auth, "routine", "pending", Boolean(body && typeof body === "object" && (body as { enabled?: unknown }).enabled === true));
       const routine = await withRoutineWriter(writer, () => routines!.create(teamRoutines.justMe(auth, body)));
       grantAutomationForSession(auth, "routine", routine.id, Boolean(body && typeof body === "object" && (body as { enabled?: unknown }).enabled === true));
       if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
@@ -14533,9 +14558,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     routineMatch = path.match(/^\/api\/routines\/([\w-]+)$/);
     if (routineMatch && method === "PATCH") {
       const body = await readBody(req);
-      const refused = routineBodyRefusal(body, routines!.listRoutines().find((candidate) => candidate.id === routineMatch![1])); if (refused) return json(res, refused.status, { error: refused.error });
+      const existing = routines!.listRoutines().find((candidate) => candidate.id === routineMatch![1]);
+      const refused = routineBodyRefusal(body, existing); if (refused) return json(res, refused.status, { error: refused.error });
+      validateAutomationGrantForSession(auth, "routine", routineMatch[1], Boolean(body && typeof body === "object" && (body as { enabled?: unknown }).enabled === true));
       const authors = cloudRoutineAuthors ?? phones.routineAuthors;
-      const before = authors ? routines!.listRoutines().find((candidate) => candidate.id === routineMatch![1]) : undefined;
+      const before = authors ? existing : undefined;
       const wasOwners = Boolean(before && authors?.authored(before.id, before));
       const previous = cloudRoutineAuthors?.writer(routineMatch[1]);
       // A fingerprint that no longer matches means someone else changed what the routine runs; only the owner rewriting its instructions renews it.
@@ -14547,7 +14574,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         : auth.kind === "session" && (!cloudOwnerSession(auth) || (CLOUD_TEAM && previous === CLOUD_OUTSIDE_KEY)) ? actorKey(auth)
           : previous && !cloudOwnerPerson(previous) ? previous : CLOUD_NOBODY_KEY;
       const routine = await withRoutineWriter(writer, () => routines!.update(routineMatch![1], teamRoutines.justMe(auth, body, routineMatch![1])));
-      if (routine && body && typeof body === "object" && ((body as { enabled?: unknown }).enabled === false || (typeof (body as { botId?: unknown }).botId === "string" && (body as { botId?: unknown }).botId !== routine.botId))) personalAutomationGrants.revokeAutomation("routine", routine.id);
+      if (routine && body && typeof body === "object" && ((body as { enabled?: unknown }).enabled === false || (typeof (body as { botId?: unknown }).botId === "string" && (body as { botId?: unknown }).botId !== existing?.botId))) personalAutomationGrants.revokeAutomation("routine", routine.id);
       else if (routine) grantAutomationForSession(auth, "routine", routine.id, Boolean(body && typeof body === "object" && (body as { enabled?: unknown }).enabled === true));
       // Anyone else's edit, of any field, makes the routine no longer the owner's until the owner rewrites it; off a Cloud home the same for the desktop owner's phones.
       if (routine) phones.routineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body));

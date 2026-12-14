@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { personKey } from "./person-key.ts";
 
 export const PERSONAL_AUTOMATION_GRANTS_FILE = "personal-automation-grants.json";
 
@@ -30,6 +31,21 @@ export type PersonalAutomationGrant = z.output<typeof grantSchema>;
 
 export function automationGrantId(purpose: AutomationGrantPurpose, automationId: string): string {
   return `${purpose}:${automationId}`;
+}
+
+export function revokePersonalAutomationGrantsForEmail(
+  grants: PersonalAutomationGrantStore,
+  sessions: { list(): ReadonlyArray<{ email?: string; personId?: string }> },
+  email: string,
+): number {
+  const address = email.trim().toLowerCase();
+  const people = new Set<string>([personKey({ id: "", email: address })]);
+  for (const session of sessions.list()) {
+    if (session.email?.trim().toLowerCase() === address && session.personId) people.add(session.personId);
+  }
+  let revoked = 0;
+  for (const person of people) revoked += grants.revokePerson(person);
+  return revoked;
 }
 
 export class PersonalAutomationGrantStore {
@@ -66,7 +82,7 @@ export class PersonalAutomationGrantStore {
     return { ...grant };
   }
 
-  issue(purpose: AutomationGrantPurpose, automationId: string, principal: AutomationGrantPrincipal): PersonalAutomationGrant {
+  assertCanIssue(purpose: AutomationGrantPurpose, automationId: string, principal: AutomationGrantPrincipal): void {
     if (this.#unreadable) throw Object.assign(new Error("Personal automation grants could not be read; repair the grant store before use."), { status: 503 });
     const parsed = principalSchema.safeParse(principal);
     if (!parsed.success) throw Object.assign(new Error("A verified Entra identity is required for a personal automation grant."), { status: 403 });
@@ -75,14 +91,20 @@ export class PersonalAutomationGrantStore {
     if (issuer.protocol !== "https:" || issuer.username || issuer.password || issuer.search || issuer.hash) {
       throw Object.assign(new Error("A verified Entra identity is required for a personal automation grant."), { status: 403 });
     }
-    const grantId = automationGrantId(purpose, automationId);
-    const previous = this.#grants.get(grantId);
+    const previous = this.#grants.get(automationGrantId(purpose, automationId));
     if (previous && previous.person !== parsed.data.person) {
       throw Object.assign(new Error("Only the automation grant owner can re-enable this personal credential grant."), { status: 403 });
     }
+  }
+
+  issue(purpose: AutomationGrantPurpose, automationId: string, principal: AutomationGrantPrincipal): PersonalAutomationGrant {
+    this.assertCanIssue(purpose, automationId, principal);
+    const parsed = principalSchema.parse(principal);
+    const grantId = automationGrantId(purpose, automationId);
+    const previous = this.#grants.get(grantId);
     const now = this.#now();
     const grant: PersonalAutomationGrant = {
-      ...parsed.data, grantId, automationId, purpose,
+      ...parsed, grantId, automationId, purpose,
       createdAt: previous?.createdAt ?? now, updatedAt: now,
     };
     this.#grants.set(grantId, grant);

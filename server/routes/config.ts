@@ -198,6 +198,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (seatsFull) return json(res, 409, { ...userError("serverError.seats.full", { seats: String(seatsFull.seats), used: String(seatsFull.used) }), code: "seats_full" });
       if (patch.newBotDefaults) {
         if (patch.newBotDefaults.profile.modelSelection) {
+          if (registry.get(patch.newBotDefaults.profile.modelSelection.instanceId)?.personalBroker) {
+            return json(res, 409, { error: "Personal LiteLLM models are caller-specific and cannot be saved as workspace defaults." });
+          }
           const checked = checkedModelSelection(patch.newBotDefaults.profile.modelSelection);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
           patch.newBotDefaults.profile.modelSelection = checked.selection;
@@ -206,6 +209,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           const parsed = parseSkillMd(skill.text);
           if ("error" in parsed || parsed.name !== skill.name) return json(res, 400, { error: "Skill name does not match its contents" });
         }
+      }
+      if (patch.defaultModelSelection && registry.get(patch.defaultModelSelection.instanceId)?.personalBroker) {
+        return json(res, 409, { error: "Personal LiteLLM models are caller-specific and cannot be saved as workspace defaults." });
       }
       if (hostedModels && patch.defaultModelSelection) {
         const checked = checkedModelSelection(patch.defaultModelSelection);
