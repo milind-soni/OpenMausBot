@@ -1792,3 +1792,26 @@ describe("a code block far from the screen", () => {
     }
   });
 });
+
+describe("an inline local image in one part of a message", () => {
+  it("asks for the image at its offset in the whole message, not in the part", async () => {
+    const image = "![Chart](file:///work/chart.png)";
+    const message = `Numbers:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${image}`;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(ChatMarkdown, {
+        text: image,
+        sourceStart: message.indexOf(image),
+        message: { threadId: "thread-1", messageId: "message-1" },
+      })));
+      await vi.waitFor(() => expect(host.querySelector("img")?.getAttribute("src")).toBe(
+        `/api/threads/thread-1/messages/message-1/file?preview=1&ref=${message.indexOf(image)}`,
+      ));
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+});

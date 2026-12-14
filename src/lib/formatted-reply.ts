@@ -23,6 +23,8 @@ export function formattedReplyWidth(text: string): string {
 export interface ReplyBlock {
   kind: "prose" | "table" | "tasks";
   text: string;
+  /** Where `text` starts in the reply, so a block's markdown positions map back onto the whole message. */
+  start: number;
 }
 
 const PIPE_ROW = /^ {0,3}\|/;
@@ -64,15 +66,23 @@ function tasksEnd(lines: readonly string[], index: number, before: readonly stri
  * back as one prose block. */
 export function splitReplyBlocks(text: string, arriving = false): ReplyBlock[] {
   const lines = text.split(/\r?\n/);
+  const starts: number[] = [];
+  for (let index = 0, at = 0; index < lines.length; index++) {
+    starts.push(at);
+    at += lines[index]!.length;
+    at += text.startsWith("\r\n", at) ? 2 : 1;
+  }
   const blocks: ReplyBlock[] = [];
-  const push = (kind: ReplyBlock["kind"], chunk: string[]) => {
-    const body = chunk.join("\n").replace(/^\n+|\n+$/g, "");
-    if (!body.trim()) return;
+  const push = (kind: ReplyBlock["kind"], from: number, to: number) => {
+    while (from < to && !lines[from]) from++;
+    while (to > from && !lines[to - 1]) to--;
+    if (!lines.slice(from, to).join("\n").trim()) return;
+    const end = starts[to - 1]! + lines[to - 1]!.length;
     const last = blocks.at(-1);
-    if (kind === "prose" && last?.kind === "prose") last.text = `${last.text}\n\n${body}`;
-    else blocks.push({ kind, text: body });
+    if (kind === "prose" && last?.kind === "prose") last.text = text.slice(last.start, end);
+    else blocks.push({ kind, text: text.slice(starts[from]!, end), start: starts[from]! });
   };
-  let prose: string[] = [];
+  let proseFrom = 0;
   let fence: string | null = null;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
@@ -87,16 +97,13 @@ export function splitReplyBlocks(text: string, arriving = false): ReplyBlock[] {
       }
     }
     const table = fence || marker ? null : tableEnd(lines, index);
-    const end = fence || marker ? null : table ?? tasksEnd(lines, index, prose);
-    if (end === null || (arriving && lines.slice(end).every((rest) => !rest.trim()))) {
-      prose.push(line);
-      continue;
-    }
-    push("prose", prose);
-    prose = [];
-    push(table === null ? "tasks" : "table", lines.slice(index, end));
+    const end = fence || marker ? null : table ?? tasksEnd(lines, index, lines.slice(proseFrom, index));
+    if (end === null || (arriving && lines.slice(end).every((rest) => !rest.trim()))) continue;
+    push("prose", proseFrom, index);
+    push(table === null ? "tasks" : "table", index, end);
     index = end - 1;
+    proseFrom = end;
   }
-  push("prose", prose);
-  return blocks.length ? blocks : [{ kind: "prose", text }];
+  push("prose", proseFrom, lines.length);
+  return blocks.length ? blocks : [{ kind: "prose", text, start: 0 }];
 }
