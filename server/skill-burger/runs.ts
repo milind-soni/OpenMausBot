@@ -161,7 +161,7 @@ export function createSkillBurgerRuns(deps: {
       const state = states.take(parsed.data.run, turn.botId);
       if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is too old (a day, or a week when it stopped at a failed step)." });
       if (!findWorkflowSkill(turn.botId, state.name, deps.root)) {
-        if (!workflowSkillListed(turn.botId, state.name, deps.root)) return json(res, 404, { error: `No Skill Burger named "${state.name}" here any more, so this run has ended.` });
+        if (workflowSkillListed(turn.botId, state.name, deps.root) === false) return json(res, 404, { error: `No Skill Burger named "${state.name}" here any more, so this run has ended.` });
         states.save(state);
         return json(res, 422, { error: `The Skill Burger "${state.name}" couldn't be read just now. The run still waits: resume it again once that is fixed.` });
       }

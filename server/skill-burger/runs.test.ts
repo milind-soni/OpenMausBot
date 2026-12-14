@@ -95,6 +95,17 @@ it("keeps a paused run waiting when its Skill Burger is still listed but can't b
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toMatchObject({ ok: true, status: "ok" });
 });
 
+it("keeps a paused run waiting when the skills library index can't be read", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  const index = join(h.root, "index.json");
+  const kept = readFileSync(index, "utf8");
+  writeFileSync(index, "{ not json");
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'The Skill Burger "email-the-sheet" couldn\'t be read just now. The run still waits: resume it again once that is fixed.' });
+  writeFileSync(index, kept);
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toMatchObject({ ok: true, status: "ok" });
+});
+
 it("changes the steps when asked, with an undo, and refuses a burger that isn't there", async () => {
   const h = await serve();
   const changed = await h.post("/api/internal/skill-burgers/edit", { name: "email-the-sheet", action: "set_when", step: "s3", when: { $step: "s1", path: "rows.0", op: "exists" } });

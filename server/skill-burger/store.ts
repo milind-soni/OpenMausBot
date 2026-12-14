@@ -10,7 +10,7 @@ import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from ".
 import { isSkillName } from "../../shared/skill-md.ts";
 import { caseOf, WORKFLOW_FILE, WORKFLOW_MAX_BYTES, WORKFLOW_TAG, renderWorkflowSkillMd, workflowSchema, workflowSkillName, type Workflow } from "../../shared/skill-burger/format.ts";
 import {
-  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex,
+  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex, readSkillLibraryIndexIfReadable,
   retireLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot, type LibrarySkillListing,
 } from "../skill-library.ts";
 import { listSkills, readManifest, removeSkill, skillDirectory } from "../skills.ts";
@@ -179,10 +179,12 @@ export function findWorkflowSkill(botId: string, name: string, root: string = sk
   return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
 }
 
-/** Whether a burger by this name is still listed, for every chat or as one of the bot's own, even if its files can't be read. */
-export function workflowSkillListed(botId: string, name: string, root: string = skillsLibraryRoot()): boolean {
+/** null when the library index can't be read, so whether the burger is still listed is unknown. */
+export function workflowSkillListed(botId: string, name: string, root: string = skillsLibraryRoot()): boolean | null {
   if (!isSkillName(name)) return false;
-  return Boolean(readSkillLibraryIndex(root)[name]?.tags?.includes(WORKFLOW_TAG) || botFolder(botId, name));
+  if (botFolder(botId, name)) return true;
+  const index = readSkillLibraryIndexIfReadable(root);
+  return index ? Boolean(index[name]?.tags?.includes(WORKFLOW_TAG)) : null;
 }
 
 /** Puts a changed workflow in place of the copy with `sha256`, under the same name; the old copy comes back if the new
