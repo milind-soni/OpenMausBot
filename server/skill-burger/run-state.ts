@@ -9,13 +9,14 @@ import type { RunState } from "./runner.ts";
 
 export const RUN_STATE_TTL_MS = 24 * 60 * 60_000;
 export const FAILED_RUN_TTL_MS = 7 * RUN_STATE_TTL_MS;
-const ttl = (state: RunState) => (state.waiting?.type === "failed" ? FAILED_RUN_TTL_MS : RUN_STATE_TTL_MS);
+/** How long a saved run stays resumable: a run stopped at a failed step waits a week for its fix; anything else a day. */
+const ttl = (state: RunState | null) => (state?.waiting?.type === "failed" ? FAILED_RUN_TTL_MS : RUN_STATE_TTL_MS);
 const ID = /^[0-9a-f-]{36}$/;
 
 export function createRunStates(dir: string, now: () => number = Date.now) {
   const file = (id: string) => join(dir, `${id}.json`);
-  const keptFailed = (path: string) => {
-    try { return (JSON.parse(readFileSync(path, "utf8")) as RunState).waiting?.type === "failed"; } catch { return false; }
+  const read = (path: string): RunState | null => {
+    try { return JSON.parse(readFileSync(path, "utf8")) as RunState; } catch { return null; }
   };
   const sweep = () => {
     try {
@@ -23,7 +24,7 @@ export function createRunStates(dir: string, now: () => number = Date.now) {
         const path = join(dir, name);
         if (name === "history.json") continue;
         const age = now() - statSync(path).mtimeMs;
-        if (age > FAILED_RUN_TTL_MS || (age > RUN_STATE_TTL_MS && !keptFailed(path))) rmSync(path, { force: true });
+        if (age > RUN_STATE_TTL_MS && age > ttl(read(path))) rmSync(path, { force: true });
       }
     } catch {
       // Nothing saved yet.
@@ -58,9 +59,6 @@ export function createRunStates(dir: string, now: () => number = Date.now) {
     /** The paused run, taken so nobody else can resume it; null when it is gone, too old, or another bot's. */
     take(id: string, botId: string): RunState | null {
       if (!ID.test(id)) return null;
-      const read = (path: string): RunState | null => {
-        try { return JSON.parse(readFileSync(path, "utf8")) as RunState; } catch { return null; }
-      };
       const seen = read(file(id));
       if (!seen || seen.botId !== botId || now() - seen.createdAt > ttl(seen)) return null;
       const taken = `${file(id)}.taken-${now()}`;
