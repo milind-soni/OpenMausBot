@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import { EventEmitter } from "node:events";
-import { BLANK_PAGE_PREFERENCES, PAGE_VIEW_SWITCH, fromPageOf, installPlacePage, isPlacePage, menuPage, pageOf, pageSize, pageToWindow, pageViewWanted, placePage, placePageIn, placePageIsLocal, placeWindow, placeWindowPreferences, windowOf } from "./place-page.mjs";
+import { BLANK_PAGE_PREFERENCES, PAGE_UNLOAD_MS, PAGE_VIEW_SWITCH, fromPageOf, installPlacePage, isPlacePage, menuPage, pageInView, pageOf, pageSize, pageToWindow, pageViewWanted, placePage, placePageIn, placePageIsLocal, placeWindow, placeWindowPreferences, windowOf } from "./place-page.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -287,7 +287,7 @@ const viewWindow = () => {
   win.isDestroyed = () => win.destroyed;
   win.getContentSize = () => [...win.size];
   win.webContents = eventPage("about:blank");
-  win.contentView = { addChildView: (view, index) => win.children.splice(index ?? win.children.length, 0, view) };
+  win.contentView = { children: win.children, addChildView: (view, index) => win.children.splice(index ?? win.children.length, 0, view) };
   return win;
 };
 const viewMaker = () => {
@@ -411,24 +411,174 @@ test("a View menu command from the window's blank page acts on the place's page"
   installPlacePage({ window: () => null });
 });
 
-test("nothing loads in the window's own page, and the page view closes with the window after its unload", () => {
+test("nothing loads in the window's own page", () => {
+  const win = viewWindow();
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView });
+  placePageIn(win, PAGE_PREFERENCES);
+  let prevented = false;
+  win.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, "https://example.test/");
+  assert.equal(prevented, true);
+  installPlacePage({ window: () => null });
+});
+
+const closeEvent = () => {
+  const event = { defaultPrevented: false };
+  event.preventDefault = () => { event.defaultPrevented = true; };
+  return event;
+};
+const tick = () => new Promise((resolve) => process.nextTick(resolve));
+
+test("a window that would close first unloads its page view, waits for it to go, then closes", async () => {
+  const win = viewWindow();
+  let closes = 0;
+  win.close = () => { closes += 1; win.emit("close", closeEvent()); };
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView, quitting: () => false, quit: () => assert.fail("not quitting") });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  await tick();
+  const first = closeEvent();
+  win.emit("close", first);
+  assert.equal(first.defaultPrevented, true, "the window waits");
+  assert.deepEqual(page.closes, [{ waitForBeforeUnload: true }]);
+  let kept = true;
+  page.emit("will-prevent-unload", { preventDefault: () => { kept = false; } });
+  assert.equal(kept, false, "a page that would stay is unloaded anyway");
+  const again = closeEvent();
+  win.emit("close", again);
+  assert.equal(again.defaultPrevented, true, "a second close while it unloads waits too");
+  assert.equal(page.closes.length, 1);
+  assert.equal(closes, 0);
+  page.destroyed = true;
+  page.emit("destroyed");
+  assert.equal(closes, 1, "closed again once the page is gone");
+  page.emit("destroyed");
+  assert.equal(closes, 1);
+  const last = closeEvent();
+  win.emit("close", last);
+  assert.equal(last.defaultPrevented, false, "and that close goes through");
+  win.emit("closed");
+  assert.equal(page.closes.length, 1);
+  installPlacePage({ window: () => null });
+});
+
+test("a quit that would close the window waits for the page view to unload, then quits again", async () => {
+  const win = viewWindow();
+  let quits = 0;
+  win.close = () => assert.fail("a quit closes the window itself");
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView, quitting: () => true, quit: () => { quits += 1; } });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  await tick();
+  const event = closeEvent();
+  win.emit("close", event);
+  assert.equal(event.defaultPrevented, true);
+  page.destroyed = true;
+  page.emit("destroyed");
+  assert.equal(quits, 1);
+  installPlacePage({ window: () => null });
+});
+
+test("a close another listener keeps from happening (the tray) leaves the page as it is", async () => {
   const win = viewWindow();
   const { createView } = viewMaker();
   installPlacePage({ window: () => win, createView });
   const page = placePageIn(win, PAGE_PREFERENCES);
-  let prevented = false;
-  win.webContents.emit("will-navigate", { preventDefault: () => { prevented = true; } }, "https://example.test/");
-  assert.equal(prevented, true);
+  // Main adds its own close listener as it makes the window, after placePageIn: it runs first.
+  win.on("close", (event) => event.preventDefault());
+  await tick();
+  win.emit("close", closeEvent());
   assert.deepEqual(page.closes, []);
-  win.emit("closed");
-  assert.deepEqual(page.closes, [{ waitForBeforeUnload: true }]);
-  let kept = true;
-  page.emit("will-prevent-unload", { preventDefault: () => { kept = false; } });
-  assert.equal(kept, false, "a page that would stay is unloaded anyway: its window is gone");
-  const gone = viewWindow();
-  const gonePage = placePageIn(gone, PAGE_PREFERENCES);
-  gonePage.destroyed = true;
-  gone.emit("closed");
-  assert.deepEqual(gonePage.closes, []);
   installPlacePage({ window: () => null });
+});
+
+test("a page view that never finishes unloading holds the window PAGE_UNLOAD_MS at most, then goes with it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const win = viewWindow();
+  let closes = 0;
+  win.close = () => { closes += 1; };
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  await tick();
+  win.emit("close", closeEvent());
+  t.mock.timers.tick(PAGE_UNLOAD_MS - 1);
+  assert.equal(closes, 0);
+  t.mock.timers.tick(1);
+  assert.equal(closes, 1);
+  const last = closeEvent();
+  win.emit("close", last);
+  assert.equal(last.defaultPrevented, false);
+  win.emit("closed");
+  assert.deepEqual(page.closes, [{ waitForBeforeUnload: true }, undefined], "closed outright with the window");
+  installPlacePage({ window: () => null });
+});
+
+test("a window closed with its page view already gone, or destroyed without a close, needs no wait", async () => {
+  const win = viewWindow();
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView });
+  const page = placePageIn(win, PAGE_PREFERENCES);
+  await tick();
+  page.destroyed = true;
+  const event = closeEvent();
+  win.emit("close", event);
+  assert.equal(event.defaultPrevented, false);
+  win.emit("closed");
+  assert.deepEqual(page.closes, []);
+  const other = viewWindow();
+  const otherPage = placePageIn(other, PAGE_PREFERENCES);
+  other.emit("closed");
+  assert.deepEqual(otherPage.closes, [undefined]);
+  installPlacePage({ window: () => null });
+});
+
+test("whether the page is in a view of its own, as the smoke tests ask", () => {
+  const win = viewWindow();
+  installPlacePage({ window: () => win });
+  placePageIn(win, PAGE_PREFERENCES);
+  assert.equal(pageInView(win), false);
+  assert.equal(pageInView(null), false);
+  const { createView } = viewMaker();
+  installPlacePage({ window: () => win, createView });
+  const inView = viewWindow();
+  placePageIn(inView, PAGE_PREFERENCES);
+  assert.equal(pageInView(inView), true);
+  inView.destroyed = true;
+  assert.equal(pageInView(inView), false);
+  installPlacePage({ window: () => null });
+});
+
+test("main makes the place window through place-page.mjs: the switch, the preferences, the view before the rail, the quit", () => {
+  const main = readFileSync(join(here, "main.mjs"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(main, /installPlacePage\(\{ window: \(\) => mainWindow, BrowserWindow, webContents: electronWebContents, createView: pageViewWanted\(app\.commandLine\) \? \(options\) => new WebContentsView\(options\) : null, quitting: \(\) => desktopShutdownStarted, quit: \(\) => app\.quit\(\) \}\)/);
+  const start = main.indexOf("function createWindow("), body = main.slice(start, main.indexOf("\n}\n", start));
+  assert.ok(start > 0);
+  assert.match(body, /const pagePreferences = \{\n {4}contextIsolation: true,\n {4}preload: path\.join\(__dirname, "preload\.cjs"\),/);
+  assert.match(body, /webPreferences: placeWindowPreferences\(pagePreferences\),/);
+  assert.doesNotMatch(body, /preload:[^\n]*\n[^]*new BrowserWindow\([^]*preload:/, "the preload is given once, through pagePreferences");
+  const at = (text) => { const index = body.indexOf(text); assert.ok(index > 0, text); return index; };
+  assert.ok(at("new BrowserWindow(") < at("const pageInView = placePageIn(win, pagePreferences);"));
+  assert.ok(at("const pageInView = placePageIn(win, pagePreferences);") < at("chromeRail.attach(win)"), "the view is in before the rail hooks onto the page");
+  assert.ok(at("chromeRail.attach(win)") < at("const page = pageOf(win);"));
+  assert.ok(at("if (pageInView) launchRecord.watchPage(win, pageInView);") < at("const page = pageOf(win);"));
+});
+
+test("main's title handler gives the window a view page's title where the window would have taken its own page's", () => {
+  const main = readFileSync(join(here, "main.mjs"), "utf8").replace(/\r\n/g, "\n");
+  const start = main.indexOf('  page.on("page-title-updated"'), end = main.indexOf("\n  });\n", start) + 6;
+  assert.ok(start > 0 && end > start);
+  const run = ({ pageInView, remote }) => {
+    const page = new EventEmitter(), titles = [];
+    const context = vm.createContext({ page, pageInView, desktopRemoteAccess: false, environmentsState: {}, activeEnvironment: () => (remote ? { id: "x" } : null),
+      win: { setTitle: (title) => titles.push(title) }, mainWindowTitle: () => "OpenMausBot - Server" });
+    vm.runInContext(main.slice(start, end), context);
+    const event = closeEvent();
+    page.emit("page-title-updated", event, "Chats");
+    return { titles, prevented: event.defaultPrevented };
+  };
+  assert.deepEqual(run({ pageInView: null, remote: false }), { titles: [], prevented: false }, "switch off: Electron gives the window its own page's title");
+  assert.deepEqual(run({ pageInView: {}, remote: false }), { titles: ["Chats"], prevented: false });
+  assert.deepEqual(run({ pageInView: null, remote: true }), { titles: ["OpenMausBot - Server"], prevented: true });
+  assert.deepEqual(run({ pageInView: {}, remote: true }), { titles: ["OpenMausBot - Server"], prevented: true });
 });

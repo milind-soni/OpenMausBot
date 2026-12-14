@@ -121,8 +121,9 @@ if (process.exitCode === undefined) {
 }
 
 // The same bundled run with the place's page in a view of its own (the internal --omb-place-page-view switch): the
-// preload, the server's health and owner calls and the window's closing go through that view's page.
-if (process.exitCode === undefined) {
+// preload, the server's health and owner calls and the window's closing go through that view's page. CI asks for it
+// (--place-page-view-lane); the release workflow does not, so an internal-only mode never holds up a release.
+if (process.exitCode === undefined && process.argv.includes("--place-page-view-lane")) {
   const runtimeDirectory = mkdtempSync(path.join(tmpdir(), prefixName));
   chmodSync(runtimeDirectory, 0o700);
   const pageView = spawnSync(

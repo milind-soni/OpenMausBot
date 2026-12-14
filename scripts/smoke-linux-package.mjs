@@ -286,6 +286,9 @@ try {
     location,
     title,
   } = result;
+  if (result.pageInView !== placePageView) {
+    throw new Error(`the place's page ${result.pageInView ? "is" : "is not"} in a view of its own, though the switch was ${placePageView ? "given" : "not given"}`);
+  }
   if (health?.app !== "openmausbot" || health.static !== true) {
     throw new Error(`unexpected embedded health response: ${JSON.stringify(health)}`);
   }

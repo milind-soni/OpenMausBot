@@ -17,6 +17,8 @@ let windowOfContents = () => null;
 let focusedContents = () => null;
 let allContents = () => [];
 let createPageView = null;
+let quitAsked = () => false;
+let quitAgain = () => {};
 /** The place window's page view, by window, while the switch is on. */
 const pageViews = new WeakMap();
 
@@ -26,6 +28,8 @@ export const PAGE_VIEW_SWITCH = "omb-place-page-view";
 export const BLANK_PAGE_PREFERENCES = Object.freeze({ contextIsolation: true, sandbox: true, nodeIntegration: false });
 /** The window's events after which the page view is laid out again. */
 const LAYOUT_EVENTS = ["resize", "maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen", "enter-html-full-screen", "leave-html-full-screen"];
+/** The longest a closing window or a quit waits for the page view's beforeunload and unload before it goes anyway. */
+export const PAGE_UNLOAD_MS = 3_000;
 
 /** Whether this launch asked for the place's page in a view of its own: Electron's `app.commandLine`. */
 export function pageViewWanted(commandLine) {
@@ -35,14 +39,17 @@ export function pageViewWanted(commandLine) {
 /**
  * `window()`: the window that shows the places (main's mainWindow), or null. `BrowserWindow` and `webContents`: Electron's,
  * for the window a sender belongs to and the page a menu command acts on. `createView`: makes Electron's WebContentsView,
- * given only when the place's page goes in a view of its own (pageViewWanted).
+ * given only when the place's page goes in a view of its own (pageViewWanted). `quitting()`: whether the app is quitting,
+ * and `quit()`, Electron's app.quit: a quit that waited on the page view's unload is asked for again.
  */
-export function installPlacePage({ window, BrowserWindow = null, webContents = null, createView = null }) {
+export function installPlacePage({ window, BrowserWindow = null, webContents = null, createView = null, quitting = () => false, quit = () => {} }) {
   placeWindowNow = window;
   windowOfContents = (contents) => BrowserWindow?.fromWebContents(contents) ?? null;
   focusedContents = () => webContents?.getFocusedWebContents() ?? null;
   allContents = () => webContents?.getAllWebContents() ?? [];
   createPageView = createView;
+  quitAsked = quitting;
+  quitAgain = quit;
 }
 
 /** The web preferences the place window is made with: the page's own, or with the page in a view, a blank page's. */
@@ -59,7 +66,8 @@ export function pageBounds(win) {
 /**
  * With the switch on, puts the place's page in a view of its own that fills `win`, made with `pagePreferences` (the
  * preload and arguments the window's own page would have had), under every other view, and keeps it laid out, focused
- * when the window is and closed with the window. Returns that page; null with the switch off, when nothing changes.
+ * when the window is, and unloaded before the window closes. Returns that page; null with the switch off, when nothing
+ * changes.
  */
 export function placePageIn(win, pagePreferences) {
   if (!createPageView) return null;
@@ -79,13 +87,40 @@ export function placePageIn(win, pagePreferences) {
   });
   // Nothing ever loads in the window's own page.
   win.webContents.on("will-navigate", (event) => event.preventDefault());
-  // A view's page outlives its window: it gets its beforeunload and unload, as the window's own page did, then goes.
-  win.once("closed", () => {
-    if (page.isDestroyed()) return;
+  // Electron runs a window's own page's beforeunload and unload before the window closes, and before a quit goes on; a
+  // view's page would outlive its window, and a quit would end it unloaded. So a close the window would go through with
+  // waits for the page view to unload and be gone (PAGE_UNLOAD_MS at most), then closes the window, or quits, again.
+  // Registered after the window's other close listeners (main's are added as it is made), so a close one of them keeps
+  // from happening (Windows hides to the tray) leaves the page as it is.
+  let unloaded = false, unloading = false;
+  const unload = (then) => {
+    if (unloading) return;
+    unloading = true;
+    const done = () => { if (unloaded) return; unloaded = true; clearTimeout(timer); then(); };
+    const timer = setTimeout(done, PAGE_UNLOAD_MS);
+    page.once("destroyed", done);
     page.on("will-prevent-unload", (event) => event.preventDefault());
     page.close({ waitForBeforeUnload: true });
+  };
+  process.nextTick(() => win.on("close", (event) => {
+    if (unloaded || event.defaultPrevented || page.isDestroyed()) return;
+    event.preventDefault();
+    unload(() => {
+      if (quitAsked()) quitAgain();
+      else if (!win.isDestroyed()) win.close();
+    });
+  }));
+  // A window destroyed without closing, or a page still there once the wait ran out: the page goes with the window.
+  win.once("closed", () => {
+    if (!page.isDestroyed()) page.close();
   });
   return page;
+}
+
+/** Whether `win`'s page is in a view of its own that is one of the window's views (smoke tests ask). */
+export function pageInView(win) {
+  const view = win ? pageViews.get(win) : undefined;
+  return Boolean(view) && !win.isDestroyed() && win.contentView.children.includes(view);
 }
 
 /** The window that shows the places, while it is open; null before it opens and once it is destroyed. */
@@ -159,7 +194,7 @@ export function pageToWindow(win, bounds) {
 export function menuPage(owner = true) {
   let focused = focusedContents();
   // The place window's own blank page, should it have the keyboard, stands for the place's page in its view.
-  const win = focused ? windowOfContents(focused) : null;
+  const win = focused && createPageView ? windowOfContents(focused) : null;
   if (win && pageViews.has(win) && !win.isDestroyed() && win.webContents === focused) focused = pageOf(win);
   if (!focused || !owner) return focused;
   return allContents().find((contents) => contents.devToolsWebContents === focused) ?? focused;
