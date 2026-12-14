@@ -66,7 +66,7 @@ export class PersonalModelOperation {
   }
 
   get person(): string | undefined {
-    return this.#context?.person;
+    return this.#context?.kind === "automation" ? undefined : this.#context?.person;
   }
 
   get context(): PersonalRequestContext | undefined {
@@ -78,6 +78,7 @@ export class PersonalModelOperation {
     if (!pending) {
       pending = (async () => {
         if (!this.#context) throw new PersonalLiteLLMError(401, "Sign in to use personal LiteLLM.");
+        if (this.#context.kind === "automation") throw new PersonalLiteLLMError(409, "Automation grants are not interactive catalog authority.");
         liveEntraPrincipal(this.#deps.sessions, this.#context.person);
         return instance.modelsFor!(this.#context);
       })();

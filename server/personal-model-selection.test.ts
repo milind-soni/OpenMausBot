@@ -31,7 +31,7 @@ function fixture(catalogs: Record<string, string[]>) {
     auths[alias] = { kind: "session", session, scopes: ["admin"], via: "bearer" };
   }
   const modelsFor = vi.fn(async (context: PersonalRequestContext) => {
-    const alias = Object.entries(people).find(([, person]) => person === context.person)?.[0] ?? "missing";
+    const alias = context.kind !== "automation" ? Object.entries(people).find(([, person]) => person === context.person)?.[0] ?? "missing" : "missing";
     const models = catalogs[alias];
     if (!models) throw new Error("catalog unavailable");
     return catalog(...models);

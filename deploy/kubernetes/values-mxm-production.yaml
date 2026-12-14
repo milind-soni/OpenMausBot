@@ -16,6 +16,9 @@ entraOidc:
 emailOtp:
   enabled: false
 
+personalLiteLLM:
+  automationEnabled: false
+
 wonderworkBroker:
   enabled: true
   url: "http://wonderwork:8000"

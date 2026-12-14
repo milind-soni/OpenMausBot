@@ -123,13 +123,22 @@ export type InstanceConfigMap = Record<InstanceId, InstanceConfig>;
 export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavailable";
 
 // Sessions start implicitly on the first turn; resumeCursor carries the provider-native continuation (e.g. a Claude session id).
-/** Server-only acting-person proof. Never add this to shared wire, message, SSE or renderer state. */
-export interface PersonalRequestContext {
+/** Server-only credential authority. Never add this to shared wire, message, SSE or renderer state. */
+export interface InteractivePersonalRequestContext {
+  kind?: "interactive";
   person: string;
   /** Present for turn-derived work so every credential resolution rechecks current acting-person provenance. */
   threadId?: string;
   generation?: string;
 }
+
+/** A grant authorizes only credential resolution and model spend, never acting-person or personal-tool authority. */
+export interface AutomationPersonalRequestContext {
+  kind: "automation";
+  grantId: string;
+}
+
+export type PersonalRequestContext = InteractivePersonalRequestContext | AutomationPersonalRequestContext;
 
 export interface SendTurnInput {
   threadId: ThreadId;

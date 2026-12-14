@@ -65,7 +65,7 @@ const kindOf = (groupId: string | undefined, parent: Assignment | undefined): Ha
   groupId !== undefined && parent?.assignee.destination.groupId === groupId ? "assignment" : "work";
 
 function legacyOrigin(origin: Origin): WorkOrigin | undefined {
-  if (origin.kind !== "person") return { kind: "outside" };
+  if (origin.kind !== "person") return { kind: "outside", ...(origin.personalGrantId ? { personalGrantId: origin.personalGrantId } : {}) };
   return origin.quote ? { kind: "user", request: origin.quote } : undefined;
 }
 
@@ -74,7 +74,7 @@ const hostFirstTurn = (a: Assignment): boolean => !a.parentId && a.status === "r
 function runtimeOrigin(origin: WorkOrigin | undefined, source: RoomAddress): Origin {
   if (!origin) return { kind: "outside", source: "chat", ref: source.threadId };
   if (origin.kind === "user") return { kind: "person", source: "chat", ref: source.threadId, quote: origin.request ?? "" };
-  return { kind: "outside", source: "chat", ref: source.threadId };
+  return { kind: "outside", source: "chat", ref: source.threadId, ...(origin.personalGrantId ? { personalGrantId: origin.personalGrantId } : {}) };
 }
 
 

@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomUUID } from "node:crypto";
 import { z } from "zod";
 
-import type { PersonalRequestContext } from "./contracts.ts";
+import type { AutomationPersonalRequestContext, PersonalRequestContext } from "./contracts.ts";
+import type { PersonalAutomationGrantStore } from "./personal-automation-grants.ts";
 import { personKey } from "./person-key.ts";
 import type { SessionRegistry, SessionRecord } from "./sessions.ts";
 
@@ -49,7 +50,12 @@ export function withPersonalRequest<T>(context: PersonalRequestContext | undefin
 
 export function currentPersonalRequest(explicit?: PersonalRequestContext): PersonalRequestContext {
   const context = explicit ?? contextStorage.getStore();
-  if (!context?.person) throw new PersonalLiteLLMError(409, "Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed.");
+  if (!context) throw new PersonalLiteLLMError(409, "Personal LiteLLM requires an interactive signed-in person or an explicit automation grant.");
+  if (context.kind === "automation") {
+    if (!/^(?:routine|webhook):[\w-]+$/.test(context.grantId)) throw new PersonalLiteLLMError(409, "Invalid personal automation grant reference.");
+    return context;
+  }
+  if (!context.person) throw new PersonalLiteLLMError(409, "Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed.");
   if ((context.threadId || context.generation) && (!context.threadId || !context.generation || revalidateActingPerson?.(context) !== true)) {
     throw new PersonalLiteLLMError(409, "The acting person changed or is no longer proven; personal LiteLLM stopped this request.");
   }
@@ -155,21 +161,29 @@ export interface BrokerAudit {
   keyId?: string;
   outcome: "resolved" | "refused";
   status: number;
+  purpose: "interactive" | "routine" | "webhook";
+  automationId?: string;
 }
 
 let configuredSessions: LiveSessions | null = null;
+let configuredGrants: PersonalAutomationGrantStore | undefined;
 let configuredAudit: ((entry: BrokerAudit) => void) | undefined;
 
 /** Process configuration only: no key, token, credential or HTTP client is retained here. */
-export function configurePersonalLiteLLM(sessions: LiveSessions, audit?: (entry: BrokerAudit) => void, revalidate?: (context: PersonalRequestContext) => boolean): void {
+export function configurePersonalLiteLLM(sessions: LiveSessions, audit?: (entry: BrokerAudit) => void, revalidate?: (context: PersonalRequestContext) => boolean, grants?: PersonalAutomationGrantStore): void {
   configuredSessions = sessions;
   configuredAudit = audit;
+  configuredGrants = grants;
   revalidateActingPerson = revalidate;
 }
 
 export function personalLiteLLMBroker(): WonderWorkLiteLLMBroker {
   if (!configuredSessions) throw new PersonalLiteLLMError(503, "Personal LiteLLM is not initialized.");
-  return new WonderWorkLiteLLMBroker(configuredSessions, { audit: configuredAudit });
+  return new WonderWorkLiteLLMBroker(configuredSessions, { audit: configuredAudit, grants: configuredGrants });
+}
+
+export function personalAutomationEnabled(): boolean {
+  return process.env.PERSONAL_LITELLM_AUTOMATION_ENABLED === "true";
 }
 
 export class WonderWorkLiteLLMBroker {
@@ -177,18 +191,42 @@ export class WonderWorkLiteLLMBroker {
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #audit?: (entry: BrokerAudit) => void;
+  readonly #grants?: PersonalAutomationGrantStore;
 
-  constructor(sessions: LiveSessions, options: { fetch?: typeof fetch; now?: () => number; audit?: (entry: BrokerAudit) => void } = {}) {
+  constructor(sessions: LiveSessions, options: { fetch?: typeof fetch; now?: () => number; audit?: (entry: BrokerAudit) => void; grants?: PersonalAutomationGrantStore } = {}) {
     this.#sessions = sessions;
     this.#fetch = options.fetch ?? fetch;
     this.#now = options.now ?? Date.now;
     this.#audit = options.audit;
+    this.#grants = options.grants;
   }
 
   async resolve(context: PersonalRequestContext, expectedBaseUrl = LITELLM_BASE_URL): Promise<PersonalCredential> {
-    const principal = liveEntraPrincipal(this.#sessions, currentPersonalRequest(context).person);
-    assertPersonalIds(principal.tenantId, principal.objectId);
+    const request = currentPersonalRequest(context);
+    const automation = request.kind === "automation" ? request as AutomationPersonalRequestContext : undefined;
+    const purpose = automation ? automation.grantId.startsWith("webhook:") ? "webhook" as const : "routine" as const : "interactive" as const;
+    const automationId = automation?.grantId.slice(automation.grantId.indexOf(":") + 1);
     const requestId = randomUUID();
+    let principal: Omit<EntraPrincipal, "sessionId">;
+    try {
+      if (automation) {
+        if (!personalAutomationEnabled()) throw new PersonalLiteLLMError(409, "Personal LiteLLM automation is disabled.");
+        if (!this.#grants) throw new PersonalLiteLLMError(503, "Personal automation grants are not initialized.");
+        const grant = this.#grants.resolve(automation.grantId);
+        if (grant.grantId !== automation.grantId || grant.automationId !== automationId || grant.purpose !== purpose) throw new PersonalLiteLLMError(409, "Personal automation grant binding mismatch.");
+        principal = grant;
+      } else if (request.kind !== "automation") {
+        principal = liveEntraPrincipal(this.#sessions, request.person);
+      } else {
+        throw new PersonalLiteLLMError(409, "Invalid personal credential context.");
+      }
+      assertPersonalIds(principal.tenantId, principal.objectId);
+    } catch (error) {
+      const status = error instanceof PersonalLiteLLMError ? error.status : (error as { status?: number }).status ?? 409;
+      this.#audit?.({ requestId, person: "", outcome: "refused", status, purpose, ...(automationId ? { automationId } : {}) });
+      if (error instanceof PersonalLiteLLMError) throw error;
+      throw new PersonalLiteLLMError(status, error instanceof Error ? error.message : "Personal automation grant refused.");
+    }
     try {
       const token = wonderWorkServiceToken(process.env.WONDERWORK_MAUSBOT_SERVICE_SECRET ?? "", Math.floor(this.#now() / 1000));
       const base = brokerBase(process.env.WONDERWORK_INTERNAL_URL);
@@ -219,11 +257,11 @@ export class WonderWorkLiteLLMBroker {
       if (!allowedProtocol || returned.username || returned.password || returned.search || returned.hash || returnedUrl !== expectedUrl) {
         throw new PersonalLiteLLMError(502, "Personal credential service returned an unexpected LiteLLM address.");
       }
-      this.#audit?.({ requestId, person: principal.person, keyId: parsed.data.keyId, outcome: "resolved", status: 200 });
+      this.#audit?.({ requestId, person: principal.person, keyId: parsed.data.keyId, outcome: "resolved", status: 200, purpose, ...(automationId ? { automationId } : {}) });
       return parsed.data;
     } catch (error) {
       const status = error instanceof PersonalLiteLLMError ? error.status : 503;
-      this.#audit?.({ requestId, person: principal.person, outcome: "refused", status });
+      this.#audit?.({ requestId, person: principal.person, outcome: "refused", status, purpose, ...(automationId ? { automationId } : {}) });
       if (error instanceof PersonalLiteLLMError) throw error;
       throw new PersonalLiteLLMError(503, "Personal credential service is temporarily unavailable; retry.");
     }

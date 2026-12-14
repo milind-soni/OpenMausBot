@@ -187,6 +187,7 @@ assert(harnessEnv.OMB_WEBHOOK_PUBLIC_URL === "https://maus.example.com", "OMB_WE
 assert(harnessEnv.OMB_SERVER_NAME === "maus.example.com", "OMB_SERVER_NAME derived from publicURL");
 assert(harnessEnv.OMB_TURNS_MAX_RUNNING === "5", "OMB_TURNS_MAX_RUNNING defaults to 5");
 assert(!defaultDocs.some((d) => d.kind === "Secret"), "default render creates no Secret");
+assert(!("PERSONAL_LITELLM_AUTOMATION_ENABLED" in harnessEnv), "personal automation is disabled by default");
 assert(!("WONDERWORK_INTERNAL_URL" in harnessEnv), "WonderWork origin absent when disabled");
 assert(!("WONDERWORK_MAUSBOT_SERVICE_SECRET" in harnessEnv), "WonderWork service secret absent when disabled");
 assert(!("NODE_EXTRA_CA_CERTS" in harnessEnv), "WonderWork CA trust absent when disabled");
@@ -557,6 +558,13 @@ const wonderworkDeploy = wonderworkDocs.find((d) => d.kind === "Deployment");
 const wonderworkHarness = wonderworkDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
 const wonderworkCaddy = wonderworkDeploy.spec.template.spec.containers.find((c) => c.name === "caddy");
 const wonderworkEnv = Object.fromEntries((wonderworkHarness.env || []).map((e) => [e.name, e]));
+assert(!("PERSONAL_LITELLM_AUTOMATION_ENABLED" in wonderworkEnv), "broker enablement does not implicitly enable personal automation");
+const automationOut = helm(["template", "test-omb", chartDir, ...wonderworkArgs, "--set", "personalLiteLLM.automationEnabled=true"]);
+const automationDeploy = parseManifests(automationOut).find((d) => d.kind === "Deployment");
+const automationHarness = automationDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
+const automationEnv = Object.fromEntries((automationHarness.env || []).map((e) => [e.name, e]));
+assert(automationEnv.PERSONAL_LITELLM_AUTOMATION_ENABLED?.value === "true", "explicit personal automation flag has harness wiring only");
+assert(!Object.keys(automationEnv).some((name) => /MODEL|API_KEY/.test(name) && name.startsWith("PERSONAL_LITELLM")), "personal automation wiring carries no model or key");
 assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.value === "http://wonderwork:8000", "WonderWork origin has the exact enabled value");
 assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.valueFrom === undefined, "WonderWork origin is a plain value");
 assert(JSON.stringify(wonderworkEnv.WONDERWORK_MAUSBOT_SERVICE_SECRET?.valueFrom) === JSON.stringify({

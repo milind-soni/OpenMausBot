@@ -12,6 +12,8 @@ export interface Origin {
   source: OriginSource;
   /** The thread, routine or webhook the work came from, when known. */
   ref?: string;
+  /** Server-issued credential-only grant reference inherited by the whole work tree. */
+  personalGrantId?: string;
   /** The person's own request, harness-quoted (at most 400 characters), when kind is "person". Never model text. */
   quote?: string;
   /** Who the work is for when a bot acts for a named person. */

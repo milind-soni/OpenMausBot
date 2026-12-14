@@ -247,7 +247,7 @@ describe("personal LiteLLM", () => {
       direct: () => ({ generation: "generation", generations: new Set(["generation"]), messageId: "request" }),
       roomRun: () => undefined, handed: new HandedPeople(join(dir, "handed.json")),
     });
-    configurePersonalLiteLLM(sessions, undefined, (context) => acting.requester(context.threadId!, context.generation!) === context.person);
+    configurePersonalLiteLLM(sessions, undefined, (context) => context.kind !== "automation" && acting.requester(context.threadId!, context.generation!) === context.person);
     let brokerCalls = 0, completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (String(url) === "http://wonderwork:8000/internal/mausbot/litellm-key") {
