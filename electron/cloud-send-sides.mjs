@@ -13,10 +13,10 @@ export const stored = (value = null) => ({ read: () => value, write(next) { valu
 /**
  * This computer (`here`: its items, bots, connections and conversations) and a My Cloud that keeps what it is sent
  * (`there`: items by key, so a bot it makes takes its defaults until its fields arrive). `takesMove`: My Cloud says it
- * takes a move. `rowIds`: how many rows each of this computer's conversations has (one by default). Every call to My Cloud
+ * takes a move; `knowsCopy`: and a copy (`copyChief`), as every Cloud since copies began does. `rowIds`: how many rows each of this computer's conversations has (one by default). Every call to My Cloud
  * is in `calls`.
  */
-export function sides({ here = [], bots = {}, there = [], connections = [], secrets = {}, takesMove = true, conversations = [], rowIds = {}, onCall = () => {} } = {}) {
+export function sides({ here = [], bots = {}, there = [], connections = [], secrets = {}, takesMove = true, knowsCopy = true, conversations = [], rowIds = {}, onCall = () => {} } = {}) {
   const calls = [];
   const cloud = new Map(there.map((item) => [item.key, structuredClone(item)]));
   const session = {
@@ -24,7 +24,7 @@ export function sides({ here = [], bots = {}, there = [], connections = [], secr
       calls.push(`${method} ${route}`);
       const intercepted = await onCall(method, route, body, cloud);
       if (intercepted) return intercepted;
-      if (route === "/.well-known/openmausbot/environment") return reply(200, { capabilities: takesMove ? { cloudHome: true, move: 1 } : { cloudHome: true } });
+      if (route === "/.well-known/openmausbot/environment") return reply(200, { capabilities: takesMove ? { cloudHome: true, move: 1, ...(knowsCopy ? { copyChief: 1 } : {}) } : { cloudHome: true } });
       if (route.startsWith("/api/cloud-send?item=")) {
         const key = decodeURIComponent(route.slice("/api/cloud-send?item=".length).replace(/&move=1$/u, ""));
         return reply(200, summary([...cloud.values()].filter((item) => item.key === key || (item.kind === "skill" && key === itemKey.bot(item.bot)))));

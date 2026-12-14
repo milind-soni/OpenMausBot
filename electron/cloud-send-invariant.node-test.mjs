@@ -63,7 +63,8 @@ const FAULTS = ["408", "429", "503", "no answer", "answer lost", "app killed"];
  * `unlisted`: bots My Cloud holds and leaves out of its summary. `hidden`: things My Cloud holds of its own that its
  * summary leaves out (an automation of a bot it does not list, a skill it cannot read: that one it does not answer for
  * by its id either). `blind`: bots a send made there and could not read back before filling them. `older`: a Cloud from
- * before a copy could read back a bot nobody used or say it takes something for new.
+ * before a copy could read back a bot nobody used or say it takes something for new. Every world says it knows a copy
+ * (`copyChief`): a copy refuses a Cloud that does not, before it reads or writes a thing (cloud-copy-send.node-test.mjs).
  */
 function world(seed, { preset = null, only = null, older = false } = {}) {
   const rng = random(seed);
@@ -128,7 +129,7 @@ function world(seed, { preset = null, only = null, older = false } = {}) {
   };
   /** My Cloud acting on one request, as the real one does. */
   function serve(method, route, body) {
-    if (route === "/.well-known/openmausbot/environment") return reply(200, { capabilities: { cloudHome: true, move: 1 } });
+    if (route === "/.well-known/openmausbot/environment") return reply(200, { capabilities: { cloudHome: true, move: 1, copyChief: 1 } });
     const asked = /^\/api\/cloud-send(?:\?(.*))?$/u.exec(route);
     if (method === "GET" && asked) {
       const query = new URLSearchParams(asked[1] ?? "");

@@ -351,11 +351,14 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     return outcome;
   }
 
-  /** A move goes only to a Cloud that says it takes one: an older one would lose the owner's lines and the checks. */
-  async function assertTakesMove(session, outdated = OUTDATED_FOR_MOVE) {
+  /** A move goes only to a Cloud that says it takes one: an older one would lose the owner's lines and the checks. A copy
+   * goes only to a Cloud that says it knows a copy (`copyChief`): every older one takes a copy for a move, so this
+   * computer's MausBot would become its MausBot beside the Chief it made for itself, two MausBots for good. */
+  async function assertTakesMove(session, outdated = OUTDATED_FOR_MOVE, copy = false) {
     const described = await session.call("GET", "/.well-known/openmausbot/environment");
     if (described.status >= 500) throw Object.assign(new CloudSendError("unreachable", "My Cloud did not answer. Try again."), { status: described.status });
     if (!(Number(described.body?.capabilities?.move) >= 1)) throw new CloudSendError("outdated", outdated);
+    if (copy && !(Number(described.body.capabilities.copyChief) >= 1)) throw new CloudSendError("outdated", OUTDATED);
     return described.body.capabilities;
   }
 
@@ -369,6 +372,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const opened = await cloud.open(job.copy ? { copy: true } : move ? { move: true } : undefined).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
     const session = move && !team ? patientSession(opened, { ...(sleep ? { sleep } : {}), ...(patience.blips ? { blips: patience.blips } : {}) }) : opened;
     try {
+      // A copy asks first, before it reads or records a thing: one My Cloud would take for a move does not start.
+      let takes = job.copy ? await assertTakesMove(session, OUTDATED, true) : null;
       const before = await session.call("GET", summaryRoute);
       if (before.status === 404) throw new CloudSendError("outdated", outdated);
       const theirs = before.ok ? parseSendSummary(before.body) : null;
@@ -376,9 +381,9 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const asked = (route) => session.call("GET", route).then((answer) => (answer.ok ? answer.body : null));
       const summaryNow = async () => { const now = parseSendSummary((await session.call("GET", summaryRoute)).body); return now ? unlisted(origin, mine, now, asked) : null; };
       await unlisted(origin, mine, theirs, asked);
-      let computer = team ? { label: team.label } : null, takes = null, owned = false;
+      let computer = team ? { label: team.label } : null, owned = false;
       if (move) {
-        takes = await assertTakesMove(session, outdated);
+        takes ??= await assertTakesMove(session, outdated);
         // Anything of the person's own on My Cloud before this copy sent a thing keeps its Chief (cloud-send-kinds.mjs sendBotFields).
         if (job.copy && Number(takes?.copyChief) >= 1) owned = theirs.items.some((item) => OWN_KINDS.has(item.kind) || (item.key === "setting:profile" && Object.values(item.parts).some((hash) => hash !== EMPTY))) || await ownConnections(session);
         // A bot moving into a team carries nothing of the person's: their apps and keys stay.
@@ -886,7 +891,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     const session = await cloud.open(copy ? { copy: true } : { move: true }).catch((error) => { throw new CloudSendError("session", sentence(error?.message) ?? "This app could not sign in to My Cloud. Try again.", { cause: error }); });
     localScope = scope;
     try {
-      return await moveCheck({ session, copy, kept: entry(origin), persist, localJson, handoff: team || scope ? null : handoff, scoped, now, sleep, patience, stopped, takesMove: () => assertTakesMove(session, copy ? OUTDATED : OUTDATED_FOR_MOVE),
+      return await moveCheck({ session, copy, kept: entry(origin), persist, localJson, handoff: team || scope ? null : handoff, scoped, now, sleep, patience, stopped, takesMove: () => assertTakesMove(session, copy ? OUTDATED : OUTDATED_FOR_MOVE, copy),
         refuse: (answer, message) => refusedError("unreachable", answer, message), onStep: (value) => { checking = value; publish(); } });
     } catch (error) {
       if (error?.code === "slow") throw Object.assign(new CloudSendError("unreachable", sentence(error.message) ?? "My Cloud did not answer.", { cause: error.cause }), { progressed: error.progressed === true });
