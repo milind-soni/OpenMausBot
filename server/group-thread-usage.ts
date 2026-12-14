@@ -9,9 +9,17 @@ const valid = (row: Partial<Row> | null): row is Row => Boolean(row && typeof ro
 const turnIdOf = (row: Row): string | undefined => (typeof row.turnId === "string" && row.turnId ? row.turnId : undefined);
 
 /** `firstTurnId`/`continuationTurnId`: the turns of the first and the last row read, which keep a turn the ledger wrote as
- * a row per model one turn across reads; `lastTurnId`: the turn `lastTurn` describes, picked by timestamp. Rows from
- * before traces carry no id and each count as a turn. */
-type Summary = { usage: GroupThreadUsage; lastAt: number; firstTurnId?: string; continuationTurnId?: string; lastTurnId?: string };
+ * a row per model one turn across reads; `lastTurnId`: the turn `lastTurn` describes, picked by timestamp. `firstTurn`:
+ * what the first turn's rows add up to, kept apart from `lastTurn`, which a later turn can win. Rows from before traces
+ * carry no id and each count as a turn. */
+type Turn = { input: number; output: number; cachedInput?: number; costUsd: number | null };
+type Summary = { usage: GroupThreadUsage; lastAt: number; firstTurnId?: string; firstTurn?: Turn & { at: number }; continuationTurnId?: string; lastTurnId?: string };
+const addTo = (turn: Turn, more: Turn) => {
+  turn.input += more.input; turn.output += more.output;
+  if (more.cachedInput === undefined || turn.cachedInput === undefined) delete turn.cachedInput;
+  else turn.cachedInput += more.cachedInput;
+  turn.costUsd = more.costUsd === null ? turn.costUsd : (turn.costUsd ?? 0) + more.costUsd;
+};
 function addRow(totals: Map<string, Summary>, row: Row) {
   const turnId = turnIdOf(row);
   const summary = totals.get(row.threadId) ?? { usage: { input: 0, output: 0, costUsd: null, turns: 0, cachedInput: 0 }, lastAt: -Infinity, firstTurnId: turnId };
@@ -24,18 +32,21 @@ function addRow(totals: Map<string, Summary>, row: Row) {
   else if (total.cachedInput !== undefined) total.cachedInput += cached;
   if (finite(row.costUsd)) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
   const at = Date.parse(row.at);
+  const rowTurn: Turn = { input, output, ...(cached === undefined ? {} : { cachedInput: cached }), costUsd: finite(row.costUsd) ? row.costUsd : null };
   const turn = total.lastTurn;
   if (turnId !== undefined && turnId === summary.lastTurnId && turn) {
-    turn.input += input; turn.output += output;
-    if (cached === undefined || turn.cachedInput === undefined) delete turn.cachedInput;
-    else turn.cachedInput += cached;
-    turn.costUsd = finite(row.costUsd) ? (turn.costUsd ?? 0) + row.costUsd : turn.costUsd;
+    addTo(turn, rowTurn);
     if (at > summary.lastAt) summary.lastAt = at;
   } else if (at >= summary.lastAt) {
     summary.lastAt = at;
     summary.lastTurnId = turnId;
-    total.lastTurn = { input, output, ...(cached === undefined ? {} : { cachedInput: cached }), costUsd: finite(row.costUsd) ? row.costUsd : null };
+    total.lastTurn = { ...rowTurn };
     total.lastSpeaker = { botId: row.botId, name: typeof row.botName === "string" && row.botName ? row.botName : row.botId };
+  }
+  if (turnId !== undefined && turnId === summary.firstTurnId) {
+    const first = summary.firstTurn;
+    if (first) { addTo(first, rowTurn); if (at > first.at) first.at = at; }
+    else summary.firstTurn = { ...rowTurn, at };
   }
   summary.continuationTurnId = turnId;
   totals.set(row.threadId, summary);
@@ -52,17 +63,17 @@ function combine(total: Summary, part: Summary) {
   else total.usage.cachedInput += part.usage.cachedInput;
   if (part.usage.costUsd !== null) total.usage.costUsd = (total.usage.costUsd ?? 0) + part.usage.costUsd;
   if (sameLast) {
-    const turn = total.usage.lastTurn!, more = part.usage.lastTurn!;
-    turn.input += more.input; turn.output += more.output;
-    if (more.cachedInput === undefined || turn.cachedInput === undefined) delete turn.cachedInput;
-    else turn.cachedInput += more.cachedInput;
-    turn.costUsd = more.costUsd === null ? turn.costUsd : (turn.costUsd ?? 0) + more.costUsd;
+    addTo(total.usage.lastTurn!, part.usage.lastTurn!);
     if (part.lastAt > total.lastAt) total.lastAt = part.lastAt;
-  } else if (part.lastAt >= total.lastAt) {
-    total.lastAt = part.lastAt;
-    total.lastTurnId = part.lastTurnId;
-    total.usage.lastTurn = part.usage.lastTurn;
-    total.usage.lastSpeaker = part.usage.lastSpeaker;
+  } else {
+    const first = part.firstTurn, carried = first && part.firstTurnId === total.lastTurnId ? total.usage.lastTurn : undefined;
+    if (first && carried) { addTo(carried, first); if (first.at > total.lastAt) total.lastAt = first.at; }
+    if (part.lastAt >= total.lastAt) {
+      total.lastAt = part.lastAt;
+      total.lastTurnId = part.lastTurnId;
+      total.usage.lastTurn = part.usage.lastTurn;
+      total.usage.lastSpeaker = part.usage.lastSpeaker;
+    }
   }
   total.continuationTurnId = part.continuationTurnId;
 }

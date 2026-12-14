@@ -170,6 +170,20 @@ describe("group thread accounting", () => {
     expect(reader.forThread("room")).toEqual(whole.forThread("room"));
   });
 
+  it("adds the rows of a continuing turn to it when the appended read ends on another turn", () => {
+    const file = join(dir, "usage", "2026-09.jsonl");
+    write("2026-09", [row("2026-09-01T12:00:00.002Z", { turnId: "turn-1", input: 100, output: 10 })]);
+    const reader = load(dir);
+    const later = [row("2026-09-01T12:00:00.000Z", { turnId: "turn-1", input: 50, output: 5 }), row("2026-09-01T12:00:00.001Z", { turnId: "turn-2", input: 7, output: 1 })];
+    appendFileSync(file, later.map((one) => JSON.stringify(one)).join("\n") + "\n");
+    reader.refresh();
+    expect(reader.forThread("room")).toMatchObject({ input: 157, turns: 2, lastTurn: { input: 150, output: 15 } });
+    const whole = new GroupUsageReader(dir);
+    rmSync(join(dir, ROOM_USAGE_FILE));
+    whole.refresh();
+    expect(reader.forThread("room")).toEqual(whole.forThread("room"));
+  });
+
   it("refreshes after appends and truncation and ignores damaged rows", () => {
     write("2026-09", [row("2026-09-01"), null, row("bad"), row("2026-09-02", { input: -1 })]);
     const reader = load(dir);
