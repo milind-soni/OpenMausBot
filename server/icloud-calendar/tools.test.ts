@@ -76,6 +76,10 @@ describe("iCloud Calendar tools", () => {
     expect(newYork("2026-03-08T02:30:00")).toBe("2026-03-08T07:30:00.000Z");
     // 01:30 happens twice: the first one.
     expect(newYork("2026-11-01T01:30:00")).toBe("2026-11-01T05:30:00.000Z");
+    // East of UTC too: 02:30 happens twice in Berlin, first in summer time.
+    const berlin = (dateTime: string) => new Date(startInstant({ dateTime, timeZone: "Europe/Berlin" })).toISOString();
+    expect(berlin("2026-10-25T02:30:00")).toBe("2026-10-25T00:30:00.000Z");
+    expect(berlin("2026-03-29T02:30:00")).toBe("2026-03-29T01:30:00.000Z");
   });
 
   it("refuses a date that doesn't exist instead of moving it to the next month", async () => {
@@ -87,6 +91,10 @@ describe("iCloud Calendar tools", () => {
         expect(result.isError).toBe(true);
       }
       expect(seen.length).toBe(before);
+      for (const time_min of ["0001-01-01", "0099-12-14T09:00:00+05:30"]) {
+        const result = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/", time_min });
+        expect(result.isError).toBeUndefined();
+      }
     } finally {
       await close(server);
     }

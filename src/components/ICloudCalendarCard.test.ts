@@ -111,6 +111,20 @@ describe("the iCloud Calendar card in Apps", () => {
     expect(text()).not.toContain("Connected. Calendars found");
   });
 
+  it("says when a later status check fails, and clears it once a retry reads the status", async () => {
+    await mount({ status: { state: "connected", account: ACCOUNT } });
+    const ok = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async () => { throw new Error("offline"); });
+    await act(async () => root.render(createElement(ICloudCalendarCard, { onConnection, refreshKey: 1 })));
+    await settle();
+    expect(text()).toContain("Couldn't check iCloud Calendar just now.");
+    expect(text()).toContain(ACCOUNT.appleId);
+    fixture.api.mockImplementation(ok);
+    await click("Retry");
+    await settle();
+    expect(text()).not.toContain("Couldn't check iCloud Calendar just now.");
+  });
+
   it("shows Apple's refusal and keeps the form open to try again", async () => {
     await mount({ answer: { ok: false, error: "Apple refused that Apple ID and password." } });
     await click("Connect");

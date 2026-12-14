@@ -4,6 +4,9 @@
 /** A time as the event gives it: a date for an all-day event, else a date and time, with Z when it is in UTC. */
 export type ICalTime = { date: string } | { dateTime: string; timeZone?: string };
 
+/** An extra time from RDATE: a period (VALUE=PERIOD) also carries its end or its ISO 8601 length. */
+export type ICalAdded = ICalTime & { end?: ICalTime; duration?: string };
+
 export interface ICalEvent {
   uid: string;
   title: string;
@@ -20,8 +23,8 @@ export interface ICalEvent {
   replaces?: ICalTime;
   /** Repeats the series skips (EXDATE). */
   skips?: ICalTime[];
-  /** Times the series also happens, beyond its rule (RDATE). */
-  adds?: ICalTime[];
+  /** Times the series also happens, beyond its rule (RDATE); a period also has its end or duration. */
+  adds?: ICalAdded[];
 }
 
 interface ContentLine {
@@ -67,7 +70,7 @@ export function parseEvents(text: string): ICalEvent[] {
   const events: ICalEvent[] = [];
   const open: string[] = [];
   let fields = new Map<string, ContentLine>();
-  let lists: Record<"EXDATE" | "RDATE", ICalTime[]> = { EXDATE: [], RDATE: [] };
+  let lists: { EXDATE: ICalTime[]; RDATE: ICalAdded[] } = { EXDATE: [], RDATE: [] };
   for (const raw of text.replace(/\r?\n[ \t]/gu, "").split(/\r?\n/u)) {
     const line = contentLine(raw);
     if (!line) continue;
@@ -84,15 +87,22 @@ export function parseEvents(text: string): ICalEvent[] {
       }
     } else if (open.at(-1) === "VEVENT" && (line.name === "EXDATE" || line.name === "RDATE")) {
       for (const value of line.value.split(",")) {
-        const time = timeOf({ ...line, value });
-        if (time) lists[line.name].push(time);
+        const [from = "", until] = value.split("/");
+        const time = timeOf({ ...line, value: from });
+        if (!time) continue;
+        if (line.name === "EXDATE" || until === undefined) lists[line.name].push(time);
+        else if (/^[+-]?P/u.test(until)) lists.RDATE.push({ ...time, duration: until });
+        else {
+          const end = timeOf({ ...line, value: until });
+          if (end) lists.RDATE.push({ ...time, end });
+        }
       }
     } else if (open.at(-1) === "VEVENT" && !fields.has(line.name)) fields.set(line.name, line);
   }
   return events;
 }
 
-function eventOf(fields: Map<string, ContentLine>, lists: Record<"EXDATE" | "RDATE", ICalTime[]>): ICalEvent | null {
+function eventOf(fields: Map<string, ContentLine>, lists: { EXDATE: ICalTime[]; RDATE: ICalAdded[] }): ICalEvent | null {
   const uid = fields.get("UID")?.value;
   const startLine = fields.get("DTSTART");
   const start = startLine && timeOf(startLine);

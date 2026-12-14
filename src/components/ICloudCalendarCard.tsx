@@ -35,7 +35,7 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
       if (next.state !== "connected" || next.account?.connectedAt !== doneFor.current) setDone(null);
       setStatus(next);
       setLoadFailed(false);
-    } catch { setLoadFailed(true); }
+    } catch { if (changes.current === seen && reads.current === read) setLoadFailed(true); }
   }, []);
   useEffect(() => { void load(); }, [load, refreshKey]);
   useEffect(() => { onConnection?.(status ? status.state === "connected" : null); }, [status, onConnection]);
@@ -102,6 +102,11 @@ export function ICloudCalendarCard({ refreshKey = 0, onConnection }: {
       </div>
       <div className="flex flex-col gap-2 ps-[52px]">
         {done && <p role="status" className="mt-1.5 text-[12px] text-ink-secondary">{done}</p>}
+        {status !== null && loadFailed && (
+          <p role="alert" className="mt-1.5 text-[12px] text-danger">
+            {t("icloudCalendar.loadFailed")} <button type="button" onClick={() => void load()} className={EMAIL_LINK}>{t("connectors.action.retry")}</button>
+          </p>
+        )}
         {account?.problem && <p role="alert" className="mt-1.5 text-[12px] text-danger">{account.problem}</p>}
         {error && <p role="alert" className="mt-1.5 text-[12px] text-danger">{error}</p>}
         {open && !account && (

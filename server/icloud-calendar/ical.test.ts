@@ -79,6 +79,21 @@ describe("parseEvents", () => {
     }]);
   });
 
+  it("keeps an added period's end or length", () => {
+    const text = calendar(
+      "BEGIN:VEVENT",
+      "UID:review",
+      "DTSTART:20261214T090000Z",
+      "RRULE:FREQ=WEEKLY",
+      "RDATE;VALUE=PERIOD:20261220T090000Z/20261220T100000Z,20261221T090000Z/PT30M",
+      "END:VEVENT",
+    );
+    expect(parseEvents(text)[0]!.adds).toEqual([
+      { dateTime: "2026-12-20T09:00:00Z", end: { dateTime: "2026-12-20T10:00:00Z" } },
+      { dateTime: "2026-12-21T09:00:00Z", duration: "PT30M" },
+    ]);
+  });
+
   it("says which repeat a changed one replaces, and reads a quoted parameter with a colon in it", () => {
     const text = calendar(
       "BEGIN:VEVENT",

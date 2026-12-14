@@ -111,6 +111,7 @@
   "icloudCalendar.password": "App-specific password",
   "icloudCalendar.passwordHelp": "Make an app-specific password at Apple",
   "icloudCalendar.connected": "Connected. Calendars found: {count}.",
+  "icloudCalendar.loadFailed": "Couldn't check iCloud Calendar just now.",
   "postiz.description": "Draft, schedule and publish social posts with Postiz.",
   "postiz.connect": "Connect Postiz",
   "postiz.reconnect": "Reconnect Postiz",
