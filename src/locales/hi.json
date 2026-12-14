@@ -4835,5 +4835,10 @@
   "settings.voice.languagesMany": "लगभग 100 भाषाएँ",
   "settings.voice.languagesEuropean": "25 यूरोपीय भाषाएँ",
   "settings.voice.parakeetCredit": "NVIDIA द्वारा, CC BY 4.0",
-  "settings.voice.retry": "फिर कोशिश करें"
+  "settings.voice.retry": "फिर कोशिश करें",
+  "automations.missedRuns.one": "पिछले 7 दिनों में 1 शेड्यूल किया गया रन छूट गया, क्योंकि यह कंप्यूटर स्लीप में था या {app} नहीं चल रहा था।",
+  "automations.missedRuns.many": "पिछले 7 दिनों में {count} शेड्यूल किए गए रन छूट गए, क्योंकि यह कंप्यूटर स्लीप में था या {app} नहीं चल रहा था।",
+  "automations.missedRuns.cloud": "जब यह कंप्यूटर बंद हो, तब Cloud आपके ऑटोमेशन चलाता है।",
+  "automations.missedRuns.addCloud": "Cloud जोड़ें",
+  "automations.missedRuns.notNow": "अभी नहीं"
 }

@@ -5443,5 +5443,10 @@
   "settings.voice.languagesMany": "rund 100 Sprachen",
   "settings.voice.languagesEuropean": "25 europäische Sprachen",
   "settings.voice.parakeetCredit": "von NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Erneut versuchen"
+  "settings.voice.retry": "Erneut versuchen",
+  "automations.missedRuns.one": "1 geplanter Lauf wurde in den letzten 7 Tagen verpasst, weil dieser Computer im Ruhezustand war oder {app} nicht lief.",
+  "automations.missedRuns.many": "{count} geplante Läufe wurden in den letzten 7 Tagen verpasst, weil dieser Computer im Ruhezustand war oder {app} nicht lief.",
+  "automations.missedRuns.cloud": "Eine Cloud führt deine Automationen aus, während dieser Computer aus ist.",
+  "automations.missedRuns.addCloud": "Eine Cloud hinzufügen",
+  "automations.missedRuns.notNow": "Jetzt nicht"
 }

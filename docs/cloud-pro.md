@@ -2690,6 +2690,15 @@ the person to every device that opens that Cloud, and beside it in the page's ow
 still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
 only the Admin), so they have no card.
 
+**Missed runs**, under the Automations list beside the keep-awake switch (`src/components/automations/MissedRunsLine.tsx`,
+counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud
+(`cloudOfferFor`: this computer's page in a packaged, unbranded app with no organization or team, Promotional messages on,
+no Cloud plan). It says how many scheduled runs were missed in the last 7 days because this computer was asleep or the app
+was not running: the runs' missed rows closed in that window for that reason, each counting the occurrences it stands for,
+only when the computer was down at least an hour, and leaving out automations kept on this computer or the Local VM (or
+whose bot works on one). **Add a Cloud** opens the Add a Cloud dialog with source `app_missed_runs`; **Not now** hides it for
+good (`missed-runs-cloud` in the workspace record). Nothing shows at zero, and someone who already has a Cloud sees nothing.
+
 **The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
 `CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
 
@@ -2830,7 +2839,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup`, `cloud_popup` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

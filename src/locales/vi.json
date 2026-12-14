@@ -7228,5 +7228,10 @@
   "settings.voice.languagesMany": "khoảng 100 ngôn ngữ",
   "settings.voice.languagesEuropean": "25 ngôn ngữ châu Âu",
   "settings.voice.parakeetCredit": "của NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Thử lại"
+  "settings.voice.retry": "Thử lại",
+  "automations.missedRuns.one": "Đã lỡ 1 lần chạy theo lịch trong 7 ngày qua vì máy tính này đang ngủ hoặc {app} không chạy.",
+  "automations.missedRuns.many": "Đã lỡ {count} lần chạy theo lịch trong 7 ngày qua vì máy tính này đang ngủ hoặc {app} không chạy.",
+  "automations.missedRuns.cloud": "Cloud chạy các tự động hóa của bạn khi máy tính này tắt.",
+  "automations.missedRuns.addCloud": "Thêm gói Cloud",
+  "automations.missedRuns.notNow": "Để sau"
 }
