@@ -6,6 +6,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 
+import { botBox } from "../../bot-box/box.ts";
+import { privateBoxPath } from "../../bot-box/plan.ts";
 import type { ModelCatalog, ProviderDriver } from "../../contracts.ts";
 import { engineHomes } from "../../engine-homes/engine-homes.ts";
 import { hostedWorkspaceConfigured } from "../../enterprise.ts";
@@ -584,18 +586,22 @@ function existingHermesHome(profileHome: string, cli: string): string {
   } catch {
     throw new Error("Set config.cli to the absolute path of the installed Hermes executable for this profile.");
   }
+  let home: string;
   try {
-    const home = realpathSync(profileHome);
+    home = realpathSync(profileHome);
     const config = join(home, "config.yaml");
     const folder = statSync(home);
     const file = statSync(config);
     if (!folder.isDirectory() || folder.uid !== uid || !file.isFile() || file.uid !== uid || realpathSync(config) !== config) throw new Error();
     accessSync(home, constants.R_OK | constants.W_OK | constants.X_OK);
     accessSync(config, constants.R_OK);
-    return home;
   } catch {
     throw new Error("The existing Hermes profile must contain a readable config.yaml and be owned and writable by the MausBot service user. No replacement profile was created.");
   }
+  if (botBox.enabled() && privateBoxPath(home)) {
+    throw new Error("The existing Hermes profile is in a path private to the bot box. Select a profile in the service user’s home, outside the box’s private paths. No replacement profile was created.");
+  }
+  return home;
 }
 
 export const HermesAgentDriver: ProviderDriver<HermesConfig> = {

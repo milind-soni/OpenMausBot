@@ -1,9 +1,11 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { botBox } from "../../bot-box/box.ts";
+import * as boxPlan from "../../bot-box/plan.ts";
 import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { resetPathCache } from "../../env-path.ts";
@@ -972,6 +974,32 @@ describe("Hermes explicit existing profile", () => {
       expect(existsSync(missing)).toBe(false);
       expect(existsSync(join(scratch, "unselected"))).toBe(false);
     } finally { await removeTempDir(scratch); }
+  });
+
+  it.skipIf(!process.getuid?.())("rejects a valid existing profile whose resolved path is private to the active bot box", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-hermes-profile-private-"));
+    const profileHome = join(scratch, "my-hermes");
+    const link = join(scratch, "selected-profile");
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    const privatePath = vi.spyOn(boxPlan, "privateBoxPath").mockReturnValue(true);
+    try {
+      mkdirSync(profileHome);
+      symlinkSync(profileHome, link);
+      const config = join(profileHome, "config.yaml");
+      writeFileSync(config, "model: fixture-owner-model\n");
+      await expect(HermesAgentDriver.create({
+        instanceId: "private-hermes-profile", displayName: "Existing Hermes", enabled: true,
+        environment: { HERMES_HOME: join(scratch, "unselected") },
+        config: { cli: FAKE_ACP_CLI, fullAuto: false, profileHome: link },
+      })).rejects.toThrow(/path private to the bot box/);
+      expect(privatePath).toHaveBeenCalledWith(realpathSync(profileHome));
+      expect(readFileSync(config, "utf8")).toBe("model: fixture-owner-model\n");
+      expect(existsSync(join(scratch, "unselected"))).toBe(false);
+    } finally {
+      privatePath.mockRestore();
+      enabled.mockRestore();
+      await removeTempDir(scratch);
+    }
   });
 
   it.skipIf(!process.getuid?.())("uses the installed CLI and exact profile on an ACP turn, leaving its configuration intact", async () => {
