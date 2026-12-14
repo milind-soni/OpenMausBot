@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { NAMED_MAX, countCopy, createCloudCopy, onHereOffThere, parseCopyState } from "./cloud-copy.mjs";
+import { NAMED_MAX, copyStopped, countCopy, createCloudCopy, onHereOffThere, parseCopyState } from "./cloud-copy.mjs";
+import { CloudSendError } from "./cloud-send.mjs";
 import { installOneHome } from "./one-home-main.mjs";
 
 const CLOUD = "https://omb-u-1.fly.dev";
@@ -130,6 +131,51 @@ test("a copy that fails says why, leaves its answer and what it sent, and the ne
   assert.equal(copy.view().phase, "failed", "the offer does not come back over it");
   await copy.start();
   assert.equal(copy.view().phase, "done");
+});
+
+const UNREACHED = "My Cloud can't be reached right now. Try again in a moment.";
+const OUTDATED = "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again later.";
+
+test("a copy that stopped never shows an exception's own text: My Cloud not answering is said as not reached, the app's own sentences stay as they are", async () => {
+  const fetchFailed = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:18401"), { code: "ECONNREFUSED" }) });
+  const timedOut = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  for (const [why, error, said] of [
+    ["My Cloud stopped mid-copy (undici's own words)", fetchFailed(), UNREACHED],
+    ["no answer in time", timedOut(), UNREACHED],
+    ["a gateway error", Object.assign(new CloudSendError("unreachable", "My Cloud did not answer. Try again."), { status: 503 }), UNREACHED],
+    ["a check that stood still, its words carrying the raw text", new CloudSendError("unreachable", "My Cloud did not answer for 5 min (fetch failed).", { cause: fetchFailed() }), UNREACHED],
+    ["a sign-in that could not reach My Cloud", new CloudSendError("session", "fetch failed", { cause: fetchFailed() }), UNREACHED],
+    ["My Cloud too old for a copy", new CloudSendError("outdated", OUTDATED), OUTDATED],
+    ["My Cloud's own refusal", new CloudSendError("refused", "My Cloud said: no room"), "My Cloud said: no room"],
+    ["the copy's own words", new Error("Another account signed in, so the copy stopped."), "Another account signed in, so the copy stopped."],
+    ["a bug's TypeError", new TypeError("Cannot read properties of undefined (reading 'items')"), "The copy to My Cloud stopped. Try again."],
+    ["a system error", Object.assign(new Error("EACCES: permission denied, open '/x/cloud-send.json'"), { code: "EACCES" }), "The copy to My Cloud stopped. Try again."],
+    ["a sentence made of another error's text", new Error("Unexpected token < in JSON at position 0", { cause: new SyntaxError("Unexpected token < in JSON at position 0") }), "The copy to My Cloud stopped. Try again."],
+    ["network words passed along as a plain error", new Error("fetch failed"), "The copy to My Cloud stopped. Try again."],
+    ["not an error at all", "boom", "The copy to My Cloud stopped. Try again."],
+  ]) assert.equal(copyStopped(error), said, why);
+
+  // As the person sees it: My Cloud stops mid-copy, and the copy stops on a read that never got an answer.
+  const { copy } = setup({ passes: [fetchFailed(), sent()] });
+  await copy.start();
+  assert.deepEqual(copy.view(), { phase: "failed", at: 1_002, error: UNREACHED });
+  assert.equal(copy.state().last.error, UNREACHED, "Settings says the same");
+  const outdated = setup({ passes: [new CloudSendError("outdated", OUTDATED)] });
+  await outdated.copy.start();
+  assert.deepEqual(outdated.copy.view(), { phase: "failed", at: 1_002, error: OUTDATED }, "an older My Cloud is said to need its update");
+});
+
+test("what a pass named is not said again by the check, by its key: a key held back is one line, not three; a network error in a pass's line is said as not reached", async () => {
+  const held = "My Cloud needs an update before it can take this computer's apps and keys. It updates by itself.";
+  const report = { ok: false, gaps: { connections: ["key:openrouter", "mcp:linear"] }, chats: [], attachments: [], secrets: { differs: [], missing: ["key:openrouter", "login:bob"] }, names: {}, owners: {}, automations: [] };
+  const { copy } = setup({ passes: [sent({ failed: [{ key: "key:openrouter", kind: "connection", label: "OpenRouter", error: held }, { key: "bot:juno", kind: "bot", label: "Juno", error: "fetch failed" }] })], checks: [report] });
+  await copy.start();
+  assert.deepEqual(copy.view().left, [
+    { label: "OpenRouter", error: held },
+    { label: "Juno", error: UNREACHED },
+    { label: "linear", error: "It didn't reach My Cloud. Add it there again if a bot needs it." },
+    { label: "A sign-in or key", error: "It didn't reach My Cloud. Add it there again if a bot needs it." },
+  ], "the key the pass held is named once; the app and the login the pass did not name are still said by the check");
 });
 
 test("a copy the app closed on is said as stopped at the next launch, and nothing resumes by itself", async () => {

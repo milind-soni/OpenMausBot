@@ -9,6 +9,7 @@
 // own account) is not sent: only one place can hold it, so it stays here and the result names it.
 import nativeText from "./native-text.cjs";
 import { stayedBehind } from "./move-gaps.mjs";
+import { unanswered } from "./cloud-send-check.mjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -66,14 +67,39 @@ export function countCopy(items, conversations, { off = {}, sent = [], chats = {
     automations: fresh.filter((item) => ["routine", "webhook", "call", "app-event"].includes(item.kind)).length };
 }
 
+/** An error's own name or code that says it was not this app's sentence: the runtime's, the network's, the system's. */
+const RAW_CODE = /^(?:E[A-Z0-9]{2,}|ERR_|UND_ERR)/u;
+const written = (error) => error instanceof Error && (error.name === "Error" || error.name === "CloudSendError") && !(typeof error.code === "string" && RAW_CODE.test(error.code));
+/** The words a network error leaves in a pass's line when it is passed along as text (undici's and Node's). */
+const NETWORK_TEXT = /^(?:fetch failed|other side closed|socket hang up|terminated)\.?$|\b(?:ECONN(?:REFUSED|RESET|ABORTED)|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|ENOTFOUND|EAI_AGAIN|UND_ERR_[A-Z_]+)\b|operation was aborted/u;
+
+/** What the person reads when a copy stopped, never an exception's own text: My Cloud not answering (no answer, a
+ * timeout, a gateway error, through any cause) as the app's "can't be reached"; a sentence this app wrote as it is; any
+ * other (a TypeError, a system error, or a sentence made of one's text) as the copy having stopped. */
+export function copyStopped(error, t = nativeText.englishText.t) {
+  if (unanswered(error)) return t("serverError.place.offline");
+  const said = written(error) ? sentence(error.message) : null;
+  const passedOn = [];
+  for (let cause = error?.cause, depth = 0; cause && depth < 4; cause = cause.cause, depth++) if (!written(cause) && sentence(cause?.message)) passedOn.push(sentence(cause.message));
+  return said && !NETWORK_TEXT.test(said) && !passedOn.some((text) => said.includes(text)) ? said : t("native.cloud.copy.failed");
+}
+
 /** What a copy did not get across, one line per thing the person knows: what a pass could not send, then what the check
- * still misses. */
+ * still misses, less what the pass named already (by its key: an app or key the pass held back is not said again as
+ * missing). A network error's text in a pass's line is said as My Cloud not being reached. */
 function leftOf(outcome, report, t) {
-  const out = new Map();
+  const out = new Map(), named = new Set();
   for (const entry of list(outcome?.result?.failed)) {
-    if (typeof entry?.label === "string" && entry.label && !out.has(entry.label)) out.set(entry.label, sentence(entry.error) ?? t("native.cloud.stayed.notArrived"));
+    if (typeof entry?.key === "string") named.add(entry.key);
+    const error = sentence(entry?.error);
+    if (typeof entry?.label === "string" && entry.label && !out.has(entry.label)) out.set(entry.label, error && NETWORK_TEXT.test(error) ? t("serverError.place.offline") : error ?? t("native.cloud.stayed.notArrived"));
   }
-  if (report?.ok !== true) for (const entry of stayedBehind(report, t)) if (!out.has(entry.label)) out.set(entry.label, entry.error);
+  if (report?.ok !== true) {
+    const unnamed = (ids) => list(ids).filter((id) => !named.has(id));
+    const gaps = record(report.gaps) ? { ...report.gaps, connections: unnamed(report.gaps.connections) } : report.gaps;
+    const secrets = record(report.secrets) ? { ...report.secrets, differs: unnamed(report.secrets.differs), missing: unnamed(report.secrets.missing) } : report.secrets;
+    for (const entry of stayedBehind({ ...report, gaps, secrets }, t)) if (!out.has(entry.label)) out.set(entry.label, entry.error);
+  }
   return [...out].slice(0, LEFT_MAX).map(([label, error]) => ({ label, error }));
 }
 
@@ -190,7 +216,7 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
         last = await pass(account, origin);
       } catch (error) {
         log(`cloud copy: stopped (${error?.message ?? error})`);
-        last = { account, at: now(), ok: false, error: sentence(error?.message) ?? t("native.cloud.copy.failed") };
+        last = { account, at: now(), ok: false, error: copyStopped(error, t) };
       }
       write({ started: null, last });
       await release().catch(() => {});
