@@ -74,6 +74,13 @@ it("books a local OpenAI-compatible turn without counting its estimate as billed
     const usage = await (await fetch(`${fixture.info.url}/api/usage?groupBy=model`)).json() as any;
     expect(usage.total).toMatchObject({ turns: 2, unpriced: 1, input: 100, cachedInput: 40, output: 20 });
     expect(usage.notBilled).toEqual({ usd: expectedCost, turns: 1, localUsd: expectedCost, localTurns: 1 });
+
+    const chatUsage = async () => {
+      const bot = (await (await fetch(`${fixture.info.url}/api/bots?messages=0`)).json() as any).bots.find((entry: any) => entry.id === created.bot.id);
+      return bot.tasks.find((one: any) => one.threadId === bot.threadId)?.usage;
+    };
+    await expect.poll(async () => (await chatUsage())?.billing).toBe("local");
+    expect((await chatUsage()).costUsd).toBeCloseTo(expectedCost, 12);
     console.info(JSON.stringify(fixture.info));
   } finally {
     await fixture.close();
