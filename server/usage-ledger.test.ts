@@ -7,6 +7,7 @@ import {
   appendUsage,
   flushUsageLedger,
   isOnPlanRow,
+  openCodeBilling,
   parseUsageRange,
   readUsage,
   summarizeUsage,
@@ -98,6 +99,23 @@ describe("usage ledger files", () => {
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(isOnPlanRow({ instanceId: "claude" }, onPlan, cache)).toBe(true);
     expect(asked).toEqual(["claude"]);
+  });
+
+  it("books OpenCode Go models as subscription and its other models as metered", () => {
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "opencode-go/kimi-k2.5" })).toBe("subscription");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "typed::opencode-go/glm-5" })).toBe("subscription");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "opencode/grok-code" })).toBe("metered");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "anthropic/claude-sonnet-4-5" })).toBe("metered");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "typed::openrouter/qwen/qwen3-coder" })).toBe("metered");
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "unknown" })).toBeUndefined();
+    expect(openCodeBilling({ driverKind: "opencodeGo", model: "" })).toBeUndefined();
+    expect(openCodeBilling({ driverKind: "codex", model: "opencode-go/kimi-k2.5" })).toBeUndefined();
+
+    const at = "2026-09-03T10:00:00.000Z";
+    const turns = [row({ at, driverKind: "opencodeGo", instanceId: "opencode", model: "opencode-go/kimi-k2.5", costUsd: 0.3 }),
+      row({ at, driverKind: "opencodeGo", instanceId: "opencode", model: "anthropic/claude-sonnet-4-5", costUsd: 0.5 })]
+      .map((turn) => ({ ...turn, at, billing: openCodeBilling(turn) }));
+    expect(summarizeInsights(turns, { from: "2026-09-03", to: "2026-09-03" }, "UTC").totals).toMatchObject({ billedCostUsd: 0.5, planCostUsd: 0.3 });
   });
 
   it("filters by time, skips torn lines and foreign rows, and never stores a negative or fractional token", async () => {
