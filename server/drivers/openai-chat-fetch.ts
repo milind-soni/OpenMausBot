@@ -22,3 +22,27 @@ export function prepareChatModel(prepare: () => Promise<string>, signal: AbortSi
     prepare().then(resolve, reject);
   }).finally(() => cleanup());
 }
+
+/** An error body's detail is truncated for display anyway; reading it whole would let a broken endpoint OOM the server. */
+export const ERROR_BODY_LIMIT_BYTES = 64 * 1024;
+
+export async function readBoundedText(response: Response, limit: number): Promise<string> {
+  if (!response.body) return response.text().catch(() => "");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value.subarray(0, Math.max(0, limit - bytes)));
+      bytes += value.byteLength;
+      if (bytes >= limit) break;
+    }
+  } catch {
+    // A cut-off error body still names the status; the detail is best-effort.
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
+}
