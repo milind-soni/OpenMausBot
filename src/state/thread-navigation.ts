@@ -203,6 +203,12 @@ export function closeUnpinnedTray<T extends NotificationTray>(state: T): T {
   return state.notificationsOpen && !state.notificationsPinned ? { ...state, notificationsOpen: false } : state;
 }
 
+/** A new chat replaces the bot's pending switch: that switch's reply is dropped as superseded, so nothing else would clear it. */
+export function dropPendingSwitch(state: AppState, botId: string): AppState {
+  if (!state.bots.some((bot) => bot.id === botId && bot.switchingTo !== undefined)) return state;
+  return { ...state, bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot)) };
+}
+
 /** Opening the chat already on screen is not leaving it. */
 export function closeTrayUnlessShown(state: AppState, id: string, threadId: string): AppState {
   const chat = [...state.bots, ...state.groups].find((candidate) => candidate.id === id);
