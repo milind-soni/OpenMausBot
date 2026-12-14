@@ -9,6 +9,16 @@ import { HeldSecrets } from "./vault-store.ts";
 const flat = (value: unknown) => JSON.stringify(value);
 
 describe("redactSecrets", () => {
+  it("masks unshaped values stored under pwd, passphrase, credentials and cookie keys", () => {
+    const out = redactSecrets({ pwd: "plain-value-one", passphrase: "plain-value-two", credentials: "plain-value-three", cookie: "plain-value-four", note: "visible" }) as Record<string, string>;
+    expect(out.pwd).not.toContain("plain-value-one");
+    expect(out.passphrase).not.toContain("plain-value-two");
+    expect(out.credentials).not.toContain("plain-value-three");
+    expect(out.cookie).not.toContain("plain-value-four");
+    expect(out.note).toBe("visible");
+    const policy = redactSecrets({ cookie_policy: "published-value" }) as Record<string, string>;
+    expect(policy.cookie_policy).toBe("published-value");
+  });
   it("omits private MCP descriptors even when a credential uses an ordinary header name", () => {
     const descriptor = JSON.stringify({ url: "https://example.test/mcp", headers: { "x-tenant": "private-synthetic-value" } });
     const record = `OMB_REMOTE_MCP_CONFIG_${"0".repeat(64)}`;
