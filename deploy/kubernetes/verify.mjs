@@ -545,11 +545,9 @@ console.log("--- WonderWork broker enabled render invariants ---");
 const wonderworkArgs = [
   "--set", "publicURL=https://maus.example.com",
   "--set", "wonderworkBroker.enabled=true",
-  "--set-string", "wonderworkBroker.url=https://wonderwork:8443",
+  "--set-string", "wonderworkBroker.url=http://wonderwork:8000",
   "--set-string", "wonderworkBroker.serviceSecretName=wonderwork-mausbot-service",
   "--set-string", "wonderworkBroker.serviceSecretKey=service-secret",
-  "--set-string", "wonderworkBroker.caConfigMapName=wonderwork-broker-ca-v1",
-  "--set-string", "wonderworkBroker.caConfigMapKey=ca.crt",
 ];
 const wonderworkOut = helm(["template", "test-omb", chartDir, ...wonderworkArgs]);
 assert(typeof wonderworkOut === "string", "helm template produces output with WonderWork broker enabled");
@@ -559,7 +557,7 @@ const wonderworkDeploy = wonderworkDocs.find((d) => d.kind === "Deployment");
 const wonderworkHarness = wonderworkDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
 const wonderworkCaddy = wonderworkDeploy.spec.template.spec.containers.find((c) => c.name === "caddy");
 const wonderworkEnv = Object.fromEntries((wonderworkHarness.env || []).map((e) => [e.name, e]));
-assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.value === "https://wonderwork:8443", "WonderWork origin has the exact enabled value");
+assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.value === "http://wonderwork:8000", "WonderWork origin has the exact enabled value");
 assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.valueFrom === undefined, "WonderWork origin is a plain value");
 assert(JSON.stringify(wonderworkEnv.WONDERWORK_MAUSBOT_SERVICE_SECRET?.valueFrom) === JSON.stringify({
   secretKeyRef: { name: "wonderwork-mausbot-service", key: "service-secret" },
@@ -569,18 +567,10 @@ assert(JSON.stringify(Object.keys(wonderworkEnv).filter((name) => name.startsWit
   "WONDERWORK_INTERNAL_URL",
   "WONDERWORK_MAUSBOT_SERVICE_SECRET",
 ]), "enabled render has exactly the contracted WonderWork environment names");
-assert(wonderworkEnv.NODE_EXTRA_CA_CERTS?.value === "/var/run/secrets/openmausbot/wonderwork/ca.crt", "Node.js trusts the mounted WonderWork public CA");
-assert(wonderworkEnv.NODE_EXTRA_CA_CERTS?.valueFrom === undefined, "WonderWork CA path is a plain value");
+assert(!("NODE_EXTRA_CA_CERTS" in wonderworkEnv), "WonderWork render has no CA trust environment");
 const wonderworkPodSpec = wonderworkDeploy.spec.template.spec;
-const wonderworkCaVolume = wonderworkPodSpec.volumes.find((v) => v.name === "wonderwork-broker-ca");
-assert(wonderworkCaVolume?.configMap?.name === "wonderwork-broker-ca-v1", "WonderWork CA volume references the external ConfigMap");
-assert(wonderworkCaVolume.configMap.defaultMode === 0o444 || wonderworkCaVolume.configMap.defaultMode === 444, "WonderWork CA defaultMode = 0444");
-assert(JSON.stringify(wonderworkCaVolume.configMap.items) === JSON.stringify([
-  { key: "ca.crt", path: "ca.crt", mode: 444 },
-]), "WonderWork CA volume projects exactly caConfigMapKey to ca.crt with mode 0444");
-const wonderworkCaMount = (wonderworkHarness.volumeMounts || []).find((v) => v.name === "wonderwork-broker-ca");
-assert(wonderworkCaMount?.mountPath === "/var/run/secrets/openmausbot/wonderwork" && wonderworkCaMount.readOnly === true,
-  "harness mounts the WonderWork public CA read-only at the contracted path");
+assert(!wonderworkPodSpec.volumes.some((v) => v.name === "wonderwork-broker-ca"), "WonderWork render has no CA volume");
+assert(!(wonderworkHarness.volumeMounts || []).some((v) => v.name === "wonderwork-broker-ca"), "WonderWork render has no CA mount in the harness");
 assert(!(wonderworkCaddy.env || []).some((e) => e.name.startsWith("WONDERWORK_") || e.name === "NODE_EXTRA_CA_CERTS"), "no WonderWork environment or CA trust in Caddy when enabled");
 assert(!(wonderworkCaddy.volumeMounts || []).some((v) => v.name === "wonderwork-broker-ca"), "no WonderWork CA mount in Caddy when enabled");
 assert(!wonderworkDocs.some((d) => d.kind === "Secret"), "WonderWork render creates no Secret");
@@ -588,7 +578,7 @@ assert(!wonderworkDocs.some((d) => d.kind === "Certificate"), "WonderWork render
 assert(wonderworkDocs.filter((d) => d.kind === "ConfigMap").every((d) => d.metadata.name.endsWith("-caddy")), "WonderWork render creates only the Caddy ConfigMap");
 
 console.log("--- negative: every required WonderWork broker value ---");
-for (const field of ["url", "serviceSecretName", "serviceSecretKey", "caConfigMapName", "caConfigMapKey"]) {
+for (const field of ["url", "serviceSecretName", "serviceSecretKey"]) {
   const missing = helm([
     "template", "test-omb", chartDir,
     ...wonderworkArgs,
@@ -603,11 +593,11 @@ for (const field of ["url", "serviceSecretName", "serviceSecretKey", "caConfigMa
 
 console.log("--- negative: non-exact WonderWork broker URLs ---");
 for (const url of [
-  "http://wonderwork:8000",
+  "https://wonderwork:8443",
   "http://wonderwork:8443",
   "https://wonderwork:8000",
-  "https://other-wonderwork:8443",
-  "https://wonderwork:8443/",
+  "http://other-wonderwork:8000",
+  "http://wonderwork:8000/",
 ]) {
   const wrongWonderworkURL = helm([
     "template", "test-omb", chartDir,
@@ -615,7 +605,7 @@ for (const url of [
     "--set-string", `wonderworkBroker.url=${url}`,
   ]);
   if (typeof wrongWonderworkURL === "object" && wrongWonderworkURL.status) {
-    assert(wrongWonderworkURL.stderr.includes("wonderworkBroker.url must be exactly https://wonderwork:8443"), `fails for non-exact WonderWork URL ${url}`);
+    assert(wrongWonderworkURL.stderr.includes("wonderworkBroker.url must be exactly http://wonderwork:8000"), `fails for non-exact WonderWork URL ${url}`);
   } else {
     assert(false, `expected failure for non-exact WonderWork URL ${url}`);
   }

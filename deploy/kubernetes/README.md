@@ -47,12 +47,10 @@ helm install my-omb ./deploy/kubernetes \
 | `entraOidc.clientId` | `""` | Entra application (client) ID; required when enabled |
 | `entraOidc.clientSecretName` | `""` | External Opaque Secret with exactly the client key and certificate keys; required when enabled |
 | `emailOtp.enabled` | `true` | Email OTP setting; must be `false` when Entra OIDC is enabled |
-| `wonderworkBroker.enabled` | `false` | Enable WonderWork broker environment and public CA trust in the harness |
-| `wonderworkBroker.url` | `""` | WonderWork origin; required when enabled and must be exactly `https://wonderwork:8443` |
+| `wonderworkBroker.enabled` | `false` | Enable WonderWork broker environment in the harness |
+| `wonderworkBroker.url` | `""` | WonderWork origin; required when enabled and must be exactly `http://wonderwork:8000` |
 | `wonderworkBroker.serviceSecretName` | `""` | Existing Secret containing the MausBot service credential; required when enabled |
 | `wonderworkBroker.serviceSecretKey` | `""` | Key in the existing service Secret; required when enabled |
-| `wonderworkBroker.caConfigMapName` | `""` | Existing ConfigMap containing the WonderWork public CA certificate; required when enabled |
-| `wonderworkBroker.caConfigMapKey` | `""` | Key in the existing CA ConfigMap; required when enabled |
 | `turnsMaxRunning` | `5` | Numeric `OMB_TURNS_MAX_RUNNING`. A 4 GiB harness limit supports 5 concurrent turns |
 | `storage.size` | `10Gi` | Size of the RWO PVC mounted at `/data` |
 | `storage.className` | `""` | StorageClass name (empty = cluster default) |
@@ -123,26 +121,18 @@ Helm values and supplies the confirmed environment and file contract.
 
 ## WonderWork broker
 
-WonderWork broker wiring is disabled by default. When enabled, all of `url`,
-`serviceSecretName`, `serviceSecretKey`, `caConfigMapName`, and `caConfigMapKey`
-are required, and `url` must be exactly `https://wonderwork:8443`. The chart
-injects `WONDERWORK_INTERNAL_URL` and `WONDERWORK_MAUSBOT_SERVICE_SECRET` into
-the harness. The latter uses `valueFrom.secretKeyRef` to read the named key
-from the existing Secret; the chart does not create a Secret or accept secret
-values.
+WonderWork broker wiring is disabled by default. When enabled, `url`,
+`serviceSecretName`, and `serviceSecretKey` are required, and `url` must be
+exactly `http://wonderwork:8000`. The chart injects `WONDERWORK_INTERNAL_URL`
+and `WONDERWORK_MAUSBOT_SERVICE_SECRET` into the harness. The latter uses
+`valueFrom.secretKeyRef` to read the named key from the existing Secret; the
+chart does not create a Secret or accept secret values. No WonderWork
+environment is injected into Caddy.
 
-The chart projects only the configured public CA key from the existing
-ConfigMap to `ca.crt`, mounted read-only at
-`/var/run/secrets/openmausbot/wonderwork` in the harness with mode `0444`.
-`NODE_EXTRA_CA_CERTS=/var/run/secrets/openmausbot/wonderwork/ca.crt` configures
-Node.js to trust that CA. No serving or CA private key is mounted, no WonderWork
-environment or CA mount is injected into Caddy, and the chart creates no
-certificate objects.
-
-Helm configures only the WonderWork origin and public CA trust. The application
-owns the broker call path `/internal/mausbot/litellm-key`, credential
-resolution, and resolver behavior; enabling these values does not implement or
-change that application slice.
+Helm configures only the WonderWork origin and service credential. The
+application owns the broker call path `/internal/mausbot/litellm-key`,
+credential resolution, and resolver behavior; enabling these values does not
+implement or change that application slice.
 
 ## Kubernetes computer provider
 
