@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { api } from "@/state/store";
+import { cloudAsleep } from "@/lib/cloud-power";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { Card, SIMPLE_CARD, SettingsEmptyRow, SettingsGroup, SettingsLook, SettingsRows } from "./SettingsPrimitives";
@@ -151,24 +152,51 @@ function WindowRow({
   );
 }
 
+/** How often the limits on screen are read again while the window shows. */
+export const PLAN_USAGE_REFRESH_MS = 5 * 60_000;
+const QUIET_READ_TIMEOUT_MS = 30_000;
+/** The server keeps its answer this long, so a read started sooner after the last one would bring the same numbers. */
+const SERVER_ANSWER_KEPT_MS = 45_000;
+
 function usePlanUsage() {
   const [report, setReport] = useState<PlanUsageReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const refreshedDeadlines = useRef(new Set<string>());
+  const readAt = useRef(0);
+  const latestRead = useRef(0);
+  const askedReads = useRef(0);
 
-  const load = useCallback(async (refresh = false) => {
-    setLoading(true);
-    setError("");
+  /** `quiet`: a read nobody asked for just now, so no spinner and a background request, and none while an asked-for read
+   * runs (it would replace that one's answer); only the newest read shows. */
+  const load = useCallback(async (refresh = false, quiet = false) => {
+    if (quiet && askedReads.current > 0) return;
+    const read = ++latestRead.current;
+    readAt.current = Date.now();
+    if (!quiet) {
+      askedReads.current += 1;
+      setLoading(true);
+      setError("");
+    }
     try {
-      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage");
+      const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage",
+        quiet ? { background: true, timeoutMs: QUIET_READ_TIMEOUT_MS } : undefined);
+      if (read !== latestRead.current) return;
       setReport(data);
+      setError("");
       setNow(Date.now());
     } catch (cause) {
+      if (read !== latestRead.current) return;
+      // A sleeping Cloud refuses a background read: keep what was known, and try again on the next tick so the numbers
+      // are read soon after it wakes (while it sleeps the refusal happens here, without a request).
+      if (quiet && cloudAsleep()) {
+        readAt.current = 0;
+        return;
+      }
       setError(cause instanceof Error && cause.message ? cause.message : t("planUsage.fetchError"));
     } finally {
-      setLoading(false);
+      if (!quiet && --askedReads.current === 0) setLoading(false);
     }
   }, []);
 
@@ -177,15 +205,23 @@ function usePlanUsage() {
   }, [load]);
 
   useEffect(() => {
-    const tick = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setNow(Date.now()); };
-    const timer = window.setInterval(tick, 30_000);
-    const onVisibility = () => { if (document.visibilityState === "visible") setNow(Date.now()); };
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    /** `back`: the window just came to the front (shown or focused), so the limits are read again now, not after 5 minutes. */
+    const tick = (back = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const at = Date.now();
+      setNow(at);
+      if (at - readAt.current >= (back ? SERVER_ANSWER_KEPT_MS : PLAN_USAGE_REFRESH_MS)) void load(false, true);
+    };
+    const timer = window.setInterval(() => tick(), 30_000);
+    const onBack = () => tick(true);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
     return () => {
       window.clearInterval(timer);
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
     };
-  }, []);
+  }, [load]);
 
   useEffect(() => {
     if (!report) return;
