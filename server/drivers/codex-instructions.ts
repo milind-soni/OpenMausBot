@@ -30,7 +30,6 @@ export function codexSandboxNote(
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const EMPTY_DIGEST = digest("");
-/** Stands for rules the thread may or may not carry, so the next turn sends them again. */
 const UNCONFIRMED_DIGEST = digest("\0unconfirmed");
 
 export interface CodexInstructionReceipt {
@@ -114,7 +113,6 @@ function opening(text: string): string {
   return space > OPENING_CHARS / 2 ? cut.slice(0, space) : cut;
 }
 
-/** Openings of the sections this block and the launched one hold, so the next update can quote what it replaces. */
 function sectionOpenings(
   instructions: string,
   layout: SyncCodexInstructionsOptions["layout"],
@@ -166,9 +164,6 @@ const SECTIONS_PREFIX = "The following updates the developer instruction block s
   + "each one replaces or withdraws the earlier text it quotes, and every other part of the latest block, its native configured rules included, still applies. "
   + "Other Codex instructions and permissions still apply.";
 
-/** The changed sections alone, when the receipt and layout can name them, their order held, the earlier text of each
- * quotable and some unchanged text left out; otherwise undefined and the whole block is sent. The block itself has no
- * headings, so each part quotes the opening of the text it replaces or withdraws. */
 function sectionsUpdate(
   instructions: string,
   layout: SyncCodexInstructionsOptions["layout"],
