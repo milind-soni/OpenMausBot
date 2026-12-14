@@ -136,6 +136,29 @@ describe("Codex's own compaction of a kept app-server's thread (fake app-server)
     expect(lastTurnInput?.[0]?.text).toContain("Memory: keep quiet.");
   });
 
+  it("lets a ChatGPT-signed-in thread carry instruction updates past the provider cap, and still resets an API-key thread", async () => {
+    const persona = "x".repeat(60_000);
+    const editTwice = async (threadId: string) => {
+      const first = await runTurn(threadId, "one", undefined, { systemStable: persona, systemVolatile: "" });
+      return runTurn(threadId, "two", first.session, { systemStable: `${persona}!`, systemVolatile: "", recoveryText: "History\nUser: two" });
+    };
+    await create();
+    const signedIn = await editTwice("t-chatgpt-budget");
+    expect(signedIn.done).toMatchObject({ ok: true });
+    expect(signedIn.events.filter((event) => event.type === "turn.retrying")).toEqual([]);
+    expect(calls("thread/inject_items")).toHaveLength(1);
+    expect(calls("thread/start")).toHaveLength(1);
+    await instance.dispose();
+
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "synthetic-key" }));
+    rmSync(log, { force: true });
+    await create();
+    const apiKey = await editTwice("t-apikey-budget");
+    expect(apiKey.done).toMatchObject({ ok: true });
+    expect(apiKey.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "instruction_overflow" }]);
+    expect(calls("thread/inject_items")).toHaveLength(0);
+  });
+
   it("confirms the configuration on the connection itself, after the re-read the last turn started, and before it asks to compact", async () => {
     const { threadId, session, pid } = await kept();
     await compact(threadId, session);

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "../config.ts";
-import { CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexSandboxNote, codexStableLayout, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
+import { CODEX_CHATGPT_INSTRUCTION_LIMIT, CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexInstructionLimit, codexSandboxNote, codexStableLayout, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { customApprovalParams, namedApprovalParams } from "./codex-approval-config.ts";
 import { CodexRpcError } from "./codex-errors.ts";
 
@@ -252,6 +252,33 @@ describe("Codex instruction receipts", () => {
     const edited = await syncCodexInstructions(key, "native", `${rules}!`, "", true, request);
     expect(edited.resetSession).toBe(false);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows the larger measured budget on the signed-in ChatGPT path and keeps the provider cap elsewhere", async () => {
+    expect(codexInstructionLimit(true, "openai")).toBe(CODEX_CHATGPT_INSTRUCTION_LIMIT);
+    expect(codexInstructionLimit(false, "openai")).toBe(CODEX_INJECTED_CHAR_LIMIT);
+    expect(codexInstructionLimit(true, "openai_chatgpt_plan")).toBe(CODEX_INJECTED_CHAR_LIMIT);
+    expect(codexInstructionLimit(true, "glm")).toBe(CODEX_INJECTED_CHAR_LIMIT);
+    expect(codexInstructionLimit(true, null)).toBe(CODEX_INJECTED_CHAR_LIMIT);
+
+    const request = vi.fn().mockResolvedValue({});
+    const log = vi.fn();
+    const limit = CODEX_CHATGPT_INSTRUCTION_LIMIT;
+    const persona = "x".repeat(60_000);
+    const small = randomUUID();
+    await syncCodexInstructions(small, "native", persona, "", false, request, false, true, { limit });
+    const kept = await syncCodexInstructions(small, "native", `${persona}!`, "", true, request, false, true, { limit, log });
+    expect(kept.resetSession).toBe(false);
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "inject", limit }));
+
+    const key = randomUUID();
+    const rules = "x".repeat(120_000);
+    await syncCodexInstructions(key, "native", rules, "", false, request, false, true, { limit });
+    const path = receiptPath(key, "native");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), injected: limit }), { mode: 0o600 });
+    const reset = await syncCodexInstructions(key, "native", `${rules}!!`, "", true, request, false, true, { limit, log });
+    expect(reset.resetSession).toBe(true);
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "reset", limit }));
   });
 
   it("injects the edit as before when the conversation has no history to start a fresh session from", async () => {

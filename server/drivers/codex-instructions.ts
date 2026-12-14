@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DATA_DIR } from "../config.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { CodexApprovalParams } from "./codex-approval-config.ts";
+import { OFFICIAL_CODEX_PROVIDER } from "./codex-catalog.ts";
 import { CodexRpcError } from "./codex-errors.ts";
 
 export const CODEX_LINUX_SANDBOX_NOTE =
@@ -54,6 +55,8 @@ export interface SyncCodexInstructionsOptions {
   configUpdated?: boolean;
   /** Id, length and label of each section of the stable prompt, in order, as `instructions` starts with them. */
   layout?: ReadonlyArray<readonly [string, number, string?]>;
+  /** Characters of developer content the thread may carry before a fresh session; defaults to the provider cap. */
+  limit?: number;
   /** Told about every block sent again or reset, and why. */
   log?: (record: CodexInstructionUpdate) => void;
 }
@@ -79,6 +82,14 @@ export interface SyncCodexInstructionsResult {
 
 // Providers merge developer content into one system prompt with a hard character cap (GLM rejects above 100,000); 85,000 leaves room for Codex's own developer blocks.
 export const CODEX_INJECTED_CHAR_LIMIT = 85_000;
+// Measured with Codex 0.177.4 on a signed-in ChatGPT account: 800,000 characters were accepted and read to the last line,
+// as one start block and as ten accumulated updates, on every model the account offered.
+export const CODEX_CHATGPT_INSTRUCTION_LIMIT = 800_000;
+
+/** Only Codex's own ChatGPT login on OpenAI's provider was measured; every other route keeps the provider cap. */
+export function codexInstructionLimit(chatgptLogin: boolean, provider: string | null | undefined): number {
+  return chatgptLogin && provider === OFFICIAL_CODEX_PROVIDER ? CODEX_CHATGPT_INSTRUCTION_LIMIT : CODEX_INJECTED_CHAR_LIMIT;
+}
 
 const isFingerprint = (value: string) => /^[0-9a-f]{64}$/.test(value);
 const isNonNegativeInt = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -255,6 +266,7 @@ export async function syncCodexInstructions(
   const directory = join(DATA_DIR, "codex-instructions");
   const path = receiptPath(key, nativeThreadId);
   const roster = options?.roster ?? "";
+  const limit = options?.limit ?? CODEX_INJECTED_CHAR_LIMIT;
   const configUpdated = options?.configUpdated ?? !resumed;
   const keyedInstructions = roster && instructions.includes(roster) ? instructions.replace(roster, "") : instructions;
   const fingerprint = digest(keyedInstructions);
@@ -274,13 +286,13 @@ export async function syncCodexInstructions(
     + (instructions || "No OpenMausBot bot-specific instructions remain.");
   const replacement = sectionsOnly !== undefined && sectionsOnly.length < fullBlock.length ? sectionsOnly : fullBlock;
   // A fresh session starts with the whole block, so it only helps when that block fits.
-  const resetSession = canReset && instructionsChanged && injected + replacement.length > CODEX_INJECTED_CHAR_LIMIT && instructions.length <= CODEX_INJECTED_CHAR_LIMIT;
+  const resetSession = canReset && instructionsChanged && injected + replacement.length > limit && instructions.length <= limit;
   const logUpdate = (instructions: CodexInstructionUpdate["instructions"]) => options?.log?.({
     instructions,
     changed: changedSections(previous?.sections, sections),
     length: replacement.length,
     injected,
-    limit: CODEX_INJECTED_CHAR_LIMIT,
+    limit,
   });
   if (resetSession) {
     logUpdate("reset");
