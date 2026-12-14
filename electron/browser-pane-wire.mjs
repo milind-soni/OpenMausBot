@@ -74,7 +74,7 @@ function fieldsValid(message) {
     case "event": return text(message.tab, TAB) && text(message.method, METHOD) && isObject(message.params);
     case "which": return count(message.req) && text(message.botId, BOT) && (message.threadId === null || text(message.threadId, BOT));
     case "resolved": return count(message.req);
-    case "set-cookies": return count(message.req) && Array.isArray(message.cookies) && message.cookies.length <= MAX_COOKIES && message.cookies.every(cookieValid);
+    case "set-cookies": return count(message.req) && text(message.partition, PANE_PARTITION) && Array.isArray(message.cookies) && message.cookies.length <= MAX_COOKIES && message.cookies.every(cookieValid);
     case "cookies-set": return count(message.req) && tally(message.written) && tally(message.refused);
     case "cookie-sources": return count(message.req);
     case "cookie-sources-result": return count(message.req) && sourcesValid(message.sources);
