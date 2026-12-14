@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, ChevronsUpDown, Laptop, Search, UserRound, 
 import { cloudColor } from "@/lib/cloud-look";
 import { placeInitials } from "@/lib/places";
 import { cn } from "@/lib/cn";
+import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
 import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
@@ -162,14 +163,18 @@ export interface NavProps {
 }
 
 export function SettingsSearchField({ query, onQuery, onClose, onFirst }: { query: string; onQuery: (query: string) => void; onClose: () => void; onFirst: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="flex h-8 shrink-0 items-center gap-2 rounded-lg border-[0.5px] border-(--settings-edge) px-2 focus-within:border-ink/25">
+    <div className="flex h-8 shrink-0 items-center gap-2 rounded-lg border-[0.5px] border-(--settings-edge) px-2 focus-within:border-focus">
       <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
       <input
+        ref={input}
+        dir="auto"
         data-settings-search
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onKeyDown={(event) => {
+          if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
           if (event.key === "ArrowDown") { event.preventDefault(); onFirst(); return; }
           if (event.key !== "Escape") return;
           event.stopPropagation();
@@ -181,7 +186,7 @@ export function SettingsSearchField({ query, onQuery, onClose, onFirst }: { quer
         className="h-full w-full min-w-0 text-ellipsis bg-transparent text-[13px] leading-5 text-ink outline-none placeholder:text-ink-tertiary"
       />
       {query ? (
-        <button type="button" aria-label={t("settings.search.clear")} onClick={() => onQuery("")} className="flex size-4 shrink-0 cursor-pointer items-center justify-center text-ink-tertiary hover:text-ink">
+        <button type="button" aria-label={t("settings.search.clear")} onClick={() => { onQuery(""); input.current?.focus(); }} className="-me-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-tertiary hover:bg-ink/[0.06] hover:text-ink">
           <X size={12} aria-hidden="true" />
         </button>
       ) : (
@@ -302,7 +307,7 @@ function SearchResults({ ctx, place, hits, keyHits, onKey, query, onHit }: {
   if (here.length === 0 && elsewhere.length === 0 && keyHits.length === 0) {
     return (
       <div data-settings-no-match="" className="flex flex-col items-center gap-1 px-2 py-6 text-center">
-        <p className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.noMatch", { query: query.trim() })}</p>
+        <p role="status" className="text-[13px] leading-[18px] text-ink-secondary [overflow-wrap:anywhere]">{t("settings.noMatch", { query: query.trim() })}</p>
         <a href={HELP_CENTER_URL} target="_blank" rel="noreferrer" className="text-[12px] leading-4 text-accent-text hover:underline">{t("settings.search.helpCenter")}</a>
       </div>
     );

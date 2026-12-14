@@ -1,7 +1,8 @@
-import { ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, LayoutGrid, List, PanelRight, Plus, RefreshCw, Search } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, LayoutGrid, List, PanelRight, Plus, RefreshCw, Search, X } from "lucide-react";
 import type { MouseEvent, RefObject } from "react";
 
 import { cn } from "@/lib/cn";
+import { imeComposing } from "@/lib/send-key";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { Select } from "../Select";
@@ -57,8 +58,8 @@ export function FinderToolbar({
   const currentTitle = breadcrumbs[breadcrumbs.length - 1]?.label ?? t("skillsFinder.title");
 
   return (
-    <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-edge bg-panel/80 px-3">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-2 py-2 max-md:pt-3 border-b border-edge bg-panel/80 px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2 max-md:ms-11 max-md:flex-none">
         <button
           type="button"
           onClick={onBackToChat}
@@ -66,7 +67,7 @@ export function FinderToolbar({
           title={t("automations.back")}
           className="flex size-7 shrink-0 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink"
         >
-          <ArrowLeft size={15} aria-hidden="true" />
+          <ArrowLeft size={16} aria-hidden="true" />
         </button>
 
         <div className="flex items-center rounded-[6px] bg-inset/70 p-0.5">
@@ -78,7 +79,7 @@ export function FinderToolbar({
             title={t("skillsFinder.nav.back")}
             className="flex size-6 items-center justify-center rounded-[4px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30"
           >
-            <ChevronLeft size={15} aria-hidden="true" />
+            <ChevronLeft size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -88,7 +89,7 @@ export function FinderToolbar({
             title={t("skillsFinder.nav.forward")}
             className="flex size-6 items-center justify-center rounded-[4px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30"
           >
-            <ChevronRight size={15} aria-hidden="true" />
+            <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -100,29 +101,28 @@ export function FinderToolbar({
           title={t("skillsFinder.nav.up")}
           className="flex size-7 shrink-0 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-30"
         >
-          <ArrowUp size={14} aria-hidden="true" />
+          <ArrowUp size={16} aria-hidden="true" />
         </button>
 
-        <h1 className="truncate ps-1 text-[15px] font-semibold tracking-[-0.015em] text-ink">
+        <h1 title={currentTitle} className="max-md:sr-only truncate ps-1 text-[15px] font-semibold tracking-[-0.015em] text-ink">
           {currentTitle}
         </h1>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        <div className="md:hidden">
-          <Select
-            size="sm"
-            aria-label={t("skillsFinder.sidebarAria")}
-            value={narrowLocationValue}
-            onChange={(e) => onNarrowLocationChange(e.target.value)}
-          >
-            <option value="all-bots">{t("skillsFinder.allBots")}</option>
-            <option value="root">{t("skillsFinder.allFolders")}</option>
-            {departments.map((d) => <option key={d} value={`dept:${d}`}>{d}</option>)}
-            {bots.map((b) => <option key={b.id} value={`bot:${b.id}`}>{b.name}</option>)}
-          </Select>
-        </div>
-
+      <div className="min-w-0 flex-1 md:hidden">
+        <Select className="w-full"
+          size="sm"
+          aria-label={t("skillsFinder.sidebarAria")}
+          value={narrowLocationValue}
+          onChange={(e) => onNarrowLocationChange(e.target.value)}
+        >
+          <option value="all-bots">{t("skillsFinder.allBots")}</option>
+          <option value="root">{t("skillsFinder.allFolders")}</option>
+          {departments.map((d) => <option key={d} value={`dept:${d}`}>{d}</option>)}
+          {bots.map((b) => <option key={b.id} value={`bot:${b.id}`}>{b.name}</option>)}
+        </Select>
+      </div>
+      <div className="flex min-w-0 items-center gap-1.5 max-md:w-full @max-[36rem]/finder:w-full">
         <div role="group" aria-label={t("skillsFinder.viewMode")} className="flex items-center rounded-[6px] border border-hairline/70 bg-inset p-0.5">
           <button
             type="button"
@@ -133,7 +133,7 @@ export function FinderToolbar({
             onClick={() => onViewChange("list")}
             className={cn("flex h-6 w-7 items-center justify-center rounded-[4px]", viewMode === "list" ? "bg-card text-ink shadow-xs" : "text-ink-secondary hover:text-ink")}
           >
-            <List size={14} aria-hidden="true" />
+            <List size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -144,7 +144,7 @@ export function FinderToolbar({
             onClick={() => onViewChange("icons")}
             className={cn("flex h-6 w-7 items-center justify-center rounded-[4px]", viewMode === "icons" ? "bg-card text-ink shadow-xs" : "text-ink-secondary hover:text-ink")}
           >
-            <LayoutGrid size={14} aria-hidden="true" />
+            <LayoutGrid size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -156,7 +156,7 @@ export function FinderToolbar({
           onClick={onToggleInspector}
           className={cn("flex size-7 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink", inspectorOpen && "bg-raised text-ink")}
         >
-          <PanelRight size={15} aria-hidden="true" />
+          <PanelRight size={16} aria-hidden="true" />
         </button>
 
         <button
@@ -167,7 +167,7 @@ export function FinderToolbar({
           onClick={onRefresh}
           className="flex size-7 items-center justify-center rounded-[6px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink disabled:opacity-40"
         >
-          <RefreshCw size={14} className={cn(loading && "animate-spin")} aria-hidden="true" />
+          <RefreshCw size={16} className={cn(loading && "motion-safe:animate-spin")} aria-hidden="true" />
         </button>
 
         <button
@@ -175,24 +175,36 @@ export function FinderToolbar({
           data-finder-add
           onClick={onOpenAddMenu}
           aria-label={t("skillsFinder.addMenu")}
-          className="flex h-7 items-center gap-1 rounded-[6px] border border-hairline/70 bg-card px-2.5 text-[12px] font-medium text-ink hover:bg-ink/[0.06]"
+          title={t("skillsFinder.addMenu")}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-hairline/70 bg-card px-2.5 @max-[26rem]/finder:px-1.5 text-[12px] font-medium text-ink hover:bg-ink/[0.06]"
         >
-          <Plus size={13} aria-hidden="true" />
-          <span>{t("common.add")}</span>
+          <Plus size={16} aria-hidden="true" />
+          <span className="@max-[26rem]/finder:hidden">{t("common.add")}</span>
         </button>
 
-        <label className="ms-1 flex h-7 w-40 items-center gap-1.5 rounded-[6px] border border-hairline/70 bg-inset px-2 focus-within:border-focus max-sm:w-28">
-          <Search size={13} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
+        <div className="ms-1 flex h-8 w-40 min-w-0 items-center gap-1.5 rounded-[6px] border border-hairline/70 bg-inset ps-2 pe-1 focus-within:border-focus max-md:flex-1 @max-[36rem]/finder:flex-1">
+          <Search size={16} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
           <input
             ref={searchRef}
             dir="auto"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !query) return;
+              event.stopPropagation();
+              if (imeComposing(event.nativeEvent)) return;
+              event.preventDefault();
+              onQueryChange("");
+            }}
             placeholder={t("skillsFinder.searchPlaceholder")}
             aria-label={t("skillsFinder.searchPlaceholder")}
             className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-ink-tertiary"
           />
-        </label>
+          {query && <button type="button" aria-label={t("sidebar.searchClear")} onClick={() => { onQueryChange(""); searchRef.current?.focus(); }}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-secondary hover:bg-ink/[0.06] hover:text-ink">
+            <X size={14} aria-hidden="true" />
+          </button>}
+        </div>
       </div>
     </header>
   );
