@@ -57,6 +57,7 @@ const VIEWS: Array<{ name: string; query: string; ready: string; width?: number;
   { name: "frame-off-icons", query: "chrome=1&frame=off&density=icons", ready: RAIL_READY },
   { name: "frame-off-windows", query: "chrome=1&frame=off&platform=win32", ready: RAIL_READY },
   { name: "frame-setting", query: "chrome=1&settings=frame", ready: `${RAIL_READY} && document.querySelector('[data-window-frame-switch]')` },
+  { name: "frame-setting-themes", query: "chrome=1&settings=themes", ready: `${RAIL_READY} && document.querySelector("[data-settings-block='themes'] [data-skin-preview]")` },
   { name: "frame-setting-windows", query: "chrome=1&settings=frame&platform=win32&framepending=1", ready: `${RAIL_READY} && document.querySelector('[data-window-frame-restart]')` },
 ];
 

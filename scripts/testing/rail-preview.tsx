@@ -30,7 +30,7 @@ import "../../src/styles.css";
 // ?framecolor=today|app paints the frame in another colour to compare: the grey it had, or the app's own. ?frame=off is
 // the window with its frame turned off (macOS's traffic lights back in the sidebar's corner; Windows' own title bar, as
 // after the app started again), and ?framepending a Windows window whose frame was just turned off, until the app
-// starts again. ?settings=frame opens Settings at the window frame's switch. Each page starts with the sidebar at its
+// starts again. ?settings=frame opens Settings at the window frame's switch, ?settings=themes at the theme picker, open. Each page starts with the sidebar at its
 // own width.
 const params = new URLSearchParams(location.search);
 setAnalyticsEnabled(false);
@@ -251,6 +251,8 @@ if (params.has("railpage")) {
       .then(() => {
         if (settings === "general") return document.querySelector("[data-settings-block='appearance']")?.scrollIntoView({ block: "start" });
         if (settings === "frame") return document.querySelector("[data-window-frame-switch]")?.scrollIntoView({ block: "center" });
+        // Settings → Appearance with the theme picker open, its tiles in view.
+        if (settings === "themes") return click("[data-settings-themes]").then(() => setTimeout(() => document.querySelector("[data-settings-block='themes']")?.scrollIntoView({ block: "center" }), 300));
         // The rail's switch closes the picture, with the sidebar's own rows above it.
         if (settings === "strip") return document.querySelector("[data-rail-switch]")?.scrollIntoView({ block: "end" });
         const shown = document.querySelector("[data-place-look], [data-place-picture]");
