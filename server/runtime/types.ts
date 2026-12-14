@@ -141,6 +141,9 @@ export interface Assignment {
   evidence?: TurnEvidence;
   /** The report reached the requester's conversation. */
   reportedAt?: number;
+  /** What its requester's latest resume turn was given: when, and why its words were withheld when they were. The stored
+   * `result` keeps the words either way; this is the read-time access verdict. */
+  delivered?: { at: number; withheld?: string };
   /** The same brief to the same assignee under one parent is one request;
    * a repeat lands on it unless rework is set. */
   rework: boolean;
