@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadBundledSkills, selectBundledSkills } from "./skill-library.ts";
@@ -61,6 +61,19 @@ describe("openmausbot-docs skill guide", () => {
     }
     expect(guide).toContain("`multi-device.md`");
     expect(existsSync(join(process.cwd(), "docs", "multi-device.md"))).toBe(true);
+  });
+
+  it("sends questions about every thread's model to the thread-models page", () => {
+    for (const text of [
+      "How do I switch all my threads to one model?",
+      "how do I move old threads to the bot's model",
+      "my old threads use their own model",
+      "why does this thread's own model differ from the bot's",
+    ]) {
+      expect(ids(text), text).toContain("openmausbot-docs");
+    }
+    expect(guide).toContain("`thread-models.md`");
+    expect(readFileSync(join(process.cwd(), "docs", "thread-models.md"), "utf8")).toContain("**Switch them too**");
   });
 
   it("sends the reader to the app before the docs, and never asks for a key to be quoted", () => {

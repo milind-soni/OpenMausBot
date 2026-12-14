@@ -56,6 +56,7 @@ describe("about with a topic", () => {
     expect(routePage(routes, "What does Simple mode hide?")).toBeNull();
     expect(routePage(routes, "What's the capital of Australia?")).toBeNull();
     expect(routePage(null, "approval")).toBeNull();
+    expect(routePage(routes, "How do I switch all of my bot's threads to one model?")).toBe("thread-models.md");
   });
 
   it("picks the page of a shared row whose name fits the topic, and ships every page a row names", () => {
