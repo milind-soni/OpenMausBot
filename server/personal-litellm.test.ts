@@ -1,0 +1,90 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { personKey } from "./person-key.ts";
+import {
+  WonderWorkLiteLLMBroker, wonderWorkServiceToken,
+} from "./personal-litellm.ts";
+import { SessionRegistry } from "./sessions.ts";
+
+const dirs: string[] = [];
+const saved = { url: process.env.WONDERWORK_INTERNAL_URL, secret: process.env.WONDERWORK_MAUSBOT_SERVICE_SECRET, shared: process.env.OPENAI_COMPAT_API_KEY };
+const ISSUER = "https://login.microsoftonline.com/tenant/v2.0";
+const A = { tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", objectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab" };
+const KEY_A = "fake-litellm-key-A-not-real";
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), "omb-personal-litellm-")); dirs.push(dir);
+  const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+  const a = sessions.issueEntra({ label: "A", issuer: ISSUER, ...A, email: "a@example.test", role: "admin" });
+  return { dir, sessions, a: personKey(a.session) };
+}
+
+function okJson(body: unknown, status = 200) {
+  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+}
+
+beforeEach(() => {
+  process.env.WONDERWORK_INTERNAL_URL = "https://wonderwork.example.test";
+  process.env.WONDERWORK_MAUSBOT_SERVICE_SECRET = "fixture-service-secret";
+  process.env.OPENAI_COMPAT_API_KEY = "forbidden-shared-key";
+});
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const [key, value] of Object.entries({ WONDERWORK_INTERNAL_URL: saved.url, WONDERWORK_MAUSBOT_SERVICE_SECRET: saved.secret, OPENAI_COMPAT_API_KEY: saved.shared })) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("WWMB PR15 contract", () => {
+  it("matches the fixed domain-separated 60-second vector", () => {
+    expect(wonderWorkServiceToken("fixture-service-secret", 1_700_000_000)).toBe("eyJhbGciOiJIUzI1NiIsInR5cCI6IldXTUIifQ.eyJpc3MiOiJtYXVzYm90Iiwic3ViIjoibWF1c2JvdCIsImF1ZCI6IndvbmRlcndvcmstbWF1c2JvdC1saXRlbGxtLWJyb2tlciIsInNjb3BlIjoibGl0ZWxsbTpyZWFkIiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjE3MDAwMDAwNjB9.dqSij_zzAyqpfQbEVT9nyhLNpwJVAMD0rlBFWXFk7xA");
+    const [header, claims] = wonderWorkServiceToken("x", 10).split(".");
+    expect(JSON.parse(Buffer.from(header!, "base64url").toString())).toEqual({ alg: "HS256", typ: "WWMB" });
+    expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toEqual({ iss: "mausbot", sub: "mausbot", aud: "wonderwork-mausbot-litellm-broker", scope: "litellm:read", iat: 10, exp: 70 });
+  });
+
+  it("posts only verified ids and an audit-only request id, with no forwarding header", async () => {
+    const { sessions, a } = fixture();
+    let init: RequestInit | undefined;
+    const broker = new WonderWorkLiteLLMBroker(sessions, { now: () => 1_700_000_000_000, fetch: async (_url, request) => {
+      init = request;
+      return okJson({ secret: KEY_A, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" });
+    } });
+    await expect(broker.resolve({ person: a })).resolves.toMatchObject({ secret: KEY_A, keyId: "active" });
+    expect(init?.method).toBe("POST");
+    expect(init?.redirect).toBe("error");
+    expect(init?.headers).not.toHaveProperty("x-forwarded-for");
+    const body = JSON.parse(String(init?.body));
+    expect(body).toEqual({ tenantId: A.tenantId, objectId: A.objectId, requestId: expect.any(String) });
+    expect(body.requestId.length).toBeLessThanOrEqual(200);
+    expect(String(init?.headers && (init.headers as Record<string, string>).authorization)).toBe(`Bearer ${wonderWorkServiceToken("fixture-service-secret", 1_700_000_000)}`);
+  });
+
+  it("rejects unsafe broker addresses, cache policy, schemas and upstream URLs", async () => {
+    const { sessions, a } = fixture();
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl: "https://evil.test/v1", keyId: "active", updatedAt: "1" }) });
+    await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 502 });
+    process.env.WONDERWORK_INTERNAL_URL = "http://wonderwork.example.test";
+    await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 503 });
+    process.env.WONDERWORK_INTERNAL_URL = "https://wonderwork.example.test";
+    const noStore = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => Response.json({ secret: KEY_A, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }) });
+    await expect(noStore.resolve({ person: a })).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("uses only the dedicated MausBot service secret", async () => {
+    const { sessions, a } = fixture();
+    delete process.env.WONDERWORK_MAUSBOT_SERVICE_SECRET;
+    process.env.WONDERWORK_INTERNAL_SECRET = "forbidden-legacy-secret";
+    let called = false;
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => { called = true; return new Response(); } });
+    await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 503 });
+    expect(called).toBe(false);
+    delete process.env.WONDERWORK_INTERNAL_SECRET;
+  });
+});
