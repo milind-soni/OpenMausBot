@@ -133,6 +133,7 @@ export function sanitizeInput(input: RoutineInput, after: number, kept?: Routine
   if (input.modelSelection != null && !modelSelection) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
   if (modelSelection && roomTarget) throw new Error(target === "room-goal" ? "Room goals run on their bots' own models" : "Room messages run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
+  if (schedule.type === "event" && (!input.script && !kept || input.runOnStartup || input.target && input.target !== "bot" || input.botIds && input.botIds.length > 1)) throw new Error("Event automations require a script, one bot, and no startup run");
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
   if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
   if (useLentComputer && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine continues its conversation, so it can't use your lent computer");

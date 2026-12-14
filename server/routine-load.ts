@@ -204,6 +204,7 @@ export function loadRun(run: RoutineRun): RoutineRun {
     wakeRetries: loadWakeRetries(run.wakeRetries),
     wakeRetryUntil: instant(run.wakeRetryUntil),
   };
+  if (loaded.event && loaded.eventStarted && loaded.status === "queued" && !loaded.checkKey) Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: "Event script was interrupted; its side effects may have happened. Inspect before sending a new event id." });
   return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
 }
 

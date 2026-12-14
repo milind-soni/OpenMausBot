@@ -44,8 +44,8 @@ const ROUTINE_SCHEDULE_SCHEMA = {
   properties: {
     type: {
       type: "string",
-      enum: ["once", "weekly", "daily", "interval", "cron"],
-      description: "interval = every N elapsed minutes; cron = a calendar rule.",
+      enum: ["once", "weekly", "daily", "interval", "cron", "event"],
+      description: "interval = every N elapsed minutes; cron = a calendar rule; event = only on delivered events, requires a script.",
     },
     expression: {
       type: "string",

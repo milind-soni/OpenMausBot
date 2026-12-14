@@ -1,6 +1,6 @@
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { requestScript, scriptCadenceLine, scriptCardSection, scriptNeedsApproval, withoutSavedScript } from "./routine-request-script.ts";
-import { asSchedule, restorePatch } from "./routine-request-restore.ts";
+import { asSchedule, requestSchedule, restorePatch } from "./routine-request-restore.ts";
 import type { RoutineScript } from "../shared/routines.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -280,6 +280,7 @@ function rfc3339Instant(value: string, offsetMessage: string): number {
 }
 
 function normalizeSchedule(schedule: RoutineToolScheduleInput, now: number, ownEngine?: string): RoutineRequestSchedule {
+  if (schedule.type === "event") return { type: "event" };
   if (schedule.type === "cron") {
     try {
       return normalizeCronSchedule(schedule, now);
@@ -437,7 +438,7 @@ function normalizedOperation(
       ...(validated.forBot ? { forBot: validated.forBot } : {}),
     };
   }
-  if (validated.action === "resume" && current.schedule.type !== "limit_reset" && nextOccurrence(current.schedule, now) === null) {
+  if (validated.action === "resume" && current.schedule.type !== "event" && current.schedule.type !== "limit_reset" && nextOccurrence(current.schedule, now) === null) {
     throw new RoutineRequestError(noFutureResumeMessage(current.schedule), 409);
   }
   return {
@@ -472,7 +473,7 @@ function effectiveSchedule(
   current: RoutineRequestSchedule,
   incoming: RoutineRequestScheduleChanges,
 ): RoutineRequestSchedule {
-  if (incoming.type === "cron" || incoming.type === "limit_reset") return { ...incoming };
+  if (incoming.type === "event" || incoming.type === "cron" || incoming.type === "limit_reset") return { ...incoming };
   if (incoming.type !== "interval") {
     return incoming.type === "once"
       ? { type: "once", at: incoming.at }
@@ -506,13 +507,6 @@ export interface LimitResetEngines {
 }
 
 /** A stored routine's schedule as a request names it: a limit-reset time is the engine's, never part of the request. */
-function requestSchedule(schedule: RoutineSchedule): RoutineRequestSchedule {
-  if (schedule.type === "limit_reset") return { type: "limit_reset", engine: schedule.engine, repeat: schedule.repeat };
-  if (schedule.type === "interval") {
-    return { ...schedule, ...(schedule.weekdays ? { weekdays: [...schedule.weekdays] } : {}), ...(schedule.window ? { window: { ...schedule.window } } : {}) };
-  }
-  return schedule.type === "daily" ? { ...schedule, weekdays: [...schedule.weekdays] } : { ...schedule };
-}
 
 function nextForOperation(operation: RoutineRequestOperation, manager: RoutineManager, now: number, engines?: LimitResetEngines): number | null {
   const limit = operation.action === "create" || operation.action === "update" ? effectiveDefinition(operation, manager)?.schedule : undefined;
@@ -536,6 +530,7 @@ function nextForOperation(operation: RoutineRequestOperation, manager: RoutineMa
 }
 
 export function scheduleText(schedule: RoutineRequestSchedule, timeZone: string, engines?: LimitResetEngines, language?: string): string {
+  if (schedule.type === "event") return "When an event is delivered";
   if (schedule.type === "cron") return `${routineCronText(schedule, language)} · Cron: ${schedule.expression}`;
   if (schedule.type === "limit_reset") {
     const name = engines?.name(schedule.engine) ?? schedule.engine;
@@ -564,6 +559,7 @@ export function scheduleText(schedule: RoutineRequestSchedule, timeZone: string,
 
 export function consequenceLine(schedule: RoutineRequestSchedule, continuity = false, sameConversation = false, language?: string): string {
   const session = sameConversation ? serverLine(language, "server.routines.card.sessionContinues") : continuity ? "each run starts a fresh session with the previous run's report" : "each run starts a fresh session";
+  if (schedule.type === "event") return `Runs only on delivered events; ${session}.`;
   if (schedule.type === "cron") return `Will run at matching calendar times, ${plainTimeZone(schedule.timeZone)}; ${session}.`;
   if (schedule.type === "once") return sameConversation ? serverLine(language, "server.routines.card.onceContinues") : "Will run once; that run starts a fresh session.";
   if (schedule.type === "limit_reset") {
@@ -873,7 +869,7 @@ function revalidateOperation(operation: RoutineRequestOperation, manager: Routin
   }
   if (operation.action === "resume") {
     if (!current) throw new RoutineRequestError("That routine no longer exists", 404);
-    if (current.schedule.type !== "limit_reset" && nextOccurrence(current.schedule, now) === null) {
+    if (current.schedule.type !== "event" && current.schedule.type !== "limit_reset" && nextOccurrence(current.schedule, now) === null) {
       throw new RoutineRequestError(noFutureResumeMessage(current.schedule), 409);
     }
   }

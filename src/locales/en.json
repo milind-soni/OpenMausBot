@@ -1,4 +1,5 @@
 {
+  "routines.eventSchedule": "On event",
   "connectedWorkspaces.localTitle": "Environments on this computer",
   "connectedWorkspaces.missing": "missing",
   "connectedWorkspaces.current": "Current",

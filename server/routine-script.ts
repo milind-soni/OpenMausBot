@@ -142,6 +142,7 @@ export interface ScriptInput {
   state: RoutineScriptJson | null;
   now: number;
   runs: number;
+  event?: RoutineScriptJson;
   tools: ScriptTools;
   timeoutMs?: number;
   /** The bot whose script it is: one bot runs at most SCRIPTS_PER_BOT at once (routine-script-runner.ts). */

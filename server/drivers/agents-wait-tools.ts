@@ -3,17 +3,31 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 const WAITS = "/api/internal/waits";
-export const WAIT_TOOL_NAMES: ReadonlySet<string> = new Set(["wait_until", "list_waits", "cancel_wait"]);
+export const WAIT_TOOL_NAMES: ReadonlySet<string> = new Set(["wait_until", "list_waits", "cancel_wait", "automation_event"]);
 
 export async function callWaitTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { ok, body } =
     name === "list_waits"
       ? await context.client.apiResponse(WAITS)
-      : await context.client.apiResponse(name === "cancel_wait" ? `${WAITS}/cancel` : WAITS, { method: "POST", body: JSON.stringify(args) });
+      : await context.client.apiResponse(name === "automation_event" ? "/api/internal/automations/events" : name === "cancel_wait" ? `${WAITS}/cancel` : WAITS, { method: "POST", body: JSON.stringify(args) });
   return ok ? { text: String(body.text ?? "") } : { text: String(body.error ?? "The wait did not go through. Try again shortly."), isError: true };
 }
 
 export const WAIT_TOOL_DEFINITIONS = [
+  {
+    name: "automation_event",
+    description: "Deliver an event to your approved event-only code automation. Same id means the same event: reuse it on retries. No AI unless the script sends. Use wait_until with automation_id for future conditions instead of repeatedly calling this.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        automation_id: { type: "string" },
+        id: { type: "string", maxLength: 128 },
+        type: { type: "string", maxLength: 128 },
+        data: { type: "object", additionalProperties: true },
+      },
+      required: ["automation_id", "id", "type"],
+    },
+  },
   {
     name: "wait_until",
     // Short on purpose: it rides every turn. Its result says when the condition already holds, when this computer cannot
@@ -28,13 +42,17 @@ export const WAIT_TOOL_DEFINITIONS = [
         kind: {
           type: "string",
           enum: [...WAIT_KINDS],
-          description: "url_*: the page at url has or lacks text. file_*: path exists, is gone or changes. process_*: process (name or pid) runs or stops. bot_idle: bot (name or id) finishes its work.",
+          description: "url_*: the page at url has or lacks text. file_*: path exists, is gone or changes. process_*: process (name or pid) runs or stops. bot_idle: bot (name or id) finishes its work. thread_settled: an exact request in another thread settles, driven by events, with no polling. Pins the current request when request is omitted; waiting for input does not count as settled.",
         },
         url: { type: "string" },
         text: { type: "string" },
         path: { type: "string" },
         process: { type: "string" },
         bot: { type: "string" },
+        thread: { type: "string", description: "Exact target thread id for thread_settled." },
+        request: { type: "string", description: "Target user message id; omitted pins its current request once." },
+        outcome: { type: "string", enum: ["settled", "succeeded"], description: "settled includes failure and cancellation; succeeded stops without follow-up on either." },
+        automation_id: { type: "string", description: "Run this bot’s approved event automation with a wait.fired event. Its script decides what to do without AI. Choose this or follow_up." },
         follow_up: {
           type: "string",
           maxLength: 2000,

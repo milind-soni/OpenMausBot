@@ -44,6 +44,7 @@ function instructionsOf(text: string, full = false, botId?: string) {
 }
 
 function agentSchedule(schedule: Routine["schedule"]) {
+  if (schedule.type === "event") return { type: "event" as const };
   if (schedule.type === "once") return { type: "once" as const, at: new Date(schedule.at).toISOString() };
   if (schedule.type === "cron") return { ...schedule };
   if (schedule.type === "limit_reset") {

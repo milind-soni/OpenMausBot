@@ -88,7 +88,7 @@ describe("readResult", () => {
 
 describe("runScript", () => {
   it("gives the program state, now, runs and args, as globals and as input", async () => {
-    expect(await run("return { state: { state, now, runs, args, same: JSON.stringify(input) === JSON.stringify({ state, now, runs, args }) } };", { state: { seen: 1 }, runs: 4, args: { k: 2 } }))
+    expect(await run("return { state: { state, now, runs, args, same: JSON.stringify(input) === JSON.stringify({ state, now, runs, args, event }) } };", { state: { seen: 1 }, runs: 4, args: { k: 2 } }))
       .toEqual({ ok: true, state: { state: { seen: 1 }, now: 1_000, runs: 4, args: { k: 2 }, same: true } });
   });
 

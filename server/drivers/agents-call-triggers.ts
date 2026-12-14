@@ -39,7 +39,7 @@ const SHORT_WEEKDAYS = {
 } as const satisfies Record<string, (typeof WEEKDAYS)[number]>;
 
 const SUPPORTED_SCHEDULES =
-  'Supported schedules: {"type":"once","at":"2026-09-01T09:00:00+05:30"} (future RFC3339 with explicit offset), ' +
+  'Supported schedules: {"type":"event"} (requires a script; no timed ticks), {"type":"once","at":"2026-09-01T09:00:00+05:30"} (future RFC3339 with explicit offset), ' +
   '{"type":"weekly","time":"09:00","weekdays":["monday","friday"]}, {"type":"daily","time":"09:00"} (the computer\'s local time), ' +
   '{"type":"interval","every_minutes":15,"weekdays":["monday","friday"],"window_start":"09:00","window_end":"17:00"} (every_minutes 5 to 1440; optional starts_at and ends_at), ' +
   'or {"type":"cron","expression":"0 9 1 * *","timeZone":"Asia/Kolkata"} (monthly at 09:00 on day 1; five fields, L for the last day, MON#2 for the second Monday, ' +
@@ -62,7 +62,7 @@ function normalizeScheduleInput(args: Json): NormalizedSchedule {
   }
   if (!jsonRecord(raw)) return { error: `The schedule must be a JSON object. ${SUPPORTED_SCHEDULES}` };
   const type = typeof raw.type === "string" ? raw.type.trim().toLowerCase() : "";
-  const fields = type === "once"
+  const fields = type === "event" ? ["type"] : type === "once"
     ? ["type", "at"]
     : type === "weekly" || type === "daily"
       ? ["type", "time", "weekdays"]
@@ -81,6 +81,7 @@ function normalizeScheduleInput(args: Json): NormalizedSchedule {
       : "Weekly and daily times use the computer's timezone from trigger_info.";
     return { error: `Unsupported ${type} schedule field "${unsupported}". ${hint} ${SUPPORTED_SCHEDULES}` };
   }
+  if (type === "event") return { schedule: { type: "event" } };
   if (type === "cron") {
     try {
       return { schedule: { ...normalizeCronSchedule({ type, expression: raw.expression, timeZone: raw.timeZone }) } };

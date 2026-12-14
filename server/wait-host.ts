@@ -14,6 +14,7 @@ export interface WaitHostDeps {
   wrote(bot: BotRecord, threadId: string): void;
   notify(notification: Notification | null): void;
   enqueue(input: Parameters<RoutineManager["enqueueWebhook"]>[0]): { id: string };
+  enqueueEvent?(automationId: string, event: unknown, botId: string): void;
   cloudHome: boolean;
   now?: () => number;
 }
@@ -149,10 +150,14 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
       return true;
     },
     followUp(wait) {
+      if (wait.automationId) {
+        if (!deps.enqueueEvent) throw new Error("Event automations are unavailable");
+        return deps.enqueueEvent(wait.automationId, { id: `wait:${wait.id}`, type: "wait.fired", data: { waitId: wait.id, label: wait.label, condition: { ...wait.condition }, result: wait.ending?.text ?? null } }, wait.botId);
+      }
       deps.enqueue({
         webhookId: `wait:${wait.id}`,
         webhookName: wait.label,
-        prompt: `[Wait finished: ${wait.label}] ${wait.followUp}`,
+        prompt: `[Wait finished: ${wait.label}] ${wait.followUp ?? "run the saved automation"}`,
         botId: wait.botId,
         runOn: "maus",
         deliveryId: wait.id,
@@ -171,14 +176,14 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
         kind: "options",
         card: {
           title: `Waiting: ${wait.label}`,
-          subtitle: `Then ${bot.name} will: ${wait.followUp}`,
+          subtitle: `Then ${bot.name} will: ${wait.followUp ?? "run the saved automation"}`,
           options: [],
           answered: "allow",
           dismissed: true,
           autoApplied: true,
           requestId: wait.id,
           tool: "wait_until",
-          waitRequest: { waitId: wait.id, label: wait.label, followUp: wait.followUp },
+          waitRequest: { waitId: wait.id, label: wait.label, followUp: wait.followUp ?? "Run the saved automation" },
         },
       });
       return message.id;

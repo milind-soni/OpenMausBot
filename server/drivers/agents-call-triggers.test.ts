@@ -187,3 +187,12 @@ describe("a schedule's script in the trigger tool", () => {
     expect(calls).toEqual([]);
   });
 });
+
+it("authors an event-only code automation and delivers events through the scoped agent tool", async () => {
+  const { calls, context: ctx } = context();
+  const result = await callTool("create_trigger", { when: "schedule", name: "Build event", instructions: "Report failures only.", schedule: { type: "event" }, script: "return { state: event };" }, ctx);
+  expect(result.isError).toBeUndefined();
+  expect(calls[0]?.body).toMatchObject({ routine: { schedule: { type: "event" }, script: { code: "return { state: event };" } } });
+  await callTool("automation_event", { automation_id: "routine", id: "delivery-1", type: "build.completed", data: { ok: true } }, ctx);
+  expect(calls.at(-1)).toMatchObject({ path: "/api/internal/automations/events", body: { id: "delivery-1", automation_id: "routine" } });
+});

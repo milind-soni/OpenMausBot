@@ -1,11 +1,12 @@
+import { AutomationFile, readAutomationMain, withAutomationState } from "./automation-storage.ts";
+import type { ThreadWaitState, ThreadWaitTarget } from "./wait-thread.ts";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import { WAIT_HOURS, type WaitKind } from "../shared/waits.ts";
-import { writeFileAtomic } from "./atomic.ts";
 import { chatNotice } from "./chat-notices.ts";
 import { DATA_DIR } from "./config.ts";
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
@@ -32,11 +33,13 @@ export const WAIT_WAKE_MS = 30 * 60_000;
 export const NO_PROCESS_LIST = "This computer can't list its programs, so a program wait can't work here. Wait for a file or a page instead.";
 
 export type NewWaitCondition =
+  | ThreadWaitTarget
   | { kind: "url_contains" | "url_missing"; url: string; text: string }
   | { kind: "file_exists" | "file_missing" | "file_changed"; path: string }
   | { kind: "process_running" | "process_gone"; process: string }
   | { kind: "bot_idle"; botId: string; botName: string };
 export type WaitCondition =
+  | ThreadWaitTarget
   | { kind: "url_contains"; url: string; text: string }
   /** `sawText`: a check found the text, so its going counts (a page its scripts draw reads bare from the start). */
   | { kind: "url_missing"; url: string; text: string; sawText: boolean }
@@ -48,7 +51,7 @@ export type WaitCondition =
 export type WaitSetBy = "owner" | "person";
 export interface WaitNotice { status: "fired" | "expired" | "stopped"; text: string }
 export interface WaitRecord {
-  id: string; botId: string; threadId: string; label: string; condition: WaitCondition; followUp?: string;
+  id: string; botId: string; threadId: string; label: string; condition: WaitCondition; followUp?: string; automationId?: string;
   assignmentId?: string;
   /** Security invariant: harness-set only, from the records of the turn that set it (wait-host.ts waitSetBy). Absent, on an
    * older record or a turn that proved nothing, its follow-up counts as an outside event's run. */
@@ -64,7 +67,7 @@ export interface WaitRecord {
   followUpRetryAt?: number; followUpTries?: number;
 }
 export interface NewWait {
-  botId: string; threadId: string; label: string; condition: NewWaitCondition; followUp?: string; hours?: number; assignmentId?: string;
+  botId: string; threadId: string; label: string; condition: NewWaitCondition; followUp?: string; automationId?: string; hours?: number; assignmentId?: string;
   /** Asked again right before the wait is stored, after the checks `create` awaits; a refusal text stores nothing, so work stopped meanwhile leaves no wait behind. Never saved. */
   stillAllowed?: () => string | null;
   /** Read once, as the wait is stored, so what reached the chat during the checks `create` awaits counts. Never saved as given. */
@@ -82,10 +85,11 @@ export interface WaitManagerOptions {
   sourceAlive(botId: string, threadId: string): boolean;
   /** Undefined once that bot no longer exists. */
   botBusy(botId: string): boolean | undefined;
+  threadState?(target: ThreadWaitTarget, sourceThreadId: string): ThreadWaitState;
   /** False while a turn runs in the chat: try again next tick. */
   post(wait: WaitRecord, notice: WaitNotice): boolean;
-  followUp(wait: WaitRecord & { followUp: string }): void;
-  showCard(wait: WaitRecord & { followUp: string }): string | undefined;
+  followUp(wait: WaitRecord): void;
+  showCard(wait: WaitRecord): string | undefined;
   settleCard(wait: WaitRecord, how: "fired" | "expired" | "cancelled"): void;
   /** The wait left the list: it was posted, cancelled, or its bot went. Whatever it held may go on. */
   ended?(wait: WaitRecord): void;
@@ -93,6 +97,7 @@ export interface WaitManagerOptions {
 
 const stampSchema = z.object({ size: z.number(), mtimeMs: z.number() });
 const conditionSchema = z.union([
+  z.object({ kind: z.literal("thread_settled"), botId: z.string(), threadId: z.string(), messageId: z.string(), outcome: z.enum(["settled", "succeeded"]) }),
   z.object({ kind: z.literal("url_contains"), url: z.string(), text: z.string() }),
   z.object({ kind: z.literal("url_missing"), url: z.string(), text: z.string(), sawText: z.boolean() }),
   z.object({ kind: z.enum(["file_exists", "file_missing"]), path: z.string() }),
@@ -107,6 +112,7 @@ const recordSchema = z.object({
   label: z.string(),
   condition: conditionSchema,
   followUp: z.string().optional(),
+  automationId: z.string().optional(),
   assignmentId: z.string().optional(),
   setBy: z.enum(["owner", "person"]).optional().catch(undefined),
   lends: z.literal(true).optional().catch(undefined),
@@ -130,6 +136,7 @@ export function describeCondition(condition: NewWaitCondition | WaitCondition): 
     case "file_changed": return `${condition.path} changes`;
     case "process_running": return `${condition.process} is running`;
     case "process_gone": return `${condition.process} has stopped`;
+    case "thread_settled": return `request ${condition.messageId} in thread ${condition.threadId} ${condition.outcome === "succeeded" ? "succeeds" : "settles"}`;
     case "bot_idle": return `${condition.botName} finishes its work`;
   }
 }
@@ -143,6 +150,7 @@ function firedDetail(condition: WaitCondition): string {
     case "file_changed": return `${condition.path} changed.`;
     case "process_running": return `${condition.process} is running.`;
     case "process_gone": return `${condition.process} stopped.`;
+    case "thread_settled": return `Request ${condition.messageId} settled.`;
     case "bot_idle": return `${condition.botName} finished.`;
   }
 }
@@ -166,16 +174,19 @@ function cloneWait(wait: WaitRecord): WaitRecord {
   return structuredClone(wait);
 }
 
-type Verdict = { met: boolean; gone?: boolean; unlisted?: boolean; page?: { ok: true } | { ok: false; refused: boolean; error: string } };
+type Verdict = { met: boolean; stopped?: string; detail?: string; gone?: boolean; unlisted?: boolean; page?: { ok: true } | { ok: false; refused: boolean; error: string } };
 
 export class WaitManager {
   private readonly file: string;
+  private readonly disk: AutomationFile;
+  private unreadable = false;
   private readonly now: () => number;
   private readonly probes: WaitProbes;
   private readonly options: WaitManagerOptions;
   private waits: WaitRecord[] = [];
   private timer: DueTimer | null = null;
   private running = false;
+  private threadRevision = 0;
   private stopped = false;
   private ticking = false;
   private pageTail: Promise<unknown> = Promise.resolve();
@@ -184,6 +195,7 @@ export class WaitManager {
   constructor(options: WaitManagerOptions) {
     this.options = options;
     this.file = options.file ?? join(DATA_DIR, "waits.json");
+    this.disk = new AutomationFile(this.file, "waits");
     this.now = options.now ?? Date.now;
     this.probes = {
       page: (url) => fetchPageText(url),
@@ -192,15 +204,16 @@ export class WaitManager {
       ...options.probes,
     };
     try {
-      const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.file, "utf8")));
+      const parsed = fileSchema.safeParse(withAutomationState(this.file, JSON.parse(readAutomationMain(this.file, "waits")), ["waits"]));
+      if (!parsed.success) throw new Error("Invalid saved waits");
       this.waits = parsed.success
         ? parsed.data.waits.flatMap((candidate) => {
             const record = recordSchema.safeParse(candidate);
             return record.success ? [record.data as WaitRecord] : [];
           })
         : [];
-    } catch {
-      this.waits = [];
+    } catch (error) {
+      this.waits = []; this.unreadable = (error as NodeJS.ErrnoException).code !== "ENOENT";
     }
   }
 
@@ -213,13 +226,14 @@ export class WaitManager {
     const full = this.limitRefusal(input);
     if (full) return full;
     const condition = await this.startingCondition(input.condition);
-    const verdict = await this.probe(condition, undefined);
+    const verdict = await this.probe(condition, undefined, input.threadId);
+    if (verdict.stopped) return { state: "refused", status: 409, error: verdict.stopped };
     if (verdict.gone) return { state: "refused", status: 400, error: `${(condition as { botName: string }).botName} no longer exists. Use a name or id from list_bots.` };
     if (verdict.unlisted) return { state: "refused", status: 400, error: NO_PROCESS_LIST };
     if (verdict.page && !verdict.page.ok && verdict.page.refused) return { state: "refused", status: 400, error: verdict.page.error };
     const ended = input.stillAllowed?.();
     if (ended) return { state: "refused", status: 403, error: ended };
-    if (verdict.met) return { state: "already", text: `${describeCondition(condition)} already. Nothing was set up: tell the person now.` };
+    if (verdict.met && !input.automationId) return { state: "already", text: `${verdict.detail ?? describeCondition(condition)} already. Nothing was set up: tell the person now.` };
     const crowded = this.limitRefusal(input);
     if (crowded) return crowded;
     const now = this.now();
@@ -230,17 +244,19 @@ export class WaitManager {
       threadId: input.threadId,
       label: input.label,
       condition,
+      ...(verdict.met && input.automationId ? { ending: { status: "fired" as const, text: `${input.label}: done. ${verdict.detail ?? firedDetail(condition)}` } } : {}),
       ...(input.followUp ? { followUp: input.followUp } : {}),
+      ...(input.automationId ? { automationId: input.automationId } : {}),
       ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),
       ...(setBy ? { setBy } : {}),
       ...(lends ? { lends: true as const } : {}),
       createdAt: now,
       expiresAt: now + (input.hours ?? WAIT_HOURS.default) * 3_600_000,
-      nextCheckAt: now + interval(condition.kind, 0),
+      nextCheckAt: condition.kind === "thread_settled" ? now : now + interval(condition.kind, 0),
       errors: 0,
     };
     this.commit(() => this.waits.push(wait));
-    if (wait.followUp) {
+    if (wait.followUp || wait.automationId) {
       let cardMessageId: string | undefined;
       try {
         cardMessageId = this.options.showCard(wait as WaitRecord & { followUp: string });
@@ -324,7 +340,7 @@ export class WaitManager {
   /** When a sleeping Cloud should wake to check: WAIT_WAKE_MS on while a wait is open, never a page's next minute (the
    * home would never sleep), null with none open. */
   nextWakeAt(): number | null {
-    return this.waits.some((w) => !w.ending) ? this.now() + WAIT_WAKE_MS : null;
+    return this.waits.filter(w => !w.ending).reduce<number | null>((at, wait) => Math.min(at ?? Infinity, wait.condition.kind === "thread_settled" ? wait.expiresAt : this.now() + WAIT_WAKE_MS), null);
   }
 
   removeForBot(botId: string): number {
@@ -343,11 +359,20 @@ export class WaitManager {
     });
   }
 
+  noteThreadChanged(threadId: string): void {
+    this.threadRevision++;
+    for (const wait of this.waits) {
+      if (!wait.ending && wait.condition.kind === "thread_settled" && wait.condition.threadId === threadId) wait.nextCheckAt = this.now();
+    }
+    this.timer?.poke();
+  }
+
   /** True while a tick decides and posts; its checks, a slow page among them, run before that. */
   get isTicking(): boolean { return this.ticking; }
 
   start(): void {
     this.stopped = false;
+    for (const wait of this.waits) if (wait.condition.kind === "thread_settled" && !wait.ending) wait.nextCheckAt = this.now();
     if (this.timer) return;
     this.timer = startDueTimer({
       run: () => this.tick(),
@@ -373,20 +398,21 @@ export class WaitManager {
         this.waits = alive;
         this.save();
       }
-      const now = this.now();
+      const now = this.now(), revision = this.threadRevision;
       const due = this.waits.filter((w) => !w.ending && now >= w.nextCheckAt);
       const verdicts = new Map<WaitRecord, Verdict>();
       let processes: Promise<ProcessEntry[]> | undefined;
       const readProcesses = () => (processes ??= this.probes.processes());
       const pages = this.pagesQueued > 0 ? [] : due.filter((w) => isPage(w.condition));
       const chain = async () => {
-        for (const w of pages) verdicts.set(w, await this.probe(w.condition, readProcesses));
+        for (const w of pages) verdicts.set(w, await this.probe(w.condition, readProcesses, w.threadId));
       };
       await Promise.all([
         chain(),
-        ...due.filter((w) => !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses)); }),
+        ...due.filter((w) => !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses, w.threadId)); }),
       ]);
       if (!this.stopped) this.settle(now, verdicts);
+      if (revision !== this.threadRevision) for (const wait of this.waits) if (!wait.ending && wait.condition.kind === "thread_settled") wait.nextCheckAt = this.now();
     } finally {
       this.running = false;
     }
@@ -395,6 +421,7 @@ export class WaitManager {
   private settle(now: number, verdicts: ReadonlyMap<WaitRecord, Verdict>): void {
     this.ticking = true;
     try {
+      const before = this.waits.map(cloneWait);
       let decided = false;
       for (const wait of this.waits.slice()) {
         if (wait.ending) continue;
@@ -407,18 +434,26 @@ export class WaitManager {
           }
           continue;
         }
-        if (verdict.met) wait.ending = { status: "fired", text: `${wait.label}: done. ${firedDetail(wait.condition)}` };
+        if (expired && wait.condition.kind === "thread_settled") wait.ending = this.expiredNotice(wait);
+        else if (verdict.met) wait.ending = { status: "fired", text: `${wait.label}: done. ${verdict.detail ?? firedDetail(wait.condition)}` };
+        else if (verdict.stopped) wait.ending = { status: "stopped", text: `Stopped waiting for ${wait.label}: ${verdict.stopped}` };
         else if (verdict.gone && wait.condition.kind === "bot_idle") wait.ending = { status: "stopped", text: `Stopped waiting for ${wait.label}: ${wait.condition.botName} no longer exists.` };
         else if (expired) wait.ending = this.expiredNotice(wait);
         else {
           wait.errors = verdict.page && !verdict.page.ok ? wait.errors + 1 : 0;
-          wait.nextCheckAt = now + interval(wait.condition.kind, wait.errors);
+          wait.nextCheckAt = wait.condition.kind === "thread_settled" ? wait.expiresAt : now + interval(wait.condition.kind, wait.errors);
           decided = true;
           continue;
         }
         decided = true;
       }
-      if (decided) this.save();
+      if (decided) {
+        try { this.save(); }
+        catch (error) {
+          this.waits.forEach((wait, index) => { for (const key of Object.keys(wait)) delete (wait as unknown as Record<string, unknown>)[key]; Object.assign(wait, before[index]); });
+          throw error;
+        }
+      }
 
       for (const wait of this.waits.slice()) {
         if (!wait.ending) continue;
@@ -429,7 +464,7 @@ export class WaitManager {
         try { posted = this.options.post(wait, wait.ending); } catch (error) { console.error(`wait ${wait.id}: could not post`, error); }
         if (!posted) continue;
         const status = wait.ending.status;
-        if (status === "fired" && wait.followUp) {
+        if (status === "fired" && (wait.followUp || wait.automationId)) {
           const outcome = this.startFollowUp(wait, now);
           if (outcome === "retry") continue;
           if (outcome === "gaveup") { this.followUpLost(wait); continue; }
@@ -455,8 +490,15 @@ export class WaitManager {
     return run;
   }
 
-  private async probe(condition: WaitCondition, processes: (() => Promise<ProcessEntry[]>) | undefined): Promise<Verdict> {
+  private async probe(condition: WaitCondition, processes: (() => Promise<ProcessEntry[]>) | undefined, sourceThreadId: string): Promise<Verdict> {
     switch (condition.kind) {
+      case "thread_settled": {
+        const state = this.options.threadState?.(condition, sourceThreadId) ?? "missing";
+        if (state === "working" || state === "waiting") return { met: false };
+        const detail = `Request ${condition.messageId}: ${state}.`;
+        if (state === "missing" || state === "interrupted" || (condition.outcome === "succeeded" && state !== "succeeded")) return { met: false, stopped: detail };
+        return { met: true, detail };
+      }
       case "url_contains":
       case "url_missing": {
         const page = await this.runPage(condition.url);
@@ -543,7 +585,8 @@ export class WaitManager {
   }
 
   private save(): void {
+    if (this.unreadable) throw new Error("Saved waits could not be read; repair them before changing waits");
     mkdirSync(dirname(this.file), { recursive: true });
-    writeFileAtomic(this.file, JSON.stringify({ version: 1, waits: this.waits }, null, 2), { mode: 0o600 });
+    this.disk.write(JSON.stringify({ version: 1, waits: this.waits }));
   }
 }

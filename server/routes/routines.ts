@@ -84,6 +84,15 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
     if (path === "/api/routines/wake" && method === "GET") {
       return json(res, 200, deps.moveFrozen() ? { hold: false } : routines.wakeHold());
     }
+    const eventMatch = path.match(/^\/api\/routines\/([\w-]+)\/events$/);
+    if (eventMatch && method === "POST") {
+      const event = await readBody(req as IncomingMessage);
+      const routine = routines.routineById(eventMatch[1]!);
+      if (!routine || !routineVisible(routine, visible)) return json(res, 404, { error: "no such routine" });
+      const refused = routineBodyRefusal(routine, routine);
+      if (refused) return json(res, refused.status, { error: refused.error });
+      return json(res, 202, { run: routines.enqueueEvent(routine.id, event) });
+    }
     let routineMatch = path.match(/^\/api\/routines\/([\w-]+)\/run$/);
     if (routineMatch && method === "POST") {
       const run = routines.runNow(routineMatch[1]!);
