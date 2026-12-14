@@ -213,8 +213,9 @@ export function editEvent(text: string, uid: string, changes: ICalChanges, now: 
   const ofUid = events.filter((event) => event.own.some(({ field }) => field.name === "UID" && field.value === uid));
   const series = ofUid.find((event) => !event.own.some(({ field }) => field.name === "RECURRENCE-ID"));
   if (!series) return { problem: `There is no event with uid ${uid} in this calendar any more. List the events again.` };
-  // iCloud mails every invitee about a changed meeting, or refuses the change from one who was invited.
-  if (series.own.some(({ field }) => field.name === "ATTENDEE")) return { problem: "This event is a meeting with invitees, and changing it here could send them updates. Ask the person to change it in their calendar app." };
+  // iCloud mails every invitee about a changed meeting, or refuses the change from one who was invited: a series whose
+  // changed repeat has invitees is such a meeting too.
+  if (ofUid.some((event) => event.own.some(({ field }) => field.name === "ATTENDEE"))) return { problem: "This event is a meeting with invitees, and changing it here could send them updates. Ask the person to change it in their calendar app." };
   const repeats = ofUid.length > 1 || series.own.some(({ field }) => ["RRULE", "RDATE", "EXDATE"].includes(field.name));
   if (repeats && (changes.start || changes.end)) return { problem: "This event repeats, and the times of a repeating event can't be changed here. Change its title, place or notes, or ask the person to move it in their calendar app." };
   const changed = Object.entries(changes).filter(([, value]) => value !== undefined).flatMap(([key]) => REPLACES[key as keyof ICalChanges]);

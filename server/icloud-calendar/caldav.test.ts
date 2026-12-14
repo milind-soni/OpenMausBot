@@ -153,7 +153,7 @@ describe("CalDAV writes", () => {
   it("tells a calendar that can't be written from a refused password, and says a timed-out add may be saved", async () => {
     const fake = storing(() => origin);
     let put: (() => Answer) | undefined;
-    const { server, origin } = await fakeServer((request) => (request.method === "PUT" && put ? put() : fake.answer(request)));
+    const { server, origin } = await fakeServer((request) => (request.method === "PUT" && put ? put() : request.path === "/moved" ? { status: 200, body: "" } : fake.answer(request)));
     try {
       const client = createCalDavClient(LOGIN, local(origin));
       const home = await client.homeOf();
@@ -162,6 +162,8 @@ describe("CalDAV writes", () => {
       await expect(add()).rejects.toMatchObject({ code: "server", message: expect.stringContaining("read-only") });
       put = () => ({ status: 412, body: "" });
       await expect(add()).rejects.toMatchObject({ code: "changed", message: expect.stringContaining("already in the calendar") });
+      put = () => ({ status: 303, body: "", location: `${origin}/moved` });
+      await expect(add()).rejects.toMatchObject({ code: "server", message: expect.stringContaining("nothing was written") });
       const offline = createCalDavClient(LOGIN, { ...local(origin), send: async (request, redirects) => (request.method === "PUT" ? Promise.reject(new Error("socket hang up")) : local(origin).send!(request, redirects)) });
       const offlineHome = await offline.homeOf();
       await expect(offline.createEvent(offlineHome, "/1234/calendars/home/", { title: "x", start: { date: "2026-12-15" }, end: { date: "2026-12-16" } }, NOW)).rejects.toMatchObject({ code: "unreachable", message: expect.stringContaining("may have been saved") });

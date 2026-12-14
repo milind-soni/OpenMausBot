@@ -175,6 +175,8 @@ describe("changing events", () => {
     const renamed = editEvent(series, "R1", { title: "Swim" }, NOW);
     if (!("text" in renamed)) throw new Error(renamed.problem);
     expect(parseEvents(renamed.text).map((event) => event.title)).toEqual(["Swim", "Gym (late)"]);
+    const invitedOnce = series.replace("SUMMARY:Gym (late)", "SUMMARY:Gym (late)\r\nATTENDEE:mailto:b@example.com");
+    expect(editEvent(invitedOnce, "R1", { title: "Swim" }, NOW)).toEqual({ problem: expect.stringContaining("meeting with invitees") });
   });
 
   it("drops Apple's map pin and rich notes with the place and notes they copy, and leaves meetings with invitees alone", () => {
