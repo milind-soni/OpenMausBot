@@ -152,16 +152,26 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const busy = sending || reply.state === "working";
   useEffect(() => { bridge.mode(chat, busy); }, [bridge, chat, busy]);
 
-  // The window is the size of what the page draws, its shadow included.
+  // The window is the size of what the page draws, its shadow included. The page can be no wider than the window, so
+  // what grows past it (a pill widened by a chip) is measured by how far it overflows.
+  const told = useRef("");
+  const tell = useCallback(() => {
+    const node = box.current;
+    if (!node) return;
+    const width = Math.ceil(node.scrollWidth > node.offsetWidth ? node.scrollWidth + INSET : node.offsetWidth), height = Math.ceil(node.offsetHeight);
+    if (told.current === `${width}x${height}`) return;
+    told.current = `${width}x${height}`;
+    bridge.size(width, height);
+  }, [bridge]);
   useLayoutEffect(() => {
     const node = box.current;
     if (!node) return;
-    const tell = () => bridge.size(Math.ceil(node.offsetWidth), Math.ceil(node.offsetHeight));
     tell();
     const watch = new ResizeObserver(tell);
     watch.observe(node);
     return () => watch.disconnect();
-  }, [bridge]);
+  }, [tell]);
+  useLayoutEffect(tell);
 
   const send = async () => {
     if (sending || voice.listening || intake.pending) return;

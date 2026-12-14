@@ -61,6 +61,7 @@ public struct RecordingTimeline: Sendable {
     static let scrollGap = 1.2
     /// A frame this close to a password field's typing is never taken.
     static let secureMargin = 1.0
+    static let beforeLetGo = 0.15
 
     public private(set) var steps: [RecordedStep] = []
     /// Times when a password field had the keys: no frame is taken from them.
@@ -145,10 +146,11 @@ public struct RecordingTimeline: Sendable {
     public func frameMoments(limit: Int) -> [(step: Int, at: Double)] {
         var chosen: [(step: Int, at: Double)] = []
         let open = { (time: Double) in !self.isSecure(at: time) }
-        let points = steps.indices.filter { [.point, .mark].contains(steps[$0].kind) && open(steps[$0].at) }
+        let points = steps.indices.filter { [.point, .mark].contains(steps[$0].kind) && open(steps[$0].at - Self.beforeLetGo) }
         let switches = steps.indices.filter { steps[$0].kind == .app && $0 > 0 && open(steps[$0].at - 0.3) }
         let clicks = steps.indices.filter { steps[$0].kind == .click && open(steps[$0].at) }
-        for index in points.prefix(limit) { chosen.append((index, steps[index].at)) }
+        // A trail fades from the moment it is let go: its frame is from just before.
+        for index in points.prefix(limit) { chosen.append((index, max(0, steps[index].at - Self.beforeLetGo))) }
         for index in switches.prefix(max(0, limit - chosen.count)) { chosen.append((index, max(0, steps[index].at - 0.3))) }
         for index in Self.spread(clicks, count: max(0, limit - chosen.count)) { chosen.append((index, steps[index].at)) }
         return chosen.sorted { $0.at < $1.at }
