@@ -6708,16 +6708,23 @@ bus.subscribe((event: RuntimeEvent) => {
         };
         const tokens = event.usage ?? lastReported;
         const routedModel = quickFallback.routedModel(event.threadId);
-        const contextModel = routedModel ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const settledTask = store.taskByThread(bot.id, event.threadId);
+        const selection = settledTask?.modelSelection ?? bot.modelSelection;
+        const turnSelection = directTurnBots.get(event.threadId)?.modelSelection ?? settledTask?.modelSelection ?? bot.modelSelection;
+        const contextModel = routedModel ?? settledTask?.modelSelection?.model ?? bot.modelSelection.model;
+        // A local model reports no cost: chat shows the estimate the ledger books for the turn, so its "local, not billed" caption has a number.
+        const ranInstanceId = event.providerInstanceId ?? selection.instanceId;
+        const localEstimate = registry.lastSnapshot(ranInstanceId)?.billing === "local" && tokens
+          ? ledgerCost({ driverKind: registry.get(ranInstanceId)?.driverKind ?? "unknown", model: routedModel ?? selection.model, input: tokens.input ?? 0, output: tokens.output ?? 0, ...(typeof tokens.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}), costUsd: event.cost ?? null }, operatorPrices()).costUsd
+          : null;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
           cachedInput: tokens?.cachedInput,
-          costUsd: event.cost ?? null,
+          costUsd: event.cost ?? localEstimate,
+          billing: registry.lastSnapshot(event.providerInstanceId ?? turnSelection.instanceId)?.billing,
           context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel) },
         });
-        const settledTask = store.taskByThread(bot.id, event.threadId);
-        const selection = settledTask?.modelSelection ?? bot.modelSelection;
         // A provider that omitted a context measurement must not reuse a stale reading from another model or a pre-compaction session.
         const measuredSelection = directTurnBots.get(event.threadId)?.modelSelection ?? selection;
         store.patchTask(bot.id, event.threadId, { lastContextModel: Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0

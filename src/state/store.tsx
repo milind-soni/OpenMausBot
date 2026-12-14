@@ -270,7 +270,7 @@ export interface TaskUsage {
   input: number;
   output: number;
   cachedInput?: number;
-  costUsd: number | null;
+  costUsd: number | null; billing?: "metered" | "subscription" | "local" | "mixed";
   turns: number;
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
   context?: { tokens: number; window?: number };
@@ -434,7 +434,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
-    billing?: "metered" | "subscription";
+    billing?: "metered" | "subscription" | "local";
     warning?: { title: string; message: string }; ollama?: import("../../shared/local-model").OllamaProblem;
   };
   /** What one tiny test message through this AI showed, for its current sign-in; absent until one is sent. */
