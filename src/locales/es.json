@@ -1638,6 +1638,8 @@
   "sidebar.newChannel.createMany": "Crear chat de grupo · {count} bots",
   "sidebar.bot.pin": "Fijar",
   "sidebar.bot.unpin": "Dejar de fijar",
+  "chat.pinThread": "Fijar hilo",
+  "chat.unpinThread": "Dejar de fijar hilo",
   "sidebar.bot.makeChief": "Nombrar jefe de gabinete",
   "sidebar.bot.removeChief": "Quitar como jefe de gabinete",
   "sidebar.bot.chiefNeedsEngine": "Elige primero Claude o un proveedor de modelos ACP",

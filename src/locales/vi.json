@@ -1347,6 +1347,8 @@
   "sidebar.newChannel.createMany": "Tạo group chat · {count} bot",
   "sidebar.bot.pin": "Ghim",
   "sidebar.bot.unpin": "Bỏ ghim",
+  "chat.pinThread": "Ghim luồng",
+  "chat.unpinThread": "Bỏ ghim luồng",
   "sidebar.bot.makeChief": "Đặt làm Chief of Staff",
   "sidebar.bot.removeChief": "Gỡ Chief of Staff",
   "sidebar.bot.chiefNeedsEngine": "Trước tiên hãy chọn Claude hoặc nhà cung cấp mô hình ACP",

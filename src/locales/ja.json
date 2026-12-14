@@ -2466,6 +2466,8 @@
   "sidebar.newChannel.createMany": "グループチャットを作成 · ボット {count} 体",
   "sidebar.bot.pin": "ピン留め",
   "sidebar.bot.unpin": "ピン留めを外す",
+  "chat.pinThread": "スレッドをピン留め",
+  "chat.unpinThread": "スレッドのピン留めを外す",
   "sidebar.bot.makeChief": "チーフ・オブ・スタッフにする",
   "sidebar.bot.removeChief": "チーフ・オブ・スタッフを解除",
   "sidebar.bot.chiefNeedsEngine": "先に Claude か ACP のモデルプロバイダーを選んでください",

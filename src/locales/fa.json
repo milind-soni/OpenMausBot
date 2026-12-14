@@ -2724,5 +2724,7 @@
   "settings.voice.languagesMany": "حدود ۱۰۰ زبان",
   "settings.voice.languagesEuropean": "۲۵ زبان اروپایی",
   "settings.voice.parakeetCredit": "از NVIDIA، CC BY 4.0",
-  "settings.voice.retry": "تلاش دوباره"
+  "settings.voice.retry": "تلاش دوباره",
+  "chat.pinThread": "سنجاق کردن رشته",
+  "chat.unpinThread": "برداشتن سنجاق رشته"
 }

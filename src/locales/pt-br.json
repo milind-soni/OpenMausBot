@@ -2445,6 +2445,8 @@
   "sidebar.newChannel.createMany": "Criar chat em grupo · {count} bots",
   "sidebar.bot.pin": "Fixar",
   "sidebar.bot.unpin": "Desafixar",
+  "chat.pinThread": "Fixar conversa",
+  "chat.unpinThread": "Desafixar conversa",
   "sidebar.bot.makeChief": "Tornar chefe de gabinete",
   "sidebar.bot.removeChief": "Retirar do cargo de chefe de gabinete",
   "sidebar.bot.chiefNeedsEngine": "Escolha primeiro o Claude ou um provedor de modelos ACP",

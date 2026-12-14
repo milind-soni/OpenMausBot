@@ -1850,6 +1850,8 @@
   "sidebar.newChannel.createMany": "Создать групповой чат · ботов: {count}",
   "sidebar.bot.pin": "Закрепить",
   "sidebar.bot.unpin": "Открепить",
+  "chat.pinThread": "Закрепить ветку",
+  "chat.unpinThread": "Открепить ветку",
   "sidebar.bot.makeChief": "Назначить шефом",
   "sidebar.bot.removeChief": "Снять шефа",
   "sidebar.bot.chiefNeedsEngine": "Сначала выберите Claude или провайдера модели ACP",

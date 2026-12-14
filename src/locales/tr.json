@@ -1348,6 +1348,8 @@
   "sidebar.newChannel.createMany": "Grup sohbeti oluştur · {count} bot",
   "sidebar.bot.pin": "Sabitle",
   "sidebar.bot.unpin": "Sabitlemeyi kaldır",
+  "chat.pinThread": "Konuyu sabitle",
+  "chat.unpinThread": "Konunun sabitlemesini kaldır",
   "sidebar.bot.makeChief": "Kurmay Başkanı yap",
   "sidebar.bot.removeChief": "Kurmay Başkanı rolünü kaldır",
   "sidebar.bot.chiefNeedsEngine": "Önce Claude veya bir ACP model sağlayıcısı seçin",

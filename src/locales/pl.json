@@ -1845,6 +1845,8 @@
   "sidebar.newChannel.createMany": "Utwórz czat grupowy · Boty: {count}",
   "sidebar.bot.pin": "Przypnij",
   "sidebar.bot.unpin": "Odepnij",
+  "chat.pinThread": "Przypnij wątek",
+  "chat.unpinThread": "Odepnij wątek",
   "sidebar.bot.makeChief": "Ustaw jako szefa sztabu",
   "sidebar.bot.removeChief": "Usuń szefa sztabu",
   "sidebar.bot.chiefNeedsEngine": "Najpierw wybierz Claude lub dostawcę modeli ACP",
