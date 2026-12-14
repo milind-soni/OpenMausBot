@@ -413,4 +413,21 @@ describe("usage summaries", () => {
     expect(summary.groups.find((g) => g.label === "Scout")!.estimatedUsd).toBeNull();
     expect(summarizeUsage([rows[1]!], "bot").total).toMatchObject({ costUsd: null, estimatedUsd: null, unpriced: 1 });
   });
+
+  it("deduplicates turns by threadId and turnId within total, groups, and segments while keeping row counts without turnId", () => {
+    const split = [
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-sonnet-5-5", costUsd: 0.01 }), at: "2026-09-01T10:00:00.000Z", turnId: "turn-1", input: 12, cachedInput: 2, output: 5 },
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-haiku-5-5", costUsd: 0.02 }), at: "2026-09-01T10:00:00.000Z", turnId: "turn-1", input: 120, cachedInput: 20, output: 20 },
+      { ...row({ botId: "b1", botName: "Scout", threadId: "t1", instanceId: "claude", driverKind: "claudeAgent", model: "claude-sonnet-5-5", costUsd: 0.03 }), at: "2026-09-01T11:00:00.000Z" },
+    ];
+    const byBot = summarizeUsage(split, "bot", null, "model");
+    expect(byBot.total).toMatchObject({ turns: 2, input: 1332, output: 325, cachedInput: 922 });
+    expect(byBot.total.costUsd).toBeCloseTo(0.06, 12);
+    expect(byBot.groups[0]).toMatchObject({ key: "bot:b1", turns: 2 });
+    expect(byBot.groups[0]!.segments?.find((segment) => segment.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2 });
+    expect(byBot.groups[0]!.segments?.find((segment) => segment.label === "claude-haiku-5-5")).toMatchObject({ turns: 1 });
+    const byModel = summarizeUsage(split, "model");
+    expect(byModel.total.turns).toBe(2);
+    expect(byModel.groups.map((group) => [group.label, group.turns])).toEqual([["claude-sonnet-5-5", 2], ["claude-haiku-5-5", 1]]);
+  });
 });

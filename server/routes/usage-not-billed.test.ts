@@ -29,4 +29,15 @@ describe("the part of a period's dollars nobody is billed", () => {
     expect(notBilledShare(rows, onPlan)).toEqual({ usd: 3.25, turns: 3, localUsd: 2, localTurns: 1 });
     expect(asked).toEqual(["openai"]);
   });
+
+  it("counts a turn split into a row per model once", () => {
+    const rows: UsageRow[] = [
+      { ...row("claude", 0.5), turnId: "turn-1", billing: "subscription" },
+      { ...row("claude", 0.25), turnId: "turn-1", model: "haiku", billing: "subscription" },
+      { ...row("qwen", 1), turnId: "turn-2", billing: "local" },
+      { ...row("qwen", 1), turnId: "turn-2", model: "small", billing: "local" },
+      { ...row("claude", 0.25), turnId: "turn-1", threadId: "other", billing: "subscription" },
+    ];
+    expect(notBilledShare(rows, () => false)).toEqual({ usd: 3, turns: 3, localUsd: 2, localTurns: 1 });
+  });
 });

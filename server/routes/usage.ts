@@ -4,6 +4,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { SpendState } from "../spend.ts";
 import type { UsageCapView } from "../host/usage-cap-gate.ts";
 import {
+  firstInTurn,
   flushUsageLedger,
   isOnPlanRow,
   parseUsageRange,
@@ -52,15 +53,16 @@ const whole = (raw: string | null, fallback: number, max: number): number | null
 /** Estimated dollars nobody is billed. Recorded local rows are separate; older unlabelled rows use the engine's current
  * subscription state. */
 export function notBilledShare(rows: readonly UsageRow[], onPlan: (instanceId: string) => boolean): { usd: number; turns: number; localUsd?: number; localTurns?: number } {
-  const plan = new Map<string, boolean>();
+  const plan = new Map<string, boolean>(), counted = new Set<string>(), countedLocal = new Set<string>();
   let usd = 0, turns = 0, localUsd = 0, localTurns = 0;
   for (const row of rows) {
     if (typeof row.costUsd !== "number" || !(row.costUsd > 0)) continue;
     const local = row.billing === "local";
     if (!local && !isOnPlanRow(row, onPlan, plan)) continue;
     usd += row.costUsd;
-    turns += 1;
-    if (local) { localUsd += row.costUsd; localTurns += 1; }
+    // A turn split into a row per model is one turn.
+    if (firstInTurn(counted, row)) turns += 1;
+    if (local) { localUsd += row.costUsd; if (firstInTurn(countedLocal, row)) localTurns += 1; }
   }
   return { usd, turns, ...(localTurns ? { localUsd, localTurns } : {}) };
 }

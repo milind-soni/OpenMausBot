@@ -11,6 +11,7 @@ import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
+import { DEFAULT_VOICE_MODEL } from "./voice-models.mjs";
 import { createPointVoice } from "./point-voice.mjs";
 
 export const POINT_PAGE = "/point";
@@ -126,6 +127,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       } else if (channel === "point-card:allow-screen") {
         askedScreen = true;
         helper.send("ask-screen-access");
+      } else if (channel === "point-card:voice-cancel") {
+        void localVoice?.act("cancel", DEFAULT_VOICE_MODEL);
       } else if (channel === "point-card:dictate") {
         const win = card.window();
         if (win && localVoice && value === true) localVoice.start(win, {});
@@ -141,7 +144,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   });
   const voice = localVoice && speech
     ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
-      onPreparing: (percent) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", { percent }); } })
+      // The refused mic is said once, so it waits until the input is seen with it.
+      onError: reason => (reason === "permission" ? card.sendUntilSeen : card.send)("point-card:voice-error", { reason }),
+      onPreparing: (percent, megabytes) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }); } })
     : null;
   /** The input's own mic stops with the input. */
   function stopCardMic() {

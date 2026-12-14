@@ -8,7 +8,8 @@ export type HomeView = { name?: string } & (
   | { screen: "setup"; step?: import("./cloud-home.mjs").CloudSetupStep; slow?: true }
   /** `network`: My Cloud's page has failed to connect from this computer to its address (`host`) for about a minute while the
    * Admin knows of nothing wrong. `retryAt`: the Admin asked this app to wait (429), and it tries again by itself then. */
-  | { screen: "offline"; reason?: string; cause?: "host" | "no_answer" | "network"; host?: string; retryAt?: number }
+  /** `here`: the person's own server this computer's copy moved to doesn't answer, and the copy can open here instead. */
+  | { screen: "offline"; reason?: string; cause?: "host" | "no_answer" | "network"; host?: string; retryAt?: number; here?: true }
   | { screen: "signin"; other?: true }
   /** An operation of the Admin's own has the place down now (an update, resize, move, restore or start): what it is, and when
    * it is usually back, as the Admin says (cloud-operation.mjs). The window looks again by itself; nothing to press. */
@@ -30,6 +31,9 @@ export interface HomeBridge {
   retry(pressed?: boolean): Promise<HomeView>;
   /** This computer's screen only, once the person said yes there: the Cloud it shows leaves their list (absent: an older app). */
   remove?(): Promise<import("./cloud-account.mjs").CloudRemoveOutcome>;
+  /** This computer's screen only, once the person said yes there: this computer's own copy opens again instead of the server
+   * it moved to (absent: an older app). False when nothing changed. */
+  useHere?(): Promise<boolean>;
   /** This device's MausBot Cloud sign-in, again; on My Cloud's page only from the person's click. */
   signIn(): Promise<void>;
   /** My Cloud's own page only: its session ended, so the app signs it in again by itself. */
@@ -101,6 +105,8 @@ export interface HomeWindow {
   openCloud(open?: "phone" | null): Promise<unknown>;
   /** Remove from list from this computer's screen: the Cloud it shows leaves the person's list. */
   remove(): Promise<import("./cloud-account.mjs").CloudRemoveOutcome>;
+  /** Use this computer instead, from this computer's screen while the person's own server doesn't answer. */
+  useHere(): Promise<boolean>;
   asking(): boolean;
   refresh(): Promise<Home>;
   view(): HomeView;
@@ -157,6 +163,8 @@ export function createHomeWindow(deps: {
   timers?: Timers;
   hosts?(): { clearHostResolverCache(): Promise<void>; resolveHost(host: string, options?: { cacheUsage?: "allowed" | "staleAllowed" | "disallowed" }): Promise<{ endpoints: unknown[] }> } | null;
   readyStore?: { read(): unknown; write(value: unknown): void } | null;
+  /** Opens this computer's own copy again instead of the person's own server it moved to. */
+  useHere?(): Promise<boolean>;
   log?(line: string): void;
   t?(key: string, params?: Record<string, string | number>): string;
 }): HomeWindow;
