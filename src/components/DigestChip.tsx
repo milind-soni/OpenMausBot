@@ -18,6 +18,7 @@ const WORK_KEY: Record<"noFiles" | "oneFile" | "files", Record<"oneTool" | "tool
   files: { oneTool: "chat.digestChipOneTool", tools: "chat.digestChip" },
 };
 const one = (count: number | string) => String(count) === "1";
+const link = "shrink-0 text-accent hover:underline";
 
 function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: string; threadId: string; turnId: string; files: DigestFiles; onError: (error: string | null) => void }) {
   const [step, setStep] = useState<"idle" | "confirm" | "working">("idle");
@@ -35,7 +36,6 @@ function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: stri
     }
     setStep("idle");
   };
-  const link = "shrink-0 text-accent hover:underline";
   return (
     <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-secondary" data-testid="put-back-files">
       {step === "idle" && !back && <button type="button" className={link} onClick={() => setStep("confirm")}>{t("chat.putBackFiles")}</button>}
@@ -60,7 +60,6 @@ function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: stri
 /** The latest step again: its files go back as they were before it, then the person's request runs again. */
 function RedoStep({ onRedo }: { onRedo: () => void }) {
   const [confirming, setConfirming] = useState(false);
-  const link = "shrink-0 text-accent hover:underline";
   if (!confirming) return <button type="button" className={`${link} text-[12px]`} onClick={() => setConfirming(true)} data-testid="redo-step">{t("chat.redoStep")}</button>;
   return (
     <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-secondary">
