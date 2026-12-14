@@ -38,15 +38,23 @@ export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patch
 type PutBackTurnFiles = ReturnType<typeof createPutBackTurnFiles>;
 
 /** Redo a step: only the latest step on the path, rerun from its own request, with its kept files put back first (a cut-short
- * list is refused by the put-back). The refusal to answer, or null when the rerun may go ahead. */
+ * list is refused). The refusal to answer, or null when the rerun may go ahead. */
 export async function redoStep(store: Pick<Store, "activePath">, putBackTurnFiles: PutBackTurnFiles, bot: BotRecord, turnId: string, requestId: string,
   anyBotBusy: () => boolean, threadBusy: () => boolean): Promise<{ status: number; body: object } | null> {
-  const step = store.activePath(bot.threadId).findLast((msg) => msg.kind === "digest");
-  if (!step?.digest || step.turnId !== turnId || step.requestMessageId !== requestId || step.digest.botId !== bot.id) return { status: 409, body: userError("serverError.chat.notLatestStep") };
-  const files = step.digest.files;
+  const latestStep = () => {
+    const step = store.activePath(bot.threadId).findLast((msg) => msg.kind === "digest");
+    return step?.digest && step.turnId === turnId && step.requestMessageId === requestId && step.digest.botId === bot.id ? step.digest : null;
+  };
+  const notLatest = { status: 409, body: userError("serverError.chat.notLatestStep") };
+  const step = latestStep();
+  if (!step) return notLatest;
+  const files = step.files;
+  // A cut-short list never carries kept (digest.ts boundFiles), so it is refused here rather than rerun as a step that kept nothing.
+  if (files?.truncated) return { status: 404, body: userError("serverError.files.notKept") };
   if (!files?.kept || files.putBack) return null;
   const answer = await putBackTurnFiles(bot, turnId, false, anyBotBusy);
   if (answer.status !== 200) return answer;
-  // A turn that started while the files went back wins; startTurn below is what marks this thread busy.
+  // The person may have switched versions, or a turn started, while the files went back; startTurn below marks this thread busy.
+  if (!latestStep()) return notLatest;
   return threadBusy() ? { status: 409, body: userError("serverError.chat.busyEdit") } : null;
 }

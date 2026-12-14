@@ -1321,7 +1321,7 @@ describe("putting a turn's files back", () => {
     busy = false;
     expect((await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).status).toBe(202);
     const cut = store.appendMessage(threadId, { role: "user", kind: "text", text: "Sort the notes" });
-    const cutStep = digestOf(store, threadId, bot.id, "turn-cut", { kept: true, truncated: true });
+    const cutStep = digestOf(store, threadId, bot.id, "turn-cut", { truncated: 1 });
     store.patchMessage(threadId, cutStep.id, { requestMessageId: cut.id });
     expect(await edit(cut.id, { threadId, text: cut.text, redoTurnId: "turn-cut" })).toMatchObject({ status: 404, body: { error: "this turn's files were not kept" } });
     const plain = store.appendMessage(threadId, { role: "user", kind: "text", text: "Say hi" });
@@ -1330,5 +1330,18 @@ describe("putting a turn's files back", () => {
     expect((await edit(plain.id, { threadId, text: plain.text, redoTurnId: "turn-plain" })).status).toBe(202);
     expect(calls).toEqual([]);
     expect(state.started.map((started) => started.text)).toEqual(["Tidy the report", "Say hi"]);
+  });
+
+  it("refuses the redo when another step became the latest while the files went back", async () => {
+    const { store, bot, threadId, state, edit } = await fixture({ putBackFiles: async () => {
+      const later = store.appendMessage(threadId, { role: "user", kind: "text", text: "Rename the report" });
+      store.patchMessage(threadId, digestOf(store, threadId, bot.id, "turn-later", {}).id, { requestMessageId: later.id });
+      return { ok: true };
+    } });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(state.started).toEqual([]);
   });
 });
