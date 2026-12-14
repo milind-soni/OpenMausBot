@@ -392,6 +392,19 @@ export function openCodeBilling(row: Pick<UsageRow, "driverKind" | "model">): Us
   return model.startsWith(OPENCODE_GO_MODEL_PREFIX) ? "subscription" : "metered";
 }
 
+/** Billing for a turn whose chosen engine is OpenCode, from what actually ran: an image turn can run on another engine
+ * (billed as that engine is), and OpenCode runs an offered default when the saved model is gone and reports it. */
+export function openCodeTurnBilling(
+  chosen: Pick<UsageRow, "driverKind" | "instanceId" | "model">,
+  ran: { instanceId: string; turnId?: string; billing?: UsageBilling },
+  reported?: { instanceId?: string; turnId?: string; model: string },
+): UsageBilling | undefined {
+  if (chosen.driverKind !== "opencodeGo") return undefined;
+  if (ran.instanceId !== chosen.instanceId) return ran.billing ?? "metered";
+  const model = reported && reported.instanceId === ran.instanceId && reported.turnId === ran.turnId ? reported.model : chosen.model;
+  return openCodeBilling({ driverKind: chosen.driverKind, model });
+}
+
 const firstInTurn = (seen: Set<string>, row: UsageRow): boolean => {
   if (!row.turnId) return true;
   const id = `${row.threadId}\0${row.turnId}`;
