@@ -179,6 +179,12 @@ export function findWorkflowSkill(botId: string, name: string, root: string = sk
   return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
 }
 
+/** Whether a burger by this name is still listed, for every chat or as one of the bot's own, even if its files can't be read. */
+export function workflowSkillListed(botId: string, name: string, root: string = skillsLibraryRoot()): boolean {
+  if (!isSkillName(name)) return false;
+  return Boolean(readSkillLibraryIndex(root)[name]?.tags?.includes(WORKFLOW_TAG) || botFolder(botId, name));
+}
+
 /** Puts a changed workflow in place of the copy with `sha256`, under the same name; the old copy comes back if the new
  * one can't be written. */
 export function replaceWorkflowSkill(input: { name: string; workflow: unknown; sha256: string; root?: string }): SavedWorkflow | Failure | { stale: true } {

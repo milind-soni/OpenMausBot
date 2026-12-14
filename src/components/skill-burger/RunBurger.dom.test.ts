@@ -113,6 +113,16 @@ it("keeps the steps a run already ran when it is resumed after the person's mess
   expect(latestRun([ask, step("s1", "done"), go])).toBeNull();
 });
 
+it("keeps a run's steps when another run came between, and carries no step still showing as running", () => {
+  const again = (id: string) => ({ id, role: "user", kind: "text", text: "Go on" }) as RunMessage;
+  const other = (id: string): RunMessage => ({ id: `o-${id}`, role: "bot", kind: "activity", tool: { name: id, ok: true, input: JSON.stringify({ [RUN_STEP_MARK]: "run-2", name: "files-new-support-email", step: id }), output: JSON.stringify({ state: "done" }) } });
+  const seen = latestRun([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "failed", { error: "nope" }), again("u2"), other("s1"), again("u3"), step("c1", "done")]);
+  expect(runView(workflow, seen).rows.map((row) => [row.id, row.state])).toEqual([["s1", "done"], ["d1", "done"], ["c1", "done"], ["c2", "waiting"], ["s2", "waiting"]]);
+  const handed = latestRun([ask, step("s1", "done"), step("d1", "done", { case: "spam" }), step("s2"), again("u2"), step("c1", "failed", { error: "nope" })]);
+  expect(handed?.steps.get("s2")).toBeUndefined();
+  expect(runView(workflow, handed).rows.find((row) => row.id === "s2")?.state).toBe("waiting");
+});
+
 it("offers Go on before adding a path when the run stopped at a failed step", async () => {
   const handed: RunMessage = { id: "call-1", role: "bot", kind: "activity", tool: { name: "mcp__agents__run_workflow", ok: true, input: "{}", output: 'resume "run-1"' } };
   await render([ask, step("s1", "done"), step("d1", "done", { case: "spam" }), handed, step("s2", "failed", { error: "nope" })]);

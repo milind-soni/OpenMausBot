@@ -59,14 +59,16 @@ function parse(text: string | undefined): Record<string, unknown> | null {
 export function latestRun(messages: readonly RunMessage[], live: ReadonlySet<string> = new Set()): { run: string; name: string; steps: Map<string, StepSeen> } | null {
   type Found = { run: string; name: string; steps: Map<string, StepSeen> };
   let found = null as Found | null;
-  // The run before the person's last message: a resume of it in a later turn keeps the steps it already ran.
-  let before = null as Found | null;
+  const earlier = new Map<string, Map<string, StepSeen>>();
   for (const message of messages) {
-    if (message.role === "user" && message.kind === "text") { before = found ?? before; found = null; continue; }
+    if (message.role === "user" && message.kind === "text") { if (found) earlier.set(found.run, found.steps); found = null; continue; }
     const input = message.kind === "activity" ? parse(message.tool?.input) : null;
     const run = input?.[RUN_STEP_MARK];
     if (typeof run !== "string" || typeof input?.step !== "string" || typeof input.name !== "string") continue;
-    if (found?.run !== run) found = { run, name: input.name, steps: new Map(before?.run === run ? before.steps : []) };
+    if (found?.run !== run) {
+      if (found) earlier.set(found.run, found.steps);
+      found = { run, name: input.name, steps: new Map([...earlier.get(run) ?? []].filter(([, seen]) => seen.state !== "running")) };
+    }
     const output = parse(message.tool?.output);
     if (typeof input.action === "number") {
       // A computer step's action row: it counts toward its step's progress and never stands for the step itself.

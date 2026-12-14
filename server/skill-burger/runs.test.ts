@@ -1,17 +1,18 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
-import { workflowSchema } from "../../shared/skill-burger/format.ts";
+import { WORKFLOW_FILE, workflowSchema } from "../../shared/skill-burger/format.ts";
 import { RUN_STEP_MARK } from "../../shared/skill-burger/layers.ts";
 import { runText } from "../drivers/agents-workflow-tool.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { createSkillBurgerRuns, type BurgerTurn, type StepEvent } from "./runs.ts";
+import { librarySkillDirectory } from "../skill-library.ts";
 import { findWorkflowSkill, removeWorkflowSkill, saveWorkflowSkill } from "./store.ts";
 
 const servers: Server[] = [];
@@ -81,6 +82,17 @@ it("ends a paused run whose Skill Burger was removed before it was resumed", asy
   removeWorkflowSkill("email-the-sheet", findWorkflowSkill(h.bot, "email-the-sheet", h.root)!.sha256, h.root);
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'No Skill Burger named "email-the-sheet" here any more, so this run has ended.' });
   expect(h.calls.filter((call) => call.startsWith("GMAIL_SEND_EMAIL"))).toEqual([]);
+});
+
+it("keeps a paused run waiting when its Skill Burger is still listed but can't be read", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  const file = join(librarySkillDirectory(h.root, "email-the-sheet"), WORKFLOW_FILE);
+  const kept = readFileSync(file, "utf8");
+  writeFileSync(file, "{ not json");
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'The Skill Burger "email-the-sheet" couldn\'t be read just now. The run still waits: resume it again once that is fixed.' });
+  writeFileSync(file, kept);
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toMatchObject({ ok: true, status: "ok" });
 });
 
 it("changes the steps when asked, with an undo, and refuses a burger that isn't there", async () => {

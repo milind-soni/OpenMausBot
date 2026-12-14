@@ -9,7 +9,6 @@ import type { RunState } from "./runner.ts";
 
 export const RUN_STATE_TTL_MS = 24 * 60 * 60_000;
 export const FAILED_RUN_TTL_MS = 7 * RUN_STATE_TTL_MS;
-/** How long a saved run stays resumable: a run stopped at a failed step waits a week for its fix; anything else a day. */
 const ttl = (state: RunState | null) => (state?.waiting?.type === "failed" ? FAILED_RUN_TTL_MS : RUN_STATE_TTL_MS);
 const ID = /^[0-9a-f-]{36}$/;
 
