@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -14,8 +14,27 @@ export const KEEP_PER_FOLDER = 30;
 export const KEEP_MS = KEPT_FILES_MS;
 const KEEP_WAIT_MS = 3_000;
 const FOLDER_FILE = "folder";
+const PATHS_DIR = "kept-paths";
+const UNNAMEABLE = /[\r\n\0]/;
 function keptKey(key: string): string {
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
+}
+
+/** The paths a put-back changed, kept beside the version saved before it, so putting that version back touches only them. */
+function recordedPaths(shadow: string, key: string): string[] | null {
+  try {
+    const paths: unknown = JSON.parse(readFileSync(join(shadow, PATHS_DIR, keptKey(key)), "utf8"));
+    return Array.isArray(paths) && paths.every((path) => typeof path === "string") ? paths : null;
+  } catch {
+    return null;
+  }
+}
+function recordPaths(shadow: string, key: string, paths: string[]): void {
+  mkdirSync(join(shadow, PATHS_DIR), { recursive: true, mode: 0o700 });
+  writeFileSync(join(shadow, PATHS_DIR, keptKey(key)), JSON.stringify(paths), { mode: 0o600 });
+}
+function forgetPaths(shadow: string, keys: string[]): void {
+  for (const key of keys) rmSync(join(shadow, PATHS_DIR, key), { force: true });
 }
 
 type KeptVersion = { ref: string; at: number; key: string; hash: string };
@@ -29,7 +48,7 @@ async function keptVersions(cwd: string, env: NodeJS.ProcessEnv): Promise<KeptVe
 }
 
 /** Must run inside the shadow's queue. */
-async function keepInQueue(cwd: string, env: NodeJS.ProcessEnv, key: string, hash: string, at: number, signal?: AbortSignal, spare?: string): Promise<void> {
+async function keepInQueue(cwd: string, shadow: string, env: NodeJS.ProcessEnv, key: string, hash: string, at: number, signal?: AbortSignal, spare?: string): Promise<void> {
   const ref = `${KEPT_REFS}${at}-${keptKey(key)}`;
   await runGit(["update-ref", ref, hash], cwd, env, signal);
   const versions = (await keptVersions(cwd, env)).filter((version) => version.ref !== ref).sort((a, b) => b.at - a.at);
@@ -40,14 +59,16 @@ async function keepInQueue(cwd: string, env: NodeJS.ProcessEnv, key: string, has
     ...rest.filter((version) => version.key === mine),
     ...rest.filter((version) => version.key !== mine).filter((version, index) => index >= room || at - version.at > KEEP_MS),
   ];
-  if (dropped.length > 0) await runGit(["update-ref", "--stdin"], cwd, env, undefined, dropped.map((version) => `delete ${version.ref}\n`).join(""));
+  if (dropped.length === 0) return;
+  await runGit(["update-ref", "--stdin"], cwd, env, undefined, dropped.map((version) => `delete ${version.ref}\n`).join(""));
+  forgetPaths(shadow, dropped.filter((version) => version.key !== mine).map((version) => version.key));
 }
 
 /** Whether a turn's file list can be put back whole: it lists at most MAX_FILES paths, each one the digest shows in full
  * and git can name, and no other turn worked in the same folder while it ran (`shared`), whose files are not its own. */
 export function keepable(files: Pick<DigestFiles, "changed" | "added" | "deleted">, shared: boolean): boolean {
   const paths = [...files.changed, ...files.added, ...files.deleted];
-  return !shared && paths.length > 0 && paths.length <= MAX_FILES && paths.every((path) => !/[\n\0]/.test(path) && Buffer.byteLength(path) <= MAX_PATH_BYTES);
+  return !shared && paths.length > 0 && paths.length <= MAX_FILES && paths.every((path) => !UNNAMEABLE.test(path) && Buffer.byteLength(path) <= MAX_PATH_BYTES);
 }
 
 /** Never throws. Keeps `hash` (a pre-turn snapshot) under `key` (the turn) past the turn's pin, so its files can be put
@@ -59,7 +80,8 @@ export async function keep(botId: string, cwd: string, key: string, hash: string
   if (folder === null || !existsSync(join(folder.shadow, ".git", "HEAD"))) return false;
   const { worktree, shadow } = folder;
   const kept = serialize(shadow, async () => {
-    await keepInQueue(worktree, gitEnv(shadow, worktree), key, hash, now());
+    await keepInQueue(worktree, shadow, gitEnv(shadow, worktree), key, hash, now());
+    forgetPaths(shadow, [keptKey(key)]);
     writeFileSync(join(shadow, FOLDER_FILE), worktree, { mode: 0o600 });
     return true;
   }).catch((e: unknown) => {
@@ -106,11 +128,20 @@ function noneIgnored(e: unknown): string {
   throw e;
 }
 
+function entryAt(worktree: string, path: string): Stats | undefined {
+  try {
+    return lstatSync(join(worktree, path));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Of `paths` (relative to the folder), those a put-back from `source` may write: each path the snapshot just taken
  * carries (so the undo has it), and each path `source` carries that is not in the folder at all and not ignored now. A
- * file the snapshot leaves out (excluded, ignored, too big) is never overwritten, and nothing inside a nested repo is touched. */
+ * file the snapshot leaves out (excluded, ignored, too big) is never overwritten, nothing inside a nested repo or under a
+ * link or file is touched, and a file swapped with a folder (or the other way) stays as it is, with everything under it. */
 async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: string, paths: string[], signal?: AbortSignal): Promise<string[]> {
-  const asked = [...new Set(paths)].filter((path) => path !== "" && !/[\n\0]/.test(path));
+  const asked = [...new Set(paths)].filter((path) => path !== "" && !UNNAMEABLE.test(path));
   if (asked.length === 0) return [];
   const staged = await runGit(["--literal-pathspecs", "ls-files", "-s", "-z", "--", ...asked], worktree, env, signal);
   const indexed = new Map(staged.split("\0").filter(Boolean).map((entry) => {
@@ -118,17 +149,25 @@ async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: stri
     return [entry.slice(tab + 1), entry.slice(0, tab).split(" ")[0]!] as const;
   }));
   const kinds = (await runGit(["cat-file", "--batch-check=%(objecttype)"], worktree, env, signal, asked.map((path) => `${source}:${path}\n`).join(""))).split("\n");
-  const absent = asked.filter((path, index) => !indexed.has(path) && kinds[index] === "blob");
-  const ignored = new Set(absent.length === 0 ? [] : (await runGit(["check-ignore", "--no-index", "-z", "--stdin"], worktree, env, signal, absent.join("\0")).catch(noneIgnored)).split("\0"));
-  const inNestedRepo = (path: string) => {
+  const kind = new Map(asked.map((path, index) => [path, kinds[index]]));
+  const blocked = (path: string) => {
     const parts = path.split("/");
-    return parts.slice(0, -1).some((_, index) => existsSync(join(worktree, ...parts.slice(0, index + 1), ".git")));
+    return parts.slice(0, -1).some((_, index) => {
+      const ancestor = parts.slice(0, index + 1).join("/");
+      const entry = entryAt(worktree, ancestor);
+      return entry !== undefined && (!entry.isDirectory() || existsSync(join(worktree, ancestor, ".git")));
+    });
   };
-  return asked.filter((path, index) => {
-    if (indexed.get(path) === "160000" || kinds[index] === "commit" || inNestedRepo(path)) return false;
-    if (indexed.has(path)) return true;
-    return kinds[index] === "blob" && !ignored.has(path) && lstatSync(join(worktree, path), { throwIfNoEntry: false }) === undefined;
-  });
+  const fits = (path: string) => {
+    if (indexed.get(path) === "160000" || kind.get(path) === "commit" || kind.get(path) === "tree" || blocked(path)) return false;
+    return indexed.has(path) || (kind.get(path) === "blob" && entryAt(worktree, path) === undefined);
+  };
+  const candidates = asked.filter(fits);
+  const absent = candidates.filter((path) => !indexed.has(path));
+  const ignored = new Set(absent.length === 0 ? [] : (await runGit(["check-ignore", "--no-index", "-z", "--stdin"], worktree, env, signal, absent.join("\0")).catch(noneIgnored)).split("\0"));
+  const restore = candidates.filter((path) => !ignored.has(path));
+  const left = asked.filter((path) => !restore.includes(path));
+  return restore.filter((path) => !left.some((other) => path.startsWith(`${other}/`)));
 }
 
 export type PutBack = { ok: true } | { ok: false; reason: "gone" | "failed" | "busy" };
@@ -146,7 +185,8 @@ export type PutBackOptions = {
 
 /** Puts `paths` (relative to the folder) back as they were in the version kept under `key`: changed and deleted files
  * come back, added ones go; paths `restorable` leaves out stay as they are. The files as they are now are kept first,
- * under `undoKey`, so this can itself be put back. Never throws. */
+ * under `undoKey` with the paths this changes, so this can itself be put back. A version kept by a put-back only ever
+ * puts back the paths that put-back changed. Never throws. */
 export async function putBack(botId: string, key: string, undoKey: string, paths: string[], options: PutBackOptions = {}): Promise<PutBack> {
   const { signal, now = Date.now } = options;
   if (!(await gitAvailable())) return { ok: false, reason: "failed" };
@@ -162,15 +202,20 @@ export async function putBack(botId: string, key: string, undoKey: string, paths
       if (at - target.at > KEEP_MS || !versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
       const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), `before putting back ${key.slice(0, 8)}`, undefined, signal);
       if (!current) return { ok: false, reason: "failed" };
+      const changed = recordedPaths(shadow, key);
+      const restore = await restorable(worktree, env, target.hash, changed === null ? paths : paths.filter((path) => changed.includes(path)), signal);
       const saved = !options.replaceUndo && versions.some((version) => version.key === keptKey(undoKey) && at - version.at <= KEEP_MS);
-      if (!saved) await keepInQueue(worktree, env, undoKey, current.hash, at, signal, target.ref);
-      const restore = await restorable(worktree, env, target.hash, paths, signal);
+      if (!saved) await keepInQueue(worktree, shadow, env, undoKey, current.hash, at, signal, target.ref);
+      recordPaths(shadow, undoKey, [...new Set([...(saved ? recordedPaths(shadow, undoKey) ?? [] : []), ...restore])]);
       // Worktree only: the index holds the snapshot just taken, so a path in it but not in the target goes.
       if (restore.length > 0) {
         await runGit(["--literal-pathspecs", "restore", `--source=${target.hash}`, "--worktree", "--no-overlay", "--pathspec-from-file=-", "--pathspec-file-nul"],
           worktree, env, signal, restore.join("\0"));
       }
-      if (options.dropSource) await runGit(["update-ref", "-d", target.ref], worktree, env, signal);
+      if (options.dropSource) {
+        await runGit(["update-ref", "-d", target.ref], worktree, env, signal);
+        forgetPaths(shadow, [target.key]);
+      }
       return { ok: true };
     }));
   } catch (e) {

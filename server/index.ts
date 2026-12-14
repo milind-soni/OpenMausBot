@@ -4997,7 +4997,7 @@ const watchdog = new TurnWatchdog({
         const remaining = group ? activeGroupSpeaker(group.id) : undefined;
         markGroupThreadUnreadAfterTurn(store, group.id, turn.threadId, remaining?.botId ?? null);
       }
-      forgetTurnCheckpoint(turn.threadId);
+      forgetTurnCheckpoint(turn.threadId, stalledResourceOwner?.generation);
       // A cleared UI busy flag must not strand this finished generation's computer claim.
       releaseTurnResources(stalledResourceOwner);
       const currentBot = store.bot(turn.botId);
@@ -5383,9 +5383,9 @@ const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: stri
 // Not every driver stamps every item with a turnId (some ACP agents), so unstamped rows go to the thread's live turn.
 const liveTurnByThread = new Map<string, string>();
 
-function forgetTurnCheckpoint(threadId: string): void {
+function forgetTurnCheckpoint(threadId: string, generation?: string): void {
   const checkpoint = turnCheckpoints.get(threadId);
-  if (!checkpoint) return;
+  if (!checkpoint || (generation !== undefined && checkpoint.pin !== generation)) return;
   turnCheckpoints.delete(threadId);
   void checkpoints.release(checkpoint.botId, checkpoint.cwd, checkpoint.pin);
 }
@@ -11807,7 +11807,7 @@ async function reloadProviders(before: Record<string, unknown>) {
       stopScreenPoller(botId, threadId);
       releaseLocalVmThread(threadId);
       releaseTurnResources(owner);
-      forgetTurnCheckpoint(threadId);
+      forgetTurnCheckpoint(threadId, owner?.generation);
       endForeignTurns(threadId);
       vpsThreadEnded(botId, threadId);
       watchdog.settle(threadId);

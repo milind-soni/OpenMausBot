@@ -19,7 +19,6 @@ const WORK_KEY: Record<"noFiles" | "oneFile" | "files", Record<"oneTool" | "tool
 };
 const one = (count: number | string) => String(count) === "1";
 
-/** `answered` holds for the `files` it was asked from, until the digest changes. */
 function PutBackFiles({ botId, threadId, turnId, files, onError }: { botId: string; threadId: string; turnId: string; files: DigestFiles; onError: (error: string | null) => void }) {
   const [step, setStep] = useState<"idle" | "confirm" | "working">("idle");
   const [answered, setAnswered] = useState<{ back: boolean; files: DigestFiles } | null>(null);

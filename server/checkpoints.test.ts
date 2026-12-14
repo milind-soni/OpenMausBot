@@ -1078,6 +1078,58 @@ describe("keep and putBack", () => {
     expect(readFileSync(join(cwd, "b.txt"), "utf8")).toBe("B");
   });
 
+  it.skipIf(process.platform === "win32")("skips a deleted file that now sits under a link and still puts the rest back", async () => {
+    const { bot, cwd } = workspace();
+    mkdirSync(join(cwd, "lib"));
+    writeFileSync(join(cwd, "lib", "old.txt"), "old");
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    rmSync(join(cwd, "lib"), { recursive: true });
+    mkdirSync(join(cwd, "other"));
+    symlinkSync("other", join(cwd, "lib"));
+    writeFileSync(join(cwd, "a.txt"), "B");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["lib/old.txt", "a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A");
+    expect(existsSync(join(cwd, "other", "old.txt"))).toBe(false);
+  });
+
+  it("leaves a file swapped for a folder, or a folder for a file, as it is with everything under it", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    mkdirSync(join(cwd, "d"));
+    writeFileSync(join(cwd, "d", "x.txt"), "X");
+    writeFileSync(join(cwd, "b.txt"), "B1");
+    const before = await snapshot(bot, cwd, "turn");
+    rmSync(join(cwd, "a.txt"));
+    mkdirSync(join(cwd, "a.txt"));
+    writeFileSync(join(cwd, "a.txt", "child.txt"), "child");
+    rmSync(join(cwd, "d"), { recursive: true });
+    writeFileSync(join(cwd, "d"), "now a file");
+    writeFileSync(join(cwd, "b.txt"), "B2");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "undo-1", ["a.txt", "a.txt/child.txt", "d/x.txt", "d", "b.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt", "child.txt"), "utf8")).toBe("child");
+    expect(readFileSync(join(cwd, "d"), "utf8")).toBe("now a file");
+    expect(readFileSync(join(cwd, "b.txt"), "utf8")).toBe("B1");
+  });
+
+  it("puts back on Undo only the files the put-back changed", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "B");
+    writeFileSync(join(cwd, ".gitignore"), "n.txt\n");
+    writeFileSync(join(cwd, "n.txt"), "new");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt", "n.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A");
+    rmSync(join(cwd, ".gitignore"));
+    expect(await putBack(bot, "turn-1-undo", "turn-1-redo", ["a.txt", "n.txt"], { replaceUndo: true, dropSource: true })).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+    expect(readFileSync(join(cwd, "n.txt"), "utf8")).toBe("new");
+  });
+
   it("answers gone when the kept version expires while the put-back waits for the folder", async () => {
     const { bot, cwd } = workspace();
     writeFileSync(join(cwd, "a.txt"), "A");
@@ -1126,6 +1178,7 @@ describe("keep and putBack", () => {
     expect(keepable(files(["a.txt"]), true)).toBe(false);
     expect(keepable(files([]), false)).toBe(false);
     expect(keepable(files(["a\nb.txt"]), false)).toBe(false);
+    expect(keepable(files(["a.txt\r"]), false)).toBe(false);
     expect(keepable(files(["x".repeat(513)]), false)).toBe(false);
     expect(keepable(files(Array.from({ length: 21 }, (_, index) => `${index}.txt`)), false)).toBe(false);
   });
