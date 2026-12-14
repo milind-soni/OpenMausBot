@@ -18,8 +18,6 @@ emailOtp:
 
 wonderworkBroker:
   enabled: true
-  url: "https://wonderwork:8443"
+  url: "http://wonderwork:8000"
   serviceSecretName: wonderwork-mausbot-service
   serviceSecretKey: service-secret
-  caConfigMapName: wonderwork-broker-ca-v1
-  caConfigMapKey: ca.crt
