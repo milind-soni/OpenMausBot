@@ -8197,7 +8197,6 @@
   "memory.enableHelp": "オフにすると、メモリーのプロンプト、想起、ネイティブのメモリーツール、メンテナンス、ターンの自動ログが停止します。既存のファイルは、確認用に引き続き利用できます。",
   "memory.notesHelp": "このボットがタスクの合間に保持するメモです。このコンピューター上のフォルダーにあるプレーンな Markdown ファイルで、任意のエディターや Obsidian で開けます。",
   "memory.backToIndex": "MEMORY.mdに戻る",
-  "memory.logsReadOnly": "日次ログは、ボット自身による作業の記録です。会話には読み込まれず、ここでは読み取り専用です。",
   "memory.discard": "変更を破棄",
   "memory.unsavedDraft": "失われないよう保持している、未保存の下書き：",
   "memory.dismissDraft": "下書きを破棄",
