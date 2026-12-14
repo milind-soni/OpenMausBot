@@ -822,7 +822,7 @@ const TOOL_DEFINITIONS = [
           type: "array",
           minItems: 1,
           maxItems: 40,
-          description: "teammates: all apply or none do.",
+          description: "teammates: own or approved library skills; all apply or none do.",
           items: {
             type: "object",
             additionalProperties: false,

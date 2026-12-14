@@ -260,6 +260,26 @@ describe("threadModelFallback", () => {
     expect(threadModelFallback(spare, sonnet, engines({}), { allows: (selection) => selection.instanceId !== "spare" })).toBe("unavailable");
   });
 
+  it("keeps the picked model when the bot's model cannot run", () => {
+    const unavailable = engine("spare", { snapshot: snapshot({ state: "unavailable", reason: "missing" }) });
+    expect(threadModelFallback(opus, sonnet, engines({ claude: undefined }))).toBeNull();
+    for (const target of [
+      undefined,
+      engine("claude", { enabled: false }),
+      engine("claude", { snapshot: snapshot({ state: "unavailable", reason: "missing" }) }),
+      engine("claude", { snapshot: snapshot({ unverified: true }) }),
+      engine("claude", { snapshot: snapshot({ authenticated: false }) }),
+    ]) {
+      expect(threadModelFallback(spare, sonnet, engines({ spare: unavailable, claude: target }))).toBeNull();
+    }
+    expect(threadModelFallback(spare, sonnet, engines({ spare: unavailable }), {
+      refusal: (instance) => instance.instanceId === "claude" ? "not allowed" : undefined,
+    })).toBeNull();
+    expect(threadModelFallback(spare, sonnet, engines({ spare: unavailable }), {
+      allows: (selection) => selection.instanceId !== "claude",
+    })).toBeNull();
+  });
+
   it("runs a model its engine's catalog does not list as picked: IDs are free-form", () => {
     expect(threadModelFallback({ ...spare, model: "claude-sonnet-4-6[1m]" }, sonnet, engines({}))).toBeNull();
     expect(threadModelFallback({ ...spare, variant: "low" }, sonnet, engines({}))).toBeNull();

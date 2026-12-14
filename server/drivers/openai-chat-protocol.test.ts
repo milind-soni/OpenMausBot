@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { ChatReasoningDetails, ChatToolCalls, MAX_REASONING_DETAIL_CHARS, toolArguments } from "./openai-chat-protocol.ts";
+import { ChatReasoningDetails, ChatToolCalls, MAX_REASONING_DETAIL_CHARS, cutReplyWillContinue, toolArguments } from "./openai-chat-protocol.ts";
 
 const completeCall = {
   id: "call_echo",
   type: "function",
   function: { name: "echo", arguments: "{}" },
 };
+
+describe("output-limit continuation", () => {
+  it("accepts visible reasoning, but not empty output or local tool text", () => {
+    const state = { count: 0 };
+    const completion = { finishReason: "length", text: "", reasoning: "thinking" };
+    expect(cutReplyWillContinue(state, completion, false)).toBe(true);
+    expect(cutReplyWillContinue(state, completion, true)).toBe(false);
+    expect(cutReplyWillContinue(state, { ...completion, reasoning: "" }, false)).toBe(false);
+    expect(state.count).toBe(0);
+  });
+});
 
 describe("streamed chat tool calls", () => {
   it("treats explicit null continuation fields as absent", () => {

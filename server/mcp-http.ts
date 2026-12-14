@@ -346,6 +346,13 @@ export class RemoteMcpClient {
     return result;
   }
 
+  /** A discovery exchange opens the session on a later revision than `initialize` may negotiate, and the
+   * Streamable HTTP rules refuse a request whose `MCP-Protocol-Version` header disagrees with its `_meta`. */
+  adoptDiscoveryVersion(version: string): void {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(version) || (this.protocolVersion !== null && this.protocolVersion >= version)) return;
+    this.protocolVersion = version;
+  }
+
   request(method: string, params: unknown, signal: AbortSignal): Promise<unknown> {
     if (this.closed) return Promise.reject(new McpHttpError("protocol", "client closed"));
     if (signal.aborted) return Promise.reject(new McpHttpError("network", "aborted"));
