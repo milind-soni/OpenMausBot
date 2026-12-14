@@ -285,8 +285,9 @@ export async function syncCodexInstructions(
   const fullBlock = "The following replaces the previous developer instruction block supplied by OpenMausBot, including its native configured rules and bot-specific instructions. Other Codex instructions and permissions still apply.\n\n"
     + (instructions || "No OpenMausBot bot-specific instructions remain.");
   const replacement = sectionsOnly !== undefined && sectionsOnly.length < fullBlock.length ? sectionsOnly : fullBlock;
-  // A fresh session starts with the whole block, so it only helps when that block fits.
-  const resetSession = canReset && instructionsChanged && injected + replacement.length > limit && instructions.length <= limit;
+  // A block alone over the cap still resets: the fresh session carries only the size the provider already took, while
+  // updates on top of it would grow the thread without bound.
+  const resetSession = canReset && instructionsChanged && injected + replacement.length > limit;
   const logUpdate = (instructions: CodexInstructionUpdate["instructions"]) => options?.log?.({
     instructions,
     changed: changedSections(previous?.sections, sections),
