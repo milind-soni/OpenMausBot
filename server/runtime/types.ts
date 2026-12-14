@@ -108,6 +108,9 @@ export interface Assignment {
   brief: string;
   /** User-directed amendments accepted before an assignment first starts, in arrival order. */
   amendments?: string[];
+  /** Child results already carried by a finished review in this direct supervisor conversation. */
+  reviewedReports?: string[];
+  supervisorMode?: true;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
@@ -270,6 +273,8 @@ export interface RunInput {
   answer?: string;
   /** The settled children whose results this (resume) turn returns. */
   settled?: Assignment[];
+  /** This review leaves one or more other assignments running or queued. */
+  partialReview?: boolean;
   /** The awaited children parked on a question this turn passes on: a question not yet delivered, or, in the rerun
    * of a turn a restart cut, the questions that turn carried. */
   asked?: Assignment[];

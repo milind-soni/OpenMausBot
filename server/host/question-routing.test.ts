@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<ReturnType<QuestionRoutingDeps["steer"]>>; takesAnswers?: boolean; savesUpdates?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<ReturnType<QuestionRoutingDeps["steer"]>>; takesAnswers?: boolean; savesUpdates?: boolean; transcriptFails?: boolean; unattended?: string[]; confined?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -25,6 +25,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
     taskByThread: (botId: string, threadId: string) => (tasks[botId] ?? []).find((task) => task.threadId === threadId),
     messagesFor: rows,
     appendMessage: (threadId: string, message: Omit<Message, "id" | "at">) => {
+      if (options.transcriptFails) throw new Error("fixture write failed");
       const full = { id: `m${++ids}`, at: 1_000 + ids, ...message } as Message;
       threads.set(threadId, [...rows(threadId), full]);
       return full;
@@ -49,8 +50,9 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
   const settled: string[] = [];
   const steered: Array<{ threadId: string; text: string }> = [];
   const amendments: Array<{ id: string; text: string }> = [];
+  const invalidated: string[] = [];
   const deps: QuestionRoutingDeps = {
-    handedInUnproven: () => {}, store: store as unknown as QuestionRoutingDeps["store"],
+    handedInUnproven: (threadId) => invalidated.push(threadId), store: store as unknown as QuestionRoutingDeps["store"],
     active: () => [...nodes.values()],
     node: (id) => nodes.get(id),
     parkedFor: (botId) => [...nodes.values()].filter((one) => one.botId === botId && one.status === "waiting" && one.question !== undefined),
@@ -68,10 +70,10 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === "refused") return "refused"; steered.push({ threadId, text }); return options.steers ?? "steered"; },
-    amendQueued: (id, text) => { if (options.savesUpdates === false) return false; amendments.push({ id, text }); return true; },
+    amendQueued: (id, text, beforeSave) => { if (options.savesUpdates === false) return false; beforeSave?.(); amendments.push({ id, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
-  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered, amendments };
+  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered, amendments, invalidated };
 }
 
 describe("at Full access a question asked with an ask tool", () => {
@@ -338,6 +340,18 @@ describe("a message to the thread where work the sender handed on is running", (
       threadId: "work", explicitFollowup: true })).toMatchObject({ outcome: "failed", threadId: "work", requestId: node.id });
     expect(w.amendments).toEqual([]);
     expect(w.steered).toEqual([]);
+    expect(w.invalidated).toEqual([]);
+  });
+
+  it("keeps the engine's acceptance and the new criterion even with a failed transcript write", async () => {
+    const w = world({ transcriptFails: true });
+    const node = w.node({ status: "running" });
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Add tax",
+      doneWhen: "Include VAT totals", threadId: "work", explicitFollowup: true })).toMatchObject({
+      outcome: "injected", requestId: node.id, detail: expect.stringContaining("Do not resend"),
+    });
+    expect(w.steered).toHaveLength(1);
+    expect(w.steered[0]!.text).toContain("Updated acceptance criterion: Include VAT totals");
   });
 
   it("is left to become new work when the engine cannot take it now, or the work there is someone else's or handed out this turn", async () => {

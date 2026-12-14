@@ -108,6 +108,14 @@ export function PermissionsSection({
           onSave={managedSections => patch({ managedSections, acknowledgePeerScope: true })}
         />}
         {bot.chiefOfStaff && <ProposalStatus bot={bot} kind="owner" />}
+        {!draft && bot.chiefOfStaff && canCoordinate && <div className="mt-3 flex items-center justify-between gap-3 border-t border-hairline/40 pt-3">
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-ink">{t("permissions.chief.supervisor")}</div>
+            <div className="text-xs text-ink-secondary">{t("permissions.chief.supervisorHelp")}</div>
+          </div>
+          <Switch aria-label={t("permissions.chief.supervisor")} checked={Boolean(bot.supervisorMode)}
+            onClick={() => patch({ supervisorMode: !bot.supervisorMode })} />
+        </div>}
       </div>}
 
       {shows("approval") && <div className="rounded-xl bg-card p-4">

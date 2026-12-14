@@ -80,6 +80,7 @@ export interface HandoffView {
   cards?: string[];
   continuation?: { note: string; handoffPath?: string; count: number };
   goalRunId?: string;
+  supervisorMode?: boolean;
 }
 
 export interface BeginTurnRequest {
@@ -90,6 +91,7 @@ export interface BeginTurnRequest {
   opener?: HandoffOpener;
   origin?: WorkOrigin;
   goalRunId?: string;
+  supervisorMode?: boolean;
 }
 
 /** `cap` continues the same node in place (a step cap, a seat it could not get); `cards` parks it on the person. */
@@ -137,6 +139,7 @@ export interface ComposedTurn {
   note: string;
   restartNote: string;
   turn: "first" | "resume" | "rerun" | "answered" | "continued";
+  reviewingResults?: boolean;
 }
 
 export interface LiveHandoffEdge {
@@ -208,6 +211,7 @@ export interface Coordinator {
   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };
+  amendQueued(id: string, text: string, beforeSave?: () => void): boolean;
   status(id: string): StatusView | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };

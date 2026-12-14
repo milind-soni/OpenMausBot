@@ -43,6 +43,7 @@ export type BotPatch = Partial<
     | "voice"
     | "liveVoice"
     | "chiefOfStaff"
+    | "supervisorMode"
     | "managedSections"
     | "composio"
     | "browser"

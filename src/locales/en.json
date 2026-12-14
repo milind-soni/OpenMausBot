@@ -4079,6 +4079,8 @@
   "permissions.cannotCoordinate": "This model cannot contact other bots",
   "permissions.openSystemSettings": "Open System Settings",
   "permissions.chief.title": "Chief of Staff",
+  "permissions.chief.supervisor": "Background work",
+  "permissions.chief.supervisorHelp": "Keep chatting while this bot reviews and reports finished tasks as they come in.",
   "permissions.chief.oneFor": "One for {section}",
   "permissions.chief.unsupportedCurrent": "This bot still holds the role, but its current provider cannot contact teammates. Choose a provider that supports bot coordination.",
   "permissions.chief.active": "This is the primary contact for {section}. It can create and coordinate specialists in this department, then combine their work into one answer.",

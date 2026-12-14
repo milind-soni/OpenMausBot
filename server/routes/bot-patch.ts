@@ -409,6 +409,14 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           patch.connectorTools = parsed.grants;
         }
       }
+      if (body.supervisorMode !== undefined) {
+        if (typeof body.supervisorMode !== "boolean") return json(res, 400, { error: "supervisorMode must be true or false" });
+        if (body.supervisorMode && (body.chiefOfStaff === false || !(body.chiefOfStaff === true || existingBot?.chiefOfStaff))) {
+          return json(res, 400, { error: "Supervisor mode is available on a Chief of Staff." });
+        }
+        patch.supervisorMode = body.supervisorMode;
+      }
+      if (body.chiefOfStaff === false) patch.supervisorMode = false;
       if (body.parkDirectMessages !== undefined) {
         if (typeof body.parkDirectMessages !== "boolean") return json(res, 400, { error: "parkDirectMessages must be true or false" });
         patch.parkDirectMessages = body.parkDirectMessages;

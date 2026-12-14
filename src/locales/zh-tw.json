@@ -3313,6 +3313,8 @@
   "permissions.cannotCoordinate": "這個模型無法聯絡其他機器人",
   "permissions.openSystemSettings": "開啟系統設定",
   "permissions.chief.title": "幕僚長",
+  "permissions.chief.supervisor": "背景任務",
+  "permissions.chief.supervisorHelp": "任務在背景繼續，已完成的任務驗收後逐項回報。",
   "permissions.chief.oneFor": "{section} 的唯一一位",
   "permissions.chief.unsupportedCurrent": "這個機器人仍擔任此角色，但它目前的供應商無法聯絡隊友。請選擇支援機器人協作的供應商。",
   "permissions.chief.active": "這是 {section} 的主要聯絡人。它可以在這個部門建立和協調專家，再把它們的成果整合成一個答案。",

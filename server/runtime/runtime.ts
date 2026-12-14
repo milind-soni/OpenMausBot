@@ -49,6 +49,7 @@ export interface BeginRequest {
   /** Default "resume"; external runtimes use "poll". */
   reply?: Reply;
   goalRunId?: string;
+  supervisorMode?: true;
 }
 
 const BRIEF_MAX = 12_000;
@@ -171,6 +172,7 @@ export class Runtime {
       level: req.level, levelSource: "own", executions: 1, restarts: 0, createdAt: now, startedAt: now, lastActivityAt: now,
       result: "", rework: false, budgets: { since: now, requests: 0, executions: 1, wakes: 0, total: 1 }, version: 1,
       ...(req.goalRunId ? { goalRunId: req.goalRunId } : {}),
+      ...(req.supervisorMode ? { supervisorMode: true as const } : {}),
     };
     this.store.transaction(() => {
       this.store.insert(root, { kind: "enqueued", at: now, detail: "queued: root" });
@@ -379,7 +381,7 @@ export class Runtime {
         this.settle(n, "completed", "done");
       } else {
         n.status = "resume";
-        this.store.update(n, { kind: "resume_due", at: now, detail: due === "settled" ? "resume" : "resume: a teammate asks" });
+        this.store.update(n, { kind: "resume_due", at: now, detail: due === "asked" ? "resume: a teammate asks" : due === "review" ? "resume: independent result ready" : "resume" });
         this.touch(n);
       }
     }
@@ -449,8 +451,10 @@ export class Runtime {
     let interruption: boolean;
     try {
       const children = this.store.children(n.id);
-      // Every settled result, not only new ones: the host keeps reports out of the transcript it replays.
-      const settled = awaited(children).filter(isTerminal);
+      const work = awaited(children);
+      const settled = this.progressiveReview(n) ? this.reportsToReview(n, work) : work.filter(isTerminal);
+      const partialReview = resumed && this.progressiveReview(n)
+        && work.some(c => !n.reviewedReports?.includes(c.id) && !settled.some(report => report.id === c.id));
       const ids = new Set(children.map(c => c.id));
       const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
       const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
@@ -468,6 +472,7 @@ export class Runtime {
         ...(n.answer !== undefined ? { answer: n.answer } : {}),
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
         ...(settled.length ? { settled } : {}),
+        ...(partialReview ? { partialReview: true } : {}),
         ...(asked.length ? { asked } : {}),
         level: n.level, mode: n.mode,
       };
@@ -616,7 +621,10 @@ export class Runtime {
     n.result = clip(result.text, RESULT_MAX);
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
-    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
+    if (this.progressiveReview(n) && live?.carried.size && (result.kind === "completed" || result.kind === "failed")) {
+      n.reviewedReports = [...new Set([...(n.reviewedReports ?? []), ...live.carried])];
+    }
+    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id) && !n.reviewedReports?.includes(c.id));
     const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
     if (outstanding) {
       n.status = "waiting"; n.lastActivityAt = now;
@@ -892,15 +900,35 @@ export class Runtime {
    * A routine's run and an outside runtime always take their turn: their last words are what they report. */
   private nothingToAnswer(n: Assignment): boolean {
     if (n.requester.kind !== "person" && n.requester.kind !== "bot_turn") return false;
+    if (this.progressiveReview(n)) {
+      const unreviewed = awaited(this.store.children(n.id)).filter(c => !n.reviewedReports?.includes(c.id));
+      return unreviewed.every(c => c.status === "completed" && c.statusOnly === true);
+    }
     const news = settledSince(this.store, n);
     return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
   }
 
-  private resumeReason(n: Assignment): "settled" | "asked" | undefined {
+  private progressiveReview(n: Assignment): boolean {
+    return n.supervisorMode === true && n.parentId === undefined && n.assignee.destination.groupId === undefined
+      && n.origin.kind === "person" && n.requester.kind === "person" && n.requester.chief === true && n.reply === "resume";
+  }
+
+  private reportsToReview(n: Assignment, kids: readonly Assignment[]): Assignment[] {
+    const reviewed = new Set(n.reviewedReports);
+    const unfinishedBatches = new Set(kids.filter(c => c.fanOut && (!isTerminal(c) || c.reportedAt === undefined)).map(c => c.fanOut));
+    const ready = kids.filter(c => isTerminal(c) && c.reportedAt !== undefined && !reviewed.has(c.id)
+      && (!c.fanOut || !unfinishedBatches.has(c.fanOut)));
+    const first = ready[0];
+    if (!first) return [];
+    return first.fanOut ? ready.filter(c => c.fanOut === first.fanOut) : [first];
+  }
+
+  private resumeReason(n: Assignment): "settled" | "review" | "asked" | undefined {
     const kids = awaited(this.store.children(n.id));
     if (kids.length === 0) return undefined;
     if (kids.every(c => isTerminal(c) && c.reportedAt !== undefined)) return "settled";
     if (!n.parentId && n.reply === "poll") return undefined;
+    if (this.progressiveReview(n) && this.reportsToReview(n, kids).length > 0) return "review";
     const parked = new Set(kids.filter(asking).map(c => c.id));
     if (parked.size === 0) return undefined;
     const items = this.store.inbox({ threadId: n.assignee.destination.threadId }, true);

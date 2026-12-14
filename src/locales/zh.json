@@ -3747,6 +3747,8 @@
   "permissions.cannotCoordinate": "此模型无法联系其他机器人",
   "permissions.openSystemSettings": "打开系统设置",
   "permissions.chief.title": "幕僚长",
+  "permissions.chief.supervisor": "后台任务",
+  "permissions.chief.supervisorHelp": "任务在后台继续，已完成的任务验收后逐项回报。",
   "permissions.chief.oneFor": "{section} 的幕僚长",
   "permissions.chief.unsupportedCurrent": "这个机器人仍担任该角色，但它当前的提供方无法联系队友。请选择支持机器人协作的提供方。",
   "permissions.chief.active": "这是 {section} 的主要联系人。它可以创建并协调本部门的专业机器人，再把它们的工作汇总成一个答案。",

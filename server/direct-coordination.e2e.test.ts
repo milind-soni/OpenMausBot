@@ -206,6 +206,73 @@ it.each([false, true])("starts independent work immediately and frees the Chief 
   }, { timeout: 15_000 }).toEqual({ busy: false, waitingForTeammates: false });
 }), 60_000);
 
+it("keeps one supervisor chat open for A, B and C, steers A, and reports B only after rework", () => fixture(async f => {
+  const aGate = join(f.session.info.dataDir, "supervisor-a-gate");
+  const bGate = join(f.session.info.dataDir, "supervisor-b-gate");
+  const chat = f.chief.activeTaskId;
+  const apiSend = (text: string) => f.api(`/api/bots/${f.chief.id}/messages`, { text, threadId: chat });
+  const said = async (text: string) => (await f.messages(chat)).filter((line: any) => line.kind === "text" && line.text === text);
+  const bot = async () => (await f.api("/api/bots?messages=0")).bots.find((b: any) => b.id === f.chief.id);
+  const free = () => expect.poll(async () => (await bot()).busy, { timeout: 20_000 }).toBe(false);
+  const child = (id: string, text: string) => f.nodes().find((n: any) => n.botId === id && n.text === text);
+  await f.api(`/api/bots/${f.chief.id}`, { supervisorMode: true, parkDirectMessages: true }, "PATCH");
+  expect((await bot()).supervisorMode).toBe(true);
+  const aBrief = "Build report A";
+  const bBrief = "Check independent report B";
+  const aResult = "A with requested correction";
+  const draftB = "UNVERIFIED-B-DRAFT";
+  const verifiedB = "Verified B after rework";
+  const changeA = "A now needs tax";
+  f.plan[f.chief.id] = { script: [
+    { key: "dispatch-a", match: ["Please do report A"], steps: [{ arguments: { bot_ids: [f.lead.id], message: aBrief, done_when: "Tax when requested" } }], reply: "A assigned" },
+    { key: "dispatch-b", match: ["Please do independent B"], steps: [{ arguments: { bot_ids: [f.specialist.id], message: bBrief } }], reply: "B assigned" },
+    { key: "answer-c", match: ["Quick question C"], reply: "C answered" },
+    { key: "reject-draft-b", match: [draftB], steps: [{ arguments: { bot_ids: [f.specialist.id], message: "Correct report B using the source", rework: true } }], reply: "SUPERVISOR-PRELIMINARY-B" },
+    { key: "deliver-b", match: ["VERIFIED-B-RESULT"], reply: verifiedB },
+    { key: "deliver-a", match: ["A-WORKER-RESULT"], expectContextIncludes: [changeA], reply: aResult },
+  ] };
+  f.plan[f.lead.id] = { script: [{ key: "worker-a", match: [aBrief], gateFile: aGate, reply: "A-WORKER-RESULT", echoSteered: true }] };
+  f.plan[f.specialist.id] = { script: [
+    { key: "first-b", match: [bBrief], gateFile: bGate, reply: draftB },
+    { key: "reworked-b", match: ["Correct report B using the source"], reply: "VERIFIED-B-RESULT" },
+  ] };
+  try {
+    f.save();
+    await apiSend("Please do report A");
+    await expect.poll(() => child(f.lead.id, aBrief)?.status, { timeout: 20_000 }).toBe("running");
+    await free();
+    const a = child(f.lead.id, aBrief);
+    f.plan[f.chief.id].script.push({ key: "change-a", match: ["Add tax to that report A"], steps: [{
+      arguments: { bot_ids: [f.lead.id], thread: a.threadId, message: changeA },
+    }], reply: "A updated" });
+    f.save();
+    expect((await apiSend("Please do independent B")).queued).toBeUndefined();
+    await expect.poll(() => child(f.specialist.id, bBrief)?.status, { timeout: 20_000 }).toBe("running");
+    await free();
+    await apiSend("Quick question C");
+    await expect.poll(() => said("C answered"), { timeout: 20_000 }).toHaveLength(1);
+    await free();
+    await apiSend("Add tax to that report A");
+    await expect.poll(() => said("A updated"), { timeout: 20_000 }).toHaveLength(1);
+    const correction = f.evidence().find((turn: any) => turn.planKey === "change-a");
+    expect(JSON.parse(correction.evidence.find((entry: any) => entry.step).response.result.content[0].text).receipts[0]).toMatchObject({
+      outcome: "injected", requestId: a.id, threadId: a.threadId,
+    });
+    expect(f.nodes().filter((n: any) => n.botId === f.lead.id)).toHaveLength(1);
+    writeFileSync(bGate, "allow the first B, then rework it");
+    await expect.poll(() => said(verifiedB), { timeout: 30_000 }).toHaveLength(1);
+    expect(f.nodes().find((n: any) => n.id === a.id)?.status).toBe("running");
+    expect((await f.messages(chat)).some((line: any) => line.text?.includes(draftB) || line.text?.includes("SUPERVISOR-PRELIMINARY-B") || line.tool?.output?.includes(draftB))).toBe(false);
+    writeFileSync(aGate, "allow A to report the correction");
+    await expect.poll(() => said(aResult), { timeout: 30_000 }).toHaveLength(1);
+    expect((await said(verifiedB))).toHaveLength(1);
+    expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).every((turn: any) => turn.threadId === chat)).toBe(true);
+  } finally {
+    writeFileSync(aGate, "release fixture");
+    writeFileSync(bGate, "release fixture");
+  }
+}), 90_000);
+
 it("coordinates a lead and its specialist from ordinary chat, returns to Clive, and leaves unrelated tasks untouched", () => fixture(async f => {
   const originalLead = await f.messages(f.lead.activeTaskId);
   const originalSpecialist = await f.messages(f.specialist.activeTaskId);

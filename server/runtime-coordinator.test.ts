@@ -204,9 +204,13 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
       const a = w.coordinator.enqueue(chief, "request-a", undefined, builder, "Build report A", { doneWhen: "Include totals" }).node;
       expect(w.coordinator.amendQueued(a.id, "Also include the tax column")).toBe(true);
       expect(w.coordinator.amendQueued(a.id, "Also include the tax column")).toBe(true);
+      expect(w.coordinator.amendQueued(a.id, "Omit the tax column instead")).toBe(true);
+      expect(w.coordinator.amendQueued(a.id, "Also include the tax column")).toBe(true);
       ended(w, "request-a");
       w.coordinator.tick();
-      expect(w.host.runs.find(run => run.node.id === a.id)?.text.match(/Also include the tax column/g)).toHaveLength(1);
+      const instructions = w.host.runs.find(run => run.node.id === a.id)?.text ?? "";
+      expect(instructions.match(/Also include the tax column/g)).toHaveLength(2);
+      expect(instructions.lastIndexOf("Also include the tax column")).toBeGreaterThan(instructions.indexOf("Omit the tax column instead"));
       expect(w.coordinator.amendQueued(a.id, "too late to save before start")).toBe(false);
 
       const b = send(w, chief, "request-b", undefined, tester, "Check report B", { sourceText: "Check B separately" }).node;
@@ -230,6 +234,39 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
           text: expect.stringContaining('Acceptance criterion: "Include totals"') }),
       ]);
       expect(w.host.runs.find(run => run.node.id === "request-a" && run.resumed)?.text).toContain("Also include the tax column");
+    } finally { w.coordinator.close(); }
+  });
+
+  it("reviews an independent completed child before its sibling and does not carry that result a second time", async () => {
+    const w = world(hold);
+    try {
+      w.host.chiefs.add(chief.threadId);
+      begun(w, chief, "gen-review", "Do A and B", { supervisorMode: true });
+      const a = send(w, chief, "gen-review", undefined, builder, "Slow A").node;
+      const b = send(w, chief, "gen-review", undefined, tester, "Fast B").node;
+      ended(w, "gen-review");
+      w.coordinator.tick();
+      await flush();
+      expect(w.coordinator.node(a.id)?.status).toBe("running");
+      expect(w.coordinator.node(b.id)?.status).toBe("completed");
+      w.coordinator.tick();
+      await flush();
+      const reviews = () => w.host.runs.filter(r => r.node.id === "gen-review" && r.resumed);
+      expect(reviews()).toHaveLength(1);
+      expect(reviews()[0]!.text).toContain("Other assignments are still active");
+      expect(reviews()[0]!.text).toContain(`report on assignment ${b.id}`);
+      expect(reviews()[0]!.text).not.toContain(`report on assignment ${a.id}`);
+      expect(w.coordinator.node("gen-review")?.status).toBe("waiting");
+      w.coordinator.tick();
+      await flush();
+      expect(reviews()).toHaveLength(1);
+      await w.host.release(a.id, { ok: true, text: "A verified" });
+      w.coordinator.tick();
+      await flush();
+      expect(reviews()).toHaveLength(2);
+      expect(reviews()[1]!.text).toContain(`report on assignment ${a.id}`);
+      expect(reviews()[1]!.text).not.toContain(`report on assignment ${b.id}`);
+      expect(w.coordinator.node("gen-review")?.status).toBe("completed");
     } finally { w.coordinator.close(); }
   });
 

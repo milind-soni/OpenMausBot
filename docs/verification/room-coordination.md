@@ -232,6 +232,17 @@ bots, audiences).
 Direct-chat receipts use the existing avatar/thread pill, opening the exact
 recipient task without changing other tasks.
 
+A Chief can enable **Background work** in its permissions settings. In its
+direct chat, independent reports can wake the Chief for review even while
+another assignment is still running. Results from a single explicit group of
+assignments still arrive together. The original assignment and its review
+state remain in the durable coordinator. Worker drafts are not surfaced as
+chat replies; the Chief checks acceptance criteria and can ask for rework
+before reporting a result. New person messages do not wait behind delegated
+work, although one provider turn still owns the conversation at a time.
+Disabling the setting leaves existing in-flight assignments on their recorded
+policy; new requests use ordinary coordination.
+
 Steering is not cancelling. A message sent while teammates are still working
 runs straight away — it is not queued behind them — and the assignments stay
 out: they keep running and each result still returns to this conversation and

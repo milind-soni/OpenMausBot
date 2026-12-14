@@ -49,6 +49,8 @@ const assignmentSchema = z.object({
   reply: z.enum(["resume", "poll", "none"]),
   brief: z.string(),
   amendments: z.array(z.string().min(1).max(2_000)).max(8).optional(),
+  reviewedReports: z.array(z.string().min(1)).optional(),
+  supervisorMode: z.literal(true).optional(),
   doneWhen: z.string().optional(),
   goalRunId: z.string().optional(),
   status: z.enum(["queued", "running", "needs_input", "waiting", "resume", "completed", "failed", "cancelled"]),

@@ -38,7 +38,7 @@ export interface QuestionRoutingDeps {
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
   /** Hands `text` to the turn running in `threadId`, with the driver's delivery outcome. */
   steer(threadId: string, text: string): Promise<SteerOutcome>;
-  amendQueued(id: string, text: string): boolean;
+  amendQueued(id: string, text: string, beforeSave?: () => void): boolean;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -102,7 +102,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * a question it carries from another
    * thread does not take the message. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
-    threadId?: string; selected?: boolean; explicitFollowup?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
+    threadId?: string; selected?: boolean; explicitFollowup?: boolean; doneWhen?: string; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
     const pointsToWork = (node: HandoffView | undefined): node is HandoffView => node !== undefined && node.threadId === input.threadId
@@ -125,8 +125,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       if (running) return handOn(input, running);
       const queued = input.explicitFollowup && active.find((node) => node.status === "queued" && pointsToWork(node));
       if (!queued) return undefined;
-      if (!input.lends) deps.handedInUnproven(queued.threadId);
-      if (!deps.amendQueued(queued.id, message)) {
+      const beforeSave = input.lends ? undefined : () => deps.handedInUnproven(queued.threadId);
+      if (!deps.amendQueued(queued.id, amendmentText(message, input.doneWhen), beforeSave)) {
         return followupReceipt(target, queued, "The original assignment could not save the update. No update was sent and no new assignment was created.");
       }
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "queued", threadId: queued.threadId, requestId: queued.id,
@@ -158,21 +158,29 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: assignment.threadId, requestId: assignment.id, detail });
   }
 
+  const amendmentText = (message: string, doneWhen?: string) => doneWhen ? `${message}\n\nUpdated acceptance criterion: ${doneWhen}` : message;
+
   /** True live delivery returns with the existing assignment. An ambiguous attempt must not be replayed as new work. */
-  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean; explicitFollowup?: boolean }, running: HandoffView): Promise<PeerDeliveryReceipt | undefined> {
+  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean; explicitFollowup?: boolean; doneWhen?: string }, running: HandoffView): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     if (!input.lends) deps.handedInUnproven(running.threadId);
-    const outcome = await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
+    const update = amendmentText(message, input.doneWhen);
+    const outcome = await deps.steer(running.threadId, composeAddition(running.id, sender.name, update, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
     if (outcome === "indeterminate") return followupReceipt(target, running, "The engine may have received the update, but delivery was not confirmed. No new assignment was created. Do not send it again automatically.");
     if (outcome === "refused") return input.explicitFollowup
       ? followupReceipt(target, running, "The original assignment could not take the live update. Nothing was sent and no new assignment was created.")
       : undefined;
-    store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
-    const title = store.taskByThread(target.id, running.threadId)?.title;
-    store.appendMessage(input.senderThreadId, sentRow({ sender, recipient: target, threadId: running.threadId, via: "direct", language: conversationLanguage(input.senderThreadId),
-      ...(title ? { title } : {}) }));
+    let transcriptRecorded = true;
+    try {
+      store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(update), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
+      const title = store.taskByThread(target.id, running.threadId)?.title;
+      store.appendMessage(input.senderThreadId, sentRow({ sender, recipient: target, threadId: running.threadId, via: "direct", language: conversationLanguage(input.senderThreadId),
+        ...(title ? { title } : {}) }));
+    } catch { transcriptRecorded = false; }
     return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "injected", threadId: running.threadId, requestId: running.id,
-      detail: "handed to the turn it is running on the work you gave it, which reads it at its next step; that work's one result still returns to you" });
+      detail: transcriptRecorded
+        ? "handed to the turn it is running on the work you gave it, which reads it at its next step; that work's one result still returns to you"
+        : "The engine accepted the update, but its transcript receipt could not be saved. Do not resend it." });
   }
 
   /** The question card `botId`'s turn in `threadId` waits on that a Chief may answer for the person: answerable in words, not
