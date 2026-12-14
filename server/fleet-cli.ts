@@ -136,7 +136,7 @@ if (action === "mkdir") {
     const to = Date.parse(content);
     const date = new Date(to);
     const from = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-    // Scan one bounded month's text without retaining rows or allocating groups.
+    // Scan one bounded month's text without retaining rows or allocating groups; only the turn ids seen are kept.
     const text = result || "";
     const seenTurns = new Set();
     for (let offset = 0; offset < text.length;) {
