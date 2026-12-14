@@ -1287,4 +1287,44 @@ describe("putting a turn's files back", () => {
     digestOf(refused.store, refused.threadId, refused.bot.id, "turn-kept", { kept: true });
     expect(await refused.putBackFiles("turn-kept", { threadId: refused.threadId })).toMatchObject({ status: 403, body: { error: "not yours" } });
   });
+
+  it("redoes the latest step: puts its kept files back, then runs its request again with the same words", async () => {
+    const calls: unknown[][] = [];
+    let result: { ok: true } | { ok: false; reason: "failed" } = { ok: false, reason: "failed" };
+    const { store, bot, threadId, state, edit } = await fixture({ putBackFiles: async (...args: unknown[]) => { calls.push(args); return result; } });
+    const older = store.appendMessage(threadId, { role: "user", kind: "text", text: "Write the report" });
+    const olderStep = digestOf(store, threadId, bot.id, "turn-older", { kept: true });
+    store.patchMessage(threadId, olderStep.id, { requestMessageId: older.id });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(older.id, { threadId, text: older.text, redoTurnId: "turn-older" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(await edit(older.id, { threadId, text: older.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 500, body: { error: "the files could not be put back — check that the folder can be written to, then try again" } });
+    expect(state.started).toEqual([]);
+    result = { ok: true };
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest", sendId: SEND })).toMatchObject({ status: 202, body: { ok: true } });
+    expect(calls.map((call) => call[1])).toEqual(["turn-latest", "turn-latest"]);
+    expect(filesOf(store, threadId, step.id)).toMatchObject({ kept: true, putBack: true });
+    expect(state.started).toEqual([{ text: "Tidy the report", opts: expect.objectContaining({ editedMessageId: request.id, sendId: SEND }) }]);
+  });
+
+  it("redoes a step whose files are already back or were never kept without putting files back, and never while the thread works", async () => {
+    const calls: unknown[][] = [];
+    let busy = false;
+    const { store, bot, threadId, state, edit } = await fixture({ threadBusy: () => busy, putBackFiles: async (...args: unknown[]) => { calls.push(args); return { ok: true }; } });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true, putBack: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    busy = true;
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "the thread is working — stop it before editing" } });
+    busy = false;
+    expect((await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).status).toBe(202);
+    const plain = store.appendMessage(threadId, { role: "user", kind: "text", text: "Say hi" });
+    const plainStep = digestOf(store, threadId, bot.id, "turn-plain", {});
+    store.patchMessage(threadId, plainStep.id, { requestMessageId: plain.id });
+    expect((await edit(plain.id, { threadId, text: plain.text, redoTurnId: "turn-plain" })).status).toBe(202);
+    expect(calls).toEqual([]);
+    expect(state.started.map((started) => started.text)).toEqual(["Tidy the report", "Say hi"]);
+  });
 });

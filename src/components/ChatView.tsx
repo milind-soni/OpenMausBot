@@ -555,6 +555,7 @@ const MessagesList = memo(function MessagesList({
   lastBotTextId,
   emergingId,
   canRetryLast,
+  redoTurnId,
   engine,
   unreadDividerId,
   unreadDividerFading,
@@ -562,6 +563,7 @@ const MessagesList = memo(function MessagesList({
   onCancelEdit,
   onSubmitEdit,
   onRegenerate,
+  onRedoStep,
   onReply,
 }: {
   messages: Message[];
@@ -577,6 +579,8 @@ const MessagesList = memo(function MessagesList({
   lastBotTextId: string | undefined;
   emergingId?: string | null;
   canRetryLast: boolean;
+  /** The latest step, when its request is the person's latest: Redo this step reruns it from its files. */
+  redoTurnId: string | undefined;
   engine: InstanceInfo | undefined;
   unreadDividerId: string | null;
   unreadDividerFading: boolean;
@@ -584,6 +588,7 @@ const MessagesList = memo(function MessagesList({
   onCancelEdit: () => void;
   onSubmitEdit: (id: string, text: string) => void;
   onRegenerate: () => void;
+  onRedoStep: () => void;
   onReply: (message: Message) => void;
 }) {
   const { botId, threadId, botName, botColor, bots, hasMore, focus, showToolCalls, locale, dispatch, canReact, simple = false } = useChatRows(), busy = use(ChatBusyContext);
@@ -673,7 +678,7 @@ const MessagesList = memo(function MessagesList({
               return <ActivityChip message={m} place={place} subagents={subagentsFor(m)} />;
             }
             case "digest": case "subagent":
-              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} canPutBack={canReact} /> : null;
+              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} canPutBack={canReact} onRedo={canRetryLast && m.turnId === redoTurnId ? onRedoStep : undefined} /> : null;
             case "compaction":
               return <CompactionChip message={m} onNewChat={m.id === lookups.newChatHintId && canReact ? () => dispatch({ type: "newTask", botId }) : undefined} />;
             case "screen":
@@ -881,6 +886,15 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: lastUserMessage.id, text: lastUserMessage.text });
     }
   }, [lastUserMessage, bot.busy, bot.id, bot.threadId, dispatch]);
+  const redoTurnId = useMemo(() => {
+    const step = messages.findLast((message) => message.kind === "digest");
+    return step?.requestMessageId && step.requestMessageId === lastUserMessage?.id ? step.turnId : undefined;
+  }, [messages, lastUserMessage]);
+  const redoStep = useCallback(() => {
+    if (redoTurnId && lastUserMessage?.text && !bot.busy) {
+      dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId: lastUserMessage.id, text: lastUserMessage.text, redoTurnId });
+    }
+  }, [redoTurnId, lastUserMessage, bot.busy, bot.id, bot.threadId, dispatch]);
 
   const currentLink = profile.tasks?.find((task) => task.threadId === bot.threadId)?.link;
   const threadLink = useMemo(() => mayWrite
@@ -1045,6 +1059,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               lastBotTextId={lastBotTextId}
               emergingId={popping}
               canRetryLast={!bot.busy && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
+              redoTurnId={redoTurnId}
               engine={state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId)}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}
@@ -1052,6 +1067,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onCancelEdit={cancelEdit}
               onSubmitEdit={submitEdit}
               onRegenerate={regenerate}
+              onRedoStep={redoStep}
               onReply={selectReply}
             />
           </TranscriptImageQueueProvider></PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>

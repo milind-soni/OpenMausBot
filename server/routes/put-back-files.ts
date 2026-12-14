@@ -34,3 +34,11 @@ export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patch
     }
   };
 }
+
+/** Redo a step: only the latest step on the path, rerun from its own request. Whether its files go back first; null when it is not that step. */
+export function redoStep(store: Pick<Store, "activePath">, bot: BotRecord, turnId: string, requestId: string): { putBack: boolean } | null {
+  const step = store.activePath(bot.threadId).findLast((msg) => msg.kind === "digest");
+  if (!step?.digest || step.turnId !== turnId || step.requestMessageId !== requestId || step.digest.botId !== bot.id) return null;
+  const files = step.digest.files;
+  return { putBack: Boolean(files?.kept && !files.truncated && !files.putBack) };
+}

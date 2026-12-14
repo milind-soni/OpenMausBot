@@ -59,6 +59,7 @@ export const USER_ERROR = {
   "serverError.model.accountUpdating": "this provider account is being updated — try again shortly",
   "serverError.chat.busyEdit": "the thread is working — stop it before editing",
   "serverError.chat.busyVersion": "the thread is working — stop it before switching versions",
+  "serverError.chat.notLatestStep": "only the latest step can be redone",
   "serverError.files.botBusy": "a bot is working — wait for it to finish before putting files back",
   "serverError.files.notKept": "this turn's files were not kept",
   "serverError.files.alreadyPutBack": "these files are already put back",
