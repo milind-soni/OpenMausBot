@@ -19,6 +19,8 @@ export interface PlanWindow {
   remainingPercent: number | null;
   usedPercent: number | null;
   resetsAt: string | null;
+  /** Whose allowance this window is when it is not the whole account's: the name of the Antigravity model group it came from. */
+  meter?: string;
 }
 
 /** Money in the provider's minor units: 4631 with exponent 2 is 46.31. */
@@ -218,11 +220,13 @@ export function parseAntigravityUsage(body: unknown): PlanWindows {
   let fiveHour = closedWindow(), weekly = closedWindow();
   const models: PlanModelUsage[] = [];
   for (const group of groups.map(asRecord)) {
+    const name = typeof group?.name === "string" ? group.name : "Antigravity";
     const windows: PlanExtra[] = [];
     for (const bucket of Array.isArray(group?.buckets) ? group.buckets.map(asRecord) : []) {
       const left = finiteNumber(bucket?.remaining_fraction);
       if (left == null || (bucket?.window !== "5h" && bucket?.window !== "weekly")) continue;
-      const window = openWindow(100 - left * 100, isoOrNull(bucket.reset_time));
+      // Each headline window is the tightest group's, so it carries that group's name.
+      const window = { ...openWindow(100 - left * 100, isoOrNull(bucket.reset_time)), meter: name };
       if (bucket.window === "5h") {
         if (!fiveHour.available || window.usedPercent! > fiveHour.usedPercent!) fiveHour = window;
         windows.push(extraLine("5-hour", window));
@@ -231,7 +235,7 @@ export function parseAntigravityUsage(body: unknown): PlanWindows {
         windows.push(extraLine("Weekly", window));
       }
     }
-    if (windows.length) models.push({ name: typeof group?.name === "string" ? group.name : "Antigravity", windows });
+    if (windows.length) models.push({ name, windows });
   }
   return { plan: null, fiveHour, weekly, extra: [], models: models.length > 1 ? models : [] };
 }

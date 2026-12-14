@@ -209,6 +209,14 @@ describe("the bars", () => {
     expect(limits.usageRows({ ...claude(0), usedPercent: null })).toEqual([]);
   });
 
+  it("keep each window's own allowance when Antigravity's windows come from different model groups", () => {
+    const antigravity = windows(90, 60, { driver: "antigravity", meter: "Other Models", windows: [
+      { window: "5-hour", usedPercent: 90, resetsAt: RESET, meter: "Other Models" }, { window: "weekly", usedPercent: 60, resetsAt: MONDAY, meter: "Gemini Models" },
+    ] });
+    expect(limits.usageRows(antigravity).map((row) => row.meter)).toEqual(["Other Models", "Gemini Models"]);
+    expect(limits.usageRows(antigravity).map((row) => limits.windowLabel(row.window, row.meter ?? antigravity.meter))).toEqual(["Other Models 5-hour", "Gemini Models weekly"]);
+  });
+
   it("put a blocked engine's deciding window at its limit until the engine's own reset", () => {
     const refused = windows(70, 20, { blocked: true, usedPercent: 100, resetsAt: RESET + HOUR });
     expect(limits.usageRows(refused)).toEqual([
