@@ -57,16 +57,6 @@ spec:
                 path: client-cert.pem
                 mode: 0440
         {{- end }}
-        {{- if .Values.wonderworkBroker.enabled }}
-        - name: wonderwork-broker-ca
-          configMap:
-            name: {{ .Values.wonderworkBroker.caConfigMapName }}
-            defaultMode: 0444
-            items:
-              - key: {{ .Values.wonderworkBroker.caConfigMapKey }}
-                path: ca.crt
-                mode: 0444
-        {{- end }}
       containers:
         - name: {{ include "openmausbot.harnessContainerName" . }}
           image: "{{ include "openmausbot.imageRef" . }}"
@@ -112,8 +102,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.wonderworkBroker.serviceSecretName }}
                   key: {{ .Values.wonderworkBroker.serviceSecretKey }}
-            - name: NODE_EXTRA_CA_CERTS
-              value: /var/run/secrets/openmausbot/wonderwork/ca.crt
             {{- end }}
             {{- if .Values.computerProvider.enabled }}
             - name: OMB_COMPUTER_PROVIDER
@@ -138,11 +126,6 @@ spec:
             {{- if .Values.entraOidc.enabled }}
             - name: entra-oidc-client
               mountPath: /var/run/secrets/openmausbot/entra
-              readOnly: true
-            {{- end }}
-            {{- if .Values.wonderworkBroker.enabled }}
-            - name: wonderwork-broker-ca
-              mountPath: /var/run/secrets/openmausbot/wonderwork
               readOnly: true
             {{- end }}
           livenessProbe:
