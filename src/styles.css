@@ -2110,7 +2110,7 @@ body {
     min-height: 40px;
   }
   [data-settings-look] .ui-icon-button { min-width: 40px; }
-  [data-settings-look] [data-settings-segmented] { height: 44px; }
+  [data-settings-look] [data-settings-segmented] { min-height: 44px; }
   [data-settings-look] [data-switch]::before {
     content: "";
     position: absolute;

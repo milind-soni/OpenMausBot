@@ -17,7 +17,6 @@ const press = (key: string, options: KeyboardEventInit = {}) => {
 
 beforeEach(() => {
   close.mockClear();
-  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
   opener = document.createElement("button");
   document.body.append(opener);
   opener.focus();
@@ -38,7 +37,6 @@ beforeEach(() => {
 afterEach(() => {
   flushSync(() => root.unmount());
   document.body.innerHTML = "";
-  vi.restoreAllMocks();
 });
 
 it("wraps focus past untabbable and inert controls and restores its opener", () => {

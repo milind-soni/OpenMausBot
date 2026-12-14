@@ -1,25 +1,25 @@
 # Search and Settings UI review
 
-Verified on 13 December 2026 with disposable `control-omb ui launch` homes,
+Verified on 14 December 2026 with disposable `control-omb ui launch` homes,
 the fake engine, and synthetic conversations and members. The baseline images
-use main at `8c238dc5d4`. No live application data was read or changed.
+use main at `d2cec94468`. No live application data was read or changed.
 
 ## What was exercised
 
-- Command palette above Settings; keyboard focus containment and return;
-  result navigation; loading, failure, and retry without losing the query.
-- Conversation search at desktop and narrow widths; disabled navigation
-  during a new search; stale responses; failure/retry; Escape from controls.
+- Command palette above Settings, keyboard focus containment and return,
+  result navigation, loading, failure, and retry without losing the query.
+- Conversation search at desktop and narrow widths, disabled navigation
+  during a new search, stale responses, retry, and Escape from controls.
 - Settings search, including provider-key results, Home/End, clearing and
-  focus return; text composition; Escape in nested dropdowns and dialogs.
-- Simple mode: Appearance, browser, Features, AI, Devices, Spending,
+  focus return, text composition, and Escape in nested dropdowns and dialogs.
+- In simple mode we checked Appearance, browser, Features, AI, Devices, Spending,
   Import & export, populated People, and Privacy, in both reference skins.
-- Advanced mode: General, AI, Devices, and Privacy. RTL layout: mirrored
+- In Advanced mode we checked General, AI, Devices, and Privacy. We checked RTL
   navigation, close button, row controls, switches, and dropdown chevrons.
 - The earlier review also covered chat/composer, sidebar, bot library,
   Inbox, Automations, Published apps, settings overview, Vault, and account.
 
-The Settings matrix contains **54 views**: nine pages × Midnight/Daylight ×
+The Settings matrix covers **54 views** across nine pages × Midnight/Daylight ×
 1440×900, 390×844, and 320×844. The narrow views use Chromium coarse-pointer
 emulation. Every measured page fits its document and content pane without
 horizontal scrolling. Measured Settings buttons, select triggers, and
@@ -38,26 +38,29 @@ node --experimental-strip-types scripts/control-omb.ts ui launch
 
 Use the printed handle for the `ui` commands documented in
 [the UI verification guide](../../chat-ui.md). Open Settings through the account
-menu. Visit the pages above; repeat in Midnight and Daylight at each width.
+menu. Visit the pages above and repeat in Midnight and Daylight at each width.
 Use a disposable People list containing `alexandra.longname@example.test`,
 `sam@example.test`, and `@design-team.example.test` to check row alignment,
-truncation, and stacked details. Never seed a live server.
+wrapping, and stacked details. Never seed a live server.
 
-1. Search Settings for OpenAI. Arrow Down enters results; arrows, Home and
-   End include provider-key matches. Clear search returns focus to the field.
+1. Search Settings for OpenAI. Arrow Down enters results. Arrows, Home and
+   End include provider-key matches. Clearing search returns focus to the field.
+   At 320px, press Enter on a search, then Back. The query and the selected
+   result should still be present, with focus on that result.
 2. Composition keys neither navigate results nor close Settings. A normal
    Escape clears a nonempty search before closing Settings.
 3. Open the Chat text size dropdown. Escape dismisses it while Settings
    remains open. Open Cmd/Ctrl+K above Settings and repeat.
-4. Tab through segmented choices: one Tab stop per group, arrows change the
+4. Tab through segmented choices. Expect one Tab stop per group, arrows change the
    choice, Home/End select the ends, and horizontal arrows mirror in RTL.
 5. In People, check labels, aligned desktop columns, narrow stacked details,
-   complete-name tooltips, and invitation actions that remain together.
+   and readable addresses. Open the menu for Sam, select the invite link,
+   and verify that the link identifies Sam.
 6. On touch, check actual coarse-pointer emulation, not viewport width alone.
    Verify 40px controls and no horizontal document or pane overflow.
 7. In conversation search, start one query, delay its response, and replace
    it. Old results must not become navigable. Fail a search request in the
-   disposable page, then retry; the query should remain and results recover.
+   disposable page, then retry. The query should remain and results recover.
 
 Stop the foreground launcher with Ctrl-C to remove its own temporary data.
 

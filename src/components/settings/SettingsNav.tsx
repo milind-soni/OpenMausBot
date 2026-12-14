@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, ChevronRight, ChevronsUpDown, Laptop, Search, UserRound, X } from "lucide-react";
+import { ArrowUpRight, ChevronRight, ChevronsUpDown, KeyRound, Laptop, Search, UserRound, X } from "lucide-react";
 import { cloudColor } from "@/lib/cloud-look";
 import { placeInitials } from "@/lib/places";
 import { cn } from "@/lib/cn";
@@ -24,7 +24,7 @@ import { keySection, type KeyEntry } from "../keys/key-catalog";
 import { HELP_CENTER_URL, desktopAppVersion } from "@/lib/app-links";
 import { preloadSettingsPage } from "./pages/SettingsPageBody";
 
-export const NAV_ITEM = "relative flex h-8 touch:h-10 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg px-[9px] py-[7px] text-start text-[13px] leading-5 text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
+export const NAV_ITEM = "relative flex h-8 touch:h-10 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-start text-[13px] leading-5 text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 
 /** A place's badge as its rail circle draws it; with no colour of its own (This computer, or a Cloud in a browser) it is a
  * quiet filled tile with an edge, so it never vanishes on the sheet. */
@@ -162,7 +162,7 @@ export interface NavProps {
   onAdvanced?: (on: boolean) => void;
 }
 
-export function SettingsSearchField({ query, onQuery, onClose, onFirst }: { query: string; onQuery: (query: string) => void; onClose: () => void; onFirst: () => void }) {
+export function SettingsSearchField({ query, onQuery, onClose, onFirst }: { query: string; onQuery: (query: string) => void; onClose: () => void; onFirst: (activate: boolean) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <div className="flex h-8 touch:h-10 shrink-0 items-center gap-2 rounded-lg border-[0.5px] border-(--settings-edge) ps-2 pe-0 focus-within:border-focus focus-within:ring-1 focus-within:ring-focus">
@@ -176,7 +176,11 @@ export function SettingsSearchField({ query, onQuery, onClose, onFirst }: { quer
         onChange={(event) => onQuery(event.target.value)}
         onKeyDown={(event) => {
           if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
-          if (event.key === "ArrowDown") { event.preventDefault(); onFirst(); return; }
+          if (event.key === "ArrowDown" || (event.key === "Enter" && query.trim())) {
+            event.preventDefault();
+            onFirst(event.key === "Enter");
+            return;
+          }
           if (event.key !== "Escape") return;
           event.preventDefault();
           event.stopPropagation();
@@ -204,8 +208,12 @@ function moveFocus(event: ReactKeyboardEvent<HTMLElement>) {
   if (imeComposing(event.nativeEvent) || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>(NAV_BUTTONS)];
   const at = items.indexOf(document.activeElement as HTMLElement);
-  if (at < 0 && event.key !== "Home" && event.key !== "End") return;
+  if (at < 0) return;
   event.preventDefault();
+  if (at === 0 && event.key === "ArrowUp") {
+    event.currentTarget.closest("nav")?.querySelector<HTMLInputElement>("[data-settings-search]")?.focus();
+    return;
+  }
   const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : event.key === "ArrowDown" ? Math.min(items.length - 1, at + 1) : Math.max(0, at - 1);
   items[next]?.focus();
 }
@@ -231,7 +239,11 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
     <nav aria-label={t("settings.title")} className={cn("flex min-h-0 flex-col", narrow ? "flex-1" : "w-[220px] shrink-0 shadow-[inset_-0.5px_0_0_var(--settings-edge)] rtl:shadow-[inset_0.5px_0_0_var(--settings-edge)]")}>
       <div className={cn("shrink-0", narrow ? "px-4 pb-2" : "p-3 pb-0")}>
         <SettingsSearchField query={query} onQuery={onQuery} onClose={onClose}
-          onFirst={() => listRef.current?.querySelector<HTMLElement>(NAV_BUTTONS)?.focus()} />
+          onFirst={(activate) => {
+            const first = listRef.current?.querySelector<HTMLButtonElement>(NAV_BUTTONS);
+            if (activate) first?.click();
+            else first?.focus();
+          }} />
       </div>
       <div ref={listRef} onKeyDown={moveFocus} className={cn("settings-scroll flex min-h-0 flex-1 flex-col overflow-y-auto", narrow ? "px-2 pb-4 pt-1" : "px-3 pb-3 pt-3")}>
         {searching ? <SearchResults ctx={ctx} place={place} hits={hits} keyHits={keyHits} onKey={onKey} query={query} onHit={onHit} /> : OWNERS.map((owner, index) => {
@@ -310,7 +322,7 @@ function SearchResults({ ctx, place, hits, keyHits, onKey, query, onHit }: {
   const elsewhere = hits.filter((hit) => hit.elsewhere).slice(0, 8);
   if (here.length === 0 && elsewhere.length === 0 && keyHits.length === 0) {
     return (
-      <div data-settings-no-match="" className="flex flex-col items-center gap-1 px-2 py-6 text-center">
+      <div role="status" data-settings-no-match="" className="flex min-w-0 [overflow-wrap:anywhere] flex-col items-center gap-1 px-2 py-6 text-center">
         <p className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.noMatch", { query: query.trim() })}</p>
         <a href={HELP_CENTER_URL} target="_blank" rel="noreferrer" className="text-[12px] leading-4 text-accent-text hover:underline">{t("settings.search.helpCenter")}</a>
       </div>
@@ -321,9 +333,13 @@ function SearchResults({ ctx, place, hits, keyHits, onKey, query, onHit }: {
       {here.map((hit) => <HitRow key={`h:${hit.entry.id}`} ctx={ctx} place={place} hit={hit} query={query} onHit={onHit} />)}
       {keyHits.map((entry) => (
         <button key={`k:${entry.id}`} type="button" data-settings-key-result={entry.id} onClick={() => onKey(entry)}
-          className="flex w-full cursor-pointer flex-col rounded-lg px-2 py-1.5 text-start hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
-          <span className="truncate text-[13px] leading-5 text-ink">{highlight(t(entry.labelKey), query)}</span>
-          <span className="truncate text-[12px] leading-4 text-ink-secondary">{[place.name, t("settings.group.ai"), t(keySection(entry).titleKey)].join(" › ")}</span>
+          title={[t(entry.labelKey), place.name, t("settings.group.ai"), t(keySection(entry).titleKey)].join(" › ")}
+          className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-start touch:min-h-10 hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+          <span className="flex h-5 w-6 shrink-0 items-center justify-center text-ink-secondary"><KeyRound size={16} aria-hidden="true" /></span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="line-clamp-2 text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">{highlight(t(entry.labelKey), query)}</span>
+            <span className="truncate text-[12px] leading-4 text-ink-secondary">{[t("settings.group.ai"), t(keySection(entry).titleKey)].join(" › ")}</span>
+          </span>
         </button>
       ))}
       {elsewhere.length > 0 && (
@@ -361,7 +377,7 @@ function HitRow({ ctx, place, hit, query, onHit }: { ctx: SettingsContext; place
   // first so the page name always shows, and the Advanced tag follows it. The full path is the row's tooltip.
   return (
     <button type="button" data-settings-hit={entry.id} onClick={() => onHit(hit)} title={full ? `${label} · ${full}` : label}
-      className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-start hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+      className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-start touch:min-h-10 hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
       <span className="flex h-5 w-6 shrink-0 items-center justify-center text-ink-secondary">{Icon && <Icon size={16} aria-hidden="true" />}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span data-settings-hit-title="" className="line-clamp-2 text-[13px] leading-5 text-ink [overflow-wrap:anywhere]">{highlight(label, query)}</span>

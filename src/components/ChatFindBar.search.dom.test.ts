@@ -66,7 +66,9 @@ it("keeps the query after failure and retries in place", async () => {
   expect(host.textContent).not.toContain("No results");
   expect(next().disabled).toBe(true);
   const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+  retry.focus();
   await act(async () => retry.click());
+  expect(document.activeElement).toBe(host.querySelector("input"));
   await act(async () => { await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledTimes(2)); });
   expect(host.querySelector("input")!.value).toBe("match");
   expect(host.textContent).not.toContain("Search didn't work");

@@ -24,7 +24,7 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (document.activeElement !== inputRef.current && document.activeElement instanceof HTMLElement) returnFocusRef.current = document.activeElement;
     inputRef.current?.focus();
     inputRef.current?.select();
   }, []);
@@ -114,23 +114,18 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                close();
-              } else if (event.key === "Enter") {
+              if (event.key === "Enter" && !imeComposing(event.nativeEvent)) {
                 event.preventDefault();
                 move(event.shiftKey ? -1 : 1);
               }
             }}
             placeholder={t("chat.find.placeholder")}
             aria-label={t("chat.find.placeholder")}
-            className="h-8 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary"
+            className="h-8 touch:h-10 min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary"
           />
         </div>
-        <div className="ms-auto flex shrink-0 items-center gap-1">
-          <span role="status" aria-atomic="true" className="min-w-[58px] px-1 text-end text-[12px] tabular-nums text-ink-secondary">
+        <div className="ms-auto flex min-w-0 max-w-full items-center gap-1">
+          <span role="status" aria-atomic="true" className="min-w-0 px-1 text-end [overflow-wrap:anywhere] sm:min-w-[58px] text-[12px] tabular-nums text-ink-secondary">
             {loading
               ? t("chat.find.searching")
               : query.trim() && !failed
@@ -172,7 +167,7 @@ export function ChatFindBar({ threadId, onClose, inForkPanel = false }: { thread
       </div>
       {failed && <div role="status" className="flex flex-wrap items-center gap-2 px-2 pt-2 text-[13px] text-danger">
         <span>{t("chat.find.failed")}</span>
-        <button type="button" className="ui-button ui-button-sm" onClick={() => setRetry((value) => value + 1)}>{t("common.tryAgain")}</button>
+        <button type="button" className="ui-button ui-button-sm" onClick={() => { inputRef.current?.focus(); setRetry((value) => value + 1); }}>{t("common.tryAgain")}</button>
       </div>}
     </div>
   );

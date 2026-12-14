@@ -1,4 +1,6 @@
 {
+  "narrowBack": true,
+  "memberLink": true,
   "searchArrows": true,
   "keyResults": true,
   "clearReturnsFocus": true,

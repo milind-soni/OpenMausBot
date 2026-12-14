@@ -40,6 +40,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
   const [messageHits, setMessageHits] = useState<SearchHit[]>([]);
   const [cursor, setCursor] = useState(0);
   const listId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [searching, setSearching] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -47,7 +48,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey && !e.altKey) {
+      if (!e.defaultPrevented && !imeComposing(e) && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.shiftKey && !e.altKey) {
         e.preventDefault();
         setOpen((o) => !o);
       }
@@ -173,6 +174,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
       aria-selected={index === selected}
       tabIndex={-1}
       ref={index === selected ? selectedRef : undefined}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={onPick}
       // mousemove, not mouseenter: rows shifting under a resting pointer must not steal the keyboard selection.
       onMouseMove={() => setCursor(index)}
@@ -197,6 +199,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
           <div className="flex items-center gap-3 border-b border-hairline/40 px-4 py-2 focus-within:border-focus">
             <Search size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
             <input
+              ref={inputRef}
               role="combobox"
               dir="auto"
               autoComplete="off"
@@ -218,21 +221,9 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-            <div role="status" aria-atomic="true">
-              {searching && <div className="px-3 py-2 text-[13px] text-ink-secondary">{t("chat.find.searching")}</div>}
-              {searchFailed && <div className="flex items-center justify-between gap-3 px-3 py-2 text-[13px] text-danger">
-                <span>{t("chat.find.failed")}</span>
-                <button type="button" className="ui-button ui-button-sm shrink-0" onClick={() => setRetry((value) => value + 1)}>{t("common.tryAgain")}</button>
-              </div>}
-              {entries.length === 0 && !searching && !searchFailed && (
-                <div className="px-3 py-6 text-center text-[13px] text-ink-secondary">
-                  {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
-                </div>
-              )}
-            </div>
             <div id={listId} role="listbox" aria-label={t("palette.label")} aria-busy={searching}>
               {bots.length > 0 && (
-                <div className="px-3 pb-1 pt-1.5 text-[12px] font-medium text-ink-tertiary">
+                <div aria-hidden="true" className="px-3 pb-1 pt-1.5 text-[12px] font-medium text-ink-tertiary">
                   {t("palette.bots")}
                 </div>
               )}
@@ -251,7 +242,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
                 ),
               )}
               {rooms.length > 0 && (
-                <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
+                <div aria-hidden="true" className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
                   {t("palette.groups")}
                 </div>
               )}
@@ -262,12 +253,12 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
                   () => void activate({ kind: "room", group }),
                   <>
                     <Users size={16} className="mx-[3px] shrink-0 text-ink-secondary" />
-                    <span className="truncate text-[14px] text-ink">{groupDisplayName(group)}</span>
+                    <span title={groupDisplayName(group)} className="truncate text-[14px] text-ink">{groupDisplayName(group)}</span>
                   </>,
                 ),
               )}
               {(skillsCommand || themeCommand) && (
-                <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
+                <div aria-hidden="true" className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
                   {t("palette.commands")}
                 </div>
               )}
@@ -292,7 +283,7 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
                   </>,
                 )}
               {q && messageHits.length > 0 && (
-                <div className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
+                <div aria-hidden="true" className="px-3 pb-1 pt-2 text-[12px] font-medium text-ink-tertiary">
                   {t("palette.messages")}
                 </div>
               )}
@@ -308,8 +299,8 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
                     <>
                       <span className="flex items-center gap-2 truncate text-[13px] font-medium text-ink">
                         <MessageSquare size={13} className="shrink-0 text-ink-secondary" />
-                        {hit.name}
-                        {hit.task ? <span className="font-normal text-ink-secondary"> · {hit.task}</span> : null}
+                        <span className="truncate" title={hit.name}>{hit.name}</span>
+                        {hit.task ? <span className="truncate font-normal text-ink-secondary" title={hit.task}>· {hit.task}</span> : null}
                       </span>
                       <span dir="auto" className="line-clamp-2 break-words text-[13px] text-ink-secondary">
                         {before}<mark className="rounded-sm bg-accent/25 px-0.5 text-ink">{match}</mark>{after}
@@ -318,6 +309,18 @@ export const CommandPalette = memo(function CommandPalette({ onOpenChange }: { o
                     true,
                   );
                 })}
+            </div>
+            <div role="status" aria-atomic="true">
+              {searching && <div className="px-3 py-2 text-[13px] text-ink-secondary">{t("chat.find.searching")}</div>}
+              {searchFailed && <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-[13px] text-danger">
+                <span>{t("chat.find.failed")}</span>
+                <button type="button" className="ui-button ui-button-sm shrink-0" onClick={() => { inputRef.current?.focus(); setRetry((value) => value + 1); }}>{t("common.tryAgain")}</button>
+              </div>}
+              {entries.length === 0 && !searching && !searchFailed && (
+                <div className="px-3 py-6 text-center [overflow-wrap:anywhere] text-[13px] text-ink-secondary">
+                  {q ? t("sidebar.noMatch", { query }) : t("palette.empty")}
+                </div>
+              )}
             </div>
           </div>
         </PaletteDialog>
@@ -331,7 +334,6 @@ function PaletteDialog({ onClose, children }: { onClose: () => void; children: R
   useModalDialog(dialog, onClose);
   useEffect(() => { dialog.current?.querySelector("input")?.focus(); }, []);
   return <div ref={dialog} tabIndex={-1} role="dialog" data-look="dialog" aria-modal="true" aria-label={t("palette.label")}
-    onKeyDownCapture={(event) => { if (imeComposing(event.nativeEvent)) event.stopPropagation(); }}
     className="popover-surface flex max-h-[min(480px,75dvh)] w-full max-w-[560px] flex-col overflow-hidden rounded-xl">
     {children}
   </div>;
