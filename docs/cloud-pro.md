@@ -879,14 +879,19 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   apps and screen or a terminal, when it was last online (written at most once
   a minute) and last used (a page opened through its internet connection
   counts, at most once a minute), whether it stopped lending (paused there,
-  signed out of MausBot Cloud, or the paired session that lent it ended, as
-  Remove in Devices or removing the server in the desktop app ends it), and
-  that session's id. Never a folder name or path, a secret or anything a job
-  carried; kept 90 days. Devices offers **Remove** for a lent computer that is
-  away (`POST /api/shared-computers/:id/forget`): its record is forgotten and
-  the paired session it lent with ends, so a desktop that was only asleep
-  must pair again to lend again. One online still lends; turning lending off
-  on it stops that.
+  signed out of MausBot Cloud, or the paired session that lent it ended: Remove
+  in Devices or removing the server in the desktop app; another live session of
+  the person still serving it keeps it lent), and that session's id. Never a
+  folder name or path, a secret or anything a job carried; kept 90 days.
+  Devices offers **Remove** for a lent computer that is away
+  (`POST /api/shared-computers/:id/forget`). The paired session it lent with
+  ends first, then its record is forgotten; a failure at either step answers
+  500 and keeps the record, so Remove can be tried again. A desktop that was
+  only asleep then pairs before it lends here. Two cases keep no session to
+  end: a record saved before sessions were recorded, and a computer lent with
+  the very session asking for the removal; their desktop can lend here again
+  without pairing. One online still lends; turning lending off on it stops
+  that.
 - **What bots are told.** `list_shared_computers` lists online computers with
   their `device` ("PC", "Mac" or "computer"). When none is online it adds
   `offline` and a `say` sentence naming the computer, its kind and when it was

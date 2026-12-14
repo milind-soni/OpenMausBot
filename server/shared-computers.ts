@@ -458,23 +458,33 @@ export class SharedComputers {
       this.drop(key, entry, "Computer disconnected. An in-flight action may have completed; inspect before retrying.");
       changed = true;
     }
-    if (this.lent?.sessionEnded(session)) changed = true;
+    const survivor = (person: string, id: string) => [...this.computers.values()]
+      .find(entry => entry.owner.person === person && entry.registration.id === id && this.sessionLive(entry.owner.session))?.owner.session;
+    if (this.lent?.stopEnded(ended => ended === session, survivor)) changed = true;
     if (changed) this.changed();
   }
-  /** The person removes a computer they lent that is away: it is no longer listed, nor offered to their bots. One online
-   * now still lends; turning lending off on it is how that stops. `sessions`: the paired sessions it lent with, which the
-   * caller ends, so a desktop that is merely asleep doesn't connect again on waking. */
-  forget(principal: string | null, id: string): { sessions: string[] } | "online" | "unknown" {
+  /** Before the person removes a computer they lent: refused while it is online (it still lends; turning lending off on it
+   * is how that stops), else the paired sessions it lent with, which the caller ends first so a desktop that is merely
+   * asleep doesn't connect again on waking. Changes nothing, so a removal that fails part way can be retried. */
+  lenders(principal: string | null, id: string): { sessions: string[] } | "online" | "unknown" {
+    if (!principal) return "unknown";
+    const live = [...this.computers.values()].filter(entry => entry.owner.person === principal && entry.registration.id === id);
+    if (live.some(entry => this.online(entry))) return "online";
+    const record = this.lent?.list(principal).find(candidate => candidate.id === id);
+    if (!live.length && !record) return "unknown";
+    return { sessions: [...new Set([...live.map(entry => entry.owner.session), ...(record?.session ? [record.session] : [])])] };
+  }
+  /** The person removes a computer they lent that is away: it is no longer listed, nor offered to their bots. "failed": the
+   * removal could not be saved, so the record is kept and a retry works. */
+  forget(principal: string | null, id: string): "forgotten" | "unknown" | "failed" {
     if (!principal) return "unknown";
     const live = [...this.computers.entries()].filter(([, entry]) => entry.owner.person === principal && entry.registration.id === id);
-    if (live.some(([, entry]) => this.online(entry))) return "online";
-    const recorded = this.lent?.list(principal).find(record => record.id === id)?.session;
-    const sessions = [...new Set([...live.map(([, entry]) => entry.owner.session), ...(recorded ? [recorded] : [])])];
+    const outcome = this.lent?.forget(principal, id) ?? "unknown";
+    if (outcome === "failed") return outcome;
     for (const [key, entry] of live) this.drop(key, entry, "This computer was removed. An in-flight action may have completed; inspect before retrying.");
-    const forgotten = this.lent?.forget(principal, id) ?? false;
-    if (!live.length && !forgotten) return "unknown";
+    if (!live.length && outcome === "unknown") return "unknown";
     this.changed();
-    return { sessions };
+    return "forgotten";
   }
   private drop(key: string, entry: Computer, why: string) {
     this.computers.delete(key); entry.wake?.(); this.links?.drop(key);

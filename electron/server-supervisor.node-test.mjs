@@ -357,6 +357,7 @@ function runForget(state) {
     desktopDataDir: () => "/Users/me/.openmausbot",
     slog: () => {},
     session: { defaultSession: { fetch: async () => { order.push("logout"); return { ok: true }; }, clearStorageData: async () => {} } },
+    setTimeout,
     nativeT: englishText.t,
   };
   const context = vm.createContext(ctx); withPlacePage(context);

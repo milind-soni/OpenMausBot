@@ -206,7 +206,7 @@ describe("the device list", () => {
     const lentRemove = { type: "remove" as const, source: { type: "lent" as const, id: "away" } };
     const sessionRemove = { type: "remove" as const, source: { type: "session" as const, id: "s1" } };
     const laptop = { kind: "laptop", actions: [lentRemove, sessionRemove] } as unknown as Device;
-    expect(removeSources(laptop, lentRemove)).toEqual([sessionRemove.source, lentRemove.source]);
+    expect(removeSources(laptop, lentRemove)).toEqual([lentRemove.source, sessionRemove.source]);
     expect(removeSources(laptop, sessionRemove)).toEqual([sessionRemove.source]);
     const alone = { kind: "laptop", actions: [lentRemove] } as unknown as Device;
     expect(removeSources(alone, lentRemove)).toEqual([lentRemove.source]);

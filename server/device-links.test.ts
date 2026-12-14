@@ -2,6 +2,9 @@
 // My Cloud's DeviceLinks, and the computer's own link client with its own check on each connection.
 import { randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as tcpConnect, createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +27,9 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 async function cloud(options: { sleeping?: () => boolean; sleep?: AbortController } = {}) {
   const live = new Set(["owner", "other"]);
   const links = new DeviceLinks({ pingMs: 100 });
-  const lent = new LentComputers(`/nonexistent-${randomUUID()}/lent-computers.json`);
+  const dir = mkdtempSync(join(tmpdir(), "omb-device-links-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const lent = new LentComputers(join(dir, "lent-computers.json"));
   const computers = new SharedComputers((id) => live.has(id), lent, links);
   const upgrades = createUpgrades();
   const sleep = options.sleep ?? new AbortController();

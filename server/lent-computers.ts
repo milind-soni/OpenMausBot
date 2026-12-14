@@ -57,11 +57,12 @@ export class LentComputers {
     }
   }
 
-  private save(): void {
+  /** Whether the record reached the disk: lending itself goes on without it, but a removal the person asked for must not. */
+  private save(): boolean {
     const cutoff = this.now() - KEEP_MS;
     this.computers = this.computers.filter((computer) => computer.lastSeenAt >= cutoff);
-    try { writeFileAtomic(this.file, `${JSON.stringify({ version: 1, computers: this.computers })}\n`, { mode: 0o600 }); }
-    catch (error) { console.warn(`lending: could not save the record of lent computers: ${error instanceof Error ? error.message : String(error)}`); }
+    try { writeFileAtomic(this.file, `${JSON.stringify({ version: 1, computers: this.computers })}\n`, { mode: 0o600 }); return true; }
+    catch (error) { console.warn(`lending: could not save the record of lent computers: ${error instanceof Error ? error.message : String(error)}`); return false; }
   }
 
   private find(person: string, id: string): LentComputer | undefined {
@@ -127,28 +128,31 @@ export class LentComputers {
     this.save();
   }
 
-  /** The session that lent these computers ended (removed in Devices, signed out, its copy of MausBot removed): they can
-   * no longer lend here, whether or not their desktop said goodbye first. Whether any record changed. */
-  sessionEnded(session: string): boolean {
+  /** Sessions that ended (removed in Devices, signed out, its copy of MausBot removed): what they lent can no longer lend
+   * here, whether or not their desktop said goodbye first. A computer another live session of the same person still
+   * serves (`survivor`) stays lent, now under that session. Whether any record changed. */
+  stopEnded(ended: (session: string) => boolean, survivor: (person: string, id: string) => string | undefined = () => undefined): boolean {
     const at = this.now();
     let changed = false;
     for (const computer of this.computers) {
-      if (computer.session !== session || computer.stoppedAt !== null) continue;
-      computer.stoppedAt = computer.lastSeenAt = at;
+      if (computer.session === undefined || computer.stoppedAt !== null || !ended(computer.session)) continue;
+      const other = survivor(computer.person, computer.id);
+      if (other) computer.session = other;
+      else computer.stoppedAt = computer.lastSeenAt = at;
       changed = true;
     }
     if (changed) this.save();
     return changed;
   }
 
-  /** Its owner removed it: nothing about it is kept. Whether there was a record. */
-  forget(person: string, id: string): boolean {
-    const before = this.computers.length;
-    this.computers = this.computers.filter((computer) => computer.person !== person || computer.id !== id);
-    if (this.computers.length === before) return false;
+  /** Its owner removed it: nothing about it is kept. "failed": it could not be saved, so it is kept and a retry works. */
+  forget(person: string, id: string): "forgotten" | "unknown" | "failed" {
+    const kept = this.computers;
+    this.computers = kept.filter((computer) => computer.person !== person || computer.id !== id);
+    if (this.computers.length === kept.length) return "unknown";
+    if (!this.save()) { this.computers = kept; return "failed"; }
     this.written.delete(`${person}\n${id}`);
-    this.save();
-    return true;
+    return "forgotten";
   }
 
   /** Anyone's computer is still lent (online or away). */

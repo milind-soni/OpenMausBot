@@ -1858,7 +1858,7 @@ async function forgetEnvironment(id, purge = false, confirmed = false) {
     });
     if (response !== 0) return;
   }
-  sharingController().forget(env); await sharingController().goodbyesDone(); // its goodbye lands before the logout below ends its session
+  sharingController().forget(env);
   remoteMicrophoneRefused.delete(env.origin);
   const wasActive = environmentsState.activeId === id;
   if (purge === true && env.kind === "local") {
@@ -1884,7 +1884,7 @@ async function forgetEnvironment(id, purge = false, confirmed = false) {
   }
   persistEnvironments(withoutEnvironment(environmentsState, id)); if (env.kind !== "local") void ownHome?.kick().catch((error) => slog(`own home: ${error?.message ?? error}`));
   if (wasActive) navigateMainWindow(activeOrigin());
-  if (!env.origin) return { ok: true };
+  if (!env.origin) return { ok: true }; await Promise.race([sharingController().goodbyesDone(), new Promise((done) => setTimeout(done, 10_000).unref())]); // lending's goodbye lands before this logout ends its session
   try {
     // Revoke the session on the server while the cookie is still here.
     const response = await session.defaultSession.fetch(`${env.origin}/api/auth/logout`, { method: "POST", credentials: "include", headers: { origin: env.origin }, signal: AbortSignal.timeout(5_000) });

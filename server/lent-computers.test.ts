@@ -79,18 +79,30 @@ describe("what a server remembers about computers lent to it", () => {
     // Written by a server from before sessions were recorded: no session ending can stop it.
     lent.connected("p_ada", { id: older, name: "ADA-OLD", platform: "darwin", folders: 0, terminal: false, screen: true });
     now += 60_000;
-    expect(lent.sessionEnded("s-laptop")).toBe(true);
-    expect(lent.sessionEnded("s-laptop")).toBe(false);
-    expect(lent.sessionEnded("s-unknown")).toBe(false);
+    expect(lent.stopEnded((session) => session === "s-laptop")).toBe(true);
+    expect(lent.stopEnded((session) => session === "s-laptop")).toBe(false);
+    expect(lent.stopEnded((session) => session === "s-unknown")).toBe(false);
     const reread = new LentComputers(path, () => now);
     expect(Object.fromEntries(reread.list("p_ada").map((record) => [record.name, record.stoppedAt]))).toEqual({ "ADA-LAPTOP": now, "ADA-DESK": null, "ADA-OLD": null });
     // The same desktop lending again with a new session lends again.
     reread.connected("p_ada", { id: laptop, name: "ADA-LAPTOP", platform: "linux", folders: 1, terminal: false, screen: true, session: "s-again" });
     expect(reread.list("p_ada").find((record) => record.id === laptop)).toMatchObject({ stoppedAt: null, session: "s-again" });
-    expect(reread.forget("p_bob", desk)).toBe(false);
-    expect(reread.forget("p_ada", desk)).toBe(true);
-    expect(reread.forget("p_ada", desk)).toBe(false);
+    // Another live session still serving it keeps it lent, under that session.
+    expect(reread.stopEnded((session) => session === "s-again", (person, id) => (person === "p_ada" && id === laptop ? "s-window" : undefined))).toBe(true);
+    expect(reread.list("p_ada").find((record) => record.id === laptop)).toMatchObject({ stoppedAt: null, session: "s-window" });
+    expect(reread.forget("p_bob", desk)).toBe("unknown");
+    expect(reread.forget("p_ada", desk)).toBe("forgotten");
+    expect(reread.forget("p_ada", desk)).toBe("unknown");
     expect(new LentComputers(path).list("p_ada").map((record) => record.name).sort()).toEqual(["ADA-LAPTOP", "ADA-OLD"]);
+  });
+
+  it("keeps a removed computer when its removal can't be saved, so the person can try again", () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-unsaved-")); dirs.push(dir);
+    const lent = new LentComputers(join(dir, "missing", "lent-computers.json"));
+    const id = randomUUID();
+    lent.connected("p_ada", { id, name: "ADA-LAPTOP", folders: 0, terminal: false, screen: true, session: "s1" });
+    expect(lent.forget("p_ada", id)).toBe("failed");
+    expect(lent.list("p_ada").map((record) => record.id)).toEqual([id]);
   });
 });
 

@@ -60,13 +60,20 @@ export function createSharedComputerRoutes(deps: {
     if (!deps.enabled(auth)) return json(res, 404, { error: `no route: ${method} ${path}` });
     if (!deps.sessionLive(auth.session.id)) return json(res, 401, { error: "Session ended" });
     // Devices' Remove for a computer that is away: the person's own, by any of their sessions, with no connector secret.
-    // The session it lent with ends too (never the one asking): otherwise its desktop, still lending, connects again.
+    // The sessions it lent with end first (never the one asking), else its desktop, still lending, connects again; the
+    // record goes only once they have, so a removal that fails part way is retried whole.
     const forget = FORGET.exec(path);
     if (forget) {
-      const outcome = deps.computers.forget(deps.principal(auth), forget[1]!);
-      if (outcome === "online") return json(res, 409, { error: "This computer is online. Turn off lending on it instead." });
-      if (outcome === "unknown") return json(res, 404, { error: "not found" });
-      for (const session of outcome.sessions) if (session !== auth.session.id) deps.endSession(session);
+      const principal = deps.principal(auth);
+      const lenders = deps.computers.lenders(principal, forget[1]!);
+      if (lenders === "online") return json(res, 409, { error: "This computer is online. Turn off lending on it instead." });
+      if (lenders === "unknown") return json(res, 404, { error: "not found" });
+      let ended = true;
+      for (const session of lenders.sessions) {
+        if (session === auth.session.id) continue;
+        try { deps.endSession(session); } catch { ended = false; }
+      }
+      if (!ended || deps.computers.forget(principal, forget[1]!) === "failed") return json(res, 500, { error: "This computer could not be removed. Try again." });
       return json(res, 200, { ok: true });
     }
     const secret = String(req.headers["x-omb-computer-secret"] ?? "");

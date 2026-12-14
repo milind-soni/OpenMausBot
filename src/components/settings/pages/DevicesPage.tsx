@@ -11,7 +11,7 @@ import { phoneRemovePath } from "@/lib/phones";
 import { onServerSetupAsked, takeServerSetup } from "@/lib/server-setup-request";
 import { useDevices } from "@/lib/use-devices";
 import type { CompanionState, TailscaleProbe } from "@/lib/companion-types";
-import { api } from "@/state/api";
+import { api, ApiError } from "@/state/api";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Segmented } from "../../bot-panel/rows";
 import { AddDevicePanel, lastInputWasKeys, withinPage, type AddKind } from "../../devices/AddDevicePanel";
@@ -270,7 +270,8 @@ export function DevicesPage() {
             if (source.type === "place") await environments?.forget(source.id);
             else if (source.type === "phone" && !await c.act((bridge) => bridge.revoke(source.id))) { refresh(); return; }
             else if (source.type === "phone-app") await api(phoneRemovePath(source.id), { method: "DELETE" });
-            else if (source.type === "session") await api(`/api/auth/sessions/${encodeURIComponent(source.id)}`, { method: "DELETE" });
+            // A lent computer's Remove may already have ended this sign-in on the server: gone is removed.
+            else if (source.type === "session") await api(`/api/auth/sessions/${encodeURIComponent(source.id)}`, { method: "DELETE" }).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 404)) throw error; });
             else if (source.type === "lent") await api(`/api/shared-computers/${encodeURIComponent(source.id)}/forget`, { method: "POST", body: "{}" });
           }
           if (open === device.id) setOpen(null);
