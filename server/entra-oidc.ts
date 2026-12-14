@@ -21,12 +21,11 @@ type Flow = { idHash: string; stateHash: string; nonce: string; verifier: string
 type VerificationKey = Awaited<ReturnType<typeof importJWK>>;
 type CachedKeys = { at: number; keys: Map<string, VerificationKey> };
 
-export type EntraFlowSubreason = "cookie_missing" | "cookie_shape" | "duplicate_parameter" | "provider_error" | "callback_shape" | "flow_not_found" | "flow_expired" | "source_mismatch" | "state_mismatch";
+export type EntraFlowSubreason = "cookie_missing" | "cookie_shape" | "duplicate_parameter" | "provider_error" | "callback_shape" | "flow_not_found" | "flow_expired" | "state_mismatch";
 export type EntraFlowDiagnostic = {
   subreason: EntraFlowSubreason;
   parameter?: "code" | "state" | "error" | "error_description" | "nonce" | "client_id" | "redirect_uri";
   providerError?: string;
-  sourceEqual?: false;
 };
 
 export class EntraOidcError extends Error {
@@ -105,7 +104,7 @@ export class EntraOidc {
     return { authorizationUrl: url.href, flowCookie: flowId, expiresAt: flow.expiresAt };
   }
 
-  async callback(url: URL, flowCookie: string | undefined, source: string): Promise<EntraCallbackResult> {
+  async callback(url: URL, flowCookie: string | undefined, _source: string): Promise<EntraCallbackResult> {
     if (!flowCookie) throw new EntraOidcError("flow", { subreason: "cookie_missing" });
     if (!/^[A-Za-z0-9_-]{43}$/.test(flowCookie)) throw new EntraOidcError("flow", { subreason: "cookie_shape" });
     for (const name of ["code", "state", "error", "error_description", "nonce", "client_id", "redirect_uri"] as const) {
@@ -123,7 +122,6 @@ export class EntraOidc {
     this.flows.delete(idHash);
     if (!flow) throw new EntraOidcError("flow", { subreason: "flow_not_found" });
     if (flow.expiresAt <= this.now()) throw new EntraOidcError("flow", { subreason: "flow_expired" });
-    if (flow.source !== source) throw new EntraOidcError("flow", { subreason: "source_mismatch", sourceEqual: false });
     if (flow.stateHash !== digest(state)) throw new EntraOidcError("flow", { subreason: "state_mismatch" });
     const idToken = await this.exchange(code, flow);
     const claims = await this.validateIdToken(idToken, flow.nonce);
