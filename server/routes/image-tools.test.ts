@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { IMAGE_DEFAULT_MODELS } from "../../shared/image-generation.ts";
 import { recordMediaCards } from "../testing/media-card-recorder.ts";
 import { createImageToolRoutes, generateImageForTurn, IMAGE_MESSAGES } from "./image-tools.ts";
 
@@ -47,8 +48,8 @@ describe("generate_image for a turn", () => {
   it("shows the base provider's image on the call's card and says which provider made it", async () => {
     const { deps: d, shown, files } = deps();
     const result = await generateImageForTurn({ prompt: "a navy owl" }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2)") } });
-    expect(shown()).toEqual([{ tool: "generate_image", prompt: "a navy owl", status: "done", model: "gpt-image-2", width: 1, height: 1 }]);
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining(`OpenAI (${IMAGE_DEFAULT_MODELS.openai})`) } });
+    expect(shown()).toEqual([{ tool: "generate_image", prompt: "a navy owl", status: "done", model: IMAGE_DEFAULT_MODELS.openai, width: 1, height: 1 }]);
     expect(files()).toEqual([{ kind: "image", path: "/store/1", mime: "image/png" }]);
   });
 
@@ -74,10 +75,10 @@ describe("generate_image for a turn", () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response("{}", { status: 429 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ b64_json: PNG.toString("base64") }] })));
-    const cfg = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const }, fallback: { provider: "openai" as const, model: "gpt-image-1" } } };
+    const cfg = { imageGen: { key: "openai-secret", primary: { provider: "openai" as const }, fallback: { provider: "openai" as const, model: "gpt-image-2.6-sunburst" } } };
     const { deps: d } = deps({ cfg, fetchImpl });
     const result = await generateImageForTurn({ prompt: "owl", provider: "openai" }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-1), the person's backup image provider") } });
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2.6-sunburst), the person's backup image provider") } });
   });
 
   it("keeps a failure outside the provider, such as saving the file, away from the model", async () => {
@@ -158,7 +159,7 @@ describe("generate_image for a turn", () => {
     const folder = scratch();
     const { deps: d, shown, cards, files } = deps({ folder, parked: 4 });
     const result = await generateImageForTurn({ prompt: "an owl", save_as: "videos/cast/owl.jpg" }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("Saved videos/cast/owl.png, made by OpenAI (gpt-image-2)") } });
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining(`Saved videos/cast/owl.png, made by OpenAI (${IMAGE_DEFAULT_MODELS.openai})`) } });
     expect(readFileSync(join(folder, "videos/cast/owl.png"))).toEqual(PNG);
     expect(shown()).toEqual([]);
     expect(cards()).toEqual([expect.objectContaining({ status: "done", savedAs: "videos/cast/owl.png" })]);
@@ -198,7 +199,7 @@ describe("generate_image for a turn", () => {
     const fetchImpl = okFetch();
     const { deps: d, shown, files } = deps({ folder, fetchImpl });
     const result = await generateImageForTurn({ prompt: "orb gladiators in the colosseum", references: ["orb.png", join(folder, "arena.jpg")] }, d);
-    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining("OpenAI (gpt-image-2)") } });
+    expect(result).toEqual({ status: 201, body: { text: expect.stringContaining(`OpenAI (${IMAGE_DEFAULT_MODELS.openai})`) } });
     const form = vi.mocked(fetchImpl).mock.calls[0]![1]!.body as FormData;
     expect((form.getAll("image[]") as Blob[]).map((part) => part.type)).toEqual(["image/png", "image/jpeg"]);
     expect(shown()).toEqual([expect.objectContaining({ tool: "generate_image", status: "done" })]);
@@ -243,8 +244,8 @@ describe("generate_image for a turn", () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response("Bearer openai-secret", { status: 500 }));
     const { deps: d, cards } = deps({ fetchImpl });
     const result = await generateImageForTurn({ prompt: "owl" }, d);
-    expect(result).toEqual({ status: 502, body: { error: "OpenAI image generation failed (HTTP 500, model gpt-image-2)" } });
-    expect(cards()).toEqual([{ tool: "generate_image", prompt: "owl", status: "failed", reason: "OpenAI image generation failed (HTTP 500, model gpt-image-2)" }]);
+    expect(result).toEqual({ status: 502, body: { error: `OpenAI image generation failed (HTTP 500, model ${IMAGE_DEFAULT_MODELS.openai})` } });
+    expect(cards()).toEqual([{ tool: "generate_image", prompt: "owl", status: "failed", reason: `OpenAI image generation failed (HTTP 500, model ${IMAGE_DEFAULT_MODELS.openai})` }]);
   });
 });
 
