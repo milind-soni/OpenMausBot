@@ -66,9 +66,9 @@ describe("openmausbot-docs skill guide", () => {
   it("sends questions about every thread's model to the thread-models page", () => {
     for (const text of [
       "How do I switch all my threads to one model?",
-      "how do I move old threads to the bot's model",
+      "How do I put all of a bot’s threads on one model?",
+      "keep every bot's threads on the same model",
       "my old threads use their own model",
-      "why does this thread's own model differ from the bot's",
     ]) {
       expect(ids(text), text).toContain("openmausbot-docs");
     }
