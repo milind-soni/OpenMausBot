@@ -737,6 +737,8 @@
   "sidebar.copyConversationId": "Copier l'identifiant de la conversation",
   "sidebar.bot.pin": "Épingler",
   "sidebar.bot.unpin": "Détacher",
+  "chat.pinThread": "Épingler la conversation",
+  "chat.unpinThread": "Détacher la conversation",
   "sidebar.bot.makeChief": "Nommer chef de cabinet",
   "sidebar.bot.removeChief": "Retirer le rôle de chef de cabinet",
   "sidebar.bot.chiefNeedsEngine": "Choisissez d'abord Claude ou un fournisseur de modèles ACP",

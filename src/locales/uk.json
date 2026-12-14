@@ -845,6 +845,8 @@
   "sidebar.newChannel.createMany": "Створити груповий чат · {count} ботів",
   "sidebar.bot.pin": "Закріпити",
   "sidebar.bot.unpin": "Відкріпити",
+  "chat.pinThread": "Закріпити гілку",
+  "chat.unpinThread": "Відкріпити гілку",
   "sidebar.bot.makeChief": "Призначити керівником штабу",
   "sidebar.bot.removeChief": "Зняти з посади керівника штабу",
   "sidebar.bot.chiefNeedsEngine": "Спершу оберіть Claude або ACP-провайдера моделей",

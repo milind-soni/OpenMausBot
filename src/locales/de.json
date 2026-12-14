@@ -975,6 +975,8 @@
   "sidebar.copyConversationId": "Konversations-ID kopieren",
   "sidebar.bot.pin": "Anheften",
   "sidebar.bot.unpin": "Loslösen",
+  "chat.pinThread": "Thread anheften",
+  "chat.unpinThread": "Thread loslösen",
   "sidebar.bot.makeChief": "Zum Stabschef machen",
   "sidebar.bot.removeChief": "Als Stabschef entfernen",
   "sidebar.bot.chiefNeedsEngine": "Wähle zuerst Claude oder einen ACP-Modellanbieter",

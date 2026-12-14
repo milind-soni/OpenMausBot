@@ -2435,6 +2435,8 @@
   "sidebar.newChannel.createMany": "Crea chat di gruppo · {count} bot",
   "sidebar.bot.pin": "Fissa",
   "sidebar.bot.unpin": "Togli fissaggio",
+  "chat.pinThread": "Fissa conversazione",
+  "chat.unpinThread": "Togli fissaggio conversazione",
   "sidebar.bot.makeChief": "Nomina assistente principale",
   "sidebar.bot.removeChief": "Rimuovi assistente principale",
   "sidebar.bot.chiefNeedsEngine": "Scegli prima Claude o un provider di modelli ACP",

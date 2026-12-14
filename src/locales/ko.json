@@ -1930,6 +1930,8 @@
   "sidebar.newChannel.createMany": "그룹 채팅 만들기 · 봇 {count}개",
   "sidebar.bot.pin": "고정",
   "sidebar.bot.unpin": "고정 해제",
+  "chat.pinThread": "스레드 고정",
+  "chat.unpinThread": "스레드 고정 해제",
   "sidebar.bot.makeChief": "비서실장으로 지정",
   "sidebar.bot.removeChief": "비서실장 해제",
   "sidebar.bot.chiefNeedsEngine": "먼저 Claude나 ACP 모델 제공자를 고르세요",

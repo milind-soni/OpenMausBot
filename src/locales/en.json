@@ -2677,6 +2677,8 @@
   "sidebar.newChannel.createMany": "Create group chat · {count} bots",
   "sidebar.bot.pin": "Pin",
   "sidebar.bot.unpin": "Unpin",
+  "chat.pinThread": "Pin thread",
+  "chat.unpinThread": "Unpin thread",
   "sidebar.bot.makeChief": "Make Chief of Staff",
   "sidebar.bot.removeChief": "Remove Chief of Staff",
   "sidebar.bot.chiefNeedsEngine": "Choose Claude or an ACP model provider first",

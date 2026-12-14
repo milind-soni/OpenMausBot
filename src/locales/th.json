@@ -2436,6 +2436,8 @@
   "sidebar.newChannel.createMany": "สร้างแชตกลุ่ม · {count} บอท",
   "sidebar.bot.pin": "ปักหมุด",
   "sidebar.bot.unpin": "เลิกปักหมุด",
+  "chat.pinThread": "ปักหมุดเธรด",
+  "chat.unpinThread": "เลิกปักหมุดเธรด",
   "sidebar.bot.makeChief": "ตั้งเป็นหัวหน้าทีม",
   "sidebar.bot.removeChief": "นำออกจากตำแหน่งหัวหน้าทีม",
   "sidebar.bot.chiefNeedsEngine": "เลือก Claude หรือผู้ให้บริการโมเดล ACP ก่อน",

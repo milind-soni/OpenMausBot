@@ -2204,6 +2204,8 @@
   "sidebar.newChannel.createMany": "建立聊天室 · {count} 個機器人",
   "sidebar.bot.pin": "釘選",
   "sidebar.bot.unpin": "取消釘選",
+  "chat.pinThread": "釘選對話",
+  "chat.unpinThread": "取消釘選對話",
   "sidebar.bot.makeChief": "設為幕僚長",
   "sidebar.bot.removeChief": "移除幕僚長",
   "sidebar.bot.chiefNeedsEngine": "請先選擇 Claude 或 ACP 模型供應商",

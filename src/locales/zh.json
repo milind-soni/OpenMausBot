@@ -2450,6 +2450,8 @@
   "sidebar.newChannel.createMany": "创建群组聊天 · {count} 个机器人",
   "sidebar.bot.pin": "置顶",
   "sidebar.bot.unpin": "取消置顶",
+  "chat.pinThread": "置顶对话",
+  "chat.unpinThread": "取消置顶对话",
   "sidebar.bot.makeChief": "设为总协调机器人",
   "sidebar.bot.removeChief": "取消总协调机器人",
   "sidebar.bot.chiefNeedsEngine": "请先选择 Claude 或某个 ACP 模型提供方",

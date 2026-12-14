@@ -101,7 +101,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "publish", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "pin-thread", "publish", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -136,7 +136,7 @@ describe("the header's right side", () => {
     expect(markup).toContain('data-tour="computer"');
     expect(markup).toContain('data-testid="chat-more"');
     const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "publish", "copy", "download", "activity", "inspector"]);
+    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     const inspector = more.items.find((item) => item.key === "inspector")!;
     expect(inspector.disabled).toBeFalsy();
     expect(inspector.heading).toBeUndefined();
@@ -157,9 +157,9 @@ describe("the Simple header", () => {
       expect(pill).toContain("lucide-chevron-down");
       expect(pill).toMatch(/data-chathead-conversation="true"[^>]*>Selected<\/span>/);
       for (const gone of ["data-chathead-switch", "data-chathead-threads"]) expect(pill, gone).not.toContain(gone);
-      // The pill's menu lists the bot's conversations, then archiving the open side one, a new one and the bot panel.
+      // The pill's menu lists the bot's conversations, then pinning and archiving the open side one, a new one and the bot panel.
       const switcher = fixture.menus.find((menu) => menu.ariaLabel === "Conversations")!;
-      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("archive-thread", "new-thread", "about"));
+      expect(switcher.items.map((item) => item.key)).toEqual(busyElsewhere.tasks!.map((task) => `thread:${task.threadId}`).concat("pin-thread", "archive-thread", "new-thread", "about"));
       expect(switcher.items[0]!.heading).toBe("Conversations");
       // The one real button beside the (mocked) menu is the face, which opens the bot panel.
       expect(identity.match(/<(button|a)[\s>]/g)).toHaveLength(1);

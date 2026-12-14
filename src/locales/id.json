@@ -2559,6 +2559,8 @@
   "sidebar.newChannel.createMany": "Buat obrolan grup · {count} bot",
   "sidebar.bot.pin": "Sematkan",
   "sidebar.bot.unpin": "Lepas sematan",
+  "chat.pinThread": "Sematkan percakapan",
+  "chat.unpinThread": "Lepas sematan percakapan",
   "sidebar.bot.makeChief": "Jadikan Kepala Staf",
   "sidebar.bot.removeChief": "Lepas jabatan Kepala Staf",
   "sidebar.bot.chiefNeedsEngine": "Pilih Claude atau penyedia model ACP terlebih dahulu",
