@@ -1417,3 +1417,33 @@ it("wakes the requester for a reply that carries something, in any language", ()
   expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id)).toHaveLength(2);
   expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "Es sind keine hinterlegt.")).toBe(true);
 }, withStatusAnswer("NEEDS")));
+
+it("reviews independent direct jobs by default as each report arrives", () => fixture(async f => {
+  const later = join(f.session.info.dataDir, "independent-later");
+  f.plan[f.chief.id] = { turns: [
+    { match: ["Own the result."], steps: [
+      { arguments: { bot_ids: [f.lead.id], message: "Check the catalog independently.", thread: "new" } },
+      { arguments: { bot_ids: [f.specialist.id], message: "Check inventory independently.", thread: "new" } },
+    ], reply: "Both checks started." },
+    { match: ["CATALOG_REPORT_READY"], reply: "Catalog verified early." },
+    { match: ["INVENTORY_REPORT_READY"], reply: "Inventory verified separately." },
+  ] };
+  f.plan[f.lead.id] = { reply: "CATALOG_REPORT_READY" };
+  f.plan[f.specialist.id] = { gateFile: later, reply: "INVENTORY_REPORT_READY" };
+  const visible = async () => (await f.messages(f.chief.activeTaskId)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
+  try {
+    await f.start();
+    await expect.poll(visible, { timeout: 15_000 }).toContain("Catalog verified early.");
+    expect(f.nodes().find((n: any) => n.botId === f.specialist.id)?.status).toBe("running");
+    expect(await visible()).not.toContain("Inventory verified separately.");
+    writeFileSync(later, "ready");
+    await expect.poll(visible, { timeout: 15_000 }).toContain("Inventory verified separately.");
+    const messages = await visible();
+    expect(messages.filter((line: string) => line === "Catalog verified early.")).toHaveLength(1);
+    expect(messages.filter((line: string) => line === "Inventory verified separately.")).toHaveLength(1);
+    const evidence = f.evidence().filter((turn: any) => turn.botId === f.chief.id);
+    const final = evidence.find((turn: any) => turn.resumed && told(turn).includes("INVENTORY_REPORT_READY"));
+    expect(final).toBeTruthy();
+    expect(told(final)).not.toContain("CATALOG_REPORT_READY");
+  } finally { writeFileSync(later, "ready"); }
+}), 60_000);

@@ -136,6 +136,7 @@ export interface ComposedTurn {
   text: string;
   note: string;
   restartNote: string;
+  returnedReportIds?: readonly string[];
   turn: "first" | "resume" | "rerun" | "answered" | "continued";
 }
 

@@ -93,10 +93,10 @@ const begun = (w: World, source: RoomAddress, generation: string, sourceText = "
 };
 
 const send = (w: World, source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string } = {}) => {
+  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string; thread?: "new" } = {}) => {
   if (!parentId) begun(w, source, generation, opts.sourceText);
   return w.coordinator.enqueue(source, generation, parentId, target, text, { rework: opts.rework ?? false,
-    requestBatchKey: opts.batchKey, ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
+    requestBatchKey: opts.batchKey, ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
 };
 
 const ended = (w: World, generation: string, ok = true) =>
@@ -2609,5 +2609,70 @@ describe("a teammate that cannot start", () => {
     expect(w.coordinator.node("gen-1")).toMatchObject({ status: "failed", outcome: "budget",
       result: `5 hand-offs in a row failed, so this request was stopped. The last one: ${CANNOT_START}` });
     expect(w.host.reports.filter(report => report.child.id === "gen-1")).toHaveLength(1);
+  });
+});
+
+describe("independent background reviews", () => {
+  it("reviews each finished direct job once, carrying that report through a continuation", async () => {
+    const w = world(() => "hold");
+    w.host.chiefs.add(chief.threadId);
+    try {
+      const first = send(w, chief, "independent", undefined, builder, "Make catalog", { thread: "new" }).node;
+      const second = send(w, chief, "independent", undefined, tester, "Check inventory", { thread: "new" }).node;
+      ended(w, "independent");
+      w.coordinator.tick();
+      await flush();
+      await w.host.release(first.id, { ok: true, text: "Catalog result" });
+      w.coordinator.tick();
+      await flush();
+      const reviews = () => w.host.runs.filter(run => run.node.id === "independent");
+      expect(reviews()).toHaveLength(1);
+      expect(reviews()[0]!.text).toContain("Other results will arrive separately");
+      expect(reviews()[0]!.text).toContain("Catalog result");
+      expect(reviews()[0]!.composed.returnedReportIds).toEqual([first.id]);
+      await w.host.release(second.id, { ok: true, text: "Inventory result" });
+      await w.host.release("independent", { ok: true, text: "", cap: { note: "Continue checking the catalog" } });
+      w.coordinator.tick();
+      await flush();
+      expect(reviews()).toHaveLength(2);
+      expect(reviews()[1]!.text).toContain("Catalog result");
+      expect(reviews()[1]!.text).not.toContain("Inventory result");
+      expect(reviews()[1]!.composed.returnedReportIds).toEqual([first.id]);
+      await w.host.release("independent", { ok: true, text: "Catalog verified" });
+      w.coordinator.tick();
+      await flush();
+      expect(reviews()).toHaveLength(3);
+      expect(reviews()[2]!.text).toContain("Inventory result");
+      expect(reviews()[2]!.text).not.toContain("Catalog result");
+      expect(reviews()[2]!.composed.returnedReportIds).toEqual([second.id]);
+      await w.host.release("independent", { ok: true, text: "Inventory verified" });
+      w.coordinator.tick();
+      expect(w.coordinator.node("independent")?.status).toBe("completed");
+      expect(reviews()).toHaveLength(3);
+    } finally { w.coordinator.close(); }
+  });
+
+  it.each([true, false])("retains a joined review (Chief fan-out: %s)", async (isChief) => {
+    const w = world(() => "hold");
+    if (isChief) w.host.chiefs.add(chief.threadId);
+    try {
+      const options = isChief ? { fanOut: "one-call", thread: "new" as const } : { thread: "new" as const };
+      const first = send(w, chief, "joint", undefined, builder, "First part", options).node;
+      const second = send(w, chief, "joint", undefined, tester, "Second part", options).node;
+      ended(w, "joint");
+      w.coordinator.tick();
+      await flush();
+      await w.host.release(first.id, { ok: true, text: "First result" });
+      w.coordinator.tick();
+      expect(w.host.runs.filter(run => run.node.id === "joint")).toHaveLength(0);
+      await w.host.release(second.id, { ok: true, text: "Second result" });
+      w.coordinator.tick();
+      await flush();
+      const review = w.host.runs.find(run => run.node.id === "joint");
+      expect(review?.text).toContain("First result");
+      expect(review?.text).toContain("Second result");
+      expect(review?.composed.returnedReportIds).toBeUndefined();
+      await w.host.release("joint", { ok: true, text: "Verified both parts" });
+    } finally { w.coordinator.close(); }
   });
 });

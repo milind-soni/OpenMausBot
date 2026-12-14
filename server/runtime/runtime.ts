@@ -67,6 +67,25 @@ interface LiveTurn { controller: AbortController; rootId: string; activeAt: numb
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
+function independentWork(a: Assignment): boolean {
+  return a.independent === true && a.mode === "work" && a.reply === "resume" && a.fanOut === undefined
+    && a.assignee.destination.groupId === undefined;
+}
+
+function reviewsIndependently(a: Assignment, work: readonly Assignment[]): boolean {
+  return a.parentId === undefined && a.assignee.destination.groupId === undefined && a.origin.kind === "person"
+    && a.requester.kind === "person" && a.requester.chief === true && a.reply === "resume" && a.goalRunId === undefined
+    && work.length > 1 && work.some(independentWork);
+}
+
+const resultReady = (a: Assignment): boolean => isTerminal(a) && a.reportedAt !== undefined;
+const awaitingReview = (a: Assignment): boolean => a.delivered === undefined && !(a.status === "completed" && a.statusOnly);
+function readyReviews(work: readonly Assignment[]): Assignment[] {
+  const ready = work.filter(a => resultReady(a) && awaitingReview(a));
+  const first = ready.find(independentWork);
+  return first ? [first] : work.every(resultReady) ? ready : [];
+}
+
 /** Work nobody is waiting on (a routine's, a webhook's): the caps that only failures in a row or a total can end apply to
  * it alone. A person's request always gets its requester's turn to react. */
 const unattendedRoot = (root: Assignment | undefined): boolean => root !== undefined && root.origin.kind !== "person";
@@ -131,6 +150,7 @@ export class Runtime {
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut ? [] : this.outwardOf(n);
         if (handedOut) {
+          delete n.reviewingReports;
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
@@ -265,7 +285,8 @@ export class Runtime {
       reply, brief, ...(req.doneWhen ? { doneWhen: req.doneWhen } : {}),
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
-      ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}), version: 1,
+      ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}),
+      ...(req.independent ? { independent: true } : {}), version: 1,
     };
     if (!parent) { node.rootId = node.id; node.budgets = { since: now, requests: 0, executions: 0, wakes: 0 }; }
     const problem = this.safe("validate", () => this.runner.validate(node, parent));
@@ -379,7 +400,7 @@ export class Runtime {
         this.settle(n, "completed", "done");
       } else {
         n.status = "resume";
-        this.store.update(n, { kind: "resume_due", at: now, detail: due === "settled" ? "resume" : "resume: a teammate asks" });
+        this.store.update(n, { kind: "resume_due", at: now, detail: due === "asked" ? "resume: a teammate asks" : "resume" });
         this.touch(n);
       }
     }
@@ -448,10 +469,18 @@ export class Runtime {
     let carried: Set<string>;
     let reported: Assignment[];
     let interruption: boolean;
+    let reviewingReports: string[] | undefined;
     try {
       const children = this.store.children(n.id);
-      // Every settled result, not only new ones: the host keeps reports out of the transcript it replays.
-      const settled = awaited(children).filter(isTerminal);
+      const work = awaited(children);
+      const independent = reviewsIndependently(n, work);
+      const activeReports = n.reviewingReports;
+      // The regular joined review re-reads its results; independent reviews get only their own reports.
+      const settled = independent
+        ? activeReports ? work.filter(c => activeReports.includes(c.id) && isTerminal(c)) : resumed ? readyReviews(work) : []
+        : work.filter(isTerminal);
+      if (independent && settled.length) reviewingReports = settled.map(child => child.id);
+      const selected = new Set(reviewingReports);
       const ids = new Set(children.map(c => c.id));
       const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
       const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
@@ -461,7 +490,7 @@ export class Runtime {
       const names = this.names(n, parent);
       const turn: RunInput["turn"] = resumed ? "resume" : n.restart === "rerun" ? "rerun" : n.answer !== undefined ? "answered"
         : n.continuation ? "continued" : "first";
-      reported = turn === "resume" ? settled : [];
+      reported = turn === "resume" || reviewingReports ? settled : [];
       for (const child of reported) {
         const withheld = this.runner.validate(child, n);
         child.delivered = { at: now, ...(withheld ? { withheld } : {}) };
@@ -474,10 +503,14 @@ export class Runtime {
         ...(n.answer !== undefined ? { answer: n.answer } : {}),
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
         ...(settled.length ? { settled } : {}),
+        ...(independent && (resumed || activeReports) ? {
+          independentReview: { morePending: work.some(c => !resultReady(c) || awaitingReview(c) && !selected.has(c.id)) },
+        } : {}),
         ...(asked.length ? { asked } : {}),
         level: n.level, mode: n.mode,
       };
-      delivered = inbox.map(i => i.id);
+      delivered = inbox.filter(i => !independent || i.kind === "needs_input" || selected.has(i.assignmentId)
+        || work.some(c => c.id === i.assignmentId && !awaitingReview(c))).map(i => i.id);
       carrying = asked.map(c => c.id);
       carried = new Set(settled.map(c => c.id));
     } catch (error) {
@@ -486,6 +519,8 @@ export class Runtime {
     }
     n.status = "running"; n.startedAt = now; n.executions += 1; n.lastActivityAt = now;
     delete n.continuation; delete n.cards;
+    if (reviewingReports) n.reviewingReports = reviewingReports;
+    else delete n.reviewingReports;
     if (carrying.length) n.carrying = carrying; else delete n.carrying;
     if (root.id !== n.id) root.lastActivityAt = now;
     if (root.budgets) { root.budgets.executions += 1; root.budgets.total = (root.budgets.total ?? 0) + 1; }
@@ -620,10 +655,12 @@ export class Runtime {
       }
       return;
     }
+    delete n.reviewingReports;
     n.result = clip(result.text, RESULT_MAX);
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
-    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
+    const unseen = reviewsIndependently(n, kids) ? kids.some(awaitingReview)
+      : live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
     const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
     if (outstanding) {
       n.status = "waiting"; n.lastActivityAt = now;
@@ -818,7 +855,7 @@ export class Runtime {
     if (status !== "completed" && detail !== undefined && n.result === "") n.result = clip(detail, RESULT_MAX);
     if (outcome === "refused" && detail !== undefined) { n.result = clip(detail, RESULT_MAX); delete n.evidence; }
     if (outcome === "budget" && detail !== undefined && detail !== STOPPED_WITH_REQUEST) n.result = clip(detail, RESULT_MAX);
-    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying;
+    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.reviewingReports;
     const kind: EventKind = status === "cancelled" ? "cancelled" : outcome === "refused" ? "refused" : "settled";
     const root = n.parentId ? this.store.get(n.rootId) : n;
     this.store.transaction(() => {
@@ -899,19 +936,22 @@ export class Runtime {
    * A routine's run and an outside runtime always take their turn: their last words are what they report. */
   private nothingToAnswer(n: Assignment): boolean {
     if (n.requester.kind !== "person" && n.requester.kind !== "bot_turn") return false;
+    const work = awaited(this.store.children(n.id));
+    if (reviewsIndependently(n, work)) return readyReviews(work).length === 0;
     const news = settledSince(this.store, n);
     return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
   }
 
-  private resumeReason(n: Assignment): "settled" | "asked" | undefined {
+  private resumeReason(n: Assignment): "settled" | "review" | "asked" | undefined {
     const kids = awaited(this.store.children(n.id));
     if (kids.length === 0) return undefined;
-    if (kids.every(c => isTerminal(c) && c.reportedAt !== undefined)) return "settled";
+    if (kids.every(resultReady)) return "settled";
     if (!n.parentId && n.reply === "poll") return undefined;
     const parked = new Set(kids.filter(asking).map(c => c.id));
-    if (parked.size === 0) return undefined;
-    const items = this.store.inbox({ threadId: n.assignee.destination.threadId }, true);
-    return items.some(i => i.kind === "needs_input" && parked.has(i.assignmentId)) ? "asked" : undefined;
+    if (parked.size && this.store.inbox({ threadId: n.assignee.destination.threadId }, true)
+      .some(i => i.kind === "needs_input" && parked.has(i.assignmentId))) return "asked";
+    if (reviewsIndependently(n, kids) && readyReviews(kids).length) return "review";
+    return undefined;
   }
 
   private inputExpires(n: Assignment): boolean {

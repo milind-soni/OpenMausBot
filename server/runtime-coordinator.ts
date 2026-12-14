@@ -338,6 +338,7 @@ export class RuntimeCoordinator implements Coordinator {
       ...(level.driverKind !== undefined ? { driverKind: level.driverKind } : {}),
       ...(target.groupId && requestBatchKey ? { batchKey: requestBatchKey } : {}),
       ...(fanOut ? { fanOut } : {}),
+      ...(thread === "new" && !target.groupId && !requestBatchKey && !fanOut ? { independent: true as const } : {}),
     });
     if (!result.ok) {
       if (result.outcome === "budget") throw new Error(TOTAL_BUDGET.test(result.reason) ? totalRefusal(this.runtime.limits.totalExecutions) : budgetRefusal(this.runtime.limits.requests));
@@ -733,27 +734,31 @@ export class RuntimeCoordinator implements Coordinator {
     const settled = input.settled ?? [];
     const asked = input.asked ?? [];
     const root = a.parentId === undefined;
-    const limited = resumed ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{ child, limit: child.usageLimit }] : []) : [];
+    const reporting = resumed || Boolean(input.independentReview && settled.length);
+    const limited = reporting ? settled.flatMap(child => child.status === "failed" && child.usageLimit ? [{ child, limit: child.usageLimit }] : []) : [];
     // Only work a limit stopped waits here: every other turn starts in the same tick, as callers rely on.
     const limits = limited.length === 0 ? [] : await Promise.all(limited.map(async ({ child, limit }) => ({
       who: this.host.names(view(child, a), node).assignee,
       ...(limit.resetsAt ? { resetsAt: resetClock(limit.resetsAt) } : {}),
       ...(await this.host.usageLimited?.(node, view(child, a), limit) ? { wakes: true } : {}),
     })));
-    const body = resumed
+    const report = reporting
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
         settled.map(child => composeReport(child.delivered ? withheldAs(child, child.delivered.withheld) : this.readable(child, a, node), this.host.names(view(child, a), node))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []),
-        limits)
+        limits, input.independentReview)
+      : undefined;
+    const body = resumed && report !== undefined ? report
       : root
         ? composeRootTurn(a, { turn: input.turn === "resume" ? "first" : input.turn, restartNote: "", ...(input.answer !== undefined ? { answer: input.answer } : {}),
-          ...(input.continuation ? { continuation: input.continuation } : {}) })
+          ...(input.continuation ? { continuation: input.continuation } : {}) }) + (report ? `\n\n${report}` : "")
         : input.continuation ? `${continuationLine(input.continuation)}\n${input.envelope}` : input.envelope;
     const note = resumed || root ? body : envelopeNote(body);
     const evidence = (result: HostTurnResult) => result.evidence ? { evidence: result.evidence } : {};
     const result = await this.host.run(node, resumed, signal,
-      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn });
+      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn,
+        ...(input.independentReview ? { returnedReportIds: settled.map(child => child.id) } : {}) });
     if (signal.aborted) return { kind: "failed", outcome: "stopped", text: result.text };
     if (result.cap) return { kind: "continue", text: result.text, note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}), ...evidence(result) };
     if (result.cards) return { kind: "needs_input", question: result.cards.question, cards: result.cards.ids, ...evidence(result) };

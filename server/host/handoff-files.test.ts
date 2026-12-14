@@ -391,6 +391,22 @@ describe("returning", () => {
     expect((await files.forTurn(parent, true, "resume")).text).toBe(resumed.text);
   });
 
+  it("only carries attachments for the results selected for this review", async () => {
+    const { files, parent, child } = assigned(setup());
+    const other = node("a2", "cy", "t-cy", { parentId: "root" });
+    for (const [job, name] of [[child, "first.csv"], [other, "second.csv"]] as const) {
+      const { attachment: file, saved } = await attachment(name);
+      expect(files.attached(job.id, file, saved.bytes)).toBe(true);
+      job.status = "completed";
+    }
+    const first = (await files.forTurn(parent, true, "resume", [child.id])).text;
+    expect(first).toContain("first.csv");
+    expect(first).not.toContain("second.csv");
+    const second = (await files.forTurn(parent, true, "resume", [other.id])).text;
+    expect(second).toContain("second.csv");
+    expect(second).not.toContain("first.csv");
+  });
+
   it("starts a turn that has no files at once, as it would without this module", async () => {
     const { files, parent, child } = assigned(setup());
     const order: string[] = [];
