@@ -45,7 +45,7 @@ import { cliCommand, cliPrefix } from "./cli-invocation.ts"; import { defaultDat
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts";
 import { isLoopbackHost } from "../electron/server-address.mjs";
-import { describeMs, parseDuration, serveReadyTimeoutMs } from "./headless/args.ts";
+import { describeMs, parseDuration, serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
 import { signInFromEnv, type AppConfig } from "./config.ts";
 import {
   cleanupTunnelOrigin,
@@ -601,10 +601,6 @@ export async function runBrowser(options: CliOptions, io: CliIo = defaultIo()): 
   return 0;
 }
 
-export function uiDirectory(bundled: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
-  return env.OMB_STATIC_DIR || bundled;
-}
-
 export function serverEntry(here = HERE): { command: string; args: string[]; staticDir: string | null; skillsDir: string | null } {
   const bundled = join(here, "index.js");
   const root = resolve(here, "..");
@@ -710,8 +706,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     publicUrl = `https://${options.domain}`;
   }
   const entry = serverEntry();
-  const staticDir = uiDirectory(entry.staticDir);
-  if (!staticDir) log("note: no built UI found next to the server; the API runs but browsers get no page (build with `pnpm exec vite build`)");
+  const staticDir = uiDirectory(entry.staticDir); if (!staticDir) log("note: no built UI found next to the server; the API runs but browsers get no page (build with `pnpm exec vite build`)");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     OMB_DATA_DIR: options.dataDir,
