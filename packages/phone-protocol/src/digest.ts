@@ -7,6 +7,10 @@ export interface DigestFiles {
   deleted: string[];
   /** How many paths were cut from the lists above to stay within bounds. */
   truncated?: number;
+  /** The files as they were before the turn are kept, so they can be put back. */
+  kept?: boolean;
+  /** The kept files were put back, so Undo is offered. */
+  putBack?: boolean;
 }
 
 export interface DigestTool {

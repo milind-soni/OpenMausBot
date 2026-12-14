@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import { memoInLocale } from "@/lib/locale-memo";
 import type { LocaleKey } from "@/locales";
 import { formatDuration } from "@/lib/usage-trace";
+import { api } from "@/state/api";
 import type { Message } from "@/state/store";
 import { traceRootId } from "../../shared/usage-trace";
 import { EXCERPT_SUMMARY_HEADER } from "../../shared/wire";
@@ -17,7 +18,48 @@ const WORK_KEY: Record<"noFiles" | "oneFile" | "files", Record<"oneTool" | "tool
 };
 const one = (count: number | string) => String(count) === "1";
 
-export const DigestChip = memoInLocale(function DigestChip({ message }: { message: Message }) {
+type PutBackState = { step: "confirm" | "working" } | { step: "idle"; error?: string };
+
+/** A kept turn's files, put back as they were before it, with an Undo while they are back. */
+function PutBackFiles({ botId, threadId, turnId, putBack }: { botId: string; threadId: string; turnId: string; putBack: boolean }) {
+  const [state, setState] = useState<PutBackState>({ step: "idle" });
+  // What the last answer said, while the digest still says what it said before that answer.
+  const [answered, setAnswered] = useState<{ back: boolean; was: boolean } | null>(null);
+  const back = answered !== null && answered.was === putBack ? answered.back : putBack;
+  const run = async (undo: boolean) => {
+    setState({ step: "working" });
+    try {
+      await api(`/api/bots/${botId}/turns/${turnId}/put-back-files`, { method: "POST", body: JSON.stringify({ threadId, ...(undo ? { undo: true } : {}) }) });
+      setAnswered({ back: !undo, was: putBack });
+      setState({ step: "idle" });
+    } catch (e) {
+      setState({ step: "idle", error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  const link = "shrink-0 text-accent hover:underline";
+  return (
+    <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-secondary" data-testid="put-back-files">
+      {state.step === "idle" && !back && <button type="button" className={link} onClick={() => setState({ step: "confirm" })}>{t("chat.putBackFiles")}</button>}
+      {state.step === "confirm" && (
+        <>
+          <span>{t("chat.putBackFilesConfirm")}</span>
+          <button type="button" className={link} onClick={() => void run(false)} data-testid="put-back-files-confirm">{t("chat.putBackFilesYes")}</button>
+          <button type="button" className={link} onClick={() => setState({ step: "idle" })}>{t("files.cancel")}</button>
+        </>
+      )}
+      {state.step === "working" && <span>{t("chat.putBackFilesWorking")}</span>}
+      {state.step === "idle" && back && (
+        <>
+          <span>{t("chat.putBackFilesDone")}</span>
+          <button type="button" className={link} onClick={() => void run(true)}>{t("approval.applied.undo")}</button>
+        </>
+      )}
+      {state.step === "idle" && state.error && <span role="alert">{state.error}</span>}
+    </span>
+  );
+}
+
+export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack = false }: { message: Message; canPutBack?: boolean }) {
   const [tracing, setTracing] = useState(false);
   const digest = message.digest;
   if (!digest) return null;
@@ -30,7 +72,7 @@ export const DigestChip = memoInLocale(function DigestChip({ message }: { messag
   ].filter(Boolean).join(" · ");
   if (!label) return null;
   return (
-    <div className="flex justify-start" data-testid="digest-chip">
+    <div className="flex flex-wrap items-center justify-start gap-x-3 gap-y-1" data-testid="digest-chip">
       <span
         title={message.text ?? t("chat.digestTitle")}
         className="ui-chip max-w-[min(520px,100%)] border border-hairline/40 bg-panel text-ink-secondary"
@@ -41,6 +83,7 @@ export const DigestChip = memoInLocale(function DigestChip({ message }: { messag
           {t("trace.view")}
         </button>
       </span>
+      {canPutBack && digest.files?.kept && !digest.files.truncated && <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} putBack={digest.files.putBack === true} />}
       {tracing && <TraceDialog id={traceRootId(digest.threadId, digest.turnId)} at={digest.at} onClose={() => setTracing(false)} />}
     </div>
   );

@@ -292,6 +292,8 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 // A pin keeps a running turn's pre-turn commit reachable until release(): a collection after a sibling's snapshot would discard it.
 const LIVE_REFS = "refs/omb-live/";
+/** Turns' pre-turn versions kept past their pins, so their files can be put back (keep, putBack). */
+export const KEPT_REFS = "refs/omb-keep/";
 function liveRef(pin: string): string {
   return LIVE_REFS + createHash("sha256").update(pin).digest("hex").slice(0, 16);
 }
@@ -316,8 +318,8 @@ const SHORT_LOCKS = ["HEAD.lock", "packed-refs.lock", "config.lock", "gc.pid.loc
 async function clearStaleLocks(shadow: string, staleMs = STALE_LOCK_MS): Promise<void> {
   if (staleMs > 0 && locksCleared.has(shadow)) return;
   const dir = join(shadow, ".git");
-  const pins = await readdir(join(dir, LIVE_REFS)).then((names) => names.filter((name) => name.endsWith(".lock")).map((name) => join(LIVE_REFS, name)), () => []);
-  for (const name of [...SHORT_LOCKS, ...pins]) {
+  const refLocks = (refs: string) => readdir(join(dir, refs)).then((names) => names.filter((name) => name.endsWith(".lock")).map((name) => join(refs, name)), () => []);
+  for (const name of [...SHORT_LOCKS, ...(await refLocks(LIVE_REFS)), ...(await refLocks(KEPT_REFS))]) {
     const path = join(dir, name);
     for (let stat = statSync(path, { throwIfNoEntry: false }); stat; stat = statSync(path, { throwIfNoEntry: false })) {
       const age = Date.now() - stat.mtimeMs;
@@ -984,3 +986,6 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
     releaseCollection(shadow, worktree);
   }
 }
+
+/** For checkpoints-keep.ts, which keeps turns' versions in the same shadows. */
+export { COMMIT_HASH, GitTimeoutError, commitAll, disableFolder, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize, usableFolder, yieldCollection };

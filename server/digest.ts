@@ -95,8 +95,13 @@ export function buildTurnDigest(input: DigestInput): TurnDigest {
 function boundFiles(files: DigestFiles): DigestFiles {
   let budget = MAX_FILES;
   let truncated = files.truncated ?? 0;
+  let shortened = false;
   const take = (list: string[]) => {
-    const kept = list.slice(0, Math.max(0, budget)).map(path => fitBytes(path, 512));
+    const kept = list.slice(0, Math.max(0, budget)).map((path) => {
+      const fit = fitBytes(path, 512);
+      shortened ||= fit !== path;
+      return fit;
+    });
     truncated += list.length - kept.length;
     budget -= kept.length;
     return kept;
@@ -104,7 +109,7 @@ function boundFiles(files: DigestFiles): DigestFiles {
   const changed = take(files.changed);
   const added = take(files.added);
   const deleted = take(files.deleted);
-  return { changed, added, deleted, ...(truncated > 0 ? { truncated } : {}) };
+  return { changed, added, deleted, ...(truncated > 0 ? { truncated } : {}), ...(files.kept && truncated === 0 && !shortened ? { kept: true } : {}) };
 }
 
 function firstSentence(reply: string): string {
