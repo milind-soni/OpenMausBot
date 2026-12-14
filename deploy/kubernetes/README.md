@@ -47,6 +47,10 @@ helm install my-omb ./deploy/kubernetes \
 | `entraOidc.clientId` | `""` | Entra application (client) ID; required when enabled |
 | `entraOidc.clientSecretName` | `""` | External Opaque Secret with exactly the client key and certificate keys; required when enabled |
 | `emailOtp.enabled` | `true` | Email OTP setting; must be `false` when Entra OIDC is enabled |
+| `wonderworkBroker.enabled` | `false` | Enable WonderWork broker environment in the harness |
+| `wonderworkBroker.url` | `""` | WonderWork origin; required when enabled and must be exactly `http://wonderwork:8000` |
+| `wonderworkBroker.serviceSecretName` | `""` | Existing Secret containing the MausBot service credential; required when enabled |
+| `wonderworkBroker.serviceSecretKey` | `""` | Key in the existing service Secret; required when enabled |
 | `turnsMaxRunning` | `5` | Numeric `OMB_TURNS_MAX_RUNNING`. A 4 GiB harness limit supports 5 concurrent turns |
 | `storage.size` | `10Gi` | Size of the RWO PVC mounted at `/data` |
 | `storage.className` | `""` | StorageClass name (empty = cluster default) |
@@ -114,6 +118,21 @@ and its operational gates:
 
 These checks are application and deployment gates; the chart only validates
 Helm values and supplies the confirmed environment and file contract.
+
+## WonderWork broker
+
+WonderWork broker wiring is disabled by default. When enabled, all of `url`,
+`serviceSecretName`, and `serviceSecretKey` are required, and `url` must be
+exactly `http://wonderwork:8000`. The chart injects only
+`WONDERWORK_INTERNAL_URL` and `WONDERWORK_MAUSBOT_SERVICE_SECRET` into the
+harness. The latter uses `valueFrom.secretKeyRef` to read the named key from
+the existing Secret; the chart does not create a Secret or accept secret
+values. Neither variable is injected into Caddy.
+
+Helm configures only the WonderWork origin. The application owns the broker
+call path `/internal/mausbot/litellm-key`, credential resolution, and resolver
+behavior; enabling these values does not implement or change that application
+slice.
 
 ## Kubernetes computer provider
 

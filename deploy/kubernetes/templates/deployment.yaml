@@ -1,6 +1,7 @@
 {{- include "openmausbot.validateValues" . }}
 {{- include "openmausbot.validateComputerProvider" . }}
 {{- include "openmausbot.validateEntraOidc" . }}
+{{- include "openmausbot.validateWonderworkBroker" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -92,6 +93,15 @@ spec:
               value: /var/run/secrets/openmausbot/entra/client-cert.pem
             - name: OMB_EMAIL_OTP_ENABLED
               value: "false"
+            {{- end }}
+            {{- if .Values.wonderworkBroker.enabled }}
+            - name: WONDERWORK_INTERNAL_URL
+              value: {{ .Values.wonderworkBroker.url | quote }}
+            - name: WONDERWORK_MAUSBOT_SERVICE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.wonderworkBroker.serviceSecretName }}
+                  key: {{ .Values.wonderworkBroker.serviceSecretKey }}
             {{- end }}
             {{- if .Values.computerProvider.enabled }}
             - name: OMB_COMPUTER_PROVIDER
