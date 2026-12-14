@@ -1550,16 +1550,12 @@ function handle(msg: any) {
       const complete = () => {
         emitSessionReports();
         recordMethod("session/prompt.result");
-        // Report an idle model move in the same write as the result, so it lands after the turn settles and the
-        // driver sees it as a change between turns rather than inside one.
         result(
           msg.id,
           process.env.FAKE_ACP_USAGE_ROOT
             ? { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, _meta: {} }
             : { stopReason: "end_turn", _meta: { inputTokens: 10, outputTokens: 5 } },
         );
-        // A change the CLI makes once the turn is over. It has to arrive after the result is settled, not in the
-        // same write, or the driver takes it for an update that belongs to the turn that just ended.
         const idleModel = process.env.FAKE_ACP_IDLE_MODEL_UPDATE;
         if (idleModel && !idleModelUpdateSent) {
           idleModelUpdateSent = true;

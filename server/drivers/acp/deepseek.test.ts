@@ -649,25 +649,18 @@ describe("DeepSeek Harness config update while no turn runs", () => {
     expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
     await new Promise((resolve) => setTimeout(resolve, 200));
 
-    // The CLI reported `pro` between turns, so the session runs it now. Asking for `flash` again has to send the
-    // setter: the update replaced what the driver believed was current, and skipping it would leave the agent on
-    // `pro` for a turn the caller asked to run on `flash`.
     expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
-    // The first turn already runs on `flash`, so only the second one has to set it back.
     expect(f.modelSetters()).toEqual([flash]);
   });
 
   it("ignores an idle update that names another session", async () => {
     const f = await open({
-      // The blocked path: a CLI sends the update for a session id the driver never opened. Without the guard the
-      // driver would store it as this session's current model.
       FAKE_ACP_IDLE_MODEL_UPDATE_SESSION: "someone-elses-session",
       FAKE_ACP_IDLE_MODEL_UPDATE: pro,
     });
     expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
     await new Promise((resolve) => setTimeout(resolve, 200));
 
-    // The update names another session, so this one still runs `flash`: asking for it again needs no setter.
     expect((await f.run(flashPicker)).done).toMatchObject({ ok: true });
     expect(f.modelSetters()).toEqual([]);
   });
