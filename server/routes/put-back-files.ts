@@ -35,10 +35,18 @@ export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patch
   };
 }
 
-/** Redo a step: only the latest step on the path, rerun from its own request. Whether its files go back first (a cut-short list is refused by the put-back); null when it is not that step. */
-export function redoStep(store: Pick<Store, "activePath">, bot: BotRecord, turnId: string, requestId: string): { putBack: boolean } | null {
+type PutBackTurnFiles = ReturnType<typeof createPutBackTurnFiles>;
+
+/** Redo a step: only the latest step on the path, rerun from its own request, with its kept files put back first (a cut-short
+ * list is refused by the put-back). The refusal to answer, or null when the rerun may go ahead. */
+export async function redoStep(store: Pick<Store, "activePath">, putBackTurnFiles: PutBackTurnFiles, bot: BotRecord, turnId: string, requestId: string,
+  anyBotBusy: () => boolean, threadBusy: () => boolean): Promise<{ status: number; body: object } | null> {
   const step = store.activePath(bot.threadId).findLast((msg) => msg.kind === "digest");
-  if (!step?.digest || step.turnId !== turnId || step.requestMessageId !== requestId || step.digest.botId !== bot.id) return null;
+  if (!step?.digest || step.turnId !== turnId || step.requestMessageId !== requestId || step.digest.botId !== bot.id) return { status: 409, body: userError("serverError.chat.notLatestStep") };
   const files = step.digest.files;
-  return { putBack: Boolean(files?.kept && !files.putBack) };
+  if (!files?.kept || files.putBack) return null;
+  const answer = await putBackTurnFiles(bot, turnId, false, anyBotBusy);
+  if (answer.status !== 200) return answer;
+  // A turn that started while the files went back wins; startTurn below is what marks this thread busy.
+  return threadBusy() ? { status: 409, body: userError("serverError.chat.busyEdit") } : null;
 }

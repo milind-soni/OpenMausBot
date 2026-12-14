@@ -676,15 +676,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const rerunInstance = registry.get(rerunSelection.instanceId)!;
       const rerunRefusal = policyModelRefusal(rerunInstance);
       if (rerunRefusal) return json(res, 409, { error: rerunRefusal });
-      if (typeof body.redoTurnId === "string") {
-        const step = redoStep(store, bot, body.redoTurnId, messageId);
-        if (!step) return json(res, 409, userError("serverError.chat.notLatestStep"));
-        if (step.putBack) {
-          const answer = await putBackTurnFiles(bot, body.redoTurnId, false, anyBotBusy);
-          if (answer.status !== 200) return json(res, answer.status, answer.body);
-          if (threadBusy(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyEdit"));
-        }
-      }
+      const redoRefused = typeof body.redoTurnId === "string" ? await redoStep(store, putBackTurnFiles, bot, body.redoTurnId, messageId, anyBotBusy, () => threadBusy(bot.id, bot.threadId)) : null;
+      if (redoRefused) return json(res, redoRefused.status, redoRefused.body);
       // The same words again on a caller's line: the caller's message again, never the person's own.
       const apiRetry = source.via === "api" && text === source.text?.trim() ? await deps.botApiRetry?.(bot.id, bot.threadId, source, sendId) : null;
       if (apiRetry) return json(res, 202, { ok: true, message: apiRetry });
