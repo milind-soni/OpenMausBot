@@ -62,3 +62,10 @@ it("names a picture by its app and capture only", () => {
   expect(pictureName({ id: 3, app: "Google Chrome" })).toBe("Google-Chrome-3.jpg");
   expect(pictureName({ id: 4, app: null })).toBe("screen-4.jpg");
 });
+
+it("does not allocate a transcript copy for another conversation's events", () => {
+  const lines = [{ id: "m", role: "user" as const, text: "hello" }];
+  const reply = { state: "working" as const, streaming: "" };
+  const result = pointFrame(lines, reply, { kind: "runtime", event: { type: "turn.completed", threadId: "elsewhere" } }, "here");
+  expect(result.lines).toBe(lines); expect(result.reply).toBe(reply);
+});

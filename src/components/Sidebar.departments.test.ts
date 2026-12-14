@@ -1,5 +1,6 @@
 import { Children, isValidElement, type EffectCallback, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeEdges, setEdgePin } from "@/lib/edge-pull";
 import type { Action, AppState, Bot, Group, Task } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -143,6 +144,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+// Simple on a desktop pulls the sidebar in from the window's edge; these draw it kept open.
+beforeEach(() => setEdgePin("left", true));
+afterEach(() => closeEdges());
+
 describe("Simple's sidebar before anyone drags", () => {
   it("looks as it did: the same sections and rows, nothing marked, each row ready to drag", () => {
     expect(sections()).toEqual([BOTS_SECTION_ID, CHANNELS_SECTION_ID, userSectionId("Work")]);
@@ -163,7 +168,7 @@ describe("Simple's sidebar before anyone drags", () => {
   it("keeps every row draggable in the icons-only rail, where the whole tile is the drag source", () => {
     // The rail (density "icons") collapses the sidebar to bot tiles. sections.interactive is false there, so the
     // arrange used to answer with no drag handles at all and the rail could not be reordered.
-    fixture.storage.set(SIDEBAR_DENSITY_KEY, "avatars");
+    setEdgePin("left", false);
     const icons = rows();
     expect(icons.length).toBeGreaterThan(0);
     for (const props of icons) {
@@ -182,7 +187,7 @@ describe("Simple's sidebar before anyone drags", () => {
   });
 
   it("reorders inside the rail's own list, and nothing else: no department is created or left unseen", () => {
-    fixture.storage.set(SIDEBAR_DENSITY_KEY, "avatars");
+    setEdgePin("left", false);
     drag("cleo");
     row("atlas").botDrag!.row("atlas").onDrop(at(5) as never);
     expect(actions()).toEqual([{ type: "botsOrdered", botIds: ["cleo", "atlas", "bea"] }]);
@@ -198,7 +203,7 @@ describe("Simple's sidebar before anyone drags", () => {
   });
 
   it("refuses in the rail a drop that would change department, which the person cannot see there", () => {
-    fixture.storage.set(SIDEBAR_DENSITY_KEY, "avatars");
+    setEdgePin("left", false);
     drag("dodo");
     expect(section(userSectionId("Work")).onDragOver).toBeInstanceOf(Function);
     const over = at();

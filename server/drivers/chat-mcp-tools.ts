@@ -104,7 +104,7 @@ const REQUEST_TIMED_OUT = "MCP request timed out; execution outcome may be uncer
 const STDERR_TAIL_CHARS = 4_000, STDERR_LINE_CHARS = 300;
 /** Built-ins a turn can go on without, saying so. A turn can't run without the agents server, nor without a Local VM it
  * was given (mountChatTools `mustHave`). */
-const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device"]);
+const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER, "data", "email", "device", "icloudcalendar"]);
 /** Built-ins always listed up front: what a computer-use turn acts through, and the connected apps' own search and run tools. */
 const CORE_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER]);
 /** Optional built-in stdio proxies eligible for cached lazy spawn (spawned only on first tools/call). */
@@ -551,6 +551,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   if (integrations?.composioOwn && eligible(OWN_APPS_SERVER)) servers.push([OWN_APPS_SERVER, integrations.composioOwn]);
   if (integrations?.data && eligible("data")) servers.push(["data", integrations.data]);
   if (integrations?.email && eligible("email")) servers.push(["email", integrations.email]);
+  if (integrations?.icloudcalendar && eligible("icloudcalendar")) servers.push(["icloudcalendar", integrations.icloudcalendar]);
   if (integrations?.device && eligible("device")) servers.push(["device", integrations.device]);
   // A failed mount of an optional built-in is skipped like a configured server's, which the model is told about, so one
   // dead helper can't fail every later turn. (CLI engines already drop them and go on.)

@@ -9,6 +9,13 @@ import { HeldSecrets } from "./vault-store.ts";
 const flat = (value: unknown) => JSON.stringify(value);
 
 describe("redactSecrets", () => {
+  it("masks a Google OAuth ya29 access token in free text", () => {
+    const token = "ya29.a0AfH6SMsynthetic-token-value-1234567890";
+    expect(redactSecretsInText(`Authorization: Bearer ${token} done`)).not.toContain(token);
+    expect(holdsCredential(token)).toBe(true);
+    expect(holdsCredential("ya29.example")).toBe(false);
+    expect(redactSecretsInText("pw ya29.abc+SECRETSECRETSECRET123456 end")).not.toContain("SECRETSECRET");
+  });
   it("omits private MCP descriptors even when a credential uses an ordinary header name", () => {
     const descriptor = JSON.stringify({ url: "https://example.test/mcp", headers: { "x-tenant": "private-synthetic-value" } });
     const record = `OMB_REMOTE_MCP_CONFIG_${"0".repeat(64)}`;

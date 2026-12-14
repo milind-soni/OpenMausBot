@@ -366,6 +366,13 @@ export function leadComposerDraft(id: string, text: string): void {
 
 /** The names of the files a draft holds now, an image still uploading included. */
 export const draftAttachmentNames = (id: string): ReadonlySet<string> => new Set(getDraftAttachments(getStore(), id).flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])));
+/** Puts a starter in the draft: it replaces an empty draft or another starter left as it was, and leads words already typed. */
+export function startComposerDraft(id: string, text: string, starters: readonly string[]): void {
+  const store = getStore(), current = getDraft(store, id);
+  if (current.trim() && !starters.includes(current)) return leadComposerDraft(id, text);
+  markDraftEdited(id);
+  restoreComposerDraft(id, { text, attachments: getDraftAttachments(store, id), channelMode: getDraftChannelMode(store, id) });
+}
 
 export function appendDraftAttachments(id: string, additions: Attachment[]): void {
   if (additions.length === 0) return;
@@ -395,6 +402,12 @@ export function replaceDraftAttachment(
   setDraftAttachments(store, id, attachments);
   for (const listener of restoreListeners.get(id) ?? []) listener(draft);
   return true;
+}
+
+export function removeDraftPicture(id: string, name: string): void {
+  for (const attachment of getDraftAttachments(getStore(), id)) {
+    if (attachment.kind === "image" && attachment.name === name) replaceDraftAttachment(id, attachment.id, null);
+  }
 }
 
 export function changeDraftAttachmentPending(id: string, pending: boolean): void {

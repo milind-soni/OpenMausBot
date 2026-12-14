@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -88,6 +88,18 @@ for await (const line of createInterface({ input: process.stdin })) {
       const session = get(params.sessionId);
       const marker = [...JSON.stringify(params.prompt).matchAll(/ACP_PICKER_[A-Z0-9_]+/g)].at(-1)?.[0] ?? "auxiliary";
       receipt({ method, sessionId: params.sessionId, marker, ...session });
+      if (marker === "ACP_PICKER_IDLE") {
+        const { sessionId } = params;
+        const watcher = watch(directory, { persistent: false }, () => {
+          if (!existsSync(join(directory, "switch-model"))) return;
+          watcher.close();
+          const changed = { model: models[1].id, variant: models[1].variants[0] };
+          save(sessionId, changed);
+          receipt({ method: "config_option_update", sessionId, ...changed });
+          send({ jsonrpc: "2.0", method: "session/update", params: { sessionId,
+            update: { sessionUpdate: "config_option_update", configOptions: configOptions(changed) } } });
+        });
+      }
       send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `fixture:${marker}:${session.model}:${session.variant}` } } } });
       respond({ stopReason: "end_turn" });

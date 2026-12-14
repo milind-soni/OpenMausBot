@@ -11,6 +11,7 @@ import { createVoiceModels } from "./voice-models.mjs";
 import skins from "./skin-overlay.cjs";
 import { createTalkPanel } from "./talk-panel.mjs";
 import { createTalkServer } from "./talk-server.mjs";
+import { pageOf, windowOf } from "./place-page.mjs";
 import { createTalkSession } from "./talk-session.mjs";
 import { createCallPresence, createTalkShortcut, TALK_SHORTCUT_UNAVAILABLE } from "./talk-shortcut.mjs";
 
@@ -32,10 +33,10 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
   let shortcut = null, session = null, panel = null, theme = null;
 
   ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOf(event.sender);
     if (!win) return;
     if (!nativeSpeech) {
-      win.webContents.send("speech:end", { code: 2, reason: "unsupported-platform" });
+      pageOf(win).send("speech:end", { code: 2, reason: "unsupported-platform" });
       return;
     }
     // The app's language setting picks what Windows listens for; a page never names it.
@@ -44,10 +45,10 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
     return (voice ?? speech).start(win, chosen ? { ...asked, language: chosen } : asked);
   }));
   ipcMain.handle("speech:stop", localOnly("speech:stop", (event) => {
-    if (nativeSpeech) (voice ?? speech).stop(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (voice ?? speech).stop(windowOf(event.sender));
   }));
   ipcMain.handle("speech:finish", localOnly("speech:finish", (event) => {
-    if (nativeSpeech) (voice ?? speech).finish(BrowserWindow.fromWebContents(event.sender));
+    if (nativeSpeech) (voice ?? speech).finish(windowOf(event.sender));
   }));
   ipcMain.handle("talk-shortcut:state", localOnly("talk-shortcut:state", () => shortcut?.state() ?? TALK_SHORTCUT_UNAVAILABLE));
   ipcMain.handle("talk-shortcut:set", localOnly("talk-shortcut:set", (_event, change) => shortcut?.set({
@@ -68,8 +69,8 @@ export function installTalk({ ipcMain, localOnly, localOrHome, BrowserWindow, ap
 
   return {
     /** `remote()`: this desktop is a remote client of another computer. `away()`: this computer's bots moved to My Cloud,
-     * so its own copy is frozen. `starting()`: this computer's server is on its way up. `dataDir()`: the data folder
-     * this process runs. `origin()`: where the app's own page loads from. */
+     * so its own copy is frozen, and no profile of its own is on screen. `starting()`: this computer's server is on its
+     * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from. */
     start({ globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin }) {
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });

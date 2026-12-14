@@ -95,16 +95,56 @@ export function changeEndpointAddress(
   return { addressChanged: url !== saved };
 }
 
+export const MAX_MODELS_BODY_BYTES = 8 * 1024 * 1024;
+
+async function readBoundedJson(response: Response, maxBytes: number): Promise<unknown> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && /^\d+$/.test(contentLength.trim()) && Number(contentLength.trim()) > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) return undefined;
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+}
+
 /** Whether the server at `url` lists its models with `key`: Ollama's own list for an Ollama server, else /models. */
-export async function endpointModelsReadable(config: { url: string; key: string; catalog?: unknown }, timeoutMs = 8_000): Promise<boolean> {
+export async function endpointModelsReadable(
+  config: { url: string; key: string; catalog?: unknown },
+  timeoutMs = 8_000,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
   if (isOllamaServer(config)) return ["ready", "no-models"].includes((await probeOllama(config.url, { key: config.key, timeoutMs })).state);
   try {
-    const response = await fetch(`${config.url}/models`, {
+    const response = await fetchImpl(`${config.url}/models`, {
       headers: { authorization: `Bearer ${config.key}` }, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) return false;
-    const body = await response.json() as { data?: unknown } | unknown[];
-    return Array.isArray(body) || Array.isArray((body as { data?: unknown }).data);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const body = await readBoundedJson(response, MAX_MODELS_BODY_BYTES);
+    return Array.isArray(body) || (body !== null && typeof body === "object" && Array.isArray((body as { data?: unknown }).data));
   } catch {
     return false;
   }

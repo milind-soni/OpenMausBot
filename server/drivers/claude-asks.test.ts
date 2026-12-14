@@ -142,6 +142,15 @@ describe("claudeCanUseTool", () => {
     await expect(powershell).resolves.toEqual({ behavior: "allow", updatedInput: { command: "dir" } });
   });
 
+  it("keeps the CLI's suggested rules to this session, never a settings file", async () => {
+    const { asks, opened } = harness();
+    const canUseTool = claudeCanUseTool(asks);
+    const saved = [{ type: "addRules" as const, rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow" as const, destination: "localSettings" as const }];
+    const always = canUseTool("Bash", { command: "npm test" }, { signal: signal(), suggestions: saved, toolUseID: "tu-1" } as never);
+    asks.answer(opened[0]!.id, "allow", undefined, true);
+    await expect(always).resolves.toEqual({ behavior: "allow", updatedInput: { command: "npm test" }, updatedPermissions: [{ ...saved[0], destination: "session" }] });
+  });
+
   it("hands the CLI's own suggested rules back only on Always", async () => {
     const { asks, opened } = harness();
     const canUseTool = claudeCanUseTool(asks);
