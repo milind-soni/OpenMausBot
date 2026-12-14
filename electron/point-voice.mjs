@@ -44,8 +44,13 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
       const timeout = new Promise((resolve) => { timer = setTimer(() => resolve(STILL_DOWNLOADING), INSTALL_WAIT_MS); });
       const installed = await Promise.race([current.installing, timeout]);
       clearTimer(timer);
-      // Still downloading: this recording is let go, and the input keeps showing how far the download is.
-      if (installed === STILL_DOWNLOADING) { remove(current.file); return; }
+      // Still downloading: this recording is let go, and the input keeps showing how far the download is, and says so
+      // if it fails after all.
+      if (installed === STILL_DOWNLOADING) {
+        remove(current.file);
+        void current.installing.then((done) => { if (done === null && !closed && !voice.ref()) onError("download"); });
+        return;
+      }
       if (!installed && !voice.ref()) { remove(current.file); if (!closed && installed === null) onError("download"); return; }
     }
     const said = await voice.hear(current.file, recorded.start, current.capture.trail);

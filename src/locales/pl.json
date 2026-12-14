@@ -6114,7 +6114,6 @@
   "memory.enableHelp": "Wyłączenie zatrzymuje zapytania do pamięci, przywoływanie, natywne narzędzia pamięci, porządkowanie i automatyczne dzienniki tur. Istniejące pliki pozostają dostępne do przeglądu.",
   "memory.notesHelp": "Notatki, które ten bot zachowuje między zadaniami. To zwykłe pliki markdown w folderze na tym komputerze — otwórz je w dowolnym edytorze lub w Obsidian.",
   "memory.backToIndex": "Wróć do MEMORY.md",
-  "memory.logsReadOnly": "Dzienne dzienniki to własny zapis bota o tym, co zrobił; nie są wczytywane do rozmów i tutaj są tylko do odczytu.",
   "memory.discard": "Odrzuć zmiany",
   "memory.unsavedDraft": "Twoja niezapisana wersja robocza — zachowana, żeby nic nie zginęło:",
   "memory.dismissDraft": "Ukryj wersję roboczą",
