@@ -51,14 +51,14 @@ describe("server/index Entra routes against a loopback fake Entra", () => {
     cleanups.push(() => fixture.close());
     await fixture.start();
     const base = fixture.url;
-    async function signIn(expectedStatus = 303) {
-      const started = await fetch(`${base}/api/auth/entra/start`, { redirect: "manual" });
+    async function signIn(expectedStatus = 303, sources?: { start: string; callback: string }) {
+      const started = await fetch(`${base}/api/auth/entra/start`, { headers: sources ? { "x-forwarded-for": sources.start } : undefined, redirect: "manual" });
       expect(started.status).toBe(303);
       const authorization = new URL(started.headers.get("location")!);
       challenge = authorization.searchParams.get("code_challenge")!;
       nonce = authorization.searchParams.get("nonce")!;
       const flow = started.headers.get("set-cookie")!.split(";")[0]!;
-      const callback = await fetch(`${base}/api/auth/entra/callback?code=one-time-fixture-code&state=${encodeURIComponent(authorization.searchParams.get("state")!)}`, { headers: { cookie: flow }, redirect: "manual" });
+      const callback = await fetch(`${base}/api/auth/entra/callback?code=one-time-fixture-code&state=${encodeURIComponent(authorization.searchParams.get("state")!)}`, { headers: { cookie: flow, ...(sources ? { "x-forwarded-for": sources.callback } : {}) }, redirect: "manual" });
       expect(callback.status).toBe(expectedStatus);
       const sessionCookie = callback.headers.get("set-cookie")?.split(",").find(value => value.includes("omb_session_"))?.trim().split(";")[0];
       return { callback, sessionCookie, state: authorization.searchParams.get("state")!, flow };
@@ -69,6 +69,8 @@ describe("server/index Entra routes against a loopback fake Entra", () => {
     expect(first.callback.headers.get("set-cookie")).toMatch(/Max-Age=28(799|800)/);
     expect(await (await session(first.sessionCookie)).json()).toMatchObject({ kind: "session", email: "owner@example.com", scopes: ["admin", "client"] });
     expect((await session(second.sessionCookie)).status).toBe(200);
+    const changedSource = await signIn(303, { start: "203.0.113.10", callback: "198.51.100.20" });
+    expect(await (await session(changedSource.sessionCookie)).json()).toMatchObject({ kind: "session", email: "owner@example.com", scopes: ["admin", "client"] });
     const named = await fetch(`${base}/api/me`, { method: "PUT", headers: { cookie: first.sessionCookie!, origin: base, "content-type": "application/json" }, body: JSON.stringify({ displayName: "Stable Person" }) });
     expect(named.status).toBe(200);
 
@@ -108,12 +110,14 @@ describe("server/index Entra routes against a loopback fake Entra", () => {
     expect(revoked.status).toBe(200);
     expect((await session(first.sessionCookie)).status).toBe(401);
     expect((await session(second.sessionCookie)).status).toBe(401);
+    expect((await session(changedSource.sessionCookie)).status).toBe(401);
     expect((await session(member.sessionCookie)).status).toBe(401);
     expect((await session(otherMember.sessionCookie)).status).toBe(200);
     const memberRevoke = await fetch(`${base}/api/auth/entra/revoke`, { method: "POST", headers: { cookie: otherMember.sessionCookie!, origin: base, "content-type": "application/json" }, body: JSON.stringify({ issuer: TEST_ISSUER, tenantId: TEST_TENANT, objectId: TEST_ADMIN_OID }) });
     expect(memberRevoke.status).toBe(403);
     await flushAdminActivity(fixture.dataDir);
     const audit = readdirSync(join(fixture.dataDir, "admin-activity")).map(file => readFileSync(join(fixture.dataDir, "admin-activity", file), "utf8")).join("\n");
+    expect(audit).not.toContain("source_mismatch");
     for (const text of [audit, ...observed]) {
       expect(text).not.toContain("one-time-fixture-code");
       expect(text).not.toContain("fake-access-token-not-for-omb");

@@ -88,7 +88,6 @@ describe("public Entra routes", () => {
     { subreason: "callback_shape" },
     { subreason: "flow_not_found" },
     { subreason: "flow_expired" },
-    { subreason: "source_mismatch", sourceEqual: false as const },
     { subreason: "state_mismatch" },
   ] satisfies EntraFlowDiagnostic[])("durably records $subreason before the unchanged generic response", async flowDiagnostic => {
     const h = fixture(), r = response();

@@ -110,7 +110,7 @@ configuration. Revoke the recovery session after repairing normal sign-in.
 
 ## Redacted source diagnostics
 
-Durable start and callback diagnostics carry a 12-character base64url HMAC-SHA-256 fingerprint of the same validated source used by flow binding, plus a trusted forwarding-hop count capped at 64. The HMAC key is 32 random, non-secret bytes generated in memory at process startup; it is never persisted, so fingerprints rotate on restart and provide no stable cross-process identifier. Direct clients cannot influence either value with forwarding headers. Raw addresses, forwarding headers and all other request credentials remain excluded from diagnostics.
+Durable start and callback diagnostics carry a 12-character base64url HMAC-SHA-256 fingerprint of the validated request source, plus a trusted forwarding-hop count capped at 64. Source extraction also limits concurrent flows per source; callback source equality is not an authentication check. The HMAC key is 32 random, non-secret bytes generated in memory at process startup; it is never persisted, so fingerprints rotate on restart and provide no stable cross-process identifier. Direct clients cannot influence either value with forwarding headers. Raw addresses, forwarding headers and all other request credentials remain excluded from diagnostics.
 
 ## Fake-Entra verification
 

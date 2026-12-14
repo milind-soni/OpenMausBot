@@ -156,6 +156,13 @@ describe("Entra discovery, Code+S256 and certificate assertions", () => {
 });
 
 describe("flow replay and ID-token validation", () => {
+  it("keeps the per-source start limit without requiring callback source equality", async () => {
+    const h = await harness();
+    for (let index = 0; index < 10; index += 1) await h.oidc.start("limited-source");
+    await expect(h.oidc.start("limited-source")).rejects.toMatchObject({ kind: "flow" });
+    await expect(h.oidc.start("other-source")).resolves.toMatchObject({ flowCookie: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+  });
+
   it.each([
     { subreason: "cookie_missing", cookie: () => undefined, source: "test-source", query: (state: string) => `code=code&state=${state}` },
     { subreason: "cookie_shape", cookie: () => "not-a-flow-cookie", source: "test-source", query: (state: string) => `code=code&state=${state}` },
@@ -164,7 +171,6 @@ describe("flow replay and ID-token validation", () => {
     { subreason: "callback_shape", cookie: (value: string) => value, source: "test-source", query: () => "code=code&state=bad-state" },
     { subreason: "flow_not_found", cookie: () => "a".repeat(43), source: "test-source", query: (state: string) => `code=code&state=${state}` },
     { subreason: "flow_expired", cookie: (value: string) => value, source: "test-source", query: (state: string) => `code=code&state=${state}`, expired: true },
-    { subreason: "source_mismatch", cookie: (value: string) => value, source: "other-source", query: (state: string) => `code=code&state=${state}` },
     { subreason: "state_mismatch", cookie: (value: string) => value, source: "test-source", query: () => `code=code&state=${"a".repeat(43)}` },
   ])("classifies $subreason without exchanging the code", async ({ subreason, cookie, source, query, expired }) => {
     const h = await harness();
@@ -211,16 +217,12 @@ describe("flow replay and ID-token validation", () => {
     expect(h.calls.token).toBe(0);
   });
 
-  it("binds state to the source and cookie and consumes a flow before exchange", async () => {
+  it("accepts a changed source while binding state to the cookie and consuming the flow", async () => {
     const h = await harness();
     const { started, authorization } = await h.begin();
     const callback = new URL(`${h.config.callbackUrl}?code=code&state=${authorization.searchParams.get("state")}`);
-    await expect(h.oidc.callback(callback, undefined, "test-source")).rejects.toMatchObject({ kind: "flow" });
-    await expect(h.oidc.callback(callback, started.flowCookie, "other-source")).rejects.toMatchObject({ kind: "flow" });
-    const second = await h.begin();
-    const url = new URL(`${h.config.callbackUrl}?code=code&state=${second.authorization.searchParams.get("state")}`);
-    await h.oidc.callback(url, second.started.flowCookie, "test-source");
-    await expect(h.oidc.callback(url, second.started.flowCookie, "test-source")).rejects.toMatchObject({ kind: "flow", flowDiagnostic: { subreason: "flow_not_found" } });
+    await expect(h.oidc.callback(callback, started.flowCookie, "other-source")).resolves.toMatchObject({ user: { oid: TEST_ADMIN_OID, role: "admin" } });
+    await expect(h.oidc.callback(callback, started.flowCookie, "other-source")).rejects.toMatchObject({ kind: "flow", flowDiagnostic: { subreason: "flow_not_found" } });
     expect(h.calls.token).toBe(1);
   });
 
