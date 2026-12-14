@@ -20,6 +20,20 @@ function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   };
 }
 
+describe("attach_file", () => {
+  it.each([
+    [true, "Held draft.txt (4 bytes) for review. It has not been published in the chat."],
+    [undefined, "Attached draft.txt (4 bytes). It now appears in the chat with a preview."],
+  ])("reports the actual publication status (heldForReview=%s)", async (heldForReview, text) => {
+    expect(await callTool("attach_file", { path: "draft.txt" }, context({
+      client: {
+        api: async () => ({}),
+        apiResponse: async () => ({ ok: true, status: 200, body: { name: "draft.txt", bytes: 4, heldForReview } }),
+      },
+    }))).toEqual({ text });
+  });
+});
+
 describe("send_voice_note", () => {
   it("refuses a missing or blank note with the shape a retry needs", async () => {
     for (const args of [{}, { text: "   " }]) {

@@ -728,11 +728,13 @@ export class RuntimeCoordinator implements Coordinator {
       changed: rows => {
         const groups = new Set<string>();
         const threads = new Set<string>();
+        const terminalRoots = new Set<string>();
         for (const row of rows) {
           const groupId = row.assignee.destination.groupId;
           if (groupId) groups.add(groupId); else threads.add(row.assignee.destination.threadId);
+          if (!row.parentId && isTerminal(row)) terminalRoots.add(row.id);
         }
-        host.changed(groups, threads);
+        host.changed(groups, threads, terminalRoots);
       },
       names: (a, parent) => host.names(view(a, parent), parent && this.project(parent)),
       outward: a => host.outward ? host.outward(this.project(a)) : [],

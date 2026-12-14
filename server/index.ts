@@ -3925,7 +3925,8 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
       noteQueuedBehindPerson(n); queuedNotes(n);
       return true;
     },
-    changed: (groupIds, directThreadIds) => {
+    changed: (groupIds, directThreadIds, terminalRootIds) => {
+      for (const id of terminalRootIds) discardChiefReviewFiles(id);
       for (const id of groupIds) {
         const group = store.group(id);
         if (group) broadcast({ kind: "group", group: publicGroupState(group) });
@@ -3941,7 +3942,6 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
     report: (child, parent) => {
       askCards.closed(child); if (child.outcome === "expired" && child.cards?.length) stopCards(child.threadId, new Set(child.cards));
       if (!parent) {
-        discardChiefReviewFiles(child.id);
         endParkedRoot(parkedSeats, child, (botId, threadId) => store.taskByThread(botId, threadId)?.activity, (botId, threadId) => store.setTaskActivity(botId, threadId, "idle"));
         const followupEnded = followupEndedRoots.has(child.id);
         const followupLine = followupEndedRoots.get(child.id);

@@ -2217,6 +2217,23 @@ describe("RuntimeCoordinator: outward restart policy, answerNode, continuation o
     expect(w.coordinator.node("gen-2")).toMatchObject({ status: "completed", executions: 2 });
   });
 
+  it("signals cleanup on a failed own-turn continuation without reporting or releasing during the wait", async () => {
+    const w = world(() => ({ ok: false, text: "Provider setup failed before completion" }));
+    const terminalRoots = new Set<string>();
+    w.host.changed = (_groups, _threads, ids) => { for (const id of ids) terminalRoots.add(id); };
+    beginRoot(w, "gen-1");
+    w.coordinator.endTurn("gen-1", { ok: true, text: "half", cap: { note: "Step cap." } });
+    expect(w.coordinator.node("gen-1")?.status).toBe("queued");
+    expect(terminalRoots.size).toBe(0);
+    w.coordinator.tick();
+    expect(w.coordinator.node("gen-1")?.status).toBe("running");
+    expect(terminalRoots.size).toBe(0);
+    await flush();
+    expect(w.coordinator.node("gen-1")?.status).toBe("failed");
+    expect(w.host.reports).toEqual([]);
+    expect([...terminalRoots]).toEqual(["gen-1"]);
+  });
+
   it("the view carries a queued continuation (note, handoff path, count) and drops it once the turn is dispatched", async () => {
     expect(view(row({ continuation: { note: "Cap.", handoffPath: "/h/1.md", count: 2 } })).continuation).toEqual({ note: "Cap.", handoffPath: "/h/1.md", count: 2 });
     expect("continuation" in view(base)).toBe(false);

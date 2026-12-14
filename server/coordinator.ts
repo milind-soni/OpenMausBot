@@ -161,7 +161,8 @@ export interface CoordinatorHost {
   /** For a root this is the person's own conversation continuing: person-visible, never internal. */
   run(node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult>;
   report(child: HandoffView, parent?: HandoffView): void;
-  changed(groupIds: ReadonlySet<string>, directThreadIds: ReadonlySet<string>): void;
+  /** Includes terminal roots even when their own turn skips report delivery. IDs may repeat. */
+  changed(groupIds: ReadonlySet<string>, directThreadIds: ReadonlySet<string>, terminalRootIds: ReadonlySet<string>): void;
   names(node: HandoffView, parent?: HandoffView): EnvelopeNames;
   /** `restored` shows the question again only if the first showing never happened; a root parked on its own cards shows nothing more. */
   park(node: HandoffView, question: string, restored?: boolean): void;
