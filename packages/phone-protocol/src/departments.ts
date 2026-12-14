@@ -1,6 +1,8 @@
 // Per-department people roster, default group markers, and inter-department coordination policy.
 // Pure data types & helpers shared across server, desktop/web frontend, and phone protocol.
 
+import type { MausColor } from "./wire.ts";
+
 export interface DepartmentPerson {
   /** Stable identifier: lowercased email when present, otherwise a normalized id/slug. */
   id: string;
@@ -57,8 +59,12 @@ export interface DepartmentMetaSnapshot {
   coordination: DepartmentCoordination;
   /** Per-department defaults inherited by newly created bots, keyed by department name. */
   defaults?: Record<string, DepartmentBotDefaults>;
+  /** Each coloured department's colour, a name from the bot palette (MAUS_COLOR_NAMES), keyed by department name. Absent from older servers. */
+  colors?: Record<string, MausColor>;
   /** The strictest department rule the team's admin portal allows; the team runs the stricter of it and `coordination.reach`. */
   ruleFloor?: "chiefs" | "closed";
+  /** The team deleted its "Everyone" room: the sidebar stops offering it until someone opens it again on purpose. */
+  everyoneRemoved?: true;
 }
 
 export type DefaultGroupKind = "team" | "department";
@@ -223,6 +229,7 @@ export function filterDepartmentMeta(
   for (const [section, entry] of Object.entries(meta.defaults ?? {})) {
     if (visibleSections.has(section)) defaults[section] = entry;
   }
+  const colors = Object.fromEntries(Object.entries(meta.colors ?? {}).filter(([section]) => visibleSections.has(section)));
   return {
     members,
     coordination: {
@@ -233,6 +240,8 @@ export function filterDepartmentMeta(
       ...(links && links.length > 0 ? { links } : {}),
     },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
+    ...(Object.keys(colors).length > 0 ? { colors } : {}),
     ...(meta.ruleFloor ? { ruleFloor: meta.ruleFloor } : {}),
+    ...(meta.everyoneRemoved ? { everyoneRemoved: true } : {}),
   };
 }

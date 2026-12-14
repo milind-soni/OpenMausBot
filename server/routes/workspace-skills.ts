@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { AppConfig } from "../config.ts";
-import { pluginSkills, readPluginUpload, reviewPlugin, withoutPluginFiles } from "../plugin-folder.ts";
+import { pluginCommands, pluginSkills, readPluginUpload, reviewPlugin, withoutPluginFiles } from "../plugin-folder.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { SKILL_FOLDER_LIMITS, type SkillFolderFile } from "../skill-folder.ts";
 import { removeSkill, setSkillEnabled } from "../skills.ts";
@@ -20,6 +20,7 @@ import {
   isPluginInstalled,
   listWorkspaceSkillsSnapshot,
   readSkillItemFile,
+  readWorkspaceIndex,
   removeLinkedSkillFolder,
   togglePluginForBot,
   updateLinkedSkillFolder,
@@ -41,6 +42,7 @@ const scopeSchema = z.object({
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
 const UPLOAD_BODY_MAX = base64Length(SKILL_FOLDER_LIMITS.bytes * 2) + 512 * 1024;
 const SKILL_NAME_UNREADABLE = "That skill name is not valid percent-encoding.";
+const PLUGIN_NAME_UNREADABLE = "That plugin name is not valid percent-encoding.";
 /** A path segment's own value, or null when it is not valid percent-encoding: url.pathname keeps the escapes. */
 function segmentName(segment: string): string | null {
   try { return decodeURIComponent(segment); } catch { return null; }
@@ -134,9 +136,10 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         }
         const { name, version } = plugin.manifest;
         const alreadyAdded = isPluginInstalled(name, dataDir);
+        const taken = new Set(Object.keys(readWorkspaceIndex(dataDir)));
         if (pluginDigest === undefined) {
           // An app from before plugins shows only `errors`.
-          json(res, 200, { skills: [], errors: ["This is a plugin. Review it before adding it."], plugin: reviewPlugin(plugin, alreadyAdded) });
+          json(res, 200, { skills: [], errors: ["This is a plugin. Review it before adding it."], plugin: reviewPlugin(plugin, alreadyAdded, taken) });
           return true;
         }
         if (pluginDigest !== plugin.digest) {
@@ -147,7 +150,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
           json(res, 409, { error: "This plugin is already added. Remove it first." });
           return true;
         }
-        installAll(pluginSkills(plugin).map((skill) => ({
+        const commands = pluginCommands(plugin, taken).filter((command) => !command.error);
+        installAll([...commands, ...pluginSkills(plugin)].map((skill) => ({
           files: skill.files,
           source: version ? `${name} ${version}` : name,
           sourceKind: "local",
@@ -258,7 +262,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
     m = path.match(/^\/api\/workspace-skills\/plugins\/([^/]+)$/);
     if (m) {
-      const name = decodeURIComponent(m[1]!);
+      const name = segmentName(m[1]!);
+      if (name === null) return json(res, 400, { error: PLUGIN_NAME_UNREADABLE });
       if (method === "PATCH") {
         const parsed = z.object({ botId: z.string().min(1), enabled: z.boolean() }).safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Invalid plugin update." });

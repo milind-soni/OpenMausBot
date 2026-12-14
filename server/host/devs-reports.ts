@@ -16,6 +16,7 @@ import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { contactAddress } from "../../shared/contact-address.ts";
 import { tagsDevs, withoutDevsTags } from "../../shared/devs-mention.ts";
 import { versionAtLeast, type BugReportStatus } from "../../shared/devs-report-status.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
@@ -25,7 +26,7 @@ import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from "../../src/lib/composer-atta
 import { writeFileAtomic } from "../atomic.ts";
 import { startDueTimer } from "../due-timer.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
-import { buildDevsReport, contactAddress, environmentSecrets, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
+import { buildDevsReport, environmentSecrets, redactReportText, type BotSummary, type DevsReportPayload, type ReportedBot } from "../devs-report.ts";
 import { BUG_REPORT_STATUS_MAX_IDS, type ReportStatusAnswer, type ReportStatusQuestion, type SendOutcome } from "../devs-report-send.ts";
 import { DEVS_REPORT_PATH } from "../drivers/agents-devs-tools.ts";
 import type { json as sendJson } from "../harness/http.ts";

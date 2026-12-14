@@ -187,6 +187,10 @@ export interface PeopleConnectionsOptions {
   projectKey?: () => string | null;
   /** The team server's sign-in app for an MCP server, when an admin set one (config.json `oauth`). */
   clients: (name: string, url: string) => McpOAuthClientConfig | undefined;
+  /** This server's own public https address, where it publishes its app ID for a server that signs in apps by one. */
+  clientMetadataOrigin?: () => string | null;
+  /** Candidate https origins, in priority order, where this server may publish its app ID. */
+  clientMetadataOrigins?: () => ReadonlyArray<string | null | undefined>;
   isOwnerLive: (owner: string) => boolean;
   /** Each member's sign-in ending, as McpOAuthManager's own option hears it. */
   onSettled?: (name: string, phase: McpSignInPhase, owner: string) => void;
@@ -399,6 +403,8 @@ export class PeopleConnections {
       manager = new McpOAuthManager({
         // Plain, as on any Cloud: the team code finds, lists and removes a member's sign-ins by their .json file.
         file: join(this.dir, "mcp-oauth", `${person}.json`), seal: PLAIN_SIGN_INS, clients: this.options.clients, isOwnerLive: this.options.isOwnerLive,
+        ...(this.options.clientMetadataOrigin ? { clientMetadataOrigin: this.options.clientMetadataOrigin } : {}),
+        ...(this.options.clientMetadataOrigins ? { clientMetadataOrigins: this.options.clientMetadataOrigins } : {}),
         onSettled: (name: string, phase: McpSignInPhase, owner: string) => {
           if (phase === "succeeded") this.options.onChanged?.(person, "mcp", name);
           this.options.onSettled?.(name, phase, owner);

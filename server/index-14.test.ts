@@ -1,5 +1,6 @@
 // Part 14 of the server's HTTP API suite; the fixture (one server per file) is server/testing/index-fixture.ts.
 import { EMAIL_TOOLS } from "./email/tools.ts";
+import { ICLOUD_CALENDAR_TOOLS } from "./icloud-calendar/tools.ts";
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -160,19 +161,24 @@ describe("harness HTTP API", () => {
         params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { sync_response_to_workbench: true } },
       });
       expect(missing.body.result.isError).toBe(true);
-      const lowercase = await call({ jsonrpc: "2.0", id: 33, method: "tools/call", params: { name: "gmail_send_email", arguments: {} } });
+      // A name that is not a tool name at all cannot be read; a lower-case one is read as Composio reads it, so an app
+      // the bot was not granted is refused under its usual name.
+      const unreadable = await call({ jsonrpc: "2.0", id: 33, method: "tools/call", params: { name: "gmail send email", arguments: {} } });
+      expect(unreadable.body.result.isError).toBe(true);
+      const lowercase = await call({ jsonrpc: "2.0", id: 34, method: "tools/call", params: { name: "slack_post_message", arguments: {} } });
       expect(lowercase.body.result.isError).toBe(true);
 
       expect(connectorRelayCalls).toHaveLength(0);
       expect(malformed.body.result.content[0].text).toContain("Ask the person");
 
       const rows = await waitForConnectorRows(
-        (row) => row.botId === bot.id && row.source === "connector-scope" && row.decision === "auto-denied" && row.tool === "gmail_send_email",
+        (row) => row.botId === bot.id && row.source === "connector-scope" && row.decision === "auto-denied" && row.tool === "SLACK_POST_MESSAGE",
       );
       const denyRows = rows.filter((row) => row.botId === bot.id && row.source === "connector-scope" && row.decision === "auto-denied");
       expect(denyRows.some((row) => row.tool === "COMPOSIO_MULTI_EXECUTE_TOOL" && (row.summary ?? "").includes("tool_slug"))).toBe(true);
       expect(denyRows.some((row) => row.tool === "COMPOSIO_MULTI_EXECUTE_TOOL" && (row.summary ?? "").includes("no tools"))).toBe(true);
-      expect(denyRows.some((row) => row.tool === "gmail_send_email")).toBe(true);
+      expect(denyRows.some((row) => row.tool === "gmail send email")).toBe(true);
+      expect(denyRows.some((row) => row.tool === "SLACK_POST_MESSAGE"), "refused as the tool Composio would run").toBe(true);
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }
@@ -280,8 +286,9 @@ describe("harness HTTP API", () => {
           { name: "GMAIL_SEND_EMAIL", description: "Send an email" },
         ],
         slack: [{ name: "SLACK_POST_MESSAGE", description: "a".repeat(240) }],
-        // Email's tools are listed wherever a mailbox can be connected here, so grants can be set before connecting.
+        // Email's and iCloud Calendar's tools are listed wherever they can be connected here, so grants can be set before connecting.
         email: EMAIL_TOOLS.map(({ name, description }) => ({ name, description })),
+        icloudcalendar: ICLOUD_CALENDAR_TOOLS.map(({ name, description }) => ({ name, description })),
       },
     });
   });

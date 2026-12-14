@@ -23,6 +23,7 @@ import {
   type MemoryJournalEntry,
 } from "../memory-journal.ts";
 import { upkeepEnabled, type MemoryUpkeep } from "../memory-upkeep.ts";
+import { refusalBody } from "../user-errors.ts";
 import { listLearnedFacts, removeLearned } from "../profile-learned.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -33,6 +34,10 @@ export interface BotMemoryRouteDeps {
   upkeep: Pick<MemoryUpkeep, "status" | "tidy">;
   /** The caller's About me: the server's profile's, or on a Team Cloud the signed-in person's own. */
   aboutMe(auth: RequestAuth): string;
+  /** Whether this caller's About me is their own rather than the server's one: a member of a self-hosted server. The
+   * learned-facts list belongs to the server's one About me and is kept for nobody else, so a member is answered with
+   * none of it rather than the owner's. */
+  ownAboutMe?(auth: RequestAuth): boolean;
   saveAboutMe(text: string, auth: RequestAuth): void;
   /** Cloud home only. A review may come only from one of the owner's own devices (`owner`). */
   lendingReview?: {
@@ -216,14 +221,15 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       await flushMemoryJournal(m[1]);
       const botId = m[1], changeId = m[2];
       const result = await write(botId, () => revertMemoryChange(botId, changeId));
-      if (!result.ok) return json(res, result.status, { error: result.error });
+      if (!result.ok) return json(res, result.status, refusalBody(result));
       return json(res, 200, { ok: true, ...result.doc, entry: result.entry ? journalEntryForClient(m[1], result.entry) : null, overview: memoryOverview(m[1]) });
     }
     if (method === "GET" && path === "/api/profile/learned") {
-      return json(res, 200, { learned: listLearnedFacts() });
+      return json(res, 200, { learned: deps.ownAboutMe?.(auth) ? [] : listLearnedFacts() });
     }
     m = path.match(/^\/api\/profile\/learned\/([\w-]+)\/remove$/);
     if (m && method === "POST") {
+      if (deps.ownAboutMe?.(auth)) return json(res, 404, { error: "That fact was already removed." });
       const removed = removeLearned(m[1], deps.aboutMe(auth), (text) => deps.saveAboutMe(text, auth));
       if (!removed) return json(res, 404, { error: "That fact was already removed." });
       return json(res, 200, { ok: true, aboutMe: deps.aboutMe(auth), learned: listLearnedFacts() });

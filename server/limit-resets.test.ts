@@ -315,9 +315,9 @@ describe("LimitResetClock", () => {
 });
 
 describe("an Antigravity account's usage", () => {
-  it("is never read: Google's allowances stay with Google, and only the runtime's own refusal holds the engine", async () => {
+  it("is shown but never held on: only the runtime's own refusal holds the engine", async () => {
     const accounts = planAccountsFromInstances({ claude: { driver: "claudeAgent" }, antigravity: { driver: "antigravityAgent" } });
-    expect(accounts.map((account) => account.id)).toEqual(["claude"]);
+    expect(accounts.map((account) => account.id)).toEqual(["claude", "antigravity"]);
     const load = vi.fn(async (_asked: Array<{ id: string }>) => report(claude([50, NOW + HOUR], [5, NOW + 90 * HOUR])));
     const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: load });
     await instance.refresh(true);

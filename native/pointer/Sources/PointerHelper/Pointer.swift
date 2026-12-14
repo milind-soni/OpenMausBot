@@ -37,12 +37,13 @@ final class Pointer {
     private let icons = AppIcons()
 
     /// `simulated`: development only; holds come over stdin and no key is watched.
-    init(ownerPid: pid_t, capturable: Bool, simulated: Bool) {
-        // The app's own windows can be pointed at and pictured like any other; its input and this helper's overlay are
-        // kept out of pictures by their sharing type, except in the development switch that leaves them capturable.
+    init(ownerPid: pid_t, simulated: Bool) {
+        // The app's own windows can be pointed at and pictured like any other. This helper's overlay (by its process)
+        // and the app's input (by the window number Electron sends) are left out of the helper's own pictures by name,
+        // and stay visible to screen recordings and screen sharing.
         hits = HitTester(skipped: [getpid()])
-        capturer = Capturer(skipped: capturable ? [getpid(), ownerPid] : [getpid()])
-        overlay = Overlay(capturable: capturable)
+        capturer = Capturer(skipped: [getpid()])
+        overlay = Overlay()
         self.simulated = simulated
     }
 
@@ -93,6 +94,8 @@ final class Pointer {
             case .move: apply([.moved(point)])
             case .up: apply([.released(point)])
             }
+        case .voice:
+            break
         case .quit:
             exit(0)
         }
@@ -160,7 +163,10 @@ final class Pointer {
                 guard holding else { continue }
                 let wasTrail = trail.isTrail
                 moved(to: point)
-                if !wasTrail, trail.isTrail { timing.trailStarted(at: CACurrentMediaTime()) }
+                if !wasTrail, trail.isTrail {
+                    timing.trailStarted(at: CACurrentMediaTime())
+                    Pipe.send(.voice(.trail(at: CACurrentMediaTime(), startedAt: trail.startedAt)))
+                }
             case .released(let point):
                 guard holding else { continue }
                 holding = false

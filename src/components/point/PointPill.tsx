@@ -1,19 +1,24 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, Mic } from "lucide-react";
+import { ArrowUp, Mic, Square } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { SIMPLE_COMPOSER, SIMPLE_CONTROL } from "../composer-simple";
 import type { BotButton } from "@/lib/bot-button";
 
 /** The round Send button and the mic beside it, as the app's own composer draws them. */
-export function PointSendControls({ canSend, onSend, button }: { canSend: boolean; onSend: () => void; button: BotButton }) {
+export function PointSendControls({ canSend, onSend, button, listening = false, onMic, retrying = false, working = false, onStop }: {
+  retrying?: boolean; working?: boolean; onStop?: () => void;
+  canSend: boolean; onSend: () => void; button: BotButton; listening?: boolean; onMic?: () => void;
+}) {
   return (
     <>
-      <button type="button" disabled aria-label={t("point.card.voice")} title={t("point.card.voice")}
-        className={cn("flex shrink-0 items-center justify-center disabled:opacity-60", SIMPLE_CONTROL)}>
+      <button type="button" data-point-mic="" disabled={!onMic} onClick={onMic} aria-pressed={listening}
+        aria-label={t(listening ? "point.card.voiceStop" : "point.card.voice")} title={t(listening ? "point.card.voiceStop" : "point.card.voice")}
+        className={cn("flex shrink-0 items-center justify-center disabled:opacity-60", SIMPLE_CONTROL, listening && "text-danger")}>
         <Mic size={14} aria-hidden="true" />
       </button>
-      <button type="button" data-point-send="" disabled={!canSend} onClick={onSend} aria-label={t("point.send")} title={t("point.send")}
+      {working ? <button type="button" data-point-stop="" onClick={onStop} aria-label={t("point.chat.stop")} className="ui-icon-button ui-button-sm"><Square size={14} aria-hidden="true" /></button> : null}
+      <button type="button" data-point-send="" disabled={!canSend} onClick={onSend} aria-label={t(retrying ? "point.send.retry" : "point.send")} title={t(retrying ? "point.send.retry" : "point.send")}
         style={button.style} className={cn("flex size-7 shrink-0 items-center justify-center rounded-full disabled:cursor-default", button.className)}>
         <ArrowUp size={16} strokeWidth={1.75} absoluteStrokeWidth />
       </button>
@@ -22,8 +27,8 @@ export function PointSendControls({ canSend, onSend, button }: { canSend: boolea
 }
 
 /** A text field that grows with its words, one line until they wrap. */
-export function PointField({ value, placeholder, onChange, onKeyDown, label, autoFocus = false }: {
-  value: string; placeholder: string; label: string; autoFocus?: boolean;
+export function PointField({ value, placeholder, onChange, onKeyDown, label, autoFocus = false, readOnly = false }: {
+  readOnly?: boolean; value: string; placeholder: string; label: string; autoFocus?: boolean;
   onChange: (value: string) => void; onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -35,7 +40,7 @@ export function PointField({ value, placeholder, onChange, onKeyDown, label, aut
     node.style.height = `${Math.min(node.scrollHeight, 120)}px`;
   });
   return (
-    <textarea ref={field} value={value} rows={1} dir="auto" autoFocus={autoFocus} aria-label={label} placeholder={placeholder} data-point-field=""
+    <textarea ref={field} readOnly={readOnly} value={value} rows={1} dir="auto" autoFocus={autoFocus} aria-label={label} placeholder={placeholder} data-point-field=""
       onChange={(event) => onChange(event.target.value)} onKeyDown={onKeyDown}
       className="block min-h-[22px] w-full resize-none bg-transparent text-[15px] leading-[22px] text-ink outline-none placeholder:text-ink-tertiary" />
   );

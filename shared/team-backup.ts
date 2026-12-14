@@ -162,7 +162,7 @@ const backupSchema = z.object({
   }))).max(2_000),
   routines: z.array(z.object({
     name, prompt: z.string().trim().min(1).max(200_000),
-    target: z.enum(["bot", "room-goal"]), botId: key, botIds: z.array(key).max(10).optional(), groupId: key.optional(),
+    target: z.enum(["bot", "room-goal", "room-message"]), botId: key, botIds: z.array(key).max(10).optional(), groupId: key.optional(),
     runOn: z.enum(["maus", "cloud"]), schedule,
     durationMinutes: z.number().finite().positive(),
     timeoutMinutes: z.number().int().min(5).max(1_440).optional(),
@@ -213,12 +213,13 @@ export function parseTeamBackup(input: unknown): TeamBackup {
   }
   for (const routine of backup.routines) {
     if (!bots.has(routine.botId) || routine.botIds?.some((botId) => !bots.has(botId))) throw new Error("Invalid backup: unknown routine bot");
-    if (routine.target === "room-goal") {
-      if (routine.runOn !== "maus") throw new Error("Invalid backup: room goals must run on this computer");
+    if (routine.target !== "bot") {
+      if (routine.runOn !== "maus") throw new Error("Invalid backup: room routines must run on this computer");
       const group = backup.groups.find((candidate) => candidate.key === routine.groupId);
       if (routine.groupId !== undefined && (!groups.has(routine.groupId) || !group || group.dm || !group.memberIds.includes(routine.botId))) {
-        throw new Error("Invalid backup: unknown routine room or coordinator");
+        throw new Error("Invalid backup: unknown routine room or responder");
       }
+      if (routine.target === "room-message" && routine.groupId === undefined) throw new Error("Invalid backup: room message needs a room");
     }
   }
   for (const entry of [...backup.bots, ...backup.groups]) {

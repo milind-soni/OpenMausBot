@@ -26,6 +26,7 @@ import { installTeamMove } from "./team-move-main.mjs";
 import { installPlaceMove } from "./place-move-main.mjs";
 import { patience } from "./patient-fetch.mjs";
 import nativeText from "./native-text.cjs";
+import { pageOf } from "./place-page.mjs";
 
 const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
@@ -191,9 +192,9 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   /** When the person last typed or clicked in the window. */
   const typed = () => {
     const win = sendDeps.window?.();
-    if (win && !win.isDestroyed?.() && !watched.has(win.webContents)) {
-      watched.add(win.webContents);
-      win.webContents.on?.("before-input-event", () => { lastInput = Date.now(); });
+    if (win && !win.isDestroyed?.() && !watched.has(pageOf(win))) {
+      watched.add(pageOf(win));
+      pageOf(win).on?.("before-input-event", () => { lastInput = Date.now(); });
       // A watch set up just now has seen nothing yet: it counts as a key now, never as "typed long ago".
       lastInput = Math.max(lastInput, Date.now());
     }
@@ -281,7 +282,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
     left: (botId, from) => { if (from === "cloud") botMove.forget(botId); },
     blocked: () => Boolean(home?.moving() || home?.away() || other()?.active()),
     journal: placeJournal ?? jsonFile(() => join(dirname(journalFile()), "place-moves.json")), sendState: (name) => jsonFile(() => join(dirname(journalFile()), name)),
-    publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) win.webContents?.send?.("place-move:changed"); } });
+    publish: () => { const win = sendDeps.window?.(); if (win && !win.isDestroyed?.()) pageOf(win)?.send?.("place-move:changed"); } });
   // The MausBot MCP link follows this computer's bots to My Cloud and back (mcp-link-handover.mjs).
   const link = createLinkHandover({
     journal: () => parseJournal(journal.read()), ended: () => oneHomeCloud(account()?.state())?.ended === true,

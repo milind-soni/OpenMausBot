@@ -43,6 +43,7 @@ import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { sawThread } from "../thread-presence.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
+import { readDepartmentMeta, writeEveryoneRemoved } from "../section-context.ts";
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
@@ -442,8 +443,16 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         skillReview.dropThread(threadId);
       }
       routines!.disableForGroup(group.id);
-      store.deleteGroup(group.id);
+      // Deleting "Everyone" is the team's choice: record it before the room goes, so a failed write leaves the room in place to retry.
+      const markedRemoved = group.defaultKind === "team" && !group.dm && writeEveryoneRemoved(true);
+      try {
+        store.deleteGroup(group.id);
+      } catch (error) {
+        if (markedRemoved) writeEveryoneRemoved(false);
+        throw error;
+      }
       rejectDeletedThreadSkillStages(stagedSkillCleanups);
+      if (markedRemoved) broadcast({ kind: "departmentMeta", departmentMeta: readDepartmentMeta() });
       return json(res, 200, { ok: true });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/messages$/);
@@ -677,7 +686,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         throw error;
       }
       const steered: SteerOutcome = instance?.adapter.steer
-        ? await (steerInput.images.length > 0
+        ? await (steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
             ? instance.adapter.steer(targetThreadId, foldedPrompt, steerInput.images)
             : instance.adapter.steer(targetThreadId, foldedPrompt))
             .catch((): SteerOutcome => "indeterminate")

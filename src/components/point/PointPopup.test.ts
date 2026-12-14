@@ -7,7 +7,8 @@ import type { ScreenPick } from "../../../shared/screen-pick";
 import { setLocale } from "@/lib/i18n";
 
 const calls = vi.hoisted(() => ({ list: [] as Array<{ path: string; init?: { method?: string; body?: unknown } }>, answer: null as null | ((path: string, init?: { method?: string }) => Promise<unknown>) }));
-vi.mock("@/state/api", () => ({
+vi.mock("@/state/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/state/api")>(),
   api: (path: string, init?: { method?: string; body?: unknown }) => {
     calls.list.push({ path, init });
     return calls.answer!(path, init);
@@ -20,6 +21,7 @@ const PICK: ScreenPick = { kind: "screen", what: "spot", app: { name: "Notes" },
 const BOTS = { bots: [{ id: "scout", name: "Scout", tasks: [] }] };
 
 let hear: ((message: PointCardMessage) => void) | null;
+let dictate: ReturnType<typeof vi.fn<(on: boolean) => void>>;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -41,7 +43,7 @@ function deferred<T>() {
 
 const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
 const say = async (message: PointCardMessage) => { await act(async () => { hear!(message); }); await settle(); };
-const capture = (id: number) => say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } });
+const capture = async (id: number) => { await say({ kind: "capture", value: { id, pick: PICK, app: "Notes", icon: null } }); await say({ kind: "picture", value: { id, error: "no-access" } }); };
 const posts = (path: string) => calls.list.filter((call) => call.init?.method === "POST" && call.path.includes(path));
 
 async function type(words: string) {
@@ -66,7 +68,7 @@ beforeEach(() => {
   localStorage.clear();
   const bridge: PointCardBridge = {
     listen: (callback) => { hear = callback; return () => { hear = null; }; },
-    close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(),
+    close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(), dictate: dictate = vi.fn(),
   };
   host = document.createElement("div");
   document.body.append(host);
@@ -113,17 +115,71 @@ describe("the Show and tell input", () => {
     await send();
     expect(JSON.parse(String(posts("/tasks")[0]!.init!.body))).toMatchObject({ select: false, quiet: true, title: "Show and tell" });
     expect(FakeEvents.made).toHaveLength(1);
-    expect(host.textContent).toContain("Couldn't send. Try again.");
-    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(0);
+    expect(host.textContent).toContain("Could not confirm delivery. Retry safely with the same message.");
+    expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
     fail = false;
     await send();
     expect(host.querySelectorAll('[data-point-line="user"]')).toHaveLength(1);
     expect(posts("/tasks")).toHaveLength(1);
   });
 
+  it("puts what was said while drawing on the capture's chip and in the field, and sends it with the pick", async () => {
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-3" } });
+      return Promise.resolve({});
+    };
+    await settle();
+    await capture(1);
+    await say({ kind: "words", value: { id: 1, said: { text: "make this bigger", words: [["make", 0, 100, null]] } } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("make this bigger");
+    expect(host.querySelector("[data-point-said]")?.textContent).toBe("“make this bigger”");
+    await send();
+    const body = JSON.parse(String(posts("/messages")[0]!.init!.body)) as { pointed: Array<{ said?: unknown }> };
+    expect(body.pointed[0]!.said).toEqual({ text: "make this bigger", words: [["make", 0, 100, null]] });
+  });
+
+  it("drops words heard after their capture was taken off", async () => {
+    await settle();
+    await capture(1);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-chip] button")!.click(); });
+    await say({ kind: "words", value: { id: 1, said: { text: "too late" } } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("");
+  });
+
+  it("dictates into the field with its mic: the words follow what was typed, and stop with the mic", async () => {
+    await settle();
+    await capture(1);
+    await type("look at");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
+    expect(dictate).toHaveBeenLastCalledWith(true);
+    await say({ kind: "dictation", value: { text: "the second row", partial: true } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("look at the second row");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
+    expect(dictate).toHaveBeenLastCalledWith(false);
+    await say({ kind: "dictation", value: { text: "the second row, please", partial: false } });
+    await say({ kind: "dictation-end", value: { code: 0, reason: "completed" } });
+    expect(host.querySelector<HTMLTextAreaElement>("[data-point-field]")!.value).toBe("look at the second row, please");
+    expect(host.querySelector("[data-point-mic]")!.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("stops its mic when the input closes, and shows how far the first voice download is", async () => {
+    await settle();
+    await capture(1);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-mic]")!.click(); });
+    expect(dictate).toHaveBeenLastCalledWith(true);
+    await say({ kind: "voice-ready", value: { percent: 34, megabytes: 147 } });
+    expect(host.querySelector("[data-point-voice-ready]")?.textContent).toContain("Downloading voice model (147 MB)… 34%");
+    await say({ kind: "reset", value: undefined });
+    expect(dictate).toHaveBeenLastCalledWith(false);
+    await say({ kind: "voice-ready", value: { percent: null } });
+    expect(host.querySelector("[data-point-voice-ready]")).toBeNull();
+  });
+
   it("says in one line when this server has no bot to ask", async () => {
     calls.answer = (path) => (path.startsWith("/api/bots?") ? Promise.resolve({ bots: [] }) : Promise.resolve({}));
     await settle();
+    await say({ kind: "reset", value: undefined });
     await capture(1);
     expect(host.querySelector("[data-point-no-bot]")?.textContent).toBe("There is no bot here to ask yet.");
   });
