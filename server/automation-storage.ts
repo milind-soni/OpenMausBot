@@ -41,8 +41,11 @@ export class AutomationFile {
     } catch { this.hadEvents = true; }
   }
   loaded(text: string): void { this.main.loaded(text); }
-  write(text: string): void {
-    const value = JSON.parse(text) as Record<string, any>;
+  write(input: string | Record<string, unknown>): void {
+    const value = (typeof input === "string" ? JSON.parse(input) : { ...input }) as Record<string, any>;
+    const hasEvents = this.kind === "waits" ? value.waits.some((wait: Row) => wait.condition.kind === "thread_settled" || wait.automationId)
+      : value.routines.some((routine: Row) => routine.schedule.type === "event") || value.runs.some((run: Row) => run.event);
+    if (!this.hadEvents && !hasEvents) { this.main.write(typeof input === "string" ? input : JSON.stringify(value)); return; }
     const event: Record<string, any> = { version: 1 };
     if (this.kind === "waits") {
       event.waits = value.waits.filter((wait: Row) => wait.condition.kind === "thread_settled" || wait.automationId);

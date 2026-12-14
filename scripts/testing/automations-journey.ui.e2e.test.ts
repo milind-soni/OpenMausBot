@@ -651,6 +651,7 @@ await import(${JSON.stringify(pathToFileURL(join(ROOT, "server", "testing", "fak
     await api("POST", `/api/routines/${routine.id}/events`, { id: "ui-build", type: "build.completed", data: { result: "success" } });
     await expect.poll(() => app!.rowText(routine.name)).toContain("On event");
     await app.openRow(routine.name);
+    await app.evaluate(`document.querySelector('[data-automation-script] summary')?.click(); true`);
     await expect.poll(app.panel).toContain("Build event recorded");
     for (const skin of ["midnight", "daylight"]) {
       await app.evaluate(`import('/src/lib/skins.ts').then(({ applySkin }) => { applySkin(${JSON.stringify(skin)}); return true; })`);

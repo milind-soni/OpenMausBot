@@ -31,3 +31,5 @@ production CPU or cloud-cost measurement.
 The UI fixture captures before/after screenshots for Midnight and Daylight,
 plus event output at 1440px and 390px widths. It checks the On event label,
 script output and horizontal overflow in the existing Automations screen.
+
+Captured fixture evidence: [Midnight before](evidence/deterministic-automations/01-before-midnight.png), [Daylight before](evidence/deterministic-automations/02-before-daylight.png), [Midnight desktop](evidence/deterministic-automations/03-event-midnight-1440.png), [Midnight narrow](evidence/deterministic-automations/04-event-midnight-390.png), [Daylight desktop](evidence/deterministic-automations/05-event-daylight-1440.png), [Daylight narrow](evidence/deterministic-automations/06-event-daylight-390.png).

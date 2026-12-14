@@ -587,6 +587,6 @@ export class WaitManager {
   private save(): void {
     if (this.unreadable) throw new Error("Saved waits could not be read; repair them before changing waits");
     mkdirSync(dirname(this.file), { recursive: true });
-    this.disk.write(JSON.stringify({ version: 1, waits: this.waits }));
+    this.disk.write({ version: 1, waits: this.waits });
   }
 }
