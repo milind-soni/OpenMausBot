@@ -124,12 +124,9 @@ describe("usage ledger files", () => {
 
   it("bills an OpenCode turn by the engine and model that actually ran it", () => {
     const chosen = { driverKind: "opencodeGo", instanceId: "opencode", model: "opencode-go/kimi-k2.5" };
-    // A Go model that ran as chosen, and a session report from an earlier turn, which says nothing about this one.
     expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" })).toBe("subscription");
     expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t1", model: "opencode/grok-code" })).toBe("subscription");
-    // The saved Go model is gone and OpenCode ran an offered pay-per-use default this turn.
     expect(openCodeTurnBilling(chosen, { instanceId: "opencode", turnId: "t2" }, { instanceId: "opencode", turnId: "t2", model: "opencode/grok-code" })).toBe("metered");
-    // An image turn routed to another engine is billed as that engine is, never as the Go plan.
     expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2" })).toBe("metered");
     expect(openCodeTurnBilling(chosen, { instanceId: "codex", turnId: "t2", billing: "subscription" })).toBe("subscription");
     expect(openCodeTurnBilling({ ...chosen, driverKind: "codex", instanceId: "codex" }, { instanceId: "codex", turnId: "t2" })).toBeUndefined();
