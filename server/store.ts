@@ -28,7 +28,7 @@ import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-eng
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
 import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
 import { tagsEveryone } from "../shared/everyone-mention.ts"; import { resolveMentions } from "../shared/room-mentions.ts"; import { departmentMentions, taggableDepartments } from "../shared/department-mention.ts";
-import type { HandedState } from "./delta-context.ts"; import { archivedOnResult, reopenArchivedThread } from "./host/finished-work.ts";
+import type { HandedState } from "./delta-context.ts"; import { archivedOnResult } from "./host/finished-work.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
   BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord,
@@ -43,7 +43,7 @@ import { appsFromCreator } from "./inherited-apps.ts"; import { newBotOwner, sha
 import { ThreadCache, type ThreadState } from "./thread-cache.ts";
 import { lastMessageId, messagesBefore, newestMessageId } from "./thread-history.ts";
 import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
-import { buildTask, newTaskIdentity, threadTitleFrom, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
+import { buildTask, newTaskIdentity, reopenForAsk, taskCountsAsBotUnread, threadTitleFrom, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
 import { repairLegacyWorkThreads } from "./legacy-work-threads.ts";
 import { createBotFork, createGroupFork } from "./store-forks.ts";
 import { branchLeafFrom, branchPath } from "../shared/conversation-branch.ts";
@@ -246,10 +246,6 @@ export function pruneRoomHolds(group: Pick<GroupRecord, "memberIds" | "holds" | 
     const kept = Object.fromEntries(Object.entries(map).filter(([botId]) => group.memberIds.includes(botId)));
     if (Object.keys(kept).length !== Object.keys(map).length) (group as Record<typeof key, unknown>)[key] = kept;
   }
-}
-
-function taskCountsAsBotUnread(task: { unread?: boolean; routineRunId?: string; archivedAt?: number }): boolean {
-  return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
 }
 
 export class Store {
@@ -2141,10 +2137,14 @@ export class Store {
     return task;
   }
 
-  setTaskAskedAt(botId: string, threadId: string, at: number): TaskRecord | null {
-    const task = this.taskByThread(botId, threadId);
-    if (!task || !Number.isFinite(at) || (task.askedAt ?? -1) >= at) return task ?? null;
-    if (task.archivedAt !== undefined && at > task.archivedAt) reopenArchivedThread(this, botId, threadId);
+  setTaskAskedAt(botId: string, threadId: string, at: number, options: { reopen?: true } = {}): TaskRecord | null {
+    const bot = this.own(botId), task = taskIn(bot?.tasks, threadId);
+    if (!bot || !task || !Number.isFinite(at) || (task.askedAt ?? -1) >= at) return task ?? null;
+    if (options.reopen && task.archivedAt !== undefined && at > task.archivedAt) {
+      const closedByChanged = task.closedBy !== undefined;
+      this.commitBotChange(bot, "the reopened thread", threadChanged(task), () => reopenForAsk(bot, task, at));
+      this.emit({ type: "bot", botId, threadId, ...(closedByChanged ? { closedByChanged: true } : {}) }); return task;
+    }
     task.askedAt = at;
     saveRegistryFor("bots.json", "when you last wrote in this thread", () => this.saveBotThread(botId, threadId, "pass"));
     this.emit({ type: "bot", botId, threadId }); return task;

@@ -151,7 +151,6 @@ function FoldedThreadGroup<T>({ kind, label, tasks, renderThread }: { kind: "hel
   </div>;
 }
 
-/** Archived chats leave the open list. The one on screen, the bot's main chat, pinned chats and running work stay where they are. */
 export function sidebarArchivedThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, mainId?: string): T[] {
   return orderedThreadList(tasks.filter((task) => isArchived(task) && !isWorking(task) && task.pinned !== true && task.threadId !== activeId && task.threadId !== mainId));
 }

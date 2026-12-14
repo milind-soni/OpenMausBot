@@ -7211,7 +7211,7 @@ async function acceptDirectSend(
             sender,
             ...spokenLineFields(via, callId),
           });
-          store.setTaskAskedAt(botId, threadId, message.at);
+          store.setTaskAskedAt(botId, threadId, message.at, { reopen: true });
           handoffs.steered(threadId, steerTarget, instance?.instanceId, message.id);
           signInSettle.answerInChat(botId, threadId);
           if (personsOwn) personFirst.wait(threadId, steered === "steered" ? { requeue: (note) => void queueSteeredMessage(current.id, threadId, text, { prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at, replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, aheadOfOthers: runOwners.askerFirst(threadId) }) } : {}); // An indeterminate steer may already be in the turn: watched, never queued again.
@@ -7584,7 +7584,7 @@ async function beginTurn(
   if (!opts?.cardContinuation) {
     if (commsDepth === 0 && opts?.automationSource === undefined && !opts?.unattended && !userMessage.peerAsk) {
       personAskAt.set(threadId, userMessage.at);
-      if (!userMessage.relayed) store.setTaskAskedAt(bot.id, threadId, userMessage.at);
+      if (!userMessage.relayed) store.setTaskAskedAt(bot.id, threadId, userMessage.at, { reopen: true });
       if (task.routineRunId) store.patchTask(bot.id, threadId, { routineRunId: undefined });
     } else {
       personAskAt.delete(threadId);

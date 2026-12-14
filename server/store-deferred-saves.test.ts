@@ -35,15 +35,16 @@ describe("what bots.json holds, and when", () => {
     const { id, threadId } = store.createBot({ name: "Orbit" }, { seedMessages: false });
     store.setTaskClosedBy(id, threadId, { botId: "chief", name: "Chief", at: 10 });
     store.patchTask(id, threadId, { archivedAt: 20 });
-    store.setTaskAskedAt(id, threadId, 15);
+    store.setTaskAskedAt(id, threadId, 15, { reopen: true });
+    store.setTaskAskedAt(id, threadId, 25);
     expect(store.taskByThread(id, threadId)?.archivedAt).toBe(20);
-    store.setTaskAskedAt(id, threadId, 30);
+    store.setTaskAskedAt(id, threadId, 30, { reopen: true });
     const saved = onDisk(id).tasks!.find((task) => task.threadId === threadId)!;
     expect(saved.askedAt).toBe(30);
     expect(saved.archivedAt).toBeUndefined();
     expect(saved.closedBy).toBeUndefined();
     store.patchTask(id, threadId, { archivedAt: 40 });
-    store.setTaskAskedAt(id, threadId, 30);
+    store.setTaskAskedAt(id, threadId, 30, { reopen: true });
     expect(store.taskByThread(id, threadId)?.archivedAt).toBe(40);
   });
 
