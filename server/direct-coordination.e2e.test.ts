@@ -667,6 +667,11 @@ it("lets a bot make one of its own threads its main thread, never a teammate's",
   expect(await mainOf(f.lead.id)).toBe(leadMain);
 }), 45_000);
 
+async function roomPostsIn(f: any, roomId: string) {
+  const room = (await f.api("/api/bots")).groups.find((group: any) => group.id === roomId);
+  return (await Promise.all(room.tasks.map((task: any) => f.messages(task.threadId)))).flat().filter((message: any) => message.peerPost);
+}
+
 it("does not treat self-opened work or an abandoned human branch as new human authority", () => fixture(async f => {
   await f.api("/api/config", { threads: { maxConcurrentPerBot: 1 } }, "PUT");
   const room = (await f.cli("new-channel", "--name", "Updates", "--members", f.chief.id, "--section", "Leadership")).channel;
@@ -695,7 +700,7 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   const attempt = f.evidence()[1].evidence.find((entry: any) => entry.step?.tool === "post_to_room");
   expect(attempt.response.result.isError).toBe(true);
   expect(attempt.response.result.content[0].text).toContain("nobody has answered");
-  expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(2);
+  expect((await roomPostsIn(f, room.id))).toHaveLength(2);
   const secret = (await f.messages(child.threadId)).find((message: any) => message.kind === "secret");
   expect(secret).toBeDefined();
   const opening = (await f.messages(child.threadId)).find((message: any) => message.peerAsk?.botId === f.chief.id);
@@ -711,7 +716,7 @@ it("does not treat self-opened work or an abandoned human branch as new human au
   await f.cli("send", "--bot", f.chief.id, "--task", child.threadId, "--text", "Now I want you to post one new update.");
   await providerFinished(5);
   expect((await childWait()).status).toBe("settled");
-  expect((await f.messages(room.activeTaskId)).filter((message: any) => message.peerPost)).toHaveLength(3);
+  expect((await roomPostsIn(f, room.id))).toHaveLength(3);
 }), 45_000);
 
 it("returns a nested coordinated result after Claude retries a transient provider exit", async () => {

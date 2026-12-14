@@ -344,8 +344,8 @@ warm process, as before; with it on, the second turn holds only the new lines
 in the same process; a turn after another member's is the whole window on a
 new session; so is a turn after a failed one and after a stopped one; Compact
 now starts a fresh session with the usual line, and the next turn is a delta
-against it; a line posted with `post_to_room` while the member worked arrives
-once, in its next turn, under its provenance note; a refused `--resume` ends
+against it; a line posted with `post_to_room` while the member worked starts
+its own line in the room and never reaches the member's turns there; a refused `--resume` ends
 with the whole turn on a new session and the driver's notice; after the fake
 CLI compacts the session (its hooks reach the harness with the room's thread
 and the member) the next turn is the whole window again. No real engine
