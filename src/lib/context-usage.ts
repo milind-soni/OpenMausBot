@@ -12,6 +12,15 @@ export interface ContextReading {
 
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
+/** A reading measured for another model says nothing about the one selected now. A reading that names no model still shows. */
+export function contextForSelection<T extends { model?: string }>(
+  context: T | undefined,
+  selection: { instanceId: string; model: string } | undefined,
+): T | undefined {
+  if (!context?.model || !selection?.instanceId || !selection.model) return context;
+  return context.model === `${selection.instanceId}:${selection.model}` ? context : undefined;
+}
+
 export function contextReading(tokens: unknown, window: unknown): ContextReading | null {
   if (!positive(tokens)) return null;
   const size = positive(window) ? window : undefined;

@@ -63,6 +63,12 @@ describe("shared wire model", () => {
     }
   });
 
+  it("tags a context reading with the model it was measured for", () => {
+    const wire = toWireTask({ ...fullTask, lastContextModel: "grokBuild:grok-4.6" }, botModel);
+    expect(wire.usage?.context).toEqual({ tokens: 10, window: 100, model: "grokBuild:grok-4.6" });
+    expect(wire).not.toHaveProperty("lastContextModel");
+  });
+
   it("sends the model a thread runs on, and whether it follows its bot's", () => {
     const { modelSelection: _own, ...follower } = fullTask;
     expect(toWireTask(follower, botModel)).toMatchObject({ modelSelection: botModel, followsBotModel: true });

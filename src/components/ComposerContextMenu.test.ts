@@ -134,6 +134,28 @@ describe("the composer's context button", () => {
     expect(panel()!.querySelector<HTMLButtonElement>("[data-context-fresh]")!.disabled).toBe(false);
   });
 
+  it("shows no reading when the stored reading belongs to another model", async () => {
+    const context = { tokens: 390_940, window: 256_000, model: "grokBuild:grok-4.6" };
+    const switched = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash", variant: "max" };
+    const usage = { input: 0, output: 0, costUsd: null, turns: 1, context };
+    await render({ bot: chat(context, {
+      modelSelection: switched,
+      tasks: [{ threadId: "t1", title: "Chat", createdAt: 1, modelSelection: switched, usage }],
+    }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context");
+    await press(trigger());
+    expect(words()).toContain("No reading yet");
+    expect(panel()!.querySelector("[data-context-meter]")).toBeNull();
+
+    const same = { instanceId: "grokBuild", model: "grok-4.6" };
+    await render({ bot: chat(context, {
+      modelSelection: same,
+      tasks: [{ threadId: "t1", title: "Chat", createdAt: 1, modelSelection: same, usage }],
+    }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context 153%");
+    expect(words()).toContain("153% used");
+  });
+
   it("offers neither action while a thread switch is pending", async () => {
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }, { switchingTo: "t2" }) });
     await press(trigger());
@@ -300,6 +322,35 @@ describe("the composer's context button", () => {
     expect(store.dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
   });
 
+  it("invalidates cached breakdowns for other models when switching branches", async () => {
+    advancedMode();
+    const selection = { instanceId: "claude", model: "claude-sonnet-5-5" };
+    const bot = chat({ tokens: 0 }, {
+      id: "branch-models", activeLeafId: "m2", modelSelection: selection,
+      messages: [line("m1", "user"), line("m2", "bot", "text", { parentId: "m1" }), line("m2b", "bot", "text", { parentId: "m1" })],
+    });
+    breakdown = counted;
+    await render({ bot });
+    await press(trigger());
+    expect(words()).toContain("136k of 200k tokens");
+
+    fetched.mockImplementation(() => new Promise<Response>(() => {}));
+    const otherModel = { ...bot, modelSelection: { ...selection, model: "claude-opus-5-5" } };
+    await render({ bot: otherModel });
+    await render({ bot: { ...otherModel, activeLeafId: "m2b" } });
+    await render({ bot: { ...bot, activeLeafId: "m2b" } });
+
+    expect(fetched).toHaveBeenCalledTimes(4);
+    expect(words()).toContain("No reading yet");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    expect(requests().map(([, body]) => body)).toEqual([
+      { threadId: "t1", modelKey: "claude:claude-sonnet-5-5" },
+      { threadId: "t1", modelKey: "claude:claude-opus-5-5" },
+      { threadId: "t1", modelKey: "claude:claude-opus-5-5" },
+      { threadId: "t1", modelKey: "claude:claude-sonnet-5-5" },
+    ]);
+  });
+
   it("keeps the newest count when an older request answers last, also for a panel mounted afterwards", async () => {
     advancedMode();
     const bot = chat({ tokens: 12, window: 200_000 }, { id: "b5" });
@@ -359,6 +410,52 @@ describe("the composer's context button", () => {
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }) });
     await press(trigger());
     expect([...panel()!.querySelector("[data-context-meter]")!.children].map((part) => part.textContent)).toEqual(["68% used136k of 200k tokens", ""]);
+  });
+
+  it("does not keep the previous model's breakdown after the selection changes", async () => {
+    advancedMode();
+    const waiting: Array<(response: Response) => void> = [];
+    fetched.mockImplementation(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    const answer = (tokens: number, window = 200_000) => new Response(JSON.stringify({
+      threadId: "t1",
+      breakdown: { tokens, window, categories: [{ id: "messages", kind: "used", tokens }] },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    const grok = { instanceId: "grokBuild", model: "grok-4.6" };
+    const deepseek = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash" };
+    const context = { tokens: 390_940, window: 500_000, model: `${grok.instanceId}:${grok.model}` };
+    const botFor = (id: string, selection: { instanceId: string; model: string }) => chat(context, {
+      id,
+      modelSelection: selection,
+      tasks: [{ threadId: "t1", title: "Chat", createdAt: 1, modelSelection: selection, usage: { input: 0, output: 0, costUsd: null, turns: 1, context } }],
+    });
+
+    await render({ bot: botFor("b6", grok) });
+    await press(trigger());
+    await act(async () => { waiting[0]!(answer(111_000)); });
+    expect(words()).toContain("111k of 200k tokens");
+    await press(trigger());
+
+    await render({ bot: botFor("b6", deepseek) });
+    await press(trigger());
+    expect(words()).toContain("No reading yet");
+    expect(words()).not.toContain("111k");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    expect(trigger().getAttribute("aria-label")).toBe("Context");
+    await act(async () => { waiting[1]!(answer(222_000, 1_000_000)); });
+    expect(words()).toContain("222k of 1M tokens");
+    expect(words()).not.toContain("111k");
+    await press(trigger());
+
+    await render({ bot: botFor("b7", grok) });
+    await press(trigger());
+    expect(waiting).toHaveLength(3);
+    await render({ bot: botFor("b7", deepseek) });
+    await act(async () => { waiting[2]!(answer(111_000)); });
+    expect(words()).toContain("No reading yet");
+    expect(words()).not.toContain("111k");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    await act(async () => { waiting[3]!(answer(444_000, 1_000_000)); });
+    expect(words()).toContain("444k of 1M tokens");
   });
 });
 

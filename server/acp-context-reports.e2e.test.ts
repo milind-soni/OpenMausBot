@@ -92,7 +92,7 @@ it("shows the engine's context and still folds a 1:1 conversation at the same tu
   expect(quiet.compactions).toEqual([0, 0, 0, 0]);
   expect(full.compactions).toEqual(quiet.compactions);
   expect(quiet.context).toBeUndefined();
-  expect(full.context).toEqual({ tokens: 190_000, window: REPORTED_WINDOW });
+  expect(full.context).toEqual({ tokens: 190_000, window: REPORTED_WINDOW, model: `opencodeGo:${MODEL}` });
 
   // The fourth ask folds the first exchange even when the agent reports almost nothing.
   expect((await api("PATCH", "/api/config", { context: { compactAt: 100 } })).status).toBe(200);
@@ -100,7 +100,7 @@ it("shows the engine's context and still folds a 1:1 conversation at the same tu
   const empty = await conversation("Nearly empty agent, low threshold", 10);
   expect(folded.compactions).toEqual([0, 0, 0, 1]);
   expect(empty.compactions).toEqual(folded.compactions);
-  expect(empty.context).toEqual({ tokens: 10, window: REPORTED_WINDOW });
+  expect(empty.context).toEqual({ tokens: 10, window: REPORTED_WINDOW, model: `opencodeGo:${MODEL}` });
 }), 180_000);
 
 it("does not start a room member on a fresh session because its engine reports a nearly full context", () => withAcpServer(async () => {

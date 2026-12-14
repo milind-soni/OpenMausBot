@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { contextForSelection } from "../src/lib/context-usage.ts";
+import { contextMeasuredForSelection } from "./context-budget.ts";
 import type { ModelCatalog, ProviderInstance, RuntimeEvent, RuntimeEventListener, SendTurnInput } from "./contracts.ts";
 import { EventBus } from "./harness/bus.ts";
+import { modelContextWindow } from "./model-context-window.ts";
 import { QuickModelFallback, refusesModel, type QuickRoute } from "./quick-model-fallback.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { routeDirectTurn } from "./turn-route.ts";
@@ -150,6 +153,27 @@ describe("QuickModelFallback", () => {
     expect(sent).toHaveLength(1);
     expect(delivered.at(-1)).toMatchObject({ event: { type: "turn.completed", ok: true }, routed: "gpt-5.4-mini" });
     expect(fallback.routedModel("t")).toBeUndefined();
+  });
+
+  it("keeps a quick turn's context reading visible for the bot's own model", async () => {
+    const { instance } = engine([answered]);
+    bus.attach([instance]);
+    const selection = { instanceId: "codex", model: "gpt-5.5" };
+    let routedDuringSettle: string | undefined;
+    let reading: ReturnType<typeof contextMeasuredForSelection> | undefined;
+    bus.subscribe((event) => {
+      if (event.type !== "turn.completed") return;
+      routedDuringSettle = fallback.routedModel(event.threadId);
+      reading = contextMeasuredForSelection(selection, { tokens: 40_000, window: 128_000 }, fallback.ownSelection(event.threadId));
+    });
+    await fallback.sendTurn(instance, input, { model: "gpt-5.4-mini", own: selection, onFallback: vi.fn() });
+    await settled();
+
+    expect(routedDuringSettle).toBe("gpt-5.4-mini");
+    expect(reading).toEqual({ tokens: 40_000, window: modelContextWindow("gpt-5.5"), model: "codex:gpt-5.5" });
+    expect(contextForSelection(reading, selection)).toBe(reading);
+    expect(fallback.routedModel("t")).toBeUndefined();
+    expect(fallback.ownSelection("t")).toBeUndefined();
   });
 
   it("passes any other failure through and runs nothing again", async () => {

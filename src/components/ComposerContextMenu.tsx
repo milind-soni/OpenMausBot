@@ -4,7 +4,7 @@ import { RotateCcw, Shrink } from "lucide-react";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { cn } from "@/lib/cn";
 import { canCompactConversation, compactedSinceReading } from "@/lib/context-warning";
-import { contextReading, contextRowLabel, contextRows, roomContextReadings, type ContextReading, type ContextRow } from "@/lib/context-usage";
+import { contextForSelection, contextReading, contextRowLabel, contextRows, roomContextReadings, type ContextReading, type ContextRow } from "@/lib/context-usage";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { formatTokens, type ContextTone } from "@/lib/usage";
@@ -79,7 +79,9 @@ function Breakdown({ rows }: { rows: ContextRow[] }) {
 
 /** A reading taken before the conversation was summarized says nothing about its size now. */
 function currentContext(bot: Bot, messages: readonly Message[]) {
-  return compactedSinceReading(messages) ? undefined : bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage?.context;
+  if (compactedSinceReading(messages)) return undefined;
+  const task = bot.tasks?.find((entry) => entry.threadId === bot.threadId);
+  return contextForSelection(task?.usage?.context, task?.modelSelection ?? bot.modelSelection);
 }
 
 /** A summary only reaches the engine's session with the next turn, so until that turn has ended the engine still counts
@@ -93,7 +95,15 @@ function summaryNotCounted(messages: readonly Message[], busy: boolean): boolean
 
 const lastBreakdown = new Map<string, { moment: string; breakdown: ContextBreakdown }>();
 const newestRequest = new Map<string, number>();
+const lastPath = new Map<string, { leaf?: string; switches: number }>();
 let requests = 0;
+
+function selectedModelKey(bot: Bot | undefined): string {
+  if (!bot) return "";
+  const task = bot.tasks?.find((entry) => entry.threadId === bot.threadId);
+  const selection = task?.modelSelection ?? bot.modelSelection;
+  return selection?.instanceId && selection.model ? `${selection.instanceId}:${selection.model}` : "";
+}
 
 /** The engine's own count, asked for while the panel is open in Advanced mode and again whenever a turn starts or ends. The last answer
  * shows until the new one lands; none is asked for or shown between a summary or fresh start and the end of the next turn,
@@ -103,22 +113,21 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
   const threadId = bot?.threadId;
   const busy = Boolean(bot?.busy);
   const messages = bot ? visibleMessages(bot) : [];
-  const slot = `${id}:${threadId ?? ""}`;
+  const selection = selectedModelKey(bot);
+  const thread = `${id}:${threadId ?? ""}`;
+  const slot = `${thread}:${selection}`;
   const withheld = summaryNotCounted(messages, busy);
   const leaf = messages.at(-1)?.id;
-  const [path, setPath] = useState({ slot, leaf, switches: 0 });
-  if (path.slot !== slot || path.leaf !== leaf) {
-    // A message that is still in the conversation but no longer shown means another branch was picked.
-    const switched = path.slot === slot && !messages.some((message) => message.id === path.leaf) && Boolean(bot?.messages.some((message) => message.id === path.leaf));
-    setPath({ slot, leaf, switches: path.slot === slot ? path.switches + Number(switched) : 0 });
-  }
-  const moment = `${messages.filter((message) => message.kind === "compaction").length}:${withheld}:${path.switches}`;
+  const previousPath = lastPath.get(thread);
+  const previousLeaf = previousPath?.leaf;
+  const switched = previousLeaf !== undefined && previousLeaf !== leaf &&
+    !messages.some((message) => message.id === previousLeaf) && Boolean(bot?.messages.some((message) => message.id === previousLeaf));
+  const switches = (previousPath?.switches ?? 0) + Number(switched);
+  const moment = `${messages.filter((message) => message.kind === "compaction").length}:${withheld}:${switches}`;
   const [answer, setAnswer] = useState<{ slot: string; moment: string; breakdown: ContextBreakdown | null } | null>(null);
   useEffect(() => {
-    if (!path.switches) return;
-    lastBreakdown.delete(slot);
-    newestRequest.delete(slot);
-  }, [slot, path.switches]);
+    if (id && threadId) lastPath.set(thread, { leaf, switches });
+  }, [id, threadId, thread, leaf, switches]);
   useEffect(() => {
     if (withheld) {
       lastBreakdown.delete(slot);
@@ -128,7 +137,9 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
     let current = true;
     const request = ++requests;
     newestRequest.set(slot, request);
-    void api<{ breakdown: ContextBreakdown | null }>(`/api/bots/${id}/context`, { method: "POST", body: JSON.stringify({ threadId }) })
+    void api<{ breakdown: ContextBreakdown | null }>(`/api/bots/${id}/context`, {
+      method: "POST", body: JSON.stringify({ threadId, ...(selection ? { modelKey: selection } : {}) }),
+    })
       .then((reply) => reply?.breakdown ?? null, () => null)
       .then((breakdown) => {
         if (newestRequest.get(slot) !== request) return;
@@ -136,7 +147,7 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
         if (current) setAnswer({ slot, moment, breakdown });
       });
     return () => { current = false; };
-  }, [open, id, threadId, slot, moment, busy, withheld]);
+  }, [open, id, threadId, selection, slot, moment, busy, withheld]);
   if (!open || withheld) return null;
   if (answer?.slot === slot && answer.moment === moment) return answer.breakdown;
   const last = lastBreakdown.get(slot);

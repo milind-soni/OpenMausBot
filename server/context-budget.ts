@@ -5,12 +5,29 @@ import { modelContextWindow } from "./model-context-window.ts";
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 const positive = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
 
-export function contextWindowFor(model: string | undefined, catalog?: ModelCatalog, reported?: number): number {
-  if (positive(reported)) return reported;
+function knownContextWindow(model: string | undefined, catalog?: ModelCatalog): number | undefined {
   const declared = catalog?.options.find((option) => option.id === model)?.contextWindow;
   if (positive(declared)) return declared;
-  const inferred = model ? modelContextWindow(model) : undefined;
-  return positive(inferred) ? inferred : DEFAULT_CONTEXT_WINDOW;
+  const inferred = modelContextWindow(model);
+  return positive(inferred) ? inferred : undefined;
+}
+
+export function contextWindowFor(model: string | undefined, catalog?: ModelCatalog, reported?: number): number {
+  if (positive(reported)) return reported;
+  return knownContextWindow(model, catalog) ?? DEFAULT_CONTEXT_WINDOW;
+}
+
+/** A quick turn's reading is tagged with the selection it came from, and uses that model's window. */
+export function contextMeasuredForSelection(
+  selection: { instanceId: string; model: string },
+  measured: { tokens?: number; window?: number } | undefined,
+  quickOwn?: { instanceId?: string; model: string },
+  quickOwnCatalog?: ModelCatalog,
+): { tokens?: number; window?: number; model?: string } {
+  const model = quickOwn?.model ?? selection.model;
+  const instanceId = quickOwn?.instanceId ?? selection.instanceId;
+  const window = quickOwn ? knownContextWindow(model, quickOwnCatalog) : measured?.window ?? modelContextWindow(model);
+  return { tokens: measured?.tokens, window, ...(positive(measured?.tokens) ? { model: `${instanceId}:${model}` } : {}) };
 }
 
 /** A "meter" reading (an ACP agent's own usage_update) is shown only; it never times OpenMausBot's compaction. */
