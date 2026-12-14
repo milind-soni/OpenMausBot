@@ -59,6 +59,10 @@ export interface SignInResumeDeps {
   personWaiting?(threadId: string): boolean;
   /** Sends `message` again as its conversation's Retry does. */
   retry(wait: SignInWait, message: Message): Promise<unknown>;
+  /** `wait`'s message is now held to send again once its AI is signed in. */
+  held?(wait: SignInWait): void;
+  /** `wait`'s message was held, and is no longer: it will not be sent again by itself. */
+  released?(wait: SignInWait): void;
   now?: () => number;
   after?: (ms: number, run: () => void) => void;
   log?: (line: string) => void;
@@ -96,6 +100,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
     waiting = waiting.filter((wait) => {
       if (at - wait.failedAt < RESUME_WINDOW_MS) return true;
       expired.push(wait);
+      deps.released?.(wait);
       return false;
     });
     notices = notices.filter((notice) => at - notice.at < NOTICE_TTL_MS);
@@ -207,7 +212,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
         }
       }
       waiting = waiting.filter((other) => other !== wait);
-      if (!message) releaseWaitActivity(wait);
+      if (!message) { deps.released?.(wait); releaseWaitActivity(wait); }
       save();
     }
     if (!stands()) {
@@ -244,8 +249,11 @@ export function createSignInResume(deps: SignInResumeDeps) {
      * carried it on. */
     waiting(wait: SignInWait): Promise<void> | undefined {
       if (waiting.some((other) => other.botId === wait.botId && other.threadId === wait.threadId && other.failedAt > wait.failedAt)) return undefined;
-      waiting = waiting.filter((other) => sending.has(other) || other.botId !== wait.botId || other.threadId !== wait.threadId).concat(wait);
+      const replaced = waiting.filter((other) => !sending.has(other) && other.botId === wait.botId && other.threadId === wait.threadId);
+      waiting = waiting.filter((other) => !replaced.includes(other)).concat(wait);
       save();
+      for (const other of replaced) deps.released?.(other);
+      deps.held?.(wait);
       return signedInSince(wait.selection.instanceId, wait.failedAt) ? pass(wait.selection.instanceId) : undefined;
     },
     /** A signed-out notice row a conversation shows. */

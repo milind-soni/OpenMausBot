@@ -8768,5 +8768,12 @@
   "settings.voice.languagesMany": "약 100개 언어",
   "settings.voice.languagesEuropean": "유럽 언어 25개",
   "settings.voice.parakeetCredit": "NVIDIA 제공, CC BY 4.0",
+  "cloudSetup.engine.signInHint": "내 클라우드에서 {name}에 로그인해야 해요.",
+  "chat.error.cloudSignInBelow": "내 클라우드에서 아직 {name}에 로그인하지 않았어요. 아래에서 로그인한 뒤 메시지를 다시 보내세요.",
+  "chat.error.openOnMyCloud": "내 클라우드에서 열기",
+  "chat.cloudSignIn.line": "내 클라우드에서 아직 {name}에 로그인하지 않아서 {bot}이(가) 여기서 답할 수 없어요. 컴퓨터의 로그인은 이어지지 않아요.",
+  "chat.cloudSignIn.button": "{name}에 로그인",
+  "chat.notice.cloudNotSignedIn": "내 클라우드에서 아직 {name}에 로그인하지 않았어요.",
+  "chat.notice.cloudNotSignedInResends": "내 클라우드에서 아직 {name}에 로그인하지 않았어요. 로그인하면 메시지가 자동으로 다시 전송돼요.",
   "settings.voice.retry": "다시 시도"
 }

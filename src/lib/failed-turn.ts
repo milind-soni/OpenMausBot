@@ -6,6 +6,7 @@ import { failedTurnCause } from "../../shared/failed-turn";
 import { toolStepLabel } from "@/lib/tool-step-label";
 import { activityText, isNoticeCode } from "@/lib/activity-text";
 import { isClientCancellation, isStoppedTurnName } from "../../shared/client-cancel";
+import { codexUsageLimitReached } from "../../shared/codex-usage-limit";
 
 export const STATUS_MARKER = /^(?:recovery|notice):\s*/;
 
@@ -23,6 +24,13 @@ export function signedOutEngine(tool: ActivityTool, engine: InstanceInfo | undef
 
 export function claudeUpdateTarget(engine: InstanceInfo | undefined): InstanceInfo | undefined {
   return engine?.driverKind === "claudeAgent" && !engine.readOnly ? engine : undefined;
+}
+
+const USAGE_LIMIT_NOTICE = /^chat\.notice\.(?:usageLimit\w*|claudeLimit\w*|acpQuietUsageLimit)$/;
+
+/** A turn an AI's usage limit stopped: waiting or another AI gets past it, so it is no alarm. */
+export function usageLimitRow(tool: ActivityTool): boolean {
+  return typeof tool.limitResetsAt === "number" || USAGE_LIMIT_NOTICE.test(tool.nameCode ?? "") || codexUsageLimitReached(failedTurnCause(tool.name) ?? "");
 }
 
 export function botEngine(bot: Bot | undefined, instances: InstanceInfo[]): InstanceInfo | undefined {

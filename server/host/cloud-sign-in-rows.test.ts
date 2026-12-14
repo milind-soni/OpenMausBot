@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+
+import { failedTurnTool } from "../../shared/failed-turn.ts";
+import { TRIAL_CREDIT_REFUSED } from "../../shared/trial-credit.ts";
+import { TurnAuthenticationRefusedError } from "../contracts.ts";
+import type { Message } from "../store.ts";
+import { userError, userErrorFields } from "../user-errors.ts";
+import { createCloudSignInRows } from "./cloud-sign-in-rows.ts";
+
+function world(cloud = true) {
+  const rows: Message[] = [];
+  let id = 0;
+  const add = (fields: Partial<Message>): Message => {
+    const row = { id: `m${id++}`, at: id, role: "bot", kind: "activity", ...fields } as Message;
+    rows.push(row);
+    return row;
+  };
+  const store = {
+    messagesFor: () => rows,
+    patchMessage: (_threadId: string, messageId: string, patch: Partial<Message>) => {
+      const at = rows.findIndex((row) => row.id === messageId);
+      rows[at] = { ...rows[at]!, ...patch };
+      return rows[at]!;
+    },
+  };
+  const tool = (messageId: string) => rows.find((row) => row.id === messageId)!.tool!;
+  return { rows, add, tool, signIn: createCloudSignInRows({ cloud, store, engineName: (instanceId) => (instanceId === "claude" ? "Claude" : instanceId) }) };
+}
+const signedOut = () => Object.assign(new TurnAuthenticationRefusedError("t", "Claude is signed out.", true), userErrorFields(userError("serverError.engine.signedOut", { name: "Claude" })));
+
+describe("a Cloud's failed turn that wants its AI signed in there", () => {
+  it("is stored in the Cloud's words when the turn is refused before it starts, keeping the row's other facts", () => {
+    const { signIn } = world();
+    const stored = signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true, unsent: true, text: { key: "chat.notice.engineSignedOut", params: { name: "Claude" } } }), signedOut(), "claude");
+    expect(stored).toEqual({ name: "error: Claude isn't signed in on My Cloud yet.", ok: false, setup: true, unsent: true, nameCode: "chat.notice.cloudNotSignedIn", nameParams: { name: "Claude" } });
+  });
+
+  it("keeps today's row on a computer, for a team member's own Claude sign-in, an account out of credits and any other refusal", () => {
+    const plain = failedTurnTool("Claude is signed out.", { setup: true });
+    expect(world(false).signIn.refusedAtStart(plain, signedOut(), "claude")).toBe(plain);
+    const { signIn } = world();
+    const own = Object.assign(new TurnAuthenticationRefusedError("t", "x", true), userErrorFields(userError("serverError.engine.ownSignIn", { name: "Claude" })));
+    expect(signIn.refusedAtStart(plain, own, "claude")).toBe(plain);
+    const credits = new TurnAuthenticationRefusedError("t", "Your Anthropic account is out of credits. Add credits with Anthropic, then run it again.");
+    expect(signIn.refusedAtStart(plain, credits, "claude")).toBe(plain);
+    expect(signIn.refusedAtStart(plain, new Error("boom"), "claude")).toBe(plain);
+  });
+
+  it("rewords the failed row of a turn its AI stopped for want of a sign-in, never a trial credit's refusal or an earlier turn's row", () => {
+    const w = world();
+    const earlier = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
+    w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const failed = w.add({ tool: failedTurnTool("Not logged in · Please run /login", { setup: true }) });
+    w.add({ kind: "digest", text: "turn failed" });
+    w.signIn.turnFailed("t", "claude");
+    expect(w.tool(failed.id)).toMatchObject({ name: "error: Claude isn't signed in on My Cloud yet.", nameCode: "chat.notice.cloudNotSignedIn", setup: true });
+    expect(w.tool(earlier.id).nameCode).toBeUndefined();
+
+    const trial = world();
+    const refused = trial.add({ tool: failedTurnTool(TRIAL_CREDIT_REFUSED.used_up, { setup: true }) });
+    trial.signIn.turnFailed("t", "trial-credit");
+    expect(trial.tool(refused.id).name).toBe(`error: ${TRIAL_CREDIT_REFUSED.used_up}`);
+
+    const computer = world(false);
+    const own = computer.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
+    computer.signIn.turnFailed("t", "claude");
+    expect(computer.tool(own.id).name).toBe("error: Not logged in");
+  });
+
+  it("says the message goes again by itself only while the Cloud holds it", () => {
+    const w = world();
+    const asked = w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const failed = w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
+    const wait = { threadId: "t", messageId: asked.id };
+    w.signIn.waitRecorded(wait);
+    expect(w.tool(failed.id)).toMatchObject({
+      name: "error: Claude isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.",
+      nameCode: "chat.notice.cloudNotSignedInResends", nameParams: { name: "Claude" }, setup: true,
+    });
+    w.signIn.waitDropped(wait);
+    expect(w.tool(failed.id)).toMatchObject({ name: "error: Claude isn't signed in on My Cloud yet.", nameCode: "chat.notice.cloudNotSignedIn" });
+  });
+
+  it("leaves a row it did not word alone when a message is held", () => {
+    const w = world();
+    const asked = w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const failed = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
+    w.signIn.waitRecorded({ threadId: "t", messageId: asked.id });
+    expect(w.tool(failed.id).name).toBe("error: Not logged in");
+  });
+});
