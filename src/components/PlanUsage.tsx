@@ -152,10 +152,8 @@ function WindowRow({
   );
 }
 
-/** How often the limits on screen are read again while the window shows. */
 export const PLAN_USAGE_REFRESH_MS = 5 * 60_000;
 const QUIET_READ_TIMEOUT_MS = 30_000;
-/** The server keeps its answer this long, so a read started sooner after the last one would bring the same numbers. */
 const SERVER_ANSWER_KEPT_MS = 45_000;
 
 function usePlanUsage() {
@@ -168,8 +166,6 @@ function usePlanUsage() {
   const latestRead = useRef(0);
   const askedReads = useRef(0);
 
-  /** `quiet`: a read nobody asked for just now, so no spinner and a background request, and none while an asked-for read
-   * runs (it would replace that one's answer); only the newest read shows. */
   const load = useCallback(async (refresh = false, quiet = false) => {
     if (quiet && askedReads.current > 0) return;
     const read = ++latestRead.current;
@@ -183,13 +179,12 @@ function usePlanUsage() {
       const data = await api<PlanUsageReport>(refresh ? "/api/plan-usage?refresh=1" : "/api/plan-usage",
         quiet ? { background: true, timeoutMs: QUIET_READ_TIMEOUT_MS } : undefined);
       if (read !== latestRead.current) return;
+      if (!Array.isArray(data?.providers)) throw new Error(t("planUsage.fetchError"));
       setReport(data);
       setError("");
       setNow(Date.now());
     } catch (cause) {
       if (read !== latestRead.current) return;
-      // A sleeping Cloud refuses a background read: keep what was known, and try again on the next tick so the numbers
-      // are read soon after it wakes (while it sleeps the refusal happens here, without a request).
       if (quiet && cloudAsleep()) {
         readAt.current = 0;
         return;
@@ -205,7 +200,6 @@ function usePlanUsage() {
   }, [load]);
 
   useEffect(() => {
-    /** `back`: the window just came to the front (shown or focused), so the limits are read again now, not after 5 minutes. */
     const tick = (back = false) => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const at = Date.now();

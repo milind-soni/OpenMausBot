@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-// Settings' AI limits stay current while they are on screen: read again every 5 minutes, and at once when the window
-// comes back to the front.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,6 +8,7 @@ import { setLocale } from "@/lib/i18n";
 const calls: Array<{ path: string; background: boolean }> = [];
 let used = 32;
 let failing = false;
+let cutShort = false;
 let asleep = false;
 let answer: ((value: unknown) => void) | null = null;
 
@@ -24,6 +23,7 @@ vi.mock("@/state/store", async (actual) => ({
     calls.push({ path, background: Boolean(init?.background) });
     if (asleep && init?.background) throw new Error("My Cloud is asleep");
     if (failing) throw new Error("Could not read the limits.");
+    if (cutShort) return {};
     if (path.includes("refresh=1")) await new Promise((resolve) => { answer = resolve; });
     return {
       fetchedAt: new Date().toISOString(),
@@ -60,6 +60,7 @@ beforeEach(() => {
   calls.length = 0;
   used = 32;
   failing = false;
+  cutShort = false;
   asleep = false;
   answer = null;
   visibility = "visible";
@@ -118,6 +119,20 @@ it("keeps the last numbers and shows the error when a background read fails, and
   used = 40;
   await tick(PLAN_USAGE_REFRESH_MS);
   expect(meter()).toBe("40");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("keeps the last numbers and shows an error when a background read comes back without the report", async () => {
+  await mount();
+  cutShort = true;
+  await tick(PLAN_USAGE_REFRESH_MS);
+  expect(meter()).toBe("32");
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load plan usage. Try again in a moment.");
+
+  cutShort = false;
+  used = 45;
+  await tick(PLAN_USAGE_REFRESH_MS);
+  expect(meter()).toBe("45");
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
