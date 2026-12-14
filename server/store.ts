@@ -28,7 +28,7 @@ import { REMOVED_COMPUTER_DRIVER, type ComputerEngineMove } from "./computer-eng
 import type { TeamSetupRequest, TeamSetupResult } from "../shared/team-setup.ts";
 import type { GroupGoalRunCardData } from "../shared/group-goal-run.ts";
 import { tagsEveryone } from "../shared/everyone-mention.ts"; import { resolveMentions } from "../shared/room-mentions.ts"; import { departmentMentions, taggableDepartments } from "../shared/department-mention.ts";
-import type { HandedState } from "./delta-context.ts"; import { archivedOnResult } from "./host/finished-work.ts";
+import type { HandedState } from "./delta-context.ts"; import { archivedOnResult, reopenArchivedThread } from "./host/finished-work.ts";
 import type { AgentPart, PartPair, RoomPart } from "./package-parts.ts";
 import type {
   BotActivity, GroupDefaultResponder, GroupTask as GroupTaskRecord,
@@ -2144,10 +2144,10 @@ export class Store {
   setTaskAskedAt(botId: string, threadId: string, at: number): TaskRecord | null {
     const task = this.taskByThread(botId, threadId);
     if (!task || !Number.isFinite(at) || (task.askedAt ?? -1) >= at) return task ?? null;
+    if (task.archivedAt !== undefined && at > task.archivedAt) reopenArchivedThread(this, botId, threadId);
     task.askedAt = at;
     saveRegistryFor("bots.json", "when you last wrote in this thread", () => this.saveBotThread(botId, threadId, "pass"));
-    this.emit({ type: "bot", botId, threadId });
-    return task;
+    this.emit({ type: "bot", botId, threadId }); return task;
   }
 
   setTaskClosedBy(botId: string, threadId: string, closedBy: TaskClosedBy | null): TaskRecord | null {

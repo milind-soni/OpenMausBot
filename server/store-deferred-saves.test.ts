@@ -30,6 +30,23 @@ describe("what bots.json holds, and when", () => {
     store.patchTask(botId, threadId, { unread: true }, { turnEnd: true });
   }
 
+  it("reopens an archived conversation only for a fresh ask after the archive", () => {
+    const store = new Store(selection);
+    const { id, threadId } = store.createBot({ name: "Orbit" }, { seedMessages: false });
+    store.setTaskClosedBy(id, threadId, { botId: "chief", name: "Chief", at: 10 });
+    store.patchTask(id, threadId, { archivedAt: 20 });
+    store.setTaskAskedAt(id, threadId, 15);
+    expect(store.taskByThread(id, threadId)?.archivedAt).toBe(20);
+    store.setTaskAskedAt(id, threadId, 30);
+    const saved = onDisk(id).tasks!.find((task) => task.threadId === threadId)!;
+    expect(saved.askedAt).toBe(30);
+    expect(saved.archivedAt).toBeUndefined();
+    expect(saved.closedBy).toBeUndefined();
+    store.patchTask(id, threadId, { archivedAt: 40 });
+    store.setTaskAskedAt(id, threadId, 30);
+    expect(store.taskByThread(id, threadId)?.archivedAt).toBe(40);
+  });
+
   it("writes the harmless end-of-turn changes once, a bounded moment later, however many turns end together", async () => {
     const store = new Store(selection);
     const bots = Array.from({ length: 6 }, (_, i) => store.createBot({ name: `Bot ${i}` }, { seedMessages: false }));

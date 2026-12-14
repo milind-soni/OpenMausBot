@@ -64,9 +64,12 @@ export function finishHandedThread(store: FinishStore, ownerBotId: string, threa
 /** A hand-off thread a new message reaches leaves the archive its ended work put it in, and loses that close, so the person
  * sees the work it runs and it can close again when that ends. A thread the person archived stays there. */
 export function reopenHandedThread(store: Pick<Store, "patchTask" | "setTaskClosedBy">, ownerBotId: string, task: Pick<TaskRecord, "threadId" | "openedBy" | "closedBy" | "archivedAt">): void {
-  if (!archivedOnResult(task)) return;
-  store.patchTask(ownerBotId, task.threadId, { archivedAt: undefined });
-  store.setTaskClosedBy(ownerBotId, task.threadId, null);
+  if (archivedOnResult(task)) reopenArchivedThread(store, ownerBotId, task.threadId);
+}
+
+export function reopenArchivedThread(store: Pick<Store, "patchTask" | "setTaskClosedBy">, ownerBotId: string, threadId: string): void {
+  store.patchTask(ownerBotId, threadId, { archivedAt: undefined });
+  store.setTaskClosedBy(ownerBotId, threadId, null);
 }
 
 /** A post_to_thread reached this thread: bots go on writing in it, so it is no longer one hand-off's and stays open after its work ends. */
