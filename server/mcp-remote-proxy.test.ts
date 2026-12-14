@@ -385,8 +385,6 @@ describe("scoped remote MCP subprocess", () => {
     expect(listed.error).toBeUndefined();
     const discovered = fixture.frames.findIndex((frame) => frame.method === "server/discover");
     const upstreamList = fixture.frames.findIndex((frame) => frame.method === "tools/list");
-    // Discovery opens the newer revision, but the header only follows it once discovery has answered:
-    // the discover request itself still speaks the revision initialize negotiated.
     expect(fixture.headers[discovered]?.["mcp-protocol-version"]).toBe("2025-06-18");
     expect(fixture.headers[upstreamList]?.["mcp-protocol-version"]).toBe("2026-07-28");
   });
