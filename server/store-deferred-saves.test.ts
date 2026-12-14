@@ -46,6 +46,8 @@ describe("what bots.json holds, and when", () => {
     store.patchTask(id, threadId, { archivedAt: 40 });
     store.setTaskAskedAt(id, threadId, 30, { reopen: true });
     expect(store.taskByThread(id, threadId)?.archivedAt).toBe(40);
+    store.setTaskAskedAt(id, threadId, 40, { reopen: true });
+    expect(store.taskByThread(id, threadId)).toMatchObject({ askedAt: 40, archivedAt: 40 });
   });
 
   it("writes the harmless end-of-turn changes once, a bounded moment later, however many turns end together", async () => {
