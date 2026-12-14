@@ -75,6 +75,18 @@ describe("Waiting to happen", () => {
     expect(fixture.dispatched).toEqual([]);
   });
 
+  it("goes back to the open conversation when a switch away from it is still pending, and does not restart that switch", async () => {
+    fixture.wide = true;
+    fixture.reply = Promise.resolve({ items });
+    render({ ...scout, switchingTo: "t2" } as Bot);
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    flushSync(() => (rows()[0] as HTMLElement).click());
+    expect(fixture.dispatched).toContainEqual({ type: "switchTask", botId: "scout", threadId: "t1" });
+    fixture.dispatched = [];
+    flushSync(() => (rows()[1] as HTMLElement).click());
+    expect(fixture.dispatched).toEqual([]);
+  });
+
   it("reads the list again when a turn ends, and hides once nothing waits", async () => {
     fixture.reply = Promise.resolve({ items });
     render();

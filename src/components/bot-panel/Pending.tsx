@@ -38,7 +38,7 @@ export function PendingCard({ bot }: { bot: Bot }) {
   if (Array.isArray(items) && items.length === 0) return null;
   const title = t("botPanel.pending.title");
   const open = (threadId: string) => {
-    if (threadId !== bot.threadId) openBotThread(dispatch, bot, threadId, false);
+    if (threadId !== (bot.switchingTo ?? bot.threadId)) openBotThread(dispatch, bot, threadId, false);
     if (phone) dispatch({ type: "toggleSettings", open: false });
   };
   return (
