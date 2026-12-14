@@ -289,6 +289,20 @@ describe("CodexDriver turns (fake app-server)", () => {
       expect(processIsAlive(pid)).toBe(false);
     });
 
+    it("reuses a warm ephemeral thread instead of resuming it from disk", async () => {
+      await fx.create({ mode: "resume" });
+      await runTurn({ threadId: "t-warm-room", text: "first", ephemeral: true });
+      const { pid } = seen();
+      await runTurn({ threadId: "t-warm-room", text: "second", resumeCursor: "codex-thread-1", recoveryText: "full room", ephemeral: true });
+      expect(seen().pid).toBe(pid);
+      expect(methods("thread/start")).toHaveLength(1);
+      expect(methods("thread/resume")).toHaveLength(0);
+      expect(methods("turn/start").map((call) => call.params.input)).toEqual([
+        [{ type: "text", text: "first" }],
+        [{ type: "text", text: "second" }],
+      ]);
+    });
+
     it.each([
       ["model", { model: "gpt-other" }, "thread"],
       ["approval mode", { approvalMode: "full" as const }, "thread"],

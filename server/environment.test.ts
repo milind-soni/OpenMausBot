@@ -1,7 +1,7 @@
 import { MIN_EXTENSION_VERSION } from "../shared/mausbot-protocol.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -63,6 +63,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   delete process.env.OMB_APP_VERSION;
   delete process.env.OMB_ENVIRONMENT_LABEL;
+  delete process.env.OMB_SERVER_NAME;
 });
 
 describe("environment identity", () => {
@@ -193,6 +194,21 @@ describe("environment identity", () => {
     const base = { environmentId: "abc", desktopManaged: false, label: "Acme Labs" };
     expect(environmentDescriptor({ ...base, cloudHome: true, cloudTeam: true }).capabilities.cloudTeam).toBe(true);
     expect(environmentDescriptor({ ...base, cloudHome: true }).capabilities).not.toHaveProperty("cloudTeam");
+  });
+
+  it("tells a caller not signed in no host name or OS, keeps the version, and tells a signed-in one all as before", () => {
+    delete process.env.OMB_ENVIRONMENT_LABEL;
+    delete process.env.OMB_SERVER_NAME;
+    process.env.OMB_APP_VERSION = "0.1.200";
+    const stranger = environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false });
+    expect(stranger.label).toBe("");
+    expect(stranger).not.toHaveProperty("platform");
+    expect(stranger.version).toBe("0.1.200");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: true })).toMatchObject({ label: hostname(), platform: process.platform, version: "0.1.200" });
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false })).toMatchObject({ label: hostname(), platform: process.platform });
+    process.env.OMB_SERVER_NAME = "Public Box";
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false }).label).toBe("Public Box");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, signedIn: false, label: "Acme" }).label).toBe("Acme");
   });
 
   it("falls back to the checkout's package.json version, then to unknown", () => {

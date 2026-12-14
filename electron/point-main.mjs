@@ -11,6 +11,7 @@ import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
+import { DEFAULT_VOICE_MODEL } from "./voice-models.mjs";
 import { createPointVoice } from "./point-voice.mjs";
 
 export const POINT_PAGE = "/point";
@@ -23,11 +24,11 @@ const PICTURE_MAX_BYTES = 8 * 1024 * 1024;
 const ID = /^[\w-]{1,128}$/;
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** Development only, from the environment: `capturable` leaves the overlay and the input in screenshots, `simulated`
- * takes holds from `dev-hold` commands instead of the keys (so a check never fires on the real ⌃⌥). */
+/** Development only, from the environment: `simulated` takes holds from `dev-hold` commands instead of the keys (so a
+ * check never fires on the real ⌃⌥). */
 export function pointerDevArgs(env, packaged) {
   if (packaged) return [];
-  return [...(env.OMB_POINT_CAPTURABLE === "1" ? ["--dev-capturable"] : []), ...(env.OMB_POINT_SIMULATED === "1" ? ["--dev-simulated"] : [])];
+  return env.OMB_POINT_SIMULATED === "1" ? ["--dev-simulated"] : [];
 }
 
 /** The picture the helper wrote, read once and removed: only a file directly inside `dir` is taken. */
@@ -113,7 +114,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   };
 
   const card = createPointCard({
-    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, capturable: devArgs.includes("--dev-capturable"), takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
+    BrowserWindow, screen, url: () => `${origin()}${POINT_PAGE}`, onClose: () => { helper.send("clear"); stopCardMic(); }, takesFocus: !devArgs.includes("--dev-simulated"), log, openExternal, setTimer, clearTimer, now,
     onWindow: id => { cardWindow = id; helper.send("exclude", { windows: [id] }); },
     onMessage: (channel, value) => {
       if (channel === "point-card:look") {
@@ -126,6 +127,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       } else if (channel === "point-card:allow-screen") {
         askedScreen = true;
         helper.send("ask-screen-access");
+      } else if (channel === "point-card:voice-cancel") {
+        void localVoice?.act("cancel", DEFAULT_VOICE_MODEL);
       } else if (channel === "point-card:dictate") {
         const win = card.window();
         if (win && localVoice && value === true) localVoice.start(win, {});
@@ -141,7 +144,8 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   });
   const voice = localVoice && speech
     ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
-      onPreparing: (percent) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", { percent }); } })
+      onError: reason => card.send("point-card:voice-error", { reason }),
+      onPreparing: (percent, megabytes) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }); } })
     : null;
   /** The input's own mic stops with the input. */
   function stopCardMic() {
