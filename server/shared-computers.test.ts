@@ -457,6 +457,8 @@ describe("owner partition (audit H1, H2)", () => {
     // Still spared once that computer is away too (paused): its record still lends under that session.
     broker.disconnect(newer.id, "laptop", other, true);
     expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
+    // And the other way: removing the newer one, away now, spares the session the older record still lends under.
+    expect(broker.lenders(alice.person, newer.id)).toEqual({ sessions: [] });
     broker.close();
     rmSync(dir, { recursive: true, force: true });
   });
