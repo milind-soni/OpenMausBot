@@ -4,6 +4,7 @@
 // while a server uses the folder, and only as the folder's owner. Each repair looks again right before it runs, and once
 // more after; those looks skip what is slow to read (SQLite's check of messages.db) and take it from the first look.
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 
 import { acquireDataDirLease, type DataDirLeaseHolder } from "../data-dir-lease.ts";
 import { DoctorBackup } from "./backup.ts";
@@ -29,6 +30,7 @@ export function defaultChecks(recover?: RegistryRecoveryChoiceId): DoctorCheck[]
 
 export interface RunDoctorOptions {
   dataDir: string;
+  homeDir?: string;
   version: string;
   mode: DoctorContext["mode"];
   fix: boolean;
@@ -83,7 +85,7 @@ const wantsFix = (check: DoctorCheck, finding: Finding) => Boolean(check.fix && 
 
 export function runDoctor(options: RunDoctorOptions): DoctorReport {
   const now = options.now ?? Date.now;
-  const ctx: DoctorContext = { dataDir: options.dataDir, version: options.version, mode: options.mode, now, pidAlive: options.pidAlive ?? pidAlive,
+  const ctx: DoctorContext = { dataDir: options.dataDir, homeDir: options.homeDir ?? homedir(), version: options.version, mode: options.mode, now, pidAlive: options.pidAlive ?? pidAlive,
     startedAt: options.startedAt ?? performance.timeOrigin };
   const recover = options.mode === "command" ? options.recover : undefined;
   const checks = options.checks ?? defaultChecks(recover);

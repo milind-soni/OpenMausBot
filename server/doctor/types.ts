@@ -5,6 +5,8 @@ import type { DoctorBackup } from "./backup.ts";
 
 export interface DoctorContext {
   dataDir: string;
+  /** The server process's home directory, for roots the engines read sign-ins from (homedSpawn's real home). */
+  homeDir?: string;
   /** The version running the checks. */
   version: string;
   /** "start": the server's own run as it starts, holding the lease; "command": `openmausbot doctor --data`. */

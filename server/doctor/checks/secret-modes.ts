@@ -3,10 +3,12 @@
 // contents are not copied there: a second copy of a secret is what this check is against. Not on Windows, whose files
 // have no such bits.
 import { chmodSync, lstatSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
+import { under } from "../../bot-box/plan.ts";
 import { EMAIL_FILE, EMAIL_KEY_FILE } from "../../email/store.ts";
-import type { DoctorCheck } from "../types.ts";
+import { ENGINE_FOLDERS, engineHomesRoot } from "../../engine-homes/layout.ts";
+import type { DoctorCheck, DoctorContext } from "../types.ts";
 
 export const SECRET_FILES = [
   "config.json", "sessions.json", "bots.json", "groups.json", "messages.db", "registry.db", "webhooks.json", "tunnel-account.json", "browser-engine-key",
@@ -22,18 +24,44 @@ export const SECRET_FILES = [
   "boat-sign-in.json",
 ] as const;
 
+const isSignInFile = (file: string) => /auth|cred|\.env/.test(file);
+
+/** Labels for the nested engine sign-ins, for `looksAt`. Their folders are resolved per run in `candidates`. */
+const ENGINE_SIGNIN_LABELS = ENGINE_FOLDERS.flatMap((folder) =>
+  folder.shared.filter(isSignInFile).map((file) => (folder.home ? `${folder.home}/${file}` : file)),
+);
+
+type Candidate = { name: string; path: string };
+
+/** Every file this check guards, at the folder the engines actually read it from: data-dir roots, plus each engine
+ * folder's source root exactly as homedSpawn resolves it (an absolute env override, else the real home). */
+function candidates(ctx: DoctorContext): Candidate[] {
+  const dataDir = resolve(ctx.dataDir);
+  const given = ctx.homeDir && isAbsolute(ctx.homeDir) ? resolve(ctx.homeDir) : null;
+  const realHome = given && !under(given, engineHomesRoot(dataDir)) ? given : dataDir;
+  const out: Candidate[] = SECRET_FILES.map((name) => ({ name, path: join(dataDir, name) }));
+  for (const folder of ENGINE_FOLDERS) {
+    const named = folder.env ? process.env[folder.env] : undefined;
+    const source = named && isAbsolute(named) ? resolve(named) : join(realHome, folder.home);
+    if (under(source, engineHomesRoot(dataDir))) continue;
+    for (const file of folder.shared.filter(isSignInFile)) {
+      out.push({ name: folder.home ? `${folder.home}/${file}` : file, path: join(source, file) });
+    }
+  }
+  return out.filter((candidate, at) => out.findIndex((other) => other.path === candidate.path) === at);
+}
+
 type Loose = { name: string; path: string; mode: number };
 
 export function secretModesCheck(platform: NodeJS.Platform = process.platform): DoctorCheck {
   return {
     id: "secret-modes",
     title: "Private files",
-    looksAt: SECRET_FILES.join(", "),
+    looksAt: [...SECRET_FILES, ...ENGINE_SIGNIN_LABELS].join(", "),
     check(ctx) {
       if (platform === "win32") return { status: "ok", summary: "Not checked on Windows." };
       const loose: Loose[] = [];
-      for (const name of SECRET_FILES) {
-        const path = join(ctx.dataDir, name);
+      for (const { name, path } of candidates(ctx)) {
         try {
           const stat = lstatSync(path);
           if (stat.isFile() && (stat.mode & 0o077) !== 0) loose.push({ name, path, mode: stat.mode & 0o777 });

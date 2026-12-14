@@ -1,4 +1,4 @@
-import { chmodSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -24,6 +24,20 @@ describe.skipIf(process.platform === "win32")("secret-modes check", () => {
     const backup = backupFolder(data)!;
     expect(readdirSync(backup)).toEqual(["manifest.json"]);
     expect(manifest(backup).entries).toEqual([{ check: "secret-modes", action: "made owner-only (0600); the old mode is here", path: join(data, "config.json"), mode: "0644" }]);
+  });
+  it("covers nested engine sign-in credential files in the server home, not only data-dir root files", () => {
+    const data = dataFolder();
+    const home = dataFolder();
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".codex", "auth.json"), "x");
+    writeFileSync(join(home, ".claude", ".credentials.json"), "x");
+    chmodSync(join(home, ".codex", "auth.json"), 0o644);
+    chmodSync(join(home, ".claude", ".credentials.json"), 0o644);
+    expect(secretModesCheck().check(context(data, { homeDir: home }))).toMatchObject({ status: "problem" });
+    expect(runDoctor({ dataDir: data, homeDir: home, version: "9.9.9", mode: "start", fix: true, now: () => NOW, checks: [secretModesCheck()] }).checks[0]).toMatchObject({ status: "fixed" });
+    expect(statSync(join(home, ".codex", "auth.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(home, ".claude", ".credentials.json")).mode & 0o777).toBe(0o600);
   });
   it("covers the Vault's own key and blobs, the mailbox key and its blob, and mcp-oauth.json, not only the settings files", () => {
     const data = dataFolder();
