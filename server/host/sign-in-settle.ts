@@ -63,7 +63,7 @@ export function createSignInSettle(deps: SignInSettleDeps) {
     if (!settled) handPlaceBack(bot, threadId, message.id, card.place, true);
     const savedLogin = saved?.site ?? card.savedLogin;
     const note = settled ? card.note : handoffNote(rawNote) ?? card.note;
-    const resumed = deps.answerCardNode(threadId, message.id, savedLogin ? savedLoginResumePrompt(savedLogin) : signInCardResumePrompt({ ...card, note }, outcome));
+    const resumed = deps.answerCardNode(threadId, message.id, savedLogin ? savedLoginResumePrompt(savedLogin, note) : signInCardResumePrompt({ ...card, note }, outcome));
     store.patchMessage(threadId, message.id, {
       signIn: { ...card, ...(outcome === "done" ? { done: true } : { cancelled: true }), ...(savedLogin ? { savedLogin } : {}), ...(note ? { note } : {}), ...(resumed ? { resumed: true, error: undefined } : {}) },
     });
