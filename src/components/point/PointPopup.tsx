@@ -4,15 +4,17 @@ import { BotAvatar } from "../Avatar";
 import { slotColors } from "../composer-simple";
 import { PointPicturePreview } from "./PointPicturePreview";
 import { PointChips } from "./PointChips";
+import { PointRecordingChip } from "./PointRecordingChip";
 import { PointAddHint, PointChat, PointMenu } from "./PointChat";
 import { PointField, PointPill, PointSendControls } from "./PointPill";
 import { usePointCaptures } from "./usePointCaptures";
 import { usePointConversation, IDLE } from "./usePointConversation";
 import { usePointVoice } from "./usePointVoice";
+import { recordingLabel } from "./RecordingReview";
 import { t } from "@/lib/i18n";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useColorUserBubbles } from "@/lib/user-bubble-preference";
-import { POINT_BOT_KEY, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointThread } from "@/lib/point-chat";
+import { POINT_BOT_KEY, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointRecording, type PointThread } from "@/lib/point-chat";
 import { api, ApiError } from "@/state/api";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { MausColor } from "@/lib/mascot";
@@ -45,7 +47,7 @@ function pillWidth(words: string, chips: number): number {
  * whatever an earlier send still brings back. */
 export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const intake = usePointCaptures(bridge);
-  const { captures } = intake;
+  const { captures, recording } = intake;
   const [words, setWords] = useState("");
   const [bots, setBots] = useState<PointBot[] | null>(null);
   const [bot, setBot] = useState<PointBot | null>(null);
@@ -62,7 +64,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const box = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const openThread = useRef<PointThread | null>(null);
-  const attempt = useRef<{ delivery: PointDelivery; bot: PointBot; words: string; captures: PointCapture[]; where?: PointThread } | null>(null);
+  const attempt = useRef<{ delivery: PointDelivery; bot: PointBot; words: string; captures: PointCapture[]; recording: PointRecording | null; where?: PointThread } | null>(null);
   const [retrying, setRetrying] = useState(false);
   useEffect(() => { openThread.current = thread; }, [thread]);
   const voice = usePointVoice({ bridge, setWords });
@@ -117,6 +119,11 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     const spoken = intake.heard(message);
     if (spoken) setWords(now => now.trim() ? `${now.trimEnd()} ${spoken}` : spoken);
     switch (message.kind) {
+      case "recording":
+        loadBots();
+        setApp((current) => current ?? message.value.app);
+        requestAnimationFrame(() => box.current?.querySelector<HTMLTextAreaElement>("[data-point-field]")?.focus());
+        break;
       case "capture":
         loadBots();
         setApp((current) => current ?? message.value.app);
@@ -158,7 +165,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
 
   const send = async () => {
     if (sending || voice.listening || intake.pending) return;
-    const pending = attempt.current ?? (words.trim() && bot ? { delivery: pointDelivery(), bot, words: words.trim(), captures: [...captures] } : null);
+    const pending = attempt.current ?? ((words.trim() || recording) && bot ? { delivery: pointDelivery(), bot, words: words.trim(), captures: [...captures], recording } : null);
     if (!pending) return;
     attempt.current = pending;
     const mine = generation.current;
@@ -167,7 +174,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setSending(true);
     setRetrying(false);
     setMenu(false);
-    setTalk(now => ({ lines: now.lines.some(line => line.id === lineId) ? now.lines : [...now.lines, { id: lineId, role: "user", text: pending.words, app: pending.captures[0]?.app ?? app, icon: pending.captures[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
+    setTalk(now => ({ lines: now.lines.some(line => line.id === lineId) ? now.lines : [...now.lines, { id: lineId, role: "user", text: pending.words || (pending.recording ? recordingLabel(pending.recording.pick) : ""), app: pending.captures[0]?.app ?? app, icon: pending.captures[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
     try {
       const where = pending.where ?? (thread?.botId === pending.bot.id ? thread : await pointThreadFor(pending.bot, pending.delivery.id, pending.delivery.abort.signal));
       pending.where = where;
@@ -176,11 +183,12 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
       await listen(where);
       if (!live()) return;
       rememberPointBot(pending.bot.id);
-      await sendPoint(where, pending.words, pending.captures, pending.delivery);
+      await sendPoint(where, pending.words, pending.captures, pending.delivery, pending.recording);
       if (!live()) return;
       attempt.current = null;
       setWords(now => now.trim() === pending.words ? "" : now.trimStart().startsWith(pending.words) ? now.trimStart().slice(pending.words.length).trimStart() : now);
       intake.set(intake.current.current.filter(each => !pending.captures.some(sent => sent.id === each.id)));
+      if (pending.recording && intake.recording?.id === pending.recording.id) intake.setRecording(null);
       void conversation.recover();
     } catch (error) {
       if (!live()) return;
@@ -215,8 +223,10 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     : <span className="block rounded-full bg-ink/[0.08]" style={{ width: size, height: size }} />);
   const button = slotColors((bot?.color as MausColor | undefined) ?? undefined, false).button;
   const bubble = useMemo(() => (colorMine && bot?.color ? userBubbleStyle(bot.color as MausColor) : undefined), [colorMine, bot?.color]);
-  const canSend = Boolean(words.trim() && bot && !sending && !intake.pending && !voice.listening);
+  const canSend = Boolean((words.trim() || recording) && bot && !sending && !intake.pending && !voice.listening);
   const chips = <>
+    {recording ? <PointRecordingChip recording={recording} locked={sending || retrying} onRemove={() => { if (!attempt.current) intake.setRecording(null); }}
+      onRemoveStep={(index) => { if (!attempt.current) intake.removeStep(index); }} /> : null}
     <PointChips captures={captures} onRemove={remove} locked={sending || retrying} onPreview={setPreview} />
     {captures.find(each => each.id === preview)?.picture ? <PointPicturePreview capture={captures.find(each => each.id === preview)!} locked={sending || retrying}
       onClose={() => setPreview(null)} onScope={wholeScreen => intake.set(intake.current.current.map(each => each.id === preview ? { ...each, wholeScreen } : each))} /> : null}
@@ -245,7 +255,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   );
 
   return (
-    <div ref={box} data-point-popup="" data-mode={chat ? "chat" : "input"} className="w-max max-w-full" style={{ padding: INSET, ["--point-pill-w" as string]: `${pillWidth(words, captures.length)}px` }}>
+    <div ref={box} data-point-popup="" data-mode={chat ? "chat" : "input"} className="w-max max-w-full" style={{ padding: INSET, ["--point-pill-w" as string]: `${pillWidth(words, captures.length + (recording ? 1 : 0))}px` }}>
       {chat ? (
         <PointChat retrying={retrying} avatar={avatar(bot, 24)} name={name} lines={lines} reply={reply} app={lines.find((line) => line.role === "user")?.app ?? app}
           appIcon={lines.find((line) => line.role === "user")?.icon
@@ -263,7 +273,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
           )} />
       ) : (
         <div className="flex w-(--point-pill-w) flex-col gap-2">
-          <PointPill wide={captures.length > 0 || words.length > 34} chips={chips} picture={picture}
+          <PointPill wide={captures.length > 0 || Boolean(recording) || words.length > 34} chips={chips} picture={picture}
             avatar={<button type="button" onClick={() => setMenu((open) => !open)} aria-expanded={menu} aria-label={t("point.chat.askBot")} title={name}
               className="block rounded-full">{avatar(bot, 28)}</button>}
             field={field(t("point.card.placeholder", { name }), true)} controls={controls} />

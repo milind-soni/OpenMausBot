@@ -13081,5 +13081,18 @@
   "settings.voice.languagesMany": "ประมาณ 100 ภาษา",
   "settings.voice.languagesEuropean": "25 ภาษายุโรป",
   "settings.voice.parakeetCredit": "โดย NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "ลองอีกครั้ง"
+  "settings.voice.retry": "ลองอีกครั้ง",
+  "point.recording.chip": "การบันทึก {time}",
+  "point.recording.steps": "ขั้นตอน: {count}",
+  "point.recording.removeStep": "ลบขั้นตอน {label} ที่ {time}",
+  "point.recording.noSteps": "ไม่มีขั้นตอนที่บันทึกไว้",
+  "point.recording.step.click": "คลิก {what}",
+  "point.recording.step.clickHere": "คลิกที่นี่",
+  "point.recording.step.type": "พิมพ์ {what}",
+  "point.recording.step.key": "กด {what}",
+  "point.recording.step.scroll": "เลื่อนหน้าจอ",
+  "point.recording.step.app": "สลับไปที่ {what}",
+  "point.recording.step.point": "ชี้ไปที่ {what}",
+  "point.recording.step.pointHere": "ชี้ที่นี่",
+  "native.point.stopRecording": "หยุด"
 }

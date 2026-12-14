@@ -8301,5 +8301,18 @@
   "settings.voice.languagesMany": "около 100 языков",
   "settings.voice.languagesEuropean": "25 европейских языков",
   "settings.voice.parakeetCredit": "от NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Повторить"
+  "settings.voice.retry": "Повторить",
+  "point.recording.chip": "Запись {time}",
+  "point.recording.steps": "Шагов: {count}",
+  "point.recording.removeStep": "Удалить шаг {label} в {time}",
+  "point.recording.noSteps": "Шаги не записаны",
+  "point.recording.step.click": "Нажато {what}",
+  "point.recording.step.clickHere": "Нажато здесь",
+  "point.recording.step.type": "Введено {what}",
+  "point.recording.step.key": "Нажато {what}",
+  "point.recording.step.scroll": "Прокрутка",
+  "point.recording.step.app": "Переход в {what}",
+  "point.recording.step.point": "Указано на {what}",
+  "point.recording.step.pointHere": "Указано сюда",
+  "native.point.stopRecording": "Остановить"
 }

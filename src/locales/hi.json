@@ -4841,5 +4841,18 @@
   "automations.missedRuns.many": "पिछले 7 दिनों में {count} शेड्यूल किए गए रन छूट गए, क्योंकि यह कंप्यूटर स्लीप में था या {app} नहीं चल रहा था।",
   "automations.missedRuns.cloud": "जब यह कंप्यूटर बंद हो, तब Cloud आपके ऑटोमेशन चलाता है।",
   "automations.missedRuns.addCloud": "Cloud जोड़ें",
-  "automations.missedRuns.notNow": "अभी नहीं"
+  "automations.missedRuns.notNow": "अभी नहीं",
+  "point.recording.chip": "रिकॉर्डिंग {time}",
+  "point.recording.steps": "चरण: {count}",
+  "point.recording.removeStep": "{time} पर चरण {label} हटाएँ",
+  "point.recording.noSteps": "कोई चरण रिकॉर्ड नहीं हुआ",
+  "point.recording.step.click": "{what} पर क्लिक किया",
+  "point.recording.step.clickHere": "यहाँ क्लिक किया",
+  "point.recording.step.type": "{what} टाइप किया",
+  "point.recording.step.key": "{what} दबाया",
+  "point.recording.step.scroll": "स्क्रॉल किया",
+  "point.recording.step.app": "{what} पर गए",
+  "point.recording.step.point": "{what} की ओर इशारा किया",
+  "point.recording.step.pointHere": "यहाँ इशारा किया",
+  "native.point.stopRecording": "रोकें"
 }

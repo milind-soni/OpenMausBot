@@ -6,14 +6,17 @@ import { draftAttachmentNames, hasDraftComposer, removeDraftPicture, changeDraft
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
-import type { PointCaptureView, PointMainMessage, PointPictureView, PointWordsView } from "../../shared/point-and-ask";
+import type { PointCaptureView, PointMainMessage, PointPictureView, PointRecordingView, PointWordsView } from "../../shared/point-and-ask";
 import { clipSaid, sameScreenPick, type ScreenPick } from "../../shared/screen-pick";
+import { clipDemonstration, demonstrationPictures, type DemonstrationPick } from "../../shared/demonstration";
+import { dropRecordingVideo, keepRecordingVideo } from "./recording-video";
 import { pictureName } from "./point-chat";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
 
-export type ComposerPick = BrowserPick | ScreenPick;
-export type BrowserPickChip = ComposerPick & { id: string };
+export type ComposerPick = BrowserPick | ScreenPick | DemonstrationPick;
+/** `picture`: a browser or screen pick's own picture; a recording names its pictures in its steps. */
+export type BrowserPickChip = ComposerPick & { id: string; picture?: string };
 
 let picks: Readonly<Record<string, readonly BrowserPickChip[]>> = {};
 const listeners = new Set<() => void>();
@@ -66,6 +69,7 @@ export function removeBrowserPick(threadId: string, id: string): BrowserPickChip
   const list = picks[threadId];
   const removed = list?.find((pick) => pick.id === id) ?? null;
   if (removed) {
+    dropRecordingVideo(id);
     for (const [captureId, taken] of takenCaptures) if (taken.chip === id) finishCapture(captureId);
     set({ ...picks, [threadId]: list!.filter((pick) => pick.id !== id) });
   }
@@ -74,7 +78,16 @@ export function removeBrowserPick(threadId: string, id: string): BrowserPickChip
 
 /** Whether a chip in this conversation still names the picture, so a picture whose chip was removed while it was
  * being added is dropped. */
-export const pictureStillPicked = (threadId: string, name: string): boolean => browserPicksFor(threadId).some((pick) => pick.picture === name);
+export const pictureStillPicked = (threadId: string, name: string): boolean => browserPicksFor(threadId).some((pick) => (pick.kind === "demonstration" ? demonstrationPictures(pick).includes(name) : pick.picture === name));
+
+/** Takes one step out of a recording's chip; the caller takes its picture, the name returned, out of the message. */
+export function removeRecordingStep(threadId: string, id: string, index: number): string | null {
+  const list = picks[threadId];
+  const pick = list?.find((each) => each.id === id);
+  if (!list || pick?.kind !== "demonstration" || !pick.steps[index]) return null;
+  set({ ...picks, [threadId]: list.map((each) => (each === pick ? { ...pick, steps: pick.steps.filter((_, at) => at !== index) } : each)) });
+  return pick.steps[index]!.picture ?? null;
+}
 
 /** A goal, or the first message of a new conversation, carries none of this one's browser picks, so each picked picture
  * waits beside its pick for the next message here. Returns what the message sends and what stays in the box. */
@@ -114,11 +127,14 @@ export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>
   if (!sent.length) return null;
   set({ ...picks, [threadId]: list.slice(sent.length) });
   return {
-    picks: sent.map(({ id: _id, picture, note, ...pick }) => ({
-      ...pick,
-      ...(picture && attached.has(picture) ? { picture } : {}),
-      ...(note?.trim() ? { note: note.trim() } : {}),
-    })),
+    picks: sent.map(({ id: _id, ...each }) => {
+      if (each.kind === "demonstration") {
+        const { note, picture: _none, ...pick } = each;
+        return { ...pick, steps: pick.steps.map(({ picture, ...step }) => (picture && attached.has(picture) ? { ...step, picture } : step)), ...(note?.trim() ? { note: note.trim() } : {}) };
+      }
+      const { picture, note, ...pick } = each;
+      return { ...pick, ...(picture && attached.has(picture) ? { picture } : {}), ...(note?.trim() ? { note: note.trim() } : {}) };
+    }),
     restore: () => set({ ...picks, [threadId]: [...sent, ...browserPicksFor(threadId)].slice(0, POINT_LIMITS.perMessage) }),
   };
 }
@@ -225,8 +241,31 @@ export async function takeCapturePicture(picture: PointPictureView): Promise<voi
   } finally { finishCapture(picture.id); }
 }
 
+/** A finished recording lands as one chip in a single bot's message box that can be seen, its frames as the message's
+ * pictures and its video kept here to play. Anywhere else it goes to the input. */
+export async function takeRecording(view: PointRecordingView): Promise<boolean> {
+  const target = [...captureTargets].reverse().find((each) => hasDraftComposer(each.draftId));
+  if (!target) return false;
+  const chip = addBrowserPick(target.threadId, clipDemonstration(view.pick));
+  if (!chip) return false;
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  if (!chipShown(chip.id)) {
+    removeBrowserPick(target.threadId, chip.id);
+    return false;
+  }
+  if (view.video) keepRecordingVideo(chip.id, view.video);
+  const named = new Set(demonstrationPictures(view.pick));
+  const files = view.frames.filter((frame) => named.has(frame.name)).map((frame) => new File([new Uint8Array(frame.bytes)], frame.name, { type: "image/jpeg" }));
+  if (files.length) {
+    changeDraftAttachmentPending(target.draftId, true);
+    void offerDraftFiles(target.draftId, files).finally(() => changeDraftAttachmentPending(target.draftId, false));
+  }
+  return true;
+}
+
 function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
   if (message.kind === "capture") return takeCapture(message.value);
+  if (message.kind === "recording") return takeRecording(message.value);
   if (message.kind === "picture") void takeCapturePicture(message.value);
   else if (message.kind === "words") takeCaptureWords(message.value);
   else {

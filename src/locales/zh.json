@@ -13063,5 +13063,18 @@
   "settings.voice.languagesMany": "约 100 种语言",
   "settings.voice.languagesEuropean": "25 种欧洲语言",
   "settings.voice.parakeetCredit": "由 NVIDIA 提供，CC BY 4.0",
-  "settings.voice.retry": "重试"
+  "settings.voice.retry": "重试",
+  "point.recording.chip": "录制 {time}",
+  "point.recording.steps": "步骤：{count}",
+  "point.recording.removeStep": "移除 {time} 的步骤 {label}",
+  "point.recording.noSteps": "未录下任何步骤",
+  "point.recording.step.click": "点击了 {what}",
+  "point.recording.step.clickHere": "点击了这里",
+  "point.recording.step.type": "输入了 {what}",
+  "point.recording.step.key": "按下了 {what}",
+  "point.recording.step.scroll": "滚动了",
+  "point.recording.step.app": "切换到 {what}",
+  "point.recording.step.point": "指向 {what}",
+  "point.recording.step.pointHere": "指向这里",
+  "native.point.stopRecording": "停止"
 }

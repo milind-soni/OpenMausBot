@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import nativeText from "./native-text.cjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { createPointCard } from "./point-panels.mjs";
+import { createPointRecording } from "./point-recording.mjs";
 import { createPointRoute } from "./point-route.mjs";
 import { screenPick } from "./point-protocol.mjs";
 import { DEFAULT_VOICE_MODEL } from "./voice-models.mjs";
@@ -140,7 +141,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   });
   const route = createPointRoute({
     BrowserWindow, origin, setTimer, clearTimer, log, cardOpen: () => card.isOpen(), onMain: () => helper.send("clear"),
-    toCard: { capture: (event, view) => card.add(event, view), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
+    toCard: { capture: (event, view, kind) => card.add(event, view, kind), picture: view => card.send("point-card:picture", view), words: view => card.send("point-card:words", view) },
   });
   const voice = localVoice && speech
     ? createPointVoice({ voice: localVoice, speech, voiceInUse, setTimer, clearTimer, onWords: (id, said) => route.words({ id, said }),
@@ -148,6 +149,15 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       onError: reason => (reason === "permission" ? card.sendUntilSeen : card.send)("point-card:voice-error", { reason }),
       onPreparing: (percent, megabytes) => { const win = card.window(); if (win && !win.isDestroyed()) win.webContents.send("point-card:voice-ready", percent === null ? { percent } : { percent, megabytes }); } })
     : null;
+  const recording = createPointRecording({
+    helper: { send: (type, fields) => helper.send(type, fields) }, speech, voice: localVoice, voiceInUse, tmpdir, ownerPid, log, setTimer, clearTimer,
+    stop: () => t("native.point.stopRecording"),
+    deliver: (made) => {
+      const id = ++captures;
+      const at = screen.getCursorScreenPoint?.() ?? { x: 0, y: 0 };
+      route.capture({ point: at }, { ...made, id }, "recording");
+    },
+  });
   /** The input's own mic stops with the input. */
   function stopCardMic() {
     const win = card.window();
@@ -168,9 +178,10 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       card.prepare();
       // A helper that started again forgets the hold it had: a recording for it is dropped.
       voice?.cancelled();
+      recording.reset();
     },
     onEvent: event => {
-      if (voice?.event(event)) return;
+      if (voice?.event(event) || recording.event(event)) return;
       switch (event.type) {
         case "ready":
           accessibility = event.accessibility;
@@ -210,6 +221,9 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "cancel":
           voice?.cancelled();
           break;
+        case "triple-tap":
+          recording.toggle();
+          break;
         case "allow":
           openAccessibility();
           watchAccess();
@@ -238,6 +252,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     if (!closed && known && flag && available()) {
       helper.start();
     } else {
+      recording.close();
       card.close();
       helper.stop();
       route.clear();
@@ -270,14 +285,16 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     void readFlag();
   }
 
-  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold.
+  // Development only: with holds simulated, each line of the file (a FIFO) at OMB_POINT_DEV_INPUT is one dev-hold, or
+  // `{"record":true}` in place of a triple tap.
   if (devArgs.includes("--dev-simulated") && env.OMB_POINT_DEV_INPUT) {
     const input = createReadStream(env.OMB_POINT_DEV_INPUT, { encoding: "utf8" });
     input.on("error", error => log(`point dev input: ${error?.message ?? error}`));
     createInterface({ input }).on("line", text => {
       try {
-        const { phase, x, y } = JSON.parse(text);
-        helper.send("dev-hold", { phase, x, y });
+        const { phase, x, y, record } = JSON.parse(text);
+        if (record === true) recording.toggle();
+        else helper.send("dev-hold", { phase, x, y });
       } catch {}
     });
   }
@@ -310,6 +327,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
       if (accessWatch) clearTimer(accessWatch);
       flagTimer = accessWatch = null;
       voice?.close();
+      recording.close();
       helper.stop();
       route.clear();
       card.destroy();
