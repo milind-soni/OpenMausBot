@@ -54,3 +54,12 @@ it("keeps the one-comparison bound and clears expiry when explicitly discarded",
   expect(vi.getTimerCount()).toBe(0);
   expect(await compareInWorker(original, edited)).toHaveProperty("list");
 });
+
+it("distinguishes documents with embedded nulls at different boundaries", async () => {
+  const posted = vi.spyOn(Worker.prototype, "postMessage");
+  await compareInWorker("Alpha.\0Beta.", "Gamma.");
+  const second = await compareInWorker("Alpha.", "Beta.\0Gamma.");
+  expect(posted).toHaveBeenCalledTimes(2);
+  __forgetLastComparisonForTests();
+  expect(second).toEqual(await compareInWorker("Alpha.", "Beta.\0Gamma."));
+});

@@ -16,9 +16,10 @@ let last: { key: string; list: ChangeList; until: number } | null = null;
  * (a Cloud home may have 2 GB and a shared core), stopped after 30 seconds, and held to a small heap. With the
  * sentence limit in text-changes.ts its worst case stays well under 200 MB. */
 export function compareInWorker(original: string, edited: string): Promise<WorkerComparison> {
-  const key = createHash("sha256").update(original).update("\0").update(edited).digest("hex");
-  if (last && last.key === key && last.until > Date.now()) return Promise.resolve({ list: last.list });
   if (running) return Promise.resolve({ reason: "busy" });
+  const key = createHash("sha256").update(String(original.length)).update(":")
+    .update(original, "utf16le").update(edited, "utf16le").digest("hex");
+  if (last && last.key === key && last.until > Date.now()) return Promise.resolve({ list: last.list });
   running = true;
   clearLastComparison();
   const source = new URL("./text-changes.worker.ts", import.meta.url);
