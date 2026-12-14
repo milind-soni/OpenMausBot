@@ -59,7 +59,7 @@ import {
   requireBrowserCleanupAcknowledged,
   type BrowserCleanupWireRequest,
 } from "./browser-lifecycle-cleanup.ts";
-import * as checkpoints from "./checkpoints.ts"; import { createCheckpointSeeds } from "./host/checkpoint-seeds.ts";
+import * as checkpoints from "./checkpoints.ts"; import { createCheckpointSeeds } from "./host/checkpoint-seeds.ts"; import { keep as keepCheckpoint, keepable } from "./checkpoints-keep.ts";
 import { commandReceipt } from "./commands.ts"; import { moveSavedGrants } from "./mcp-grant-spec.ts";
 import { buildTurnDigest, coverageForDriver, digestCompletedLate, digestPromptLine, renderDigest, toolEvidence } from "./digest.ts";
 import { appendDecision, bindDecisionRetention, decisionRetentionDays, flushDecisionLog, pruneDecisions, withDecisionActor, type DecisionActor, type DecisionVia } from "./decision-log.ts";
@@ -5002,6 +5002,7 @@ const watchdog = new TurnWatchdog({
         const remaining = group ? activeGroupSpeaker(group.id) : undefined;
         markGroupThreadUnreadAfterTurn(store, group.id, turn.threadId, remaining?.botId ?? null);
       }
+      forgetTurnCheckpoint(turn.threadId, stalledResourceOwner?.generation);
       // A cleared UI busy flag must not strand this finished generation's computer claim.
       releaseTurnResources(stalledResourceOwner);
       const currentBot = store.bot(turn.botId);
@@ -5383,13 +5384,13 @@ bus.subscribe((event: RuntimeEvent) => {
 });
 // `pin` keeps a sibling thread's snapshot in the same folder from reclaiming the commit mid-turn.
 const turnStartedAt = new Map<string, number>();
-const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string }>(); const checkpointSeeds = createCheckpointSeeds({ bots: () => store.bots, bot: (id) => store.bot(id), worksInFolders: (bot) => { const engine = registry.get(bot.modelSelection.instanceId); return engine ? supportsWorkspaceFiles(engine.driverKind) : false; }, refusal: checkpoints.refusalReason, prime: checkpoints.prime, onChange: (listener) => store.onChange(listener), ownRoots: [DATA_DIR] });
+const turnCheckpoints = new Map<string, { botId: string; cwd: string; hash: string; pin: string; shared: boolean }>(); const checkpointSeeds = createCheckpointSeeds({ bots: () => store.bots, bot: (id) => store.bot(id), worksInFolders: (bot) => { const engine = registry.get(bot.modelSelection.instanceId); return engine ? supportsWorkspaceFiles(engine.driverKind) : false; }, refusal: checkpoints.refusalReason, prime: checkpoints.prime, onChange: (listener) => store.onChange(listener), ownRoots: [DATA_DIR] });
 // Not every driver stamps every item with a turnId (some ACP agents), so unstamped rows go to the thread's live turn.
 const liveTurnByThread = new Map<string, string>();
 
-function forgetTurnCheckpoint(threadId: string): void {
+function forgetTurnCheckpoint(threadId: string, generation?: string): void {
   const checkpoint = turnCheckpoints.get(threadId);
-  if (!checkpoint) return;
+  if (!checkpoint || (generation !== undefined && checkpoint.pin !== generation)) return;
   turnCheckpoints.delete(threadId);
   void checkpoints.release(checkpoint.botId, checkpoint.cwd, checkpoint.pin);
 }
@@ -5514,7 +5515,10 @@ async function scheduleTurnDigest(input: {
       clearTimeout(timer!);
     }
     const stored = store.activePath(input.threadId).find(row => row.id === message.id); if (!files || !input.isCurrent() || !stored) return;
-    const withFiles = buildTurnDigest({ ...digest, hookCoverage: stored.digest?.hookCoverage ?? digest.hookCoverage, activities, memory, files });
+    // Kept before the pin's release below, so the pre-turn commit is never unreachable in between.
+    const kept = keepable(files, checkpoint.shared) && await keepCheckpoint(input.botId, checkpoint.cwd, input.turnId, checkpoint.hash);
+    if (kept && !input.isCurrent()) return;
+    const withFiles = buildTurnDigest({ ...digest, hookCoverage: stored.digest?.hookCoverage ?? digest.hookCoverage, activities, memory, files: kept ? { ...files, kept: true } : files });
     store.patchMessage(input.threadId, message.id, { digest: withFiles, text: renderDigest(withFiles) }, { kind: "digest.files", key: `${input.threadId}:${input.turnId}` });
   } catch (error) {
     console.error(`digest: could not record turn ${input.turnId} on ${input.threadId}:`, error instanceof Error ? error.message : error);
@@ -8151,7 +8155,9 @@ async function beginTurn(
           throw new DirectTurnSetupCancelled("turn stopped during checkpoint");
         }
         forgetTurnCheckpoint(threadId);
-        if (before) turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: before, pin: dispatchClaimId });
+        // A turn that shares its folder with another running turn cannot tell their files apart, so neither is kept.
+        const sharing = [...turnCheckpoints.values()].filter((other) => other.cwd === checkpointCwd); for (const other of sharing) other.shared = true;
+        if (before) turnCheckpoints.set(threadId, { botId: bot.id, cwd: checkpointCwd, hash: before, pin: dispatchClaimId, shared: sharing.length > 0 });
       }
       // One bot snapshot for the browser bearer, setupModeActive and the prompt's soul, so a soul saved mid-dispatch cannot split them.
       const liveBot = store.bot(bot.id);
@@ -11798,6 +11804,7 @@ async function reloadProviders(before: Record<string, unknown>) {
       stopScreenPoller(botId, threadId);
       releaseLocalVmThread(threadId);
       releaseTurnResources(owner);
+      forgetTurnCheckpoint(threadId, owner?.generation);
       endForeignTurns(threadId);
       vpsThreadEnded(botId, threadId);
       watchdog.settle(threadId);
