@@ -1,11 +1,12 @@
 // Codex owns history; this receipt only remembers which bot rules and which
 // volatile context digest the native thread last carried.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "../config.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import type { CodexApprovalParams } from "./codex-approval-config.ts";
+import { CodexRpcError } from "./codex-errors.ts";
 
 export const CODEX_LINUX_SANDBOX_NOTE =
   "Shell commands here run in Codex's Linux sandbox: root-owned files appear owned by nobody (uid 65534) and the network may be blocked, so ssh and git over SSH can fail with \"Bad owner or permissions on /etc/ssh/...\". That is usually the sandbox, not a host fault: run them through an approved escalation outside the sandbox before calling it one.";
@@ -28,6 +29,8 @@ export function codexSandboxNote(
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const EMPTY_DIGEST = digest("");
+/** Stands for rules the thread may or may not carry, so the next turn sends them again. */
+const UNCONFIRMED_DIGEST = digest("\0unconfirmed");
 
 export interface CodexInstructionReceipt {
   instructions: string;
@@ -250,7 +253,10 @@ export async function syncCodexInstructions(
   }
   if (instructionsChanged) {
     // Codex 0.153.4 keeps the old initial developer message until compaction, so an update is appended
-    // only on change. inject_items flushes history before acknowledging; only then is the receipt written.
+    // only on change. Its length is counted before sending: a crash or lost reply after Codex took it must not leave
+    // the block uncounted. The rules are acknowledged only once Codex accepts, and a refusal takes the count back.
+    mkdirSync(directory, { recursive: true });
+    writeFileAtomic(path, JSON.stringify({ ...previous, instructions: previous?.instructions ?? UNCONFIRMED_DIGEST, injected: injected + replacement.length }), { mode: 0o600 });
     try {
       await request("thread/inject_items", {
         threadId: nativeThreadId,
@@ -261,6 +267,10 @@ export async function syncCodexInstructions(
         }],
       });
     } catch (error) {
+      if (error instanceof CodexRpcError) {
+        if (previous) writeFileAtomic(path, JSON.stringify(previous), { mode: 0o600 });
+        else rmSync(path, { force: true });
+      }
       if (error instanceof Error && /method not found|unknown method|unknown variant `thread\/inject_items`/i.test(error.message)) {
         throw new Error(`This Codex version cannot update bot instructions in a resumed session. Update Codex and retry: ${error.message}`, { cause: error });
       }

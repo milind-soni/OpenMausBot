@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import { CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexSandboxNote, codexStableLayout, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { customApprovalParams, namedApprovalParams } from "./codex-approval-config.ts";
+import { CodexRpcError } from "./codex-errors.ts";
 
 const receiptPath = (key: string, nativeThreadId: string) =>
   join(DATA_DIR, "codex-instructions", `${createHash("sha256").update(JSON.stringify([key, nativeThreadId])).digest("hex")}.sha256`);
@@ -111,6 +112,19 @@ describe("Codex instruction receipts", () => {
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
     await syncCodexInstructions(key, "native", "rules", "", true, accepted);
     expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts an update whose delivery is unknown before sending it, and forgets one Codex refused", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    await syncCodexInstructions(key, "native", "rules", "", false, vi.fn());
+    const lost = vi.fn().mockRejectedValue(new Error("codex thread/inject_items timed out after 30000ms"));
+    await expect(syncCodexInstructions(key, "native", "rules v2", "", true, lost)).rejects.toThrow("timed out");
+    const sent = (lost.mock.calls[0][1].items[0].content[0].text as string).length;
+    const refused = vi.fn().mockRejectedValue(new CodexRpcError({ code: -32600, message: "thread not loaded" }));
+    await expect(syncCodexInstructions(key, "native", "rules v3", "", true, refused)).rejects.toThrow("thread not loaded");
+    await syncCodexInstructions(key, "native", "rules v4", "", true, vi.fn().mockResolvedValue({}), false, true, { log });
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ instructions: "inject", injected: "rules".length + sent }));
   });
 
   it("asks for a Codex update when an older app-server rejects inject_items as an unknown variant", async () => {
