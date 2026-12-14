@@ -78,6 +78,32 @@ function RemoveFromList({ name, remove }: { name: string; remove: () => Promise<
   </div>;
 }
 
+function UseThisComputer({ name, useHere }: { name: string; useHere: () => Promise<boolean> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const ask = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null), opened = useRef(false);
+  useEffect(() => {
+    if (asking) { opened.current = true; cancel.current?.focus(); } else if (opened.current) ask.current?.focus();
+  }, [asking]);
+  const confirm = () => {
+    setBusy(true); setFailed(false);
+    void useHere().catch(() => false).then((done) => { setBusy(false); if (!done) { setAsking(false); setFailed(true); } });
+  };
+  return <div data-home-use-here className="flex flex-col items-start gap-2">
+    {asking
+      ? <div role="alertdialog" aria-label={t("homeScreen.useHere")} className="flex flex-col gap-2 rounded-xl border border-hairline/70 bg-card/70 px-4 py-3">
+        <p className="text-[13px] leading-relaxed text-ink">{t("homeScreen.useHereAsk", { name })}</p>
+        <div className="flex gap-2">
+          <button type="button" data-home-use-here-confirm className="ui-button ui-button-primary" disabled={busy} onClick={confirm}>{t("homeScreen.useHereYes")}</button>
+          <button type="button" ref={cancel} data-home-use-here-cancel className="ui-button" disabled={busy} onClick={() => setAsking(false)}>{t("homeScreen.useHereNo")}</button>
+        </div>
+      </div>
+      : <button type="button" ref={ask} data-home-use-here-ask className="text-[13px] text-ink-secondary underline-offset-2 hover:text-ink hover:underline" onClick={() => { setFailed(false); setAsking(true); }}>{t("homeScreen.useHere")}</button>}
+    {failed && <p role="alert" className="text-[13px] text-danger">{t("homeScreen.useHereFailed")}</p>}
+  </div>;
+}
+
 /**
  * This computer's own screen in the desktop window while a place can't be shown (My Cloud once it is home, or asked for while
  * the Admin sets it up, a team's Cloud, or another Cloud of the person's own): why, in plain words, and at most one thing to
@@ -115,6 +141,7 @@ export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: ()
   };
   const button = text.action && text.action !== "sign-in" && text.action !== "manage" ? text.action : null;
   const removable = (view?.screen === "ended" || view?.screen === "payment") && view.removable === true && typeof bridge.remove === "function";
+  const here = view?.screen === "offline" && view.here === true && view.name && typeof bridge.useHere === "function" ? view.name : null;
   return (
     <main data-home-screen={view?.screen ?? "opening"} className="flex min-h-screen items-center justify-center bg-app px-6 text-ink" style={{ WebkitAppRegion: "drag" } as React.CSSProperties}>
       <div className="flex w-full max-w-[420px] flex-col items-start gap-3" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
@@ -130,6 +157,7 @@ export function HomeScreen({ bridge, manage }: { bridge: HomeBridge; manage?: ()
         {button && run[button] && <button type="button" data-home-action={button} className={button === "retry" ? "ui-button mt-2" : "ui-button ui-button-primary mt-2"}
           disabled={button === "retry" && trying} onClick={() => act(run[button]!)}>{t(BUTTON[button])}</button>}
         {removable && <RemoveFromList name={view.name ?? t("cloudSetup.myCloud")} remove={() => bridge.remove!()} />}
+        {here && <UseThisComputer name={here} useHere={() => bridge.useHere!()} />}
         {failed && <p role="alert" className="text-[13px] text-danger">{t("cloudAccount.actionFailed")}</p>}
       </div>
     </main>

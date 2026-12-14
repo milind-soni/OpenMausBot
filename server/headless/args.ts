@@ -274,3 +274,8 @@ export function serveReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
   try { return parseDuration(/^\d+$/.test(raw) ? `${raw}ms` : raw, "OMB_SERVE_READY_TIMEOUT_MS", { min: 5_000, max: 3_600_000 }); }
   catch { return 60_000; }
 }
+
+/** The UI folder `serve` hands the server: a pre-set OMB_STATIC_DIR, else the bundled one. */
+export function uiDirectory(bundled: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.OMB_STATIC_DIR || bundled;
+}

@@ -55,7 +55,7 @@ function run(kind: HarnessMcpKind): void {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const kind = parseHarnessMcpKind(process.argv[2]);
   if (!kind) {
-    process.stderr.write("usage: harness-mcp-proxy browser|computer|data|email|device\n");
+    process.stderr.write("usage: harness-mcp-proxy browser|computer|data|email|device|icloudcalendar\n");
     process.exitCode = 2;
   } else run(kind);
 }

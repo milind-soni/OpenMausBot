@@ -878,9 +878,21 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   the Cloud advertises `lendingDetails`), how many folders it lends and whether
   apps and screen or a terminal, when it was last online (written at most once
   a minute) and last used (a page opened through its internet connection
-  counts, at most once a minute), and whether it stopped lending (paused there,
-  or signed out of MausBot Cloud). Never a
+  counts, at most once a minute), whether it stopped lending (paused there,
+  signed out of MausBot Cloud, or the paired session that lent it ended: Remove
+  in Devices or removing the server in the desktop app; another live session of
+  the person still serving it keeps it lent), and that session's id. Never a
   folder name or path, a secret or anything a job carried; kept 90 days.
+  Devices offers **Remove** for a lent computer that is away
+  (`POST /api/shared-computers/:id/forget`). The paired session it lent with
+  ends first, then its record is forgotten; a failure at either step answers
+  500 and keeps the record, so Remove can be tried again. A desktop that was
+  only asleep then pairs before it lends here. Three cases end no session: a
+  record saved before sessions were recorded, a computer lent with the very
+  session asking for the removal, and one whose session has since lent another
+  computer (ending it would cut that one off); their desktop can lend here
+  again without pairing. One online still lends; turning lending off on it stops
+  that.
 - **What bots are told.** `list_shared_computers` lists online computers with
   their `device` ("PC", "Mac" or "computer"). When none is online it adds
   `offline` and a `say` sentence naming the computer, its kind and when it was
@@ -2678,6 +2690,15 @@ the person to every device that opens that Cloud, and beside it in the page's ow
 still rests the card there. Cloud browser minutes never reach a page (the Cloud opens its own browser instead and tells
 only the Admin), so they have no card.
 
+**Missed runs**, under the Automations list beside the keep-awake switch (`src/components/automations/MissedRunsLine.tsx`,
+counted by `src/lib/missed-runs.ts`): one small line, shown only where the popup's own gates would offer a Cloud
+(`cloudOfferFor`: this computer's page in a packaged, unbranded app with no organization or team, Promotional messages on,
+no Cloud plan). It says how many scheduled runs were missed in the last 7 days because this computer was asleep or the app
+was not running: the runs' missed rows closed in that window for that reason, each counting only its occurrences inside
+the window (pro-rated, rounded down, when its downtime began before it), only when the computer was down at least an hour, and leaving out automations kept on this computer or the Local VM (or
+whose bot works on one). **Add a Cloud** opens the Add a Cloud dialog with source `app_missed_runs`; **Not now** hides it for
+good (`missed-runs-cloud` in the workspace record). Nothing shows at zero, and someone who already has a Cloud sees nothing.
+
 **The popup** is the notice queue's `cloud-offer-2026-12` entry (`src/lib/cloud-popup.ts`; rules in
 `CLOUD_POPUP_RULES`). Where the server's switch allows it, its rest replaces "once per desktop":
 
@@ -2818,7 +2839,7 @@ screen's note.
   nothing was charged; `404`/`405`/`501` is an Admin before the route.
   `source` is one of `app_card`, `app_howto`, `app_menu`, `app_settings`,
   `app_routines`, `app_pages`, `app_whats_new_pro`, `app_whats_new_team`,
-  `app_onboarding`, `update_popup`, `cloud_popup` (main refuses any other, and any plan the
+  `app_onboarding`, `update_popup`, `cloud_popup`, `app_missed_runs` (main refuses any other, and any plan the
   offer doesn't sell).
 - **Interest** `POST /api/cloud/desktop/interest` `{kind: "another_cloud"}` → `{ok: true}`.
 - Every signed-in request carries this app's version in `x-openmausbot-version`.

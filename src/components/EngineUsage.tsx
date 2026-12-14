@@ -138,7 +138,7 @@ export function UsageGauges({ engine, className }: { engine: string | undefined;
   const short = rows.find((row) => row.window !== "weekly");
   const gauge = (row: UsageRow, kind: "short" | "week") => {
     const said = [
-      t(row.tone === "out" ? "limits.gauge.out" : "limits.gauge.left", { window: windowLabel(row.window, limit.meter), remaining: row.left }),
+      t(row.tone === "out" ? "limits.gauge.out" : "limits.gauge.left", { window: windowLabel(row.window, row.meter ?? limit.meter), remaining: row.left }),
       ...(row.resetsAt !== null && row.resetsAt > now ? [t("limits.gauge.resets", { time: resetTime(row.resetsAt, now) })] : []),
     ];
     return (
@@ -220,7 +220,7 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
           {usageRows(limit).map((row) => (
             <div key={row.window} data-usage-row={row.window} className="flex flex-col gap-1.5">
               <div className="flex items-baseline gap-3 text-[12px] leading-4">
-                <span className="shrink-0 text-ink-secondary">{windowLabel(row.window, limit.meter)}</span>
+                <span className="shrink-0 text-ink-secondary">{windowLabel(row.window, row.meter ?? limit.meter)}</span>
                 <span className={cn("ms-auto min-w-0 truncate text-end tabular-nums", row.tone === "fine" ? "text-ink" : TONE_INK[row.tone])}>
                   <span className="font-medium">{row.tone === "out" ? t("limits.windowAtLimit") : t("planUsage.left", { remaining: row.left })}</span>
                   {row.resetsAt !== null && row.resetsAt > now && ` · ${t("limits.resets", { time: resetTime(row.resetsAt, now) })}`}

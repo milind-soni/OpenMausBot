@@ -238,6 +238,7 @@ export function describedTool(name: string, input?: unknown): Described {
     }
     if (server === "email") return { app: "Email", appKey: "activity.app.email", label: humanize(action.replace(/^EMAIL_/, "")) };
     if (server === "device") return { app: "Phone", label: humanize(action.replace(/^PHONE_/, "")) };
+    if (server === "icloudcalendar") return { app: "iCloud Calendar", label: humanize(action.replace(/^ICLOUDCALENDAR_/, "")) };
     if (server.startsWith("claude_ai_")) {
       return { app: server.slice("claude_ai_".length).replace(/_/g, " "), label: humanize(action) };
     }

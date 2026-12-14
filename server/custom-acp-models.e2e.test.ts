@@ -7,7 +7,7 @@ import { launchVerificationServer, runControlOmb, verificationServerEnvironment 
 import { waitForExit } from "./testing/cleanup.ts";
 
 type Selection = { instanceId: string; model: string; variant?: string };
-type Receipt = { method: string; sessionId?: string; marker?: string; model?: string; variant?: string; configId?: string; value?: string };
+type Receipt = { method: string; pid: number; sessionId?: string; marker?: string; model?: string; variant?: string; configId?: string; value?: string };
 const engineId = "custom-model-fixture";
 const selection = (model: string, variant?: string): Selection => ({ instanceId: engineId, model, ...(variant ? { variant } : {}) });
 
@@ -113,11 +113,21 @@ it("discovers custom ACP models and preserves independent bot and thread choices
       return captured[0];
     };
     await assertSelections();
-    const firstA = await turn(a.id, threadA, "ACP_PICKER_A_1", chosen.a);
+    const firstA = await turn(a.id, threadA, "ACP_PICKER_IDLE", chosen.a);
+    writeFileSync(join(nativeDir, "switch-model"), "");
+    const nativeLog = join(dataDir, "native", `${threadA}.ndjson`);
+    await expect.poll(() => readFileSync(nativeLog, "utf8"), { timeout: 10_000 }).toContain('"sessionUpdate":"config_option_update"');
     const firstB = await turn(b.id, threadB, "ACP_PICKER_B_1", chosen.b);
     expect(firstA.sessionId).not.toBe(firstB.sessionId);
     await turn(a.id, sibling, "ACP_PICKER_SIBLING_1", chosen.sibling);
-    await turn(a.id, threadA, "ACP_PICKER_A_2", chosen.a);
+    const secondA = await turn(a.id, threadA, "ACP_PICKER_A_2", chosen.a);
+    expect(secondA).toMatchObject({ pid: firstA.pid, sessionId: firstA.sessionId });
+    expect(receipts().filter((entry) => entry.sessionId === firstA.sessionId).slice(-4)).toMatchObject([
+      { method: "config_option_update", model: "glm-5.3-flash", variant: "medium" },
+      { method: "session/set_config_option", configId: "model", value: chosen.a.model },
+      { method: "session/set_config_option", configId: "thinking", value: chosen.a.variant },
+      { method: "session/prompt", marker: "ACP_PICKER_A_2" },
+    ]);
     await assertSelections();
     chosen.a = selection("glm-5.3-flash", "medium");
     await save(a.id, threadA, chosen.a);

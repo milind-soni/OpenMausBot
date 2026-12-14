@@ -1,8 +1,9 @@
 import { localizedTaskTitle } from "@/lib/task-title";
-import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, SquarePen, UserRound, Users } from "lucide-react";
+import { Archive, Check, ChevronDown, ChevronRight, Lock, Pencil, Pin, PinOff, SquarePen, UserRound, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { cn } from "@/lib/cn";
+import { isPlaceId } from "@/lib/place-chat";
 import { t } from "@/lib/i18n";
 import { useSharedClock } from "@/lib/shared-clock";
 import type { Bot } from "@/state/store"; import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -17,7 +18,7 @@ import { BOT_PANEL_ID } from "./bot-panel/side-panel";
 import { sharedChatAudience } from "./TeamPrivateChatsLine";
 import { ShortcutHint } from "./ShortcutHint";
 import { SidebarPopoverMenu, type SidebarMenuItem } from "./SidebarPopoverMenu";
-import { threadRecency, threadUpdatedLabel } from "./SidebarThreadRow";
+import { threadRecency, threadRowActions, threadUpdatedLabel } from "./SidebarThreadRow";
 import { openTabId, threadTabs, type ThreadTab } from "./thread-tabs";
 import { UndoToast, useUndoToast } from "./UndoToast";
 import { MemoryLimitMark } from "./MemoryLimitMark";
@@ -232,12 +233,17 @@ export function ChatHeadPill({ bot, avatar, privacy, onToggle, switcher = false,
     folder.items[0]!.heading = folder.name;
     items.push(...folder.items);
   }
+  const pinnable = canWrite && current && !current.draft && !bot.switchingTo && !isPlaceId(bot.id) ? current : undefined;
+  if (pinnable) {
+    items.push({ key: "pin-thread", separatorBefore: true, label: t(pinnable.pinned ? "chat.unpinThread" : "chat.pinThread"),
+      icon: pinnable.pinned ? <PinOff size={16} /> : <Pin size={16} />, onSelect: () => threadRowActions(bot.id, dispatch).onPin(pinnable, !pinnable.pinned) });
+  }
   const archivable = canWrite && current && !current.draft && current.closable && !bot.switchingTo ? current : undefined;
   if (archivable) {
-    items.push({ key: "archive-thread", separatorBefore: true, label: t("task.archive"), icon: <Archive size={16} />, onSelect: () => archive(archivable.threadId) });
+    items.push({ key: "archive-thread", separatorBefore: !pinnable, label: t("task.archive"), icon: <Archive size={16} />, onSelect: () => archive(archivable.threadId) });
   }
   if (canWrite) {
-    items.push({ key: "new-thread", separatorBefore: !archivable, label: t("botPanel.conversations.new"), icon: <SquarePen size={16} />,
+    items.push({ key: "new-thread", separatorBefore: !archivable && !pinnable, label: t("botPanel.conversations.new"), icon: <SquarePen size={16} />,
       trailing: <ShortcutHint id="new-thread" />, onSelect: () => dispatch({ type: "newTask", botId: bot.id }) });
   }
   items.push({ key: "about", separatorBefore: true, label: t("chat.aboutBot", { name: bot.name }), chevron: true, onSelect: onToggle });
