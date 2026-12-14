@@ -852,6 +852,25 @@ provider that hosts it, not in this container, so its desktop and browser
 use none of the container's processes or memory. Only the built-in browser
 described above runs here.
 
+## How many bots
+
+A workspace holds at most 100 bots (bots in the archive count too), the same
+as every MausBot Cloud plan. On your own server, set `OMB_MAX_WORKSPACE_BOTS`
+to a whole number from 100 to 10000 and restart to raise that; with Docker
+Compose, put it in `.env`. A larger number gives 10000. Anything else (a
+number below 100, a decimal, a word) keeps 100, and the server logs one line
+saying so.
+
+The limit is checked only when a bot is made (a new bot, a package import, a
+Chief's setup). Lowering it later, or removing the setting, never hides or
+removes a bot: the workspace keeps every bot it has and makes no new one until
+it is below the limit again.
+
+Only a self-hosted server reads this setting. A MausBot Cloud (a Cloud home or
+a Cloud team machine) and a hosted workspace (any of `OMB_ADMIN_URL`,
+`OMB_ADMIN_WORKSPACE` or `OMB_ADMIN_MEMBERSHIP` set) keep 100 and log one line
+that they ignored it.
+
 ## From source
 
 Requirements: Node 24+, pnpm, and at least one agent CLI installed and
