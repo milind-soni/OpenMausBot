@@ -588,7 +588,7 @@ describe("Pi MCP extension registration", () => {
     const built = buildMcpServers({ threadId: "pi-cal", text: "Go", integrations: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt } } } });
     expect(built?.icloudcalendar).toMatchObject({ asks: ["ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] });
     for (const approvalMode of ["ask", "full"]) {
-      scopeConfig(undefined, { mcpServers: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt }, asks: built!.icloudcalendar!.asks } }, approvalMode });
+      scopeConfig(undefined, { mcpServers: { icloudcalendar: { command: process.execPath, args: [script], env: { RECEIPT: receipt }, asks: ["ICLOUDCALENDAR_CREATE_EVENT", "ICLOUDCALENDAR_UPDATE_EVENT"] } }, approvalMode });
       const tools: RegisteredTool[] = [];
       const handlers = new Map<string, ShutdownHandler>();
       await extension({ registerTool(tool) { tools.push(tool); }, on(event, handler) { handlers.set(event, handler); } });
