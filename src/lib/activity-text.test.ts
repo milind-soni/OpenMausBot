@@ -98,6 +98,15 @@ describe("a routine run's coded error and attention", () => {
   });
 });
 
+describe("a limit row stored before the product's name was sent with it", () => {
+  it("is still worded in the reader's language, naming the product itself", () => {
+    setLocale("pt-br");
+    expect(activityText({ nameCode: "chat.notice.usageLimit", nameParams: { provider: "Grok", detail: "" } }, "x"))
+      .toBe("Seu limite de uso de Grok acabou. Esse limite é de Grok, não do seu plano MausBot. Espere o limite ser renovado ou troque a IA deste bot.");
+    expect(activityText({ nameCode: "chat.notice.usageLimit", nameParams: { provider: "Grok" } }, "x"), "a param it does lack").toBe("x");
+  });
+});
+
 describe("data that looks like a catalog key", () => {
   it("is shown as written: only the params a line declares as references are looked up", () => {
     setLocale("pt-br");
