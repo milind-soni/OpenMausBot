@@ -244,6 +244,16 @@ describe("Codex instruction receipts", () => {
     expect(JSON.parse(readFileSync(path, "utf8")).injected).toBe(CODEX_INJECTED_CHAR_LIMIT + 1);
   });
 
+  it("keeps the session of a bot whose block alone is over the cap, since a fresh session would be over it too", async () => {
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    const rules = "x".repeat(CODEX_INJECTED_CHAR_LIMIT + 5_000);
+    await syncCodexInstructions(key, "native", rules, "", false, request);
+    const edited = await syncCodexInstructions(key, "native", `${rules}!`, "", true, request);
+    expect(edited.resetSession).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it("injects the edit as before when the conversation has no history to start a fresh session from", async () => {
     const key = randomUUID();
     const request = vi.fn().mockResolvedValue({});

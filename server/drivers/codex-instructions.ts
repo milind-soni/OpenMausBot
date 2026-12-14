@@ -236,7 +236,8 @@ export async function syncCodexInstructions(
   const instructionsChanged = resumed && previous?.instructions !== fingerprint && !legacyUnchanged;
   const replacement = "The following replaces the previous developer instruction block supplied by OpenMausBot, including its native configured rules and bot-specific instructions. Other Codex instructions and permissions still apply.\n\n"
     + (instructions || "No OpenMausBot bot-specific instructions remain.");
-  const resetSession = canReset && instructionsChanged && injected + replacement.length > CODEX_INJECTED_CHAR_LIMIT;
+  // A fresh session starts with the whole block, so it only helps when that block fits.
+  const resetSession = canReset && instructionsChanged && injected + replacement.length > CODEX_INJECTED_CHAR_LIMIT && instructions.length <= CODEX_INJECTED_CHAR_LIMIT;
   const logUpdate = (instructions: CodexInstructionUpdate["instructions"]) => options?.log?.({
     instructions,
     changed: changedSections(previous?.sections, sections),
@@ -247,8 +248,7 @@ export async function syncCodexInstructions(
   if (resetSession) {
     logUpdate("reset");
     // Superseded blocks stay in the thread until codex compacts, so another injection would only push the
-    // provider's system prompt past its cap; the driver's fresh-session recovery is the only cleanup. Only a changed
-    // block is injected, so a thread whose first block alone is that long is not reset on every turn.
+    // provider's system prompt past its cap; the driver's fresh-session recovery is the only cleanup.
     return { deliverVolatile: false, hadVolatile, deliverRoster: false, hadRoster, commitVolatile: null, resetSession: true };
   }
   if (instructionsChanged) {
