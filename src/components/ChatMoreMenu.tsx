@@ -169,7 +169,7 @@ export function useChatMoreItems(profile: Bot, phoneHeader = false): { items: Si
       title: isMain ? t("sidebar.bot.simple.isMainThread") : undefined,
       onSelect: () => threadRowActions(profile.id, dispatch).onSetMain({ threadId: bot.threadId }),
     } satisfies SidebarMenuItem] : []),
-    ...(openTask && !placed && profile.yourAccess !== "view" ? [{
+    ...(openTask && !placed && !bot.switchingTo && profile.yourAccess !== "view" ? [{
       key: "pin-thread",
       label: t(openTask.pinned === true ? "chat.unpinThread" : "chat.pinThread"),
       icon: openTask.pinned === true ? <PinOff size={16} /> : <Pin size={16} />,

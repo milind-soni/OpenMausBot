@@ -318,6 +318,11 @@ describe("Pin thread, for the conversation on screen", () => {
     expect(pinItem({ ...bot, threadId: "not-saved-yet" })).toBeUndefined();
     expect(pinItem({ ...bot, yourAccess: "view" } as Bot)).toBeUndefined();
   });
+
+  it("is left out while a switch to another thread is pending, so it cannot pin the thread being left", () => {
+    expect(pinItem({ ...bot, switchingTo: "main" })).toBeUndefined();
+    expect(pinItem({ ...bot, switchingTo: "main" }, ChatMoreMenu)).toBeUndefined();
+  });
 });
 
 describe("sharing the conversation on screen, on a team", () => {
