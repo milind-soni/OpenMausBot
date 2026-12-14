@@ -135,7 +135,6 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
       {!codex && bot && botProvider !== "fish" && botProvider !== "elevenlabs" && (
         <BotLiveVoiceSelect bot={bot} gemini={botProvider === "gemini"} onChange={(liveVoice) => dispatch({ type: "updateBot", botId: bot.id, patch: { liveVoice } })} />
       )}
-      {!codex && !fish && !elevenlabs && <>
       {openai && <>
       <label className="flex items-center justify-between gap-2">
         <span className="text-ink-secondary">{t("call.live.model")}</span>
@@ -150,6 +149,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
       </label>
       <div className="-mt-2 text-[12px] text-ink-tertiary">{t("call.live.modelNext")}</div>
       </>}
+      {!codex && !fish && !elevenlabs && <>
       <label className="flex items-center justify-between gap-2">
         <span className="text-ink-secondary">{t(bot ? "call.live.defaultVoice" : "call.live.voice")}</span>
         <Select

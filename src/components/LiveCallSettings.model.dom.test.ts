@@ -80,4 +80,16 @@ describe("Call settings for the built-in OpenAI model", () => {
       expect(labeledSelect("Model"), provider).toBeNull();
     }
   });
+
+  it("follows a bot's own Live service, not the workspace one", () => {
+    const bot = { id: "b1", name: "Ada", liveOverride: { provider: "openai" as const } };
+    for (const provider of ["fish", "elevenlabs", "custom"]) {
+      fx.config = { live: { ...openAi, provider } };
+      flushSync(() => root.render(createElement(LiveCallSettings, { key: provider, bot, onClose: vi.fn() })));
+      expect(labeledSelect("Model"), provider).not.toBeNull();
+    }
+    fx.config = { live: openAi };
+    flushSync(() => root.render(createElement(LiveCallSettings, { key: "fish-bot", bot: { id: "b2", name: "Bo", liveOverride: { provider: "fish" as const, fishAgentId: "agent_9" } }, onClose: vi.fn() })));
+    expect(labeledSelect("Model")).toBeNull();
+  });
 });
