@@ -8,23 +8,24 @@ const finite = (value: unknown): value is number => typeof value === "number" &&
 const valid = (row: Partial<Row> | null): row is Row => Boolean(row && typeof row.threadId === "string" && typeof row.botId === "string" && typeof row.at === "string" && Number.isFinite(Date.parse(row.at)) && finite(row.input) && finite(row.output));
 const turnIdOf = (row: Row): string | undefined => (typeof row.turnId === "string" && row.turnId ? row.turnId : undefined);
 
-/** `firstTurnId`/`lastTurnId`: the turns of the first row and of the one `lastTurn` describes, so a turn the ledger wrote
- * as a row per model stays one turn across reads. Rows from before traces carry no id and each count as a turn. */
-type Summary = { usage: GroupThreadUsage; lastAt: number; firstTurnId?: string; lastTurnId?: string };
+/** `firstTurnId`/`continuationTurnId`: the turns of the first and the last row read, which keep a turn the ledger wrote as
+ * a row per model one turn across reads; `lastTurnId`: the turn `lastTurn` describes, picked by timestamp. Rows from
+ * before traces carry no id and each count as a turn. */
+type Summary = { usage: GroupThreadUsage; lastAt: number; firstTurnId?: string; continuationTurnId?: string; lastTurnId?: string };
 function addRow(totals: Map<string, Summary>, row: Row) {
   const turnId = turnIdOf(row);
   const summary = totals.get(row.threadId) ?? { usage: { input: 0, output: 0, costUsd: null, turns: 0, cachedInput: 0 }, lastAt: -Infinity, firstTurnId: turnId };
   const total = summary.usage;
   const input = Math.trunc(row.input), output = Math.trunc(row.output);
   const cached = finite(row.cachedInput) ? Math.min(input, Math.trunc(row.cachedInput)) : undefined;
-  const sameTurn = turnId !== undefined && turnId === summary.lastTurnId;
+  const sameTurn = turnId !== undefined && turnId === summary.continuationTurnId;
   total.input += input; total.output += output; if (!sameTurn) total.turns++;
   if (cached === undefined) delete total.cachedInput;
   else if (total.cachedInput !== undefined) total.cachedInput += cached;
   if (finite(row.costUsd)) total.costUsd = (total.costUsd ?? 0) + row.costUsd;
   const at = Date.parse(row.at);
   const turn = total.lastTurn;
-  if (sameTurn && turn) {
+  if (turnId !== undefined && turnId === summary.lastTurnId && turn) {
     turn.input += input; turn.output += output;
     if (cached === undefined || turn.cachedInput === undefined) delete turn.cachedInput;
     else turn.cachedInput += cached;
@@ -36,12 +37,13 @@ function addRow(totals: Map<string, Summary>, row: Row) {
     total.lastTurn = { input, output, ...(cached === undefined ? {} : { cachedInput: cached }), costUsd: finite(row.costUsd) ? row.costUsd : null };
     total.lastSpeaker = { botId: row.botId, name: typeof row.botName === "string" && row.botName ? row.botName : row.botId };
   }
+  summary.continuationTurnId = turnId;
   totals.set(row.threadId, summary);
 }
 
 /** Adds `part`, rows that came after `total`'s, into `total`: the same sums and last turn as adding its rows one by one. */
 function combine(total: Summary, part: Summary) {
-  const continues = part.firstTurnId !== undefined && part.firstTurnId === total.lastTurnId;
+  const continues = part.firstTurnId !== undefined && part.firstTurnId === total.continuationTurnId;
   const sameLast = part.lastTurnId !== undefined && part.lastTurnId === total.lastTurnId && total.usage.lastTurn && part.usage.lastTurn;
   total.usage.input += part.usage.input;
   total.usage.output += part.usage.output;
@@ -62,6 +64,7 @@ function combine(total: Summary, part: Summary) {
     total.usage.lastTurn = part.usage.lastTurn;
     total.usage.lastSpeaker = part.usage.lastSpeaker;
   }
+  total.continuationTurnId = part.continuationTurnId;
 }
 
 /** `totals` followed by `later`, leaving both as they were. */

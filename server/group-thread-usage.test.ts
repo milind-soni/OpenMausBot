@@ -156,6 +156,20 @@ describe("group thread accounting", () => {
     expect(reader.forThread("room")).toEqual(load(dir).forThread("room"));
   });
 
+  it("keeps a split turn whole when the clock steps back between turns", () => {
+    const file = join(dir, "usage", "2026-09.jsonl");
+    write("2026-09", [row("2026-09-01T12:00:00Z", { turnId: "turn-1", input: 7, output: 1 })]);
+    const reader = load(dir);
+    const later = [row("2026-09-01T11:59:00Z", { turnId: "turn-2", input: 100, output: 10 }), row("2026-09-01T11:59:00Z", { turnId: "turn-2", input: 50, output: 5 })];
+    appendFileSync(file, later.map((one) => JSON.stringify(one)).join("\n") + "\n");
+    reader.refresh();
+    expect(reader.forThread("room")).toMatchObject({ turns: 2, lastTurn: { input: 7, output: 1 } });
+    const whole = new GroupUsageReader(dir);
+    rmSync(join(dir, ROOM_USAGE_FILE));
+    whole.refresh();
+    expect(reader.forThread("room")).toEqual(whole.forThread("room"));
+  });
+
   it("refreshes after appends and truncation and ignores damaged rows", () => {
     write("2026-09", [row("2026-09-01"), null, row("bad"), row("2026-09-02", { input: -1 })]);
     const reader = load(dir);
