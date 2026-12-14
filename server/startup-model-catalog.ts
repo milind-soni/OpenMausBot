@@ -93,18 +93,21 @@ export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;
   build: string | null;
+  /** The identity the list was read for (see openStartupModelCatalog), when the engine binds one. */
+  fingerprint: string | null;
 }
 
 export function readStartupModelCacheEntry(instanceId: string): StartupModelCacheEntry | null {
   const path = startupModelCachePath(instanceId);
   if (!path) return null;
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as { checkedAt?: unknown; build?: unknown };
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { checkedAt?: unknown; build?: unknown; fingerprint?: unknown };
     const catalog = catalogFrom(raw);
     return catalog ? {
       catalog,
       checkedAt: typeof raw.checkedAt === "number" && Number.isFinite(raw.checkedAt) ? raw.checkedAt : null,
       build: typeof raw.build === "string" ? raw.build : null,
+      fingerprint: typeof raw.fingerprint === "string" ? raw.fingerprint : null,
     } : null;
   } catch {
     return null;
@@ -116,14 +119,14 @@ export function readStartupModelCache(instanceId: string): ModelCatalog | null {
 }
 
 /** `observedAt`: when the list was read; a config edited after it must not count as covered by this list. */
-export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog, read: { checkedAt?: number; build?: string; observedAt?: number } = {}): void {
+export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog, read: { checkedAt?: number; build?: string; observedAt?: number; fingerprint?: string | null } = {}): void {
   if (!catalog.options.length) return;
   const path = startupModelCachePath(instanceId);
   if (!path) return;
   const stored = catalogFrom(catalog);
   if (!stored) return;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt: read.checkedAt ?? (unconfirmed.has(catalog) ? 0 : read.observedAt ?? Date.now()), build: read.build ?? buildStamp() }), { durable: false });
+  writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt: read.checkedAt ?? (unconfirmed.has(catalog) ? 0 : read.observedAt ?? Date.now()), build: read.build ?? buildStamp(), ...(read.fingerprint !== undefined ? { fingerprint: read.fingerprint } : {}) }), { durable: false });
 }
 
 /** On a small box the saved lists' refreshes at start wait, past the first engine read, at most this long for the
@@ -196,6 +199,9 @@ export function openStartupModelCatalog(input: {
   refresh: () => Promise<void>;
   /** mtime of the engine's model config file: one changed after the list was saved refreshes it even when fresh. */
   modelConfigMtimeMs?: () => number | undefined;
+  /** The identity the list belongs to (an account, hashed): a saved list read for another identity,
+   * or for one when now there is none, is not restored at all; the list is read again instead. */
+  fingerprint?: () => string | null;
   /** Whether the box is small (box-memory.ts), for tests; the box's own size otherwise. */
   small?: boolean;
   now?: number;
@@ -203,18 +209,26 @@ export function openStartupModelCatalog(input: {
   const reopened = openedThisRun.has(input.instanceId);
   openedThisRun.add(input.instanceId);
   const entry = readStartupModelCacheEntry(input.instanceId);
-  const cached = entry?.catalog ?? null;
-  if (cached) input.use(cached);
-  const persist = (observedAt: number) => {
+  const readFingerprint = (): string | null => {
     try {
-      writeStartupModelCache(input.instanceId, input.current(), { observedAt });
+      return input.fingerprint?.() ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const cached = !input.fingerprint || (entry?.fingerprint ?? null) === readFingerprint() ? entry?.catalog ?? null : null;
+  if (cached) input.use(cached);
+  const persist = (observedAt: number, fingerprint: string | null) => {
+    try {
+      writeStartupModelCache(input.instanceId, input.current(), { observedAt, ...(input.fingerprint ? { fingerprint } : {}) });
     } catch {
     }
   };
   // Stamp the saved list with the time the refresh began, so a config edit during the refresh is still newer on the next start.
   const refresh = () => {
     const observedAt = Date.now();
-    return input.refresh().then(() => persist(observedAt));
+    const fingerprint = readFingerprint();
+    return input.refresh().then(() => persist(observedAt, fingerprint));
   };
   if (!laterStartup()) {
     return refresh().then(() => null);

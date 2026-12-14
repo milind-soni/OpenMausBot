@@ -209,6 +209,44 @@ describe("startup model catalogs", () => {
     expect(readStartupModelCacheEntry("timed-fresh")).toMatchObject({ catalog: CACHED, checkedAt: now - STARTUP_MODEL_CACHE_FRESH_MS + 1, build: expect.any(String) });
   });
 
+  it("does not restore a saved list read for another identity, even inside the fresh window", async () => {
+    seedBots();
+    let refreshes = 0;
+    const open = (instanceId: string, fingerprint: string | null) => {
+      let used: ModelCatalog | null = null;
+      const opened = openStartupModelCatalog({ instanceId, use: (catalog) => { used = catalog; }, current: () => FRESH,
+        refresh: async () => { refreshes += 1; }, fingerprint: () => fingerprint });
+      return { opened, used: () => used };
+    };
+    writeStartupModelCache("bound-same", CACHED, { fingerprint: "account-a" });
+    const same = open("bound-same", "account-a");
+    expect(same.used()).toEqual(CACHED);
+    expect(await same.opened).toBeNull();
+    expect(refreshes).toBe(0);
+
+    // The account changed outside MausBot, or signed out: the saved rows are another account's.
+    writeStartupModelCache("bound-other", CACHED, { fingerprint: "account-a" });
+    const other = open("bound-other", "account-b");
+    expect(other.used()).toBeNull();
+    await (other.opened as { pending: Promise<void> }).pending;
+    expect(refreshes).toBe(1);
+    expect(readStartupModelCacheEntry("bound-other")).toMatchObject({ catalog: FRESH, fingerprint: "account-b" });
+
+    writeStartupModelCache("bound-signed-out", CACHED, { fingerprint: "account-a" });
+    const signedOut = open("bound-signed-out", null);
+    expect(signedOut.used()).toBeNull();
+    await (signedOut.opened as { pending: Promise<void> }).pending;
+    expect(refreshes).toBe(2);
+    expect(readStartupModelCacheEntry("bound-signed-out")).toMatchObject({ catalog: FRESH, fingerprint: null });
+
+    // A list saved before lists were bound to an identity says nothing about whose rows it holds.
+    writeStartupModelCache("bound-legacy", CACHED);
+    const legacy = open("bound-legacy", "account-a");
+    expect(legacy.used()).toBeNull();
+    await (legacy.opened as { pending: Promise<void> }).pending;
+    expect(refreshes).toBe(3);
+  });
+
   it("reads the list again when an engine opens a second time in one run: its key or settings just changed", async () => {
     seedBots();
     let refreshes = 0;

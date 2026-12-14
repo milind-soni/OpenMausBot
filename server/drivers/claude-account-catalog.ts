@@ -95,6 +95,16 @@ function signedInAccount(env: Record<string, string | undefined>, configDir: str
   return null;
 }
 
+/** Which account a saved model list belongs to, as a hash: the startup cache outlives a restart,
+ * and rows read for one account must not be restored for another, or for nobody. Null when signed out. */
+export function claudeAccountFingerprint(
+  env: Record<string, string | undefined>,
+  configDir: string,
+): string | null {
+  const identity = signedInAccount(env, configDir);
+  return identity ? createHash("sha256").update(`${identity.org}\0${identity.account}`).digest("hex").slice(0, 32) : null;
+}
+
 /** The models the signed-in account's own catalog offers. Only that account's file is read: the
  * folder keeps every account that ever signed in on this machine, and a model granted to one of
  * them is not another's to see. Anything unreadable offers nothing, leaving the built-in list. */

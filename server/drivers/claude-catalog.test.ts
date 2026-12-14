@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import { readStartupModelCache, startupModelCachePath, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { ClaudeDriver, readClaudeModelCatalog, STATIC_CLAUDE_MODELS } from "./claude.ts";
+import { claudeAccountFingerprint } from "./claude-account-catalog.ts";
 
 const scratchDirs: string[] = [];
 
@@ -252,6 +253,25 @@ describe("readClaudeModelCatalog", () => {
     const signedOut = scratchHome("omb-claude-signed-out-");
     writeAccountCatalog(join(signedOut, ".claude"), accountCatalogFile(org, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), models);
     expect(readClaudeModelCatalog({ HOME: signedOut })).toEqual(STATIC_CLAUDE_MODELS);
+  });
+
+  it("fingerprints the signed-in account for the startup cache, and nobody when signed out", () => {
+    const home = scratchHome("omb-claude-fingerprint-");
+    const org = "11111111-2222-3333-4444-555555555555";
+    const account = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const configDir = join(home, ".claude");
+    expect(claudeAccountFingerprint({ HOME: home }, configDir)).toBeNull();
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { organizationUuid: org, accountUuid: account },
+    }));
+    const fingerprint = claudeAccountFingerprint({ HOME: home }, configDir);
+    expect(fingerprint).toMatch(/^[0-9a-f]{32}$/);
+    expect(fingerprint).not.toContain(account);
+    expect(claudeAccountFingerprint({ HOME: home }, configDir)).toBe(fingerprint);
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      oauthAccount: { organizationUuid: org, accountUuid: "ffffffff-0000-1111-2222-333333333333" },
+    }));
+    expect(claudeAccountFingerprint({ HOME: home }, configDir)).not.toBe(fingerprint);
   });
 
   it("reads the account catalog from CLAUDE_CONFIG_DIR, newest first for an organization", () => {
