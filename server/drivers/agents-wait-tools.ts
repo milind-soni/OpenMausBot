@@ -15,25 +15,11 @@ export async function callWaitTool(name: string, args: Json, context: ToolCallCo
 
 export const WAIT_TOOL_DEFINITIONS = [
   {
-    name: "automation_event",
-    description: "Deliver an event to your approved event-only code automation. Same id means the same event: reuse it on retries. No AI unless the script sends. Use wait_until with automation_id for future conditions instead of repeatedly calling this.",
-    inputSchema: {
-      type: "object", additionalProperties: false,
-      properties: {
-        automation_id: { type: "string" },
-        id: { type: "string", maxLength: 128 },
-        type: { type: "string", maxLength: 128 },
-        data: { type: "object", additionalProperties: true },
-      },
-      required: ["automation_id", "id", "type"],
-    },
-  },
-  {
     name: "wait_until",
     // Short on purpose: it rides every turn. Its result says when the condition already holds, when this computer cannot
     // check files or programs, and when My Cloud's sleep can delay the message.
     description:
-      `Tell the person in this chat when something happens. No AI runs while you wait. Ends after hours (default ${WAIT_HOURS.default}, 1-${WAIT_HOURS.max}).`,
+      `Notify this chat. No AI runs while you wait. Hours (default ${WAIT_HOURS.default}, 1-${WAIT_HOURS.max}).`,
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -42,19 +28,19 @@ export const WAIT_TOOL_DEFINITIONS = [
         kind: {
           type: "string",
           enum: [...WAIT_KINDS],
-          description: "url_*: the page at url has or lacks text. file_*: path exists, is gone or changes. process_*: process (name or pid) runs or stops. bot_idle: bot (name or id) finishes its work. thread_settled: an exact request in another thread settles, driven by events, with no polling. Pins the current request when request is omitted; waiting for input does not count as settled.",
+          description: "url_* uses url and text, file_* path, process_* name or pid, bot_idle bot id or name. thread_settled pins another thread’s current request or given message id. Input waits stay pending.",
         },
         url: { type: "string" },
         text: { type: "string" },
         path: { type: "string" },
         process: { type: "string" },
         bot: { type: "string" },
-        others: { type: "array", minItems: 1, maxItems: 9, description: "Additional exact requests for thread_settled.", items: { type: "object", properties: { thread: { type: "string" }, request: { type: "string" } }, required: ["thread"], additionalProperties: false } },
-        match: { type: "string", enum: ["all", "any"], description: "Require all requests (default), or any one, including the primary thread." },
-        thread: { type: "string", description: "Exact target thread id for thread_settled." },
-        request: { type: "string", description: "Target user message id; omitted pins its current request once." },
-        outcome: { type: "string", enum: ["settled", "succeeded"], description: "settled includes failure and cancellation; succeeded stops without follow-up on either." },
-        automation_id: { type: "string", description: "Run this bot’s approved event automation with a wait.fired event. Its script decides what to do without AI. Choose this or follow_up." },
+        others: { type: "array", minItems: 1, maxItems: 9, items: { type: "object", properties: { thread: { type: "string" }, request: { type: "string" } }, required: ["thread"], additionalProperties: false } },
+        match: { type: "string", enum: ["all", "any"] },
+        thread: { type: "string" },
+        request: { type: "string" },
+        outcome: { type: "string", enum: ["settled", "succeeded"], description: "settled includes failure and cancellation." },
+        automation_id: { type: "string", description: "Deliver wait.fired to your script instead of follow_up." },
         follow_up: {
           type: "string",
           maxLength: 2000,
@@ -67,17 +53,31 @@ export const WAIT_TOOL_DEFINITIONS = [
   },
   {
     name: "list_waits",
-    description: "Your waits in this chat that have not ended (wait_until): id, label, what it checks, when it was made and when it stops.",
+    description: "Your waits in this chat that have not ended.",
     inputSchema: { type: "object", additionalProperties: false, properties: {} },
   },
   {
     name: "cancel_wait",
-    description: "Stop one of your waits; its id comes from list_waits or wait_until's answer.",
+    description: "Stop a wait by id from list_waits.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: { id: { type: "string", minLength: 1 } },
       required: ["id"],
+    },
+  },
+  {
+    name: "automation_event",
+    description: "Run your event script. Reuse id on retry. For future conditions use wait_until.",
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: {
+        automation_id: { type: "string" },
+        id: { type: "string", maxLength: 128 },
+        type: { type: "string", maxLength: 128 },
+        data: { type: "object", additionalProperties: true },
+      },
+      required: ["automation_id", "id", "type"],
     },
   },
 ];
