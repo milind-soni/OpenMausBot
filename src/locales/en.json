@@ -9600,6 +9600,7 @@
   "chat.redoStep": "Redo this step",
   "chat.redoStepConfirm": "Put this step's files back as they were before it, then run your request again?",
   "chat.redoStepYes": "Redo",
+  "chat.redoStepAgainConfirm": "This step's files are already put back. Run your request again?",
   "trace.action.open": "Open",
   "trace.action.click": "Click",
   "trace.action.doubleClick": "Double click",

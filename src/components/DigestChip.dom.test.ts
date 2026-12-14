@@ -73,5 +73,6 @@ it("offers Redo this step only on the step it is given for, and redoes it after 
   expect(onRedo).toHaveBeenCalledTimes(1);
   expect(fixture.answers).toEqual([]);
   await renderRedo(messageWith(files(true)));
-  expect(labels()).toContain("Redo this step");
+  await click("Redo this step");
+  expect(container.textContent).toContain("This step's files are already put back. Run your request again?");
 });

@@ -1309,7 +1309,7 @@ describe("putting a turn's files back", () => {
     expect(state.started).toEqual([{ text: "Tidy the report", opts: expect.objectContaining({ editedMessageId: request.id, sendId: SEND }) }]);
   });
 
-  it("redoes a step whose files are already back or were never kept without putting files back, and never while the thread works", async () => {
+  it("redoes a step whose files are already back or were never kept without putting files back, refuses a cut-short one, and never while the thread works", async () => {
     const calls: unknown[][] = [];
     let busy = false;
     const { store, bot, threadId, state, edit } = await fixture({ threadBusy: () => busy, putBackFiles: async (...args: unknown[]) => { calls.push(args); return { ok: true }; } });
@@ -1320,6 +1320,10 @@ describe("putting a turn's files back", () => {
     expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "the thread is working — stop it before editing" } });
     busy = false;
     expect((await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).status).toBe(202);
+    const cut = store.appendMessage(threadId, { role: "user", kind: "text", text: "Sort the notes" });
+    const cutStep = digestOf(store, threadId, bot.id, "turn-cut", { kept: true, truncated: true });
+    store.patchMessage(threadId, cutStep.id, { requestMessageId: cut.id });
+    expect(await edit(cut.id, { threadId, text: cut.text, redoTurnId: "turn-cut" })).toMatchObject({ status: 404, body: { error: "this turn's files were not kept" } });
     const plain = store.appendMessage(threadId, { role: "user", kind: "text", text: "Say hi" });
     const plainStep = digestOf(store, threadId, bot.id, "turn-plain", {});
     store.patchMessage(threadId, plainStep.id, { requestMessageId: plain.id });
