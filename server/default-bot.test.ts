@@ -1,13 +1,13 @@
 import { canManage, canReach } from "./peer-roster.ts";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MOVE_BOT_FIELDS, moveKindsRoute, type MoveKindsDeps } from "./cloud-send-kinds.ts";
 import { chiefLevel, readTeamRolesWith } from "./chief-level.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
-import { defaultBotPatchRefusal, ensureDefaultBot } from "./default-bot.ts";
+import { defaultBotPatchRefusal, ensureDefaultBot, materializeEmptyDefaultBot } from "./default-bot.ts";
 import * as mdb from "./message-db.ts";
 import { Store, type BotRecord } from "./store.ts";
 import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts";
@@ -27,6 +27,34 @@ async function seededBefore(store: Store): Promise<BotRecord> {
   await store.setChiefOfStaff(seeded.id);
   return seeded;
 }
+
+describe("personal first-use model materialization", () => {
+  it("fills an empty MausBot once when first-use selections race", async () => {
+    let bot = { id: "maus", defaultBot: {}, modelSelection: { instanceId: "", model: "" } } as BotRecord;
+    const applyModelDefault = vi.fn((_id: string, modelSelection: ModelSelection) => {
+      bot = { ...bot, modelSelection };
+      return bot;
+    });
+    const store = { bot: () => bot, applyModelDefault };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const choose = async (model: string) => { await gate; return { instanceId: "litellm", model }; };
+    const first = materializeEmptyDefaultBot(store, "maus", () => choose("model-a"));
+    const second = materializeEmptyDefaultBot(store, "maus", () => choose("model-b"));
+    release();
+    await Promise.all([first, second]);
+    expect(applyModelDefault).toHaveBeenCalledTimes(1);
+    expect(bot.modelSelection).toEqual({ instanceId: "litellm", model: "model-a" });
+  });
+
+  it("leaves the bot empty when the caller has no usable personal model", async () => {
+    const bot = { id: "maus", defaultBot: {}, modelSelection: { instanceId: "", model: "" } } as BotRecord;
+    const applyModelDefault = vi.fn();
+    const result = await materializeEmptyDefaultBot({ bot: () => bot, applyModelDefault }, "maus", async () => ({ instanceId: "", model: "" }));
+    expect(result?.modelSelection).toEqual({ instanceId: "", model: "" });
+    expect(applyModelDefault).not.toHaveBeenCalled();
+  });
+});
 
 describe("MausBot, every person's helper", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));

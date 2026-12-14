@@ -245,6 +245,14 @@ describe("threadModelFallback", () => {
     expect(threadModelFallback(spare, sonnet, engines({ spare: { ...signedOut, access: "custom" } }))).toBeNull();
   });
 
+  it("keeps inherited personal threads unchanged and honors an explicit caller-available personal model", () => {
+    const personal = { instanceId: "litellm", model: "musixmatch/kimi" };
+    const personalized = engine("litellm", { driverKind: "openai-compat", models: { default: "", options: [{ id: "musixmatch/kimi", label: "Kimi" }] } });
+    expect(threadModelFallback(personal, personal, engines({ litellm: undefined }))).toBeNull();
+    expect(threadModelFallback(personal, sonnet, engines({ litellm: personalized }))).toBeNull();
+    expect(threadModelFallback(personal, sonnet, engines({ litellm: engine("litellm", { snapshot: { state: "unavailable" } }) }))).toBe("unavailable");
+  });
+
   it("never gives way to the same model", () => {
     expect(threadModelFallback(sonnet, sonnet, engines({ claude: undefined }))).toBeNull();
   });

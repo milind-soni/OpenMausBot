@@ -38,6 +38,7 @@ import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
 import { findCliCandidates, resetPathCache } from "../env-path.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
+import type { SelectableInstance } from "../default-model-selection.ts";
 import { productName } from "../brand.ts";
 import { checkEngine, type EngineCheck } from "../engine-check.ts";
 import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
@@ -45,8 +46,7 @@ import type { ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "../provider-icon.ts";
 import { fromPairedDevice, isLoopbackHost, isProxied, ownerOrAdmin } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
-import { personKey } from "../person-key.ts";
-import { liveEntraPrincipal } from "../personal-litellm.ts";
+import { createPersonalModelSelection, currentPersonalModelOperation, type PersonalModelSelection } from "../personal-model-selection.ts";
 import type { Store } from "../store.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -69,6 +69,7 @@ export interface InstanceRouteDeps {
   threadBusy(botId: string, threadId: string): boolean;
   botForThread(botId: string, threadId: string): Pick<{ modelSelection: ModelSelection }, "modelSelection"> | null;
   activeGroupTurnForBot(botId: string): { threadId: string } | null;
+  personalModels?: PersonalModelSelection;
   /** The server's tested-AI record (server/tested-ai.ts): a check there also settles the new-bot default. */
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
@@ -93,26 +94,14 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     botForThread, activeGroupTurnForBot,
   } = deps;
   const detectModels = deps.endpointModelsReadable ?? endpointModelsReadable;
+  const personalModels = deps.personalModels ?? createPersonalModelSelection({ registry: { get: (id) => registry.get(id), describe: async () => [] }, sessions });
   const describeInstances = async () => hostedModels ? deps.describeInstances()
     : withEndpointUrls(withCodexEndpointInfo(withClaudeBedrockInfo(withClaudeEndpointInfo(await deps.describeInstances(), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {}), cfg.instances ?? {});
   const describedFor = async (auth: Parameters<RouteHandler>[0]["auth"]) => {
     const described = await describeInstances();
     if (!Array.isArray(described)) return described;
-    return Promise.all(described.map(async (entry) => {
-      const row = entry as Record<string, any>;
-      const instance = registry.get(String(row.instanceId));
-      if (!instance?.modelsFor) return entry;
-      if (auth.kind !== "session") return { ...row, models: { default: "", options: [] }, snapshot: { state: "unavailable", reason: "Sign in to use personal LiteLLM." } };
-      try {
-        const person = personKey(auth.session);
-        liveEntraPrincipal(sessions, person);
-        const models = await instance.modelsFor({ person });
-        return { ...row, models, snapshot: { state: "available", authenticated: true, version: null, billing: "metered" } };
-      } catch (error) {
-        return { ...row, models: { default: "", options: [] }, snapshot: { state: "unavailable", authenticated: false,
-          reason: error instanceof Error ? error.message : "Personal LiteLLM is unavailable." } };
-      }
-    }));
+    const operation = currentPersonalModelOperation() ?? personalModels.forSession(auth);
+    return operation.describeInstancesFor(described as SelectableInstance[]);
   };
   /** Bots, their backups and threads, the new-bot default, or a turn running on it: a provider in use can't go away. */
   const providerInUse = (instanceId: string): boolean => cfg.defaultModelSelection?.instanceId === instanceId || store.bots.some((bot) =>
@@ -174,7 +163,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     if (method === "GET" && path === "/api/health/engines") {
       const described = await describeInstances();
       const available = Array.isArray(described) ? described.filter((instance) => Object(Object(instance).snapshot).state === "available").length : 0;
-      return json(res, 200, { app: "openmausbot", engines: available });
+      const configured = Array.isArray(described) ? personalModels.configuredIn(described as SelectableInstance[]) : 0;
+      return json(res, 200, { app: "openmausbot", engines: available, ...(configured ? { personal: { configured } } : {}) });
     }
     const companyMutation = /^\/api\/instances\/(company\.[\w.-]+)(?:\/|$)/.exec(path);
     if (hostedModels && path.startsWith("/api/instances/") && method !== "GET") return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });

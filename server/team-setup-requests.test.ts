@@ -52,6 +52,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const targetBusy = vi.fn((id: string, _sourceThreadId?: string) => Boolean(store.bot(id)?.busy));
   const validateChange = vi.fn();
   const canPersist = vi.fn((): { ok: true } | { ok: false; status: number; error: string } => ({ ok: true }));
+  const offered: Record<string, string[]> = { claude: ["sonnet", "opus"], codex: ["gpt-fixture"] };
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority,
     canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, deletionRefusal, autoApply, validateChange,
     mcpServerProblem: (name, botId) => {
@@ -60,7 +61,7 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
       return !servers[name].bot || servers[name].bot === botId ? null : "that server belongs to another bot";
     },
     validateModel: (selection, current) => {
-      if (!({ claude: ["sonnet", "opus"], codex: ["gpt-fixture"] }[selection.instanceId]?.includes(selection.model))) return "Model is not in the current catalog";
+      if (!offered[selection.instanceId]?.includes(selection.model)) return "Model is not in the current catalog";
       return current?.approvalMode === "full" && selection.instanceId !== current.modelSelection.instanceId ? "Existing permissions are incompatible" : null;
     },
     ...(caps ? { driverCapabilities: (instanceId: string) => caps[instanceId] } : {}), ...(newBotApproval ? { newBotApproval } : {}),
@@ -68,12 +69,24 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const propose = (operations: unknown[], newTeams: string[] = []) => service.propose({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const submit = (operations: unknown[], newTeams: string[] = []) => service.submit({ botId: chief.id, threadId: chief.threadId, plan: { reason: "Requested specialist setup", operations, newTeams } });
   const resolve = (requestId: string, behavior = "allow") => service.resolve({ botId: chief.id, threadId: chief.threadId, requestId, behavior });
-  return { service, store, chief, peer, bot, teams, propose, submit, resolve, apply, deleteBot, deletionRefusal, messages, autoApply, targetBusy, validateChange, canPersist, removeSource: () => { sourceExists = false; } };
+  return { service, store, chief, peer, bot, teams, propose, submit, resolve, apply, deleteBot, deletionRefusal, messages, autoApply, targetBusy, validateChange, canPersist,
+    revokeModel: (instanceId: string, model: string) => { offered[instanceId] = offered[instanceId]!.filter((offeredModel) => offeredModel !== model); },
+    removeSource: () => { sourceExists = false; } };
 }
 const specialist = (key: string, section: string, modelSelection = { instanceId: "claude", model: "sonnet" }) => ({ action: "create", key,
   fields: { name: key, title: "Specialist", soul: "Finish the assigned work.", section, modelSelection } });
 
 describe("reviewed Chief team setup", () => {
+  it("revalidates a new department specialist against the caller catalog at confirmation", async () => {
+    const h = harness();
+    const request = h.propose([specialist("Personal", "Research", { instanceId: "claude", model: "sonnet" })], ["Research"]);
+    h.revokeModel("claude", "sonnet");
+    const resolved = await h.resolve(request.requestId);
+    expect(resolved?.result).toMatchObject({ state: "cancelled", error: "Model is not in the current catalog", bots: [] });
+    expect(h.apply).not.toHaveBeenCalled();
+    expect(h.store.bots.some((bot) => bot.name === "Personal")).toBe(false);
+  });
+
   it("applies a reviewed setup with the saved New bot level for the bots it creates", async () => {
     const h = harness(undefined, () => "auto");
     const request = h.propose([specialist("Analyst", "Engineering")]);

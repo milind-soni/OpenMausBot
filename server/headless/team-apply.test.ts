@@ -15,7 +15,7 @@ import { loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
 
 type Rec = Record<string, any>;
 
-function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec } = {}) {
+function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; config?: Rec; instances?: Rec[]; defaultSelection?: Rec } = {}) {
   const state = {
     bots: (seed.bots ?? []).map((bot) => ({ busy: false, title: "", description: "", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, ...bot })) as Rec[],
     groups: seed.groups ?? [],
@@ -37,8 +37,8 @@ function workspace(seed: { bots?: Rec[]; groups?: Rec[]; sections?: string[]; co
       if (method === "PUT") for (const [name, value] of Object.entries(body as Rec)) state.config[name] = { ...state.config[name], configured: true, ...(value.everyClaudeBot !== undefined ? { everyClaudeBot: value.everyClaudeBot } : {}) };
       return state.config;
     }
-    if (url.pathname === "/api/bot-defaults") return { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } };
-    if (url.pathname === "/api/instances") return { instances: [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5" }] } }] };
+    if (url.pathname === "/api/bot-defaults") return { modelSelection: seed.defaultSelection ?? { instanceId: "claude", model: "claude-sonnet-5" } };
+    if (url.pathname === "/api/instances") return { instances: seed.instances ?? [{ instanceId: "claude", driverKind: "claudeAgent", snapshot: { state: "available" }, models: { default: "claude-sonnet-5", options: [{ id: "claude-sonnet-5" }, { id: "claude-haiku-5" }] } }] };
     if (url.pathname === "/api/sidebar-sections") {
       if (method === "POST") state.sections.push(body.name);
       return { sections: state.sections };
@@ -106,6 +106,19 @@ const file = (patch: Partial<TeamFile> = {}): TeamFile => ({
 const options = (patch: Partial<ApplyOptions> = {}): ApplyOptions => ({ apply: true, prune: false, rotateSecrets: false, waitIdleMs: 0, env: {}, ...patch });
 
 describe("team apply", () => {
+  it("uses the authenticated caller's personal catalog for both preflight and creation", async () => {
+    const personal = { instanceId: "litellm", model: "musixmatch/kimi" };
+    const { client, state } = workspace({
+      instances: [{ instanceId: "litellm", driverKind: "openai-compat", snapshot: { state: "available" }, models: { default: "", options: [{ id: "musixmatch/kimi" }] } }],
+      defaultSelection: personal,
+    });
+    const specialist = { ...lead, name: "Personal Specialist", model: personal, skills: [] };
+    const result = await reconcile(client, file({ bots: [specialist], rooms: [] }), options());
+    expect(result.created).toBe(2);
+    expect(state.sections).toEqual(["Launch Room"]);
+    expect(state.bots[0]).toMatchObject({ name: "Personal Specialist", section: "Launch Room", modelSelection: personal });
+  });
+
   it("plans without writing, applies what it planned, and then has nothing left to do", async () => {
     const { client, writes, state } = workspace();
     const plan = await reconcile(client, file(), options({ apply: false }));

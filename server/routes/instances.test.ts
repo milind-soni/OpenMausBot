@@ -1,5 +1,8 @@
 // A finished sign-in step changes what an engine reports: the next engine list probes its CLI again.
 import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -8,14 +11,18 @@ import type { ProviderAuthenticationStart, ProviderAuthenticationStatus } from "
 import { ENGINE_LIST_REUSE_MS, ProviderRegistry } from "../harness/registry.ts";
 import { json, readBody } from "../harness/http.ts";
 import { ProviderAuthSessions } from "../provider-auth-sessions.ts";
+import { personKey } from "../person-key.ts";
+import { SessionRegistry } from "../sessions.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
+const dirs: string[] = [];
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 async function serve(extra: Partial<InstanceRouteDeps> = {}, auth: RequestAuth = { kind: "loopback", scopes: ["admin"] }) {
@@ -183,6 +190,30 @@ describe("the engine list", () => {
     expect(instances).toEqual([{ instanceId: "a", driverKind: "fake", displayName: "Fake", readOnly: true, models: { default: "m", options: [{ id: "m", label: "M" }] },
       capabilities: { queueing: true }, snapshot: { state: "available", authenticated: true } }]);
     expect(fake.probes).toHaveLength(0);
+  });
+});
+
+describe("personal engine health", () => {
+  it("keeps the global count while reporting only the caller's live catalog", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-instance-health-"));
+    dirs.push(dir);
+    const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+    const issued = sessions.issueEntra({ label: "A", issuer: "https://login.microsoftonline.com/tenant/v2.0", tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", objectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab", role: "admin" });
+    const session = sessions.record(issued.session.id)!;
+    const person = personKey(session);
+    const auth: RequestAuth = { kind: "session", session, scopes: ["admin"], via: "bearer" };
+    const served = await serve({ sessions, describeInstances: async () => [{ instanceId: "a", driverKind: "fake", displayName: "Personal", models: { default: "", options: [] }, snapshot: { state: "unavailable" } }] }, auth);
+    Object.assign(served.registry.get("a")!, {
+      personalBroker: true,
+      modelsFor: async (context: { person: string }) => {
+        if (context.person !== person) throw new Error("wrong caller");
+        return { default: "", options: [{ id: "musixmatch/kimi", label: "Kimi" }] };
+      },
+    });
+    const listed = await served.call("GET", "/api/instances");
+    expect(listed.instances[0]).toMatchObject({ models: { options: [{ id: "musixmatch/kimi" }] }, snapshot: { state: "available", authenticated: true } });
+    expect(JSON.stringify(listed)).not.toMatch(/secret|api[-_]?key/i);
+    expect(await served.call("GET", "/api/health/engines")).toEqual({ app: "openmausbot", engines: 0, personal: { configured: 1 } });
   });
 });
 
