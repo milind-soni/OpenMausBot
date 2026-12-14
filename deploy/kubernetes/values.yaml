@@ -36,6 +36,16 @@ emailOtp:
   # -- Email OTP must be disabled when Entra OIDC is enabled.
   enabled: true
 
+wonderworkBroker:
+  # -- Enable the WonderWork broker connection in the harness.
+  enabled: false
+  # -- WonderWork in-cluster origin. Must be exactly http://wonderwork:8000.
+  url: ""
+  # -- Existing Secret containing the MausBot service credential.
+  serviceSecretName: ""
+  # -- Key in serviceSecretName containing the MausBot service credential.
+  serviceSecretKey: ""
+
 # -- Number of turns that may run simultaneously. A 4 GiB harness limit
 # supports 5 concurrent turns (see docs/self-hosting.md).
 turnsMaxRunning: 5

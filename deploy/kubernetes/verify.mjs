@@ -186,6 +186,10 @@ assert(harnessEnv.OMB_PUBLIC_URL === "https://maus.example.com", "OMB_PUBLIC_URL
 assert(harnessEnv.OMB_WEBHOOK_PUBLIC_URL === "https://maus.example.com", "OMB_WEBHOOK_PUBLIC_URL set");
 assert(harnessEnv.OMB_SERVER_NAME === "maus.example.com", "OMB_SERVER_NAME derived from publicURL");
 assert(harnessEnv.OMB_TURNS_MAX_RUNNING === "5", "OMB_TURNS_MAX_RUNNING defaults to 5");
+assert(!defaultDocs.some((d) => d.kind === "Secret"), "default render creates no Secret");
+assert(!("WONDERWORK_INTERNAL_URL" in harnessEnv), "WonderWork origin absent when disabled");
+assert(!("WONDERWORK_MAUSBOT_SERVICE_SECRET" in harnessEnv), "WonderWork service secret absent when disabled");
+assert(!(caddy.env || []).some((e) => e.name.startsWith("WONDERWORK_")), "no WonderWork environment in Caddy when disabled");
 const disabledOidcEnvNames = [
   "OMB_ENTRA_OIDC_ENABLED",
   "OMB_ENTRA_OIDC_ISSUER",
@@ -530,6 +534,61 @@ const enabledEnv = Object.fromEntries((enabledHarness.env || []).map((e) => [e.n
 assert(enabledEnv.OMB_COMPUTER_PROVIDER === "kubernetes", "OMB_COMPUTER_PROVIDER = kubernetes");
 assert(enabledEnv.OMB_COMPUTER_NAMESPACE === "default", "OMB_COMPUTER_NAMESPACE = default (test release namespace)");
 assert(enabledEnv.OMB_COMPUTER_CLASS === "linux-desktop-standard", "OMB_COMPUTER_CLASS set from className");
+
+console.log("--- WonderWork broker enabled render invariants ---");
+const wonderworkArgs = [
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "wonderworkBroker.enabled=true",
+  "--set-string", "wonderworkBroker.url=http://wonderwork:8000",
+  "--set-string", "wonderworkBroker.serviceSecretName=wonderwork-mausbot-service",
+  "--set-string", "wonderworkBroker.serviceSecretKey=service-secret",
+];
+const wonderworkOut = helm(["template", "test-omb", chartDir, ...wonderworkArgs]);
+assert(typeof wonderworkOut === "string", "helm template produces output with WonderWork broker enabled");
+if (typeof wonderworkOut !== "string") process.exit(1);
+const wonderworkDocs = parseManifests(wonderworkOut);
+const wonderworkDeploy = wonderworkDocs.find((d) => d.kind === "Deployment");
+const wonderworkHarness = wonderworkDeploy.spec.template.spec.containers.find((c) => c.name === "harness");
+const wonderworkCaddy = wonderworkDeploy.spec.template.spec.containers.find((c) => c.name === "caddy");
+const wonderworkEnv = Object.fromEntries((wonderworkHarness.env || []).map((e) => [e.name, e]));
+assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.value === "http://wonderwork:8000", "WonderWork origin has the exact enabled value");
+assert(wonderworkEnv.WONDERWORK_INTERNAL_URL?.valueFrom === undefined, "WonderWork origin is a plain value");
+assert(JSON.stringify(wonderworkEnv.WONDERWORK_MAUSBOT_SERVICE_SECRET?.valueFrom) === JSON.stringify({
+  secretKeyRef: { name: "wonderwork-mausbot-service", key: "service-secret" },
+}), "WonderWork service secret uses the exact secretKeyRef");
+assert(wonderworkEnv.WONDERWORK_MAUSBOT_SERVICE_SECRET?.value === undefined, "WonderWork service secret has no inline value");
+assert(JSON.stringify(Object.keys(wonderworkEnv).filter((name) => name.startsWith("WONDERWORK_")).sort()) === JSON.stringify([
+  "WONDERWORK_INTERNAL_URL",
+  "WONDERWORK_MAUSBOT_SERVICE_SECRET",
+]), "enabled render has exactly the contracted WonderWork environment names");
+assert(!(wonderworkCaddy.env || []).some((e) => e.name.startsWith("WONDERWORK_")), "no WonderWork environment in Caddy when enabled");
+assert(!wonderworkDocs.some((d) => d.kind === "Secret"), "WonderWork render creates no Secret");
+
+console.log("--- negative: every required WonderWork broker value ---");
+for (const field of ["url", "serviceSecretName", "serviceSecretKey"]) {
+  const missing = helm([
+    "template", "test-omb", chartDir,
+    ...wonderworkArgs,
+    "--set-string", `wonderworkBroker.${field}=`,
+  ]);
+  if (typeof missing === "object" && missing.status) {
+    assert(missing.stderr.includes(`wonderworkBroker.${field} is required`), `fails when wonderworkBroker.${field} is missing`);
+  } else {
+    assert(false, `expected failure for missing wonderworkBroker.${field}`);
+  }
+}
+
+console.log("--- negative: non-exact WonderWork broker URL ---");
+const wrongWonderworkURL = helm([
+  "template", "test-omb", chartDir,
+  ...wonderworkArgs,
+  "--set-string", "wonderworkBroker.url=http://wonderwork:8000/",
+]);
+if (typeof wrongWonderworkURL === "object" && wrongWonderworkURL.status) {
+  assert(wrongWonderworkURL.stderr.includes("wonderworkBroker.url must be exactly http://wonderwork:8000"), "fails when WonderWork URL is not exact");
+} else {
+  assert(false, "expected failure for non-exact WonderWork URL");
+}
 
 console.log("--- Entra OIDC enabled render invariants ---");
 const entraArgs = [
