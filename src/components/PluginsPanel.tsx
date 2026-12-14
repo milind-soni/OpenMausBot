@@ -819,7 +819,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   );
 
   function renderSuggested() {
-    /** The partner's card goes third, its one sign-in shared with its card in the list. */
+    /** The partner's card goes first, its one sign-in shared with its card in the list. */
     const partner = PARTNER_APP && shownHosted.has(PARTNER_APP.id) && hostedConnected?.[PARTNER_APP.id] !== true ? PARTNER_APP : undefined;
     const shown = suggestions.cards.filter((card) => !isConnected(card.slug)).slice(0, partner ? SUGGESTED_SECTION_SIZE - 1 : undefined);
     if (!sectioned || shown.length === 0) return null;
@@ -830,9 +830,8 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
         : undefined;
     return (
       <AppsSection id="apps-section-suggested" title={t("apps.section.suggested")} note={suggestions.pick === "picked" ? t("apps.suggested.picked") : undefined} viewAll={action}>
-        {shown.slice(0, 2).map((card) => renderTile(card))}
         {partner && <div ref={setSuggestedSlot} data-suggested-partner={partner.id} className="contents" />}
-        {shown.slice(2).map((card) => renderTile(card))}
+        {shown.map((card) => renderTile(card))}
       </AppsSection>
     );
   }
