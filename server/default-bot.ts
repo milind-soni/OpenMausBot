@@ -4,9 +4,24 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { DEFAULT_BOT_COLOR, DEFAULT_BOT_NAME, defaultBotPerson } from "../shared/default-bot.ts";
 import { takeImportName } from "../shared/import-name.ts";
+import type { ModelSelection } from "./contracts.ts";
 import type { BotRecord, Message, Store } from "./store.ts";
 
 export type DefaultBotStore = Pick<Store, "bots" | "bot" | "createBot" | "patchBot" | "appendMessage" | "messagesFor" | "createTask" | "setChiefOfStaff">;
+
+export async function materializeEmptyDefaultBot(
+  store: Pick<Store, "bot" | "applyModelDefault">,
+  botId: string,
+  select: () => Promise<ModelSelection>,
+): Promise<BotRecord | null> {
+  const before = store.bot(botId);
+  if (!before?.defaultBot || before.modelSelection.instanceId || before.modelSelection.model) return before ?? null;
+  const selection = await select();
+  const current = store.bot(botId);
+  if (!current?.defaultBot || current.modelSelection.instanceId || current.modelSelection.model) return current ?? null;
+  if (!selection.instanceId || !selection.model) return current;
+  return store.applyModelDefault(botId, selection);
+}
 
 /** Where each place (key "") and Team Cloud member (their email) is recorded as having had its MausBot, so one that is
  * gone is never made twice. */

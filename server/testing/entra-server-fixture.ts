@@ -17,7 +17,7 @@ export interface EntraServerFixture {
   close(): Promise<void>;
 }
 
-export async function launchEntraServerFixture(entraFetchPort?: number): Promise<EntraServerFixture> {
+export async function launchEntraServerFixture(entraFetchPort?: number, extraEnv: NodeJS.ProcessEnv = {}): Promise<EntraServerFixture> {
   const session = await launchVerificationServer();
   const { dataDir, url, logPath } = session.info;
   await waitForExit(session.child, { signal: "SIGTERM" });
@@ -42,6 +42,7 @@ export async function launchEntraServerFixture(entraFetchPort?: number): Promise
         OMB_ENTRA_OIDC_CLIENT_PRIVATE_KEY_FILE: certificate.keyFile,
         OMB_ENTRA_OIDC_CLIENT_CERTIFICATE_FILE: certificate.certFile,
         OMB_EMAIL_OTP_ENABLED: "false",
+        ...extraEnv,
         ...(entraFetchPort ? { OMB_TEST_ENTRA_FETCH_PORT: String(entraFetchPort) } : {}),
       },
       stdio: ["ignore", log, log],
