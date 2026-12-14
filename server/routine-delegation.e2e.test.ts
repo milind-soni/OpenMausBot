@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb, type VerificationServer } from "../scripts/control-omb.ts";
+import { JUST_DO_IT_PROMPT } from "./system-prompt.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
 const SETTLED = "Your downstream room requests have settled.";
@@ -131,6 +132,22 @@ describe("routine delegation through the isolated harness", () => {
     expect(peerWork(run.threadId)).toMatchObject({ status: "completed" });
     expect(rows().find((node) => node.id === work.parentId)?.status).toBe("completed");
     evidence.push({ waitedForBusyPeer: true, resumedRoutine: run.id, threadId: run.threadId, transcript });
+  }, 60_000);
+
+  it("keeps Full access guidance on the routine turn that resumes with a teammate's result", async () => {
+    await api("PATCH", `/api/bots/${source.id}`, { approvalMode: "full", applyToAllThreads: true });
+    const run = await start();
+    expect((await dump(run.threadId)).systemPrompt).toContain(JUST_DO_IT_PROMPT.trim());
+    await delegate(run.threadId);
+    finish(run.threadId);
+    await expect.poll(async () => (await runState(run.id))?.status, { timeout: 15_000 }).toBe("waiting");
+    unlinkSync(file(run.threadId, "json"));
+    const work = await awaitPeerWork(run.threadId);
+    await dump(work.threadId);
+    finish(work.threadId);
+    await expect.poll(async () => (await runState(run.id))?.status, { timeout: 20_000 }).toBe("completed");
+    expect((await messages(run.threadId)).some((message) => message.tool?.name?.startsWith("Resumed with Routine peer results"))).toBe(true);
+    expect((await dump(run.threadId)).systemPrompt).toContain(JUST_DO_IT_PROMPT.trim());
   }, 60_000);
 
   it.each([
