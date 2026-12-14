@@ -29,6 +29,7 @@ export type CalendarCollisionItem = {
 export type CalendarCollisionLayout = {
   column: number;
   columns: number;
+  share?: number;
 };
 
 export function startOfDay(at: number): number {
@@ -97,6 +98,7 @@ export function snapMinutes(minutes: number, increment = CALENDAR_SLOT_MINUTES):
 
 export function packCalendarCollisions(
   items: readonly CalendarCollisionItem[],
+  reserved: ReadonlyArray<{ start: number; end: number }> = [],
 ): Map<string, CalendarCollisionLayout> {
   // Pack against the renderer's 16px minimum card height so short cards never overlap.
   const visualEnd = (item: CalendarCollisionItem) =>
@@ -127,8 +129,10 @@ export function packCalendarCollisions(
       return { id: item.id, column };
     });
     const columns = Math.max(1, columnEnds.length);
+    const clusterStart = cluster[0]!.at;
+    const halved = reserved.some((span) => span.start < clusterEnd && span.end > clusterStart);
     for (const assignment of assignments) {
-      result.set(assignment.id, { column: assignment.column, columns });
+      result.set(assignment.id, halved ? { column: assignment.column, columns, share: 0.5 } : { column: assignment.column, columns });
     }
   }
 

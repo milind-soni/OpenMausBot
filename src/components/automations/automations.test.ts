@@ -709,13 +709,13 @@ describe("bots' check-backs and waits on the calendar", () => {
     { botId: "deleted-bot", kind: "checkBack", id: "c2", threadId: "gone", text: "Orphan note", at: at(18) },
     { botId: "bot-a", kind: "checkBack", id: "c3", threadId: "thread-a", text: "Next month", at: new Date(2026, 10, 20, 9).getTime() },
   ];
-  const show = (props: { botFilter?: string; department?: string; timers?: boolean; now?: number } = {}) => {
+  const show = (props: { botFilter?: string; department?: string; timers?: boolean; now?: number; calls?: unknown[] } = {}) => {
     vi.useFakeTimers({ toFake: props.timers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"] });
     vi.setSystemTime(props.now ?? new Date(2026, 9, 14, 8, 0).getTime());
     fixture.state.bots = [{ ...botA, color: "blue", section: "Social" }, { ...botB, color: "green", section: "Dev" }] as unknown as Bot[];
     fixture.state.routines = [];
     fixture.state.groups = [];
-    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending } : {});
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: [...pending] } : path === "/api/calendar-calls" ? { calls: props.calls ?? [] } : {});
     return mount(createElement(AutomationsCalendar, { botFilter: props.botFilter ?? "all", department: props.department, onOpenAutomation: vi.fn(), onOpenRoom: vi.fn() }));
   };
   const pills = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-calendar-pending]")];
@@ -755,12 +755,59 @@ describe("bots' check-backs and waits on the calendar", () => {
     expect(container.querySelector("[data-calendar-pending-error]")).toBeNull();
   });
 
+  it("treats an answer without the list as a failed read and keeps the pills", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.api.mockImplementation(async () => ({}));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(container.querySelector("[data-calendar-pending-error]")).not.toBeNull());
+    expect(pills(container)).toHaveLength(2);
+  });
+
   it("reads again once the soonest one's time has passed, with no turn in between", async () => {
     const container = show({ timers: true, now: at(16, 59) });
     await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
     fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending.slice(1) } : {});
     await vi.advanceTimersByTimeAsync(65_000);
     await vi.waitFor(() => expect(pills(container)).toHaveLength(1));
+  });
+
+  it("keeps events at a pill's time in the left half, clear of the pill", async () => {
+    const call = (id: string, name: string, when: number) => ({ id, name, description: "", botIds: ["bot-a"], schedule: { type: "once", at: when }, durationMinutes: 15, attachments: [], nextRunAt: when, createdAt: 0, updatedAt: 0 });
+    const container = show({ calls: [call("five", "Five sync", at(17)), call("noon", "Noon sync", at(12))] });
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    const card = (name: string) => container.querySelector<HTMLElement>(`[data-event-card][aria-label^="${name}"]`)!;
+    await vi.waitFor(() => expect(card("Five sync")).not.toBeNull());
+    expect(card("Five sync").style.width).toBe("calc(50% - 4px)");
+    expect(card("Noon sync").style.width).toBe("calc(100% - 4px)");
+  });
+
+  const reads = () => fixture.api.mock.calls.filter(([path]) => path === "/api/pending").length;
+
+  it("still reads again when the view changes between the due time and the read", async () => {
+    const container = show({ timers: true, now: at(16, 59) });
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(62_000);
+    const other = container.querySelector<HTMLButtonElement>("button[aria-pressed=false]")!;
+    flushSync(() => other.click());
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("sets the next wake-up again after a capped wait for a check-back more than 24 days away", async () => {
+    const container = show({ timers: true, now: at(19) });
+    const armed = vi.spyOn(window, "setTimeout");
+    const wakeUps = () => armed.mock.calls.filter(([, delay]) => (delay ?? 0) > 120_000);
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    await vi.waitFor(() => expect(wakeUps()).toHaveLength(1));
+    expect(wakeUps()[0]![1]).toBe(2 ** 31 - 1);
+    vi.setSystemTime(at(19) + 2 ** 31 - 1);
+    (wakeUps()[0]![0] as () => void)();
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    await vi.waitFor(() => expect(wakeUps()).toHaveLength(2));
+    expect(Math.abs(wakeUps()[1]![1]! - (pending[3]!.at - (at(19) + 2 ** 31 - 1) + 5_000))).toBeLessThan(1_000);
+    armed.mockRestore();
   });
 
   it("opens the conversation the item is in, without starting a new automation", async () => {

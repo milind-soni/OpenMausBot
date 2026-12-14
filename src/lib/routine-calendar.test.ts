@@ -142,6 +142,19 @@ describe("routine calendar geometry", () => {
     expect(layouts.get("later")).toEqual({ column: 2, columns: 3 });
   });
 
+  it("gives the left half to events that meet a reserved span, and only to their cluster", () => {
+    const at = new Date(2026, 7, 31, 9).getTime();
+    const layouts = packCalendarCollisions([
+      { id: "one", at, durationMinutes: 15 },
+      { id: "two", at, durationMinutes: 15 },
+      { id: "later", at: at + 60 * 60_000, durationMinutes: 30 },
+    ], [{ start: at - 12 * 60_000, end: at + 8 * 60_000 }]);
+
+    expect(layouts.get("one")).toEqual({ column: 0, columns: 2, share: 0.5 });
+    expect(layouts.get("two")).toEqual({ column: 1, columns: 2, share: 0.5 });
+    expect(layouts.get("later")).toEqual({ column: 0, columns: 1 });
+  });
+
   it("reuses a column for adjacent 15 minute events", () => {
     const at = new Date(2026, 7, 31, 9).getTime();
     const layouts = packCalendarCollisions([

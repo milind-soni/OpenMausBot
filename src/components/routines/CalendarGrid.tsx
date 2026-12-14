@@ -12,7 +12,7 @@ import type { BotApartFromTurns, GroupApartFromTurns } from "@/state/apart-from-
 import type { CalendarEventItem, EventKind, EventSeed } from "../RoutineCalendarPage";
 import { CalendarEventCard, HOUR_HEIGHT } from "./CalendarEventCard";
 import { BOT_DRAG_TYPE, EVENT_DRAG_TYPE, LimitResetMarker, type ResetDrop } from "./LimitResetMarkers";
-import { PendingMarker, pendingTops } from "./PendingMarker";
+import { PendingMarker, pendingTops, STACK_PX } from "./PendingMarker";
 
 const ONE_COLUMN = { column: 0, columns: 1 };
 
@@ -49,14 +49,14 @@ export function CalendarGrid({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const openItem = useStableCallback(onOpen), resizeItem = useStableCallback(onResize);
+  const showsPending = Boolean(onOpenPending);
   const byDay = useMemo(() => new Map(Array.from({ length: days }, (_, index) => {
     const start = addDays(anchor, index), dayItems = items.filter((item) => startOfDay(item.at) === start);
-    return [start, { dayItems, layouts: packCalendarCollisions(dayItems) }];
-  })), [anchor, days, items]);
-  const pendingByDay = useMemo(() => new Map(Array.from({ length: days }, (_, index) => {
-    const start = addDays(anchor, index), dayPending = pending.filter((item) => startOfDay(item.at) === start);
-    return [start, { dayPending, tops: pendingTops(dayPending, HOUR_HEIGHT) }];
-  })), [anchor, days, pending]);
+    const dayPending = showsPending ? pending.filter((item) => startOfDay(item.at) === start) : [];
+    const tops = pendingTops(dayPending, HOUR_HEIGHT);
+    const pills = [...tops.values()].map((top) => ({ start: start + (top / HOUR_HEIGHT) * 3_600_000, end: start + ((top + STACK_PX) / HOUR_HEIGHT) * 3_600_000 }));
+    return [start, { dayItems, layouts: packCalendarCollisions(dayItems, pills), dayPending, tops }];
+  })), [anchor, days, items, pending, showsPending]);
   const [selection, setSelection] = useState<{ day: number; start: number; end: number } | null>(null);
   const [dragPreview, setDragPreview] = useState<{ day: number; at: number } | null>(null);
   useMinuteTick();
@@ -137,7 +137,7 @@ export function CalendarGrid({
         {starts.map((start) => {
           const now = new Date();
           const nowTop = ((now.getHours() * 60 + now.getMinutes()) / 60) * HOUR_HEIGHT;
-          const { dayItems, layouts: collisionLayouts } = byDay.get(start)!, { dayPending, tops } = pendingByDay.get(start)!;
+          const { dayItems, layouts: collisionLayouts, dayPending, tops } = byDay.get(start)!;
           const selected = selection?.day === start ? selection : null;
           const preview = dragPreview?.day === start ? dragPreview : null;
           return (

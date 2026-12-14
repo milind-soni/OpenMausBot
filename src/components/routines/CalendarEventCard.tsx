@@ -45,7 +45,7 @@ export const CalendarEventCard = memo(function CalendarEventCard({
   bots: readonly BotApartFromTurns[];
   groups: readonly GroupApartFromTurns[];
   compact: boolean;
-  layout: { column: number; columns: number };
+  layout: { column: number; columns: number; share?: number };
   selected?: boolean;
   onOpen: (item: CalendarEventItem) => void;
   onResize: (item: CalendarEventItem, minutes: number) => void;
@@ -130,8 +130,8 @@ export const CalendarEventCard = memo(function CalendarEventCard({
         selected && "z-20 ring-2 ring-accent ring-offset-1 ring-offset-app",
       )}
       style={{
-        left: `calc(${(layout.column / layout.columns) * 100}% + 2px)`,
-        width: `calc(${100 / layout.columns}% - 4px)`,
+        left: `calc(${(layout.column / layout.columns) * (layout.share ?? 1) * 100}% + 2px)`,
+        width: `calc(${((layout.share ?? 1) * 100) / layout.columns}% - 4px)`,
         top: `${((new Date(item.at).getHours() * 60 + new Date(item.at).getMinutes()) / 60) * HOUR_HEIGHT}px`,
         height: `${height}px`,
         background: `color-mix(in srgb, ${color} ${paused ? 6 : 16}%, var(--color-card))`,

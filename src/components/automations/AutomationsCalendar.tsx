@@ -65,15 +65,18 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
     if (routinesOnly) return;
     let current = true;
     api<{ items?: PendingOnCalendar[] }>("/api/pending", { background: true })
-      .then((body) => { if (current) { setPending(body.items ?? []); setPendingFailed(false); } }, () => { if (current) setPendingFailed(true); });
+      .then((body) => { if (!Array.isArray(body?.items)) throw new Error("no list"); return body.items; })
+      .then((items) => { if (current) { setPending(items); setPendingFailed(false); } }, () => { if (current) setPendingFailed(true); });
     return () => { current = false; };
   }, [routinesOnly, working, pendingRead]);
-  const nextDue = pending.reduce((soonest, item) => (item.at > Date.now() && item.at < soonest ? item.at : soonest), Infinity);
   useEffect(() => {
-    if (routinesOnly || nextDue === Infinity) return;
-    const timer = window.setTimeout(rereadPending, Math.min(nextDue - Date.now() + 5_000, 2 ** 31 - 1));
+    if (routinesOnly) return;
+    const now = Date.now();
+    const nextDue = pending.reduce((soonest, item) => (item.at > now && item.at < soonest ? item.at : soonest), Infinity);
+    if (nextDue === Infinity) return;
+    const timer = window.setTimeout(rereadPending, Math.min(nextDue - now + 5_000, 2 ** 31 - 1));
     return () => window.clearTimeout(timer);
-  }, [nextDue, routinesOnly, rereadPending]);
+  }, [pending, routinesOnly, rereadPending]);
   useEffect(() => {
     if (routinesOnly) return;
     window.addEventListener("focus", rereadPending);

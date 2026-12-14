@@ -5,7 +5,8 @@ import { niceTime } from "@/lib/schedule-label";
 import type { BotApartFromTurns } from "@/state/apart-from-turns";
 import { PENDING_KINDS } from "../bot-panel/Pending";
 
-const STACK_PX = 22, HALF_PILL = 9;
+export const STACK_PX = 22;
+const HALF_PILL = 9;
 
 export function PendingMarker({ item, bot, top, onOpen }: {
   item: PendingOnCalendar;
