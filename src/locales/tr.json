@@ -4710,7 +4710,6 @@
   "widget.days.none": "Gün seçilmedi",
   "teamMemory.loadedSummary": "Kabul edilen {total} nottan {loaded} tanesi otomatik olarak yüklenir. Diğer notlar botlar tarafından aranabilir olmaya devam eder. Önce yüklenmeleri için temel kuralları sabitleyin.",
   "teamMemory.reload": "En son sürümü yeniden yükle",
-  "teamMemory.unsaved": "Kaydedilmemiş taslağınız: {text}",
   "teamMemory.loaded": "Yüklendi",
   "teamMemory.searchable": "Aranabilir",
   "teamMemory.history": "Önceki sürümler",

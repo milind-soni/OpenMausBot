@@ -3545,7 +3545,6 @@
   "teamMemory.source": "von {name}",
   "teamMemory.sourceQuote": "Quelle: „{quote}“",
   "teamMemory.title": "Gedächtnis der Abteilung {name}",
-  "teamMemory.unsaved": "Dein nicht gespeicherter Entwurf: {text}",
   "teamMemory.waiting": "Wartet auf dich",
   "teamMemory.you": "du",
   "teamSettings.general": "Allgemein",

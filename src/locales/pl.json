@@ -5923,7 +5923,6 @@
   "teamMemory.waiting": "Czeka na ciebie",
   "bot.soul.placeholder": "Kim jest ten bot i jakich zasad nigdy nie łamie. Zachowaj zwięzłość; procedurę krok po kroku umieść w umiejętności.",
   "teamMemory.reload": "Wczytaj najnowsze",
-  "teamMemory.unsaved": "Twoja niezapisana wersja robocza: {text}",
   "teamMemory.loaded": "Wczytane",
   "teamMemory.searchable": "Wyszukiwalne",
   "teamMemory.history": "Poprzednie wersje",

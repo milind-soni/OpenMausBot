@@ -5968,7 +5968,6 @@
   "teamMemory.waiting": "Ожидает вас",
   "bot.soul.placeholder": "Кто этот бот и правила, которые он никогда не нарушает. Пишите кратко; пошаговую процедуру поместите в навык.",
   "teamMemory.reload": "Загрузить последнюю версию",
-  "teamMemory.unsaved": "Ваш несохранённый черновик: {text}",
   "teamMemory.loaded": "Загружено",
   "teamMemory.searchable": "Доступно для поиска",
   "teamMemory.history": "Предыдущие версии",
