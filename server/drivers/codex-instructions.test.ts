@@ -275,6 +275,12 @@ describe("Codex instruction receipts", () => {
     expect(kept.resetSession).toBe(false);
     expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "inject", limit }));
 
+    const large = randomUUID();
+    const big = "x".repeat(CODEX_INJECTED_CHAR_LIMIT + 35_000);
+    await syncCodexInstructions(large, "native", big, "", false, request, false, true, { limit });
+    const carried = await syncCodexInstructions(large, "native", `${big}!`, "", true, request, false, true, { limit });
+    expect(carried.resetSession).toBe(false);
+
     const key = randomUUID();
     const rules = "x".repeat(120_000);
     await syncCodexInstructions(key, "native", rules, "", false, request, false, true, { limit });
