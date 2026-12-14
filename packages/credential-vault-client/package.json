@@ -2,7 +2,7 @@
   "name": "@openmausbot/credential-vault-client",
   "version": "0.0.0",
   "private": true,
-  "description": "Isolated client adapter for the proposed WonderWork credential resolver contract.",
+  "description": "Isolated client for the WonderWork credential resolver v1 contract.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

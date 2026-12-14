@@ -1,20 +1,25 @@
-export type CredentialType = string;
+import { randomUUID } from "node:crypto";
+
+export type CredentialType = "litellm";
 
 export type ResolvedCredential = {
   credentialType: CredentialType;
-  material: string;
-  expiresAt?: string;
+  secret: string;
+  baseUrl: string;
+  keyId: string;
+  updatedAt: number;
 };
 
 export type CredentialVaultErrorCode =
   | "invalid_request"
-  | "credential_missing"
-  | "credential_revoked"
-  | "credential_expired"
-  | "client_unauthorized"
-  | "user_unauthorized"
+  | "unsupported_credential_type"
+  | "credential_type_denied"
+  | "identity_collision"
+  | "identity_not_found"
+  | "principal_inactive"
+  | "key_not_found"
+  | "internal_error"
   | "service_authentication_invalid"
-  | "version_unsupported"
   | "malformed_response"
   | "timeout"
   | "service_unavailable"
@@ -38,7 +43,6 @@ export class CredentialVaultError extends Error {
 
 export type CredentialVaultAuthentication = {
   serviceToken(): string | Promise<string>;
-  endUserProof(): string | Promise<string>;
   tenantId(): string | Promise<string>;
   objectId(): string | Promise<string>;
 };
@@ -54,19 +58,19 @@ export interface CredentialVaultClient {
   resolve(credentialType: CredentialType): Promise<ResolvedCredential>;
 }
 
-const CONTRACT_VERSION = "v1";
 const RESOLVER_PATH = "/internal/v1/credentials/resolve";
 const DEFAULT_TIMEOUT_MS = 5_000;
 
 const ERROR_MESSAGES: Record<CredentialVaultErrorCode, string> = {
   invalid_request: "The credential resolution request is invalid.",
-  credential_missing: "The requested credential is missing.",
-  credential_revoked: "The requested credential has been revoked.",
-  credential_expired: "The requested credential has expired.",
-  client_unauthorized: "The client is not authorized to resolve this credential.",
-  user_unauthorized: "The end user is not authorized to resolve this credential.",
+  unsupported_credential_type: "The credential type is not supported.",
+  credential_type_denied: "The client is not authorized for this credential type.",
+  identity_collision: "The asserted identity has conflicting principal bindings.",
+  identity_not_found: "The asserted identity is not registered.",
+  principal_inactive: "The mapped principal is inactive.",
+  key_not_found: "The LiteLLM key was not found.",
+  internal_error: "The credential vault could not resolve the credential.",
   service_authentication_invalid: "Credential vault service authentication failed.",
-  version_unsupported: "The credential resolver contract version is unsupported.",
   malformed_response: "The credential vault returned a malformed response.",
   timeout: "The credential vault request timed out.",
   service_unavailable: "The credential vault is unavailable.",
@@ -96,6 +100,11 @@ function requiredString(value: string): string {
   return value;
 }
 
+function identityPart(value: string): string {
+  if (!value.trim() || value.length > 200) throw failure("invalid_request");
+  return value;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -108,31 +117,29 @@ function errorCode(payload: unknown): string | undefined {
 function responseError(status: number, payload: unknown): CredentialVaultError {
   const code = errorCode(payload);
   if (status === 401) return failure("service_authentication_invalid", status);
-  if (status === 403 && code === "client_unauthorized") return failure(code, status);
-  if (status === 403 && code === "user_unauthorized") return failure(code, status);
-  if (status === 404 && code === "credential_missing") return failure(code, status);
-  if (status === 410 && code === "credential_revoked") return failure(code, status);
-  if (status === 410 && code === "credential_expired") return failure(code, status);
-  if (status === 426 && code === "version_unsupported") return failure(code, status);
+  if (status === 400 && (code === "invalid_request" || code === "unsupported_credential_type")) return failure(code, status);
+  if (status === 403 && (code === "credential_type_denied" || code === "principal_inactive")) return failure(code, status);
+  if (status === 404 && (code === "identity_not_found" || code === "key_not_found")) return failure(code, status);
+  if (status === 409 && code === "identity_collision") return failure(code, status);
+  if (status === 500 && code === "internal_error") return failure(code, status);
   if (status === 503) return failure("service_unavailable", status);
   return failure("request_failed", status);
 }
 
 function resolvedCredential(payload: unknown, requestedType: CredentialType): ResolvedCredential {
-  if (!isRecord(payload) || payload.contractVersion !== CONTRACT_VERSION
-    || !isRecord(payload.credential)) {
-    throw failure("malformed_response");
-  }
-  const credential = payload.credential;
-  if (credential.credentialType !== requestedType || typeof credential.material !== "string"
-    || !credential.material || (credential.expiresAt !== undefined
-      && (typeof credential.expiresAt !== "string" || !Number.isFinite(Date.parse(credential.expiresAt))))) {
+  if (!isRecord(payload) || Object.keys(payload).length !== 5
+    || payload.credentialType !== requestedType || typeof payload.secret !== "string" || !payload.secret
+    || typeof payload.baseUrl !== "string" || !payload.baseUrl
+    || typeof payload.keyId !== "string" || !payload.keyId
+    || typeof payload.updatedAt !== "number" || !Number.isInteger(payload.updatedAt)) {
     throw failure("malformed_response");
   }
   return {
     credentialType: requestedType,
-    material: credential.material,
-    ...(credential.expiresAt === undefined ? {} : { expiresAt: credential.expiresAt }),
+    secret: payload.secret,
+    baseUrl: payload.baseUrl,
+    keyId: payload.keyId,
+    updatedAt: payload.updatedAt,
   };
 }
 
@@ -155,9 +162,8 @@ export function createCredentialVaultClient(options: CredentialVaultClientOption
     async resolve(credentialType) {
       requiredString(credentialType);
       try {
-        const [serviceToken, endUserProof, tenantId, objectId] = await Promise.all([
+        const [serviceToken, tenantId, objectId] = await Promise.all([
           options.authentication.serviceToken(),
-          options.authentication.endUserProof(),
           options.authentication.tenantId(),
           options.authentication.objectId(),
         ]);
@@ -167,9 +173,13 @@ export function createCredentialVaultClient(options: CredentialVaultClientOption
             accept: "application/json",
             "content-type": "application/json",
             authorization: `Bearer ${requiredString(serviceToken)}`,
-            "x-end-user-authorization": `Bearer ${requiredString(endUserProof)}`,
           },
-          body: JSON.stringify({ contractVersion: CONTRACT_VERSION, credentialType, tenantId: requiredString(tenantId), objectId: requiredString(objectId) }),
+          body: JSON.stringify({
+            requestId: randomUUID(),
+            credentialType,
+            tenantId: identityPart(tenantId),
+            objectId: identityPart(objectId),
+          }),
           cache: "no-store",
           redirect: "error",
           signal: AbortSignal.timeout(timeoutMs),
