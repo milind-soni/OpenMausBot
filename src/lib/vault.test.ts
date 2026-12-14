@@ -20,4 +20,24 @@ describe("a pasted .env file", () => {
       { name: "SPACED", value: "fake-3" },
     ]);
   });
+
+  it("drops a trailing comment after a quoted value, and keeps # inside quotes", () => {
+    expect(parseEnv([
+      'A="secret" # comment',
+      "B='sing # le' # comment",
+      'C=`back # tick` # comment',
+      'D="a\\nb" # comment',
+      "E=plain # comment",
+    ].join("\n"))).toEqual([
+      { name: "A", value: "secret" },
+      { name: "B", value: "sing # le" },
+      { name: "C", value: "back # tick" },
+      { name: "D", value: "a\nb" },
+      { name: "E", value: "plain" },
+    ]);
+  });
+
+  it("does not treat an unclosed quote with many backslashes as exponential to parse", () => {
+    expect(parseEnv(`A="${"\\".repeat(40)}`)).toEqual([{ name: "A", value: `"${"\\".repeat(40)}` }]);
+  });
 });
