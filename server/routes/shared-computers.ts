@@ -18,6 +18,8 @@ export function createSharedComputerRoutes(deps: {
   enabled: (auth: RequestAuth) => boolean;
   computers: SharedComputers;
   sessionLive: (id: string) => boolean;
+  /** Remove on a lent computer that is away ends the paired session it lent with, so it can't connect again by itself. */
+  endSession: (id: string) => void;
   environmentId: string;
   /** On a Cloud home every lent computer is the owner's, under this one name. */
   cloudHomeLender: string | null;
@@ -58,11 +60,14 @@ export function createSharedComputerRoutes(deps: {
     if (!deps.enabled(auth)) return json(res, 404, { error: `no route: ${method} ${path}` });
     if (!deps.sessionLive(auth.session.id)) return json(res, 401, { error: "Session ended" });
     // Devices' Remove for a computer that is away: the person's own, by any of their sessions, with no connector secret.
+    // The session it lent with ends too (never the one asking): otherwise its desktop, still lending, connects again.
     const forget = FORGET.exec(path);
     if (forget) {
       const outcome = deps.computers.forget(deps.principal(auth), forget[1]!);
       if (outcome === "online") return json(res, 409, { error: "This computer is online. Turn off lending on it instead." });
-      return outcome === "forgotten" ? json(res, 200, { ok: true }) : json(res, 404, { error: "not found" });
+      if (outcome === "unknown") return json(res, 404, { error: "not found" });
+      for (const session of outcome.sessions) if (session !== auth.session.id) deps.endSession(session);
+      return json(res, 200, { ok: true });
     }
     const secret = String(req.headers["x-omb-computer-secret"] ?? "");
     if (path === "/api/shared-computers/connect") {

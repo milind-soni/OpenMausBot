@@ -462,15 +462,19 @@ export class SharedComputers {
     if (changed) this.changed();
   }
   /** The person removes a computer they lent that is away: it is no longer listed, nor offered to their bots. One online
-   * now still lends; turning lending off on it is how that stops. */
-  forget(principal: string | null, id: string): "forgotten" | "online" | "unknown" {
+   * now still lends; turning lending off on it is how that stops. `sessions`: the paired sessions it lent with, which the
+   * caller ends, so a desktop that is merely asleep doesn't connect again on waking. */
+  forget(principal: string | null, id: string): { sessions: string[] } | "online" | "unknown" {
     if (!principal) return "unknown";
     const live = [...this.computers.entries()].filter(([, entry]) => entry.owner.person === principal && entry.registration.id === id);
     if (live.some(([, entry]) => this.online(entry))) return "online";
+    const recorded = this.lent?.list(principal).find(record => record.id === id)?.session;
+    const sessions = [...new Set([...live.map(([, entry]) => entry.owner.session), ...(recorded ? [recorded] : [])])];
     for (const [key, entry] of live) this.drop(key, entry, "This computer was removed. An in-flight action may have completed; inspect before retrying.");
     const forgotten = this.lent?.forget(principal, id) ?? false;
-    if (live.length || forgotten) this.changed();
-    return live.length || forgotten ? "forgotten" : "unknown";
+    if (!live.length && !forgotten) return "unknown";
+    this.changed();
+    return { sessions };
   }
   private drop(key: string, entry: Computer, why: string) {
     this.computers.delete(key); entry.wake?.(); this.links?.drop(key);

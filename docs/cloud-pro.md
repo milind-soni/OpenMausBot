@@ -883,8 +883,10 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   Remove in Devices or removing the server in the desktop app ends it), and
   that session's id. Never a folder name or path, a secret or anything a job
   carried; kept 90 days. Devices offers **Remove** for a lent computer that is
-  away (`POST /api/shared-computers/:id/forget`): it is forgotten at once. One
-  online still lends; turning lending off on it stops that.
+  away (`POST /api/shared-computers/:id/forget`): its record is forgotten and
+  the paired session it lent with ends, so a desktop that was only asleep
+  must pair again to lend again. One online still lends; turning lending off
+  on it stops that.
 - **What bots are told.** `list_shared_computers` lists online computers with
   their `device` ("PC", "Mac" or "computer"). When none is online it adds
   `offline` and a `say` sentence naming the computer, its kind and when it was

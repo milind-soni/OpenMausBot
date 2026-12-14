@@ -436,11 +436,18 @@ describe("owner partition (audit H1, H2)", () => {
     expect(broker.forget(null, computer.id)).toBe("unknown");
     await vi.advanceTimersByTimeAsync(40_001);
     expect(broker.known(alice.person)).toMatchObject([{ id: computer.id, online: false, lent: true }]);
-    expect(broker.forget(alice.person, computer.id)).toBe("forgotten");
+    // The session it lent with is named, for the caller to end: asleep, its desktop would otherwise connect again.
+    expect(broker.forget(alice.person, computer.id)).toEqual({ sessions: [alice.session] });
     expect(broker.known(alice.person)).toEqual([]);
     await expect(broker.poll(computer.id, alice.session, secret)).rejects.toMatchObject({ status: 403 });
     expect(broker.forget(alice.person, computer.id)).toBe("unknown");
     expect(new LentComputers(join(dir, "lent.json")).list(alice.person)).toEqual([]);
+    // After a restart only the record knows the session.
+    const again = registration({ computer: true });
+    broker.register(again, { session: "laptop", person: alice.person }, other);
+    const restarted = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
+    expect(restarted.forget(alice.person, again.id)).toEqual({ sessions: ["laptop"] });
+    restarted.close();
     broker.close();
     rmSync(dir, { recursive: true, force: true });
   });

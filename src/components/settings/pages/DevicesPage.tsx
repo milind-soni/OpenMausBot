@@ -1,7 +1,7 @@
 import { OfficeNetworkSection } from "../../devices/OfficeNetworkSection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Laptop, Loader2 } from "lucide-react";
-import { deviceGroup, privateNetwork, groupByKind, type Device, type DeviceAction, type DeviceGroup, type PrivateNetwork } from "@/lib/devices";
+import { deviceGroup, privateNetwork, groupByKind, removeSources, type Device, type DeviceAction, type DeviceGroup, type PrivateNetwork } from "@/lib/devices";
 import { productName } from "@/lib/brand";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
@@ -265,7 +265,7 @@ export function DevicesPage() {
         case "setup-again": await window.ogb?.serverInstall?.start(action.input); startAdding("server", device.id); return;
         case "uninstall": setUninstall({ device, placeId: action.placeId, running: false }); return;
         case "remove": {
-          const sources = device.kind === "phone" ? device.actions.flatMap((one) => (one.type === "remove" ? [one.source] : [])) : [action.source];
+          const sources = removeSources(device, action);
           for (const source of sources) {
             if (source.type === "place") await environments?.forget(source.id);
             else if (source.type === "phone" && !await c.act((bridge) => bridge.revoke(source.id))) { refresh(); return; }
