@@ -7,7 +7,7 @@ import { personKey } from "./person-key.ts";
 import type { SessionRegistry, SessionRecord } from "./sessions.ts";
 
 export const LITELLM_INSTANCE_ID = "litellm";
-export const LITELLM_BASE_URL = "https://litellm.musixmatch.com/v1";
+export const LITELLM_BASE_URL = "http://litellm.litellm.svc.cluster.local:4000/v1";
 const BROKER_PATH = "/internal/mausbot/litellm-key";
 const BROKER_AUDIENCE = "wonderwork-mausbot-litellm-broker";
 const TOKEN_TTL_SECONDS = 60;
@@ -26,7 +26,7 @@ export interface PersonalCredential {
   secret: string;
   baseUrl: string;
   keyId: string;
-  updatedAt: string;
+  updatedAt: number;
 }
 
 export class PersonalLiteLLMError extends Error {
@@ -98,7 +98,7 @@ const brokerResponseSchema = z.object({
   secret: z.string().min(1).max(16_384),
   baseUrl: z.string().url().max(2_048),
   keyId: z.string().min(1).max(200),
-  updatedAt: z.string().min(1).max(200),
+  updatedAt: z.number().int().nonnegative().finite(),
 }).strict();
 
 export async function readJsonLimited(response: Response, maxBytes: number, requireNoStore = false): Promise<unknown> {
@@ -212,7 +212,10 @@ export class WonderWorkLiteLLMBroker {
       let expected: URL;
       try { returned = new URL(parsed.data.baseUrl); expected = new URL(expectedBaseUrl); }
       catch { throw new PersonalLiteLLMError(502, "Personal credential service returned an invalid LiteLLM address."); }
-      if (returned.protocol !== "https:" || returned.username || returned.password || returned.search || returned.hash || returned.href.replace(/\/+$/, "") !== expected.href.replace(/\/+$/, "")) {
+      const returnedUrl = returned.href.replace(/\/+$/, "");
+      const expectedUrl = expected.href.replace(/\/+$/, "");
+      const allowedProtocol = returned.protocol === "https:" || (returned.protocol === "http:" && returnedUrl === LITELLM_BASE_URL);
+      if (!allowedProtocol || returned.username || returned.password || returned.search || returned.hash || returnedUrl !== expectedUrl) {
         throw new PersonalLiteLLMError(502, "Personal credential service returned an unexpected LiteLLM address.");
       }
       this.#audit?.({ requestId, person: principal.person, keyId: parsed.data.keyId, outcome: "resolved", status: 200 });

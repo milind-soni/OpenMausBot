@@ -1,6 +1,7 @@
 // The engine instances a fresh install starts with, and the ones an existing product fleet gains.
 // instanceConfigs (config.ts) copies every entry before it changes one.
 import type { InstanceConfigMap } from "./contracts.ts";
+import { LITELLM_BASE_URL } from "./personal-litellm.ts";
 
 export const OPENAI_API_INSTANCE = "openai";
 export const OPENROUTER_API_INSTANCE = "openrouter";
@@ -28,7 +29,7 @@ export const API_KEY_FLEET: InstanceConfigMap = {
 export const PERSONAL_LITELLM_FLEET: InstanceConfigMap = {
   [LITELLM_API_INSTANCE]: {
     driver: "openai-compat", displayName: "LiteLLM (personal)", access: "api",
-    config: { url: "https://litellm.musixmatch.com/v1", personalBroker: true },
+    config: { url: LITELLM_BASE_URL, personalBroker: true },
   },
 };
 

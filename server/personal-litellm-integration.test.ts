@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenAICompatDriver } from "./drivers/openai-compat.ts";
 import { personKey } from "./person-key.ts";
-import { configurePersonalLiteLLM, withPersonalRequest } from "./personal-litellm.ts";
+import { configurePersonalLiteLLM, LITELLM_BASE_URL, withPersonalRequest } from "./personal-litellm.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { recordEvents } from "./testing/events.ts";
 import { createActingPeople, HandedPeople, type ActingLine } from "./host/acting-person.ts";
@@ -26,7 +26,7 @@ function sessionsFixture() {
 
 async function instance() {
   return OpenAICompatDriver.create({ instanceId: "litellm", displayName: "LiteLLM", enabled: true, environment: {},
-    config: OpenAICompatDriver.decodeConfig({ url: "https://litellm.musixmatch.com/v1", personalBroker: true }) });
+    config: OpenAICompatDriver.decodeConfig({ url: LITELLM_BASE_URL, personalBroker: true }) });
 }
 
 beforeEach(() => {
@@ -44,13 +44,15 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     expect(people).toHaveLength(2);
     const completions: string[] = [];
+    const upstreamUrls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const address = String(url);
       if (address.includes("wonderwork.test")) {
         const body = JSON.parse(String(init?.body));
         const user = users.find((entry) => entry.tenantId === body.tenantId)!;
-        return Response.json({ secret: user.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ secret: user.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1_794_417_014 }, { headers: { "cache-control": "no-store" } });
       }
+      upstreamUrls.push(address);
       const key = String((init!.headers as Record<string, string>).authorization).slice(7);
       const user = users.find((entry) => entry.key === key)!;
       if (address.endsWith("/models")) return Response.json({ data: [{ id: user.model }] });
@@ -64,6 +66,8 @@ describe("personal LiteLLM", () => {
     await Promise.all(people.map((person, index) => engine.adapter.sendTurn({ threadId: `direct-${index}`, text: "hello", model: users[index]!.model, personal: { person } })));
     await Promise.all(recorders.map((recorder) => recorder.until((event) => event.type === "turn.completed")));
     expect(completions.sort()).toEqual(["fake-key-A", "fake-key-B"]);
+    expect(upstreamUrls.filter((url) => url.endsWith("/models"))).toEqual(Array(4).fill(`${LITELLM_BASE_URL}/models`));
+    expect(upstreamUrls.filter((url) => url.endsWith("/chat/completions"))).toEqual([`${LITELLM_BASE_URL}/chat/completions`, `${LITELLM_BASE_URL}/chat/completions`]);
     for (const recorder of recorders) recorder.stop();
     await engine.dispose();
   });
@@ -72,7 +76,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     const keys: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       keys.push(String((init!.headers as Record<string, string>).authorization));
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
@@ -91,7 +95,7 @@ describe("personal LiteLLM", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (String(url).includes("wonderwork.test")) {
         brokerCalls++;
-        return Response.json({ secret: brokerCalls === 1 ? "old-key" : "new-key", baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: String(brokerCalls) }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ secret: brokerCalls === 1 ? "old-key" : "new-key", baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: brokerCalls }, { headers: { "cache-control": "no-store" } });
       }
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
@@ -109,7 +113,7 @@ describe("personal LiteLLM", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (String(url).includes("wonderwork.test")) {
         brokerCalls++;
-        return Response.json({ secret: "revoked-key", baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ secret: "revoked-key", baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       }
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
@@ -143,7 +147,7 @@ describe("personal LiteLLM", () => {
     const audit: unknown[] = [];
     configurePersonalLiteLLM(sessions, (entry) => audit.push(entry));
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       return Response.json({ choices: [{ message: { content: "unexpected" } }] });
@@ -176,7 +180,7 @@ describe("personal LiteLLM", () => {
     });
     const keys: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       keys.push(String((init!.headers as Record<string, string>).authorization));
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
@@ -204,7 +208,7 @@ describe("personal LiteLLM", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (String(url).includes("wonderwork.test")) {
         brokerCalls++;
-        return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+        return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       }
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
@@ -229,7 +233,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let completionInit: RequestInit | undefined, completionCalls = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completionCalls++;
       completionInit = init;
@@ -246,7 +250,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       return Response.json({ choices: [{ message: { content: "unexpected" } }] });
@@ -261,7 +265,7 @@ describe("personal LiteLLM", () => {
     const { people } = sessionsFixture();
     let completions = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
-      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       if (completions === 1) return Response.json({ choices: [{ message: { content: `leaked ${users[0]!.key}` }, finish_reason: "stop" }] });
