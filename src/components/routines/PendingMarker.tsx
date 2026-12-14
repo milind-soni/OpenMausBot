@@ -7,8 +7,6 @@ import { PENDING_KINDS } from "../bot-panel/Pending";
 
 const STACK_PX = 22, HALF_PILL = 9;
 
-/** A bot's check-back or wait on the calendar at its time: a small read-only pill that opens the conversation it is in.
- * `top` comes from pendingTops, so ones close together don't cover each other. */
 export function PendingMarker({ item, bot, top, onOpen }: {
   item: PendingOnCalendar;
   bot: BotApartFromTurns;
@@ -20,7 +18,7 @@ export function PendingMarker({ item, bot, top, onOpen }: {
   return (
     <button type="button" data-calendar-pending={item.kind} aria-label={label} title={label}
       onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onOpen(item); }}
-      className="absolute right-1 z-[22] flex max-w-[calc(100%-8px)] items-center gap-1 rounded-full border border-dashed bg-panel px-1.5 py-0.5 text-[10px] font-medium text-ink shadow-sm hover:z-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="absolute right-1 z-[22] flex max-w-[calc(50%-4px)] items-center gap-1 rounded-full border border-dashed bg-panel px-1.5 py-0.5 text-[10px] font-medium text-ink shadow-sm hover:z-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       style={{ top, borderColor: color }}>
       <Icon size={10} className="shrink-0" style={{ color }} aria-hidden="true" />
       <span className="truncate">{item.text}</span>
@@ -28,8 +26,6 @@ export function PendingMarker({ item, bot, top, onOpen }: {
   );
 }
 
-/** Where each pill of one day (soonest first, as the server sends them) goes: centred on its time, but at least one pill
- * below the one before so they don't cover each other, and never above the day's top. */
 export function pendingTops(items: readonly PendingOnCalendar[], hourHeight: number): Map<PendingOnCalendar, number> {
   const tops = new Map<PendingOnCalendar, number>();
   let previous = -Infinity;
@@ -37,6 +33,12 @@ export function pendingTops(items: readonly PendingOnCalendar[], hourHeight: num
     const date = new Date(item.at);
     previous = Math.max(0, ((date.getHours() * 60 + date.getMinutes()) / 60) * hourHeight - HALF_PILL, previous + STACK_PX);
     tops.set(item, previous);
+  }
+  let lowest = 24 * hourHeight - 2 * HALF_PILL;
+  for (const item of [...items].reverse()) {
+    const top = Math.max(0, Math.min(tops.get(item)!, lowest));
+    tops.set(item, top);
+    lowest = top - STACK_PX;
   }
   return tops;
 }

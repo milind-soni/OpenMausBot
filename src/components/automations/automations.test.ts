@@ -709,9 +709,9 @@ describe("bots' check-backs and waits on the calendar", () => {
     { botId: "deleted-bot", kind: "checkBack", id: "c2", threadId: "gone", text: "Orphan note", at: at(18) },
     { botId: "bot-a", kind: "checkBack", id: "c3", threadId: "thread-a", text: "Next month", at: new Date(2026, 10, 20, 9).getTime() },
   ];
-  const show = (props: { botFilter?: string; department?: string } = {}) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(2026, 9, 14, 8, 0));
+  const show = (props: { botFilter?: string; department?: string; timers?: boolean; now?: number } = {}) => {
+    vi.useFakeTimers({ toFake: props.timers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"] });
+    vi.setSystemTime(props.now ?? new Date(2026, 9, 14, 8, 0).getTime());
     fixture.state.bots = [{ ...botA, color: "blue", section: "Social" }, { ...botB, color: "green", section: "Dev" }] as unknown as Bot[];
     fixture.state.routines = [];
     fixture.state.groups = [];
@@ -730,7 +730,6 @@ describe("bots' check-backs and waits on the calendar", () => {
     expect(check!.getAttribute("aria-label")).toMatch(/^Look at the build · Scout · Will check back 5:00\sPM$/);
     expect(wait!.dataset.calendarPending).toBe("wait");
     expect(wait!.getAttribute("aria-label")).toMatch(/^Wait for the deploy · Ledger · Waiting, until 5:05\sPM at the latest$/);
-    // Five minutes apart, so the later one sits below instead of covering the first.
     expect(parseFloat(wait!.style.top)).toBeGreaterThan(parseFloat(check!.style.top) + 15);
     expect(container.textContent).not.toContain("Orphan note");
   });
@@ -741,6 +740,27 @@ describe("bots' check-backs and waits on the calendar", () => {
     root!.unmount();
     container = show({ department: "Social" });
     await vi.waitFor(() => expect(pills(container).map((pill) => pill.textContent)).toEqual(["Look at the build"]));
+  });
+
+  it("says when the read fails, keeps the last good pills, and reads again on Try again", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.api.mockImplementation(async (path: unknown) => { if (path === "/api/pending") throw new Error("offline"); return {}; });
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(container.querySelector("[data-calendar-pending-error]")).not.toBeNull());
+    expect(pills(container)).toHaveLength(2);
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending.slice(1) } : {});
+    container.querySelector<HTMLButtonElement>("[data-calendar-pending-error] button")!.click();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(1));
+    expect(container.querySelector("[data-calendar-pending-error]")).toBeNull();
+  });
+
+  it("reads again once the soonest one's time has passed, with no turn in between", async () => {
+    const container = show({ timers: true, now: at(16, 59) });
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending.slice(1) } : {});
+    await vi.advanceTimersByTimeAsync(65_000);
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(1));
   });
 
   it("opens the conversation the item is in, without starting a new automation", async () => {

@@ -37,7 +37,6 @@ export function CalendarGrid({
   items: CalendarEventItem[];
   markers?: ResetMarker[];
   onDropOnReset?: (drop: ResetDrop, marker: ResetMarker) => void;
-  /** Bots' check-backs and waits, shown read-only at their time. */
   pending?: PendingOnCalendar[];
   onOpenPending?: (item: PendingOnCalendar) => void;
   bots: readonly BotApartFromTurns[];

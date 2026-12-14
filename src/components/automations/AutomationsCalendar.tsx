@@ -38,8 +38,10 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
   const [anchor, setAnchor] = useState(() => startOfDay(Date.now()));
   const [calls, setCalls] = useState<CalendarCall[]>([]);
   const [pending, setPending] = useState<PendingOnCalendar[]>([]);
+  const [pendingFailed, setPendingFailed] = useState(false);
+  const [pendingRead, setPendingRead] = useState(0);
+  const rereadPending = useCallback(() => setPendingRead((count) => count + 1), []);
   const showThreads = useShowThreads();
-  // A turn starting or ending is when a check-back or wait can be set, done or given up (the bot panel's Pending card keys on the same).
   const working = useStoreSelector((state) => state.bots.flatMap((bot) => (bot.tasks ?? []).filter((task) => task.busy || task.activity === "working").map((task) => task.threadId)).join());
   const [quick, setQuick] = useState<EventSeed | null>(null);
   const [editor, setEditor] = useState<EventSeed | null>(null);
@@ -62,11 +64,21 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
   useEffect(() => {
     if (routinesOnly) return;
     let current = true;
-    // A read in the background: if it fails, the pills of the last good read stay and the next turn tries again.
     api<{ items?: PendingOnCalendar[] }>("/api/pending", { background: true })
-      .then((body) => { if (current) setPending(body.items ?? []); }, () => undefined);
+      .then((body) => { if (current) { setPending(body.items ?? []); setPendingFailed(false); } }, () => { if (current) setPendingFailed(true); });
     return () => { current = false; };
-  }, [routinesOnly, working]);
+  }, [routinesOnly, working, pendingRead]);
+  const nextDue = pending.reduce((soonest, item) => (item.at > Date.now() && item.at < soonest ? item.at : soonest), Infinity);
+  useEffect(() => {
+    if (routinesOnly || nextDue === Infinity) return;
+    const timer = window.setTimeout(rereadPending, Math.min(nextDue - Date.now() + 5_000, 2 ** 31 - 1));
+    return () => window.clearTimeout(timer);
+  }, [nextDue, routinesOnly, rereadPending]);
+  useEffect(() => {
+    if (routinesOnly) return;
+    window.addEventListener("focus", rereadPending);
+    return () => window.removeEventListener("focus", rereadPending);
+  }, [routinesOnly, rereadPending]);
 
   const items = useMemo<CalendarEventItem[]>(() => {
     const botIds = new Set(bots.map((bot) => bot.id));
@@ -175,6 +187,10 @@ export function AutomationsCalendar({ botFilter, department = "all", selectedAut
           <button type="button" aria-pressed={days === 7} onClick={() => setDays(7)} className={segment(days === 7)}>{t("routines.view.week")}</button>
         </div>
         {error && <button type="button" onClick={() => setError("")} className="w-full text-left text-[12px] text-danger">{error}</button>}
+        {pendingFailed && <div role="alert" data-calendar-pending-error="" className="w-full text-[12px] text-danger">
+          {t("botPanel.pending.loadError")}{" "}
+          <button type="button" onClick={rereadPending} className="cursor-pointer text-accent-text hover:underline focus-visible:underline">{t("common.tryAgain")}</button>
+        </div>}
       </div>
       <div className="relative flex min-h-0 flex-1">
         {!liveSelected && <div className="hidden shrink-0 @min-[1040px]/routines:block"><CalendarSidebar bots={visibleBots} anchor={anchor} onSelectDate={selectDate} locale={activeLocale()} /></div>}

@@ -13,8 +13,14 @@ describe("pendingTops", () => {
     expect(tops[0]).toBe(0);
     expect(tops[1]).toBe(17 * 64 - 9);
     expect(tops[2]).toBe(tops[1]! + 22);
-    // 17:15 alone would sit 16px below "a", inside "b": it goes below "b" instead.
     expect(tops[3]).toBe(tops[2]! + 22);
     expect(tops[4]).toBe(19 * 64 - 9);
+  });
+
+  it("keeps the last pills of the day inside the day, still one pill apart", () => {
+    const items = [item("late", 23, 59), item("later", 23, 59)];
+    const [first, second] = items.map((one) => pendingTops(items, 64).get(one)!);
+    expect(second).toBe(24 * 64 - 18);
+    expect(first).toBe(second! - 22);
   });
 });
