@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { personKey } from "./person-key.ts";
 import {
-  LITELLM_BASE_URL, WonderWorkLiteLLMBroker, wonderWorkServiceToken,
+  LITELLM_BASE_URL, WONDERWORK_BROKER_BASE_URL, WonderWorkLiteLLMBroker, wonderWorkServiceToken,
 } from "./personal-litellm.ts";
 import { SessionRegistry } from "./sessions.ts";
 
@@ -27,7 +27,7 @@ function okJson(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
-  process.env.WONDERWORK_INTERNAL_URL = "https://wonderwork.example.test";
+  process.env.WONDERWORK_INTERNAL_URL = WONDERWORK_BROKER_BASE_URL;
   process.env.WONDERWORK_MAUSBOT_SERVICE_SECRET = "fixture-service-secret";
   process.env.OPENAI_COMPAT_API_KEY = "forbidden-shared-key";
 });
@@ -52,11 +52,14 @@ describe("WWMB PR15 contract", () => {
   it("accepts the exact live broker response and posts only verified ids", async () => {
     const { sessions, a } = fixture();
     let init: RequestInit | undefined;
-    const broker = new WonderWorkLiteLLMBroker(sessions, { now: () => 1_700_000_000_000, fetch: async (_url, request) => {
+    let address = "";
+    const broker = new WonderWorkLiteLLMBroker(sessions, { now: () => 1_700_000_000_000, fetch: async (url, request) => {
+      address = String(url);
       init = request;
       return okJson({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1_794_417_014 });
     } });
     await expect(broker.resolve({ person: a })).resolves.toEqual({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1_794_417_014 });
+    expect(address).toBe("http://wonderwork:8000/internal/mausbot/litellm-key");
     expect(init?.method).toBe("POST");
     expect(init?.redirect).toBe("error");
     expect(init?.headers).not.toHaveProperty("x-forwarded-for");
@@ -92,14 +95,44 @@ describe("WWMB PR15 contract", () => {
     await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 502, message: "Personal credential service returned an unexpected LiteLLM address." });
   });
 
-  it("rejects unsafe broker addresses and missing no-store", async () => {
+  it.each(["", "/", "///"])("normalizes the pinned broker trailing slash %j", async (suffix) => {
     const { sessions, a } = fixture();
-    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => okJson({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }) });
-    process.env.WONDERWORK_INTERNAL_URL = "http://wonderwork.example.test";
+    process.env.WONDERWORK_INTERNAL_URL = `${WONDERWORK_BROKER_BASE_URL}${suffix}`;
+    let address = "";
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async (url) => {
+      address = String(url);
+      return okJson({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 });
+    } });
+    await expect(broker.resolve({ person: a })).resolves.toMatchObject({ secret: KEY_A });
+    expect(address).toBe("http://wonderwork:8000/internal/mausbot/litellm-key");
+  });
+
+  it.each([
+    "http://evil.test:8000",
+    "http://wonderwork.evil.test:8000",
+    "http://wonderwork:8001",
+    "http://wonderwork:8443",
+    "http://wonderwork:8000/other",
+    "http://user:pass@wonderwork:8000",
+    "http://wonderwork:8000@evil.test",
+    "http://wonderwork:8000?key=secret",
+    "http://wonderwork:8000#fragment",
+    "https://wonderwork:8000",
+    "https://wonderwork:8443",
+    "https://wonderwork.example.test",
+  ])("rejects noncanonical broker address %s before any request", async (address) => {
+    const { sessions, a } = fixture();
+    process.env.WONDERWORK_INTERNAL_URL = address;
+    let called = false;
+    const broker = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => { called = true; return okJson({}); } });
     await expect(broker.resolve({ person: a })).rejects.toMatchObject({ status: 503 });
-    process.env.WONDERWORK_INTERNAL_URL = "https://wonderwork.example.test";
+    expect(called).toBe(false);
+  });
+
+  it("requires no-store on the exact HTTP broker response", async () => {
+    const { sessions, a } = fixture();
     const noStore = new WonderWorkLiteLLMBroker(sessions, { fetch: async () => Response.json({ secret: KEY_A, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }) });
-    await expect(noStore.resolve({ person: a })).rejects.toMatchObject({ status: 502 });
+    await expect(noStore.resolve({ person: a })).rejects.toMatchObject({ status: 502, message: "Personal credential service returned an unsafe cache policy." });
   });
 
   it("uses only the dedicated MausBot service secret", async () => {
