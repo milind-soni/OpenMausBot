@@ -75,13 +75,13 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "openmausbot.validateWonderworkBroker" -}}
 {{- if .Values.wonderworkBroker.enabled -}}
-{{- range $field := list "url" "serviceSecretName" "serviceSecretKey" -}}
+{{- range $field := list "url" "serviceSecretName" "serviceSecretKey" "caConfigMapName" "caConfigMapKey" -}}
 {{- if not (index $.Values.wonderworkBroker $field) -}}
 {{- fail (printf "wonderworkBroker.%s is required when wonderworkBroker.enabled is true" $field) -}}
 {{- end -}}
 {{- end -}}
-{{- if ne .Values.wonderworkBroker.url "http://wonderwork:8000" -}}
-{{- fail "wonderworkBroker.url must be exactly http://wonderwork:8000" -}}
+{{- if ne .Values.wonderworkBroker.url "https://wonderwork:8443" -}}
+{{- fail "wonderworkBroker.url must be exactly https://wonderwork:8443" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

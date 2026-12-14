@@ -39,12 +39,16 @@ emailOtp:
 wonderworkBroker:
   # -- Enable the WonderWork broker connection in the harness.
   enabled: false
-  # -- WonderWork in-cluster origin. Must be exactly http://wonderwork:8000.
+  # -- WonderWork in-cluster origin. Must be exactly https://wonderwork:8443.
   url: ""
   # -- Existing Secret containing the MausBot service credential.
   serviceSecretName: ""
   # -- Key in serviceSecretName containing the MausBot service credential.
   serviceSecretKey: ""
+  # -- Existing ConfigMap containing the public CA certificate for WonderWork.
+  caConfigMapName: ""
+  # -- Key in caConfigMapName containing the public CA certificate.
+  caConfigMapKey: ""
 
 # -- Number of turns that may run simultaneously. A 4 GiB harness limit
 # supports 5 concurrent turns (see docs/self-hosting.md).
