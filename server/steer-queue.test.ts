@@ -72,6 +72,20 @@ function fakeStore(bots: BotRecord[]): SteerStore & { messages: Message[] } {
 }
 
 describe("steer-queue module", () => {
+  it.each([true, false])("does not combine an app and a 20-message Chief batch (app first: %s)", (appFirst) => {
+    const bot = fakeBot(`chief-${appFirst}`, `chief-queue-${appFirst}`, false);
+    const store = fakeStore([bot]), trigger = { kind: "user" as const }, run = vi.fn();
+    const app = () => queueSteeredMessage(bot.id, bot.threadId, "app message", { trigger, fromApp: { slug: "app" } as never });
+    if (appFirst) app();
+    for (let i = 1; i <= 21; i += 1) queueSteeredMessage(bot.id, bot.threadId, `plain ${i}`, { trigger });
+    if (!appFirst) app();
+    for (let i = 0; i < 3; i += 1) drainSteeredMessages(store, run, undefined, () => true);
+    const prompts = run.mock.calls.map(call => call[2]);
+    expect(prompts[appFirst ? 0 : 2]).toBe("app message");
+    expect(prompts[appFirst ? 2 : 1]).toBe("plain 21");
+    expect(prompts[appFirst ? 1 : 0]).toContain("Message 20 of 20:\n\nplain 20");
+  });
+
   it("keeps readable citation prompts byte-for-byte through queue, hold, and drain", () => {
     const bot = fakeBot("bot-citation-queue", "thread-citation-queue", true);
     const store = fakeStore([bot]);

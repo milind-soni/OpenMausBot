@@ -228,11 +228,12 @@ export function drainSteeredMessages(
     if (bot.busy || isBlocked?.(entry.botId, threadId, entry.items[0])) continue;
     // isBlocked can re-enter this drain; if a nested drain took this entry, it is stale.
     if (queues.get(threadId) !== entry) continue;
-    const head = entry.items[0]!;
-    const classify = !head.peerAsk && !head.unattended && !head.relay && !head.fromApp && !head.via &&
-      (head.trigger?.kind === "user" || head.trigger?.kind === "owner") && chiefChat?.(bot, threadId);
-    const identity = (item: QueueEntry["items"][number]) => classify && (item.relay || item.fromApp ||
-      (item.trigger?.kind !== "user" && item.trigger?.kind !== "owner")) ? `${coalesceIdentity(item)}:separate` : coalesceIdentity(item);
+    const chiefInbox = chiefChat?.(bot, threadId);
+    const isPlain = (item: QueueEntry["items"][number]) => !item.peerAsk && !item.unattended && !item.relay && !item.fromApp && !item.via &&
+      (item.trigger?.kind === "user" || item.trigger?.kind === "owner");
+    const classify = chiefInbox && isPlain(entry.items[0]!);
+    const identity = (item: QueueEntry["items"][number]) => chiefInbox
+      ? `${coalesceIdentity(item)}:${isPlain(item) ? "plain" : "other"}` : coalesceIdentity(item);
     const group = drainCoalesceHead(entry.items, identity, (item) => item.queuedAt, classify ? 20 : undefined);
     const ids = group.map((item) => item.messageId);
     settleChatFollowups(ids, "dispatching");

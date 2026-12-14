@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1452,6 +1452,10 @@ it("drains twenty Chief chat messages together without stopping, losing, or dupl
   const chiefGate = join(f.session.info.dataDir, "chief-inbox-after-dispatch");
   const aGate = join(f.session.info.dataDir, "chief-inbox-job-a");
   const bGate = join(f.session.info.dataDir, "chief-inbox-job-b");
+  const chiefFolder = join(f.session.info.dataDir, "workspaces", f.chief.id);
+  mkdirSync(chiefFolder, { recursive: true });
+  writeFileSync(join(chiefFolder, "inventory-draft.txt"), "draft");
+  writeFileSync(join(chiefFolder, "inventory-reviewed.txt"), "reviewed");
   const chat = f.chief.activeTaskId;
   const send = (text: string, sendId: string, followUp?: "queue") => f.api(`/api/bots/${f.chief.id}/messages`, { text, threadId: chat, sendId, followUp });
   const visible = async () => (await f.messages(chat)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
@@ -1475,13 +1479,16 @@ it("drains twenty Chief chat messages together without stopping, losing, or dupl
       ], gateFile: chiefGate, reply: "Catalog started." },
       { key: "review-a", match: ["CATALOG_CHECK_READY"], reply: "Catalog complete." },
       { key: "rework-b", match: ["INVENTORY_UNREVIEWED_DRAFT"], steps: [
+        { tool: "attach_file", arguments: { path: "inventory-draft.txt" } },
         { arguments: { bot_ids: [f.specialist.id], message: "Verify the inventory anomalies against the final ledger", thread: "new", rework: true } },
       ], reply: "INVENTORY_CHIEF_DRAFT" },
-      { key: "review-b", match: ["INVENTORY_CHECK_READY"], reply: "Inventory complete." },
+      { key: "review-b", match: ["INVENTORY_CHECK_READY"], reply: "Inventory complete.",
+        steps: [{ tool: "attach_file", arguments: { path: "inventory-reviewed.txt" } }] },
     ] };
     f.plan[f.lead.id] = { reply: "CATALOG_CHECK_READY", gateFile: aGate, echoSteered: true };
     f.plan[f.specialist.id] = { script: [
       { key: "inventory-draft", match: ["Check last month's inventory, read-only"], reply: "INVENTORY_UNREVIEWED_DRAFT", gateFile: bGate, echoSteered: true },
+      { key: "inventory-amended", match: ["The requester added changes while you worked", "Inventory update: final ledger only"], reply: "INVENTORY_UNREVIEWED_DRAFT" },
       { key: "inventory-corrected", match: ["Verify the inventory anomalies against the final ledger"], reply: "INVENTORY_CHECK_READY" },
     ] };
     f.save();
@@ -1521,6 +1528,9 @@ it("drains twenty Chief chat messages together without stopping, losing, or dupl
     const results = await visible();
     const transcript = await f.messages(chat);
     expect(transcript.filter((line: any) => /INVENTORY_(UNREVIEWED|CHIEF)_DRAFT/.test(line.text ?? line.tool?.output ?? "")).map((line: any) => [line.kind, line.text, line.tool?.output, line.roomRequest])).toEqual([]);
+    const files = transcript.flatMap((line: any) => (line.attachments ?? []).map((file: any) => file.name));
+    expect(files).not.toContain("inventory-draft.txt");
+    expect(files.filter((name: string) => name === "inventory-reviewed.txt")).toHaveLength(1);
     expect(results.filter((line: string) => line === "Catalog complete.")).toHaveLength(1);
     expect(results.filter((line: string) => line === "Inventory complete.")).toHaveLength(1);
   } finally {

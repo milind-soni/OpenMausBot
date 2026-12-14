@@ -689,6 +689,37 @@ describe("RuntimeCoordinator: one answer to the same request from two teammates"
     return w.coordinator.node(id)!;
   };
 
+  it("continues an amended joiner without waiting for the previously shared answer", async () => {
+    const w = world(hold);
+    const joined = sharing(w);
+    try {
+      const first = send(w, chief, "join-original", undefined, builder, ASK).node;
+      const second = send(w, lead, "join-amended", undefined, builderForLead, ASKED_AGAIN).node;
+      w.coordinator.tick(); await flush();
+      expect(joined).toEqual([{ node: second.id, first: first.id }]);
+      expect(w.coordinator.amendAssignment(second.id, "Assume the move also includes the archive")).toBe(true);
+      await vi.waitFor(() => {
+        w.coordinator.tick();
+        expect(w.host.runs.find(run => run.node.id === second.id)?.text).toContain("Assume the move also includes the archive");
+      }, { timeout: 5_000 });
+      expect(w.coordinator.node(first.id)?.status).toBe("running");
+    } finally { w.coordinator.close(); }
+  });
+
+  it("does not share a result with another requester after a live update could have reached the first", async () => {
+    const w = world(hold);
+    const joined = sharing(w);
+    try {
+      const first = send(w, chief, "amend-first", undefined, builder, ASK).node;
+      w.coordinator.tick(); await flush();
+      expect(w.coordinator.isolateAmendment(first.id)).toBe(true);
+      const second = send(w, lead, "amend-second", undefined, builderForLead, ASKED_AGAIN).node;
+      w.coordinator.tick(); await flush();
+      expect(joined).toEqual([]);
+      expect(w.host.runs.filter(run => run.node.botId === builder.botId).map(run => run.node.id)).toEqual([first.id, second.id]);
+    } finally { w.coordinator.close(); }
+  });
+
   it("gives the second teammate the first one's answer while the bot works on it: one turn, one answer, both resumed", async () => {
     const w = world(hold);
     const joined = sharing(w);
@@ -2685,17 +2716,49 @@ it("continues the same assignment after it could not receive a live amendment", 
     w.coordinator.tick();
     await flush();
     expect(w.coordinator.amendAssignment(child.id, "Include returns")).toBe(true);
-    await w.host.release(child.id, { ok: true, text: "Unamended answer" });
+    await w.host.release(child.id, { ok: true, text: "Unamended answer", evidence: { okToolCalls: 0 } });
+    expect(w.coordinator.node(child.id)?.status).toBe("queued");
+    expect(w.coordinator.amendAssignment(child.id, "Exclude returns instead")).toBe(true);
     w.coordinator.tick();
     await flush();
     const turns = w.host.runs.filter(run => run.node.id === child.id);
     expect(turns).toHaveLength(2);
     expect(turns[1]?.composed.turn).toBe("continued");
-    expect(turns[1]?.text).toContain("Include returns");
+    expect(turns[1]?.text).toMatch(/"Include returns"\n"Exclude returns instead"/);
+    expect(turns[1]?.text.match(/"Include returns"/g)).toHaveLength(1);
     expect(w.host.reports.some(report => report.child.id === child.id)).toBe(false);
-    await w.host.release(child.id, { ok: true, text: "Included returns" });
+    expect(w.coordinator.amendAssignment(child.id, "Keep a count of exclusions")).toBe(true);
+    await w.host.release(child.id, { ok: true, text: "Interim", evidence: { okToolCalls: 0 } });
     w.coordinator.tick();
     await flush();
-    expect(w.host.reports.filter(report => report.child.id === child.id).map(report => report.child.result)).toEqual(["Included returns"]);
+    expect(w.host.runs.filter(run => run.node.id === child.id).at(-1)?.text).toContain("Keep a count of exclusions");
+    await w.host.release(child.id, { ok: true, text: "Counted exclusions" });
+    w.coordinator.tick();
+    await flush();
+    expect(w.host.reports.filter(report => report.child.id === child.id).map(report => report.child.result)).toEqual(["Counted exclusions"]);
   } finally { w.coordinator.close(); }
+});
+
+it("resumes the selected review after a restart instead of losing it behind unrelated work", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "runtime-chief-review-"));
+  try {
+    const before = world(() => "hold", {}, dir);
+    before.host.chiefs.add(chief.threadId);
+    const first = send(before, chief, "restart-review", undefined, builder, "Build catalog", { thread: "new" }).node;
+    send(before, chief, "restart-review", undefined, tester, "Check inventory", { thread: "new" });
+    ended(before, "restart-review");
+    before.coordinator.tick(); await flush();
+    await before.host.release(first.id, { ok: true, text: "CATALOG_PENDING_REVIEW" });
+    before.coordinator.tick(); await flush();
+    expect(before.host.runs.find(turn => turn.node.id === "restart-review")?.composed.returnedReportIds).toEqual([first.id]);
+    send(before, chief, "restart-review", undefined, { botId: "scout", threadId: "scout-work" }, "Unrelated forecast", { thread: "new" });
+    before.coordinator.close();
+    const after = world(() => "hold", {}, dir);
+    try {
+      after.coordinator.tick(); await flush();
+      const review = after.host.runs.find(turn => turn.node.id === "restart-review");
+      expect(review?.composed.returnedReportIds).toEqual([first.id]);
+      expect(review?.text).toContain("CATALOG_PENDING_REVIEW");
+    } finally { after.coordinator.close(); }
+  } finally { await removeTempDir(dir); }
 });

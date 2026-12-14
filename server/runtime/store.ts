@@ -90,6 +90,7 @@ const assignmentSchema = z.object({
   independent: z.literal(true).optional(),
   amendments: z.array(z.string()).optional(),
   pendingAmendments: z.array(z.string()).optional(),
+  unshareableAmendment: z.literal(true).optional(),
   version: z.literal(1),
 });
 

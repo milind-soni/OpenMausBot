@@ -189,6 +189,7 @@ export interface Assignment {
   independent?: true;
   amendments?: string[];
   pendingAmendments?: string[];
+  unshareableAmendment?: true;
   version: 1;
 }
 

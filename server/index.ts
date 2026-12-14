@@ -2313,6 +2313,7 @@ function activeChiefReview(threadId: string) {
 function decideChiefReview(event: Extract<RuntimeEvent, { type: "turn.completed" }>, review: ChiefReview) {
   const root = coordinator.node(review.rootId);
   const stopped = personStops.stopped(event.threadId, event.turnId);
+  if (event.ok && root && !root.groupId) signInSettle.verified(root.botId, root.threadId);
   const continues = Boolean(root && !stopped && (parkedSeats.has(root.id) || computerParks.has(review.generation)
     || turnStops.read(event.threadId, event.turnId)?.handoffPath || directCoordinationCards(root).length));
   return { accepted: Boolean(root && !stopped && !continues && !root.reviewDeferred && event.ok && event.stopReason !== "interrupted"),
@@ -3890,7 +3891,7 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   answerLive: async (threadId, requestId, text) => await answerRequest(threadId, botForThread(store.botByThread(threadId)?.id ?? "", threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", settleSignIns: (node) => signInSettle.answeredElsewhere(node),
   keptPrivate: (node, requester) => keptPrivate({ child: teamHost.privateTo(node.threadId), parent: teamHost.privateTo(requester.threadId) }),
   steer: async (threadId, text) => canSteerThread(threadId) ? steerThread(threadId, text).catch(() => "indeterminate" as const) : "refused",
-  amendAssignment: (id, text) => coordinator.amendAssignment(id, text), mayReach: outsideLineage.mayReach, answeredByBot: (id) => coordinator.answeredByBot(id), recordBotAnswer: (id, botId) => coordinator.recordBotAnswer(id, botId), farSide: (threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) || linkLimits.held(threadId) !== null, levelOf: (botId, threadId) => roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) });
+  amendAssignment: (id, text) => coordinator.amendAssignment(id, text), isolateAmendment: id => coordinator.isolateAmendment(id), mayReach: outsideLineage.mayReach, answeredByBot: (id) => coordinator.answeredByBot(id), recordBotAnswer: (id, botId) => coordinator.recordBotAnswer(id, botId), farSide: (threadId) => cloudGuestDriven(threadId) || botApiThread(threadId) || linkLimits.held(threadId) !== null, levelOf: (botId, threadId) => roomTurnLevels.forRequest(threadId, botId, () => sourceApprovalMode(botId, threadId)) });
 const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
 const validateModelProposal = (selection: ModelSelection, current?: BotRecord): string | null => {
@@ -3972,8 +3973,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
       if (store.messagesFor(parent.threadId).some(m => m.roomRequest?.id === child.id && m.roomRequest.phase === "result")) return;
       const problem = roomHandoffProblem(child, parent);
       const source = store.bot(parent.botId), owner = directRequestOwners.get(parent.threadId);
-      const chiefPrivate = child.independent === true && child.reply === "resume" && child.mode === "work"
-        && !parent.groupId && !parent.parentId && parent.origin?.kind === "user" && chiefLevel(source);
+      const chiefPrivate = independentChiefResult(child, parent);
       const answer = problem || !source || chiefPrivate ? null
         : taggedAnswerRow(child, parent, bot, (botId) => taggedTeammates(parent.text, personalReach.peers(store.bots, source, parent.threadId)).some((one) => one.id === botId),
           owner && !owner.stopped && owner.generations.has(parent.id) ? owner.messageId : undefined);
@@ -9484,13 +9484,19 @@ type GroupTurnOrchestration = {
   goalRunId?: string;
 };
 
+function independentChiefResult(child: HandoffView, parent: HandoffView): boolean {
+  return child.independent === true && child.reply === "resume" && child.mode === "work"
+    && !parent.groupId && !parent.parentId && parent.origin?.kind === "user" && chiefLevel(store.bot(parent.botId));
+}
+
 function teammateReportContext(requestId: string, readerBotId?: string): string {
   const node = coordinator.node(requestId);
   const parent = node?.parentId ? coordinator.node(node.parentId) : undefined;
   const reader = parent && readerBotId ? { ...parent, botId: readerBotId } : parent;
   const bot = node && (isRemoteBotId(node.botId) ? remoteHandoff.reportName(node, parent, readerBotId) : store.bot(node.botId)?.name);
   if (!node || !reader || (isRemoteBotId(node.botId) ? !bot : roomHandoffProblem(node, reader))) return "[Teammate result withheld or no longer retained]";
-  return `${reportNote(bot ?? "Teammate")}\n${JSON.stringify({ bot, task: escapeNotes(node.text), status: node.status, result: escapeNotes(node.result) })}`;
+  const result = parent && independentChiefResult(node, parent) ? undefined : escapeNotes(node.result);
+  return `${reportNote(bot ?? "Teammate")}\n${JSON.stringify({ bot, task: escapeNotes(node.text), status: node.status, result })}`;
 }
 
 const roomTranscript = createRoomTranscript({ store, teammateReportContext });
@@ -13121,11 +13127,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const requestedName = typeof body.name === "string" ? body.name : undefined;
         try {
           const vm = await attachmentVmForTurn(internalCapability), level = () => roomTurnLevels.forRequest(threadId, internalCapability.botId, () => sourceApprovalMode(internalCapability.botId, threadId)), outsideReach = outsideReachGate(() => !cloudGuestDriven(threadId) && !botApiThread(threadId) && (linkLimits.held(threadId)?.level(level(), "attach_file") ?? level()) === "full", () => botBox.enabled() || botBox.refusing());
+          const heldForReview = activeChiefReview(threadId)?.generation === internalCapability.generation;
           const outcome = await attachForTurn(internalCapability, MAX_ATTACHED_FILES_PER_TURN, {
-            save: () => saveTurnFile(internalCapability, from.id, vm, requestedPath, requestedName, Boolean(internalCapability.roomHandoffId), outsideReach),
+            save: () => saveTurnFile(internalCapability, from.id, vm, requestedPath, requestedName, !heldForReview && Boolean(internalCapability.roomHandoffId), outsideReach),
             stillLive: () => internalCapabilityIsActive({ ...internalCapability, ...(vm ? { localVmTarget: vm } : {}) }) &&
               connectorThread(from.id, threadId) !== null && outsideReach.holds(),
-            publish: (saved) => { if (saved.fresh === undefined && mediaCards.shows(threadId, liveTurnByThread.get(threadId), saved.attachment.kind === "audio" ? undefined : saved.attachment.source)) return deleteAttachment(saved.attachment.path); store.appendMessage(threadId, attachedFileLine(saved.attachment, liveTurnByThread.get(threadId),
+            publish: (saved) => {
+              if (heldForReview) {
+                const key = turnAttachmentKey(threadId, liveTurnByThread.get(threadId));
+                turnAttachmentsByTurn.set(key, [...turnAttachmentsByTurn.get(key) ?? [], saved.attachment]);
+                return;
+              }
+              if (saved.fresh === undefined && mediaCards.shows(threadId, liveTurnByThread.get(threadId), saved.attachment.kind === "audio" ? undefined : saved.attachment.source)) return deleteAttachment(saved.attachment.path); store.appendMessage(threadId, attachedFileLine(saved.attachment, liveTurnByThread.get(threadId),
               source.group ? { botId: from.id, name: from.name, color: from.color } : undefined)); handoffFiles.attached(internalCapability.roomHandoffId, saved.attachment, saved.bytes); },
             discard: (saved) => saved.fresh === undefined ? deleteAttachment(saved.attachment.path) : handoffFiles.drop(saved.fresh ? [saved.attachment.path] : []),
           });
@@ -13139,7 +13152,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const label = saved.attachment.kind === "file"
             ? saved.attachment.name
             : (requestedName?.trim() || requestedPath.split(/[\\/]/).at(-1) || "image");
-          return json(res, 200, { ok: true, name: label, bytes: saved.bytes });
+          return json(res, 200, { ok: true, name: label, bytes: saved.bytes, ...(heldForReview ? { heldForReview: true } : {}) });
         } catch (error) {
           const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 500;
           const message = status === 404

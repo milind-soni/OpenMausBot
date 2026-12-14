@@ -357,8 +357,20 @@ export class RuntimeCoordinator implements Coordinator {
     if (amendments.at(-1) === amendment) return true;
     if (amendments.length >= 20 || amendments.reduce((total, entry) => total + entry.length, amendment.length) > 12_000) return false;
     if (row.status === "running") row.pendingAmendments = [...row.pendingAmendments ?? [], amendment];
-    else row.amendments = [...amendments, amendment];
+    else {
+      row.amendments = [...amendments, amendment];
+      delete row.pendingAmendments;
+    }
+    row.unshareableAmendment = true;
     this.store.update({ ...row, lastActivityAt: this.now() });
+    return true;
+  }
+
+  isolateAmendment(id: string): boolean {
+    this.ready();
+    const row = this.store.get(id);
+    if (!row?.parentId || row.status !== "running") return false;
+    if (!row.unshareableAmendment) this.store.update({ ...row, unshareableAmendment: true });
     return true;
   }
 
@@ -819,13 +831,13 @@ export class RuntimeCoordinator implements Coordinator {
    * still to be answered in this one's conversation could only go on after it: neither is joined. */
   private answeredElsewhere(a: Assignment): Assignment | undefined {
     const share = this.host.shareAnswer;
-    if (!share || !a.parentId || a.mode === "notify" || a.rework || a.amendments?.length || a.assignee.destination.groupId !== undefined) return undefined;
+    if (!share || !a.parentId || a.mode === "notify" || a.rework || a.unshareableAmendment || a.amendments?.length || a.pendingAmendments?.length || a.assignee.destination.groupId !== undefined) return undefined;
     const mine = this.project(a);
     // In the order they were asked, each still open when this one was asked.
     const rows = this.store.all({ openSince: a.createdAt });
     const at = rows.findIndex(o => o.id === a.id);
     return rows.slice(0, Math.max(at, 0))
-      .filter(o => o.parentId !== undefined && o.parentId !== a.parentId && !o.rework && !o.amendments?.length && o.mode === a.mode
+      .filter(o => o.parentId !== undefined && o.parentId !== a.parentId && !o.rework && !o.unshareableAmendment && !o.amendments?.length && !o.pendingAmendments?.length && o.mode === a.mode
         && o.level === a.level && o.doneWhen === a.doneWhen
         && o.assignee.botId === a.assignee.botId && o.assignee.destination.groupId === undefined
         && (o.status === "completed" || (!isTerminal(o) && o.assignee.destination.threadId !== a.assignee.destination.threadId))
@@ -842,7 +854,10 @@ export class RuntimeCoordinator implements Coordinator {
     for (;;) {
       if (signal.aborted) return { kind: "failed", outcome: "stopped", text: "" };
       const first = this.store.get(firstId);
-      if (first?.amendments?.length) return undefined;
+      if (this.store.get(a.id)?.pendingAmendments?.length) {
+        return { kind: "continue", text: "", note: "Do this assignment with the changes below instead of waiting on the other assignment." };
+      }
+      if (first?.unshareableAmendment || first?.amendments?.length || first?.pendingAmendments?.length) return undefined;
       if (first?.status === "completed") return { kind: "completed", text: `${JOINED_NOTE}\n${first.result.replace(`${JOINED_NOTE}\n`, "")}` };
       if (!first || isTerminal(first)) return undefined;
       this.runtime.progress(a.id);

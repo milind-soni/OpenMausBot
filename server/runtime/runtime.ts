@@ -148,9 +148,9 @@ export class Runtime {
         const carried = n.carrying ?? [];
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
-        const outward = handedOut ? [] : this.outwardOf(n);
-        if (handedOut) {
-          delete n.reviewingReports; delete n.reviewDeferred;
+        const outward = handedOut && !n.reviewingReports ? [] : this.outwardOf(n);
+        if (handedOut && !outward.length) {
+          if (n.reviewDeferred) { delete n.reviewingReports; delete n.reviewDeferred; }
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
@@ -295,7 +295,7 @@ export class Runtime {
     this.store.transaction(() => {
       this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
       if (root) {
-        const defersReview = root.id === parent?.id && root.reviewingReports && node.reply !== "none";
+        const defersReview = root.id === parent?.id && root.reviewingReports && node.rework && node.reply !== "none";
         if (defersReview) root.reviewDeferred = true;
         if (root.budgets && !sameCall) root.budgets.requests += 1;
         if (defersReview || root.budgets && !sameCall) this.store.update(root);
@@ -629,14 +629,17 @@ export class Runtime {
     if (!this.lastThrew && problem) { this.settle(n, "failed", "refused", problem); return; }
     if (result.evidence) n.evidence = result.evidence;
     const root = n.parentId ? this.store.get(n.rootId) : n;
-    if (n.pendingAmendments?.length && result.kind === "completed") {
+    const amendmentContinuation = Boolean(n.pendingAmendments?.length && result.kind === "completed");
+    if (amendmentContinuation && result.kind === "completed") {
       result = { kind: "continue", text: "", note: "The requester added changes while you worked. Continue this same assignment; apply the amendments below without repeating work or outward actions already done.", ...(result.evidence ? { evidence: result.evidence } : {}) };
     }
     if (result.kind === "continue") {
       // The count comes from events because dispatch deletes n.continuation.
       n.result = clip(result.text, RESULT_MAX);
-      n.guard = nextGuard(n.guard, result.evidence);
-      const stop = loopStop(n.guard, result.text);
+      const guard = amendmentContinuation ? undefined : nextGuard(n.guard, result.evidence);
+      if (guard) n.guard = guard;
+      else delete n.guard;
+      const stop = guard ? loopStop(guard, result.text) : undefined;
       if (stop) {
         this.store.update(n, { kind: "stalled", at: now, detail: `no progress: ${stop.reason}` });
         this.settle(n, "failed", "stalled", stop.detail);
@@ -951,7 +954,7 @@ export class Runtime {
   private nothingToAnswer(n: Assignment): boolean {
     if (n.requester.kind !== "person" && n.requester.kind !== "bot_turn") return false;
     const work = awaited(this.store.children(n.id));
-    if (reviewsIndependently(n, work)) return readyReviews(work).length === 0;
+    if (reviewsIndependently(n, work)) return !n.reviewingReports?.length && readyReviews(work).length === 0;
     const news = settledSince(this.store, n);
     return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
   }
@@ -964,7 +967,7 @@ export class Runtime {
     const parked = new Set(kids.filter(asking).map(c => c.id));
     if (parked.size && this.store.inbox({ threadId: n.assignee.destination.threadId }, true)
       .some(i => i.kind === "needs_input" && parked.has(i.assignmentId))) return "asked";
-    if (reviewsIndependently(n, kids) && readyReviews(kids).length) return "review";
+    if (reviewsIndependently(n, kids) && (n.reviewingReports?.length || readyReviews(kids).length)) return "review";
     return undefined;
   }
 

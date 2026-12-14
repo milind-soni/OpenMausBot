@@ -70,7 +70,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === false) return "refused"; steered.push({ threadId, text }); return "steered"; },
-    amendAssignment: () => true,
+    amendAssignment: () => true, isolateAmendment: () => true,
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
     recordBotAnswer: (id, botId) => { recorded.push({ id, botId }); },
@@ -245,7 +245,7 @@ describe("below Full access a question asked with an ask tool", () => {
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
-      steer: async () => "refused", amendAssignment: () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
+      steer: async () => "refused", amendAssignment: () => false, isolateAmendment: () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
       recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "full",
     });
     expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();

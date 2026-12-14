@@ -43,6 +43,7 @@ export interface QuestionRoutingDeps {
    * its engine cannot take it now. */
   steer(threadId: string, text: string): Promise<SteerOutcome>;
   amendAssignment(id: string, text: string): boolean;
+  isolateAmendment(id: string): boolean;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -219,6 +220,10 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     const { sender, target, message } = input;
     if (running && !input.lends) deps.handedInUnproven(running.threadId);
     if (!running) return undefined;
+    if (input.chiefFollowup && !deps.isolateAmendment(running.id)) {
+      return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: running.threadId, requestId: running.id,
+        detail: "The assignment is no longer running. No update or new assignment was sent." });
+    }
     const delivery = await deps.steer(running.threadId, composeAddition(running.id, sender.name, message,
       running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
     if (delivery !== "steered") {
