@@ -177,6 +177,10 @@ function isOpenRouterUrl(url: string): boolean {
 }
 
 const isClaudeModel = (model: string) => /^anthropic\//iu.test(model);
+/** A Claude model has no chat template, so a gateway on this network (LiteLLM, say) that passes template options on to
+ * Bedrock or Anthropic gets the request refused for its unknown field. Matches `claude-…`, `anthropic/claude-…` and
+ * Bedrock's `us.anthropic.claude-…`, but not an open model distilled from Claude (`Qwen3-14B-Claude-…`). */
+const hasNoChatTemplate = (model: string) => /(?:^|[/.:])claude[-_.]/iu.test(model);
 
 /** OpenRouter caches a Claude prompt only when asked; `session_id` keeps one thread on the provider that holds its cache.
  * https://openrouter.ai/docs/features/prompt-caching */
@@ -491,7 +495,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           ? { provider: { order: [config.provider], allow_fallbacks: false } }
           : {}),
         ...(isOpenRouterUrl(config.url) && isClaudeModel(model) ? openRouterPromptCache(threadId) : {}),
-        ...(onThisNetwork(config.url) ? { chat_template_kwargs: KEEP_EARLIER_THINKING } : {}),
+        ...(onThisNetwork(config.url) && !hasNoChatTemplate(model) ? { chat_template_kwargs: KEEP_EARLIER_THINKING } : {}),
       }),
       httpErrorLabel: "upstream",
       missingKeyError: missingKey,
