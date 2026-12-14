@@ -205,6 +205,39 @@ describe("runScript", () => {
     expect(Date.now() - started).toBeLessThan(9_000);
   });
 
+  it("bounds an app call's toolkit lookup by the call's own timeoutMs, so stalled discovery cannot hold the run", async () => {
+    const stalledDiscovery = tools({
+      toolkits: () => new Promise<readonly string[]>(() => {}),
+    });
+    const outcome = await run(`
+      let stalled = "";
+      try { await tools.app("github", "GITHUB_X", {}, null, { timeoutMs: 100 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: stalledDiscovery, timeoutMs: 2_000 });
+    expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
+  });
+
+  it("never dispatches an app call whose toolkit lookup only answered after the call's deadline", async () => {
+    let reached = 0;
+    const lateDiscovery = tools({
+      toolkits: () => new Promise<readonly string[]>((resolve) => setTimeout(() => resolve(["github"]), 300)),
+      app: () => {
+        reached++;
+        return Promise.resolve({ app: "github" });
+      },
+    });
+    const outcome = await run(`
+      let stalled = "";
+      try { await tools.app("github", "GITHUB_X", {}, null, { timeoutMs: 100 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: lateDiscovery, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(reached, "the call's deadline had passed when discovery answered, so its host was never called").toBe(0);
+  });
+
   it("keeps bounded, redacted tool-call diagnostics on a hard timeout, and the run's limit still bounds a call's timeoutMs", async () => {
     const never = tools({
       fetch: ({ url }) => url.endsWith("/slow")

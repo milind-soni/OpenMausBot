@@ -126,12 +126,17 @@ export function callRefusal(uses: ReadonlySet<string>, call: Pick<WorkerCall, "t
 async function runCall(tools: ScriptTools, call: WorkerCall, signal: AbortSignal, deadline: CallDeadline | undefined, uses: ReadonlySet<string>, toolkits: () => Promise<readonly string[]>): Promise<unknown> {
   const input = (call.input ?? {}) as Record<string, unknown>;
   if (call.tool === "app") {
-    const known = await toolkits().catch((error: unknown) => {
-      throw new Error(`Could not tell which app ${String(input.tool)} belongs to: ${error instanceof Error ? error.message : String(error)}`);
-    });
-    const refused = callRefusal(uses, call, known);
-    if (refused) throw new Error(refused);
-    const run = (limit: AbortSignal) => tools.app({ ...(input as AppInput), signal: limit });
+    const run = async (limit: AbortSignal) => {
+      /* Discovery is the call's own wait: it sits inside the deadline so a stalled read can't hold the run, and a
+       * read that outlives the deadline never reaches the app's host. */
+      const known = await toolkits().catch((error: unknown) => {
+        throw new Error(`Could not tell which app ${String(input.tool)} belongs to: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      const refused = callRefusal(uses, call, known);
+      if (refused) throw new Error(refused);
+      limit.throwIfAborted();
+      return tools.app({ ...(input as AppInput), signal: limit });
+    };
     return deadline ? deadlineRun(deadline, run) : run(signal);
   }
   if (call.tool === "shell") return tools.shell({ ...(input as { command: string; cwd?: string; where?: "vm" }), signal });
@@ -228,6 +233,14 @@ function callQueue(input: ScriptInput, worker: Worker, signal: AbortSignal) {
       queued.push(entry);
       next();
     },
+    /** The run ended: queued calls drop their deadline listeners and payloads, so nothing still queued keeps the
+     *  run reachable through a far-future timeout signal. */
+    drain() {
+      for (const entry of queued) {
+        if (entry.deadline && entry.expire) entry.deadline.own.removeEventListener("abort", entry.expire);
+      }
+      queued.length = 0;
+    },
     /** What the program's calls were doing when the run's own limit hit, bounded to a few lines. */
     diagnostics(): string | undefined {
       if (finished === 0 && pending.size === 0) return undefined;
@@ -294,6 +307,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
   let worker: Worker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopWatching = () => {};
+  let drainQueue: () => void = () => {};
   try {
     return await new Promise<ScriptOutcome>((resolve) => {
       let describe: () => string | undefined = () => undefined;
@@ -308,6 +322,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
         stopWatching = watchMemory(running, () => resolve({ ok: false, error: TOO_MUCH_MEMORY }));
         const queue = callQueue(input, running, abort.signal);
         describe = queue.diagnostics;
+        drainQueue = queue.drain;
         running.on("message", (message: WorkerCall | WorkerEnd) => ("end" in message ? resolve(outcomeOf(message, timeoutMs)) : queue.call(message)));
         running.on("error", (error: Error & { code?: string }) => resolve({ ok: false, error: error.code === "ERR_WORKER_OUT_OF_MEMORY" ? TOO_MUCH_MEMORY : `The script could not run: ${error.message}` }));
         running.on("exit", () => resolve({ ok: false, error: "The script could not run: its thread stopped." }));
@@ -320,6 +335,7 @@ export async function runScript(input: ScriptInput): Promise<ScriptOutcome> {
     clearTimeout(timer);
     stopWatching();
     abort.abort();
+    drainQueue();
     void worker?.terminate();
     // Whatever happened, the turn goes to the next one waiting.
     release();
