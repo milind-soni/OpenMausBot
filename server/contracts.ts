@@ -123,6 +123,11 @@ export type InstanceConfigMap = Record<InstanceId, InstanceConfig>;
 export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavailable";
 
 // Sessions start implicitly on the first turn; resumeCursor carries the provider-native continuation (e.g. a Claude session id).
+/** Server-only acting-person proof. Never add this to shared wire, message, SSE or renderer state. */
+export interface PersonalRequestContext {
+  person: string;
+}
+
 export interface SendTurnInput {
   threadId: ThreadId;
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */
@@ -151,6 +156,7 @@ export interface SendTurnInput {
   /** Video clips for this user turn only, sent as they are; set only for a driver with `capabilities.nativeVideoBytes`. */
   videos?: TurnVideoInput[];
   model?: string;
+  personal?: PersonalRequestContext;
   effort?: EffortLevel;
   variant?: string;
   resumeCursor?: unknown;
@@ -608,6 +614,7 @@ export interface TextGenerationUsage {
 
 export interface TextGenerationOptions {
   signal?: AbortSignal;
+  personal?: PersonalRequestContext;
   /** Optional conversation thread identifier for one-shot calls tied to a thread (e.g. compaction summaries). */
   threadId?: string;
   onUsage?: (usage: TextGenerationUsage) => void;
@@ -640,6 +647,9 @@ export interface ProviderInstance {
   readonly displayName: string | undefined;
   readonly enabled: boolean;
   readonly models: ModelCatalog;
+  /** Personal credentials and catalogs are resolved for this caller only; nothing is stored on the instance. */
+  readonly personalBroker?: true;
+  readonly modelsFor?: (context: PersonalRequestContext) => Promise<ModelCatalog>;
   /** An unmanaged OpenRouter connection, where upkeep can name a model from this account's catalog. */
   readonly openRouter?: true;
   /** True while the catalog is the driver's fixed list or a failed read's leftover, not a list the engine gave. */

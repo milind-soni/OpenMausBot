@@ -1,6 +1,7 @@
 // Transcript-replay driver for OpenRouter, Groq, Together, llama.cpp, and
 // other endpoints that speak the OpenAI chat-completions contract.
-import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
+import { titleCaseModelId, type ModelCatalog, type PersonalRequestContext, type ProviderDriver } from "../contracts.ts";
+import { currentPersonalRequest, LITELLM_BASE_URL, personalLiteLLMBroker, personalModelSelectionError, readJsonLimited } from "../personal-litellm.ts";
 import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { isGlmOrigin } from "../../shared/glm-provider.ts";
@@ -118,6 +119,8 @@ export interface OpenAICompatConfig {
   /** The server serves a local model from an address that is not on this machine or network: a tunnel, a VPN
    * hostname or a reverse proxy in front of Ollama, LM Studio or llama.cpp. Local-model turn handling applies. */
   local?: boolean;
+  /** WonderWork is the only key store; every catalog and upstream call resolves the acting person's key. */
+  personalBroker?: true;
 }
 
 /** Whether a turn on this server gets local-model handling: text-form tool-call recovery, the repeat guard and
@@ -182,6 +185,9 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
   if (config.catalog !== undefined && !CATALOGS.includes(config.catalog as never)) throw new Error("catalog must be \"openai\", \"lmstudio\" or \"ollama\"");
   if (config.replyWaitMinutes !== undefined && !isReplyWait(config.replyWaitMinutes)) throw new Error(`replyWaitMinutes must be a whole number from 1 to ${MAX_REPLY_WAIT_MINUTES}`);
   if (config.local !== undefined && typeof config.local !== "boolean") throw new Error("local must be a boolean");
+  if (config.personalBroker !== undefined && config.personalBroker !== true) throw new Error("personalBroker must be true when set");
+  if (config.personalBroker === true && (config.key || config.apiKeyEnv || config.managedModels || config.model)) throw new Error("personalBroker cannot have a shared key or managed model");
+  if (config.personalBroker === true && config.url !== LITELLM_BASE_URL) throw new Error(`personalBroker requires ${LITELLM_BASE_URL}`);
   const envUrl = ownKey ? undefined : process.env.OPENAI_COMPAT_URL;
   const inherits = !ownKey && onWorkspaceServer(config.url, envUrl);
   return {
@@ -190,6 +196,7 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
     ...(reasoningEfforts ? { reasoningEfforts } : {}),
     ...(isReplyWait(config.replyWaitMinutes) ? { replyWaitMinutes: config.replyWaitMinutes } : {}),
     ...(config.local === true ? { local: true } : {}),
+    ...(config.personalBroker === true ? { personalBroker: true as const } : {}),
     ...(config.customHeaders !== undefined ? { customHeaders: decodeCustomHeaders(config.customHeaders) } : {}),
     url: (typeof config.url === "string" && config.url ? config.url : envUrl || "https://openrouter.ai/api/v1")
       .replace(/\/+$/, ""),
@@ -228,7 +235,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const { config } = input;
     // An instance naming its own key variable reads only that one: the workspace key must not reach its host.
     const ownKeyVariable = config.apiKeyEnv !== DEFAULT_KEY_ENV;
-    const savedKey =
+    const savedKey = config.personalBroker ? "" :
       config.key ??
       input.environment[config.apiKeyEnv] ??
       (ownKeyVariable ? undefined : input.environment[DEFAULT_KEY_ENV]) ??
@@ -245,7 +252,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ? "No API key — open Settings → AI → Providers."
       : `no API key — set ${config.apiKeyEnv} or add it to the instance config`;
     const glm = isGlmOrigin(config.url);
-    const seeded = config.catalog === "openai" ? OPENAI_MODELS : isOllamaServer(config) || glm ? NO_MODELS : DEFAULT_MODELS;
+    const seeded = config.personalBroker ? NO_MODELS : config.catalog === "openai" ? OPENAI_MODELS : isOllamaServer(config) || glm ? NO_MODELS : DEFAULT_MODELS;
     let catalog: ModelCatalog = config.managedModels
       ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : config.model
@@ -395,7 +402,35 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
       } catch {}
     };
-    const loading = apiKey ? Promise.all([
+    const personalCatalog = async (context: PersonalRequestContext): Promise<ModelCatalog> => {
+      if (!config.personalBroker) throw new Error("not a personal broker instance");
+      const broker = personalLiteLLMBroker();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const credential = await broker.resolve(currentPersonalRequest(context), config.url);
+        const response = await fetch(`${config.url}/models`, {
+          headers: { authorization: `Bearer ${credential.secret}`, accept: "application/json" },
+          redirect: "error", signal: AbortSignal.timeout(8_000),
+        });
+        if ((response.status === 401 || response.status === 403) && attempt === 0) {
+          await response.body?.cancel().catch(() => {});
+          continue;
+        }
+        if (!response.ok) throw new Error(`LiteLLM catalog HTTP ${response.status}`);
+        const json = await readJsonLimited(response, 2_000_000) as { data?: unknown };
+        if (!json || !Array.isArray(json.data) || json.data.length > 1_000) throw new Error("LiteLLM catalog returned an invalid response");
+        const seen = new Set<string>();
+        const options: ModelCatalog["options"] = [];
+        for (const row of json.data) {
+          const id = row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string" ? (row as { id: string }).id : "";
+          if (!id || id.length > 500 || seen.has(id)) continue;
+          seen.add(id);
+          options.push({ id, label: id, custom: true });
+        }
+        return { default: "", options };
+      }
+      throw new Error("LiteLLM catalog authentication refused");
+    };
+    const loading = apiKey && !config.personalBroker ? Promise.all([
       config.model ? null : freeTier().then((free) => {
         if (free && catalog === seeded) catalog = freeFallbackCatalog(seeded);
       }),
@@ -421,11 +456,22 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ...(servedModel ? { servedModel } : {}),
       apiKey,
       apiUrl: config.url,
+      ...(config.personalBroker ? {
+        resolveCredential: (context: PersonalRequestContext) => personalLiteLLMBroker().resolve(currentPersonalRequest(context), config.url),
+        modelsFor: personalCatalog,
+      } : {}),
       tools: config.tools,
       computerUse: true,
       nudgeAnnouncedAction: true,
       models: () => reasoningCatalog(catalog, reasoningFor),
-      prepareTurn: (turn, signal) => loading && (turn.variant || isOllamaServer(config)) ? waitForCatalog(loading, signal) : undefined,
+      prepareTurn: async (turn, signal) => {
+        if (config.personalBroker) {
+          const catalog = await personalCatalog(currentPersonalRequest(turn.personal));
+          if (!turn.model || !catalog.options.some((option) => option.id === turn.model)) throw personalModelSelectionError(turn.model ?? "");
+          return;
+        }
+        if (loading && (turn.variant || isOllamaServer(config))) await waitForCatalog(loading, signal);
+      },
       selectedReasoning: (model, variant) => Boolean(variant && fact(model)?.thinking?.choices.includes(variant)),
       refreshModels: async () => { if (firstGlmList) {
           await firstGlmList;
