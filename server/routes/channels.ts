@@ -677,7 +677,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
         throw error;
       }
       const steered: SteerOutcome = instance?.adapter.steer
-        ? await (steerInput.images.length > 0
+        ? await (steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
             ? instance.adapter.steer(targetThreadId, foldedPrompt, steerInput.images)
             : instance.adapter.steer(targetThreadId, foldedPrompt))
             .catch((): SteerOutcome => "indeterminate")

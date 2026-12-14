@@ -29,7 +29,7 @@ import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, typ
 import { acpMissingSession, retryTransient, transientEntityNotFoundBackoff } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
 import { readSessionReport } from "./session-reports.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
-import { advertisedCommands, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
+import { advertisedCommands, deliverAcpImageSteer, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
 import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts"; import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
 import { probeAcpVersion } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
 
@@ -61,8 +61,7 @@ import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQu
 import { appendNative } from "../native.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts"; import { acpReadPaths } from "../../own-file-reads.ts";
 import { openQuestionRequest, questionRequestFor, type AcpQuestionRequest } from "./question-requests.ts";
-import { commandSummary, toolDetailPreview } from "../../tool-summary.ts";
-import { acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
+import { AcpToolTracker, acpToolEndEvents } from "./tool-items.ts"; import { isOwnScreenToolName, ownScreenMounts } from "../../mcp-tool-images.ts";
 import { AcpRetryPreparation, type AcpTurnOwner } from "./retry-preparation.ts";
 import { AcpHost } from "./host.ts"; import { ACP_CLIENT_INFO, LiveSwitchRefused, SignInRequests, type AcpDriverHooks } from "./driver-hooks.ts";
 import { exitBeforeResult } from "./exit-report.ts"; import { readNodeVersion } from "./node-version.ts";
@@ -750,21 +749,17 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               // tool_call_update after it.
               const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId
                 : finished ? `acp-tool-unkeyed-${++unkeyedToolSeq}` : nextUnkeyedToolId(current);
-              emit({
-                ...base(threadId, current.turnId),
-                type: "item.started",
-                itemType: "tool",
-                itemId,
-                title: String(u.rawInput?.command ?? u.title ?? "tool").slice(0, 80),
-                summary: commandSummary(u.rawInput),
-                input: toolDetailPreview(u.rawInput),
-              });
+              emit({ ...base(threadId, current.turnId), type: "item.started", itemType: "tool", itemId, ...current.toolItems.start(itemId, u) });
               if (isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId); if (finished) toolEnded(itemId);
               break;
             }
             case "tool_call_update": {
               trackRunningTool(current, u); current.toolDetails.record(u);
-              if (finished) toolEnded((typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : current.unkeyedToolIds.shift());
+              const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : undefined;
+              if (itemId && isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId);
+              const updated = itemId ? current.toolItems.update(itemId, current.toolDetails.merged(u), current.endedToolIds) : null;
+              if (updated) emit({ ...base(threadId, current.turnId), ...updated });
+              if (finished) toolEnded(itemId ?? current.unkeyedToolIds.shift());
               break;
             }
             case "usage_update":
@@ -1015,7 +1010,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           asks,
           runningTools: new Set(),
           unkeyedToolIds: [],
-          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(),
+          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(),
           interruptTimer: null,
           stopQuietWatch: null,
           flushAssistantText,
@@ -1024,8 +1019,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             open: () => state.promptSent && !state.settled && !state.stopped && !session.closing,
             commands: () => session.commands,
             initializeResult: () => session.initResult, env,
-            prompt: (text) => request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, undefined, undefined, promptIdleTimeoutMs()),
-            extension: (method, text) => request(method, { sessionId: session.sessionId, prompt: [{ type: "text", text }] }, STEER_REQUEST_TIMEOUT_MS),
+            prompt: (text, images) => request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }, ...(images ?? [])] }, undefined, undefined, promptIdleTimeoutMs()),
+            extension: (method, text, images) => request(method, { sessionId: session.sessionId, prompt: [{ type: "text", text }, ...(images ?? [])] }, STEER_REQUEST_TIMEOUT_MS),
           }),
         };
 
@@ -1472,8 +1467,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           capabilities: acpCapabilities(support),
           sendTurn,
           interruptTurn: async (threadId, turnId) => { const owner = active.get(threadId); if (turnId === undefined || owner?.turnId === turnId) owner?.interrupt(); },
-          ...(support.steer ? { steer: async (threadId: string, text: string, images?: readonly TurnImageInput[]) =>
-            images?.length ? "refused" as const : await sessions.get(threadId)?.current?.steering?.steer(text) ?? "refused" } : {}),
+          ...(support.steer ? { steer: (threadId: string, text: string, images?: readonly TurnImageInput[]) =>
+            deliverAcpImageSteer(support, sessions.get(threadId), text, images) } : {}),
           respondToRequest: async (threadId, requestId, decision) => {
             const turn = active.get(threadId);
             const finish = turn?.asks.get(requestId);

@@ -404,6 +404,12 @@ export function replaceDraftAttachment(
   return true;
 }
 
+export function removeDraftPicture(id: string, name: string): void {
+  for (const attachment of getDraftAttachments(getStore(), id)) {
+    if (attachment.kind === "image" && attachment.name === name) replaceDraftAttachment(id, attachment.id, null);
+  }
+}
+
 export function changeDraftAttachmentPending(id: string, pending: boolean): void {
   const previous = attachmentPendingCounts.get(id) ?? 0;
   const next = pending ? previous + 1 : Math.max(0, previous - 1);

@@ -75,12 +75,18 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
   let win = null, loaded = false, drawn = false, shown = false, anchor = null, side = null, size = { width: POINT_CARD.width, height: POINT_CARD.height };
   let mode = { chat: false, busy: false }, dragged = false, access = null, drawWatch = null, openedAt = null;
   /** What the open input was told: a page that loads again (it crashed, or development reloaded it) is told again. */
-  let told = [];
+  const told = new Map();
   const live = () => win && !win.isDestroyed();
 
   const send = (channel, value) => {
     if (channel === "point-card:access") access = [channel, value];
-    else told.push([channel, value]);
+    else if (channel === "point-card:capture") {
+      told.set(value.id, new Map([[channel, value]]));
+      for (const id of [...told.keys()].slice(0, -32)) told.delete(id);
+    } else if (value?.id !== undefined) {
+      if (!told.has(value.id)) return;
+      told.get(value.id).set(channel, value);
+    }
     if (live() && loaded) win.webContents.send(channel, value);
   };
 
@@ -154,7 +160,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     target.webContents.on("did-finish-load", () => {
       if (win !== target) return;
       loaded = true;
-      for (const [channel, value] of [...(access ? [access] : []), ...told]) target.webContents.send(channel, value);
+      for (const [channel, value] of [...(access ? [access] : []), ...[...told.values()].flatMap(events => [...events])]) target.webContents.send(channel, value);
       present();
     });
     const drop = () => {
@@ -177,7 +183,10 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     });
     target.webContents.on("ipc-message", (_event, channel, value) => {
       if (win !== target) return;
-      if (channel === "point-card:close") close();
+      if (channel === "point-card:retain" && Array.isArray(value?.ids) && Number.isSafeInteger(value.through)) {
+        const kept = new Set(value.ids.filter(id => Number.isSafeInteger(id) && id > 0));
+        for (const id of told.keys()) if (id <= value.through && !kept.has(id)) told.delete(id);
+      } else if (channel === "point-card:close") close();
       else if (channel === "point-card:mode") mode = { chat: value?.chat === true, busy: value?.busy === true };
       else if (channel === "point-card:drag") {
         const dx = Number(value?.dx), dy = Number(value?.dy);
@@ -212,7 +221,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     side = null;
     dragged = false;
     mode = { chat: false, busy: false };
-    told = [];
+    told.clear();
     if (drawWatch) { clearTimer(drawWatch); drawWatch = null; }
     if (live() && win.isVisible()) win.hide();
     if (live() && loaded) win.webContents.send("point-card:reset");
@@ -257,7 +266,7 @@ export function createPointCard({ BrowserWindow, screen, url, onClose, onMessage
     isOpen: () => shown,
     busy: () => shown && mode.busy,
     destroy() {
-      shown = false;
+      close();
       if (live()) win.destroy();
       win = null;
     },
