@@ -69,7 +69,8 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     answerLive: async (threadId, requestId, text) => { if (options.takesAnswers === false) return false; answeredLive.push({ threadId, requestId, text }); return true; },
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
-    steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
+    steer: async (threadId, text) => { if (options.steers === false) return "refused"; steered.push({ threadId, text }); return "steered"; },
+    amendAssignment: () => true,
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
     recordBotAnswer: (id, botId) => { recorded.push({ id, botId }); },
@@ -244,7 +245,7 @@ describe("below Full access a question asked with an ask tool", () => {
       active: () => { throw new Error("store unavailable"); },
       node: () => undefined, parkedFor: () => [], answerNode: () => false, live: () => false, hasLive: () => false,
       unattended: () => false, answerLive: async () => false, settleSignIns: () => {}, keptPrivate: () => false,
-      steer: async () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
+      steer: async () => "refused", amendAssignment: () => false, mayReach: () => true, handedInUnproven: () => {}, answeredByBot: () => false,
       recordBotAnswer: () => {}, farSide: () => false, levelOf: () => "full",
     });
     expect(broken.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" })).toBeUndefined();
@@ -576,4 +577,16 @@ describe("work from outside stays out of a person's work", () => {
     expect(await own.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Excel", threadId: "work" })).toMatchObject({ outcome: "injected" });
     expect(own.steered).toHaveLength(1);
   });
+});
+
+it("amends only work delegated from the exact Chief conversation", async () => {
+  const w = world();
+  const original = w.node({ status: "running" });
+  const input = { sender: FUCHS, senderThreadId: "another-chat", target: DACHS, threadId: original.threadId,
+    chiefFollowup: true, selected: true, message: "Use the second source" };
+  expect(await w.routing.relay(input)).toMatchObject({ outcome: "failed" });
+  expect(w.steered).toHaveLength(0);
+  expect(await w.routing.relay({ ...input, senderThreadId: "inbox", sentThisTurn: new Set([original.id]) }))
+    .toMatchObject({ outcome: "injected", requestId: original.id, threadId: original.threadId });
+  expect(w.steered.map(entry => entry.threadId)).toEqual([original.threadId]);
 });

@@ -75,7 +75,7 @@ function independentWork(a: Assignment): boolean {
 function reviewsIndependently(a: Assignment, work: readonly Assignment[]): boolean {
   return a.parentId === undefined && a.assignee.destination.groupId === undefined && a.origin.kind === "person"
     && a.requester.kind === "person" && a.requester.chief === true && a.reply === "resume" && a.goalRunId === undefined
-    && work.length > 1 && work.some(independentWork);
+    && work.some(independentWork);
 }
 
 const resultReady = (a: Assignment): boolean => isTerminal(a) && a.reportedAt !== undefined;
@@ -150,7 +150,7 @@ export class Runtime {
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut ? [] : this.outwardOf(n);
         if (handedOut) {
-          delete n.reviewingReports;
+          delete n.reviewingReports; delete n.reviewDeferred;
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
           this.touch(n);
@@ -286,7 +286,7 @@ export class Runtime {
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
       ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}),
-      ...(req.independent ? { independent: true } : {}), version: 1,
+      ...(req.independent || root?.id === parent?.id && root?.reviewingReports && req.rework && !target.destination.groupId && !req.fanOut ? { independent: true } : {}), version: 1,
     };
     if (!parent) { node.rootId = node.id; node.budgets = { since: now, requests: 0, executions: 0, wakes: 0 }; }
     const problem = this.safe("validate", () => this.runner.validate(node, parent));
@@ -294,7 +294,12 @@ export class Runtime {
     if (problem) return refuse(problem);
     this.store.transaction(() => {
       this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
-      if (root?.budgets && !sameCall) { root.budgets.requests += 1; this.store.update(root); }
+      if (root) {
+        const defersReview = root.id === parent?.id && root.reviewingReports && node.reply !== "none";
+        if (defersReview) root.reviewDeferred = true;
+        if (root.budgets && !sameCall) root.budgets.requests += 1;
+        if (defersReview || root.budgets && !sameCall) this.store.update(root);
+      }
     });
     this.touch(node, ...root ? [root] : []);
     return { ok: true, assignment: node, duplicate: false };
@@ -471,6 +476,10 @@ export class Runtime {
     let interruption: boolean;
     let reviewingReports: string[] | undefined;
     try {
+      if (n.pendingAmendments?.length) {
+        n.amendments = [...n.amendments ?? [], ...n.pendingAmendments];
+        delete n.pendingAmendments;
+      }
       const children = this.store.children(n.id);
       const work = awaited(children);
       const independent = reviewsIndependently(n, work);
@@ -620,6 +629,9 @@ export class Runtime {
     if (!this.lastThrew && problem) { this.settle(n, "failed", "refused", problem); return; }
     if (result.evidence) n.evidence = result.evidence;
     const root = n.parentId ? this.store.get(n.rootId) : n;
+    if (n.pendingAmendments?.length && result.kind === "completed") {
+      result = { kind: "continue", text: "", note: "The requester added changes while you worked. Continue this same assignment; apply the amendments below without repeating work or outward actions already done.", ...(result.evidence ? { evidence: result.evidence } : {}) };
+    }
     if (result.kind === "continue") {
       // The count comes from events because dispatch deletes n.continuation.
       n.result = clip(result.text, RESULT_MAX);
@@ -655,8 +667,10 @@ export class Runtime {
       }
       return;
     }
-    delete n.reviewingReports;
-    n.result = clip(result.text, RESULT_MAX);
+    delete n.reviewingReports; delete n.reviewDeferred;
+    const unapplied = n.pendingAmendments?.length && result.kind === "failed";
+    n.result = clip(unapplied ? `The assignment ended before it applied a saved amendment. ${result.text}` : result.text, RESULT_MAX);
+    delete n.pendingAmendments;
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
     const unseen = reviewsIndependently(n, kids) ? kids.some(awaitingReview)
@@ -855,7 +869,7 @@ export class Runtime {
     if (status !== "completed" && detail !== undefined && n.result === "") n.result = clip(detail, RESULT_MAX);
     if (outcome === "refused" && detail !== undefined) { n.result = clip(detail, RESULT_MAX); delete n.evidence; }
     if (outcome === "budget" && detail !== undefined && detail !== STOPPED_WITH_REQUEST) n.result = clip(detail, RESULT_MAX);
-    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.reviewingReports;
+    delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.reviewingReports; delete n.reviewDeferred;
     const kind: EventKind = status === "cancelled" ? "cancelled" : outcome === "refused" ? "refused" : "settled";
     const root = n.parentId ? this.store.get(n.rootId) : n;
     this.store.transaction(() => {

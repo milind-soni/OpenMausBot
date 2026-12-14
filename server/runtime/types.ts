@@ -179,6 +179,7 @@ export interface Assignment {
   carrying?: string[];
   /** Results carried by a direct review that is running or parked in a continuation. */
   reviewingReports?: string[];
+  reviewDeferred?: true;
   /** A peer-review card allowed this before it was sent. */
   approved?: boolean;
   /** A room brief shown once per call: every recipient of that call shares it. */
@@ -186,6 +187,8 @@ export interface Assignment {
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
   independent?: true;
+  amendments?: string[];
+  pendingAmendments?: string[];
   version: 1;
 }
 

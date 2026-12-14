@@ -1447,3 +1447,83 @@ it("reviews independent direct jobs by default as each report arrives", () => fi
     expect(told(final)).not.toContain("CATALOG_REPORT_READY");
   } finally { writeFileSync(later, "ready"); }
 }), 60_000);
+
+it("drains twenty Chief chat messages together without stopping, losing, or duplicating background work", () => fixture(async f => {
+  const chiefGate = join(f.session.info.dataDir, "chief-inbox-after-dispatch");
+  const aGate = join(f.session.info.dataDir, "chief-inbox-job-a");
+  const bGate = join(f.session.info.dataDir, "chief-inbox-job-b");
+  const chat = f.chief.activeTaskId;
+  const send = (text: string, sendId: string, followUp?: "queue") => f.api(`/api/bots/${f.chief.id}/messages`, { text, threadId: chat, sendId, followUp });
+  const visible = async () => (await f.messages(chat)).filter((line: any) => line.role === "bot" && line.kind === "text").map((line: any) => line.text);
+  const job = (bot: string) => f.nodes().find((n: any) => n.parentId && n.botId === bot);
+  const numbered = [
+    "Is the office open Sunday?", "For the catalog, add a regional column.",
+    "How many rows are expected?", "Independently check last month's inventory.",
+    "Use the final inventory ledger, not the draft.", "Keep the catalog title short.",
+    "Which date is next Monday?", "The inventory check is read-only.",
+    "Use metric units in the catalog.", "What does SKU mean?",
+    "The inventory includes returns.", "Save catalog as CSV.",
+    "Any difference between gross and net?", "Leave zero-quantity rows in the inventory.",
+    "Use UTF-8 for the catalog.", "Can a spreadsheet open CSV?",
+    "Inventory should include anomalies.", "What does the blank cell mean?",
+    "For the catalog, don't reorder the rows.", "Make that one blue.",
+  ];
+  try {
+    f.plan[f.chief.id] = { script: [
+      { key: "start", match: ["Please start the catalog."], steps: [
+        { arguments: { bot_ids: [f.lead.id], message: "Build the catalog", thread: "new" } },
+      ], gateFile: chiefGate, reply: "Catalog started." },
+      { key: "review-a", match: ["CATALOG_CHECK_READY"], reply: "Catalog complete." },
+      { key: "rework-b", match: ["INVENTORY_UNREVIEWED_DRAFT"], steps: [
+        { arguments: { bot_ids: [f.specialist.id], message: "Verify the inventory anomalies against the final ledger", thread: "new", rework: true } },
+      ], reply: "INVENTORY_CHIEF_DRAFT" },
+      { key: "review-b", match: ["INVENTORY_CHECK_READY"], reply: "Inventory complete." },
+    ] };
+    f.plan[f.lead.id] = { reply: "CATALOG_CHECK_READY", gateFile: aGate, echoSteered: true };
+    f.plan[f.specialist.id] = { script: [
+      { key: "inventory-draft", match: ["Check last month's inventory, read-only"], reply: "INVENTORY_UNREVIEWED_DRAFT", gateFile: bGate, echoSteered: true },
+      { key: "inventory-corrected", match: ["Verify the inventory anomalies against the final ledger"], reply: "INVENTORY_CHECK_READY" },
+    ] };
+    f.save();
+    await send("Please start the catalog.", randomUUID());
+    await expect.poll(() => job(f.lead.id)?.status, { timeout: 20_000 }).toBe("running");
+    const a = job(f.lead.id);
+    f.plan[f.chief.id].script.push({ key: "twenty", match: ["Message 1 of 20:", "Message 20 of 20:", numbered[0], numbered[19]],
+      steps: [
+        { arguments: { bot_ids: [f.lead.id], thread: a.threadId, amend: true, message: "Catalog update: regional column, short title, metric units, UTF-8 CSV, preserve row order." } },
+        { arguments: { bot_ids: [f.specialist.id], thread: "new", message: "Check last month's inventory, read-only" },
+          capture: { inventoryThread: '"threadId"\\s*:\\s*"([^"]+)"' } },
+        { arguments: { bot_ids: [f.specialist.id], thread: "{{inventoryThread}}", amend: true, message: "Inventory update: final ledger only; include returns, zero quantities and anomalies." } },
+      ], reply: "SKU means stock keeping unit. Which job should use blue?" });
+    f.save();
+    for (const [index, text] of numbered.entries()) {
+      expect((await send(text, `chief-inbox-test-message-${index}`, index % 2 ? "queue" : undefined)).queued).toBe(true);
+    }
+    writeFileSync(chiefGate, "ready");
+    await expect.poll(visible, { timeout: 25_000 }).toContain("SKU means stock keeping unit. Which job should use blue?");
+    expect(job(f.lead.id)?.status).toBe("running");
+    await expect.poll(() => job(f.specialist.id)?.status, { timeout: 20_000 }).toBe("running");
+    const b = job(f.specialist.id);
+    const userLines = (await f.messages(chat)).filter((line: any) => line.role === "user").map((line: any) => line.text);
+    expect(userLines.slice(-20)).toEqual(numbered);
+    const round = f.evidence().find((turn: any) => turn.planKey === "twenty");
+    expect(round).toBeTruthy();
+    numbered.forEach((line, i) => expect(told(round)).toContain(`Message ${i + 1} of 20:\n\n${line}`));
+    const receipts = round.evidence.filter((entry: any) => entry.step).map((entry: any) => JSON.parse(entry.response.result.content[0].text).receipts[0]);
+    expect(receipts[0]).toMatchObject({ requestId: a.id, outcome: "injected" });
+    expect(receipts[2]).toMatchObject({ requestId: b.id, outcome: expect.stringMatching(/^(injected|queued)$/) });
+    expect(f.nodes().filter((n: any) => n.parentId)).toHaveLength(2);
+    writeFileSync(bGate, "ready");
+    await expect.poll(visible, { timeout: 20_000 }).toContain("Inventory complete.");
+    expect(job(f.lead.id)?.status).toBe("running");
+    writeFileSync(aGate, "ready");
+    await expect.poll(visible, { timeout: 20_000 }).toContain("Catalog complete.");
+    const results = await visible();
+    const transcript = await f.messages(chat);
+    expect(transcript.filter((line: any) => /INVENTORY_(UNREVIEWED|CHIEF)_DRAFT/.test(line.text ?? line.tool?.output ?? "")).map((line: any) => [line.kind, line.text, line.tool?.output, line.roomRequest])).toEqual([]);
+    expect(results.filter((line: string) => line === "Catalog complete.")).toHaveLength(1);
+    expect(results.filter((line: string) => line === "Inventory complete.")).toHaveLength(1);
+  } finally {
+    for (const gate of [chiefGate, aGate, bGate]) writeFileSync(gate, "ready");
+  }
+}), 90_000);

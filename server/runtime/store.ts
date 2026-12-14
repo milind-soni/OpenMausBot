@@ -83,10 +83,13 @@ const assignmentSchema = z.object({
   guard: z.object({ stale: z.number().int().nonnegative(), errors: z.array(z.string()) }).optional(),
   carrying: z.array(z.string()).optional(),
   reviewingReports: z.array(z.string()).optional(),
+  reviewDeferred: z.literal(true).optional(),
   approved: z.boolean().optional(),
   batchKey: z.string().optional(),
   fanOut: z.string().optional(),
   independent: z.literal(true).optional(),
+  amendments: z.array(z.string()).optional(),
+  pendingAmendments: z.array(z.string()).optional(),
   version: z.literal(1),
 });
 

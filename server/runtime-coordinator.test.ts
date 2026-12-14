@@ -2676,3 +2676,26 @@ describe("independent background reviews", () => {
     } finally { w.coordinator.close(); }
   });
 });
+
+it("continues the same assignment after it could not receive a live amendment", async () => {
+  const w = world(node => node.botId === builder.botId ? "hold" : undefined);
+  try {
+    const { node: child } = send(w, chief, "amend-running", undefined, builder, "Build catalog");
+    ended(w, "amend-running");
+    w.coordinator.tick();
+    await flush();
+    expect(w.coordinator.amendAssignment(child.id, "Include returns")).toBe(true);
+    await w.host.release(child.id, { ok: true, text: "Unamended answer" });
+    w.coordinator.tick();
+    await flush();
+    const turns = w.host.runs.filter(run => run.node.id === child.id);
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.composed.turn).toBe("continued");
+    expect(turns[1]?.text).toContain("Include returns");
+    expect(w.host.reports.some(report => report.child.id === child.id)).toBe(false);
+    await w.host.release(child.id, { ok: true, text: "Included returns" });
+    w.coordinator.tick();
+    await flush();
+    expect(w.host.reports.filter(report => report.child.id === child.id).map(report => report.child.result)).toEqual(["Included returns"]);
+  } finally { w.coordinator.close(); }
+});

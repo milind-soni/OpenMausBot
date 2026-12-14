@@ -212,6 +212,7 @@ export function drainSteeredMessages(
     head: SteerQueueHead,
   ) => void | Promise<void>,
   isBlocked?: (botId: string, threadId: string, head: SteerQueueHead) => boolean,
+  chiefChat?: (bot: BotRecord, threadId: string) => boolean,
 ): void {
   // deleting only the entry being visited is safe under Map iteration
   for (const [threadId, entry] of queues) {
@@ -227,7 +228,12 @@ export function drainSteeredMessages(
     if (bot.busy || isBlocked?.(entry.botId, threadId, entry.items[0])) continue;
     // isBlocked can re-enter this drain; if a nested drain took this entry, it is stale.
     if (queues.get(threadId) !== entry) continue;
-    const group = drainCoalesceHead(entry.items, coalesceIdentity, (item) => item.queuedAt);
+    const head = entry.items[0]!;
+    const classify = !head.peerAsk && !head.unattended && !head.relay && !head.fromApp && !head.via &&
+      (head.trigger?.kind === "user" || head.trigger?.kind === "owner") && chiefChat?.(bot, threadId);
+    const identity = (item: QueueEntry["items"][number]) => classify && (item.relay || item.fromApp ||
+      (item.trigger?.kind !== "user" && item.trigger?.kind !== "owner")) ? `${coalesceIdentity(item)}:separate` : coalesceIdentity(item);
+    const group = drainCoalesceHead(entry.items, identity, (item) => item.queuedAt, classify ? 20 : undefined);
     const ids = group.map((item) => item.messageId);
     settleChatFollowups(ids, "dispatching");
     const rest = entry.items.slice(group.length);
@@ -259,7 +265,8 @@ export function drainSteeredMessages(
     const last = appended.at(-1);
     if (!last) continue;
     // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
-    const prompt = group.map((item) => item.prompt).join("\n\n");
+    const prompt = group.map((item, index) => classify && group.length > 1
+      ? `Message ${index + 1} of ${group.length}:\n\n${item.prompt}` : item.prompt).join("\n\n");
     const mentions = group.flatMap((item) => item.mentions ?? []);
     let running: void | Promise<void>;
     try {

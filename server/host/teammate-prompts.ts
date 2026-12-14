@@ -100,5 +100,9 @@ export function createTeammatePrompts(deps: TeammatePromptDeps) {
     return ` Teammates you manage wait on the person's answer to these questions: ${JSON.stringify(waiting)}. When the person gives you an answer or asks you to answer one${deps.fullAccess(bot.id, threadId) ? ", or you know the answer for certain" : ""}, send it to that teammate with coordinate_bots with its threadId as thread: it answers the question there for the person, who can still change it. Otherwise tell the person which thread asks; never guess an answer.${said}`;
   }
 
-  return { outstanding, unattendedWork, personBehind, actsForPerson, questions };
+  function inbox(bot: BotRecord, threadId: string): string {
+    return actsForPerson(bot, threadId) ? "Read each incoming message separately, including numbered messages that arrive together. Keep related messages together; do not turn each line into a new job. Answer ordinary questions here. Use separate coordinate_bots calls with thread: new for genuinely independent work; dispatch it without waiting for outstanding jobs. Use quoted context, exact task names and the active work list to match changes; pass them to only that assignment with amend: true and its exact threadId, including receipts from earlier in this turn. When it is genuinely unclear which task a change belongs to, ask one specific question, but still handle unrelated requests. Never claim an update was accepted unless the receipt says so." : "";
+  }
+
+  return { outstanding, unattendedWork, personBehind, actsForPerson, questions, inbox };
 }
