@@ -82,11 +82,13 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
   }
 }
 
-/** A long answer keeps its start and its end, where it stopped, and says how much lies between them. */
 function keepBothEnds(text: string, limit: number): string {
   if (text.length <= limit) return text;
   const half = Math.floor(limit / 2);
-  return `${text.slice(0, half)}\n… ${text.length - half * 2} characters left out …\n${text.slice(-half)}`;
+  let head = half, tail = text.length - half;
+  if (text.charCodeAt(head - 1) >= 0xd800 && text.charCodeAt(head - 1) <= 0xdbff) head -= 1;
+  if (text.charCodeAt(tail) >= 0xdc00 && text.charCodeAt(tail) <= 0xdfff) tail += 1;
+  return `${text.slice(0, head)}\n… ${tail - head} characters left out …\n${text.slice(tail)}`;
 }
 
 /** Matched from the start of the failure, so a provider's error text ("HTTP 429: Rate limit reached") never reads as a spent budget. */

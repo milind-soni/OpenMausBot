@@ -115,6 +115,19 @@ describe("writeTurnHandoff", () => {
     expect(text).not.toContain("part 5 ");
   });
 
+  it("never cuts an answer inside a surrogate pair", () => {
+    withTempDataDir();
+    const path = writeTurnHandoff({
+      threadId: "emoji", turnId: "turn", toolCalls: 0, task: "Write long answer",
+      lastAssistantText: `${"a".repeat(2999)}😀${"b".repeat(3000)}`,
+      messages: [],
+    });
+    const text = readFileSync(path!, "utf8");
+    expect(text).not.toContain("\uFFFD");
+    expect(text).toContain("a".repeat(2999));
+    expect(text).toContain("b".repeat(3000));
+  });
+
   it("returns an absolute handoff when OMB_DATA_DIR is relative", () => {
     const dir = withTempDataDir();
     process.env.OMB_DATA_DIR = relative(process.cwd(), dir);
