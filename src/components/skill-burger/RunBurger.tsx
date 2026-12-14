@@ -143,11 +143,11 @@ export function RunBurger({ view, summary, botId, threadId, busy, canWrite, onDi
     : <WithCount template={t("skillBurger.layersMany")} count={ran} />;
   const pillAction = edited
     ? (editUndone ? undefined : <button type="button" onClick={() => void undo(edited.undo, () => setEditUndone(true))} className={PILL_ACTION}>{t("common.undo")}</button>)
+    : stoppedAt && view.run && canWrite && !busy && !live
+      // The run waits at its failed step: the bot fixes what broke and resumes it from there, the steps before not run again.
+      ? <button type="button" onClick={() => startComposerDraft(`bot:${botId}:${threadId}`, t("skillBurger.run.goOnMessage", { step: stoppedAt.label, run: view.run }), [])} title={t("skillBurger.run.goOn", { step: stoppedAt.label })} className={PILL_ACTION}><Play size={12} aria-hidden="true" />{t("skillBurger.pill.goOn")}</button>
     : missing && !busy && !live && !added && offer.state !== "undone"
       ? <button type="button" onClick={() => void addPath()} disabled={offer.state === "adding"} title={t("skillBurger.run.addPath", { case: missing.case })} className={PILL_ACTION}><Plus size={12} aria-hidden="true" />{t("skillBurger.pill.addPath")}</button>
-      : stoppedAt && view.run && canWrite && !busy && !live
-        // The run waits at its failed step: the bot fixes what broke and resumes it from there, the steps before not run again.
-        ? <button type="button" onClick={() => startComposerDraft(`bot:${botId}:${threadId}`, t("skillBurger.run.goOnMessage", { step: stoppedAt.label, run: view.run }), [])} title={t("skillBurger.run.goOn", { step: stoppedAt.label })} className={PILL_ACTION}><Play size={12} aria-hidden="true" />{t("skillBurger.pill.goOn")}</button>
       : !live && !failed && view.run ? <span className="flex size-7 shrink-0 items-center justify-center text-success"><Check size={14} aria-label={t("skillBurger.run.done")} /></span> : undefined;
   return (
     <section

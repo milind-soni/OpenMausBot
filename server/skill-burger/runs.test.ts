@@ -12,7 +12,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { dispatchRoutes } from "../routes/table.ts";
 import { createSkillBurgerRuns, type BurgerTurn, type StepEvent } from "./runs.ts";
-import { saveWorkflowSkill } from "./store.ts";
+import { findWorkflowSkill, removeWorkflowSkill, saveWorkflowSkill } from "./store.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -51,7 +51,7 @@ async function serve() {
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = async (path: string, body: unknown) => (await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
-  return { post, events, calls, bot, actAs: (id: string) => { as = id; }, teamCloud: () => { mayEdit = false; } };
+  return { post, events, calls, bot, root, actAs: (id: string) => { as = id; }, teamCloud: () => { mayEdit = false; } };
 }
 
 it("runs a bot's Skill Burger, hands its AI step back, and goes on once the bot resumes it", async () => {
@@ -72,6 +72,15 @@ it("runs a bot's Skill Burger, hands its AI step back, and goes on once the bot 
   expect(h.calls.at(-1)).toBe('GMAIL_SEND_EMAIL {"to":"priya@example.com","body":"One row."}');
   expect(h.events.filter((event) => event.type === "item.started").map((event) => event.title)).toEqual(["Read the sheet", "Write the body", "Send email"]);
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "again" })).toHaveProperty("error");
+});
+
+it("ends a paused run whose Skill Burger was removed before it was resumed", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  expect(paused).toMatchObject({ ok: true, status: "needs_input" });
+  removeWorkflowSkill("email-the-sheet", findWorkflowSkill(h.bot, "email-the-sheet", h.root)!.sha256, h.root);
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." })).toEqual({ error: 'No Skill Burger named "email-the-sheet" here any more, so this run has ended.' });
+  expect(h.calls.filter((call) => call.startsWith("GMAIL_SEND_EMAIL"))).toEqual([]);
 });
 
 it("changes the steps when asked, with an undo, and refuses a burger that isn't there", async () => {

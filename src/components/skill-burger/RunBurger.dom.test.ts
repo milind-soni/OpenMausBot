@@ -106,6 +106,20 @@ it("offers to go on from the failed step once the run has stopped, by putting th
   expect(button("Go on")).toBeUndefined();
 });
 
+it("keeps the steps a run already ran when it is resumed after the person's message", () => {
+  const go = { id: "u2", role: "user", kind: "text", text: "Go on" } as RunMessage;
+  const seen = latestRun([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "failed", { error: "nope" }), go, step("c1", "done")]);
+  expect(runView(workflow, seen).rows.map((row) => [row.id, row.state])).toEqual([["s1", "done"], ["d1", "done"], ["c1", "done"], ["c2", "waiting"], ["s2", "waiting"]]);
+  expect(latestRun([ask, step("s1", "done"), go])).toBeNull();
+});
+
+it("offers Go on before adding a path when the run stopped at a failed step", async () => {
+  const handed: RunMessage = { id: "call-1", role: "bot", kind: "activity", tool: { name: "mcp__agents__run_workflow", ok: true, input: "{}", output: 'resume "run-1"' } };
+  await render([ask, step("s1", "done"), step("d1", "done", { case: "spam" }), handed, step("s2", "failed", { error: "nope" })]);
+  expect(button("Add the")).toBeUndefined();
+  expect(button("Go on from “Tell the team”")).toBeDefined();
+});
+
 it("offers to keep what the bot did for a case nobody saved, once it's done, with an Undo", async () => {
   const handed: RunMessage = { id: "call-1", role: "bot", kind: "activity", tool: { name: "mcp__agents__run_workflow", ok: true, input: "{}", output: 'resume "run-1"' } };
   const messages = [ask, step("s1", "done"), step("d1", "done", { case: "spam" }), handed];

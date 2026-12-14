@@ -1,15 +1,18 @@
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createRunStates } from "./run-state.ts";
 import type { HandedType, RunState } from "./runner.ts";
 
 const DAY = 24 * 60 * 60_000;
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "burger-run-state-"));
+  dirs.push(dir);
   let at = Date.now();
   const states = createRunStates(dir, () => at);
   const state = (id: string, type: HandedType): RunState => ({
