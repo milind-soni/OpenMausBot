@@ -76,7 +76,7 @@ const TRIGGER_FIELDS_SCHEMA = {
     minLength: 1,
     maxLength: 20_000,
     description:
-      "Self-contained steps and decisions in plain words, e.g. \"Stop unless about an order. Draft a reply.\" Runs cannot see this chat. Max 20000 characters.",
+      "Self-contained steps and decisions in the person's plain words (\"draft a reply\"), never \"event data\", \"payload\", \"webhook\" or \"trigger\". Runs cannot see this chat. Max 20000 characters.",
   },
   schedule: { ...ROUTINE_SCHEDULE_SCHEMA, description: `when=schedule: ${ROUTINE_SCHEDULE_SCHEMA.description}` },
   webhook_event_types: {
@@ -108,7 +108,7 @@ const TRIGGER_FIELDS_SCHEMA = {
     type: "string",
     // "box" is Boat's historical run_on destination id (agents wire contract).
     enum: ["maus", "box"],
-    description: "maus (default) uses configured computer including VPS, box uses cloud.",
+    description: "maus (default) uses configured computer INCLUDING a self-hosted VPS, box uses cloud.",
   },
   timeout_minutes: { type: "integer", minimum: 5, maximum: 240, description: "Run limit, 5 to 240." },
   clear_timeout: { type: "boolean", description: "Remove the limit." },
@@ -638,7 +638,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "trigger",
     description:
-      "Automate recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. Use trigger_id from trigger_info for changes. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. Name automations in the person's words.",
+      "Automate recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. Use trigger_id from trigger_info for changes. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
