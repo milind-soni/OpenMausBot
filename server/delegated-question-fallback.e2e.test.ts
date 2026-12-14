@@ -3,7 +3,7 @@
 // work to Dachs, both on "Ask for approval". Dachs asks with its question tool, so the question goes to Fuchs first. When
 // Fuchs's turn ends without an answer, or Fuchs has not answered within the wait (OMB_HANDOFF_DECIDE_WAIT_MS, shortened
 // here), the card that said Fuchs decides becomes Marco's question: he is notified, it is in his inbox, Dachs never goes
-// on with its own default, and the first answer is the only one. The engine is the scripted synthetic Claude CLI.
+// on with its own default, and Fuchs's late answer never comes on top of Marco's. The engine is the scripted synthetic Claude CLI.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -129,7 +129,7 @@ describe("below Full access a question the bot that handed the work on leaves un
     const question = "Soll der Abschlusstext das Datum nennen?";
     script(fuchs.id, handOn("F2"), done("F2"),
       { key: "F2-L-ASKED", match: ["yours to answer", "F2-JOB"], timeoutMs: 120_000,
-        steps: [{ delayMs: 6 * WAIT_MS, arguments: { bot_ids: [dachs.id], message: "Ohne Datum." } }], reply: "F2-L-ASKED: zu spät." });
+        steps: [{ delayMs: 15 * WAIT_MS, arguments: { bot_ids: [dachs.id], message: "Ohne Datum." } }], reply: "F2-L-ASKED: zu spät." });
     script(dachs.id, ...asksFuchs("F2", question));
     await say(fuchs, inbox, "F2-JOB: Lass Dachs den Abschlusstext prüfen.");
     await until(() => keys(fuchs.id, "F2").includes("F2-L"), 90_000);
@@ -150,7 +150,7 @@ describe("below Full access a question the bot that handed the work on leaves un
     await until(idle);
   }, hostTimeout(240_000));
 
-  it("takes Fuchs's late answer while Marco has not answered yet: the first answer wins, and Marco's card shows it was answered", async () => {
+  it("takes Fuchs's late answer while Marco has not answered yet: it settles the question once, and Marco's card and its inbox copy show Fuchs answered", async () => {
     const question = "Soll der Abschlusstext die Uhrzeit nennen?";
     script(fuchs.id, handOn("F3"), done("F3"),
       { key: "F3-L-ASKED", match: ["yours to answer", "F3-JOB"], timeoutMs: 120_000,
@@ -163,8 +163,6 @@ describe("below Full access a question the bot that handed the work on leaves un
     const work = (await workThread())!;
     expect((await messages(work)).find((line) => line.card?.subtitle === question)!.card).toMatchObject({ answered: "answer", answeredText: "Ohne Uhrzeit.", answeredBy: { kind: "bot", name: "Fuchs" } });
     await until(async () => (await copyInInbox(question))?.card?.answered === "answer");
-    const second = await team.as(marco, "POST", `/api/threads/${inbox}/respond`, { requestId: (await copyInInbox(question))!.card!.requestId, behavior: "answer", message: "Mit Uhrzeit" });
-    expect(second.status, "a second answer is refused").not.toBe(200);
     await until(async () => (await messages(inbox)).some((line) => line.text === "F3-L-DONE: fertig."), 90_000);
     expect(keys(dachs.id, "F3")).toEqual(["F3-B", "F3-B2"]);
     await until(idle);

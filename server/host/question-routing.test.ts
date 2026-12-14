@@ -111,7 +111,7 @@ describe("below Full access a question asked with an ask tool", () => {
     const w = world({});
     w.node({ status: "running", origin: { kind: "user", request: "Export the report" } });
     expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "CSV or Excel?" }))
-      .toBe("Not asked: @Fuchs handed you this work and decides this, not the person. End your turn with NEEDS INPUT:, the question and Default: your pick, "
+      .toBe("Not asked: @Fuchs handed you this work and decides this, not the person. End your turn with NEEDS INPUT: and this same question word for word, then Default: your pick, "
         + "and @Fuchs answers it; do only what does not depend on the answer first.");
     expect(w.routing.decider("dachs", "work")).toBe("Fuchs");
     expect(w.routing.notAsked({ tool: "ask_user", botId: "dachs", threadId: "work", level: "ask", question: "Please sign in to the bank portal" })).toBeUndefined();
@@ -307,23 +307,28 @@ describe("the kind of request an ask is", () => {
   it("lets the question a turn ends on go to the bot that handed the work on only when that very turn asked it with a question tool", () => {
     const typed = running();
     const node = typed.nodes.get("as_1")!, requester = typed.nodes.get("root")!;
-    expect(typed.routing.answersDelegates(node, requester, "ask"), "a NEEDS INPUT line alone has no type").toBe(false);
+    expect(typed.routing.answersDelegates(node, requester, "ask", "CSV or Excel?"), "a NEEDS INPUT line alone has no type").toBe(false);
 
     const asked = running();
     const work = asked.nodes.get("as_1")!, parent = asked.nodes.get("root")!;
     expect(asked.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
-    expect(asked.routing.answersDelegates(work, parent, "ask")).toBe(true);
-    expect(asked.routing.answersDelegates(work, parent, "ask"), "once per ask").toBe(false);
+    expect(asked.routing.answersDelegates(work, parent, "ask", "csv or  Excel")).toBe(true);
+    expect(asked.routing.answersDelegates(work, parent, "ask", "CSV or Excel?"), "once per ask").toBe(false);
     expect(asked.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
-    expect(asked.routing.answersDelegates({ ...work, executions: 2 }, parent, "ask"), "a later turn of the same work").toBe(false);
+    expect(asked.routing.answersDelegates({ ...work, executions: 2 }, parent, "ask", "CSV or Excel?"), "a later turn of the same work").toBe(false);
+
+    const other = running();
+    expect(other.routing.notAsked({ ...ask, level: "ask", tool: "ask_user" })).not.toBeUndefined();
+    expect(other.routing.answersDelegates(other.nodes.get("as_1")!, other.nodes.get("root")!, "ask", "¿Lo mando al cliente?"),
+      "another question than the one asked is the person's").toBe(false);
 
     const unknown = running();
     expect(unknown.routing.notAsked({ ...ask, level: "ask", tool: "Pick an export format" })).toBeUndefined();
-    expect(unknown.routing.answersDelegates(unknown.nodes.get("as_1")!, unknown.nodes.get("root")!, "ask")).toBe(false);
+    expect(unknown.routing.answersDelegates(unknown.nodes.get("as_1")!, unknown.nodes.get("root")!, "ask", "CSV or Excel?")).toBe(false);
 
     const full = running();
     expect(full.routing.notAsked({ ...ask, level: "full", tool: "ask_user" })).not.toBeUndefined();
-    expect(full.routing.answersDelegates(full.nodes.get("as_1")!, full.nodes.get("root")!, "ask"), "Full access marks nothing").toBe(false);
+    expect(full.routing.answersDelegates(full.nodes.get("as_1")!, full.nodes.get("root")!, "ask", "CSV or Excel?"), "Full access marks nothing").toBe(false);
   });
 
   it("goes to the person, not the bot that handed the work on, once that bot left a question of this work unanswered", () => {

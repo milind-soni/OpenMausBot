@@ -771,7 +771,7 @@ export class RuntimeCoordinator implements Coordinator {
     const defaultTail = /\bDefault:\s*([\s\S]*)/i.exec(question)?.[1];
     const blockedByPersonOnly = personOnly(question);
     const blockedByOutward = outwardOnly(question) || (defaultTail ? outwardChoice(defaultTail) : false);
-    const toRequester = !result.privateQuestion && !blockedByPersonOnly && (requesterDecides(a) || (!blockedByOutward && this.requesterAnswers(a, currentParent, node)));
+    const toRequester = !result.privateQuestion && !blockedByPersonOnly && (requesterDecides(a) || (!blockedByOutward && this.requesterAnswers(a, currentParent, node, named.question)));
     const decide = toRequester ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }
@@ -781,12 +781,12 @@ export class RuntimeCoordinator implements Coordinator {
    * this work once already, nor left a question of it unanswered. Otherwise the person is asked, so nothing waits on a bot that cannot answer, and a read that
    * throws asks the person rather than failing the turn. Security: a bot is not the person's authority for an outward
    * send or for making private material public, so those stay on the person path whatever the bot asked for. */
-  private requesterAnswers(a: Assignment, parent: Assignment | undefined, node: HandoffView): boolean {
+  private requesterAnswers(a: Assignment, parent: Assignment | undefined, node: HandoffView, question: string): boolean {
     if (!parent || a.origin.kind === "outside" || a.reply === "none" || isTerminal(parent) || parent.status === "needs_input") return false;
     if (parent.assignee.botId === a.assignee.botId || (!parent.parentId && parent.reply === "poll")) return false;
     try {
       if (this.answeredByBot(a.id) || this.wentToPerson(a.id)) return false;
-      return this.host.answersDelegates?.(node, this.project(parent), a.level) === true;
+      return this.host.answersDelegates?.(node, this.project(parent), a.level, question) === true;
     } catch (error) {
       this.log(`requesterAnswers(${a.id}) threw: ${String(error)}`);
       return false;

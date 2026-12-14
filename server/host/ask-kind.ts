@@ -22,7 +22,9 @@ export interface AskRequest {
  * anything else. Security: below Full access only a "choice" may be answered by a bot instead of the person. */
 export function askKind(ask: AskRequest): "choice" | "person" | "unknown" {
   const tool = ask.tool?.trim() ?? "";
-  if (ask.declinable || ask.requiresExplicitApproval || tool === "mcp" || tool.startsWith("mcp__") || isOutboundTool(tool, ask.summary)) return "person";
+  // A tool's name, not a title some engines raise a prompt under: words are no tool, and are not read as one.
+  const named = tool !== "" && !/\s/.test(tool);
+  if (ask.declinable || ask.requiresExplicitApproval || tool === "mcp" || tool.startsWith("mcp__") || (named && isOutboundTool(tool, ask.summary))) return "person";
   const count = ask.asks?.length ?? 0;
   if (count > 1 || ask.asks?.some((one) => one.custom === false) || (count === 0 && (ask.choices?.length ?? 0) > 0)) return "person";
   return count <= 1 && ASK_TOOLS.has(tool.toLowerCase()) ? "choice" : "unknown";

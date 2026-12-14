@@ -107,8 +107,10 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
     }
   }
 
-  /** The turn of each work whose ask notAsked sent to its requester: the question that turn ends on may go there too. */
-  const askedRequester = new Map<string, number>();
+  /** Each work's turn whose ask notAsked sent to its requester, with the words it asked: that question, ended on in the
+   * same turn, may go there too. */
+  const askedRequester = new Map<string, { executions: number; asked: Set<string> }>();
+  const sameWords = (text: string) => text.toLowerCase().replace(/[\s"'“”„«»?¿!.:;,]+/gu, " ").trim();
 
   /** Security: this turn tried a tool that sends, posts, publishes or pays, so what it asks may be whether to: only the
    * person authorizes that below Full access. */
@@ -118,13 +120,15 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       && isOutboundTool(row.tool.name));
   }
 
-  /** At the end of a delegate's turn below Full access: whether its question goes to the bot that handed the work on.
-   * Security: only when this very turn asked it with a question tool as one plain question, which notAsked sent there; a
-   * question typed at the end of a turn carries no type of its own, so it is the person's. */
-  function answersDelegates(node: HandoffView, requester: HandoffView, level: ApprovalMode): boolean {
+  /** At the end of a delegate's turn below Full access: whether `question`, the one it ends on, goes to the bot that
+   * handed the work on. Security: only when this very turn asked that same question with a question tool as one plain
+   * question, which notAsked sent there; a question typed at the end of a turn carries no type of its own, so any other is
+   * the person's. */
+  function answersDelegates(node: HandoffView, requester: HandoffView, level: ApprovalMode, question: string): boolean {
     try {
-      const asked = askedRequester.get(node.id) === node.executions;
+      const mark = askedRequester.get(node.id);
       askedRequester.delete(node.id);
+      const asked = mark?.executions === node.executions && sameWords(question) !== "" && mark.asked.has(sameWords(question));
       return asked && !triedOutward(node) && couldDecide(node, requester, level);
     } catch {
       return false;
@@ -147,12 +151,17 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
       if (input.level !== "full" && (words.some(outwardOnly) || offered.some(outwardChoice) || triedOutward(node) || !couldDecide(node, requester, input.level))) return undefined;
       who = store.bot(requester.botId)?.name ?? "your requester";
-      if (input.level !== "full") askedRequester.set(node.id, node.executions);
+      if (input.level !== "full") {
+        const mark = askedRequester.get(node.id);
+        const asked = mark?.executions === node.executions ? mark.asked : new Set<string>();
+        for (const words of [input.question, ...(input.asks?.map((ask) => ask.question) ?? [])]) if (sameWords(words)) asked.add(sameWords(words));
+        askedRequester.set(node.id, { executions: node.executions, asked });
+      }
     } catch {
       return undefined;
     }
     // Below Full access the requester decides, not the asker: the question goes to it as a NEEDS INPUT turn.
-    if (input.level !== "full") return `Not asked: @${who} handed you this work and decides this, not the person. End your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} answers it; do only what does not depend on the answer first.`;
+    if (input.level !== "full") return `Not asked: @${who} handed you this work and decides this, not the person. End your turn with NEEDS INPUT: and this same question word for word, then Default: your pick, and @${who} answers it; do only what does not depend on the answer first.`;
     return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${who} decides.`;
   }
 

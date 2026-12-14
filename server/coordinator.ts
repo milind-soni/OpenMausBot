@@ -163,10 +163,10 @@ export interface CoordinatorHost {
   park(node: HandoffView, question: string, restored?: boolean): void;
   /** Below Full access the bot that handed this work on answers a question its delegate asks at `level` when it could have
    * decided it itself: its own level is at least `level`, it may reach that thread, it is not the asker, it can take a
-   * turn for this one, and it has not answered this work once already. Security: only a question the turn asked with an
-   * ask tool whose request reads as one plain question (its type known from the request, not its words); a typed
+   * turn for this one, and it has not answered this work once already. Security: only `question` as the turn asked it
+   * with an ask tool whose request reads as one plain question (its type known from the request, not its words); a typed
    * question of unknown type is the person's. Absent, false or a throw: the person. */
-  answersDelegates?(node: HandoffView, requester: HandoffView, level: Level): boolean;
+  answersDelegates?(node: HandoffView, requester: HandoffView, level: Level, question: string): boolean;
   /** Handed-off work has waited a day on the person; it closes at `closesAt` if nobody answers. Called once for each wait. */
   remind?(node: HandoffView, closesAt: number): void;
   /** `node` resumes after `child`, handed off by it, was refused by its AI's usage limit: whether `node`'s conversation is
