@@ -195,7 +195,7 @@ const PAIRS = [
 
 const skins = parseSkins(css);
 // Midnight faithfully keeps two upstream contrast gaps, and Classic Midnight
-// (Midnight's colours from before #9490) keeps them with it. They may improve,
+// (Midnight's colours from before the Simple mode pass) keeps them with it. They may improve,
 // but must not get worse; every other below-target pair is a regression.
 const BASELINE_FLOORS = new Map([
   ["midnight|--color-accent-ink|--color-accent", 3.65],

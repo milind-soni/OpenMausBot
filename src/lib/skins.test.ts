@@ -108,7 +108,7 @@ describe("skins", () => {
     expect(css).toMatch(/@scope \(\[data-skin="aurora"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)\s*\{\s*main\.bg-app\s*\{/);
   });
 
-  it("adds Classic Daylight and Classic Midnight last: today's Daylight and Midnight in their colours from before #9490", () => {
+  it("adds Classic Daylight and Classic Midnight last: today's Daylight and Midnight in their colours from before the Simple mode pass", () => {
     expect(SKIN_IDS.slice(-2)).toEqual(["classic-daylight", "classic-midnight"]);
     expect(SKINS.find((s) => s.id === "classic-daylight")?.name).toBe("Classic Daylight");
     expect(SKINS.find((s) => s.id === "classic-midnight")?.name).toBe("Classic Midnight");

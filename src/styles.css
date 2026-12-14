@@ -888,8 +888,8 @@
 }
 
 /* ── Classic Daylight and Classic Midnight ─────────────────────────────────
-   Daylight and Midnight in the colours they had before the Simple mode pass
-   (#9490): Daylight's neutral greys (page #fcfcfc, sidebar #f5f5f5) and
+   Daylight and Midnight in the colours they had before the Simple mode pass:
+   Daylight's neutral greys (page #fcfcfc, sidebar #f5f5f5) and
    #1c1c1c ink in place of the warm ground and near-black ink, and Midnight's
    #121212 page in place of #171717. Only the colours are older: radii, type
    and layout are today's, and every rule keyed on Daylight or Midnight names
@@ -4034,7 +4034,7 @@ button:disabled.bg-danger {
     --radius-3xl: 28px;
     --radius-menu: 22px;
   }
-  /* Classic Midnight takes the same phone ramp: Midnight's phone colours did not change in #9490. */
+  /* Classic Midnight takes the same phone ramp: Midnight's phone colours stayed as they were. */
   :is([data-skin="classic-midnight"]) {
     --color-frame: #0e0e0e;
     --color-app: #141414;
