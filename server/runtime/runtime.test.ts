@@ -1809,6 +1809,29 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
   });
 });
 
+describe("Runtime: unapplied amendments", () => {
+  it.each(["stall", "validation refusal"] as const)("reports unsent saved amendments after %s", async failure => {
+    const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    w.store.update({ ...w.store.get(child.id)!, pendingAmendments: ["Use the updated source"] });
+    if (failure === "stall") {
+      w.clock.advance(2_000);
+      w.runtime.tick();
+    } else {
+      w.runner.validate = a => a.id === child.id ? "Route closed" : undefined;
+      await w.runner.release(child.id, { kind: "completed", text: "Previous work" });
+    }
+    const reported = w.runner.reports.find(r => r.a.id === child.id)?.a;
+    expect(reported).toMatchObject({ status: "failed", outcome: failure === "stall" ? "stalled" : "refused" });
+    expect(reported?.result).toContain("before it applied a saved amendment");
+    expect(reported?.outcomeDetail).toContain("before it applied a saved amendment");
+    expect(w.store.get(child.id)?.pendingAmendments).toBeUndefined();
+    invariants(w);
+  });
+});
+
 describe("Runtime: a settlement the store refused is retried, not lost", () => {
   it("keeps a completed result whose settle threw, settles it on the next tick, and never expires the tree meanwhile", async () => {
     const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });

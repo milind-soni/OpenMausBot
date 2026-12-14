@@ -81,6 +81,7 @@ export interface HandoffView {
   cards?: string[];
   independent?: true;
   reviewDeferred?: true;
+  hasPendingAmendments?: true;
   continuation?: { note: string; handoffPath?: string; count: number };
   goalRunId?: string;
 }

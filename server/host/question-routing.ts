@@ -224,7 +224,9 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: running.threadId, requestId: running.id,
         detail: "The assignment is no longer running. No update or new assignment was sent." });
     }
-    const delivery = await deps.steer(running.threadId, composeAddition(running.id, sender.name, message,
+    // Once an update is queued, later updates must follow it instead of overtaking it in the live turn.
+    const delivery = input.chiefFollowup && deps.node(running.id)?.hasPendingAmendments ? "refused"
+      : await deps.steer(running.threadId, composeAddition(running.id, sender.name, message,
       running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
     if (delivery !== "steered") {
       if (delivery === "refused" && !input.chiefFollowup) return undefined;

@@ -872,6 +872,12 @@ export class Runtime {
     if (status !== "completed" && detail !== undefined && n.result === "") n.result = clip(detail, RESULT_MAX);
     if (outcome === "refused" && detail !== undefined) { n.result = clip(detail, RESULT_MAX); delete n.evidence; }
     if (outcome === "budget" && detail !== undefined && detail !== STOPPED_WITH_REQUEST) n.result = clip(detail, RESULT_MAX);
+    if (status !== "completed" && n.pendingAmendments?.length) {
+      const warning = "The assignment ended before it applied a saved amendment.";
+      n.result = clip(n.result ? `${warning} ${n.result}` : warning, RESULT_MAX);
+      n.outcomeDetail = clip(detail ? `${warning} ${detail}` : warning, DETAIL_MAX);
+    }
+    delete n.pendingAmendments;
     delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.reviewingReports; delete n.reviewDeferred;
     const kind: EventKind = status === "cancelled" ? "cancelled" : outcome === "refused" ? "refused" : "settled";
     const root = n.parentId ? this.store.get(n.rootId) : n;

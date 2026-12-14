@@ -121,6 +121,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.cards !== undefined) node.cards = a.cards;
   if (a.independent) node.independent = true;
   if (a.reviewDeferred) node.reviewDeferred = true;
+  if (a.pendingAmendments?.length) node.hasPendingAmendments = true;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
   if (a.parentId !== undefined) node.parentId = a.parentId;

@@ -792,6 +792,13 @@ describe("coordinate_bots", () => {
     return { result, calls };
   }
 
+  it("treats a null amendment as omitted, and passes an explicit amendment through", async () => {
+    const { calls } = await coordinate({ ...BASE, amend: null });
+    expect(calls[0]!.body).not.toHaveProperty("amend");
+    expect((await coordinate({ ...BASE, amend: true })).calls[0]!.body.amend).toBe(true);
+    expect((await coordinate({ ...BASE, amend: "true" })).result.isError).toBe(true);
+  });
+
   it("passes files on as given, and refuses a files value that is not a short list of paths", async () => {
     const { result, calls } = await coordinate({ ...BASE, files: ["report.pdf", "/home/cua/workspace/chart.png"] });
     expect(result.isError).toBeFalsy();

@@ -51,6 +51,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
   const recorded: Array<{ id: string; botId: string }> = [];
   const settled: string[] = [];
   const steered: Array<{ threadId: string; text: string }> = [];
+  const amendments: string[] = [];
   const deps: QuestionRoutingDeps = {
     handedInUnproven: () => {}, store: store as unknown as QuestionRoutingDeps["store"],
     active: () => [...nodes.values()],
@@ -70,14 +71,21 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === false) return "refused"; steered.push({ threadId, text }); return "steered"; },
-    amendAssignment: () => true, isolateAmendment: () => true,
+    amendAssignment: (id, text) => {
+      const work = nodes.get(id);
+      if (!work) return false;
+      amendments.push(text);
+      nodes.set(id, { ...work, hasPendingAmendments: true });
+      return true;
+    },
+    isolateAmendment: () => true,
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
     answeredByBot: (id) => (options.answeredByBot ?? []).includes(id) || recorded.some((one) => one.id === id),
     recordBotAnswer: (id, botId) => { recorded.push({ id, botId }); },
     farSide: (threadId) => (options.farSide ?? []).includes(threadId),
     levelOf: (botId) => options.levels?.[botId] ?? "ask",
   };
-  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, recorded, settled, steered };
+  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, recorded, settled, steered, amendments };
 }
 
 describe("at Full access a question asked with an ask tool", () => {
@@ -589,4 +597,15 @@ it("amends only work delegated from the exact Chief conversation", async () => {
   expect(await w.routing.relay({ ...input, senderThreadId: "inbox", sentThisTurn: new Set([original.id]) }))
     .toMatchObject({ outcome: "injected", requestId: original.id, threadId: original.threadId });
   expect(w.steered.map(entry => entry.threadId)).toEqual([original.threadId]);
+});
+
+it("queues later Chief updates instead of steering ahead of an already saved update", async () => {
+  const w = world();
+  const work = w.node({ status: "running", hasPendingAmendments: true });
+  const input = { sender: FUCHS, senderThreadId: "inbox", target: DACHS, threadId: work.threadId, chiefFollowup: true, selected: true };
+  for (const message of ["Use red", "Actually use green"]) {
+    expect(await w.routing.relay({ ...input, message })).toMatchObject({ outcome: "queued", requestId: work.id });
+  }
+  expect(w.amendments).toEqual(["Use red", "Actually use green"]);
+  expect(w.steered).toEqual([]);
 });

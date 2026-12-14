@@ -58,6 +58,7 @@ const {
   cleanupStaleAttachmentPartials,
   deleteAttachment,
   deleteAttachments,
+  discardUnpublishedAttachment,
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
@@ -371,6 +372,25 @@ describe("aggregate attachment storage", () => {
 
     expect(existsSync(outside)).toBe(true);
     expect(readFileSync(outside, "utf8")).toBe("keep me");
+  });
+
+  it("retries a briefly busy unpublished attachment without dropping its charged bytes early", () => {
+    const path = join(ATTACHMENTS_DIR, "pending-review-file.txt");
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+    writeFileSync(path, "draft");
+    const before = attachmentStorageUsage().usedBytes;
+    vi.useFakeTimers();
+    try {
+      vi.mocked(unlinkSync).mockImplementationOnce(() => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); });
+      discardUnpublishedAttachment(path);
+      expect(existsSync(path)).toBe(true);
+      expect(attachmentStorageUsage().usedBytes).toBe(before);
+      vi.advanceTimersByTime(1_000);
+      expect(existsSync(path)).toBe(false);
+      expect(attachmentStorageUsage().usedBytes).toBe(before - 5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("frees quota after deleteAttachment, without a rescan, for a file the cache already knows about", () => {

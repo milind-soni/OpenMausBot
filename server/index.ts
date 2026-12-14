@@ -64,7 +64,7 @@ import { commandReceipt } from "./commands.ts"; import { moveSavedGrants } from 
 import { buildTurnDigest, coverageForDriver, digestCompletedLate, digestPromptLine, renderDigest, toolEvidence } from "./digest.ts";
 import { appendDecision, bindDecisionRetention, decisionRetentionDays, flushDecisionLog, pruneDecisions, withDecisionActor, type DecisionActor, type DecisionVia } from "./decision-log.ts";
 import { folderToFollow, inMyFolderCwd, validateBotCwd } from "./bot-cwd.ts";
-import { ATTACHMENTS_DIR, attachmentExists, deleteAttachment, deleteAttachments, keptAttachmentNames, offerAttachmentClear, saveAudio, saveImage } from "./attachments.ts"; import { attachmentReferences } from "./attachment-references.ts";
+import { ATTACHMENTS_DIR, attachmentExists, deleteAttachment, deleteAttachments, discardUnpublishedAttachment, keptAttachmentNames, offerAttachmentClear, saveAudio, saveImage } from "./attachments.ts"; import { attachmentReferences } from "./attachment-references.ts";
 import {
   messageAttachmentName,
   messageFileRoots,
@@ -2320,7 +2320,7 @@ function decideChiefReview(event: Extract<RuntimeEvent, { type: "turn.completed"
     holdFiles: continues && !root?.reviewDeferred };
 }
 function discardChiefReviewFiles(rootId: string): void {
-  for (const file of chiefReviewFiles.get(rootId) ?? []) deleteAttachment(file.path);
+  for (const file of chiefReviewFiles.get(rootId) ?? []) discardUnpublishedAttachment(file.path);
   chiefReviewFiles.delete(rootId);
 }
 const turnAttachmentKey = parkedFilesKey;
@@ -6404,7 +6404,7 @@ bus.subscribe((event: RuntimeEvent) => {
         return;
       }
       if (!decision?.accepted) {
-        for (const file of files) deleteAttachment(file.path);
+        for (const file of files) discardUnpublishedAttachment(file.path);
         return;
       }
     }

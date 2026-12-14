@@ -263,6 +263,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     delete canonical.botIds;
     delete canonical.groupId;
     delete canonical.doneWhen;
+    if (canonical.amend === null) delete canonical.amend;
     if (canonical.bot_ids === undefined) canonical.bot_ids = args.botIds;
     // Both destination spellings are accepted and the documented group_id wins, but a blank group_id must not mask a
     // nonblank groupId from an older tool list.
