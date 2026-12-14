@@ -929,8 +929,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const down = await options.serverUnavailable?.();
       if (down) return { state: "unavailable", ...down };
       if (!options.apiKey) return { state: "unavailable", reason: options.unavailableReason };
-      if (keyRejected(options.apiUrl, options.apiKey)) return { state: "available", authenticated: false, reason: KEY_REJECTED_REASON, version: null };
-      return { state: "available", authenticated: true, version: null, ...(options.billing ? { billing: options.billing } : {}) };
+      const endpointBilling = options.billing ? { billing: options.billing } : {};
+      if (keyRejected(options.apiUrl, options.apiKey)) return { state: "available", authenticated: false, reason: KEY_REJECTED_REASON, version: null, ...endpointBilling };
+      return { state: "available", authenticated: true, version: null, ...endpointBilling };
     },
     adapter: {
       provider: options.driverKind,

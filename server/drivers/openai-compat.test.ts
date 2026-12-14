@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordEvents } from "../testing/events.ts";
 import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
+import { forgetKey, noteKeyRejected } from "../key-rejections.ts";
 import { OpenAICompatDriver, servesLocalModel } from "./openai-compat.ts";
 import { flushNativeLogs } from "./native.ts";
 
@@ -1397,6 +1398,21 @@ describe("a server marked local", () => {
     try {
       expect((await instance.snapshot()).billing).toBe(billing);
     } finally {
+      await instance.dispose();
+    }
+  });
+
+  it("keeps the mark on a status read that finds the key rejected", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "billing-rejected", displayName: "Billing rejected", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:1234/v1", key: "rejected-fixture" }), environment: {},
+    });
+    try {
+      noteKeyRejected("http://127.0.0.1:1234/v1", "rejected-fixture");
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: false, billing: "local" });
+    } finally {
+      forgetKey("rejected-fixture");
       await instance.dispose();
     }
   });
