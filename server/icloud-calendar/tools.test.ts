@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createICloudCalendarService } from "./service.ts";
-import { close, fakeServer, found, icloud, LOGIN, local } from "./testing/fake-caldav.ts";
+import { close, fakeServer, found, icloud, LOGIN, local, storing } from "./testing/fake-caldav.ts";
+import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
 import { callICloudCalendarTool, iCloudCalendarToolCallProblem, ICLOUD_CALENDAR_TOOLS, startInstant } from "./tools.ts";
 
 const dirs: string[] = [];
@@ -27,11 +28,15 @@ async function connected(events = "") {
 const parsed = (result: { content: Array<{ text: string }> }) => JSON.parse(result.content[0]!.text) as Record<string, unknown>;
 
 describe("iCloud Calendar tools", () => {
-  it("advertises two read-only tools and checks calls against their schemas", () => {
-    expect(ICLOUD_CALENDAR_TOOLS.map((entry) => [entry.name, entry.annotations.readOnlyHint])).toEqual([
-      ["ICLOUDCALENDAR_LIST_CALENDARS", true],
-      ["ICLOUDCALENDAR_LIST_EVENTS", true],
+  it("advertises two reads and two writes, and checks calls against their schemas", () => {
+    expect(ICLOUD_CALENDAR_TOOLS.map((entry) => [entry.name, entry.annotations.readOnlyHint, entry.annotations.destructiveHint])).toEqual([
+      ["ICLOUDCALENDAR_LIST_CALENDARS", true, false],
+      ["ICLOUDCALENDAR_LIST_EVENTS", true, false],
+      ["ICLOUDCALENDAR_CREATE_EVENT", false, false],
+      ["ICLOUDCALENDAR_UPDATE_EVENT", false, true],
     ]);
+    expect(ICLOUD_CALENDAR_TOOLS.filter((entry) => entry.annotations.readOnlyHint).map((entry) => entry.name), "the reads a driver lets run without asking").toEqual([...ICLOUD_CALENDAR_READ_TOOL_NAMES]);
+    expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_CREATE_EVENT", { calendar_id: "/1234/calendars/home/", start: "2026-12-15" })).toContain("do not match");
     expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/" })).toBeNull();
     expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_LIST_EVENTS", {})).toContain("do not match");
     expect(iCloudCalendarToolCallProblem("ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "x", extra: 1 })).toContain("do not match");
@@ -116,6 +121,67 @@ describe("iCloud Calendar tools", () => {
       const refused = await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_CALENDARS", {});
       expect(refused).toMatchObject({ isError: true });
       expect(refused.content[0]!.text).toContain("app-specific password");
+    } finally {
+      await close(server);
+    }
+  });
+});
+
+describe("iCloud Calendar write tools", () => {
+  const NOW = new Date("2026-12-14T03:00:00Z");
+
+  async function writable() {
+    const fake = storing(() => server.origin);
+    const server = await fakeServer(fake.answer);
+    const dir = mkdtempSync(join(tmpdir(), "icloud-calendar-tools-"));
+    dirs.push(dir);
+    const service = createICloudCalendarService({ dataDir: dir, caldav: local(server.origin) });
+    await service.connect(LOGIN);
+    return { ...server, service };
+  }
+
+  it("adds an event with a sensible end: the next day for an all-day one, an hour for a timed one", async () => {
+    const { server, service } = await writable();
+    try {
+      const allDay = parsed(await callICloudCalendarTool(service, "ICLOUDCALENDAR_CREATE_EVENT", { calendar_id: "/1234/calendars/home/", title: "Holiday", start: "2026-12-24" }, undefined, NOW));
+      expect(allDay.created).toMatchObject({ title: "Holiday", start: { date: "2026-12-24" }, end: { date: "2026-12-25" } });
+      const timed = parsed(await callICloudCalendarTool(service, "ICLOUDCALENDAR_CREATE_EVENT", { calendar_id: "/1234/calendars/home/", title: "Call", start: "2026-12-15T09:00:00+05:30", location: "Phone" }, undefined, NOW));
+      expect(timed.created).toMatchObject({ title: "Call", start: { dateTime: "2026-12-15T03:30:00Z" }, end: { dateTime: "2026-12-15T04:30:00Z" }, location: "Phone" });
+      const listed = parsed(await callICloudCalendarTool(service, "ICLOUDCALENDAR_LIST_EVENTS", { calendar_id: "/1234/calendars/home/" }, undefined, NOW));
+      expect((listed.events as { title: string }[]).map((event) => event.title).sort()).toEqual(["Call", "Holiday"]);
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("refuses times it can't write exactly, before asking iCloud", async () => {
+    const { server, service, seen } = await writable();
+    try {
+      const before = seen.length;
+      const create = (args: Record<string, unknown>) => callICloudCalendarTool(service, "ICLOUDCALENDAR_CREATE_EVENT", { calendar_id: "/1234/calendars/home/", title: "x", ...args }, undefined, NOW);
+      expect((await create({ start: "2026-12-15T09:00:00" })).content[0]!.text).toContain("with its offset");
+      expect((await create({ start: "2026-12-15", end: "2026-12-15T10:00:00Z" })).content[0]!.text).toContain("both be dates");
+      expect((await create({ start: "2026-12-15", end: "2026-12-15" })).content[0]!.text).toContain("end must be after start");
+      expect((await create({ start: "2026-12-15T09:00:00Z", end: "2026-12-15T09:00:00.900Z" })).content[0]!.text).toContain("end must be after start");
+      expect((await create({ start: "2026-02-30" })).isError).toBe(true);
+      const update = (args: Record<string, unknown>) => callICloudCalendarTool(service, "ICLOUDCALENDAR_UPDATE_EVENT", { calendar_id: "/1234/calendars/home/", uid: "E1", ...args }, undefined, NOW);
+      expect((await update({ start: "2026-12-15T09:00:00Z" })).content[0]!.text).toContain("both start and end");
+      expect((await update({})).content[0]!.text).toContain("at least one");
+      expect(seen.length).toBe(before);
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("changes an event and says so plainly when it is gone", async () => {
+    const { server, service } = await writable();
+    try {
+      const { created } = parsed(await callICloudCalendarTool(service, "ICLOUDCALENDAR_CREATE_EVENT", { calendar_id: "/1234/calendars/home/", title: "Call", start: "2026-12-15T09:00:00Z", notes: "agenda" }, undefined, NOW)) as { created: { uid: string } };
+      const moved = parsed(await callICloudCalendarTool(service, "ICLOUDCALENDAR_UPDATE_EVENT", { calendar_id: "/1234/calendars/home/", uid: created.uid, start: "2026-12-16T09:00:00Z", end: "2026-12-16T09:30:00Z", notes: "" }, undefined, NOW));
+      expect(moved.updated).toMatchObject({ uid: created.uid, title: "Call", start: { dateTime: "2026-12-16T09:00:00Z" }, end: { dateTime: "2026-12-16T09:30:00Z" } });
+      expect((moved.updated as { description?: string }).description).toBeUndefined();
+      const gone = await callICloudCalendarTool(service, "ICLOUDCALENDAR_UPDATE_EVENT", { calendar_id: "/1234/calendars/home/", uid: "GONE", title: "x" }, undefined, NOW);
+      expect([gone.isError, gone.content[0]!.text]).toEqual([true, expect.stringContaining("no event with uid GONE")]);
     } finally {
       await close(server);
     }

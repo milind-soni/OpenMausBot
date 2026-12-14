@@ -106,7 +106,7 @@
   "email.needsMicrosoft": "Outlook doesn't take a mail password here: sign in with Microsoft.",
   "email.needsAppPassword": "{provider} needs an app password here, not your normal password.",
   "icloudCalendar.title": "iCloud Calendar",
-  "icloudCalendar.description": "Let bots read your iCloud calendars, with your Apple ID and an app-specific password.",
+  "icloudCalendar.description": "Let bots read your iCloud calendars and add or change events, with your Apple ID and an app-specific password.",
   "icloudCalendar.appleId": "Apple ID",
   "icloudCalendar.password": "App-specific password",
   "icloudCalendar.passwordHelp": "Make an app-specific password at Apple",
