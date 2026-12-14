@@ -270,7 +270,7 @@ export interface TaskUsage {
   input: number;
   output: number;
   cachedInput?: number;
-  costUsd: number | null;
+  costUsd: number | null; billing?: "metered" | "subscription" | "local" | "mixed";
   turns: number;
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
   context?: { tokens: number; window?: number };

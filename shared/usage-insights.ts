@@ -14,6 +14,8 @@ export interface InsightTotals extends InsightTokens {
   billedCostUsd?: number | null;
   /** Estimated dollars from subscription-covered turns (not billed). */
   planCostUsd?: number;
+  /** Estimated dollars from local-model turns (not billed). */
+  localCostUsd?: number;
   /** Turns whose model has no price; they add tokens but no dollars. */
   unpriced: number;
   errors: number;
@@ -37,6 +39,8 @@ export interface InsightBucket extends InsightTokens {
   billedCostUsd?: number;
   /** Estimated dollars from subscription-covered turns in this bucket (not billed). */
   planCostUsd?: number;
+  /** Estimated dollars from local-model turns in this bucket (not billed). */
+  localCostUsd?: number;
   unpriced: number;
   errors: number;
   durationMs: number;
@@ -53,6 +57,7 @@ export interface InsightEntry extends InsightTokens {
   costUsd: number | null;
   billedCostUsd?: number | null;
   planCostUsd?: number;
+  localCostUsd?: number;
   errors: number;
   durationMs: number;
   timedTurns: number;

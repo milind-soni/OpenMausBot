@@ -6685,12 +6685,15 @@ bus.subscribe((event: RuntimeEvent) => {
         };
         const tokens = event.usage ?? lastReported;
         const routedModel = quickFallback.routedModel(event.threadId);
-        const contextModel = routedModel ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const currentTask = store.taskByThread(bot.id, event.threadId);
+        const turnSelection = directTurnBots.get(event.threadId)?.modelSelection ?? currentTask?.modelSelection ?? bot.modelSelection;
+        const contextModel = routedModel ?? currentTask?.modelSelection?.model ?? bot.modelSelection.model;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
           cachedInput: tokens?.cachedInput,
           costUsd: event.cost ?? null,
+          billing: registry.lastSnapshot(turnSelection.instanceId)?.billing,
           context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel) },
         });
         const settledTask = store.taskByThread(bot.id, event.threadId);

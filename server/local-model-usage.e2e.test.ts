@@ -53,7 +53,7 @@ it("books a local OpenAI-compatible turn without counting its estimate as billed
 
     const file = join(fixture.info.dataDir, "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
     const rows = () => !existsSync(file) ? [] : readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
-    await expect.poll(() => rows().some((entry) => entry.botId === created.bot.id && entry.input === 100)).toBe(true);
+    await expect.poll(() => rows().length).toBe(2);
     const row = rows().find((entry) => entry.botId === created.bot.id && entry.input === 100);
     const expectedCost = (60 * 2 + 40 * 0.2 + 20 * 10) / 1_000_000;
     expect(row).toMatchObject({

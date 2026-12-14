@@ -140,9 +140,23 @@ describe("Spending Overview plan vs billed separation", () => {
     expect(host.textContent).toContain("Includes estimated local model value");
 
     renderBreakdown(data, "cost");
-    expect(host.textContent).toContain("$0");
-    expect(host.textContent).toContain("$0.40 local · not billed");
-    expect(host.textContent).not.toContain("on plan");
+    const breakdown = host.querySelector('[data-testid="insight-breakdown"]')!;
+    const spendCell = breakdown.querySelectorAll('[role="row"]')[1]!.querySelectorAll('[role="cell"]')[6]!;
+    expect(spendCell.firstElementChild?.firstElementChild?.textContent).toBe("$0");
+    expect(spendCell.textContent).toContain("$0.40 local · not billed");
+    expect(breakdown.textContent).not.toContain("on plan");
+  });
+
+  it("does not invent local cost from IEEE-754 residue when metered and plan spend sum", () => {
+    const data = baseInsights(
+      [modelEntry({ costUsd: 0.1 + 0.2, billedCostUsd: 0.1, planCostUsd: 0.2 })],
+      { costUsd: 0.1 + 0.2, billedCostUsd: 0.1, planCostUsd: 0.2 },
+    );
+    renderOverview(data, "cost");
+    expect(host.textContent).not.toContain("Local · not billed");
+    expect(host.textContent).not.toContain("local model");
+    renderBreakdown(data, "cost");
+    expect(host.textContent).not.toContain("local · not billed");
   });
 
   it("headlines $0.00 billed and labels subscription usage as estimated plan value", () => {

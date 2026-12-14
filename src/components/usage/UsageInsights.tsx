@@ -59,10 +59,14 @@ const tokensOf = (value: Pick<InsightTotals, "input" | "cachedInput" | "output">
 const cacheRate = (value: Pick<InsightTotals, "input" | "cachedInput">) => value.input + value.cachedInput > 0 ? value.cachedInput / (value.input + value.cachedInput) : null;
 const percent = (share: number) => share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`;
 const metricText = (metric: InsightMetric, value: number) => metric === "cost" ? formatCost(value) : formatTokens(value);
-type CostValue = { costUsd: number | null; billedCostUsd?: number | null; planCostUsd?: number };
+type CostValue = { costUsd: number | null; billedCostUsd?: number | null; planCostUsd?: number; localCostUsd?: number };
 const billedOf = (value: CostValue) => value.billedCostUsd !== undefined ? (value.billedCostUsd ?? 0) : (value.costUsd ?? 0);
 const planOf = (value: CostValue) => value.planCostUsd ?? 0;
-const localOf = (value: CostValue) => Math.max(0, (value.costUsd ?? 0) - billedOf(value) - planOf(value));
+const localOf = (value: CostValue) => {
+  if (value.localCostUsd !== undefined) return Math.max(0, value.localCostUsd);
+  const remainder = (value.costUsd ?? 0) - billedOf(value) - planOf(value);
+  return remainder > 1e-12 ? remainder : 0;
+};
 const tickText = (metric: InsightMetric, tick: number, step: number) =>
   metric === "cost" && tick > 0 ? usdText(tick, Math.max(2, -Math.floor(Math.log10(step)))) : metricText(metric, tick);
 
