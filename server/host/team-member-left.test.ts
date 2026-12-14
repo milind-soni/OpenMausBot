@@ -68,6 +68,16 @@ function fixture() {
 }
 
 describe("createTeamMemberLeft", () => {
+  it("revokes stable automation identities before removing the sessions that prove them", async () => {
+    const fx = fixture();
+    const calls: string[] = [];
+    await createTeamMemberLeft({ ...fx.deps,
+      revokeAutomationGrants: (email) => calls.push(`grants:${email}`),
+      revokeSessions: (email) => { calls.push(`sessions:${email}`); return 1; },
+    })(BOB);
+    expect(calls).toEqual([`grants:${BOB}`, `sessions:${BOB}`]);
+  });
+
   it("deletes the routines in their private chats with the files only those used, and hands the shared ones they wrote over", async () => {
     const fx = fixture();
     const own = fx.file(1), shared = fx.file(2);

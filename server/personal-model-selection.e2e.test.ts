@@ -176,8 +176,45 @@ describe("personal LiteLLM interactive onboarding fixture", () => {
     expect(refused.body.error).toMatch(/saved model is not available|own LiteLLM catalog/);
     expect(completions).toHaveLength(beforeRefusal);
 
+    const grantsPath = join(fixture.dataDir, "personal-automation-grants.json");
+    const savedGrants = () => JSON.parse(readFileSync(grantsPath, "utf8")).grants as any[];
+    const schedule = { type: "daily", time: "09:00" };
+    const routine = await api(0, "POST", "/api/routines", { name: "Review routine", prompt: "Review", botId: createdA.body.bot.id, enabled: true, schedule });
+    const hook = await api(0, "POST", "/api/webhooks", { name: "Review hook", prompt: "Review", botId: createdA.body.bot.id, enabled: true });
+    expect([routine.status, hook.status]).toEqual([201, 201]);
+    const routineId = routine.body.routine.id as string, hookId = hook.body.webhook.id as string;
+    expect((await api(1, "PATCH", `/api/routines/${routineId}`, { enabled: true })).status).toBe(403);
+    expect((await api(1, "PATCH", `/api/webhooks/${hookId}`, { enabled: true })).status).toBe(403);
+    expect((await api(0, "GET", "/api/routines")).body.routines.find((row: any) => row.id === routineId).enabled).toBe(true);
+    expect((await api(0, "GET", "/api/webhooks")).body.webhooks.find((row: any) => row.id === hookId).enabled).toBe(true);
+    expect(savedGrants().map((grant) => grant.grantId).sort()).toEqual([`routine:${routineId}`, `webhook:${hookId}`].sort());
+    expect((await api(0, "PATCH", `/api/routines/${routineId}`, { botId: createdB.body.bot.id })).status).toBe(200);
+    expect((await api(0, "PATCH", `/api/webhooks/${hookId}`, { botId: createdB.body.bot.id })).status).toBe(200);
+    expect(savedGrants()).toEqual([]);
+    expect((await api(1, "PATCH", `/api/routines/${routineId}`, { enabled: true })).status).toBe(200);
+    expect((await api(1, "PATCH", `/api/webhooks/${hookId}`, { enabled: true })).status).toBe(200);
+    expect(savedGrants().map((grant) => grant.grantId).sort()).toEqual([`routine:${routineId}`, `webhook:${hookId}`].sort());
+
+    const internalRoutineRefusal = await api(0, "POST", "/api/internal/trigger-requests", { fromBotId: chiefId, fromThreadId: chiefThread, forBotId: createdB.body.bot.id, action: "resume", triggerId: routineId }, internal);
+    const internalHookRefusal = await api(0, "POST", "/api/internal/trigger-requests", { fromBotId: chiefId, fromThreadId: chiefThread, forBotId: createdB.body.bot.id, action: "resume", triggerId: hookId }, internal);
+    expect([internalRoutineRefusal.status, internalHookRefusal.status], JSON.stringify({ internalRoutineRefusal, internalHookRefusal })).toEqual([403, 403]);
+    expect((await api(0, "GET", "/api/routines")).body.routines.find((row: any) => row.id === routineId).enabled).toBe(true);
+    expect((await api(0, "GET", "/api/webhooks")).body.webhooks.find((row: any) => row.id === hookId).enabled).toBe(true);
+    expect(savedGrants().map((grant) => grant.grantId).sort()).toEqual([`routine:${routineId}`, `webhook:${hookId}`].sort());
+
+    for (const user of [0, 1]) {
+      expect((await api(user, "PATCH", "/api/config", { newBotDefaults: { profile: { modelSelection: { instanceId: "litellm", model: user === 0 ? MXM_PREFERRED_MODEL : "model-b" } }, memory: {}, skills: [], routines: [] } })).status).toBe(409);
+      expect((await api(user, "PATCH", "/api/config", { defaultModelSelection: { instanceId: "litellm", model: user === 0 ? MXM_PREFERRED_MODEL : "model-b" } })).status).toBe(409);
+    }
+    const genericRow = listedA.body.instances.find((row: any) => row.instanceId !== "litellm" && row.models.options.length);
+    const genericSelection = { instanceId: genericRow.instanceId, model: genericRow.models.options[0].id };
+    expect((await api(0, "PATCH", "/api/config", { defaultModelSelection: genericSelection })).status).toBe(200);
+    expect((await api(0, "PATCH", "/api/config", { newBotDefaults: { profile: { modelSelection: genericSelection }, memory: {}, skills: [], routines: [] } })).status).toBe(200);
+
     const savedConfig = JSON.parse(readFileSync(configPath, "utf8"));
-    expect(savedConfig.defaultModelSelection).toBeUndefined();
+    expect(savedConfig.defaultModelSelection).toEqual(genericSelection);
+    expect(savedConfig.newBotDefaults.profile.modelSelection).toEqual(genericSelection);
+    expect(JSON.stringify({ defaultModelSelection: savedConfig.defaultModelSelection, newBotDefaults: savedConfig.newBotDefaults })).not.toContain("litellm");
     expect(JSON.stringify(savedConfig)).not.toContain(users[0]!.key);
     expect(JSON.stringify(savedConfig)).not.toContain(users[1]!.key);
   }, 120_000);
