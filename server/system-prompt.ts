@@ -53,6 +53,11 @@ const VOLATILE_SECTIONS = new Set(["memory", "computers-now", "mentions", "outst
  * keyed on: a warm process gets a changed roster as a note instead of a relaunch (SendTurnInput.systemRoster). */
 const ROSTER_SECTION = "roster";
 
+/** What a per-thread process is keyed on: a change here re-sends the whole stable half. */
+export function keyedStableSection(id: string): boolean {
+  return !VOLATILE_SECTIONS.has(id) && id !== ROSTER_SECTION;
+}
+
 /** Its id is what puts it in the volatile half. */
 export function teamAvailabilityPart(team: readonly RosterMember[]): PromptPart {
   return { id: "availability", label: "Team availability", text: teammateAvailabilityPrompt(team) };
