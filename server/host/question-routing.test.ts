@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<ReturnType<QuestionRoutingDeps["steer"]>>; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -66,7 +66,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     answerLive: async (threadId, requestId, text) => { if (options.takesAnswers === false) return false; answeredLive.push({ threadId, requestId, text }); return true; },
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
-    steer: async (threadId, text) => { if (options.steers === false) return false; steered.push({ threadId, text }); return true; },
+    steer: async (threadId, text) => { if (options.steers === "refused") return "refused"; steered.push({ threadId, text }); return options.steers ?? "steered"; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
   return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered };
@@ -313,10 +313,25 @@ describe("a message to the thread where work the sender handed on is running", (
     expect(w.answeredNodes).toEqual([]);
   });
 
+  it.each([
+    ["running", "steered", "injected", "handed to the turn"],
+    ["running", "refused", "failed", "Nothing was sent"],
+    ["running", "indeterminate", "failed", "delivery was not confirmed"],
+    ["queued", "steered", "failed", "has not started"],
+  ] as const)("a named same-turn follow-up to %s with %s returns %s without falling through", async (status, steers, outcome, detail) => {
+    const w = world({ steers });
+    const node = w.node({ status });
+    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Add tax",
+      threadId: "work", explicitFollowup: true, sentThisTurn: new Set([node.id]) });
+    expect(receipt).toMatchObject({ outcome, requestId: node.id, threadId: "work", detail: expect.stringContaining(detail) });
+    expect(w.steered).toHaveLength(status === "running" && steers !== "refused" ? 1 : 0);
+    expect(w.rows("work")).toHaveLength(outcome === "injected" ? 1 : 0);
+  });
+
   it("is left to become new work when the engine cannot take it now, or the work there is someone else's or handed out this turn", async () => {
     const send = (w: ReturnType<typeof world>, sender: BotRecord, sentThisTurn?: ReadonlySet<string>) =>
       w.routing.relay({ sender, senderThreadId: "inbox", target: DACHS, message: "Nimm auch die Steuerspalte mit", threadId: "work", ...(sentThisTurn ? { sentThisTurn } : {}) });
-    const refusing = world({ steers: false });
+    const refusing = world({ steers: "refused" });
     refusing.node({ status: "running" });
     expect(await send(refusing, FUCHS)).toBeUndefined();
     expect(refusing.rows("work")).toEqual([]);

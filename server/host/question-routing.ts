@@ -5,6 +5,7 @@
 // thread that work runs in goes into that work: it answers the question the work waits on, or reaches its running turn.
 // A Chief may also answer, for the person, a question a teammate it manages puts to them in a thread the Chief did not open.
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
+import type { SteerOutcome } from "../contracts.ts";
 import type { HandoffView } from "../coordinator.ts";
 import { peerDeliveryReceipt, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import { escapeNotes } from "../peer-provenance.ts";
@@ -35,9 +36,8 @@ export interface QuestionRoutingDeps {
   settleSignIns(node: HandoffView): void;
   /** The work runs in one person's private chat and its requester's chat is not that one: its questions stay theirs. */
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
-  /** Hands `text` to the turn running in `threadId`, read at its next step as a person's line sent mid-turn is; false when
-   * its engine cannot take it now. */
-  steer(threadId: string, text: string): Promise<boolean>;
+  /** Hands `text` to the turn running in `threadId`, with the driver's delivery outcome. */
+  steer(threadId: string, text: string): Promise<SteerOutcome>;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -96,15 +96,17 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
    * when it says so (`answers`: the assignment id the question's note names), when the sender's own turn was resumed with
    * that question, or when it goes to the thread (`threadId`) where work the sender handed on in an earlier turn waits on
    * a question (not on a sign-in only the person can do). Otherwise, to the thread where such work is running, it is
-   * handed to that running turn. Work handed out in this very turn (`sentThisTurn`) stays apart: a second assignment is its
-   * own. When the sender chose `threadId` itself (`selected`: a report-back thread it steers), a question it carries from another
+   * handed to that running turn. A named-thread follow-up (`explicitFollowup`) may address work handed out in the same turn;
+   * an implicit send (`sentThisTurn`) makes a separate assignment. When the sender chose a report-back thread (`selected`),
+   * a question it carries from another
    * thread does not take the message. Undefined when it goes into no work; a failed receipt when `answers` names work that no longer asks. */
   async function relay(input: { sender: BotRecord; senderThreadId: string; senderNode?: HandoffView; target: BotRecord; message: string; answers?: string;
-    threadId?: string; selected?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
+    threadId?: string; selected?: boolean; explicitFollowup?: boolean; sentThisTurn?: ReadonlySet<string>; lends?: boolean }): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
     const waiting = waitingOn(target).filter((one) => deps.mayReach(input.senderThreadId, one.threadId));
-    const ownWork = (node: HandoffView | undefined): node is HandoffView => node !== undefined && node.threadId === input.threadId
-      && !input.sentThisTurn?.has(node.id) && handedOnBy(node, sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
+    const pointsToWork = (node: HandoffView | undefined): node is HandoffView => node !== undefined && node.threadId === input.threadId
+      && handedOnBy(node, sender.id) && deps.mayReach(input.senderThreadId, node.threadId);
+    const ownWork = (node: HandoffView | undefined): node is HandoffView => pointsToWork(node) && !input.sentThisTurn?.has(node.id);
     const pick = input.answers !== undefined ? waiting.find((one) => one.node?.id === input.answers)
       : waiting.find((one) => one.node !== undefined && input.senderNode?.carrying?.includes(one.node.id) === true && (!input.selected || one.threadId === input.threadId))
         ?? waiting.find((one) => ownWork(one.node) && (one.card !== undefined || !one.node.cards?.length));
@@ -115,7 +117,14 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed",
         detail: `only the person can answer "${pick.question}": it waits on them where it was asked, and a teammate's answer doesn't settle it. Tell them where it is if they ask` });
     }
-    if (!pick) return refused() ?? await handOn(input, deps.active().find((node) => node.botId === target.id && node.status === "running" && ownWork(node)));
+    if (!pick) {
+      if (input.answers !== undefined) return refused();
+      const active = deps.active().filter((node) => node.botId === target.id);
+      const running = active.find((node) => node.status === "running" && (input.explicitFollowup ? pointsToWork(node) : ownWork(node)));
+      if (running) return handOn(input, running);
+      const queued = input.explicitFollowup && active.find((node) => node.status === "queued" && pointsToWork(node));
+      return queued ? followupReceipt(target, queued, "The original assignment has not started. No update was sent and no new assignment was created. Try again when it is running.") : undefined;
+    }
     const by: Answerer = { kind: "bot", botId: sender.id };
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.
     if (!input.lends) deps.handedInUnproven(pick.threadId);
@@ -138,12 +147,19 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
   }
 
-  /** The sender's message, to the turn running the work it handed on: the turn reads it at its next step, and that work's one
-   * result still returns once. Undefined when no such turn runs or its engine cannot take it now. */
-  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean }, running: HandoffView | undefined): Promise<PeerDeliveryReceipt | undefined> {
+  function followupReceipt(target: BotRecord, assignment: HandoffView, detail: string): PeerDeliveryReceipt {
+    return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: assignment.threadId, requestId: assignment.id, detail });
+  }
+
+  /** True live delivery returns with the existing assignment. An ambiguous attempt must not be replayed as new work. */
+  async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean; explicitFollowup?: boolean }, running: HandoffView): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
-    if (running && !input.lends) deps.handedInUnproven(running.threadId);
-    if (!running || !(await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf)))) return undefined;
+    if (!input.lends) deps.handedInUnproven(running.threadId);
+    const outcome = await deps.steer(running.threadId, composeAddition(running.id, sender.name, message, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
+    if (outcome === "indeterminate") return followupReceipt(target, running, "The engine may have received the update, but delivery was not confirmed. No new assignment was created. Do not send it again automatically.");
+    if (outcome === "refused") return input.explicitFollowup
+      ? followupReceipt(target, running, "The original assignment could not take the live update. Nothing was sent and no new assignment was created.")
+      : undefined;
     store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
     const title = store.taskByThread(target.id, running.threadId)?.title;
     store.appendMessage(input.senderThreadId, sentRow({ sender, recipient: target, threadId: running.threadId, via: "direct", language: conversationLanguage(input.senderThreadId),
