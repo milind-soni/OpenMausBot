@@ -1,6 +1,7 @@
 import { Star } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { MAIN_THREAD_TITLE } from "../../shared/wire";
 
 /** The colour behind a Simple row, which the status dot on its avatar is ring-cut against. */
 export function rowSurface(selected: boolean): string {
@@ -21,11 +22,12 @@ const ACTIVITY = {
   queued: { tone: "bg-ink-secondary", label: () => t("task.queued"), testId: "queued-dot" },
 } as const satisfies Record<RowActivity, { tone: string; label: () => string; testId: string }>;
 
-/** Working, waiting on a teammate or queued: a small dot on the avatar's corner. */
+/** Waiting on a teammate or queued: a small dot on the avatar's corner. Working and failed sit there on a phone alone:
+ * on a computer the row's end dot says them. */
 export function AvatarActivityDot({ activity }: { activity: RowActivity | null }) {
   if (!activity) return null;
   const { tone, label, testId } = ACTIVITY[activity];
-  return <span aria-hidden="true" data-testid={testId} title={label()} className={cn("absolute bottom-0.5 right-0.5 size-2 rounded-full ring-2 ring-[var(--row)]", tone)} />;
+  return <span aria-hidden="true" data-testid={testId} title={label()} className={cn("absolute bottom-0.5 right-0.5 size-2 rounded-full ring-2 ring-[var(--row)]", tone, (activity === "working" || activity === "failed") && "md:hidden")} />;
 }
 
 /** The same marker on a full row's avatar: a larger dot on its bottom-right corner, cut against the panel. */
@@ -36,19 +38,41 @@ export function AvatarCornerDot({ activity, large }: { activity: Exclude<RowActi
     className={cn("absolute -right-0.5 -bottom-0.5 rounded-full border-2 border-panel", tone, large ? "size-3" : "size-2.5")} />;
 }
 
-/** Unread, or waiting for the person (which wins): one dot at the row's top right, in the spot its ⋯ takes on hover
- * or focus. A touch screen always shows the ⋯, so there the dot sits just before it, at the end of the name line. */
-export function RowDot({ waiting = false }: { waiting?: boolean }) {
-  const label = waiting ? t("sidebar.preview.waiting") : t("task.unread");
-  const tone = cn("size-2 shrink-0 rounded-full", waiting ? "bg-warning" : "bg-accent");
+export type RowDotState = "waiting" | "working" | "failed" | "unread";
+
+/** `phone`: the states a phone's row says here too; it keeps working and failed on the avatar, and waiting amber. */
+const ROW_DOT = {
+  waiting: { tone: "bg-warning", label: () => t("sidebar.preview.waiting"), testId: "waiting-dot", phone: true },
+  working: { tone: "bg-success", label: () => t("chat.activity.working"), testId: "row-working-dot", phone: false },
+  failed: { tone: "bg-danger", label: () => t("sidebar.preview.failed"), testId: "row-failed-dot", phone: false },
+  unread: { tone: "bg-accent", label: () => t("task.unread"), testId: "unread-dot", phone: true },
+} as const satisfies Record<RowDotState, { tone: string; label: () => string; testId: string; phone: boolean }>;
+
+/** The row's one state: one dot at its end, in the spot its ⋯ takes on hover or focus. A touch screen always shows the
+ * ⋯, so there the dot sits just before it, at the end of the name line. */
+export function RowDot({ state = "unread" }: { state?: RowDotState }) {
+  const { label, testId, phone } = ROW_DOT[state];
+  const tone = cn("size-2 shrink-0 rounded-full", ROW_DOT[state].tone);
   return (
     <>
-      <span aria-hidden="true" data-row-dot="" className="pointer-events-none absolute right-[3px] top-1.5 flex size-6 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0 max-md:hidden">
-        <span data-testid={waiting ? "waiting-dot" : "unread-dot"} title={label} className={tone} />
+      <span aria-hidden="true" data-row-dot="" className="pointer-events-none absolute right-[3px] top-1/2 flex size-6 -translate-y-1/2 items-center justify-center transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 touch:opacity-0 max-md:hidden">
+        <span data-testid={testId} title={label()} className={tone} />
       </span>
-      <span aria-hidden="true" title={label} className={cn(tone, "hidden self-center max-md:block touch:block")} />
+      <span aria-hidden="true" title={label()} className={cn(tone, "hidden self-center", phone ? "max-md:block touch:block" : "md:touch:block")} />
     </>
   );
+}
+
+/** Room at a Simple row's end on a computer for its dot, and for the actions that take its place on hover. */
+const ROW_END_ROOM = "md:pe-7 md:group-hover:pe-[3.25rem] md:group-focus-within:pe-[3.25rem] md:touch:pe-[3.25rem]";
+
+/** A Simple row's second line on a computer: what the bot is doing, or else its role. */
+export function rowSecondLine(doing: boolean): string {
+  return doing ? ROW_END_ROOM : "md:sr-only";
+}
+
+export function RowRole({ role }: { role: string }) {
+  return <div data-bot-role="" title={role} className={cn("truncate text-[13px] leading-[18px] text-ink-secondary max-md:hidden", ROW_END_ROOM)}>{role}</div>;
 }
 
 /** What the row's markers show, said once for a screen reader; a waiting row's preview already says it. */
@@ -57,12 +81,18 @@ export function RowStatusText({ working = false, failed = false, unread }: { wor
   return text ? <span className="sr-only">{text}</span> : null;
 }
 
+export function titleSaysMain(title: string): boolean {
+  const said = title.trim().toLocaleLowerCase();
+  return [MAIN_THREAD_TITLE, t("task.mainThread"), t("sidebar.threads.main")].some((word) => word.toLocaleLowerCase() === said);
+}
+
 /** The bot's main thread ("Set as main thread"): one mark for every list of its threads. It never shrinks, so a long
- * title is cut short before it. */
-export function MainThreadMark({ className }: { className?: string }) {
+ * title is cut short before it. Beside a title that already says Main it keeps only the star. */
+export function MainThreadMark({ className, threadTitle }: { className?: string; threadTitle?: string }) {
+  const bare = threadTitle !== undefined && titleSaysMain(threadTitle);
   const label = t("sidebar.bot.simple.mainThread");
   return <span role="img" data-main-thread-mark="" aria-label={label} title={label}
     className={cn("flex shrink-0 items-center gap-1 text-[12px] font-medium leading-4 text-ink-secondary", className)}>
-    <Star size={14} aria-hidden="true" className="fill-current" />{t("sidebar.threads.main")}
+    <Star size={14} aria-hidden="true" className="fill-current" />{!bare && t("sidebar.threads.main")}
   </span>;
 }

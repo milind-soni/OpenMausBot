@@ -9,6 +9,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { reviveAfterFailedSwitch, switchLocalEnvironment } from "./environment-switch.mjs";
 import { createServerSupervisor } from "./server-supervisor.mjs";
+import { withPlacePage } from "./place-page-test-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const env = require("./environments.cjs");
@@ -19,8 +20,8 @@ const plain = (value) => (value === undefined || value === null ? value : Array.
 
 test("main retires an unavailable window only after recovery navigation succeeds", () => {
   const source = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
-  assert.match(source, /void win\.loadURL\(`http:\/\/127\.0\.0\.1:\$\{SERVER_PORT\}`\)\.then\(\(\) => \{\s*serverUnavailableWindows\.delete\(win\);/);
-  assert.doesNotMatch(source, /serverUnavailableWindows\.delete\(win\);\s*void win\.loadURL/);
+  assert.match(source, /void pageOf\(win\)\.loadURL\(`http:\/\/127\.0\.0\.1:\$\{SERVER_PORT\}`\)\.then\(\(\) => \{\s*serverUnavailableWindows\.delete\(win\);/);
+  assert.doesNotMatch(source, /serverUnavailableWindows\.delete\(win\);\s*void pageOf\(win\)\.loadURL/);
 });
 
 function fixture(t, options = {}) {
@@ -356,7 +357,7 @@ function runForget(state) {
     session: { defaultSession: { fetch: async () => ({ ok: true }), clearStorageData: async () => {} } },
     nativeT: englishText.t,
   };
-  const context = vm.createContext(ctx);
+  const context = vm.createContext(ctx); withPlacePage(context);
   vm.runInContext(`${MAIN_SOURCE.slice(start, end)}; this.forgetEnvironment = forgetEnvironment;`, context);
   return { calls, context, rmOptions };
 }
@@ -472,7 +473,7 @@ function switchFixture(t, { startResults = [], releaseLeaseThrows = false, stopU
     dialog: { showErrorBox: () => {} },
     slog: () => {},
     nativeT: englishText.t,
-  });
+  }); withPlacePage(context);
   const start = MAIN_SOURCE.indexOf("async function switchLocalEnvironmentTo(");
   const body = MAIN_SOURCE.slice(start, MAIN_SOURCE.indexOf("\nasync function switchEnvironment", start));
   assert.ok(start > 0 && body.length > 0, "the switch helper exists");

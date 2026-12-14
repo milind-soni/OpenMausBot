@@ -1,6 +1,8 @@
 // Per-department people roster, default group markers, and inter-department coordination policy.
 // Pure data types & helpers shared across server, desktop/web frontend, and phone protocol.
 
+import type { MausColor } from "./wire.ts";
+
 export interface DepartmentPerson {
   /** Stable identifier: lowercased email when present, otherwise a normalized id/slug. */
   id: string;
@@ -24,6 +26,9 @@ export const DEPARTMENT_REACHES: readonly DepartmentReach[] = ["open", "chiefs",
 export interface DepartmentCoordination {
   /** Absent: "open", which is how every team worked before departments could be walled. */
   reach?: DepartmentReach;
+  /** The Chief coordinates: on top of `reach`, a bot hands work only to a Chief of Staff or a person's own MausBot, and those
+   * to any bot, inside a department and outside any. Absent: off. An app that does not know it shows `reach` alone. */
+  coordinator?: boolean;
   /** When true, bots in linked departments can coordinate across department boundaries even when departments have different audiences/people. */
   enabled: boolean;
   /** "all": any non-personal bot in linked departments may coordinate; "chiefs": department Chiefs (or solo/lead bots) bridge departments. */
@@ -54,6 +59,8 @@ export interface DepartmentMetaSnapshot {
   coordination: DepartmentCoordination;
   /** Per-department defaults inherited by newly created bots, keyed by department name. */
   defaults?: Record<string, DepartmentBotDefaults>;
+  /** Each coloured department's colour, a name from the bot palette (MAUS_COLOR_NAMES), keyed by department name. Absent from older servers. */
+  colors?: Record<string, MausColor>;
   /** The strictest department rule the team's admin portal allows; the team runs the stricter of it and `coordination.reach`. */
   ruleFloor?: "chiefs" | "closed";
 }
@@ -162,7 +169,7 @@ export function normalizeDepartmentCoordination(raw?: Partial<DepartmentCoordina
   const mode: DepartmentCoordinationMode = raw?.mode === "chiefs" ? "chiefs" : "all";
   const links = normalizeDepartmentLinks(raw?.links);
   const reach = DEPARTMENT_REACHES.find((value) => value === raw?.reach);
-  return { ...(reach ? { reach } : {}), enabled, mode, ...(links.length > 0 ? { links } : {}) };
+  return { ...(reach ? { reach } : {}), ...(raw?.coordinator === true ? { coordinator: true } : {}), enabled, mode, ...(links.length > 0 ? { links } : {}) };
 }
 
 /** Whether two distinct named departments are linked for inter-department coordination. */
@@ -220,15 +227,18 @@ export function filterDepartmentMeta(
   for (const [section, entry] of Object.entries(meta.defaults ?? {})) {
     if (visibleSections.has(section)) defaults[section] = entry;
   }
+  const colors = Object.fromEntries(Object.entries(meta.colors ?? {}).filter(([section]) => visibleSections.has(section)));
   return {
     members,
     coordination: {
       ...(meta.coordination.reach ? { reach: meta.coordination.reach } : {}),
+      ...(meta.coordination.coordinator ? { coordinator: true } : {}),
       enabled: meta.coordination.enabled,
       mode: meta.coordination.mode,
       ...(links && links.length > 0 ? { links } : {}),
     },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
+    ...(Object.keys(colors).length > 0 ? { colors } : {}),
     ...(meta.ruleFloor ? { ruleFloor: meta.ruleFloor } : {}),
   };
 }

@@ -326,7 +326,7 @@ describe("a bot's own list of conversations", () => {
   const SECOND = task("ada-second", "Supplier call", { private: true });
   const REPORT = task("report", "Weekly numbers", {});
   const listed = (shown: Bot, state: AppState = acme()) => {
-    draw(state, createElement(BotConversations, { bot: shown }));
+    draw(state, createElement(BotConversations, { bot: shown, onOpen: () => {} }));
     return [...host.querySelectorAll("[data-conversation]")].map((row) => row.getAttribute("data-conversation")).sort();
   };
 

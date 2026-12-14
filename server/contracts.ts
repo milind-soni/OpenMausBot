@@ -139,8 +139,8 @@ export interface SendTurnInput {
   approvalModeNow?: () => ApprovalMode;
   /** Fresh owner selection, independent of execution approval and resume state. */
   toolScope?: ToolScope;
-  /** The engine's own picture tools are off for this turn: no person's message started it, or today's image cap is
-   * reached. A driver whose engine makes pictures under the person's sign-in turns that tool off. */
+  /** The engine's own picture tools are off for this turn: no person's message started it, or the bot has Images off.
+   * A driver whose engine makes pictures under the person's sign-in turns that tool off. */
   noEngineImages?: true;
   /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
   guestConfined?: boolean;
@@ -160,8 +160,7 @@ export interface SendTurnInput {
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
-  /** No later turn resumes this session (a room turn that sends the whole conversation each time), so a driver whose engine
-   * can skip saving it does: the engine's own apps list every saved session as the person's history. */
+  /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
   startupRecovery?: boolean;
@@ -298,8 +297,10 @@ export interface ProviderAdapter {
     modelVariants?: boolean;
     /** The driver keeps a live session and can take a user message mid-turn (steer). */
     queueing?: boolean;
-    /** steer() delivers `images` as structured input; requires queueing and nativeImageInput. */
+    /** steer() delivers `images` as structured input when the session accepts image bytes, and refuses the steer when it does not. Saved-path delivery is `steerImagePaths`. Requires queueing and nativeImageInput. */
     steerImages?: boolean;
+    /** steer() leaves each image's saved path in `text` for an engine whose steer cannot take image bytes. Requires queueing. */
+    steerImagePaths?: boolean;
     /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false.
      * "full-access": the engine raises no approval requests, so only a bot at Full access may control this computer. */
     localComputerMcp?: boolean | "full-access";

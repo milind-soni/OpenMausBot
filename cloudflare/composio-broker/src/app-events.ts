@@ -581,7 +581,9 @@ async function sweepIdleInstallations(env: Env, now: number) {
   const { results } = await env.DB.prepare(
     `SELECT b.installation_id, b.composio_trigger_id,
        (SELECT COUNT(*) FROM trigger_bindings o
-        WHERE o.composio_trigger_id = b.composio_trigger_id AND o.installation_id != b.installation_id AND o.disabled_at IS NULL) AS shared
+        JOIN installations oi ON oi.id = o.installation_id
+        WHERE o.composio_trigger_id = b.composio_trigger_id AND o.installation_id != b.installation_id AND o.disabled_at IS NULL
+          AND COALESCE(oi.events_polled_at, (SELECT MAX(c.created_at) FROM trigger_bindings c WHERE c.installation_id = oi.id)) >= ?1) AS shared
      FROM trigger_bindings b JOIN installations i ON i.id = b.installation_id
      WHERE b.disabled_at IS NULL AND b.swept_at IS NULL
        AND COALESCE(i.events_polled_at, (SELECT MAX(c.created_at) FROM trigger_bindings c WHERE c.installation_id = i.id)) < ?1

@@ -12,7 +12,12 @@ export const CREDENTIAL_PATCH = {
   modelgoApiKey: (value) => ({ modelgo: { key: value } }),
   metaApiKey: (value) => ({ meta: { key: value } }),
   deepseekApiKey: (value) => ({ deepseek: { key: value } }),
-  openaiCompatApiKey: (value) => ({ openaiCompat: { key: value } }),
+  // A phone names the server with the key that goes there (phoneKeyCredential checks it); the desktop sends the key alone.
+  openaiCompatApiKey: (value, options) => ({ openaiCompat: {
+    key: value,
+    ...(typeof options?.url === "string" ? { url: options.url } : {}),
+    ...(typeof options?.model === "string" ? { model: options.model } : {}),
+  } }),
   composioApiKey: (value) => ({ composio: { apiKey: value } }),
   xaiApiKey: (value) => ({ xai: { key: value } }),
   boxToken: (value) => ({ box: { token: value } }),
@@ -33,7 +38,9 @@ export const CREDENTIAL_PATCH = {
   postizApiKey: (value) => ({ postiz: { key: value } }),
 };
 
-/** The providers a paired phone may set a key for, by credential name. Never openaiCompat: its patch carries the URL the key goes to. */
+/** The providers a paired phone may set a key for, by credential name. DeepSeek and OpenCode Go keys save unchecked, as
+ * the desktop saves them. Mirrors isPhoneKeyPatch in server/provider-key-check.ts, which guards a phone that reaches the
+ * harness directly: this save reaches it as the desktop, so the checks must be made here. */
 const PHONE_KEY_CREDENTIALS = Object.freeze({
   openai: "openaiApiKey",
   anthropic: "anthropicApiKey",
@@ -45,24 +52,45 @@ const PHONE_KEY_CREDENTIALS = Object.freeze({
   modelgo: "modelgoApiKey",
   meta: "metaApiKey",
   xai: "xaiApiKey",
+  deepseek: "deepseekApiKey",
+  opencodeGo: "opencodeGoApiKey",
+  openaiCompat: "openaiCompatApiKey",
 });
+
+/** The fields each provider's entry may carry, and their types; the key's own field comes first. */
+const PHONE_KEY_FIELDS = Object.freeze({
+  anthropic: { key: "string", everyClaudeBot: "boolean" },
+  opencodeGo: { apiKey: "string" },
+  openaiCompat: { key: "string", url: "string", model: "string" },
+});
+
+/** An address a phone may name for a key: https only, so the computer reaches no plain-http service on its own network on
+ * a phone's word. The same rule as isPhoneProviderUrl in server/provider-key-check.ts. */
+export function isPhoneProviderUrl(url) {
+  return typeof url === "string" && url.length <= 2048 && /^https:\/\/[^/\s@?#]+(?:\/[^\s?#]*)?$/i.test(url);
+}
 
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A phone's `PUT /api/config` body as the one credential:set call it stands for, or null when it is anything but one provider's key. */
+/** A phone's `PUT /api/config` body as the one credential:set call it stands for, or null when it is anything but one
+ * provider's key. An OpenAI-compatible server's address comes only with the key that goes there, so a saved key never
+ * follows an address a phone chose. */
 export function phoneKeyCredential(patch) {
   if (!isRecord(patch)) return null;
   const providers = Object.keys(patch);
   if (providers.length !== 1 || !Object.hasOwn(PHONE_KEY_CREDENTIALS, providers[0])) return null;
   const provider = providers[0];
   const entry = patch[provider];
-  const fields = provider === "anthropic" ? ["key", "everyClaudeBot"] : ["key"];
-  if (!isRecord(entry) || !Object.hasOwn(entry, "key") || typeof entry.key !== "string" || !Object.keys(entry).every((field) => fields.includes(field))) return null;
-  if (Object.hasOwn(entry, "everyClaudeBot") && typeof entry.everyClaudeBot !== "boolean") return null;
+  const fields = Object.hasOwn(PHONE_KEY_FIELDS, provider) ? PHONE_KEY_FIELDS[provider] : { key: "string" };
+  const keyField = Object.keys(fields)[0];
+  if (!isRecord(entry) || !Object.hasOwn(entry, keyField) || typeof entry[keyField] !== "string") return null;
+  if (!Object.entries(entry).every(([field, value]) => Object.hasOwn(fields, field) && typeof value === fields[field])) return null;
+  if (Object.hasOwn(entry, "url") && !(entry[keyField].trim() && isPhoneProviderUrl(entry.url))) return null;
+  const options = Object.fromEntries(Object.entries(entry).filter(([field]) => field !== keyField));
   return {
     name: PHONE_KEY_CREDENTIALS[provider],
-    value: entry.key,
-    options: Object.hasOwn(entry, "everyClaudeBot") ? { everyClaudeBot: entry.everyClaudeBot } : undefined,
+    value: entry[keyField],
+    options: Object.keys(options).length ? options : undefined,
   };
 }
 

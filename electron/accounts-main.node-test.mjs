@@ -48,10 +48,21 @@ test("a page of the person's own, a Cloud's or a server's of theirs alone, reads
 test("the sheet asked for before the rail's page was up opens once when that page asks, and closing lets the rail go", async () => {
   const f = harness();
   await f.call("accounts:open");
-  assert.equal(await f.call("accounts:sheet-pending"), true);
+  assert.deepEqual(await f.call("accounts:sheet-pending"), {}, "the accounts, nothing more");
   assert.equal(await f.call("accounts:sheet-pending"), false);
   await f.call("accounts:sheet-closed");
   assert.deepEqual(f.calls, ["hold:true", "tell-sheet", "hold:false"]);
+});
+
+test("main opens the sheet as a click on another account's tab does: on that account's sign-in, or saying why a switch didn't go", async () => {
+  const told = [], handlers = new Map();
+  const accounts = installAccounts({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, ownPage: () => true, placePage: () => true, account: () => null, client: () => null, ring: () => null,
+    holdSheet: (open) => told.push(`hold:${open}`), tellSheet: (request) => told.push(request), tell: () => {} });
+  accounts.openSheet({ adding: "b@example.test", token: "never passed on" });
+  assert.deepEqual(told, ["hold:true", { adding: "b@example.test" }]);
+  assert.deepEqual(await handlers.get("accounts:sheet-pending")({}), { adding: "b@example.test" }, "a rail's page that loads later opens it the same way");
+  accounts.openSheet({ outcome: "moving" });
+  assert.deepEqual(told.at(-1), { outcome: "moving" });
 });
 
 test("no page can switch or read another account's address: switching is a click on the rail, which main acts on", async () => {

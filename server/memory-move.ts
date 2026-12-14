@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { serverLine } from "./server-lines.ts";
 import { flushMemoryJournal, journalFile, JOURNAL_DIR, trimMemoryJournal } from "./memory-journal.ts";
-import { ensureWorkspace, isMemorySeed, readMemoryText, syncMemoryIndex, workspaceDir } from "./workspace.ts";
+import { ensureWorkspace, isMemorySeed, noteTopicWrite, readMemoryText, syncMemoryIndex, workspaceDir } from "./workspace.ts";
 
 function filesUnder(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -64,6 +64,8 @@ export async function moveMemoryLayer(from: string, to: string, language?: strin
     rmSync(journal, { force: true });
     moved ||= rows.length > 0;
   }
+  noteTopicWrite(from);
+  noteTopicWrite(to);
   syncMemoryIndex(from);
   syncMemoryIndex(to);
   return moved;

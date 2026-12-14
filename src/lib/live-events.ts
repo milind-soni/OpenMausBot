@@ -57,6 +57,9 @@ export interface LiveEventsHandlers {
   onSnapshotRequired: () => Promise<boolean>;
   onOpen?: () => void;
   onError?: () => void;
+  /** Where the first connection resumes: the cursor of a snapshot already applied (`cursor` in GET /api/bots). The
+   * server then sends what changed since, or asks for a new snapshot through onSnapshotRequired. */
+  since?: string;
   staleMs?: number;
   retryMinMs?: number;
   retryMaxMs?: number;
@@ -258,7 +261,7 @@ export function openLiveEvents(
   let helloTimer: ReturnType<typeof setTimeout> | undefined;
   let helloStartedAt = 0;
   let retryAttempt = 0;
-  let cursor: string | null = null;
+  let cursor: string | null = handlers.since ?? null;
   let lastHeardAt = platform.now();
   let snapshotGeneration = 0;
   let pendingSnapshot: {

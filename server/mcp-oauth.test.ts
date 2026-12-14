@@ -132,6 +132,12 @@ describe("McpOAuthManager sign-in", () => {
     expect((error as Error).message).toBe("This server would not register OpenMausBot for sign-in (HTTP 429). It asked to wait: Retry-After Wed, 21 Oct 2026 07:28:00 GMT. Try again later.");
   });
 
+  it("refuses a registration response larger than the read cap", async () => {
+    await setup({ registerOversizedBytes: 2 * 1024 * 1024 });
+    const error = await manager.start("docs", mcp.url).catch((cause: unknown) => cause);
+    expect((error as Error).message).toContain("would not register OpenMausBot for sign-in");
+  });
+
   it("refuses a server that does not use OAuth", async () => {
     await setup();
     const open = await startFakeHttpMcp();
@@ -359,8 +365,8 @@ describe("review fixes", () => {
     const started = await manager.start("docs", mcp.url);
     await approve(started);
     expect((await settled("docs", started.flowId)).phase).toBe("succeeded");
-    expect(oauth.lastRegistration?.token_endpoint_auth_method).toBe("client_secret_basic");
-    expect(oauth.clientAuths).toEqual([{ method: "basic", clientId: "client_1" }]);
+    expect(oauth.lastRegistration?.token_endpoint_auth_method).toBe("client_secret_post");
+    expect(oauth.clientAuths).toEqual([{ method: "post", clientId: "client_1" }]);
     expect(manager.authState("docs", mcp.url)).toBe("signed-in");
   });
 

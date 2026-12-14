@@ -110,11 +110,11 @@ jobs:
     # run): its own run, a run on a commit with the same tree, or, for a
     # version-only bump, its parent's (scripts/release-ci.mjs, docs/ci.md).
     # The wait overlaps the platform builds, so a green commit costs no time;
-    # a red or missing verdict stops the release before any draft exists. Main keeps
-    # one CI run going and one waiting, so a burst of merges can replace the
-    # release commit's own run: scripts/release-ci.mjs then runs CI on the
-    # commit in its own lane (a release-ci/v<version> branch no merge can
-    # touch) and deletes that branch afterwards.
+    # a red or missing verdict stops the release before any draft exists. A push
+    # to main runs only Linux's and Windows' shards, so without a full run on
+    # the same tree scripts/release-ci.mjs runs CI on the commit in its own lane
+    # (a release-ci/v<version> branch no merge can touch) and deletes that
+    # branch afterwards.
     name: CI passed on the release commit
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'
@@ -157,6 +157,9 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
+      - name: Use Xcode 26
+        # The Pointer helper's speech packages need Swift 6.2; this image's default Xcode is 16.
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -257,6 +260,9 @@ jobs:
             speech="$res/OpenMausBot Speech.app/Contents/MacOS/speech-helper"
             lipo -archs "$speech" | grep -q "x86_64" || { echo "::error::$speech lacks x86_64"; exit 1; }
             lipo -archs "$speech" | grep -q "arm64" || { echo "::error::$speech lacks arm64"; exit 1; }
+            pointer="$res/OpenMausBot Pointer.app/Contents/MacOS/pointer-helper"
+            lipo -archs "$pointer" | grep -q "x86_64" || { echo "::error::$pointer lacks x86_64"; exit 1; }
+            lipo -archs "$pointer" | grep -q "arm64" || { echo "::error::$pointer lacks arm64"; exit 1; }
             # every other native payload carries only this app's own CPU slice
             expected_arch=x86_64
             case "$app" in *mac-arm64*) expected_arch=arm64 ;; esac

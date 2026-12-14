@@ -11,10 +11,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { link, open, readFile, stat, unlink } from "node:fs/promises";
+import type { ReadStream } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
-import { placePath } from "./app-settings/places.ts";
 import { DATA_DIR } from "./config.ts";
+import { userErrorThrown } from "./user-errors.ts";
 import { dropKeptOriginals, dropOrphanKeptOriginals, keepUploadedOriginal, keptOriginalsBytes } from "./attachment-originals.ts";
 import { boxUploadsDir } from "./bot-box/plan.ts";
 
@@ -333,9 +334,9 @@ class AttachmentReservation {
       available = ATTACHMENTS_MAX_BYTES - committedBytes() - reservedAttachmentBytes;
     }
     if (available < required) {
-      throw statusError(
-        507,
-        `attachments storage is full (${formatStoreLimit(ATTACHMENTS_MAX_BYTES)} limit)${clearOffered ? `. Clear old attachments in ${placePath("storage")}.` : ""}`,
+      throw Object.assign(
+        userErrorThrown(clearOffered ? "serverError.attachment.storageFullClear" : "serverError.attachment.storageFull", { limit: formatStoreLimit(ATTACHMENTS_MAX_BYTES) }),
+        { status: 507 },
       );
     }
     const granted = Math.min(preferred, available);
@@ -604,7 +605,12 @@ export async function saveNamedAttachment(name: string, chunks: AsyncIterable<Ui
       const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
       if (bytes + chunk.byteLength > FILE_MAX_BYTES) throw statusError(413, `attachments are limited to ${FILE_MAX_BYTES} bytes`);
       reservation.ensure(bytes + chunk.byteLength);
-      await file.write(chunk);
+      let offset = 0;
+      while (offset < chunk.byteLength) {
+        const result = await file.write(chunk, offset, chunk.byteLength - offset, null);
+        if (result.bytesWritten === 0) throw new Error("file write made no progress");
+        offset += result.bytesWritten;
+      }
       bytes += chunk.byteLength;
     }
     await file.close();
@@ -791,6 +797,21 @@ export async function readAttachmentAsync(name: string): Promise<{ bytes: Buffer
   if (!path) return null;
   try {
     return { bytes: await readFile(path), mime: mimeForExt(extname(path)) };
+  } catch {
+    return null;
+  }
+}
+
+/** A stored file as a stream, for downloads: the whole file's bytes never sit in memory at once. */
+export function openAttachment(name: string): { size: number; mime: string; stream(start?: number, end?: number): ReadStream } | null {
+  const path = attachmentPath(name);
+  if (!path) return null;
+  try {
+    const info = statSync(path);
+    if (!info.isFile()) return null;
+    const stream = (start?: number, end?: number) =>
+      start === undefined ? createReadStream(path) : createReadStream(path, { start, end });
+    return { size: info.size, mime: mimeForExt(extname(path)), stream };
   } catch {
     return null;
   }

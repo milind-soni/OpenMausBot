@@ -30,6 +30,8 @@ export type CoordinateBotsCall = {
   ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
   /** coordinate_bots thread "new": the thread it opens is this one hand-off's, so it closes once the result is back. */
   oneShot?: true;
+  /** start_thread helper: the own thread it opens stays folded under Helpers while it works and closes once its result is back. */
+  helper?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
   post?: { deliveryId: string; wake: boolean };
 };
@@ -209,6 +211,8 @@ export interface Coordinator {
   status(id: string): StatusView | undefined;
   /** Every assignment this conversation was given that was open at `since` or began after, with all handed out under it; rows oldest first. */
   job(threadId: string, since: number, botId?: string): { scopes: string[]; rows: Assignment[] };
+  /** Every assignment asked for from this conversation, finished at `since` or later or still open: what it sent and what it handed out, oldest first. */
+  requestedFrom(threadId: string, since: number): Assignment[];
   /** Undelivered inbox items for a polling requester, marked delivered. */
   poll(owner: Owner): { items: StatusView["inbox"]; assignments: HandoffView[] };
   /** Non-terminal work the conversation in this thread is waiting on, rooms included. */

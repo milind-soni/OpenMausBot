@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from "react";
 import { Check, ChevronLeft, ChevronRight, Trash2, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { MAUS_COLORS, type MausColor } from "@/lib/mascot";
 import { ELEVATED_CONTROL, ELEVATED_HOVER } from "../elevated";
@@ -13,19 +14,11 @@ const titleCls = "text-[14px] font-medium text-ink";
 const hintCls = "mt-px text-[13px] leading-[1.35] text-ink-secondary";
 export const buttonCls =
   "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-control px-3.5 text-[13px] font-medium text-ink hover:bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50";
-/** The panel's action row, New conversation: flat like every other row, so the only fill in the
- * tab is the conversation you are in. */
-export const panelActionCls = "flex h-9 min-w-0 items-center gap-2.5 rounded-[8px] [&>svg]:size-4 px-3.5 text-[14px] font-medium text-ink transition-colors hover:bg-ink/[0.04]";
 /** Vertical rhythm between stacked panel cards and sections (matches sub-page `pageSurfaceCls`). The stack's gap
  * spaces its cards, so a card label inside it drops the top margin it keeps everywhere else. */
 export const panelTabStackCls = "flex flex-col gap-3 [&_[data-card-label]]:mt-0";
 /** Padding under an accordion header in side panels with card stacks. */
 export const sidePanelSectionBodyCls = "px-4 pb-4 pt-4";
-export const chipCls = (on: boolean) =>
-  cn(
-    "rounded-full px-2.5 py-1 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-    on ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary enabled:hover:text-ink",
-  );
 
 export function CardLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
@@ -36,29 +29,53 @@ export function CardLabel({ children, action }: { children: ReactNode; action?: 
   );
 }
 
-export function LabelAction({ children, onClick, ...rest }: { children: ReactNode; onClick: () => void; "aria-label"?: string; "data-panel-action"?: string }) {
+export function ListHeading({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <button type="button" {...rest} onClick={onClick} className="inline-flex shrink-0 items-center gap-0.5 rounded-[6px] px-1 py-px text-[13px] font-normal text-ink-secondary hover:bg-ink/[0.04] hover:text-ink">
-      {children}
-      <ChevronRight size={12} aria-hidden="true" className="text-ink-tertiary rtl:-scale-x-100" />
+    <div data-card-label="" className="mx-3.5 mb-2 mt-5 flex min-h-6 items-center justify-between gap-3">
+      <span className="min-w-0 truncate text-[13px] font-medium text-ink">{children}</span>
+      {action && <div className="-me-1 flex shrink-0 items-center gap-0.5">{action}</div>}
+    </div>
+  );
+}
+
+export function ShowMoreRow({ onClick, ...rest }: { onClick: () => void; "data-panel-page"?: string }) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      onClick={onClick}
+      className="group flex w-full items-center justify-center gap-1 py-2 text-[13px] text-ink-secondary transition-colors hover:text-ink motion-reduce:transition-none"
+    >
+      {t("botPanel.showMore")}
+      <ChevronRight size={12} aria-hidden="true" className="transition-transform duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5 group-focus-visible:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5 rtl:group-focus-visible:-translate-x-0.5 motion-reduce:transition-none" />
     </button>
   );
 }
+
+export const labelIconButtonCls = "flex size-6 shrink-0 items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none";
+
+export const panelCardSurfaceCls = (advanced: boolean) => cn(
+  "overflow-hidden max-md:rounded-[16px] max-md:border-hairline max-md:bg-card",
+  advanced ? "rounded-[12px] border border-ink/[0.04] bg-ink/[0.03]" : "rounded-[12px] bg-composer ring-1 ring-inset ring-ink/[0.06] max-md:border max-md:ring-0",
+);
 
 export function Card({ label, action, anchor, children }: { label?: ReactNode; action?: ReactNode; anchor?: string; children: ReactNode }) {
   const advanced = useAdvancedMode();
   return (
     <section data-panel-card={anchor}>
-      {label ? <CardLabel action={action}>{label}</CardLabel> : <div className="h-3.5" />}
-      <div
-        data-panel-card-surface=""
-        className={cn(
-          "divide-y divide-ink/[0.05] overflow-hidden max-md:rounded-[16px] max-md:border-hairline max-md:bg-card",
-          advanced ? "rounded-[12px] border border-ink/[0.04] bg-ink/[0.03]" : "rounded-[12px] bg-composer ring-1 ring-inset ring-ink/[0.06] max-md:border max-md:ring-0",
-        )}
-      >
+      {label ? <CardLabel action={action}>{label}</CardLabel> : <div data-card-spacer="" className="h-3.5" />}
+      <div data-panel-card-surface="" className={cn("divide-y divide-ink/[0.05]", panelCardSurfaceCls(advanced))}>
         {children}
       </div>
+    </section>
+  );
+}
+
+export function SettingsGroup({ label, anchor, children }: { label: string; anchor: string; children: ReactNode }) {
+  return (
+    <section data-panel-card={anchor} className={panelCardSurfaceCls(false)}>
+      <h4 className="px-3.5 pb-0.5 pt-2.5 text-[12px] font-medium text-ink-secondary">{label}</h4>
+      <div className="divide-y divide-ink/[0.05] [&>*]:min-h-10 [&>*]:py-2">{children}</div>
     </section>
   );
 }
@@ -140,12 +157,12 @@ export function NavRow({ title, hint, value, icon, onClick, drill = true, danger
       className={cn(rowCls, "w-full text-left enabled:hover:bg-ink/[0.03] disabled:cursor-default disabled:opacity-45")}
     >
       {icon && <RowIcon icon={icon} />}
-      <div className="min-w-[45%] flex-1">
+      <div className="min-w-[30%] flex-1">
         <div className={cn(titleCls, danger && "text-danger")}>{title}</div>
         {hint && <div className={hintCls}>{hint}</div>}
       </div>
       {value !== undefined && value !== null && value !== "" && (
-        <span className="inline-flex min-w-0 max-w-[45%] items-center gap-1 text-[13px] text-ink-secondary"><span className="truncate">{value}</span></span>
+        <span className="inline-flex min-w-0 max-w-[65%] items-center gap-1 text-[13px] text-ink-secondary"><span className="truncate" title={typeof value === "string" ? value : undefined}>{value}</span></span>
       )}
       {drill && <ChevronRight size={15} className="shrink-0 text-ink-tertiary" aria-hidden="true" />}
     </button>
@@ -323,20 +340,28 @@ export function TextRow({ value, placeholder, label, action, disabled, onChange,
   );
 }
 
-export function PageHeader({ back, title, intro, onBack }: { back: string; title: string; intro?: ReactNode; onBack: () => void }) {
+export const headerIconButtonCls = "flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors duration-[120ms] hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08] touch:size-10 motion-reduce:transition-none";
+
+export function PageHeader({ back, title, action, onBack }: { back: string; title: string; action?: ReactNode; onBack: () => void }) {
+  const backTo = t("botPanel.backTo", { page: back });
   return (
-    <div>
+    <div data-panel-page-header="" className="flex h-[34px] min-w-0 flex-1 items-center gap-0.5">
       <button
         type="button"
         data-panel-back
         onClick={onBack}
-        className="mt-0.5 inline-flex items-center gap-0.5 rounded-[8px] py-1 pl-0.5 pr-2 text-[13px] text-ink-secondary hover:bg-ink/[0.04] hover:text-ink"
+        aria-label={backTo}
+        title={backTo}
+        className={cn(headerIconButtonCls, "-ms-1.5 text-ink")}
       >
-        <ChevronLeft size={15} aria-hidden="true" />
-        <span>{back}</span>
+        <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
       </button>
-      <h3 className="mx-1 mt-1.5 text-[18px] font-semibold text-ink">{title}</h3>
-      {intro && <p className="mx-1 mt-1.5 text-[13px] leading-normal text-ink-secondary">{intro}</p>}
+      <h3 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em] text-ink" title={title}>{title}</h3>
+      {action && <div className="-me-1.5 flex shrink-0 items-center gap-0.5">{action}</div>}
     </div>
   );
+}
+
+export function PageIntro({ children }: { children: ReactNode }) {
+  return <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{children}</p>;
 }
