@@ -193,6 +193,15 @@ describe("the device list", () => {
     expect(devices[1]!.live).toBe(true);
   });
 
+  it("offers Remove for a lent computer that is away, and none for one online, which still lends", () => {
+    const devices = buildDevices({
+      here: { name: "My Cloud", kind: "cloud", desktop: true }, now: NOW,
+      lent: [{ id: "on", name: "Ada's MacBook", platform: "darwin", online: true, lent: true, lastSeenAt: NOW }, { id: "away", name: "Ada's NUC", platform: "linux", online: false, lent: true, lastSeenAt: NOW - 60_000 }],
+    });
+    expect(devices.find((device) => device.id === "lent:on")!.actions).toEqual([]);
+    expect(devices.find((device) => device.id === "lent:away")!.actions).toEqual([{ type: "remove", source: { type: "lent", id: "away" } }]);
+  });
+
   it("marks live only what is connected at this moment: a phone on its link, a place this app is connected to", () => {
     const devices = build({
       places: places([{ id: "a", kind: "remote", name: "A", origin: "https://a.example.com" }, { id: "b", kind: "remote", name: "B", origin: "https://b.example.com" }]),

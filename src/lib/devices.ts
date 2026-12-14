@@ -271,7 +271,9 @@ function fromSession(session: SignedInDevice, route: DeviceRoute, now: number): 
 function fromLent(computer: LentDevice, route: DeviceRoute): Device {
   return {
     id: `lent:${computer.id}`, kind: "laptop", name: computer.name, status: computer.online ? "online" : "offline", ...(computer.online ? { live: true as const } : {}), route, routes: [route],
-    lastSeen: computer.lastSeenAt, sources: [{ type: "lent", id: computer.id }], canRunBots: false, canHostComputer: true, actions: [],
+    lastSeen: computer.lastSeenAt, sources: [{ type: "lent", id: computer.id }], canRunBots: false, canHostComputer: true,
+    // One that is away can be removed here: online, it still lends, and turning lending off on it is how that stops.
+    actions: computer.online ? [] : [{ type: "remove", source: { type: "lent", id: computer.id } }],
   };
 }
 

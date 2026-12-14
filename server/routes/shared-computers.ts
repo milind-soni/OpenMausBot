@@ -11,6 +11,7 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 import type { Upgrades } from "./upgrades.ts";
 
 const LINK = /^\/api\/shared-computers\/([\w-]+)\/link$/;
+const FORGET = /^\/api\/shared-computers\/([\w-]+)\/forget$/;
 
 export function createSharedComputerRoutes(deps: {
   /** For this request: the maintainer flag, a Cloud home or a moved home; or, on a server only its one owner signs in to, that owner. */
@@ -56,6 +57,13 @@ export function createSharedComputerRoutes(deps: {
     const body = await readBody(req, 4_000_000);
     if (!deps.enabled(auth)) return json(res, 404, { error: `no route: ${method} ${path}` });
     if (!deps.sessionLive(auth.session.id)) return json(res, 401, { error: "Session ended" });
+    // Devices' Remove for a computer that is away: the person's own, by any of their sessions, with no connector secret.
+    const forget = FORGET.exec(path);
+    if (forget) {
+      const outcome = deps.computers.forget(deps.principal(auth), forget[1]!);
+      if (outcome === "online") return json(res, 409, { error: "This computer is online. Turn off lending on it instead." });
+      return outcome === "forgotten" ? json(res, 200, { ok: true }) : json(res, 404, { error: "not found" });
+    }
     const secret = String(req.headers["x-omb-computer-secret"] ?? "");
     if (path === "/api/shared-computers/connect") {
       const parsed = sharedComputerRegistration.safeParse(body);

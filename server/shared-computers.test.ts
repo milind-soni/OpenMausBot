@@ -403,6 +403,47 @@ describe("owner partition (audit H1, H2)", () => {
     expect(broker.list(bob.person)).toHaveLength(1);
     broker.close();
   });
+  it("a computer whose session ended is no longer lent, though its desktop never said goodbye", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-session-ended-"));
+    const lent = new LentComputers(join(dir, "lent.json"));
+    const live = new Set([alice.session, "owner2"]);
+    const broker = new SharedComputers(id => live.has(id), lent);
+    const laptop = { ...registration({ computer: true }), name: "Laptop" }, desk = { ...registration({ terminal: true }), name: "Desk" };
+    broker.register(laptop, alice, secret);
+    broker.register(desk, { session: "owner2", person: alice.person }, other);
+    const pending = broker.request({ computer_id: laptop.id, action: "computer_tools" }, alice.person, () => true);
+    expect(await broker.poll(laptop.id, alice.session, secret)).not.toBeNull();
+    const changed = vi.fn(); broker.changed = changed;
+    live.delete(alice.session);
+    broker.sessionEnded(alice.session);
+    await expect(pending).rejects.toThrow(/Computer disconnected/);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(broker.known(alice.person).map(computer => [computer.id, computer.lent])).toEqual(expect.arrayContaining([[laptop.id, false], [desk.id, true]]));
+    expect(new LentComputers(join(dir, "lent.json")).list(alice.person).find(record => record.id === laptop.id)?.stoppedAt).not.toBeNull();
+    broker.sessionEnded("never-lent");
+    expect(changed).toHaveBeenCalledTimes(1);
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it("the person removes a computer of theirs that is away, never one online and never another person's", async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const dir = mkdtempSync(join(tmpdir(), "omb-lent-forget-"));
+    const broker = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
+    const computer = registration({ computer: true });
+    broker.register(computer, alice, secret);
+    expect(broker.forget(alice.person, computer.id)).toBe("online");
+    expect(broker.forget(bob.person, computer.id)).toBe("unknown");
+    expect(broker.forget(null, computer.id)).toBe("unknown");
+    await vi.advanceTimersByTimeAsync(40_001);
+    expect(broker.known(alice.person)).toMatchObject([{ id: computer.id, online: false, lent: true }]);
+    expect(broker.forget(alice.person, computer.id)).toBe("forgotten");
+    expect(broker.known(alice.person)).toEqual([]);
+    await expect(broker.poll(computer.id, alice.session, secret)).rejects.toMatchObject({ status: 403 });
+    expect(broker.forget(alice.person, computer.id)).toBe("unknown");
+    expect(new LentComputers(join(dir, "lent.json")).list(alice.person)).toEqual([]);
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 describe("a bot turn's principal fails closed (audit H1)", () => {

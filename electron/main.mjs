@@ -1858,7 +1858,7 @@ async function forgetEnvironment(id, purge = false, confirmed = false) {
     });
     if (response !== 0) return;
   }
-  sharingController().forget(env);
+  sharingController().forget(env); await sharingController().goodbyesDone(); // its goodbye lands before the logout below ends its session
   remoteMicrophoneRefused.delete(env.origin);
   const wasActive = environmentsState.activeId === id;
   if (purge === true && env.kind === "local") {

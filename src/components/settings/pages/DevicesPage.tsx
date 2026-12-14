@@ -271,6 +271,7 @@ export function DevicesPage() {
             else if (source.type === "phone" && !await c.act((bridge) => bridge.revoke(source.id))) { refresh(); return; }
             else if (source.type === "phone-app") await api(phoneRemovePath(source.id), { method: "DELETE" });
             else if (source.type === "session") await api(`/api/auth/sessions/${encodeURIComponent(source.id)}`, { method: "DELETE" });
+            else if (source.type === "lent") await api(`/api/shared-computers/${encodeURIComponent(source.id)}/forget`, { method: "POST", body: "{}" });
           }
           if (open === device.id) setOpen(null);
           setNotice({ text: t("devicesPage.removed", { name: device.name }), group: deviceGroup(device) });

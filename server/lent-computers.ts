@@ -1,6 +1,7 @@
 // What this server remembers about the computers lent to it, so the person and their bots can tell "lent but offline
 // since Tuesday" from "never lent", across restarts: a name, its platform, what it lends, when it was last online and
-// last used, and whether its owner stopped lending. Never a folder path, a credential or anything a job carried.
+// last used, the session that lent it, and whether its owner stopped lending. Never a folder path, a credential or
+// anything a job carried.
 import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 
@@ -14,6 +15,8 @@ const recordSchema = z.object({
   folders: z.number().int().min(0).max(20), terminal: z.boolean(), screen: z.boolean(), internet: z.boolean().optional(), chrome: z.boolean().optional(),
   environments: z.array(z.string().uuid()).max(8).optional(),
   lastSeenAt: z.number(), lastUsedAt: z.number().nullable(), stoppedAt: z.number().nullable(),
+  /** The paired session that lent it last: once that session ends, the computer can no longer lend here. */
+  session: z.string().min(1).max(200).optional(),
 }).strict();
 const fileSchema = z.object({ version: z.literal(1), computers: z.array(recordSchema).max(200) });
 export type LentComputer = z.infer<typeof recordSchema>;
@@ -71,7 +74,7 @@ export class LentComputers {
    * never overwrite each other, and a renamed machine keeps its history), falling back to `name` only when either record
    * has no `environments` list.
    */
-  connected(person: string, input: { id: string; name: string; platform?: LentPlatform; folders: number; terminal: boolean; screen: boolean; internet?: boolean; chrome?: boolean; environments?: string[] }): void {
+  connected(person: string, input: { id: string; name: string; platform?: LentPlatform; folders: number; terminal: boolean; screen: boolean; internet?: boolean; chrome?: boolean; environments?: string[]; session?: string }): void {
     const at = this.now();
     const inputEnvs = input.environments?.length ? new Set(input.environments) : null;
     const same = (computer: LentComputer): boolean => {
@@ -89,7 +92,7 @@ export class LentComputers {
     const next: LentComputer = { id: input.id, person, name: input.name, platform: input.platform ?? previous?.platform ?? null, folders: input.folders,
       terminal: input.terminal, screen: input.screen, internet: input.internet === true, chrome: input.chrome === true,
       ...(mergedEnvs?.length ? { environments: mergedEnvs } : {}),
-      lastSeenAt: at, lastUsedAt: previous?.lastUsedAt ?? null, stoppedAt: null };
+      lastSeenAt: at, lastUsedAt: previous?.lastUsedAt ?? null, stoppedAt: null, ...(input.session ? { session: input.session } : {}) };
     const others = this.computers.filter((computer) => !same(computer));
     const mine = [next, ...others.filter((computer) => computer.person === person)].slice(0, PER_PERSON);
     this.computers = [...mine, ...others.filter((computer) => computer.person !== person)];
@@ -122,6 +125,30 @@ export class LentComputers {
     if (!computer) return;
     computer.stoppedAt = computer.lastSeenAt = this.now();
     this.save();
+  }
+
+  /** The session that lent these computers ended (removed in Devices, signed out, its copy of MausBot removed): they can
+   * no longer lend here, whether or not their desktop said goodbye first. Whether any record changed. */
+  sessionEnded(session: string): boolean {
+    const at = this.now();
+    let changed = false;
+    for (const computer of this.computers) {
+      if (computer.session !== session || computer.stoppedAt !== null) continue;
+      computer.stoppedAt = computer.lastSeenAt = at;
+      changed = true;
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
+  /** Its owner removed it: nothing about it is kept. Whether there was a record. */
+  forget(person: string, id: string): boolean {
+    const before = this.computers.length;
+    this.computers = this.computers.filter((computer) => computer.person !== person || computer.id !== id);
+    if (this.computers.length === before) return false;
+    this.written.delete(`${person}\n${id}`);
+    this.save();
+    return true;
   }
 
   /** Anyone's computer is still lent (online or away). */
