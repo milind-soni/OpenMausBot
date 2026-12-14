@@ -189,7 +189,7 @@ export function noteCodexCompaction(key: string, nativeThreadId: string): void {
     const launchedSections = previous.launchedInstructions !== undefined ? previous.launchedSections : previous.sections;
     const compacted: CodexInstructionReceipt = {
       instructions: previous.launchedInstructions ?? previous.instructions,
-      injected: previous.launchedLength ?? 0,
+      ...(previous.launchedLength !== undefined ? { injected: previous.launchedLength } : {}),
       ...(previous.launchedRoster !== undefined ? { roster: previous.launchedRoster, launchedRoster: previous.launchedRoster } : {}),
       ...(previous.launchedInstructions !== undefined ? { launchedInstructions: previous.launchedInstructions } : {}),
       ...(previous.launchedLength !== undefined ? { launchedLength: previous.launchedLength } : {}),
@@ -224,7 +224,8 @@ export async function syncCodexInstructions(
   const rosterFingerprint = digest(roster);
   const volatileFingerprint = digest(volatile);
   const previous = readReceipt(path);
-  const injected = previous?.injected ?? 0;
+  // Without a count, the thread still carries the block it was launched with; assume one as long as this one.
+  const injected = previous?.injected ?? previous?.launchedLength ?? (resumed ? instructions.length : 0);
   const sections = sectionDigestsWithoutRoster(instructions, options?.layout, roster);
   const hadVolatile = typeof previous?.volatile === "string" && previous.volatile !== EMPTY_DIGEST;
   const hadRoster = typeof previous?.roster === "string" && previous.roster !== EMPTY_DIGEST;

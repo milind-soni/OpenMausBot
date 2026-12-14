@@ -88,6 +88,21 @@ describe("Codex instruction receipts", () => {
     expect(request.mock.calls[0][1].items).toHaveLength(1);
   });
 
+  it("counts the launch block of a resumed thread whose receipt is missing or predates the count", async () => {
+    const rules = "x".repeat(50_000);
+    const missing = await syncCodexInstructions(randomUUID(), "native", `${rules}!`, "", true, vi.fn().mockResolvedValue({}));
+    expect(missing.resetSession).toBe(true);
+
+    const key = randomUUID();
+    const request = vi.fn().mockResolvedValue({});
+    await syncCodexInstructions(key, "native", rules, "", false, request);
+    const path = receiptPath(key, "native");
+    writeFileSync(path, JSON.parse(readFileSync(path, "utf8")).instructions, { mode: 0o600 });
+    const legacy = await syncCodexInstructions(key, "native", `${rules}!`, "", true, request);
+    expect(legacy.resetSession).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("does not acknowledge an update that Codex rejected", async () => {
     const key = randomUUID();
     const rejected = vi.fn().mockRejectedValue(new Error("method not found"));
