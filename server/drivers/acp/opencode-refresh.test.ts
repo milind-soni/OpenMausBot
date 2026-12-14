@@ -513,6 +513,7 @@ describe("OpenCode model typed by hand", () => {
     expect(declareTypedOpenCodeModel(env, typed, listed.options)).toBe("venice/deepseek-v4-1-flash-uncensored");
     expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!)).toEqual({
       theme: "dark",
+      providers: { venice: { options: { timeout: 1 }, models: { "deepseek-v4-1-flash-uncensored": {}, mine: { name: "Mine" } } } },
       provider: { venice: { options: { timeout: 1 }, models: { "deepseek-v4-1-flash-uncensored": {}, mine: { name: "Mine" } } } },
     });
     for (const model of ["venice/deepseek-v4-1-flash-uncensored", "opencode/big-pickle", "not a model"]) {
