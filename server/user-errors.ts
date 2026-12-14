@@ -64,7 +64,7 @@ export const USER_ERROR = {
   "serverError.files.alreadyPutBack": "these files are already put back",
   "serverError.files.notPutBack": "these files are not put back",
   "serverError.files.noLongerKept": "these files are no longer kept",
-  "serverError.files.putBackFailed": "the files could not be put back",
+  "serverError.files.putBackFailed": "the files could not be put back — check that the folder can be written to, then try again",
   "serverError.forkBusy": "Wait for this conversation to finish before forking it.",
   "serverError.forkNoText": "This conversation has no text message to fork from yet.",
   "serverError.sideQuestion.noText": "This conversation has nothing to ask about yet.",

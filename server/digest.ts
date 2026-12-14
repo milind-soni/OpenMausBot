@@ -29,6 +29,7 @@ export function digestCompletedLate(activities: readonly Message[], turnId: stri
 
 export const MAX_TOOLS = 8;
 export const MAX_FILES = 20;
+export const MAX_PATH_BYTES = 512;
 export const MAX_MEMORY = 20;
 export const REPLY_CHARS = 200;
 export const ERROR_CHARS = 300;
@@ -98,7 +99,7 @@ function boundFiles(files: DigestFiles): DigestFiles {
   let shortened = false;
   const take = (list: string[]) => {
     const kept = list.slice(0, Math.max(0, budget)).map((path) => {
-      const fit = fitBytes(path, 512);
+      const fit = fitBytes(path, MAX_PATH_BYTES);
       shortened ||= fit !== path;
       return fit;
     });

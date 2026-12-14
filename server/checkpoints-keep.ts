@@ -1,4 +1,3 @@
-// Turns' pre-turn versions, kept in the checkpoint shadows past their pins so their files can be put back.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -8,12 +7,14 @@ import {
   CHECKPOINTS_DIR, COMMIT_HASH, GitTimeoutError, KEPT_REFS, commitAll, disableFolder, gitAvailable, gitEnv, prepare, resumeYieldedCollections, runGit, serialize,
   serializeWorktree, usableFolder, yieldCollection,
 } from "./checkpoints.ts";
+import { MAX_FILES, MAX_PATH_BYTES } from "./digest.ts";
+import { KEPT_FILES_MS, type DigestFiles } from "../shared/digest.ts";
 
-// A turn's pre-turn version, kept after the turn so its files can be put back. Named by when it was kept and by the turn,
-// so the bounds below need no other record; a version past them is gone, and its files can no longer be put back.
+// A kept version past these bounds is gone, and its files can no longer be put back.
 export const KEEP_PER_FOLDER = 30;
-export const KEEP_MS = 7 * 24 * 60 * 60_000;
-/** In a shadow that keeps versions: the folder it snapshots, so a kept version is found from its key alone. */
+export const KEEP_MS = KEPT_FILES_MS;
+/** How long the end of a turn waits to keep its version before it settles without one. */
+const KEEP_WAIT_MS = 3_000;
 const FOLDER_FILE = "folder";
 function keptKey(key: string): string {
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
@@ -30,7 +31,7 @@ async function keptVersions(cwd: string, env: NodeJS.ProcessEnv): Promise<KeptVe
 }
 
 /** Records `hash` under `key`, replacing what `key` kept before, then drops kept versions older than KEEP_MS and all but
- * the newest KEEP_PER_FOLDER, never `spare`. Runs inside the shadow's queue. */
+ * the newest KEEP_PER_FOLDER, never `spare`. Must run inside the shadow's queue. */
 async function keepInQueue(cwd: string, env: NodeJS.ProcessEnv, key: string, hash: string, at: number, signal?: AbortSignal, spare?: string): Promise<void> {
   const ref = `${KEPT_REFS}${at}-${keptKey(key)}`;
   await runGit(["update-ref", ref, hash], cwd, env, signal);
@@ -45,22 +46,34 @@ async function keepInQueue(cwd: string, env: NodeJS.ProcessEnv, key: string, has
   if (dropped.length > 0) await runGit(["update-ref", "--stdin"], cwd, env, undefined, dropped.map((version) => `delete ${version.ref}\n`).join(""));
 }
 
+/** Whether a turn's file list can be put back whole: it lists at most MAX_FILES paths, each one the digest shows in full
+ * and git can name, and no other turn worked in the same folder while it ran (`shared`), whose files are not its own. */
+export function keepable(files: Pick<DigestFiles, "changed" | "added" | "deleted">, shared: boolean): boolean {
+  const paths = [...files.changed, ...files.added, ...files.deleted];
+  return !shared && paths.length > 0 && paths.length <= MAX_FILES && paths.every((path) => !/[\n\0]/.test(path) && Buffer.byteLength(path) <= MAX_PATH_BYTES);
+}
+
 /** Never throws. Keeps `hash` (a pre-turn snapshot) under `key` (the turn) past the turn's pin, so its files can be put
- * back later; queued ahead of the pin's release when called first, so the commit is never unreachable in between. */
-export async function keep(botId: string, cwd: string, key: string, hash: string, now: () => number = Date.now): Promise<boolean> {
+ * back later; queued ahead of the pin's release when called first, so the commit is never unreachable in between.
+ * False when it is not kept within KEEP_WAIT_MS, so a slow shadow never holds up the end of the turn. */
+export async function keep(botId: string, cwd: string, key: string, hash: string, now: () => number = Date.now, waitMs = KEEP_WAIT_MS): Promise<boolean> {
   if (!COMMIT_HASH.test(hash) || !(await gitAvailable())) return false;
   const folder = usableFolder(botId, cwd);
   if (folder === null || !existsSync(join(folder.shadow, ".git", "HEAD"))) return false;
   const { worktree, shadow } = folder;
-  try {
-    await serialize(shadow, async () => {
-      await keepInQueue(worktree, gitEnv(shadow, worktree), key, hash, now());
-      writeFileSync(join(shadow, FOLDER_FILE), worktree, { mode: 0o600 });
-    });
+  const kept = serialize(shadow, async () => {
+    await keepInQueue(worktree, gitEnv(shadow, worktree), key, hash, now());
+    writeFileSync(join(shadow, FOLDER_FILE), worktree, { mode: 0o600 });
     return true;
-  } catch (e) {
+  }).catch((e: unknown) => {
     console.warn(`checkpoint not kept for bot ${botId}: ${e instanceof Error ? e.message : String(e)}`);
     return false;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([kept, new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), waitMs); })]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -92,47 +105,68 @@ export async function isKept(botId: string, key: string, now: () => number = Dat
 
 /** Of `paths` (relative to the folder), those a put-back from `source` may write: each path the snapshot just taken
  * carries (so the undo has it), and each path `source` carries that is not in the folder at all. A file the snapshot
- * leaves out (excluded, ignored, too big) is never overwritten, and a nested repo is never touched. */
+ * leaves out (excluded, ignored, too big) is never overwritten, and nothing inside a nested repo is touched. */
 async function restorable(worktree: string, env: NodeJS.ProcessEnv, source: string, paths: string[], signal?: AbortSignal): Promise<string[]> {
   const asked = [...new Set(paths)].filter((path) => path !== "" && !/[\n\0]/.test(path));
   if (asked.length === 0) return [];
   const staged = await runGit(["--literal-pathspecs", "ls-files", "-s", "-z", "--", ...asked], worktree, env, signal);
   const indexed = new Map(staged.split("\0").filter(Boolean).map((entry) => {
-    const [meta, path] = entry.split("\t");
-    return [path!, meta!.split(" ")[0]!] as const;
+    const tab = entry.indexOf("\t");
+    return [entry.slice(tab + 1), entry.slice(0, tab).split(" ")[0]!] as const;
   }));
   const kinds = (await runGit(["cat-file", "--batch-check=%(objecttype)"], worktree, env, signal, asked.map((path) => `${source}:${path}\n`).join(""))).split("\n");
+  const inNestedRepo = (path: string) => {
+    const parts = path.split("/");
+    return parts.slice(0, -1).some((_, index) => existsSync(join(worktree, ...parts.slice(0, index + 1), ".git")));
+  };
   return asked.filter((path, index) => {
-    if (indexed.get(path) === "160000" || kinds[index] === "commit") return false;
+    if (indexed.get(path) === "160000" || kinds[index] === "commit" || inNestedRepo(path)) return false;
     if (indexed.has(path)) return true;
     return kinds[index] === "blob" && lstatSync(join(worktree, path), { throwIfNoEntry: false }) === undefined;
   });
 }
 
-export type PutBack = { ok: true } | { ok: false; reason: "gone" | "failed" };
+export type PutBack = { ok: true } | { ok: false; reason: "gone" | "failed" | "busy" };
+export type PutBackOptions = {
+  signal?: AbortSignal;
+  now?: () => number;
+  /** Checked under the folder's lock before any file changes; false answers "busy". */
+  idle?: () => boolean;
+  /** Replace a version already kept under `undoKey`. Otherwise one kept there stays, so a retry after a failure that left
+   * some files changed never replaces the files as they were before the first try. */
+  replaceUndo?: boolean;
+  /** Drop the version kept under `key` once its files are back. */
+  dropSource?: boolean;
+};
 
 /** Puts `paths` (relative to the folder) back as they were in the version kept under `key`: changed and deleted files
  * come back, added ones go; paths `restorable` leaves out stay as they are. The files as they are now are kept first,
  * under `undoKey`, so this can itself be put back. Never throws. */
-export async function putBack(botId: string, key: string, undoKey: string, paths: string[], signal?: AbortSignal, now: () => number = Date.now): Promise<PutBack> {
+export async function putBack(botId: string, key: string, undoKey: string, paths: string[], options: PutBackOptions = {}): Promise<PutBack> {
+  const { signal, now = Date.now } = options;
   if (!(await gitAvailable())) return { ok: false, reason: "failed" };
   const found = await findKept(botId, key, now());
   if (found === null) return { ok: false, reason: "gone" };
   const { worktree, shadow, env, target } = found;
   try {
     yieldCollection(shadow, worktree);
-    // The folder's lock, held to the end: a turn starting meanwhile takes its pre-turn snapshot after the files are back.
+    // The folder's lock, held to the end: a turn that starts meanwhile takes its pre-turn snapshot after the files are back.
     return await serialize(shadow, () => serializeWorktree(worktree, signal, async (): Promise<PutBack> => {
-      if (!(await keptVersions(worktree, env)).some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
+      if (options.idle && !options.idle()) return { ok: false, reason: "busy" };
+      const at = now();
+      const versions = await keptVersions(worktree, env);
+      if (!versions.some((version) => version.ref === target.ref)) return { ok: false, reason: "gone" };
       const current = await commitAll(worktree, env, shadow, await prepare(worktree, env, shadow, signal), `before putting back ${key.slice(0, 8)}`, undefined, signal);
       if (!current) return { ok: false, reason: "failed" };
-      await keepInQueue(worktree, env, undoKey, current.hash, now(), signal, target.ref);
+      const saved = !options.replaceUndo && versions.some((version) => version.key === keptKey(undoKey) && at - version.at <= KEEP_MS);
+      if (!saved) await keepInQueue(worktree, env, undoKey, current.hash, at, signal, target.ref);
       const restore = await restorable(worktree, env, target.hash, paths, signal);
       // Worktree only: the index holds the snapshot just taken, so a path in it but not in the target goes.
       if (restore.length > 0) {
         await runGit(["--literal-pathspecs", "restore", `--source=${target.hash}`, "--worktree", "--no-overlay", "--pathspec-from-file=-", "--pathspec-file-nul"],
           worktree, env, signal, restore.join("\0"));
       }
+      if (options.dropSource) await runGit(["update-ref", "-d", target.ref], worktree, env, signal);
       return { ok: true };
     }));
   } catch (e) {

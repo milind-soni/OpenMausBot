@@ -7,6 +7,7 @@ import type { LocaleKey } from "@/locales";
 import { formatDuration } from "@/lib/usage-trace";
 import { api } from "@/state/api";
 import type { Message } from "@/state/store";
+import { KEPT_FILES_MS } from "../../shared/digest";
 import { traceRootId } from "../../shared/usage-trace";
 import { EXCERPT_SUMMARY_HEADER } from "../../shared/wire";
 import { TraceDialog } from "./lazy-screens";
@@ -25,6 +26,8 @@ function PutBackFiles({ botId, threadId, turnId, putBack }: { botId: string; thr
   const [state, setState] = useState<PutBackState>({ step: "idle" });
   // What the last answer said, while the digest still says what it said before that answer.
   const [answered, setAnswered] = useState<{ back: boolean; was: boolean } | null>(null);
+  // Once the digest moves on from what it said before the answer, it is authoritative again.
+  if (answered !== null && answered.was !== putBack) setAnswered(null);
   const back = answered !== null && answered.was === putBack ? answered.back : putBack;
   const run = async (undo: boolean) => {
     setState({ step: "working" });
@@ -83,7 +86,7 @@ export const DigestChip = memoInLocale(function DigestChip({ message, canPutBack
           {t("trace.view")}
         </button>
       </span>
-      {canPutBack && digest.files?.kept && !digest.files.truncated && <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} putBack={digest.files.putBack === true} />}
+      {canPutBack && digest.files?.kept && !digest.files.truncated && (digest.files.putBack || Date.now() - digest.at <= KEPT_FILES_MS) && <PutBackFiles botId={digest.botId} threadId={digest.threadId} turnId={digest.turnId} putBack={digest.files.putBack === true} />}
       {tracing && <TraceDialog id={traceRootId(digest.threadId, digest.turnId)} at={digest.at} onClose={() => setTracing(false)} />}
     </div>
   );

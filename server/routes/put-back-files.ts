@@ -1,8 +1,8 @@
-import { putBack, type PutBack } from "../checkpoints-keep.ts";
+import { putBack, type PutBack, type PutBackOptions } from "../checkpoints-keep.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { userError } from "../user-errors.ts";
 
-export type PutBackFiles = (botId: string, key: string, undoKey: string, paths: string[]) => Promise<PutBack>;
+export type PutBackFiles = (botId: string, key: string, undoKey: string, paths: string[], options?: PutBackOptions) => Promise<PutBack>;
 
 /** Puts a kept turn's files back as they were before it, or undoes that, and marks the turn's digest so the chip shows which. */
 export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patchMessage">, putBackFiles: PutBackFiles = putBack) {
@@ -19,8 +19,14 @@ export function createPutBackTurnFiles(store: Pick<Store, "messagesFor" | "patch
     if (anyBotBusy()) return { status: 409, body: userError("serverError.files.botBusy") };
     running.add(flight);
     try {
-      // The version before the turn is kept under the turn's id, the files as they were before a put-back under `<turn>-undo`.
-      const result = await putBackFiles(bot.id, undo ? `${turnId}-undo` : turnId, undo ? turnId : `${turnId}-undo`, [...files.changed, ...files.added, ...files.deleted]);
+      // The version before the turn stays under the turn's id. A put-back keeps the files as they were under `<turn>-undo`,
+      // which Undo puts back and then drops; Undo keeps the files it replaces under `<turn>-redo`.
+      const paths = [...files.changed, ...files.added, ...files.deleted];
+      const idle = () => !anyBotBusy();
+      const result = undo
+        ? await putBackFiles(bot.id, `${turnId}-undo`, `${turnId}-redo`, paths, { idle, replaceUndo: true, dropSource: true })
+        : await putBackFiles(bot.id, turnId, `${turnId}-undo`, paths, { idle });
+      if (!result.ok && result.reason === "busy") return { status: 409, body: userError("serverError.files.botBusy") };
       const gone = !result.ok && result.reason === "gone";
       const latest = store.messagesFor(bot.threadId).find((msg) => msg.id === turn.id)?.digest;
       if ((result.ok || gone) && latest?.files) {

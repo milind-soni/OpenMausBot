@@ -1256,11 +1256,11 @@ describe("putting a turn's files back", () => {
     expect((await putBackFiles("turn-unknown", { threadId })).status).toBe(404);
     expect((await putBackFiles("turn-cut", { threadId })).status).toBe(404);
     expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 200, body: { ok: true } });
-    expect(calls).toEqual([[bot.id, "turn-kept", "turn-kept-undo", ["a.txt", "b.txt", "c.txt"]]]);
+    expect(calls).toEqual([[bot.id, "turn-kept", "turn-kept-undo", ["a.txt", "b.txt", "c.txt"], { idle: expect.any(Function) }]]);
     expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true, putBack: true });
     expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "these files are already put back" } });
     expect((await putBackFiles("turn-kept", { threadId, undo: true })).status).toBe(200);
-    expect(calls[1]).toEqual([bot.id, "turn-kept-undo", "turn-kept", ["a.txt", "b.txt", "c.txt"]]);
+    expect(calls[1]).toEqual([bot.id, "turn-kept-undo", "turn-kept-redo", ["a.txt", "b.txt", "c.txt"], { idle: expect.any(Function), replaceUndo: true, dropSource: true }]);
     expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true, putBack: false });
     expect(await putBackFiles("turn-kept", { threadId, undo: true })).toMatchObject({ status: 409, body: { error: "these files are not put back" } });
     digestOf(store, threadId, "another-bot", "turn-other-bot", { kept: true });
@@ -1270,11 +1270,14 @@ describe("putting a turn's files back", () => {
 
   it("refuses while any bot works, says when the files are gone, and refuses who may not see the thread", async () => {
     let busy = true;
-    let reason: "gone" | "failed" = "failed";
+    let reason: "gone" | "failed" | "busy" = "busy";
     const { store, bot, threadId, putBackFiles } = await fixture({ threadBusy: () => busy, putBackFiles: async () => ({ ok: false, reason }) });
     const kept = digestOf(store, threadId, bot.id, "turn-kept", { kept: true });
     expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "a bot is working — wait for it to finish before putting files back" } });
     busy = false;
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "a bot is working — wait for it to finish before putting files back" } });
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true });
+    reason = "failed";
     expect((await putBackFiles("turn-kept", { threadId })).status).toBe(500);
     expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true });
     reason = "gone";

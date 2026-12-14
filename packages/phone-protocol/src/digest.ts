@@ -1,6 +1,9 @@
 // Observed per-turn evidence, shared by server and companion renderers.
 export type HookCoverage = "full" | "preview" | "none";
 
+/** How long a turn's kept files can be put back. */
+export const KEPT_FILES_MS = 7 * 24 * 60 * 60_000;
+
 export interface DigestFiles {
   changed: string[];
   added: string[];

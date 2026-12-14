@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
-import { KEEP_MS, KEEP_PER_FOLDER, isKept, keep, putBack } from "./checkpoints-keep.ts";
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, quiet, refusalReason, release, serializeWorktree, snapshot } from "./checkpoints.ts";
+import { KEEP_MS, KEEP_PER_FOLDER, isKept, keep, keepable, putBack } from "./checkpoints-keep.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, quiet, refusalReason, release, serialize, serializeWorktree, snapshot } from "./checkpoints.ts";
 import { deferYielded, dropYielded, hasForeground, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -992,7 +992,6 @@ describe("keep and putBack", () => {
     expect(() => userGit(shadow, "cat-file", "-e", `${before}^{commit}`)).not.toThrow();
     expect(await putBack(bot, "turn-1", "undo-1", ["a.txt"])).toEqual({ ok: true });
     expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("before");
-    // A later turn's file is not this turn's to put back.
     expect(existsSync(join(cwd, "churn.txt"))).toBe(true);
   }, process.platform === "win32" ? 60_000 : 20_000);
 
@@ -1026,14 +1025,73 @@ describe("keep and putBack", () => {
     const start = 1_800_000_000_000;
     for (let i = 0; i < KEEP_PER_FOLDER + 2; i += 1) expect(await keep(bot, cwd, `turn-${i}`, hash!, () => start + i)).toBe(true);
     expect(keptRefs(bot, cwd)).toHaveLength(KEEP_PER_FOLDER);
-    expect(await isKept(bot, "turn-0")).toBe(false);
-    expect(await isKept(bot, "turn-1")).toBe(false);
-    expect(await isKept(bot, "turn-2")).toBe(true);
-    expect(await putBack(bot, "turn-0", "undo", ["a.txt"])).toEqual({ ok: false, reason: "gone" });
+    const then = () => start + KEEP_PER_FOLDER + 2;
+    expect(await isKept(bot, "turn-0", then)).toBe(false);
+    expect(await isKept(bot, "turn-1", then)).toBe(false);
+    expect(await isKept(bot, "turn-2", then)).toBe(true);
+    expect(await putBack(bot, "turn-0", "undo", ["a.txt"], { now: then })).toEqual({ ok: false, reason: "gone" });
 
     expect(await keep(bot, cwd, "later", hash!, () => start + KEEP_MS + 1_000)).toBe(true);
     expect(keptRefs(bot, cwd)).toHaveLength(1);
-    expect(await isKept(bot, "later")).toBe(true);
+    expect(await isKept(bot, "later", () => start + KEEP_MS + 1_000)).toBe(true);
+  });
+
+  it("puts back a file whose name holds a tab, and leaves a path inside a repo made since the turn alone", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a\tb.txt"), "before");
+    mkdirSync(join(cwd, "lib"));
+    writeFileSync(join(cwd, "lib", "old.txt"), "old");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a\tb.txt"), "after");
+    rmSync(join(cwd, "lib", "old.txt"));
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    userGit(join(cwd, "lib"), "init");
+    writeFileSync(join(cwd, "lib", "inner.txt"), "inner");
+    userGit(join(cwd, "lib"), "add", "-A");
+    userGit(join(cwd, "lib"), "commit", "-m", "inner commit");
+    expect(await putBack(bot, "turn-1", "undo-1", ["a\tb.txt", "lib/old.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a\tb.txt"), "utf8")).toBe("before");
+    expect(existsSync(join(cwd, "lib", "old.txt"))).toBe(false);
+  });
+
+  it("keeps the first undo version across a retry, leaves the turn's version for Undo, and changes nothing while busy", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "A");
+    const before = await snapshot(bot, cwd, "turn");
+    writeFileSync(join(cwd, "a.txt"), "B");
+    expect(await keep(bot, cwd, "turn-1", before!)).toBe(true);
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"], { idle: () => false })).toEqual({ ok: false, reason: "busy" });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"])).toEqual({ ok: true });
+    writeFileSync(join(cwd, "a.txt"), "half put back");
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"])).toEqual({ ok: true });
+    writeFileSync(join(cwd, "a.txt"), "C");
+    expect(await putBack(bot, "turn-1-undo", "turn-1-redo", ["a.txt"], { replaceUndo: true, dropSource: true })).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("B");
+    expect(await isKept(bot, "turn-1-undo")).toBe(false);
+    expect(await putBack(bot, "turn-1", "turn-1-undo", ["a.txt"])).toEqual({ ok: true });
+    expect(readFileSync(join(cwd, "a.txt"), "utf8")).toBe("A");
+  });
+
+  it("gives up keeping when the shadow stays busy, so the end of a turn is never held up", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "a.txt"), "one");
+    const hash = await snapshot(bot, cwd, "turn");
+    let free!: () => void;
+    const held = serialize(shadowOf(bot, cwd), () => new Promise<void>((resolve) => { free = resolve; }));
+    expect(await keep(bot, cwd, "turn-1", hash!, Date.now, 50)).toBe(false);
+    free();
+    await held;
+  });
+
+  it("keeps only a whole list of short, nameable paths from a turn that had its folder to itself", () => {
+    const files = (paths: string[]) => ({ changed: paths, added: [], deleted: [] });
+    expect(keepable(files(["a.txt"]), false)).toBe(true);
+    expect(keepable(files(["a.txt"]), true)).toBe(false);
+    expect(keepable(files([]), false)).toBe(false);
+    expect(keepable(files(["a\nb.txt"]), false)).toBe(false);
+    expect(keepable(files(["x".repeat(513)]), false)).toBe(false);
+    expect(keepable(files(Array.from({ length: 21 }, (_, index) => `${index}.txt`)), false)).toBe(false);
   });
 
   it("refuses what it cannot keep: no shadow yet, a bad hash, a protected folder", async () => {
