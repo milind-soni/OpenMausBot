@@ -472,7 +472,9 @@ export class SharedComputers {
     if (live.some(entry => this.online(entry))) return "online";
     const record = this.lent?.list(principal).find(candidate => candidate.id === id);
     if (!live.length && !record) return "unknown";
-    return { sessions: [...new Set([...live.map(entry => entry.owner.session), ...(record?.session ? [record.session] : [])])] };
+    // A session that has since registered another computer serves that one now: ending it would cut it off too.
+    const recorded = record?.session && ![...this.computers.values()].some(entry => entry.owner.session === record.session && entry.registration.id !== id) ? [record.session] : [];
+    return { sessions: [...new Set([...live.map(entry => entry.owner.session), ...recorded])] };
   }
   /** The person removes a computer they lent that is away: it is no longer listed, nor offered to their bots. "failed": the
    * removal could not be saved, so the record is kept and a retry works. */

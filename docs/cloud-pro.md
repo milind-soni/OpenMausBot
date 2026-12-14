@@ -887,10 +887,11 @@ On the Cloud home (`server/shared-computers.ts`, `server/index.ts`):
   (`POST /api/shared-computers/:id/forget`). The paired session it lent with
   ends first, then its record is forgotten; a failure at either step answers
   500 and keeps the record, so Remove can be tried again. A desktop that was
-  only asleep then pairs before it lends here. Two cases keep no session to
-  end: a record saved before sessions were recorded, and a computer lent with
-  the very session asking for the removal; their desktop can lend here again
-  without pairing. One online still lends; turning lending off on it stops
+  only asleep then pairs before it lends here. Three cases end no session: a
+  record saved before sessions were recorded, a computer lent with the very
+  session asking for the removal, and one whose session has since lent another
+  computer (ending it would cut that one off); their desktop can lend here
+  again without pairing. One online still lends; turning lending off on it stops
   that.
 - **What bots are told.** `list_shared_computers` lists online computers with
   their `device` ("PC", "Mac" or "computer"). When none is online it adds

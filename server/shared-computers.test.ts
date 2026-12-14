@@ -450,6 +450,10 @@ describe("owner partition (audit H1, H2)", () => {
     const restarted = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
     expect(restarted.lenders(alice.person, again.id)).toEqual({ sessions: ["laptop"] });
     restarted.close();
+    // That session has since lent another computer: removing the old one leaves it alone.
+    const newer = { ...registration({ computer: true }), name: "Other desk" };
+    broker.register(newer, { session: "laptop", person: alice.person }, other);
+    expect(broker.lenders(alice.person, again.id)).toEqual({ sessions: [] });
     broker.close();
     rmSync(dir, { recursive: true, force: true });
   });
