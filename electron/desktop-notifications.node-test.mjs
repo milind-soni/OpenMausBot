@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import {
-  installDesktopNotifications, parseNotificationOutcome, readWindowsNotificationsOff, refusedBySystem, SETTINGS_URL, systemNotificationState,
+  answerButtons, behaviorOfAction, installDesktopNotifications, parseNotificationOutcome, readWindowsNotificationsOff, refusedBySystem, SETTINGS_URL, systemNotificationState,
 } from "./desktop-notifications.mjs";
 
 const CLOUD = "https://studio.example.com", COMPUTER = "http://127.0.0.1:8799";
@@ -24,7 +24,10 @@ function world({ shown = CLOUD, supported = true, mayNotify = true, picture = as
   const mainFrame = { url: `${shown}/` };
   const webContents = {
     mainFrame, isLoadingMainFrame: () => at.shown === null, getURL: () => `${at.shown}/somewhere`,
-    send: (channel, target) => { assert.equal(channel, "desktop-notifications:open"); log.push(`open ${target.botId}/${target.threadId}`); },
+    send: (channel, target) => {
+      if (channel === "desktop-notifications:answer") return log.push(`answer ${target.behavior} ${target.botId}/${target.threadId}/${target.requestId}`);
+      assert.equal(channel, "desktop-notifications:open"); log.push(`open ${target.botId}/${target.threadId}`);
+    },
   };
   const handlers = new Map();
   const asked = [], opened = [], files = new Map(saved === null ? [] : [["state.json", saved]]);
@@ -46,6 +49,7 @@ function world({ shown = CLOUD, supported = true, mayNotify = true, picture = as
     status: (event = fromPage) => call("status", event),
     test: (event = fromPage) => call("test", event, { title: "Test", body: "It works" }),
     openSettings: (event = fromPage) => call("open-settings", event),
+    unanswered: (requestId, event = fromPage) => call("unanswered", event, requestId),
   };
 }
 
@@ -211,6 +215,15 @@ test("the bridge asks main, and holds a click that comes back before the page ha
   assert.deepEqual(heard, [target]);
   channels.get("desktop-notifications:open")({}, { botId: "atlas", threadId: "next" });
   assert.equal(heard.length, 2);
+  const tap = { botId: "scout", threadId: "work-thread", requestId: "toolu_01", behavior: "allow" };
+  channels.get("desktop-notifications:answer")({}, tap);
+  assert.deepEqual(heard.at(-1), target, "a page that does not answer from banners opens the card instead");
+  const answers = [];
+  const stopAnswers = api.desktopNotifications.onAnswer((seen) => answers.push(seen));
+  channels.get("desktop-notifications:answer")({}, tap);
+  assert.deepEqual(answers, [tap]);
+  assert.equal(heard.length, 3, "an answered tap opens nothing");
+  stopAnswers();
   stop();
 });
 
@@ -321,4 +334,88 @@ test("only the window's own page may read the status, send a test or open the sy
   assert.deepEqual(w.opened, [SETTINGS_URL.darwin]);
   assert.equal(await world({ platform: "linux" }).openSettings(), false);
   assert.equal(await world({ supported: false }).test().then((answer) => answer.state), "unsupported");
+});
+
+const ANSWER = { threadId: "work-thread", requestId: "toolu_01", allow: "Approve", deny: "Decline" };
+const APPROVAL = { ...NOTE, title: "Scout needs approval", body: "read notes.md", answer: ANSWER };
+
+test("a low-risk approval on macOS shows Allow and Deny buttons in the card's words", async () => {
+  const w = world();
+  assert.equal(await w.show(APPROVAL), true);
+  assert.deepEqual(w.banners[0].options.actions, [{ type: "button", text: "Approve" }, { type: "button", text: "Decline" }]);
+});
+
+test("Windows and Linux banners stay click-to-open, with no buttons", async () => {
+  for (const platform of ["win32", "linux"]) {
+    const w = world({ platform });
+    await w.show(APPROVAL);
+    assert.equal("actions" in w.banners[0].options, false, platform);
+    assert.equal(w.banners[0].listenerCount("action"), 0, platform);
+    w.banners[0].emit("click");
+    assert.deepEqual(w.log, ["show", "reveal", "open scout/work-thread"], platform);
+  }
+});
+
+test("a banner with no answer, or a malformed one, has no buttons", async () => {
+  for (const answer of [undefined, null, "yes", { ...ANSWER, requestId: "" }, { ...ANSWER, requestId: "a b" }, { ...ANSWER, threadId: "../x" }, { ...ANSWER, allow: " " }, { ...ANSWER, deny: 3 }]) {
+    const w = world();
+    await w.show({ ...APPROVAL, answer });
+    assert.equal("actions" in w.banners[0].options, false, JSON.stringify(answer));
+  }
+});
+
+test("a tap on Allow or Deny answers in the page that asked, without raising the window", async () => {
+  const w = world();
+  await w.show(APPROVAL);
+  w.banners[0].emit("action", { actionIndex: 0 }, 0);
+  await w.show(APPROVAL);
+  w.banners[1].emit("action", { actionIndex: 1 }, 1);
+  assert.deepEqual(w.log, ["show", "answer allow scout/work-thread/toolu_01", "show", "answer deny scout/work-thread/toolu_01"]);
+});
+
+test("a tap reads the older action index when Electron passes no details", async () => {
+  const w = world();
+  await w.show(APPROVAL);
+  w.banners[0].emit("action", {}, 1);
+  assert.equal(w.log.at(-1), "answer deny scout/work-thread/toolu_01");
+});
+
+test("a tap with another place on screen answers nothing there and opens the banner's thread in its place", async () => {
+  const w = world();
+  await w.show(APPROVAL);
+  w.at.shown = COMPUTER;
+  w.banners[0].emit("action", { actionIndex: 0 });
+  assert.deepEqual(w.log, ["show", "reveal", `place ${CLOUD}`]);
+  w.at.shown = CLOUD;
+  w.arrived();
+  assert.equal(w.log.at(-1), "open scout/work-thread");
+  assert.equal(w.log.some((line) => line.startsWith("answer ")), false);
+});
+
+test("buttons and their answers", () => {
+  assert.equal(answerButtons("darwin", ANSWER)?.request.requestId, "toolu_01");
+  assert.equal(answerButtons("win32", ANSWER), null);
+  assert.equal(answerButtons("darwin", { ...ANSWER, allow: "A".repeat(500) })?.actions[0].text.length, 40);
+  assert.deepEqual([0, 1, 2, -1, undefined].map(behaviorOfAction), ["allow", "deny", null, null, null]);
+});
+
+test("an answer that did not land raises the window on its card, once, and only for the tap this page was sent", async () => {
+  const w = world();
+  await w.show(APPROVAL);
+  assert.equal(await w.unanswered("toolu_01"), false, "nothing was tapped yet");
+  w.banners[0].emit("action", { actionIndex: 0 });
+  assert.equal(await w.unanswered("toolu_other"), false);
+  assert.equal(await w.unanswered("toolu_01", { sender: {}, senderFrame: {} }), false, "another page may not ask");
+  assert.equal(await w.unanswered("toolu_01"), true);
+  assert.deepEqual(w.log.slice(-2), ["reveal", "open scout/work-thread"]);
+  assert.equal(await w.unanswered("toolu_01"), false, "once");
+});
+
+test("a page asking long after the tap raises nothing", async () => {
+  const w = world();
+  await w.show(APPROVAL);
+  w.banners[0].emit("action", { actionIndex: 1 });
+  w.at.now += 2 * 60_000 + 1;
+  assert.equal(await w.unanswered("toolu_01"), false);
+  assert.equal(w.log.includes("reveal"), false);
 });

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { buildNotification, buildSpendNotification, summarize, unaskedBotThread } from "./notify.ts";
+import { buildNotification, buildSpendNotification, summarize, unaskedBotThread, withQuickAnswer } from "./notify.ts";
+import type { OptionCardData } from "../shared/wire.ts";
 import { conversationLanguage, setConversationLanguage } from "./server-lines.ts";
 import "./server-line-packs.ts";
 
@@ -203,5 +204,28 @@ describe("unaskedBotThread", () => {
     expect(unaskedBotThread({}, [peer(1)])).toBe(false);
     expect(unaskedBotThread({}, [person(1)], 2)).toBe(false);
     expect(unaskedBotThread(undefined, [])).toBe(false);
+  });
+});
+
+describe("withQuickAnswer", () => {
+  const card = (extra: Partial<OptionCardData>): OptionCardData => ({
+    title: "Approval needed", subtitle: "notes.md", options: ["Allow", "Deny"], requestId: "r1", requestType: "permission", tool: "Read", ...extra,
+  });
+  const approval = () => buildNotification("approval", bot, "thread-1", "read notes.md");
+
+  it("carries the request of a low-risk approval, for the banner's own buttons", () => {
+    expect(withQuickAnswer(approval(), card({}), "thread-1")?.quickAnswer).toEqual({ threadId: "thread-1", requestId: "r1" });
+  });
+
+  it("leaves a riskier approval to be opened on its card", () => {
+    expect(withQuickAnswer(approval(), card({ tool: "Bash" }), "thread-1")).not.toHaveProperty("quickAnswer");
+    expect(withQuickAnswer(approval(), card({ tool: "mcp__gmail__send_email" }), "thread-1")).not.toHaveProperty("quickAnswer");
+    expect(withQuickAnswer(approval(), undefined, "thread-1")).not.toHaveProperty("quickAnswer");
+  });
+
+  it("never adds it to another kind, or to a banner routed to a different conversation than the card", () => {
+    expect(withQuickAnswer(buildNotification("question", bot, "thread-1", "which?"), card({}), "thread-1")).not.toHaveProperty("quickAnswer");
+    expect(withQuickAnswer(approval(), card({}), "routine-thread")).not.toHaveProperty("quickAnswer");
+    expect(withQuickAnswer(null, card({}), "thread-1")).toBeNull();
   });
 });

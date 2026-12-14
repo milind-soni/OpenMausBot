@@ -207,6 +207,19 @@ describe("on the desktop app, where main shows the banner so its click outlives 
     expect(notices).toHaveLength(0);
   });
 
+  it("hands main the request and the card's words for a low-risk approval, and nothing extra for any other banner", async () => {
+    const { show } = installBridge(async () => true);
+    const approval: NotifyFrame = { ...frame, kind: "approval", title: "Maus needs approval", body: "read notes.md", quickAnswer: { threadId: "thread-1", requestId: "r1" } };
+    showNotification(approval, vi.fn());
+    showNotification({ ...approval, quickAnswer: undefined }, vi.fn());
+    showNotification({ ...approval, kind: "question" }, vi.fn());
+    await flush();
+    const notes = show.mock.calls as unknown as Array<[object]>;
+    expect(notes[0]![0]).toMatchObject({ answer: { threadId: "thread-1", requestId: "r1", allow: "Approve", deny: "Decline" } });
+    expect(notes[1]![0]).not.toHaveProperty("answer");
+    expect(notes[2]![0]).not.toHaveProperty("answer");
+  });
+
   it("hands main the same plain line for an older Markdown body", async () => {
     const { show } = installBridge(async () => true);
     showNotification({ ...frame, body: "**Facture reçue**" }, vi.fn());

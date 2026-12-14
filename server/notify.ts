@@ -1,4 +1,6 @@
+import { quickAnswerable } from "../shared/live-approval.ts";
 import type { Notification, NotifyKind } from "../shared/notification.ts";
+import type { OptionCardData } from "../shared/wire.ts";
 import { personMentionExcerpt } from "../shared/person-mention.ts";
 import { plainPreviewText } from "../shared/plain-preview.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "./server-lines.ts";
@@ -113,4 +115,12 @@ export function buildMentionNotification(
     if (excerpt) return buildNotification("mention", { ...bot, threadId: turn.threadId }, turn.threadId, excerpt, { avatarUrl: bot.avatarUrl, group: room });
   }
   return null;
+}
+
+/** An approval banner for a card the person may settle from the banner itself carries that card's request; any other
+ * notification, or one routed to a different conversation than the card's, is left as it is. */
+export function withQuickAnswer(notification: Notification | null, card: OptionCardData | undefined, cardThreadId: string): Notification | null {
+  if (!notification || notification.kind !== "approval" || notification.threadId !== cardThreadId) return notification;
+  if (!card?.requestId || !quickAnswerable(card)) return notification;
+  return { ...notification, quickAnswer: { threadId: cardThreadId, requestId: card.requestId } };
 }

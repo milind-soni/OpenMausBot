@@ -40,13 +40,11 @@ ipcRenderer.on("places-together:new-bot", () => {
 ipcRenderer.on("places-together:new-bot-cancel", () => { pendingNewBotAt = null; });
 let pendingNotificationOpen = null;
 const notificationOpenListeners = new Set();
-ipcRenderer.on("desktop-notifications:open", (_event, target) => {
-  if (!notificationOpenListeners.size) {
-    pendingNotificationOpen = target;
-    return;
-  }
-  for (const listener of notificationOpenListeners) listener(target);
-});
+const notificationAnswerListeners = new Set();
+const openFromNotification = (target) => { if (notificationOpenListeners.size) for (const listener of notificationOpenListeners) listener(target); else pendingNotificationOpen = target; };
+ipcRenderer.on("desktop-notifications:open", (_event, target) => openFromNotification(target));
+// A page that does not answer from banners (one older than this app) opens the card instead: the tap is never lost.
+ipcRenderer.on("desktop-notifications:answer", (_event, answer) => { if (notificationAnswerListeners.size) for (const listener of notificationAnswerListeners) listener(answer); else openFromNotification({ botId: answer?.botId, threadId: answer?.threadId }); });
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
@@ -954,15 +952,9 @@ const bridge = {
     status: () => ipcRenderer.invoke("desktop-notifications:status"),
     test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
     openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
-    onOpen: (cb) => {
-      notificationOpenListeners.add(cb);
-      if (pendingNotificationOpen) {
-        const target = pendingNotificationOpen;
-        pendingNotificationOpen = null;
-        cb(target);
-      }
-      return () => notificationOpenListeners.delete(cb);
-    },
+    onOpen: (cb) => { notificationOpenListeners.add(cb); if (pendingNotificationOpen) { const target = pendingNotificationOpen; pendingNotificationOpen = null; cb(target); } return () => notificationOpenListeners.delete(cb); },
+    onAnswer: (cb) => { notificationAnswerListeners.add(cb); return () => notificationAnswerListeners.delete(cb); },
+    unanswered: (requestId) => ipcRenderer.invoke("desktop-notifications:unanswered", String(requestId)),
   },
   desktopAnalytics: {
     enabled: () => {

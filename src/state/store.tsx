@@ -697,7 +697,7 @@ export type Action =
       alwaysAllow?: { botId: string; key: string };
       always?: boolean;
       rememberCommand?: boolean;
-      onError?: (message: string) => void;
+      onError?: (message: string) => void; onAnswered?: (outcome: string | undefined) => void;
     } & SkillDecisions)
   | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
   | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true }
@@ -2410,9 +2410,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 });
               }
               const response = await respond();
-              if (response?.settlementPending && typeof response.message === "string") {
-                showError(new Error(response.message));
-              }
+              if (response?.settlementPending && typeof response.message === "string") showError(new Error(response.message));
+              action.onAnswered?.(typeof response?.outcome === "string" ? response.outcome : undefined);
             })
             .catch((error) => {
               // A failed settings flush or grant save stops the response so work never resumes under a stale approval level.

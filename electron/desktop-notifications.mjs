@@ -65,6 +65,26 @@ export function readWindowsNotificationsOff(execFile = nodeExecFile) {
 }
 
 const text = (value) => (typeof value === "string" ? value.slice(0, TEXT_LIMIT) : "");
+const REQUEST_ID = /^[\x21-\x7e]{1,256}$/;
+const LABEL_LIMIT = 40;
+
+/** The banner's Allow and Deny buttons for a low-risk approval, or null for a banner that only opens its thread. Electron 43
+ * renders notification buttons on macOS (UNNotificationAction); Windows toasts are left click-to-open. A label or request
+ * that is not well formed shows no buttons: the person then opens the card as before. */
+export function answerButtons(platform, answer) {
+  if (platform !== "darwin" || !answer || typeof answer !== "object") return null;
+  const { threadId, requestId, allow, deny } = answer;
+  if (!ID.test(String(threadId)) || typeof requestId !== "string" || !REQUEST_ID.test(requestId)) return null;
+  const allowText = text(allow).trim().slice(0, LABEL_LIMIT), denyText = text(deny).trim().slice(0, LABEL_LIMIT);
+  if (!allowText || !denyText) return null;
+  return {
+    request: { threadId, requestId },
+    actions: [{ type: "button", text: allowText }, { type: "button", text: denyText }],
+  };
+}
+
+/** Which answer a tap on the banner's button at `index` gives; null for anything else. */
+export const behaviorOfAction = (index) => (index === 0 ? "allow" : index === 1 ? "deny" : null);
 const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
 
 /**
@@ -91,6 +111,8 @@ export function installDesktopNotifications({
 }) {
   // Electron drops a notification's handlers once nothing holds it, so each is held until it is replaced or dismissed.
   const live = new Map();
+  /** Taps sent to a page to answer, by origin and request: only such a page may then ask for its card to be brought up. */
+  const answering = new Map();
   let waiting = null;
   let last;
   let refusedThisRun = false;
@@ -130,6 +152,14 @@ export function installDesktopNotifications({
     return contents && event.sender === contents && frame === contents.mainFrame && mayNotify(contents, frame.url) ? originOf(frame.url) : null;
   };
   const open = (target) => page()?.send("desktop-notifications:open", target);
+  /** A tap on Allow or Deny goes to the page that asked, which answers it as its card would. With another place on screen
+   * by now, nothing is answered there: the banner's thread opens instead, and its card is answered where it is read. */
+  const answerFrom = (origin, target, request, behavior) => {
+    if (shownOrigin() !== origin) { bring(origin, target); return; }
+    for (const [key, sent] of answering) if (now() - sent.at > PLACE_WAIT_MS) answering.delete(key);
+    answering.set(`${origin}\n${request.requestId}`, { target, at: now() });
+    page()?.send("desktop-notifications:answer", { botId: target.botId, ...request, behavior });
+  };
 
   const bring = (origin, target) => {
     reveal();
@@ -158,14 +188,34 @@ export function installDesktopNotifications({
     if (!text(title) || !ID.test(String(botId)) || !ID.test(String(threadId))) return false;
     const key = `${origin}\n${text(tag) || threadId}`;
     const image = await pictureOf(origin, picture);
-    const shown = new Notification({ title: text(title), body: text(body), silent: silent === true, ...(image ? { icon: image } : {}) });
+    const buttons = answerButtons(platform, note.answer);
+    const shown = new Notification({
+      title: text(title), body: text(body), silent: silent === true, ...(image ? { icon: image } : {}), ...(buttons ? { actions: buttons.actions } : {}),
+    });
     const replaced = live.get(key);
     live.set(key, shown);
     replaced?.close();
     shown.on("close", () => { if (live.get(key) === shown) live.delete(key); });
     shown.on("click", () => { if (live.get(key) === shown) live.delete(key); bring(origin, { botId, threadId }); });
+    if (buttons) {
+      shown.on("action", (details, legacyIndex) => {
+        if (live.get(key) === shown) live.delete(key);
+        const behavior = behaviorOfAction(details?.actionIndex ?? legacyIndex);
+        if (behavior) answerFrom(origin, { botId, threadId }, buttons.request, behavior);
+        else bring(origin, { botId, threadId });
+      });
+    }
     watch(shown);
     shown.show();
+    return true;
+  });
+
+  ipcMain.handle("desktop-notifications:unanswered", (event, requestId) => {
+    const origin = askingOrigin(event), key = `${origin}\n${requestId}`, sent = origin ? answering.get(key) : undefined;
+    if (!sent) return false;
+    answering.delete(key);
+    if (now() - sent.at > PLACE_WAIT_MS) return false;
+    bring(origin, sent.target);
     return true;
   });
 

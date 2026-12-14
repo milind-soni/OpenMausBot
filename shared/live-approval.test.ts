@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LIVE_COPY, liveCardKind, liveStepLabel, liveDecisionRefusal, spokenApprovalPrompt, spokenQuestionPrompt, spokenReviewPrompt, toolPhrase } from "./live-approval.ts";
+import { LIVE_COPY, liveCardKind, liveStepLabel, liveDecisionRefusal, quickAnswerable, spokenApprovalPrompt, spokenQuestionPrompt, spokenReviewPrompt, toolPhrase } from "./live-approval.ts";
 import type { OptionCardData } from "./wire.ts";
 
 const card = (extra: Partial<OptionCardData>): OptionCardData => ({ title: "Approval needed", subtitle: "rm -rf build", options: ["Allow", "Deny"], ...extra });
@@ -104,5 +104,36 @@ describe("liveStepLabel", () => {
       "Status note, do not announce it: you are still working on it (4 minutes so far, 12 steps; last step: team notes: query database, 40 seconds ago).",
     );
     expect(LIVE_COPY.status(1_000, 1, null, 0)).toBe("Status note, do not announce it: you are still working on it (1 second so far, 1 step).");
+  });
+});
+
+describe("quickAnswerable", () => {
+  const ask = (extra: Partial<OptionCardData>) => card({ requestId: "r1", requestType: "permission", ...extra });
+
+  it("lets a plain approval for a look-only tool be answered from the banner", () => {
+    for (const tool of ["Read", "Glob", "Grep", "LS", "WebSearch", "read"]) expect(quickAnswerable(ask({ tool }))).toBe(true);
+  });
+
+  it("keeps commands, writes, fetches and every app or MCP tool on the full card", () => {
+    for (const tool of ["Bash", "shell", "Write", "Edit", "WebFetch", "fetch", "delete", "mcp__gmail__send_email", "mcp__stripe__create_charge", "other", undefined]) {
+      expect(quickAnswerable(ask({ tool }))).toBe(false);
+    }
+  });
+
+  it("keeps sends, secrets, held, local-computer and harness-native asks on the full card, whatever tool they name", () => {
+    expect(quickAnswerable(ask({ tool: "Read", outboundRequest: { tool: "send", app: "gmail" } }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", approvalScope: "local-computer" }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", held: "guard" }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", outsideWrite: { kind: "memory", action: "add", text: "x" } }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", lendingLift: { requestMessageId: "m1" } }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", modelRequest: {} as OptionCardData["modelRequest"] }))).toBe(false);
+  });
+
+  it("offers nothing on a question or a card that is no longer open", () => {
+    expect(quickAnswerable(ask({ tool: "Read", requestType: "question" }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", answered: "allow" }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", expired: true }))).toBe(false);
+    expect(quickAnswerable(ask({ tool: "Read", requestId: undefined }))).toBe(false);
+    expect(quickAnswerable(undefined)).toBe(false);
   });
 });

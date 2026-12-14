@@ -36,6 +36,20 @@ export function liveDecisionRefusal(card: OptionCardData | undefined): string | 
   return kind ? null : "The request is no longer open.";
 }
 
+/** Provider tools that only look: reading files, listing or searching them, and web search. Nothing here writes, runs,
+ * sends, spends or reaches a connected app, so a one-tap Allow from a notification banner shows nothing the card would
+ * have warned about. Every other tool, and every harness-native card, is opened and read on its card. */
+const QUICK_ANSWER_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "read"]);
+
+/** Whether this open card may be allowed or denied from a notification's own buttons. Fails closed: only a plain provider
+ * approval for a look-only tool, never one that is held, scoped to the person's computer, or a harness-native review. */
+export function quickAnswerable(card: OptionCardData | undefined): boolean {
+  if (!card || liveCardKind(card) !== "approval" || card.requestType !== "permission") return false;
+  if (card.held || card.approvalScope || card.autoApplied || card.outboundRequest || card.computerAsk || card.accessRequest
+    || card.outsideWrite || card.appSettingRequest || card.waitRequest || card.teamMemoryRequest) return false;
+  return QUICK_ANSWER_TOOLS.has(card.tool ?? "");
+}
+
 const TOOL_PHRASES: Record<string, string> = {
   Bash: "run a command",
   Read: "read a file",

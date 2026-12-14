@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openChatLink } from "@/components/ThreadRefs";
+import { notificationAnswerAction } from "@/lib/notification-answer";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { takeThreadLinkFromLocation } from "@/lib/thread-refs";
 import { openThread, type Action, type AppState, type ThreadTarget } from "@/state/store";
@@ -38,4 +39,18 @@ export function useDesktopNotificationOpens(source: ExternalLinkSource, dispatch
     setTarget(null);
     openThread(dispatch, target, state, showThreads);
   }, [target, hydrated, source, showThreads, dispatch]);
+}
+
+/** A tap on Allow or Deny on a notification main showed: answered here, as the card would be. */
+export function useDesktopNotificationAnswers(source: ExternalLinkSource, dispatch: (action: Action) => void): void {
+  const showThreads = useShowThreads();
+  const latest = useRef({ source, showThreads });
+  latest.current = { source, showThreads };
+  useEffect(() => window.ogb?.desktopNotifications?.onAnswer?.((answer) => {
+    const openHere = () => { openThread(dispatch, { botId: answer.botId, threadId: answer.threadId }, readState(latest.current.source), latest.current.showThreads); };
+    const raise = window.ogb?.desktopNotifications?.unanswered;
+    const openCard = () => { if (!raise) return openHere(); void raise(answer.requestId).then((raised) => { if (!raised) openHere(); }, openHere); };
+    const action = notificationAnswerAction(answer, openCard);
+    if (action) dispatch(action);
+  }), [dispatch]);
 }

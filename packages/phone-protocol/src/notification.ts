@@ -58,6 +58,15 @@ export interface Notification {
   routine?: true;
   /** On a `done` of a routine: the line the person wrote for its phone push. */
   pushLine?: string;
+  /** On an `approval` the person may settle from the banner itself (see `quickAnswerable`): the request a client answers
+   * through `POST /api/threads/:threadId/respond`, under the same checks as the card. Absent on every riskier ask, which
+   * is opened and read on its card. */
+  quickAnswer?: QuickAnswer;
+}
+
+export interface QuickAnswer {
+  threadId: string;
+  requestId: string;
 }
 
 /** A `Notification` as the feed stores it: the live `notify` frame and `GET /api/notifications` carry the same entry. */
