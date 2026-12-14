@@ -347,7 +347,7 @@ never sent again, its automations never went, the copy's check passed, and a lat
   the first time, it becomes the Chief and the MausBot, and the one My Cloud made for itself is archived as in a
   move. My Cloud then shows one MausBot, the one with the person's chats. My Cloud decides this
   (`server/cloud-send-kinds.ts` `placeUntouched`), and only a Cloud that says it knows the rule is asked (`copyChief`
-  in `server/environment.ts`); an older Cloud is sent no Chief field.
+  in `server/environment.ts`). An older Cloud is sent nothing at all (see "Before it starts").
 - Anything done on My Cloud counts as use, and the Chief stays: the starter was written to, renamed or otherwise
   changed (its look, voice, approval, tools, memory or habits differ from how a MausBot is made: `asMade`), has memory
   or a second conversation; the copy found a login, a secret, 1Password, a skill, a key, an MCP server, a mailbox, an
@@ -459,6 +459,19 @@ automation names it (a routine among its bots, a call it is in, its own webhook 
 then the bot, its greeting and the automation are counted and go (`server/cloud-send-kinds.ts` `automatedBot`, which a
 move reads the same way). With nothing new the line is not
 shown; changes to things already there still go.
+
+A copy first asks My Cloud whether it knows a copy (`copyChief` in `/.well-known/openmausbot/environment`), before it
+reads or records anything. Every release before copies (v0.1.201 to v0.1.206) answers `move: 1` without it and drops
+`copy`, `first` and `bringing` from what it is sent, so it would take a copy for a move: this computer's MausBot would
+become its MausBot while the starter stayed Chief and shown, two MausBots for good. Such a Cloud is sent nothing, and
+the copy says "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again
+later." The copy after My Cloud updated is a first copy (`electron/cloud-send.mjs` `assertTakesMove`).
+
+A copy that stops never shows an error's own text: My Cloud not answering (no answer, a timeout, a gateway error)
+reads "My Cloud can't be reached right now. Try again in a moment."; a sentence of the app's stays as it is; anything
+else reads "The copy to My Cloud stopped. Try again." (`electron/cloud-copy.mjs` `copyStopped`). A read My Cloud does
+not answer is asked again after 5, 15, 30 and 60 seconds (`patientSession`, as in a move), and each read does so, so a
+Cloud that stops mid-copy is said after a few minutes.
 
 ## Left for later
 
