@@ -120,6 +120,34 @@ if (process.exitCode === undefined) {
   }
 }
 
+// The same bundled run with the place's page in a view of its own (the internal --omb-place-page-view switch): the
+// preload, the server's health and owner calls and the window's closing go through that view's page.
+if (process.exitCode === undefined) {
+  const runtimeDirectory = mkdtempSync(path.join(tmpdir(), prefixName));
+  chmodSync(runtimeDirectory, 0o700);
+  const pageView = spawnSync(
+    "dbus-run-session",
+    ["--", "xvfb-run", "-a", process.execPath, path.join(root, "scripts", "smoke-linux-package.mjs"), "--place-page-view"],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        XDG_RUNTIME_DIR: runtimeDirectory,
+        OMB_SMOKE_BUNDLED_CUA: "1",
+        OMB_SMOKE_EXECUTABLE: path.join(root, "release", "linux-unpacked", "openmausbot"),
+      },
+      stdio: "inherit",
+    },
+  );
+  if (pageView.error) throw pageView.error;
+  if (pageView.status !== 0) {
+    console.error(`[run-linux-package-smoke] place page view runtime kept at ${runtimeDirectory}`);
+    process.exitCode = pageView.status ?? 1;
+  } else {
+    await cleanupRuntime(runtimeDirectory);
+  }
+}
+
 if (process.exitCode === undefined) for (const lane of [
   { name: "x11-overlay-free-crash-retry", wayland: false, blocked: false },
   { name: "wayland-safety-block", wayland: true, blocked: true },
