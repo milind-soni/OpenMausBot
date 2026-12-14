@@ -9,4 +9,13 @@
 /LICENSE                        @milind-soni
 /LICENSING.md                   @milind-soni
 /CLA.md                         @milind-soni
+/scripts/                       @milind-soni
+/build/                         @milind-soni
+/native/                        @milind-soni
+/deploy/                        @milind-soni
+/electron-builder.yml           @milind-soni
+/package.json                   @milind-soni
+/pnpm-workspace.yaml            @milind-soni
+/Dockerfile                     @milind-soni
+/compose.yaml                   @milind-soni
 /.github/                       @milind-soni
