@@ -99,6 +99,7 @@
   "server.reports.dropped": "Ein Fehlerbericht aus dieser Unterhaltung konnte das MausBot-Team eine Woche lang nicht erreichen und wurde deshalb verworfen. Schreib noch einmal @devs, um einen neuen zu senden.",
   "server.reports.fixed": "Behoben in {version}. Möchtest du es noch einmal versuchen?",
   "server.questions.notAsked": "Nicht gefragt (Voller Zugriff): {question}",
+  "server.questions.toRequester": "{name} gefragt, nicht dich: {question}",
   "server.warmSummary.summarized": "diese Unterhaltung wurde in einer Pause zusammengefasst; die letzten Nachrichten bleiben wörtlich erhalten",
   "server.runs.didNotFinish": "Diese Ausführung wurde nicht beendet.",
   "server.runs.didNotFinishWhy": "Diese Ausführung wurde nicht beendet: {detail}",
