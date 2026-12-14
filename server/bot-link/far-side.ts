@@ -97,9 +97,14 @@ export function linkHandOnRefusal(call: { answers?: string; post?: { wake: boole
   return null;
 }
 
-/** Whether a limited turn is refused this harness route: every route a confined turn is, and LATER_OR_SETUP. */
+// A confined turn is refused these (an engine runs their reads without asking a person), but a limited turn may use them:
+// its host refuses their writes (appWriteRefusal).
+const LINK_ONLY: ReadonlySet<string> = new Set(["POST /api/internal/icloudcalendar/mcp"]);
+
+/** Whether a limited turn is refused this harness route: every route a confined turn is but LINK_ONLY, and LATER_OR_SETUP. */
 export function linkRouteRefused(method: string, path: string): boolean {
-  return outsideRouteRefused(method, path) || LATER_OR_SETUP.has(`${method.toUpperCase()} ${path}`);
+  const route = `${method.toUpperCase()} ${path}`;
+  return (outsideRouteRefused(method, path) && !LINK_ONLY.has(route)) || LATER_OR_SETUP.has(route);
 }
 
 export interface LinkLimitsDeps {

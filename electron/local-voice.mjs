@@ -3,6 +3,7 @@
 // through the model in use. Audio never leaves this Mac and is deleted once heard.
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { pageOf } from "./place-page.mjs";
 
 /** A transcript that has not come back by then is given up, and its audio deleted. */
 const HEAR_WAIT_MS = 120_000;
@@ -124,7 +125,7 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
       const session = ++sessions;
       newest.set(win, session);
       let recorded = null;
-      const tell = (channel, body) => { if (!win.isDestroyed() && newest.get(win) === session) win.webContents.send(channel, { ...body, session }); };
+      const tell = (channel, body) => { if (!win.isDestroyed() && newest.get(win) === session) pageOf(win).send(channel, { ...body, session }); };
       const owner = {
         transcript: (line) => tell("speech:transcript", line),
         recording: (line) => { if (typeof line.recorded === "string") recorded = line; },
@@ -138,7 +139,7 @@ export function createLocalVoice({ models, helper, speech, supported, here = () 
         },
         replaced: () => { if (dictations.get(win) === owner) dictations.delete(win); remove(file); },
         whenGone: (listener) => {
-          const contents = win.webContents;
+          const contents = pageOf(win);
           win.on("closed", listener);
           for (const each of PAGE_GONE) contents.on(each, listener);
           return () => {

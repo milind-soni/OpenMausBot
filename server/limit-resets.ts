@@ -19,13 +19,19 @@ const SOON_AFTER_REFUSAL_MS = 5_000;
 type Driver = EngineLimit["driver"];
 
 /** The drivers whose plan usage gives a limit to show. */
-const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode"]);
+const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode", "antigravity"]);
+/** Shown only: Antigravity's headline windows are its tightest model group's, so a full one says nothing about the account's
+ * other models. Its usage never holds the engine, ends a hold or sends a conversation back: only its runtime's refusal does. */
+const SHOWN_ONLY_DRIVERS: ReadonlySet<string> = new Set(["antigravity"]);
 
-function windowLine(name: LimitWindowName, window: PlanWindow): { window: LimitWindowName; used: number; resetsAt: number | null } | null {
+function windowLine(name: LimitWindowName, window: PlanWindow): { window: LimitWindowName; used: number; resetsAt: number | null; meter?: string } | null {
   if (!window.available || window.usedPercent === null) return null;
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
-  return { window: name, used: window.usedPercent, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null };
+  return { window: name, used: window.usedPercent, resetsAt: Number.isFinite(resetsAt) ? resetsAt : null, ...(window.meter ? { meter: window.meter } : {}) };
 }
+
+/** The allowance a window measures when it is not the whole engine's: Antigravity's model group it came from. */
+const meterOf = (line: { meter?: string }) => (line.meter ? { meter: line.meter } : {});
 
 /** An engine's limit from its plan-usage row. The windows at their limit decide, and all must reset, so the latest of
  * their resets counts; with none at the limit, the fullest window counts. Null when the row has no usage. */
@@ -33,16 +39,16 @@ export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   if (!row.ok || !REPORTED_DRIVERS.has(row.driver)) return null;
   const windows = [windowLine("5-hour", row.fiveHour), windowLine("weekly", row.weekly)].filter((line) => line !== null);
   const base = { engine: row.id, name: row.name, driver: row.driver as Driver,
-    windows: windows.map(({ window, used, resetsAt }) => ({ window, usedPercent: used, resetsAt })) };
+    windows: windows.map(({ window, used, resetsAt, meter }) => ({ window, usedPercent: used, resetsAt, ...meterOf({ meter }) })) };
   if (!windows.length) return { ...base, window: null, usedPercent: null, resetsAt: null, blocked: false };
   const full = windows.filter((line) => line.used >= 100);
   if (full.length) {
     const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
     // A full window is the meter only: the engine's own refusal still holds it.
-    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: !claudeHasExtraUsageRoom(row) && !codexHasCreditRoom(row) };
+    return { ...base, ...meterOf(latest), window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: !SHOWN_ONLY_DRIVERS.has(row.driver) && !claudeHasExtraUsageRoom(row) && !codexHasCreditRoom(row) };
   }
   const fullest = [...windows].sort((left, right) => right.used - left.used || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
-  return { ...base, window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };
+  return { ...base, ...meterOf(fullest), window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };
 }
 
 /** How far apart a refusal's reset and its window's own reset can be: a refusal names its minute, usage the second. */
@@ -70,7 +76,7 @@ export function engineLabel(engine: string, instance?: { displayName?: string; d
 
 /** A line for the turn's text when its engine is nearly out of usage, so the bot can set up its own continuation. */
 export function nearLimitNote(limit: EngineLimit | undefined, name: string, timeZone: string): string {
-  if (!limit || limit.usedPercent === null || limit.usedPercent < NEAR_LIMIT_PERCENT) return "";
+  if (!limit || SHOWN_ONLY_DRIVERS.has(limit.driver) || limit.usedPercent === null || limit.usedPercent < NEAR_LIMIT_PERCENT) return "";
   let resets = "";
   if (limit.resetsAt !== null) {
     try { resets = `; it resets ${new Date(limit.resetsAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone })} (${timeZone})`; }
@@ -197,7 +203,7 @@ export class LimitResetClock {
   private meterFor(engine: string, model?: string): EngineLimit | undefined {
     const usage = this.reading(engine);
     // A reading kept through a failed read (lastReading) is shown only: whether the engine is held is left to fresh ones.
-    if (!usage || usage.checkedAt !== undefined) return undefined;
+    if (!usage || usage.checkedAt !== undefined || SHOWN_ONLY_DRIVERS.has(usage.driver)) return undefined;
     return usage.driver !== "opencode" || !model || (typedOpenCodeModel(model) ?? model).startsWith(OPENCODE_GO_MODEL_PREFIX) ? usage : undefined;
   }
 
@@ -292,7 +298,7 @@ export class LimitResetClock {
       next.set(limit.engine, limit);
       this.readAt.set(limit.engine, this.now());
       this.fetchedAt.set(limit.engine, fetchedAt);
-      if (fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && !this.usageMisses.has(limit.engine) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
+      if (!SHOWN_ONLY_DRIVERS.has(row.driver) && fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && !this.usageMisses.has(limit.engine) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
         const heldUntil = this.refusals.get(limit.engine);
         this.refusals.delete(limit.engine);
         this.heldAt.delete(limit.engine);
@@ -340,8 +346,7 @@ export class LimitResetClock {
 
   async refresh(force: boolean): Promise<void> {
     if (this.loading) return this.loading;
-    // Antigravity's quota is shown, not acted on: only its runtime's own refusal holds the engine.
-    const accounts = this.options.accounts().filter((account) => account.driver !== "antigravity");
+    const accounts = this.options.accounts();
     this.loading = (async () => {
       try {
         if (!accounts.length) { this.checkedAt = this.now(); this.failures = 0; return; }
