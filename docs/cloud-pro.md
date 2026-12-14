@@ -2510,14 +2510,20 @@ launch: What's new comes first, and the card waits for a later one.
 4. **This computer's My Cloud card** (`CloudNotice`): a ready My Cloud for
    someone with a plan, or **Sign in again** where the sign-in ended (Not now
    kept per card).
-5. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
+5. **AdPlug, a partner** (`AdplugOfferCard`, id `adplug-offer-2026-12`): once
+   per person, after What's new and every notice to act on, ahead of ModelGo's
+   card, never in a launch another notice took. **Visit AdPlug** opens its
+   tracked page, **Set up in Apps** (where this person may save) opens Apps,
+   where AdPlug leads Suggested; either, Not now, its X or Escape end it for
+   good. Not on a branded build or with promotional messages off.
+6. **ModelGo, a sponsor** (`ModelgoOfferCard`, id `modelgo-offer-2026-12`):
    once per person, after What's new and every notice to act on, never in a
    launch another notice took. **Get a ModelGo key** opens its site, **Add
    key** (where this person may save one) opens Settings at its key; either,
    Not now, its X or Escape end it for good. Not for someone with ModelGo set
    up, a Team Cloud's members, a branded build, an organization that refuses
    ModelGo or with promotional messages off. What's new never counts it seen.
-6. **Star us on GitHub**, asked once.
+7. **Star us on GitHub**, asked once.
 
 None of them shows over setup (the welcome flow, the tour, and on My Cloud its
 engine sign-in and its setup checklist until that is done or hidden), a dialog,
