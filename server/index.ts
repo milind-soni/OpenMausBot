@@ -7182,13 +7182,8 @@ async function acceptDirectSend(
         }
         const delivered = steered !== "refused";
         if (delivered) {
-          if (steered === "steered" && !current.busy) {
-            throw Object.assign(
-              new Error("the running turn ended before the steered message could be recorded"),
-              { status: 409 },
-            );
-          }
-          // "indeterminate" is recorded too: the words may already be in a turn, and a resend could run them twice.
+          // "indeterminate" — and a "steered" acknowledgement that lands as the turn ends — is recorded too:
+          // the words may already be in a turn, and a resend could run them twice.
           if (personPresent) clearUnattended(threadId);
           const message = store.appendMessage(threadId, {
             role: "user",
