@@ -218,7 +218,7 @@ posixOnly("mid-turn steering e2e", () => {
     40_000,
   );
 
-  it("a steer the engine acknowledges only after the turn ended is not dropped: it runs as its own turn", async () => {
+  it("a steer the engine acknowledges only after the turn ended is recorded, not sent again", async () => {
     rmSync(opencodeGate, { force: true });
     rmSync(opencodeSteerHold, { force: true });
     rmSync(opencodeRpc, { force: true });
@@ -248,17 +248,15 @@ posixOnly("mid-turn steering e2e", () => {
 
     const sent = await second;
     expect(sent.status).toBe(202);
-    expect(sent.body).toMatchObject({ ok: true, threadId: created.threadId });
-    expect(sent.body.message).toMatchObject({ role: "user", kind: "text", text: "steer me" });
-    expect(sent.body.message.steered).toBeUndefined();
+    expect(sent.body).toMatchObject({ ok: true, steered: true, threadId: created.threadId });
+    expect(sent.body.message).toMatchObject({ role: "user", kind: "text", text: "steer me", steered: true });
 
-    await waitFor(async () => {
-      const bot = await getBot(created.id);
-      return !bot.busy && bot.messages.filter((m: any) => m.role === "bot" && m.kind === "text").length >= 2;
-    }, "the delivered message's own turn");
     const bot = await getBot(created.id);
     expect(bot.messages.filter((m: any) => m.role === "user" && m.kind === "text").map((m: any) => m.text)).toEqual(["first", "steer me"]);
-    expect(bot.messages.find((m: any) => m.text === "steer me").steered).toBeUndefined();
+    expect(bot.messages.find((m: any) => m.text === "steer me").steered).toBe(true);
+    // The finishing turn already took the words; a second prompt would deliver them again.
+    expect(bot.messages.some((m: any) => m.role === "bot" && m.kind === "text" && withoutTurnClock(m.text).includes("steered: steer me"))).toBe(true);
+    expect(calls().filter((call) => call.method === "session/prompt")).toHaveLength(1);
   }, 40_000);
 
   it("a message sent with followUp: queue during a Claude turn waits for it instead of steering, then runs as its own turn", async () => {
