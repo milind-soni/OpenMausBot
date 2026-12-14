@@ -1421,12 +1421,12 @@ it("wakes the requester for a reply that carries something, in any language", ()
 it("reviews independent direct jobs by default as each report arrives", () => fixture(async f => {
   const later = join(f.session.info.dataDir, "independent-later");
   f.plan[f.chief.id] = { turns: [
-    { match: ["Own the result."], steps: [
+    { expectContextIncludes: ["Own the result."], steps: [
       { arguments: { bot_ids: [f.lead.id], message: "Check the catalog independently.", thread: "new" } },
       { arguments: { bot_ids: [f.specialist.id], message: "Check inventory independently.", thread: "new" } },
     ], reply: "Both checks started." },
-    { match: ["CATALOG_REPORT_READY"], reply: "Catalog verified early." },
-    { match: ["INVENTORY_REPORT_READY"], reply: "Inventory verified separately." },
+    { expectContextIncludes: ["CATALOG_REPORT_READY"], reply: "Catalog verified early." },
+    { expectContextIncludes: ["INVENTORY_REPORT_READY"], reply: "Inventory verified separately." },
   ] };
   f.plan[f.lead.id] = { reply: "CATALOG_REPORT_READY" };
   f.plan[f.specialist.id] = { gateFile: later, reply: "INVENTORY_REPORT_READY" };

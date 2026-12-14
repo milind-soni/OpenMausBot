@@ -333,7 +333,8 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     if (!resumed) {
       const batch = node.parentId ? batchOf(node.id, "sent") : undefined;
       if (batch) notes.push(note(batch, await deliver(batch, batch.files, to, shown), batch.files.length));
-    } else {
+    }
+    if (resumed || returnedReportIds !== undefined) {
       for (const child of deps.children(node.id)) {
         if (returnedReportIds && !returnedReportIds.includes(child.id)) continue;
         const batch = returnedBatch(child, node);
@@ -362,7 +363,8 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
   /** Whether the turn about to start for `node` has files to be told of. Read at once, so a turn with none starts
    * exactly as it would without this module. */
   function awaits(node: Node, resumed: boolean, turn: ComposedTurn["turn"], returnedReportIds?: readonly string[]): boolean {
-    if (!resumed) return Boolean(node.parentId && batchOf(node.id, "sent"));
+    if (!resumed && node.parentId && batchOf(node.id, "sent")) return true;
+    if (!resumed && returnedReportIds === undefined) return false;
     return deps.children(node.id).some((child) => {
       if (returnedReportIds && !returnedReportIds.includes(child.id)) return false;
       const batch = returnedBatch(child, node);

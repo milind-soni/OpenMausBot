@@ -7748,7 +7748,7 @@ async function beginTurn(
       if (variant === undefined) variant = effortAsVariant(model, effort, instance);
       const skipTranscript = new Set<string>([userMessage.id, ...(opts?.excludeMessageIds ?? [])]);
       const activeMessages = sinceFreshStart(store.activePath(threadId));
-      const coordinationChildren = opts?.coordination?.resumed
+      const coordinationChildren = opts?.coordination && (opts.coordination.resumed || opts.chiefReview)
         ? new Set(coordinator.children(opts.coordination.id).map((child) => child.id)) : undefined;
       for (const m of activeMessages) {
         if (!opts?.coordination || !m.roomRequest) continue;
