@@ -791,3 +791,21 @@ test("the first use's download says how far it is and how large the model is", a
   assert.deepEqual(ready().at(-1), { percent: 24, megabytes: 12 }, "without the model's size, the download's own");
   h.point.close();
 });
+
+test("a refused mic's alert said while the input is open is seen there, and not said again", async () => {
+  const h = harness({ localVoice: trailVoice(), speech: micSays("denied") });
+  h.point.start(); await settle();
+  h.helper().say({ type: "ready", protocol: 3, accessibility: true, screenRecording: true });
+  const card = h.card();
+  card.webContents.emit("did-finish-load");
+  card.webContents.emit("ipc-message", {}, "point-card:size", { width: 300, height: 76 });
+  h.helper().say({ ...CAPTURE, what: "spot", path: undefined });
+  assert.equal(card.visible, true);
+  h.helper().say(TRAIL); await settle();
+  assert.deepEqual(alertsSinceReset(card), ["permission"]);
+  card.webContents.emit("ipc-message", {}, "point-card:close");
+  h.helper().say({ ...CAPTURE, id: 2 });
+  assert.equal(card.visible, true);
+  assert.deepEqual(alertsSinceReset(card), []);
+  h.point.close();
+});

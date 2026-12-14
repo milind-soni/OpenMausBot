@@ -48,7 +48,7 @@ export function createPointVoice({ voice, speech, voiceInUse = () => false, onWo
       // if it fails after all.
       if (installed === STILL_DOWNLOADING) {
         remove(current.file);
-        void current.installing.then((done) => { if (done === null && !closed) onError("download"); });
+        void current.installing.then((done) => { if (done === null && !closed && !voice.ref()) onError("download"); });
         return;
       }
       if (!installed && !voice.ref()) { remove(current.file); if (!closed && installed === null) onError("download"); return; }
