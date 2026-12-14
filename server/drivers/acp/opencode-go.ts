@@ -75,12 +75,16 @@ interface DiscoveryCache {
 }
 
 const discoveryContexts = new Map<string, DiscoveryContext>();
-const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; cache: DiscoveryCache }>();
+const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; cache: DiscoveryCache; config?: string }>();
 
 function discoveryContext(env: OpenCodeEnv, cli: string, allowEnv: readonly string[], instanceId?: string, active?: DiscoveryContext): DiscoveryContext {
   // OpenCode configs can reference arbitrary {env:NAME} values, including credentials.
-  const entries = Object.keys(env).filter((name) => env[name] !== undefined).sort().map((name) => [name, env[name]]);
-  const identity = [instanceId, cli, opencodeConfigDir(env), storedAuthPaths(env), entries, [...new Set(allowEnv)].sort()];
+  const entries = Object.keys(env).filter((name) => {
+    // Claude Agent SDK 0.3.321 sets these process-wide on first use, even while other engines are starting.
+    if (instanceId !== undefined && (name === "CLAUDE_AGENT_SDK_VERSION" || name === "NoDefaultCurrentDirectoryInExePath") && !allowEnv.includes(name)) return false;
+    return env[name] !== undefined;
+  }).sort().map((name) => [name, env[name]]);
+  const identity = [instanceId, cli, opencodeConfigDir(env), storedAuthPaths(env), storedGoLogin(env), entries, [...new Set(allowEnv)].sort()];
   const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
   const owner = instanceId === undefined ? key : `instance:${instanceId}`;
   const existing = discoveryContexts.get(owner);
@@ -282,8 +286,7 @@ function withEfforts(
   return efforts.length ? { ...rest, variants: efforts } : rest;
 }
 
-/** Whether a Go login is still on file: the `opencode-go` entry of `auth.json` (or `OPENCODE_AUTH_CONTENT`). */
-function storedGoLogin(env: Record<string, string | undefined>): boolean {
+function storedGoLogin(env: OpenCodeEnv) {
   const texts = [env.OPENCODE_AUTH_CONTENT?.trim()];
   for (const path of storedAuthPaths(env)) {
     try { texts.push(readFileSync(path, "utf8")); } catch {}
@@ -294,10 +297,10 @@ function storedGoLogin(env: Record<string, string | undefined>): boolean {
       const entry = (JSON.parse(raw) as Record<string, unknown>)["opencode-go"];
       const record = entry && typeof entry === "object" && !Array.isArray(entry)
         ? entry as { key?: unknown; access?: unknown; refresh?: unknown } : undefined;
-      if (record && (record.key || record.access || record.refresh)) return true;
+      if (record && (record.key || record.access || record.refresh)) return [record.key, record.access, record.refresh];
     } catch {}
   }
-  return false;
+  return null;
 }
 
 /** A partial listing (OpenCode 2's shared background service can answer before its catalog refetch has reached the
@@ -813,7 +816,7 @@ const support = (
         generation++;
         priceCatalog = undefined;
       }
-      preparedContexts.set(env, { context, cache: context.cache });
+      preparedContexts.set(env, { context, cache: context.cache, config: env.OPENCODE_CONFIG_CONTENT });
       declareLiveOpenCodeModels(env, sources.liveLists);
       // OpenCode 2.3.1+ reads CLAUDE.md, and ~/.claude/CLAUDE.md, where no AGENTS.md is found: the person's own Claude
       // Code instructions are not a bot's. Only those: OPENCODE_DISABLE_CLAUDE_CODE would also drop the .claude/skills
@@ -861,8 +864,10 @@ const support = (
       let catalog: ModelCatalog | undefined;
       try {
         if (fresh) markOpenCodeCatalogRefreshed(instanceId, (sources.now ?? Date.now)());
-        await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now });
-        if (!cache || cache !== currentCache()) return NO_MODELS;
+        const owns = () => cache !== undefined && cache === currentCache() && started === generation;
+        await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now, owns });
+        if (!owns()) return NO_MODELS;
+        environment.OPENCODE_CONFIG_CONTENT = preparedContexts.get(environment)!.config;
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
         return mergeLocalInject(catalog, environment);

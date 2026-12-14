@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { typedOpenCodeModel, typedOpenCodeModelId } from "../../../shared/opencode-model-id.ts";
+import { DATA_DIR } from "../../config.ts";
 import { readStartupModelCache } from "../../startup-model-catalog.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
@@ -19,6 +20,7 @@ import {
   type OpenCodeCatalogLoader,
   type OpenCodeRefreshSchedule,
 } from "./opencode-go.ts";
+import { declareLiveOpenCodeModels, refreshLiveModelLists, resetLiveModelLists } from "./opencode-model-refresh.ts";
 import { declareTypedOpenCodeModel } from "./opencode-typed-model.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
@@ -100,6 +102,21 @@ async function start(
 }
 
 describe("OpenCode Refresh", () => {
+  it("keeps the confirmed catalog when the Claude SDK initializes before a status read", async () => {
+    const { env } = provider("fixture/context");
+    delete env.CLAUDE_AGENT_SDK_VERSION;
+    delete env.NoDefaultCurrentDirectoryInExePath;
+    const { instance } = await start("catalog-sdk", env, probe, offline);
+    expect(ids(instance.models)).toEqual(["fixture/context"]);
+    try {
+      vi.stubEnv("CLAUDE_AGENT_SDK_VERSION", "0.3.321");
+      vi.stubEnv("NoDefaultCurrentDirectoryInExePath", "1");
+      await instance.snapshot();
+      expect(ids(instance.models)).toEqual(["fixture/context"]);
+      expect(readStartupModelCache(instance.instanceId)).toEqual(instance.models);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("keeps B's models and saved default when B fails after A refreshed the same CLI", async () => {
     const a = provider("provider-a/model-a");
     const b = provider("provider-b/model-b");
@@ -328,6 +345,99 @@ describe("OpenCode Refresh", () => {
 
 describe("OpenCode provider's own model list", () => {
   const listing = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
+  const liveEnv = (key: string) => ({ ...home("opencode/big-pickle", "opencode/big-pickle").env, VENICE_API_KEY: key });
+  const declared = (key: string) => {
+    const env: Record<string, string> = { VENICE_API_KEY: key };
+    declareLiveOpenCodeModels(env);
+    return Object.keys(JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}").provider?.venice?.models ?? {});
+  };
+  function pendingListing(id: string) {
+    let enter!: () => void, release!: () => void;
+    const started = new Promise<void>((resolve) => { enter = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetch = async () => { enter(); await gate; return Response.json({ data: [{ id }] }); };
+    return { started, release, fetch };
+  }
+
+  it.each(["B", "A"])("keeps live provider lists isolated when %s completes first", async (first) => {
+    const a = pendingListing("a-model"), b = pendingListing("b-model");
+    const left = start("live-a", liveEnv("key-a"), probe, { now: () => 0, fetch: a.fetch });
+    await a.started;
+    const right = start("live-b", liveEnv("key-b"), probe, { now: () => 0, fetch: b.fetch });
+    await b.started;
+    try {
+      if (first === "B") { b.release(); await right; }
+      else { a.release(); await left; }
+    } finally { a.release(); b.release(); await Promise.all([left, right]); }
+    expect(ids((await left).instance.models)).toEqual(["opencode/big-pickle", "venice/a-model"]);
+    expect(ids((await right).instance.models)).toEqual(["opencode/big-pickle", "venice/b-model"]);
+    expect(declared("key-a")).toEqual(["a-model"]);
+    expect(declared("key-b")).toEqual(["b-model"]);
+    resetLiveModelLists();
+    expect(declared("key-a")).toEqual(["a-model"]);
+    expect(declared("key-b")).toEqual(["b-model"]);
+  });
+
+  it.each(["rotation", "replacement", "reset", "sibling refresh"])("discards a late provider response after %s", async (action) => {
+    const id = `pending-live-${action.replace(" ", "-")}`;
+    const key = `${id}-old`;
+    const next = action === "rotation" ? `${id}-new` : key;
+    const currentId = action === "sibling refresh" ? "live-sibling" : id;
+    const request = pendingListing("late");
+    const env = liveEnv(key);
+    const old = start(id, env, probe, { now: () => 0, fetch: request.fetch });
+    await request.started;
+    try {
+      if (action === "reset") resetOpenCodeModelCache();
+      const current = await start(currentId, { ...env, VENICE_API_KEY: next }, probe, { now: () => 0, fetch: listing({ data: [{ id: "current" }] }) });
+      request.release();
+      await old;
+      expect(declared(next)).toEqual(["current"]);
+      resetLiveModelLists();
+      expect(declared(next)).toEqual(["current"]);
+      if (key !== next) expect(declared(key)).toEqual([]);
+      expect((await current.run("live-turn", "venice/current")).done).toMatchObject({ ok: true });
+    } finally { request.release(); await old; }
+  });
+
+  it("keeps only recent credential listings and ignores unowned provider-only data", async () => {
+    const file = join(DATA_DIR, "providers", "opencode", "live-models.json");
+    await refreshLiveModelLists({ VENICE_API_KEY: "initial" }, { fetch: listing({ data: [{ id: "initial" }] }) });
+    writeFileSync(file, JSON.stringify({ providers: { venice: { checkedAt: 0, models: ["unowned"] } } }));
+    resetLiveModelLists();
+    expect(declared("fixture-0")).toEqual([]);
+    for (let i = 0; i < 33; i++) {
+      await refreshLiveModelLists({ VENICE_API_KEY: `fixture-${i}` }, { fetch: listing({ data: [{ id: `model-${i}` }] }) });
+    }
+    expect(declared("fixture-0")).toEqual([]);
+    resetLiveModelLists();
+    expect(declared("fixture-0")).toEqual([]);
+    expect(declared("fixture-32")).toEqual(["model-32"]);
+  });
+
+  it("shares a saved list only with the same credential when the provider fails", async () => {
+    const key = "fixture-live-credential";
+    await refreshLiveModelLists({ VENICE_API_KEY: key }, { fetch: listing({ data: [{ id: "mine" }] }) });
+    const file = join(DATA_DIR, "providers", "opencode", "live-models.json");
+    expect(readFileSync(file, "utf8")).not.toContain(key);
+    resetLiveModelLists();
+    const down = { now: () => 0, fetch: listing({}, 503) };
+    const same = await start("live-same", liveEnv(` ${key} `), probe, down);
+    const other = await start("live-other", liveEnv("fixture-new-credential"), probe, down);
+    expect(ids(same.instance.models)).toEqual(["opencode/big-pickle", "venice/mine"]);
+    expect(ids(other.instance.models)).toEqual(["opencode/big-pickle"]);
+  });
+
+  it("replaces old live declarations on refresh while keeping the person's models", async () => {
+    const env = { ...liveEnv("fixture-changing"), OPENCODE_CONFIG_CONTENT: '{"provider":{"venice":{"models":{"mine":{}}}}}' };
+    let id = "before";
+    const { instance } = await start("changing", env, probe, { now: () => 0, fetch: async () => Response.json({ data: [{ id }] }) });
+    expect(ids(instance.models)).toContain("venice/before");
+    id = "after";
+    await instance.refreshModels!();
+    expect(ids(instance.models).sort()).toEqual(["opencode/big-pickle", "venice/after", "venice/mine"]);
+  });
+
   const venice = {
     data: [
       { id: "deepseek-v9-flash", model_spec: { capabilities: { supportsE2EE: false } } },

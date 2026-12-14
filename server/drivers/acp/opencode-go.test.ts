@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -898,6 +898,27 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     } finally {
       await removeTempDir(scratch);
     }
+  });
+
+  it("retains partial Go models only until the key in the same auth file rotates", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-go-rotation-"));
+    try {
+      const env = { ...process.env, HOME: scratch, XDG_DATA_HOME: scratch, OPENCODE_AUTH_CONTENT: "", FAKE_ACP_MODELS_FILE: join(scratch, "models") };
+      const auth = join(scratch, "opencode", "auth.json");
+      mkdirSync(dirname(auth));
+      const login = (key: string) => {
+        writeFileSync(auth, JSON.stringify({ "opencode-go": { type: "api", key } }));
+        utimesSync(auth, 1000, 1000);
+      };
+      const read = async () => (await discoverOpenCodeModels(env, FAKE_CLI)).options.map((option) => option.id);
+      login("fixture-a");
+      writeFileSync(env.FAKE_ACP_MODELS_FILE, "opencode/big-pickle,opencode-go/minimax-m3");
+      expect(await read()).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
+      writeFileSync(env.FAKE_ACP_MODELS_FILE, "opencode/big-pickle");
+      expect(await read()).toEqual(["opencode/big-pickle", "opencode-go/minimax-m3"]);
+      login("fixture-b");
+      expect(await read()).toEqual(["opencode/big-pickle"]);
+    } finally { await removeTempDir(scratch); }
   });
 
   it("offers each model's efforts on OpenCode 2, where only its ACP session names them", async () => {
