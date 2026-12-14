@@ -467,6 +467,12 @@ become its MausBot while the starter stayed Chief and shown, two MausBots for go
 the copy says "My Cloud needs an update before it can receive bots from this computer. It updates by itself; try again
 later." The copy after My Cloud updated is a first copy (`electron/cloud-send.mjs` `assertTakesMove`).
 
+The offer comes up only once My Cloud says it knows a copy. The app reads My Cloud's public description for that, as
+background work, signed out, only when the offer would come up otherwise, and never while the Admin says My Cloud sleeps
+(that would start it): asleep or not answering, the offer waits. A copy that stops before it wrote anything to My Cloud
+(refused as too old, or not reached) is not kept as the person's answer, so the offer comes back by itself; "Not now"
+stays as it was, and a copy that began writing stays the answer (`electron/cloud-copy.mjs` `start`).
+
 A copy that stops never shows an error's own text: My Cloud not answering (no answer, a timeout, a gateway error)
 reads "My Cloud can't be reached right now. Try again in a moment."; a sentence of the app's stays as it is; anything
 else reads "The copy to My Cloud stopped. Try again." (`electron/cloud-copy.mjs` `copyStopped`). A read My Cloud does

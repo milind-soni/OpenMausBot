@@ -16,9 +16,9 @@ const okReport = (automations = []) => ({ ok: true, gaps: {}, chats: [], attachm
 const sent = (extra = {}) => ({ result: { failed: [], notes: [], ...extra } });
 
 /** A copy over a send that answers from `passes` and `checks` in turn (the last one again once they run out). */
-function setup({ store = stored(), cloud = mine(), blocked = false, frozen = false, bots = 2, asks = true, passes = [sent()], checks = [okReport()], onStep = () => {} } = {}) {
-  const calls = [], changes = [];
-  const world = { cloud, blocked, frozen, bots, asks, clock: 1_000 };
+function setup({ store = stored(), cloud = mine(), blocked = false, frozen = false, bots = 2, asks = true, knows = true, passes = [sent()], checks = [okReport()], onStep = () => {} } = {}) {
+  const calls = [], changes = [], asked = [];
+  const world = { cloud, blocked, frozen, bots, asks, knows, clock: 1_000 };
   const next = (queue) => (queue.length > 1 ? queue.shift() : queue[0]);
   const copy = createCloudCopy({
     store,
@@ -28,9 +28,10 @@ function setup({ store = stored(), cloud = mine(), blocked = false, frozen = fal
       snapshot: () => ({ running: null }),
     },
     cloud: () => world.cloud, blocked: () => world.blocked, frozen: async () => world.frozen, bots: async () => world.bots, asks: () => world.asks,
+    knows: async () => { asked.push("knows"); if (world.knows instanceof Error) throw world.knows; return world.knows; },
     release: async () => { calls.push("release"); }, onChange: () => changes.push(copy?.view()?.phase ?? null), now: () => ++world.clock,
   });
-  return { copy, calls, changes, store, world };
+  return { copy, calls, changes, store, world, asked };
 }
 
 test("the offer comes up for someone with a ready Cloud and bots here, whatever the Admin says about moves, and only until it is answered", async () => {
@@ -120,8 +121,10 @@ test("a check that finds something missing gets one more pass and check, never a
 });
 
 test("a copy that fails says why, leaves its answer and what it sent, and the next press runs it again", async () => {
-  const { copy, calls, store } = setup({ passes: [new Error("My Cloud did not answer."), sent()] });
+  // It stopped after it began writing to My Cloud: that copy was the person's answer.
+  const { copy, calls, store } = setup({ passes: [Object.assign(new Error("My Cloud did not answer."), { began: true }), sent()] });
   await copy.look();
+  calls.length = 0;
   await copy.start();
   assert.deepEqual(calls, ["copy", "release"]);
   assert.deepEqual(copy.view(), { phase: "failed", at: 1_002, error: "My Cloud did not answer." });
@@ -176,6 +179,67 @@ test("what a pass named is not said again by the check, by its key: a key held b
     { label: "linear", error: "It didn't reach My Cloud. Add it there again if a bot needs it." },
     { label: "A sign-in or key", error: "It didn't reach My Cloud. Add it there again if a bot needs it." },
   ], "the key the pass held is named once; the app and the login the pass did not name are still said by the check");
+});
+
+test("the offer comes up only when My Cloud says it knows a copy, and it is asked only when the offer would come up otherwise", async () => {
+  for (const [why, knows] of [["a Cloud from before copies", false], ["asleep (not asked) or not answering", null], ["the question failed", new TypeError("fetch failed")]]) {
+    const { copy } = setup({ knows });
+    await copy.look();
+    assert.equal(copy.view(), null, why);
+    assert.equal(copy.state().available, true, `${why}: the button in Settings is still there`);
+  }
+  const answered = setup({ store: stored({ v: 1, asked: { "acct-1": "no" }, started: null, last: null }) });
+  await answered.copy.look();
+  const none = setup({ bots: 0 });
+  await none.copy.look();
+  assert.deepEqual([...answered.asked, ...none.asked], [], "never asked once answered, nor with no bots here");
+  const later = setup({ knows: false });
+  await later.copy.look();
+  later.world.knows = true; // My Cloud updated
+  await later.copy.look();
+  assert.deepEqual(later.copy.view(), { phase: "offer" });
+});
+
+test("a copy refused before it wrote anything (My Cloud too old, or not reached) is not the person's answer: the offer comes back once My Cloud knows a copy, and \"Not now\" stays", async () => {
+  const refused = () => Object.assign(new CloudSendError("outdated", OUTDATED), { began: false });
+  const unreached = () => Object.assign(new TypeError("fetch failed"), { began: false });
+  for (const [why, error, said] of [["too old", refused(), OUTDATED], ["not reached", unreached(), UNREACHED]]) {
+    const { copy, store, world } = setup({ passes: [error, sent()] });
+    await copy.look();
+    assert.deepEqual(copy.view(), { phase: "offer" });
+    await copy.start();
+    assert.deepEqual(copy.view(), { phase: "failed", at: 1_002, error: said }, why);
+    assert.deepEqual(store.value.asked, {}, `${why}: no answer kept`);
+    assert.equal(store.value.started, null);
+    world.knows = why === "too old" ? false : null;
+    await copy.look();
+    assert.equal(copy.view().phase, "failed", `${why}: while My Cloud does not say it knows a copy, the line says why, and no offer`);
+    world.knows = true;
+    await copy.look();
+    assert.deepEqual(copy.view(), { phase: "offer" }, `${why}: the offer comes back by itself`);
+    await copy.start();
+    assert.equal(copy.view().phase, "done");
+    assert.deepEqual(store.value.asked, { "acct-1": "copy" }, "a copy that went is the answer");
+  }
+
+  // "Not now", then the button in Settings, refused: still "Not now".
+  const no = setup({ passes: [refused()] });
+  await no.copy.look();
+  no.copy.decline();
+  await no.copy.start();
+  assert.deepEqual(no.store.value.asked, { "acct-1": "no" });
+  await no.copy.look();
+  assert.equal(no.copy.view().phase, "failed");
+
+  // One that began writing and then stopped stays answered, and so does one whose check failed after its pass.
+  for (const passes of [[Object.assign(new TypeError("fetch failed"), { began: true })], [sent()]]) {
+    const began = setup({ passes, checks: [Object.assign(new TypeError("fetch failed"), { began: true })] });
+    await began.copy.start();
+    assert.equal(began.copy.view().phase, "failed");
+    assert.deepEqual(began.store.value.asked, { "acct-1": "copy" });
+    await began.copy.look();
+    assert.equal(began.copy.view().phase, "failed", "no offer over it");
+  }
 });
 
 test("a copy the app closed on is said as stopped at the next launch, and nothing resumes by itself", async () => {
@@ -246,13 +310,19 @@ test("the count leaves out what a copy leaves: a bot switched off under \"Also o
 
 test("in the app: the copy is there with moves off, only on this computer's page, and never for a computer with a move's journal in any phase", async () => {
   const handlers = new Map();
-  let state = null, kept = null;
+  let state = null, kept = null, asleep = false, knowsCopy = true;
+  const described = [];
   const account = { id: "acct-1", email: "person@example.test" };
   const machine = { status: "ready", origin: CLOUD, moves: false };
   const main = installOneHome({
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => null,
-    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => "/nonexistent/cloud-send.json", window: () => null,
-    localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
+    cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => asleep }, file: () => "/nonexistent/cloud-send.json", window: () => null,
+    localOrigin: () => "http://127.0.0.1:4100",
+    fetch: async (url, init) => {
+      if (String(url) !== `${CLOUD}/.well-known/openmausbot/environment`) return json({}, 404);
+      described.push({ credentials: init?.credentials, background: init?.headers?.["x-omb-background"] });
+      return json({ capabilities: { cloudHome: true, move: 1, ...(knowsCopy ? { copyChief: 1 } : {}) } });
+    },
     localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
     account: () => (state ? { state: () => state } : null),
     journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => kept, write: (value) => { kept = value; } },
@@ -278,6 +348,18 @@ test("in the app: the copy is there with moves off, only on this computer's page
     // A move the Admin paused before its switch froze nothing and switched nothing: that computer never moved, and copies.
     kept = { v: 1, phase: "copy", paused: true, cloud: { origin: CLOUD, account: "acct-1" } };
     assert.equal(ask("cloud-copy:state", "local").available, true, "paused before anything froze");
+    await main.copy.look();
+    assert.deepEqual(main.copy.view(), { phase: "offer" });
+    assert.deepEqual(described, [{ credentials: "omit", background: "1" }], "My Cloud's description was read once, as background work, signed out");
+    // Asleep, My Cloud is not asked (that would start it), and the offer waits; one from before copies is not offered one.
+    asleep = true;
+    await main.copy.look();
+    assert.equal(main.copy.view(), null, "asleep: no offer yet");
+    assert.equal(described.length, 1, "and not asked");
+    asleep = false; knowsCopy = false;
+    await main.copy.look();
+    assert.equal(main.copy.view(), null, "a Cloud from before copies");
+    knowsCopy = true;
     await main.copy.look();
     assert.deepEqual(main.copy.view(), { phase: "offer" });
     kept = { v: 1, phase: "copy", paused: true, thaw: true, cloud: { origin: CLOUD, account: "acct-1" } };

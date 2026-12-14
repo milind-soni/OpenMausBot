@@ -29,6 +29,7 @@ import { installPlaceMove } from "./place-move-main.mjs";
 import { patience } from "./patient-fetch.mjs";
 import nativeText from "./native-text.cjs";
 import { pageOf } from "./place-page.mjs";
+import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 
 const MOVE_LABEL = "Move to My Cloud";
 const COPY_LABEL = "Copy to My Cloud";
@@ -384,6 +385,16 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       return countCopy(items?.items, chats?.conversations, send.forCopy());
     },
     asks: () => accountsHere() <= 1 && !home.keeps(),
+    // Whether My Cloud knows a copy: its public description, read as background work (never the person using it), and
+    // never while the Admin says it sleeps, which would start it. Asked only when the offer would come up otherwise.
+    knows: async () => {
+      const mine = oneHomeCloud(account()?.state());
+      if (!mine?.origin || sendDeps.power?.asleep?.() === true) return null;
+      const answer = await fetchImpl(`${mine.origin}/.well-known/openmausbot/environment`, { cache: "no-store", redirect: "error", credentials: "omit",
+        signal: AbortSignal.timeout(10_000), headers: { accept: "application/json", ...BACKGROUND_HEADERS } });
+      const capabilities = answer.ok ? (await answer.json())?.capabilities : null;
+      return Number(capabilities?.move) >= 1 && Number(capabilities?.copyChief) >= 1;
+    },
     release: () => copySession.end(),
     onChange: () => send.publish(), log, t,
   });

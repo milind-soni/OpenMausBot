@@ -14,6 +14,8 @@ export function parseCopyState(value: unknown): CloudCopyKept;
 export function countCopy(items: unknown, conversations: unknown, record?: { off?: Record<string, string>; sent?: readonly string[]; chats?: Record<string, unknown> }): CloudCopyPreview;
 /** The automations that are on here and arrived switched off on My Cloud, by name. */
 export function onHereOffThere(automations: unknown): string[];
+/** What the person reads when a copy stopped: never an exception's own text. */
+export function copyStopped(error: unknown, t?: (key: string, params?: Record<string, string | number>) => string): string;
 
 export function createCloudCopy(deps: {
   store: { read(): unknown; write(value: unknown): void };
@@ -32,6 +34,8 @@ export function createCloudCopy(deps: {
   counts?(): Promise<CloudCopyPreview | null>;
   /** Whether the offer may come up by itself. */
   asks?(): boolean;
+  /** Whether My Cloud says it knows a copy (`copyChief`); null when it was not asked (asleep) or did not answer. The offer comes up only on true. */
+  knows?(): Promise<boolean | null>;
   release?(): Promise<void>;
   onChange?(): void;
   now?(): number;

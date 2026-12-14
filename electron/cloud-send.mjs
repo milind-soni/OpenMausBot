@@ -325,6 +325,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         if (!keys && CHAT_REASONS.has(reason)) kept.whole = kept.last;
         persist();
         if (unanswered(error)) view = { ...view, cloud: "unreachable" };
+        if (job.copy && record(error) && !Object.isFrozen(error)) error.began = job.began === true;
         throw error;
       }
       finally { running = null; progress = null; localScope = null; publish(); }
@@ -388,6 +389,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
         if (job.copy && Number(takes?.copyChief) >= 1) owned = theirs.items.some((item) => OWN_KINDS.has(item.kind) || (item.key === "setting:profile" && Object.values(item.parts).some((hash) => hash !== EMPTY))) || await ownConnections(session);
         // A bot moving into a team carries nothing of the person's: their apps and keys stay.
         // A sign-in that refreshes itself stays with the bots that stay: only one place can hold it.
+        job.began = true; // the first write to My Cloud is next: a copy that stops from here on was one (cloud-copy.mjs start)
         if (!team) computer = await moveConnections(origin, session, result, job.final && !job.scope, job.copy);
       }
       settleCreating(origin, theirs);

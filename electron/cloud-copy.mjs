@@ -126,9 +126,10 @@ function leftOf(outcome, report, t) {
  * Admin lets this account move and there is nothing to choose), so the offer does not come up.
  * `frozen`: this computer's server is frozen for a move. `bots`: how many bots here a person could copy. `counts`: what a copy would carry now, counted, for the offer. `asks`: whether
  * the offer may come up by itself (false with several accounts here, or while the person keeps this computer's bots
- * here); the button in Settings works either way. `release`: signs the copy's session out.
+ * here); the button in Settings works either way. `release`: signs the copy's session out. `knows`: whether My Cloud
+ * says it knows a copy (`copyChief`), asked only while it is awake; the offer comes up only on a yes.
  */
-export function createCloudCopy({ store, send, cloud, blocked, held = () => false, moveStarts = async () => false, frozen, bots, counts = async () => null, asks = () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
+export function createCloudCopy({ store, send, cloud, blocked, held = () => false, moveStarts = async () => false, frozen, bots, counts = async () => null, asks = () => true, knows = async () => true, release = async () => {}, onChange = () => {}, now = Date.now, log = () => {}, t = nativeText.englishText.t }) {
   let running = null, step = null, offering = false, closed = false;
 
   const read = () => { try { return parseCopyState(store.read()); } catch { return parseCopyState(null); } };
@@ -153,14 +154,17 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
     const mine = target();
     let next = false;
     if (mine && !running && !blocked() && asks() && !read().asked[mine.account]) {
-      next = !(await moveStarts().catch(() => true)) && !(await frozen().catch(() => true)) && (await bots().catch(() => 0)) > 0;
+      // A Cloud that would refuse the copy (one from before copies, or one asleep or not answering, which may be) is
+      // not offered one: the offer waits for it.
+      next = !(await moveStarts().catch(() => true)) && !(await frozen().catch(() => true)) && (await bots().catch(() => 0)) > 0
+        && (await knows().catch(() => null)) === true;
       // A move may have begun while this asked: its line says what happens then, never the offer beside it.
       if (closed || running || blocked()) next = false;
     }
     if (next !== offering) { offering = next; publish(); }
   }
 
-  async function pass(account, origin) {
+  async function pass(account, origin, went) {
     // Security: every step goes to the Cloud the person said yes for, never to the Cloud of an account signed in since.
     const at = (next) => {
       const mine = target();
@@ -181,6 +185,7 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
       return result;
     };
     let outcome = await run();
+    went.copied = true;
     at("check");
     let report = await send.checkCopy({ stopped });
     // This computer goes on working while it is copied: what changed meanwhile goes once more, then the rest is named.
@@ -208,17 +213,24 @@ export function createCloudCopy({ store, send, cloud, blocked, held = () => fals
     if (!mine || blocked()) throw new Error(t("native.cloud.copy.unavailable"));
     const account = mine.account, origin = mine.origin;
     offering = false;
+    const answer = read().asked[account], went = { copied: false };
     write({ asked: { ...read().asked, [account]: "copy" }, started: { account, at: now() } });
     running = (async () => {
-      let last;
+      let last, asked = null;
       try {
         if (await frozen()) throw new Error(t("native.cloud.copy.unavailable"));
-        last = await pass(account, origin);
+        last = await pass(account, origin, went);
       } catch (error) {
         log(`cloud copy: stopped (${error?.message ?? error})`);
         last = { account, at: now(), ok: false, error: copyStopped(error, t) };
+        // A copy that never wrote to My Cloud (refused as too old, not reached) is not the person's answer: the offer can
+        // come back, and "Not now" stays as it was.
+        if (!went.copied && error?.began !== true) {
+          asked = { ...read().asked };
+          if (answer) asked[account] = answer; else delete asked[account];
+        }
       }
-      write({ started: null, last });
+      write({ started: null, last, ...(asked ? { asked } : {}) });
       await release().catch(() => {});
     })().finally(() => { running = null; step = null; publish(); });
     publish();

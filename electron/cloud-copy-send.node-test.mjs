@@ -505,7 +505,8 @@ test("a copy to a Cloud that takes a move but does not say it knows a copy (ever
   s.deps.local = async (route, init) => (route === "/api/cloud-send/kind?key=bot%3Amaus" ? json({ v: 1, dataDir: "/desk/.openmausbot", record: { defaultBot: {}, chiefOfStaff: true, managedSections: ["a"] } }) : local(route, init));
   const send = createCloudSend(s.deps);
 
-  await assert.rejects(send.send({ reason: "copy" }), (error) => error.code === "outdated" && error.message === OUTDATED);
+  await assert.rejects(send.send({ reason: "copy" }), (error) => error.code === "outdated" && error.message === OUTDATED && error.began === false,
+    "said as a copy that never began, so it is not the person's answer to the offer (cloud-copy.mjs)");
   assert.deepEqual(s.calls.filter((call) => !call.startsWith("HERE ")), ["GET /.well-known/openmausbot/environment", "logout"],
     "nothing is written to My Cloud, nor anything of its read, before it says it knows a copy; the session is signed out");
   assert.deepEqual(s.calls.filter((call) => call.startsWith("HERE ") && !call.startsWith("HERE GET ")), [], "nor anything here");
@@ -523,3 +524,14 @@ test("a copy to a Cloud that takes a move but does not say it knows a copy (ever
     "the MausBot is offered the Chief's role, as to a Cloud that always knew the rule");
 });
 
+test("a copy that stops once it began writing to My Cloud says so (`began`), and one that stops before does not", async () => {
+  let failAt = null;
+  const s = sides({ here: [bot("ember", { soul: "s" })], bots: { ember: { soul: "s" } },
+    onCall: (method, route) => { if (failAt && `${method} ${route}` === failAt) throw new TypeError("fetch failed"); return null; } });
+  failAt = "GET /api/cloud-send?move=1";
+  await assert.rejects(createCloudSend(s.deps).send({ reason: "copy" }), (error) => error.began === false, "My Cloud's summary unread: nothing was written");
+  let closing = 0;
+  const t = sides({ here: [bot("ember", { soul: "s" })], bots: { ember: { soul: "s" } },
+    onCall: (method, route) => { if (`${method} ${route}` === "GET /api/cloud-send?move=1" && ++closing > 1) throw new TypeError("fetch failed"); return null; } });
+  await assert.rejects(createCloudSend(t.deps).send({ reason: "copy" }), (error) => error.began === true && error.message === "fetch failed", "stopped after its writes: it began");
+});
