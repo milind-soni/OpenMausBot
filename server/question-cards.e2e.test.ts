@@ -14,7 +14,8 @@ import { hostTimeout } from "./testing/host-timeout.ts";
 const CLEO = { email: "cleo@acme.test", role: "owner" as const };
 const QUESTION = "Should I apply the fix to the pricing page?";
 const CHOICES = ["Yes, only the footer text", "Yes, the welcome text too", "No"];
-const OPEN = "What wording should the new footer text use?";
+// A NEEDS INPUT question only Cleo may authorize at Ask (a send outside): one Scout could decide itself goes to Scout, not her.
+const OPEN = "Should I send the new footer text to the client, and in what wording?";
 const SETTLED = "Your downstream room requests have settled.";
 const ENGINE = `const dir = process.env.FAKE_CLAUDE_FIXTURE_DIR;
 process.env.FAKE_CLAUDE_ROOM_PLAN = dir + "/room-plan.json";`;

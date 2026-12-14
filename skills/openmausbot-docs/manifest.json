@@ -25,7 +25,11 @@
     "bots on my second computer",
     "bots on my other computer",
     "bots on more than one computer",
-    "bots on my phone"
+    "bots on my phone",
+    "threads to one model",
+    "threads on one model",
+    "threads on the same model",
+    "threads use their own model"
   ],
   "requiredCapabilities": []
 }
