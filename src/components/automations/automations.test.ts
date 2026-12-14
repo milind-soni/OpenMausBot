@@ -700,6 +700,61 @@ describe("the calendar", () => {
   });
 });
 
+describe("bots' check-backs and waits on the calendar", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const at = (hour: number, minute = 0) => new Date(2026, 9, 14, hour, minute).getTime();
+  const pending = [
+    { botId: "bot-a", kind: "checkBack", id: "c1", threadId: "thread-a2", text: "Look at the build", at: at(17) },
+    { botId: "bot-b", kind: "wait", id: "w1", threadId: "thread-b", text: "Wait for the deploy", at: at(17, 5) },
+    { botId: "deleted-bot", kind: "checkBack", id: "c2", threadId: "gone", text: "Orphan note", at: at(18) },
+    { botId: "bot-a", kind: "checkBack", id: "c3", threadId: "thread-a", text: "Next month", at: new Date(2026, 10, 20, 9).getTime() },
+  ];
+  const show = (props: { botFilter?: string; department?: string } = {}) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 14, 8, 0));
+    fixture.state.bots = [{ ...botA, color: "blue", section: "Social" }, { ...botB, color: "green", section: "Dev" }] as unknown as Bot[];
+    fixture.state.routines = [];
+    fixture.state.groups = [];
+    fixture.api.mockImplementation(async (path: unknown) => path === "/api/pending" ? { items: pending } : {});
+    return mount(createElement(AutomationsCalendar, { botFilter: props.botFilter ?? "all", department: props.department, onOpenAutomation: vi.fn(), onOpenRoom: vi.fn() }));
+  };
+  const pills = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>("[data-calendar-pending]")];
+
+  it("shows each bot's check-backs and waits of the week at their time, and none of a deleted bot", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    expect(fixture.api).toHaveBeenCalledWith("/api/pending", { background: true });
+    const [check, wait] = pills(container);
+    expect(check!.dataset.calendarPending).toBe("checkBack");
+    expect(check!.textContent).toBe("Look at the build");
+    expect(check!.getAttribute("aria-label")).toMatch(/^Look at the build · Scout · Will check back 5:00\sPM$/);
+    expect(wait!.dataset.calendarPending).toBe("wait");
+    expect(wait!.getAttribute("aria-label")).toMatch(/^Wait for the deploy · Ledger · Waiting, until 5:05\sPM at the latest$/);
+    // Five minutes apart, so the later one sits below instead of covering the first.
+    expect(parseFloat(wait!.style.top)).toBeGreaterThan(parseFloat(check!.style.top) + 15);
+    expect(container.textContent).not.toContain("Orphan note");
+  });
+
+  it("follows the bot and department filters", async () => {
+    let container = show({ botFilter: "bot-b" });
+    await vi.waitFor(() => expect(pills(container).map((pill) => pill.textContent)).toEqual(["Wait for the deploy"]));
+    root!.unmount();
+    container = show({ department: "Social" });
+    await vi.waitFor(() => expect(pills(container).map((pill) => pill.textContent)).toEqual(["Look at the build"]));
+  });
+
+  it("opens the conversation the item is in, without starting a new automation", async () => {
+    const container = show();
+    await vi.waitFor(() => expect(pills(container)).toHaveLength(2));
+    fixture.dispatch.mockReset();
+    const [check] = pills(container);
+    flushSync(() => check!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 })));
+    flushSync(() => check!.click());
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchTask", botId: "bot-a", threadId: "thread-a2" });
+    expect(container.querySelector("[data-quick-composer], [role=dialog]")).toBeNull();
+  });
+});
+
 describe("the secret, under More", () => {
   const secret = "whsec_fixture-secret-value";
   beforeEach(() => {
