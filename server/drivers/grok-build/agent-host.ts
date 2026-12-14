@@ -96,7 +96,10 @@ const fastParamValue = (params: readonly ModelParameterValue[] | undefined): str
  * own default. */
 export function catalogModelSelections(models: readonly ModelListItem[]): Map<string, ModelSelection> {
   const selections = new Map<string, ModelSelection>();
+  const catalogIds = new Set(models.map((model) => model.id));
   for (const model of models) {
+    const fastId = `${model.id}-fast`;
+    const canAddFast = !model.id.endsWith("-fast") && !catalogIds.has(fastId) && !selections.has(fastId);
     const variants = model.variants ?? [];
     const standardVariants = variants.filter((variant) => fastParamValue(variant.params) === "false");
     const fastVariants = variants.filter((variant) => fastParamValue(variant.params) === "true");
@@ -104,8 +107,8 @@ export function catalogModelSelections(models: readonly ModelListItem[]): Map<st
     if (standardOnly) {
       const standard = standardVariants.find((variant) => variant.isDefault) ?? standardVariants[0]!;
       selections.set(model.id, { id: model.id, params: standard.params });
-      if (!model.id.endsWith("-fast") && bundledFastLabel(model.id) !== null && !selections.has(`${model.id}-fast`)) {
-        selections.set(`${model.id}-fast`, { id: model.id, params: [{ id: "fast", value: "true" }] });
+      if (canAddFast && bundledFastLabel(model.id) !== null) {
+        selections.set(fastId, { id: model.id, params: [{ id: "fast", value: "true" }] });
       }
       continue;
     }
@@ -121,8 +124,8 @@ export function catalogModelSelections(models: readonly ModelListItem[]): Map<st
         otherStandard.every((param) => variant.params.some((candidate) => candidate.id === param.id && candidate.value === param.value))
       ) ?? fastVariants.find((variant) => variant.isDefault) ?? fastVariants[0]!;
       selections.set(model.id, { id: model.id, params: standard.params });
-      if (!model.id.endsWith("-fast") && !selections.has(`${model.id}-fast`)) {
-        selections.set(`${model.id}-fast`, { id: model.id, params: fast.params });
+      if (canAddFast) {
+        selections.set(fastId, { id: model.id, params: fast.params });
       }
     }
   }

@@ -99,6 +99,17 @@ describe("AgentHost model selection", () => {
     expect(fake.sent[1]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
   });
 
+  it.each([1, 2])("preserves a real -fast id alongside a base model with %i speed variants", async (count) => {
+    const base = PLUS_CATALOG[1]!;
+    const real = { id: "composer-2.5-fast", displayName: "Standalone Fast", variants: [] };
+    const fake = fakeSdk(async () => [{ ...base, variants: base.variants!.slice(0, count) }, real]);
+    const agents = host(fake.sdk, real.id);
+    const sessionId = await agents.newSession(scratch, []);
+    await agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
+    expect(fake.created[0]?.model).toEqual({ id: real.id });
+    expect(fake.sent[0]?.model).toEqual({ id: real.id });
+  });
+
   it("resumes a session on a model's -fast entry at Fast, and on its own id at standard", async () => {
     for (const [picked, fast] of [["composer-2.5-fast", "true"], ["composer-2.5", "false"]] as const) {
       const fake = fakeSdk(async () => PLUS_CATALOG);
