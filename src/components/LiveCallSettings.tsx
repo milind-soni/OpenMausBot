@@ -51,7 +51,8 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
   const gemini = live.provider === "gemini";
   const elevenlabs = live.provider === "elevenlabs";
   const botProvider = bot?.liveOverride?.provider ?? live.provider;
-  const openai = !live.provider || live.provider === "openai";
+  // A bot's own Live service decides whether it uses the built-in OpenAI model.
+  const openai = !botProvider || botProvider === "openai";
   const copy = liveKeyCopy(live.provider);
   const hasKey = live.keySource === (fish ? "fishAudio" : gemini ? "gemini" : elevenlabs ? "elevenlabs" : "live");
   // Gemini has its own voices, kept apart from the GPT-Live one.

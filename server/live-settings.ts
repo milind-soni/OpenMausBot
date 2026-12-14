@@ -98,7 +98,7 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
   const minutes = cfg.live?.idleMinutes;
   const key = liveCallKey(cfg);
   const provider = liveProvider(cfg.live);
-  const openaiModel = cfg.live?.openaiModel;
+  const openaiModel = cfg.live?.openaiModel?.trim();
   return {
     configured: liveSetupProblem(cfg) === null,
     ...(key ? { keySource: key.source } : {}),
@@ -107,7 +107,7 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
     ...(cfg.live?.azureDeployment ? { azureDeployment: cfg.live.azureDeployment } : {}),
     ...(cfg.live?.customEndpoint ? { customEndpoint: cfg.live.customEndpoint } : {}),
     ...(cfg.live?.customModel ? { customModel: cfg.live.customModel } : {}),
-    ...(isOpenAiLiveModel(openaiModel) ? { openaiModel: openaiModel.trim() } : {}),
+    ...(isOpenAiLiveModel(openaiModel) ? { openaiModel } : {}),
     voice: cfg.live?.voice ?? "",
     ...(cfg.live?.geminiVoice ? { geminiVoice: cfg.live.geminiVoice } : {}),
     ...(cfg.live?.geminiModel ? { geminiModel: cfg.live.geminiModel } : {}),

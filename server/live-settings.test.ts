@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "./config.ts";
 import { nestedKeyStatus } from "./key-hint.ts";
-import { LIVE_NEEDS_AZURE, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY } from "./live-call.ts";
+import { createLiveSession, LIVE_NEEDS_AZURE, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY } from "./live-call.ts";
 import { fishKeyFromLiveKey, LIVE_KEY_NEEDS_ENDPOINT, liveConfigSchema, liveConfigWithEnv, liveKeyTarget, liveSavePatch, usableLiveKey, type LiveConfig } from "./live-config.ts";
 import { fishKeyPrint } from "./live-fish.ts";
 import { LIVE_IDLE_MINUTES_DEFAULT, liveCallEndpoint, liveCallKey, liveCallSettings, liveSettingsFor, liveSettingsForClient, liveSetupProblem } from "./live-settings.ts";
@@ -139,6 +139,16 @@ describe("a built-in OpenAI Live model", () => {
     const custom = { provider: "custom" as const, customEndpoint: "https://gateway.example.com/v1", customModel: "other", openaiModel: "gpt-live-1.1", key: "gw", keyFor: "custom:gateway.example.com" };
     expect(liveCallEndpoint({ openai: { key: "sk-openai" }, live: custom } as AppConfig, {})?.model).toBe("other");
     expect(liveCallSettings({ openai: { key: "sk-openai" }, live: custom } as AppConfig, { liveOverride: { provider: "openai" } }).endpoint).toMatchObject({ provider: "openai", model: "gpt-live-1.1" });
+  });
+
+  it("sends the chosen model in the OpenAI session request", async () => {
+    const cfg = { openai: { key: "sk-openai" }, live: { voice: "cedar", openaiModel: "gpt-live-1.1" } } as AppConfig;
+    const { endpoint, key } = liveCallSettings(cfg, {});
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({ session: { id: "live_1" }, transport: { type: "webrtc", sdp: "v=0 answer" } }), { status: 201 }));
+    await createLiveSession({ key: key ?? "", endpoint: endpoint ?? undefined, sdp: "v=0\r\n", bot: { name: "Ada", title: "", description: "" }, history: [], cloudHome: false, fetchImpl });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.session.model).toBe("gpt-live-1.1");
   });
 });
 

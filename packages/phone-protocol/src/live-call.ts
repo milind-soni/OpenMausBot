@@ -185,7 +185,7 @@ export const OPENAI_LIVE_MODELS = ["gpt-live-1", "gpt-live-1.1"] as const;
 export type OpenAiLiveModel = (typeof OPENAI_LIVE_MODELS)[number];
 
 export function isOpenAiLiveModel(model: string | undefined): model is OpenAiLiveModel {
-  return (OPENAI_LIVE_MODELS as readonly string[]).includes(model?.trim() ?? "");
+  return model !== undefined && (OPENAI_LIVE_MODELS as readonly string[]).includes(model);
 }
 
 /** A saved built-in model when it is one of `OPENAI_LIVE_MODELS`, else `gpt-live-1`. */
