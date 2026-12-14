@@ -7,7 +7,7 @@ import { personKey } from "./person-key.ts";
 import { configurePersonalLiteLLM, withPersonalRequest } from "./personal-litellm.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { recordEvents } from "./testing/events.ts";
-import { createActingPeople, HandedPeople } from "./host/acting-person.ts";
+import { createActingPeople, HandedPeople, type ActingLine } from "./host/acting-person.ts";
 
 const dirs: string[] = [];
 const issuer = "https://login.microsoftonline.com/tenant/v2.0";
@@ -73,8 +73,8 @@ describe("personal LiteLLM", () => {
     const keys: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
-      keys.push(String((init!.headers as Record<string, string>).authorization));
       if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
+      keys.push(String((init!.headers as Record<string, string>).authorization));
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
     }));
     const engine = await instance();
@@ -93,12 +93,13 @@ describe("personal LiteLLM", () => {
         brokerCalls++;
         return Response.json({ secret: brokerCalls === 1 ? "old-key" : "new-key", baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: String(brokerCalls) }, { headers: { "cache-control": "no-store" } });
       }
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       return completions === 1 ? new Response("denied", { status: 401 }) : Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
     }));
     const engine = await instance();
     await expect(withPersonalRequest({ person: people[0]! }, () => engine.generateText!("helper", { model: "model-A" }))).resolves.toBe("ok");
-    expect({ brokerCalls, completions }).toEqual({ brokerCalls: 2, completions: 2 });
+    expect({ brokerCalls, completions }).toEqual({ brokerCalls: 3, completions: 2 });
     await engine.dispose();
   });
 
@@ -110,12 +111,13 @@ describe("personal LiteLLM", () => {
         brokerCalls++;
         return Response.json({ secret: "revoked-key", baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
       }
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       completions++;
       return new Response("revoked-key", { status: 403 });
     }));
     const engine = await instance();
     const failure = await withPersonalRequest({ person: people[0]! }, () => engine.generateText!("helper", { model: "model-A" })).catch((error) => error);
-    expect({ brokerCalls, completions }).toEqual({ brokerCalls: 2, completions: 1 });
+    expect({ brokerCalls, completions }).toEqual({ brokerCalls: 3, completions: 1 });
     expect(failure.message).not.toContain("revoked-key");
     await engine.dispose();
   });
@@ -175,6 +177,7 @@ describe("personal LiteLLM", () => {
     const keys: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
       keys.push(String((init!.headers as Record<string, string>).authorization));
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
     }));
@@ -185,6 +188,91 @@ describe("personal LiteLLM", () => {
       await withPersonalRequest({ person: requester! }, () => engine.generateText!("helper", { model: "model-A" }));
     }
     expect(keys).toEqual([`Bearer ${users[0]!.key}`, `Bearer ${users[0]!.key}`]);
+    await engine.dispose();
+  });
+
+  it("invalidates later rounds and ALS helpers when another person joins or steers", async () => {
+    const { dir, sessions, people } = sessionsFixture();
+    const lines: ActingLine[] = [{ id: "request", at: 1, role: "user", sender: { id: people[0]! } }];
+    const acting = createActingPeople({
+      store: { groupByThread: () => null, messagesFor: () => lines },
+      direct: () => ({ generation: "generation", generations: new Set(["generation"]), messageId: "request" }),
+      roomRun: () => undefined, handed: new HandedPeople(join(dir, "handed.json")),
+    });
+    configurePersonalLiteLLM(sessions, undefined, (context) => acting.requester(context.threadId!, context.generation!) === context.person);
+    let brokerCalls = 0, completions = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("wonderwork.test")) {
+        brokerCalls++;
+        return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      }
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
+      completions++;
+      lines.push({ id: "other", at: 2, role: "user", steered: true, sender: { id: people[1]! } });
+      return Response.json({ choices: [{ message: { content: "continue" }, finish_reason: "length" }] });
+    }));
+    const engine = await instance();
+    const personal = { person: people[0]!, threadId: "direct", generation: "generation" };
+    const recorder = recordEvents(engine.adapter);
+    await engine.adapter.sendTurn({ threadId: "direct", text: "hello", model: "model-A", personal });
+    const completed = await recorder.until((event) => event.type === "turn.completed");
+    expect(completed).toMatchObject({ ok: false });
+    expect(completions).toBe(1);
+    const before = brokerCalls;
+    await expect(withPersonalRequest(personal, () => engine.generateText!("helper", { model: "model-A" }))).rejects.toThrow("acting person changed");
+    expect(brokerCalls).toBe(before);
+    recorder.stop();
+    await engine.dispose();
+  });
+
+  it("never forwards a personal completion through a redirect", async () => {
+    const { people } = sessionsFixture();
+    let completionInit: RequestInit | undefined, completionCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
+      completionCalls++;
+      completionInit = init;
+      return new Response(null, { status: 302, headers: { location: "https://attacker.invalid/collect" } });
+    }));
+    const engine = await instance();
+    await expect(withPersonalRequest({ person: people[0]! }, () => engine.generateText!("secret prompt", { model: "model-A" }))).rejects.toThrow("HTTP 302");
+    expect(completionInit?.redirect).toBe("error");
+    expect(completionCalls).toBe(1);
+    await engine.dispose();
+  });
+
+  it("rejects a helper model absent from the caller catalog before completion", async () => {
+    const { people } = sessionsFixture();
+    let completions = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
+      completions++;
+      return Response.json({ choices: [{ message: { content: "unexpected" } }] });
+    }));
+    const engine = await instance();
+    await expect(withPersonalRequest({ person: people[0]! }, () => engine.generateText!("helper", { model: "model-B" }))).rejects.toMatchObject({ status: 409 });
+    expect(completions).toBe(0);
+    await engine.dispose();
+  });
+
+  it("redacts personal keys from helper success and non-HTTP error paths", async () => {
+    const { people } = sessionsFixture();
+    let completions = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: "https://litellm.musixmatch.com/v1", keyId: "active", updatedAt: "1" }, { headers: { "cache-control": "no-store" } });
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
+      completions++;
+      if (completions === 1) return Response.json({ choices: [{ message: { content: `leaked ${users[0]!.key}` }, finish_reason: "stop" }] });
+      throw new Error(`transport included ${users[0]!.key}`);
+    }));
+    const engine = await instance();
+    const answer = await withPersonalRequest({ person: people[0]! }, () => engine.generateText!("helper", { model: "model-A" }));
+    expect(answer).toBe("leaked [redacted]");
+    const failure = await withPersonalRequest({ person: people[0]! }, () => engine.generateText!("helper", { model: "model-A" })).catch((error) => error);
+    expect(failure.message).toBe("transport included [redacted]");
+    expect(JSON.stringify({ answer, message: failure.message })).not.toContain(users[0]!.key);
     await engine.dispose();
   });
 });

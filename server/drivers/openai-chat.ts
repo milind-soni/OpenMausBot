@@ -1,7 +1,7 @@
 import { RuntimeNoticeError, runtimeErrorText } from "./runtime-notice-error.ts";
 import { createChatReplay, keepRecent, type DeliveredUserMessage } from "./openai-chat-replay.ts";
 import type { DriverCreateInput, ModelCatalog, PersonalRequestContext, ProviderInstance, ProviderSnapshot, RuntimeEvent, RuntimeEventListener, SendTurnInput, TextGenerationOptions } from "../contracts.ts";
-import { currentPersonalRequest, type PersonalCredential } from "../personal-litellm.ts";
+import { currentPersonalRequest, personalModelSelectionError, type PersonalCredential } from "../personal-litellm.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { CustomHeaderError, customHeaderSecrets, maskCustomSecrets, resolveCustomHeaders, scrubErrorSecrets, type OpenAICompatCustomHeadersConfig, type RuntimeHeaderContext } from "./openai-compat-headers.ts";
 import { ASK_USER_TOOL, ASK_USER_TOOL_DEFINITION, askQuestionSummary, parseAskQuestions, questionChoices } from "../../shared/ask-question.ts";
@@ -276,7 +276,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         }
         response = await send(`${options.apiUrl}/${route === "responses" ? "responses" : "chat/completions"}`, {
           method: "POST",
-          ...((Object.keys(customHeaders ?? {}).length || messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url"))) ? { redirect: "error" as const } : {}),
+          ...((options.resolveCredential || Object.keys(customHeaders ?? {}).length || messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url"))) ? { redirect: "error" as const } : {}),
           headers: { ...customHeaders, authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
           body: payload,
           signal: activeSignal,
@@ -959,21 +959,26 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       },
     },
     generateText: async (prompt, { signal, onUsage, model: named, checkModel, maxOutputTokens, finalTextOnly, threadId, fallback, personal } = {}) => {
-      if (options.resolveCredential) currentPersonalRequest(personal);
+      const personalContext = options.resolveCredential ? currentPersonalRequest(personal) : undefined;
       const model = named ?? options.generateModel?.() ?? fallback?.model ?? options.models().default;
+      if (personalContext) {
+        const catalog = await options.modelsFor!(personalContext);
+        if (!model || !catalog.options.some((option) => option.id === model)) throw personalModelSelectionError(model ?? "");
+      }
       signal?.throwIfAborted();
       checkModel?.(model);
       const headerContext: RuntimeHeaderContext = { ...(threadId ? { threadId } : {}), providerInstanceId: input.instanceId };
-      const headerSecrets = customHeaderSecrets(options.customHeaders, headerContext);
+      const secrets = customHeaderSecrets(options.customHeaders, headerContext);
+      const onSecret = (secret: string) => { if (secret.length >= 8 && !secrets.includes(secret)) secrets.push(secret); };
       try {
         const route = finalTextOnly && routes.routeFor(model, true) === "responses" ? "responses" : "chat";
         const { text, reasoning, toolCalls, responseOutput } = await completeOn(route,
-          [{ role: "user", content: prompt }], model, false, signal, undefined, [], undefined, threadId, { onUsage, maxOutputTokens, headerContext, personal });
+          [{ role: "user", content: prompt }], model, false, signal, undefined, [], undefined, threadId, { onUsage, maxOutputTokens, headerContext, personal: personalContext, onSecret });
         if (toolCalls.length) throw new ChatProtocolError("provider returned tool calls to a text-only helper");
         const answer = finalTextOnly && responseOutput ? finalResponseText(responseOutput) : finalTextOnly || text.trim() ? text : reasoning;
-        return maskCustomSecrets(answer, headerSecrets);
+        return maskCustomSecrets(answer, secrets);
       } catch (error) {
-        throw scrubErrorSecrets(error, headerSecrets);
+        throw scrubErrorSecrets(error, secrets);
       }
     },
     dispose: async () => {
