@@ -20,6 +20,12 @@ interface SdkModule extends GrokBuildSdk {
   configureCursorSdk(options: CursorConfigureOptions): void;
 }
 
+/** Node reads NODE_USE_ENV_PROXY for node:http and node:https from 24.5 on (fetch alone from 24.0). */
+const envProxyRoutes = (() => {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return major > 24 || (major === 24 && minor >= 5);
+})();
+
 /** The SDK from OpenMausBot's native module folder (outside the app archive), else beside this file. A test's fake module
  * is only ever named by the test harness itself. */
 function loadSdk(sdkDir: string | undefined, fake: string | undefined): SdkModule {
@@ -27,7 +33,11 @@ function loadSdk(sdkDir: string | undefined, fake: string | undefined): SdkModul
   const anchor = sdkDir ? join(sdkDir, "node_modules", "openmausbot-grok-build-anchor.js") : import.meta.url;
   const sdk = createRequire(anchor)("@cursor/sdk") as SdkModule;
   // Cursor SDK 1.5.3's HTTP/2 transport ignores NODE_USE_ENV_PROXY; its public HTTP/1.1 switch uses Node's proxy-aware client.
-  if (process.env.NODE_USE_ENV_PROXY === "1") sdk.configureCursorSdk({ local: { useHttp1ForAgent: true } });
+  if (process.env.NODE_USE_ENV_PROXY === "1") {
+    // An older Node would send the switch's requests straight out, past the box's gate: refuse rather than bypass it.
+    if (!envProxyRoutes) throw new Error(`Node ${process.versions.node} cannot route node:http through NODE_USE_ENV_PROXY; this engine needs Node 24.5 or later to stay inside the bot box's gate`);
+    sdk.configureCursorSdk({ local: { useHttp1ForAgent: true } });
+  }
   return sdk;
 }
 

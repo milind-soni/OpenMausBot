@@ -16,8 +16,12 @@ const tls = makeTestTls(scratch);
 
 afterAll(() => removeTempDir(scratch));
 
+const [major, minor] = process.versions.node.split(".").map(Number);
+/** Node reads NODE_USE_ENV_PROXY for node:http and node:https from 24.5 on; below that the bridge refuses to start. */
+const envProxyRoutes = major > 24 || (major === 24 && minor >= 5);
+
 describe("Grok Build behind the bot-box egress proxy", () => {
-  it.skipIf(!tls)("sends session/new and session/prompt through the gate", async () => {
+  it.skipIf(!tls || !envProxyRoutes)("sends session/new and session/prompt through the gate", async () => {
     const paths: string[] = [];
     const tunnels: string[] = [];
     const sockets = new Set<Socket>();
