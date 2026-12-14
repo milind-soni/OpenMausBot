@@ -17,6 +17,7 @@ export interface HandoffInput {
   toolCalls: number;
   task: string;
   updates?: string[];
+  lastAssistantText?: string;
   messages: Array<{
     role: string;
     content?: unknown;
@@ -61,10 +62,12 @@ export function writeTurnHandoff(input: HandoffInput): string | null {
     }
     if (n === 0) L.push("(none recorded)");
     L.push("", "## Last assistant text", "");
-    let last: string | null = null;
-    for (let i = input.messages.length - 1; i >= 0; i -= 1) {
-      const c = input.messages[i].content;
-      if (input.messages[i].role === "assistant" && typeof c === "string" && c.trim()) { last = c; break; }
+    let last: string | null = input.lastAssistantText?.trim() ? input.lastAssistantText : null;
+    if (!last) {
+      for (let i = input.messages.length - 1; i >= 0; i -= 1) {
+        const c = input.messages[i].content;
+        if (input.messages[i].role === "assistant" && typeof c === "string" && c.trim()) { last = c; break; }
+      }
     }
     L.push(last ? last.slice(0, 6000) : "(none)", "");
     L.push("## Instructions for whoever continues this task", "");

@@ -1468,7 +1468,10 @@ describe("createOpenAIChatRuntime output-limit continuation", () => {
       expect(events.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("output limit") });
       expect(events.find((event) => event.type === "cap.exhausted")).toMatchObject({ reason: "cap" });
       const handoff = events.find((event) => event.type === "cap.exhausted")!;
-      expect(readFileSync(handoff.handoffPath, "utf8")).toContain("after 8 continuations");
+      const handoffText = readFileSync(handoff.handoffPath, "utf8");
+      expect(handoffText).toContain("after 8 continuations");
+      expect(handoffText).toContain("part 1");
+      if (kind === "text") expect(handoffText).toContain("part 9");
       expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
     } finally {
       delete process.env.OMB_DATA_DIR;

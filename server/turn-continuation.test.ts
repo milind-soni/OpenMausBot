@@ -86,6 +86,20 @@ describe("writeTurnHandoff", () => {
     expect(text).toContain("Tokens this turn: 10 in / 20 out");
   });
 
+  it("prefers lastAssistantText over the final assistant entry in messages", () => {
+    withTempDataDir();
+    const path = writeTurnHandoff({
+      threadId: "coalesced", turnId: "turn", toolCalls: 0, task: "Write long answer",
+      lastAssistantText: "part 1 part 2 part 3",
+      messages: [
+        { role: "assistant", content: "part 1" },
+        { role: "assistant", content: "part 2" },
+      ],
+    });
+    const text = readFileSync(path!, "utf8");
+    expect(text).toContain("part 1 part 2 part 3");
+  });
+
   it("returns an absolute handoff when OMB_DATA_DIR is relative", () => {
     const dir = withTempDataDir();
     process.env.OMB_DATA_DIR = relative(process.cwd(), dir);
