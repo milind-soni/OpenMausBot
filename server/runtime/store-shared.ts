@@ -25,6 +25,7 @@ export const assignmentSchema = z.object({
     kind: z.enum(["person", "routine", "outside"]),
     source: z.enum(["chat", "routine", "webhook", "relay", "external_runtime", "guest", "peer", "api"]),
     ref: z.string().optional(),
+    personalGrantId: z.string().regex(/^(?:routine|webhook):[\w-]+$/).optional(),
     quote: z.string().optional(),
     onBehalfOf: z.string().optional(),
   }),

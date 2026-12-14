@@ -653,6 +653,17 @@ describe("Runtime: one tree, one lane", () => {
     expect(routine.runner.runs.map(r => r.a.id)).toEqual([asked.id, run.id]);
   });
 
+  it("persists only the root automation grant reference through delegated work and reopen", async () => {
+    const store = await createStore({ kind: "sqlite", path: ":memory:" });
+    const w = await world(undefined, {}, store);
+    const root = await w.runtime.begin(beginReq({ requester: { kind: "routine_run", runId: "run-1", botId: "chief", threadId: "chief-chat" }, origin: { kind: "routine", source: "routine", ref: "routine-1", personalGrantId: "routine:routine-1" } }));
+    const child = ok(await w.runtime.enqueue(toBot("builder", root.id)));
+    expect(child.origin).toEqual(root.origin);
+    expect(JSON.stringify(child)).not.toMatch(/secret|sessionId|tenantId|objectId|apiKey/i);
+    const reopened = await world(undefined, {}, store);
+    expect(await reopened.store.get(child.id)).toMatchObject({ rootId: root.id, origin: { personalGrantId: "routine:routine-1" } });
+  });
+
   it("takes no third turn for an acknowledgement of what its second turn said, though its first result was real", async () => {
     let thanked: Assignment | undefined;
     const w = await world((a, input) => {

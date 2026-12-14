@@ -94,6 +94,10 @@ spec:
             - name: OMB_EMAIL_OTP_ENABLED
               value: "false"
             {{- end }}
+            {{- if .Values.personalLiteLLM.automationEnabled }}
+            - name: PERSONAL_LITELLM_AUTOMATION_ENABLED
+              value: "true"
+            {{- end }}
             {{- if .Values.wonderworkBroker.enabled }}
             - name: WONDERWORK_INTERNAL_URL
               value: {{ .Values.wonderworkBroker.url | quote }}

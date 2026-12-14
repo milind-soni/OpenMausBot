@@ -36,6 +36,10 @@ emailOtp:
   # -- Email OTP must be disabled when Entra OIDC is enabled.
   enabled: true
 
+personalLiteLLM:
+  # -- Permit explicitly granted routine/webhook credential resolution while their owner is offline.
+  automationEnabled: false
+
 wonderworkBroker:
   # -- Enable the WonderWork broker connection in the harness.
   enabled: false

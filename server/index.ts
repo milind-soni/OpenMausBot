@@ -212,6 +212,7 @@ import {
   isModelVariant,
   TurnNotStartedError, TurnAuthenticationRefusedError, TurnUsageLimitRefusedError,
   type ModelSelection,
+  type PersonalRequestContext,
   type RequestOutcome,
   type RuntimeEvent,
   type SendTurnInput,
@@ -550,6 +551,7 @@ import { cookieMaxAgeSeconds, formatPairingCode, pairingRequest, SessionRegistry
 import { ThreadStarters } from "./thread-starters.ts"; import { createConversationShares } from "./host/conversation-shares.ts"; import { createTeamMemorySaves } from "./host/team-memory-saves.ts"; import { createConversationSharing } from "./routes/conversation-share.ts";
 import { startPhoneRelay } from "./phone-relay.ts";
 import { configurePersonalLiteLLM, liveEntraPrincipal, personalModelSelectionError, withPersonalRequest } from "./personal-litellm.ts";
+import { automationGrantId, PersonalAutomationGrantStore, type AutomationGrantPurpose } from "./personal-automation-grants.ts";
 import { createPersonalModelSelection, currentPersonalModelOperation } from "./personal-model-selection.ts";
 import {
   appendAdminAction,
@@ -819,10 +821,11 @@ function customDomainStatus() {
   };
 }
 const registry = new ProviderRegistry(BUILT_IN_DRIVERS, { statusFile: join(DATA_DIR, "providers", "engine-status.json"), ...probeGate() });
+const personalAutomationGrants = new PersonalAutomationGrantStore();
 configurePersonalLiteLLM(sessions, (entry) => appendAdminAction(DATA_DIR, {
   category: "engine", action: "litellm.credential", target: { kind: "person", id: entry.person },
-  after: { requestId: entry.requestId, keyId: entry.keyId, outcome: entry.outcome, status: entry.status }, actor: { kind: "cli" },
-}), (context) => actingPeople.requester(context.threadId!, context.generation!) === context.person);
+  after: { requestId: entry.requestId, keyId: entry.keyId, outcome: entry.outcome, status: entry.status, purpose: entry.purpose, automationId: entry.automationId }, actor: { kind: "cli" },
+}), (context) => context.kind !== "automation" && actingPeople.requester(context.threadId!, context.generation!) === context.person, personalAutomationGrants);
 const supportsApprovalMode = createApprovalModeSupport(registry);
 registerEnginesBinDir(); const engineUpdates = engineUpdatesFor({ drivers: BUILT_IN_DRIVERS, turnRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()), configuredClis: () => Object.values(providerConfigs()).flatMap((entry) => { const cli = (entry.config as { cli?: unknown } | undefined)?.cli; return typeof cli === "string" && cli ? [cli] : []; }), antigravityWanted: () => antigravityInUse(providerConfigs(), [cfg.defaultModelSelection, ...store.bots.flatMap((bot) => [bot.modelSelection, ...(bot.tasks ?? []).map((task) => task.modelSelection)])]), updated: () => { registry.forgetSnapshots(); broadcast({ kind: "config", ...configStatus() }); } });
 
@@ -840,6 +843,21 @@ function messageSender(auth: RequestAuth): ResolvedSender | undefined {
   if (auth.kind !== "session") return undefined;
   const name = sessionPersonName(auth.session);
   return name ? { name, id: actorKey(auth) } : undefined;
+}
+
+function grantAutomationForPerson(person: string, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
+  if (!explicitlyEnabled) return;
+  const { sessionId: _sessionId, ...principal } = liveEntraPrincipal(sessions, person);
+  personalAutomationGrants.issue(purpose, automationId, principal);
+}
+
+function grantAutomationForSession(auth: RequestAuth, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
+  if (auth.kind === "session" && sessions.isLive(auth.session.id)) grantAutomationForPerson(personKey(auth.session), purpose, automationId, explicitlyEnabled);
+}
+
+function grantAutomationForInternal(threadId: string, generation: string, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
+  const person = actingPeople.requester(threadId, generation);
+  if (person) grantAutomationForPerson(person, purpose, automationId, explicitlyEnabled);
 }
 
 /** On a Team Cloud, whose conversation this is: the member's own, or the routine run's writer. */
@@ -6872,6 +6890,24 @@ function activeRoutineRunForThread(threadId: string): RoutineRun | null {
   return run && ["running", "waiting"].includes(run.status) ? run : null;
 }
 
+function runPersonalGrantId(run: RoutineRun | null): string | undefined {
+  return run ? automationGrantId(run.triggerSource === "webhook" ? "webhook" : "routine", run.routineId) : undefined;
+}
+
+function coordinatedPersonalGrantId(coordinationId: string | undefined): string | undefined {
+  const node = coordinationId ? coordinator.nodeSync(coordinationId) : undefined;
+  const root = node ? coordinator.nodeSync(node.rootId) : undefined;
+  return root?.origin?.kind === "outside" ? root.origin.personalGrantId : undefined;
+}
+
+function personalContextForDispatch(threadId: string, generation: string, coordinationId?: string): PersonalRequestContext {
+  const person = actingPeople.requester(threadId, generation);
+  if (person) return { kind: "interactive", person, threadId, generation };
+  const grantId = runPersonalGrantId(activeRoutineRunForThread(threadId)) ?? coordinatedPersonalGrantId(coordinationId);
+  if (grantId) return { kind: "automation", grantId };
+  return { kind: "interactive", person: "", threadId, generation };
+}
+
 function handoffOpener(capability: Pick<InternalCapability, "botId" | "threadId" | "externalRuntime">, threadId: string): HandoffOpener | undefined {
   if (capability.externalRuntime) {
     return {
@@ -6884,8 +6920,8 @@ function handoffOpener(capability: Pick<InternalCapability, "botId" | "threadId"
     return {
       requester: { kind: "routine_run", runId: run.id, botId: run.botId, threadId },
       origin: run.triggerSource === "webhook"
-        ? { kind: "outside", source: "webhook", ref: run.routineId }
-        : { kind: "routine", source: "routine", ref: run.routineId },
+        ? { kind: "outside", source: "webhook", ref: run.routineId, personalGrantId: runPersonalGrantId(run) }
+        : { kind: "routine", source: "routine", ref: run.routineId, personalGrantId: runPersonalGrantId(run) },
     };
   }
   if (cloudGuestDriven(threadId)) {
@@ -7677,10 +7713,12 @@ async function beginTurn(
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),
     generations: requestGenerations, turnId: null, ...(opts?.automationSource ? { automation: opts.automationSource } : {}), automationRunId: waitTurnRunId(opts, previousRequest, requestMessageId), origin: requestOrigin, ...(personLine || (continued && previousRequest?.personLine) ? { personLine: true as const } : {}),
     kind: directTurnKind({ ...opts, peerAsk: opts?.peerAsk ?? userMessage.peerAsk }) });
-  const personal = instance.personalBroker ? { person: actingPeople.requester(threadId, dispatchClaimId) ?? "", threadId, generation: dispatchClaimId } : undefined;
-  if (instance.personalBroker) {
-    if (!personal?.person) throw Object.assign(new Error("Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed."), { status: 409 });
-    liveEntraPrincipal(sessions, personal.person);
+  const personal = instance.personalBroker ? personalContextForDispatch(threadId, dispatchClaimId, opts?.coordination?.id) : undefined;
+  if (instance.personalBroker && personal) {
+    if (personal.kind !== "automation") {
+      if (!personal.person) throw Object.assign(new Error("Personal LiteLLM requires an interactive signed-in person or an explicit automation grant."), { status: 409 });
+      liveEntraPrincipal(sessions, personal.person);
+    }
     const catalog = await instance.modelsFor!(personal);
     if (!model || !catalog.options.some((option) => option.id === model)) throw personalModelSelectionError(model ?? "");
   }
@@ -8717,7 +8755,7 @@ const automationDestinations = createAutomationDestinations({ store, mainThread:
 const routineModelChecks: RoutineModelChecks = { check: (raw) => checkedModelSelection(raw), bot: (botId) => store.bot(botId), engineSwitchNeedsAsk };
 routines = await RoutineManager.open({
   db: controlPlane.db,
-  restartCut: restartCutStop({ dataDir: DATA_DIR, lines: (threadId) => store.activePath(threadId) }), emit: (payload) => { broadcast(payload); starterRoutineWake?.emitted(payload); }, limitResetAt: (engine) => limitClock.resetAt(engine), checks: proactive.checks,
+  restartCut: restartCutStop({ dataDir: DATA_DIR, lines: (threadId) => store.activePath(threadId) }), emit: (payload) => { if (payload.kind === "routine.deleted" && typeof payload.routineId === "string") personalAutomationGrants.revokeAutomation("routine", payload.routineId); broadcast(payload); starterRoutineWake?.emitted(payload); }, limitResetAt: (engine) => limitClock.resetAt(engine), checks: proactive.checks,
   limitBackup: (botId, scope) => { const bot = store.bot(botId); if (bot && registry.get(bot.modelSelection.instanceId)?.personalBroker) return false; return quotaSwitchEnabled() ? Boolean(bot && limitTakeover.backups(botId, bot.modelSelection, scope, approvalModeFor(bot)).length) : Boolean(bot && startupBackups(bot, cfg.automaticRecovery).length); },
   launchId: DESKTOP_MANAGED && /^[\w-]{1,100}$/.test(process.env.OMB_DESKTOP_LAUNCH_ID ?? "")
     ? process.env.OMB_DESKTOP_LAUNCH_ID : undefined,
@@ -9385,7 +9423,7 @@ async function undoAppliedChange(res: ServerResponse, threadId: string, requestI
 }
 
 const webhooks = new WebhookManager({
-  emit: (event) => { broadcast(event); starterRoutineWake?.emitted(event); },
+  emit: (event) => { if (event.kind === "webhook.deleted") personalAutomationGrants.revokeAutomation("webhook", event.webhookId); broadcast(event); starterRoutineWake?.emitted(event); },
   botState: unattendedDispatchState,
   enqueue: (input) => { const capped = usageCapGate.refusal(input.botId, input.byPerson === true, threadLanguage(store.bot(input.botId)?.threadId ?? "")); if (capped) throw Object.assign(new Error(capped), { status: 429, code: USAGE_CAP_CODE }); return routines!.enqueueWebhook(input); },
   findRun: (webhookId, deliveryId) => routines!.webhookRunReceipt(webhookId, deliveryId),
@@ -9431,7 +9469,7 @@ const webhookIngressStatus = () => ({
   baseUrl: webhookIngress?.baseUrl ?? `http://127.0.0.1:${WEBHOOK_PORT}`,
   ...(webhookIngressError ? { error: webhookIngressError } : {}),
 });
-ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
+ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)), grant: (auth, id, enabled) => grantAutomationForSession(auth, "webhook", id, enabled), revoke: (id) => personalAutomationGrants.revokeAutomation("webhook", id) }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
 
 const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0;
@@ -10209,10 +10247,12 @@ async function runClaimedGroupMemberTurn(
     turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
     runningTurnEngines.set(threadId, instance);
     const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
-    const personal = instance.personalBroker ? { person: actingPeople.requester(threadId, internalGeneration) ?? "", threadId, generation: internalGeneration } : undefined;
-    if (instance.personalBroker) {
-      if (!personal?.person) throw Object.assign(new Error("Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed."), { status: 409 });
-      liveEntraPrincipal(sessions, personal.person);
+    const personal = instance.personalBroker ? personalContextForDispatch(threadId, internalGeneration, orchestration?.coordination?.id ?? orchestration?.roomHandoffId) : undefined;
+    if (instance.personalBroker && personal) {
+      if (personal.kind !== "automation") {
+        if (!personal.person) throw Object.assign(new Error("Personal LiteLLM requires an interactive signed-in person or an explicit automation grant."), { status: 409 });
+        liveEntraPrincipal(sessions, personal.person);
+      }
     }
     // A private chat reaches a room only through the explicit, disclosed session_search, never automatically.
     const roomRecalled = cardContinuation ? "" : autoRecallPrompt(bot, threadId, resolvedLatestImages.text, { conversations: false, userName });
@@ -12186,7 +12226,7 @@ const taskRoutes = createTaskRoutes({
   revokeInternalCapabilitiesForThread,
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
-}); ROUTES.push(taskRoutes); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, references: attachmentReferences, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { logins.forgetPerson(person); githubSignIn.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: async (email) => (await forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access))).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "MausBot Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
+}); ROUTES.push(taskRoutes); const leaveTeam = CLOUD_TEAM ? createTeamMemberLeft({ dataDir: DATA_DIR, store, openedBy: (person) => threadStarters.threadsOf(person, 50_000), privateTo: teamHost.privateTo, sharesLeft: conversationSharing.personLeft, revokeSessions: (email) => sessions.revokeMember(email), busy: threadBusy, stop: (botId, threadId) => interruptDirectThread(botId, threadId, "The person left the team"), deleteTasks: taskRoutes.deleteTasks, stopBot: (botId) => memberOwnBot.stopWork(botId, "The person left the team"), deleteBot: memberOwnBot.remove, references: attachmentReferences, deleteAttachments: (names) => deleteAttachments(names.map((name) => join(ATTACHMENTS_DIR, name))), eraseBrowsers: eraseAudienceBrowsers, forgetConnections: (person) => { connectionHealth.forgetPerson(person); personRooms.reads?.forgetPerson(person); return teamConnections.forgetPerson(person); }, forgetSecrets: (person) => { personalAutomationGrants.revokePerson(person); logins.forgetPerson(person); githubSignIn.forgetPerson(person); }, ...teamRoutines.leaving, forgetOnBots: async (email) => (await forgetMember(store, email, (bot, access) => writeAccess({ store, publicGroupState, broadcast, audienceChanged }, bot, access))).length, ownerOf: (botId) => { const bot = store.bot(botId); return bot ? botOwner(bot) : null; }, record: (row) => appendAdminAction(DATA_DIR, { ...row, actor: { kind: "session", sessionId: "", label: "MausBot Cloud" } }) }) : null; const teamSlack = createTeamSlackHost({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, ...(personalSlackMessages ? { messages: personalSlackMessages } : {}), owner: (auth) => (cloudOwnerSession(auth) ? CLOUD_OWNER_KEY : null), store, visibleFor: (auth) => visibleTo(viewerFor(auth)), sender: messageSender, trigger: usageTriggerFor, actor: runActor, audienceOf: teamHost.audienceOf, starters: threadStarters, shareFromSlack: (threadId, person) => void conversationShares.share(threadId, person, "team", Date.now(), "slack"), discard: (botId, threadId) => void taskRoutes.deleteTasks(botId, [threadId]), send: (input) => acceptDirectSend(input), busy: threadBusy, handedOn: directRootPending, request: (threadId) => directRequestOwners.get(threadId), stopRefusal: (threadId, by) => runOwners.stopRefusal(threadId, by), removeRefusal: (threadId, sender, by) => runOwners.removeRefusal(threadId, sender, by), stopThread: stopThreadForPerson, language: personLanguages.forLine }); ROUTES.push(createTeamSlackRoutes({ host: teamSlack }));
 ROUTES.push(createTeamRoutes({
   store,
   authorName: (auth) => CLOUD_TEAM ? (auth.kind === "session" ? teamHost.memberProfile(auth.session).name || undefined : undefined) : cfg.profile?.name?.trim(),
@@ -13225,6 +13265,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           } catch (error) {
             return json(res, error instanceof WebhookRequestError ? error.status : (error as { status?: number }).status ?? 400, { error: error instanceof Error ? error.message : String(error) });
           }
+          if (applied.resultId) {
+            const enabled = (request.operation as { enabled?: unknown }).enabled;
+            if (enabled === false || (applied.action === "update" && (request.operation as { forBot?: unknown }).forBot)) personalAutomationGrants.revokeAutomation("webhook", applied.resultId);
+            else grantAutomationForInternal(fromThreadId, internalCapability.generation, "webhook", applied.resultId, enabled === true);
+          }
           appendDecision(DATA_DIR, { threadId: fromThreadId, requestId: applied.requestId, botId: from.id, botName: from.name,
             tool: applied.action === "create" ? "create_trigger" : "manage_trigger", summary: applied.summary, decision: "auto-approved", source: "routine" });
           const hookOwner = store.bot(forBot?.botId ?? from.id);
@@ -13248,6 +13293,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const proposedCard = store.messagesFor(fromThreadId).find((message) => message.id === proposed.messageId)?.card;
           // Applied at once: in the owner's proven conversation the routine is theirs; elsewhere it runs at that conversation's level (ownersLevel: only the owner spoke, whatever bots posted).
         const applied = CLOUD_HOME && proposed.state === "applied" && "result" in proposed ? proposed.result : undefined;
+        const grantedApplied = proposed.state === "applied" && "result" in proposed ? proposed.result : undefined;
+        if (grantedApplied?.resultId) {
+          const enabled = (proposedInput as { enabled?: unknown }).enabled;
+          if (enabled === false || (grantedApplied.action === "update" && proposedInput.forBot)) personalAutomationGrants.revokeAutomation("routine", grantedApplied.resultId);
+          else grantAutomationForInternal(fromThreadId, internalCapability.generation, "routine", grantedApplied.resultId, enabled === true);
+        }
         if (applied?.resultId && ownersTurn) cloudOwnerApplied(applied.action, applied.resultId, wasOwners);
         else if (applied?.resultId && (applied.action === "create" || applied.action === "update")) {
           cloudRoutineAuthors?.forget(applied.resultId);
@@ -14464,6 +14515,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const refused = routineBodyRefusal(body); if (refused) return json(res, refused.status, { error: refused.error });
       const writer = auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY;
       const routine = await withRoutineWriter(writer, () => routines!.create(teamRoutines.justMe(auth, body)));
+      grantAutomationForSession(auth, "routine", routine.id, Boolean(body && typeof body === "object" && (body as { enabled?: unknown }).enabled === true));
       if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
       cloudRoutineAuthors?.wrote(routine.id, writer);
       if (ownerOrAdmin(auth)) phones.routineAuthors?.record(routine.id, routine);
@@ -14495,6 +14547,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         : auth.kind === "session" && (!cloudOwnerSession(auth) || (CLOUD_TEAM && previous === CLOUD_OUTSIDE_KEY)) ? actorKey(auth)
           : previous && !cloudOwnerPerson(previous) ? previous : CLOUD_NOBODY_KEY;
       const routine = await withRoutineWriter(writer, () => routines!.update(routineMatch![1], teamRoutines.justMe(auth, body, routineMatch![1])));
+      if (routine && body && typeof body === "object" && ((body as { enabled?: unknown }).enabled === false || (typeof (body as { botId?: unknown }).botId === "string" && (body as { botId?: unknown }).botId !== routine.botId))) personalAutomationGrants.revokeAutomation("routine", routine.id);
+      else if (routine) grantAutomationForSession(auth, "routine", routine.id, Boolean(body && typeof body === "object" && (body as { enabled?: unknown }).enabled === true));
       // Anyone else's edit, of any field, makes the routine no longer the owner's until the owner rewrites it; off a Cloud home the same for the desktop owner's phones.
       if (routine) phones.routineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body));
       if (routine && cloudRoutineAuthors) {

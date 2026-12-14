@@ -14,7 +14,7 @@ const REQUEST_QUOTE_MAX = 400;
  * handed it on could itself use their lent computer when it did (server/cloud-lending.ts handedOnForOwner). */
 export const workOriginSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("user"), request: z.string().min(1).max(REQUEST_QUOTE_MAX), person: z.string().regex(/^p_[\w-]{22}$/).optional(), lends: z.literal(true).optional() }),
-  z.object({ kind: z.literal("outside") }),
+  z.object({ kind: z.literal("outside"), personalGrantId: z.string().regex(/^(?:routine|webhook):[\w-]+$/).optional() }),
 ]);
 export type WorkOrigin = z.infer<typeof workOriginSchema>;
 export const OUTSIDE: WorkOrigin = { kind: "outside" };

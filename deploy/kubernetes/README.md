@@ -47,6 +47,7 @@ helm install my-omb ./deploy/kubernetes \
 | `entraOidc.clientId` | `""` | Entra application (client) ID; required when enabled |
 | `entraOidc.clientSecretName` | `""` | External Opaque Secret with exactly the client key and certificate keys; required when enabled |
 | `emailOtp.enabled` | `true` | Email OTP setting; must be `false` when Entra OIDC is enabled |
+| `personalLiteLLM.automationEnabled` | `false` | Allow only explicitly granted routine/webhook personal credential resolution offline |
 | `wonderworkBroker.enabled` | `false` | Enable WonderWork broker environment in the harness |
 | `wonderworkBroker.url` | `""` | WonderWork origin; required when enabled and must be exactly `http://wonderwork:8000` |
 | `wonderworkBroker.serviceSecretName` | `""` | Existing Secret containing the MausBot service credential; required when enabled |
