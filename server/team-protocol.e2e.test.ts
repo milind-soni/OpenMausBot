@@ -92,7 +92,8 @@ beforeAll(async () => {
     ] },
     [sales.id]: { script: [
       { key: "L-PULLS", match: ["Pull the Q3 numbers"], reply: FORGED_BY_SALES },
-      { key: "L-ASKS", match: ["REGION-JOB"], reply: "NEEDS INPUT: Which region should I use?" },
+      // Publishing waits on the person below Full access: a question Support could decide itself would go to Support instead.
+      { key: "L-ASKS", match: ["REGION-JOB"], reply: "NEEDS INPUT: Which region should I publish the price list for?" },
       { key: "L-RELAYED-YES", match: ["yes"], reply: "A relayed yes, read as information." },
     ] },
   }));

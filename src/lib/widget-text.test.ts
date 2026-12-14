@@ -31,7 +31,7 @@ describe("a server card in the person's language", () => {
     const brief = createBrief({
       store, dataDir: mkdtempSync(join(DATA_DIR, "brief-i18n-")), now: () => at, hosted: false, watching: () => true, mainThread: () => chief.threadId,
       threadBusy: () => false, notify: () => {}, runs: () => [], needsYou: () => [], engineName: () => "Claude",
-      hostTimeZone: () => "UTC", language: () => "en", session: () => null, address: () => undefined,
+      hostTimeZone: () => "UTC", language: () => "en", session: () => null, address: () => undefined, addressOf: () => undefined,
       failRun: () => {}, keep: () => {}, items: () => null, ideas: () => ({ ideas: [idea], conversations: count }),
     });
     await brief.active("desktop", "UTC", "en");

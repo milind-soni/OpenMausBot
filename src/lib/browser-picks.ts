@@ -2,7 +2,7 @@
 // the page's own picks.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Attachment } from "./composer-attachments";
-import { draftAttachmentNames, hasDraftComposer, offerDraftFiles, useDraftFileOffers } from "./drafts";
+import { draftAttachmentNames, hasDraftComposer, removeDraftPicture, changeDraftAttachmentPending, offerDraftFiles, useDraftFileOffers } from "./drafts";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
@@ -65,7 +65,10 @@ export function setBrowserPickNote(threadId: string, id: string, note: string): 
 export function removeBrowserPick(threadId: string, id: string): BrowserPickChip | null {
   const list = picks[threadId];
   const removed = list?.find((pick) => pick.id === id) ?? null;
-  if (removed) set({ ...picks, [threadId]: list!.filter((pick) => pick.id !== id) });
+  if (removed) {
+    for (const [captureId, taken] of takenCaptures) if (taken.chip === id) finishCapture(captureId);
+    set({ ...picks, [threadId]: list!.filter((pick) => pick.id !== id) });
+  }
   return removed;
 }
 
@@ -145,6 +148,14 @@ interface CaptureTarget {
 const captureTargets: CaptureTarget[] = [];
 /** A taken capture's chip, by the capture's number, until its picture arrives or the input takes it after all. */
 const takenCaptures = new Map<number, { target: CaptureTarget; chip: string; name: string }>();
+const captureWaits = new Map<number, { draftId: string; timer: ReturnType<typeof setTimeout> }>();
+function finishCapture(id: number) {
+  const waiting = captureWaits.get(id);
+  if (!waiting) return;
+  clearTimeout(waiting.timer);
+  captureWaits.delete(id);
+  changeDraftAttachmentPending(waiting.draftId, false);
+}
 let stopCaptures: (() => void) | null = null;
 
 const chipElement = (id: string) => (typeof document === "undefined" ? null : document.querySelector(`[data-pick-id="${CSS.escape(id)}"]`));
@@ -166,7 +177,13 @@ export async function takeCapture(view: PointCaptureView): Promise<boolean> {
   const target = [...captureTargets].reverse().find((each) => hasDraftComposer(each.draftId));
   if (!target) return false;
   const same = browserPicksFor(target.threadId).find((each) => each.kind === "screen" && sameScreenPick(each, view.pick));
-  if (same) return chipShown(same.id);
+  if (same) {
+    if (!chipShown(same.id)) return false;
+    if (same.picture) removeDraftPicture(target.draftId, same.picture);
+    removeBrowserPick(target.threadId, same.id);
+    for (const [id, taken] of takenCaptures) if (taken.chip === same.id) { finishCapture(id); takenCaptures.delete(id); }
+    for (const [id, spoken] of spokenChips) if (spoken.chip === same.id) spokenChips.delete(id);
+  }
   const name = pictureName({ id: view.id, app: `${view.app ?? ""}-${randomUuid().slice(0, 6)}` });
   const chip = addBrowserPick(target.threadId, { ...view.pick, picture: name });
   if (!chip) return false;
@@ -177,6 +194,9 @@ export async function takeCapture(view: PointCaptureView): Promise<boolean> {
     return false;
   }
   takenCaptures.set(view.id, { target, chip: chip.id, name });
+  changeDraftAttachmentPending(target.draftId, true);
+  captureWaits.set(view.id, { draftId: target.draftId, timer: setTimeout(() => finishCapture(view.id), 10_000) });
+  for (const old of [...takenCaptures.keys()].slice(0, -32)) { finishCapture(old); takenCaptures.delete(old); }
   spokenChips.set(view.id, { threadId: target.threadId, chip: chip.id });
   for (const old of [...spokenChips.keys()].slice(0, -32)) spokenChips.delete(old);
   return true;
@@ -198,9 +218,11 @@ export function takeCaptureWords({ id, said }: PointWordsView): void {
  * alone: a send names only the pictures the message carries. */
 export async function takeCapturePicture(picture: PointPictureView): Promise<void> {
   const taken = takenCaptures.get(picture.id);
-  takenCaptures.delete(picture.id);
-  if (!taken || !("bytes" in picture) || !browserPicksFor(taken.target.threadId).some((each) => each.id === taken.chip)) return;
-  await offerDraftFiles(taken.target.draftId, [new File([new Uint8Array(picture.bytes)], taken.name, { type: "image/jpeg" })]);
+
+  try {
+    if (!taken || !("bytes" in picture) || !browserPicksFor(taken.target.threadId).some(each => each.id === taken.chip)) return;
+    await offerDraftFiles(taken.target.draftId, [new File([new Uint8Array(picture.bytes)], taken.name, { type: "image/jpeg" })]);
+  } finally { finishCapture(picture.id); }
 }
 
 function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
@@ -210,7 +232,12 @@ function heardCapture(message: PointMainMessage): boolean | Promise<boolean> {
   else {
     const taken = takenCaptures.get(message.value.id);
     takenCaptures.delete(message.value.id);
-    if (taken) removeBrowserPick(taken.target.threadId, taken.chip);
+    finishCapture(message.value.id);
+    spokenChips.delete(message.value.id);
+    if (taken) {
+      removeBrowserPick(taken.target.threadId, taken.chip);
+      removeDraftPicture(taken.target.draftId, taken.name);
+    }
   }
   return false;
 }
@@ -225,6 +252,7 @@ export function usePointCaptureIntake(draftId: string, threadId: string): void {
     stopCaptures ??= bridge(heardCapture);
     return () => {
       captureTargets.splice(captureTargets.indexOf(target), 1);
+      for (const [id, taken] of takenCaptures) if (taken.target === target) { finishCapture(id); takenCaptures.delete(id); spokenChips.delete(id); }
       if (captureTargets.length) return;
       stopCaptures?.();
       stopCaptures = null;

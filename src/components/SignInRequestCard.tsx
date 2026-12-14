@@ -2,21 +2,16 @@ import { useState } from "react";
 import { Check, Hand, KeyRound, Loader2, LockKeyhole, LogIn, RefreshCw, X } from "lucide-react";
 
 import type { ComputerHelpRef } from "../../shared/wire";
-import { browserMatesOf } from "../../shared/browser-mates";
 import { isHandoff, signInOutcome } from "../../shared/sign-in-request";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { cardSaveTarget, saveLoginFromCard } from "@/lib/logins";
 import { answerSignIn, signInHostIsHere } from "@/lib/sign-in";
 import type { Bot, Message } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch } from "@/state/store-select";
 import { ASK_CHIP, ASK_CHIP_IDLE, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
+import { CardLoginSave, canSaveCardLogin } from "./CardLoginSave";
 import { HandoffCard } from "./HandoffCard";
-import { LoginForm } from "./LoginForm";
 import { VaultChoices } from "./VaultChoices";
-
-// Security: a saved login is encrypted on the server and filled by fill_login; neither the bot nor any screen ever gets
-// it back.
 
 const WHERE = {
   browser: "signIn.where.browser",
@@ -42,31 +37,17 @@ export function SignInRequestCard(props: CardProps) {
   return isHandoff(props.message.signIn) ? <HandoffCard {...props} /> : <SiteSignInCard {...props} />;
 }
 
-const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
-
 export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true, onSettled }: CardProps) {
   const dispatch = useStoreDispatch();
   const card = message.signIn!;
-  // A login saved here is kept to every bot this browser signs in (server/bot-logins.ts cardBots).
-  const mates = useStoreSelector((state) => browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []), sameStrings);
   const [pending, setPending] = useState<"done" | "cancel" | null>(null);
   const [explained, setExplained] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [target, setTarget] = useState<{ site: string; signInHost?: string } | null>(null);
-  const [alsoThere, setAlsoThere] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? card.error;
   const outcome = signInOutcome(card);
   const ref = { botId, threadId, messageId: message.id, place: card.place };
   const here = signInHostIsHere();
-
-  // A sign-in page on another site is added only when the person ticks it, seeing its host named.
-  const startSaving = () => {
-    setSaving(true);
-    setAlsoThere(false);
-    setTarget(null);
-    cardSaveTarget(ref).then(setTarget, () => setTarget(null));
-  };
 
   const answer = async (choice: "done" | "cancel") => {
     if (pending) return;
@@ -131,10 +112,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
     if (card.place === "local") setExplained(true);
     else dispatch({ type: "openSignIn", botId, messageId: message.id, url: card.url, site: card.site, place: card.place });
   };
-  // fill_login reaches only the built-in browser (and My Chrome); a desktop paired to another host relays no passwords.
-  const canSave = card.place === "browser" && window.ogb?.remoteClient?.active !== true;
-  let pageHost = card.site;
-  try { pageHost = new URL(card.url).hostname; } catch {}
+  const canSave = canSaveCardLogin(card.place);
   return (
     <AskCard
       stays={stays}
@@ -151,7 +129,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
           {t("signIn.open")}
         </button>
         {canSave && (
-          <button type="button" onClick={startSaving} disabled={pending !== null} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
+          <button type="button" onClick={() => setSaving(true)} disabled={pending !== null} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
             <KeyRound size={14} />
             {t("signIn.saveLogin")}
           </button>
@@ -170,25 +148,8 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
       )}
       {canSave && !saving && <div className="mt-2.5"><VaultChoices kind="login" botId={botId} botName={botName} threadId={threadId} messageId={message.id} onUsed={onSettled} /></div>}
       {saving ? (
-        <div className="mt-2.5" data-testid="sign-in-save">
-          <p className="mb-2 text-[13px] leading-snug text-ink-secondary">{mates.length
-            ? t("signIn.save.noteShared", { name: botName, site: target?.site ?? pageHost, bots: mates.join(", ") })
-            : t("signIn.save.note", { name: botName, site: target?.site ?? pageHost })}</p>
-          <LoginForm submitLabel={t("signIn.save.submit")} autoFocus onCancel={() => setSaving(false)}
-            onSubmit={async (fields) => {
-              await saveLoginFromCard({ botId, threadId, messageId: message.id }, fields, alsoThere ? target?.signInHost : undefined);
-              setSaving(false);
-              onSettled?.();
-              returnFocusToComposer();
-            }}>
-            {target?.signInHost && (
-              <label className="flex items-start gap-2 text-[13px] leading-snug text-ink" data-testid="sign-in-save-elsewhere">
-                <input type="checkbox" name="signInHost" className="mt-[2px]" checked={alsoThere} onChange={(event) => setAlsoThere(event.target.checked)} />
-                <span dir="auto">{t("signIn.save.elsewhere", { host: target.signInHost })}</span>
-              </label>
-            )}
-          </LoginForm>
-        </div>
+        <CardLoginSave botId={botId} botName={botName} threadId={threadId} messageId={message.id} url={card.url} site={card.site}
+          onClose={() => setSaving(false)} onSaved={onSettled} />
       ) : <p className="mt-2 text-[13px] leading-snug text-ink-secondary">{t(where, { name: botName })}</p>}
       {explained && (
         <p role="note" className="mt-1.5 text-[13px] leading-snug text-ink">{t(here ? "signIn.local.explain" : "signIn.local.explainHost", { name: botName })}</p>

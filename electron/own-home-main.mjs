@@ -144,8 +144,14 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     return { origin: picked.origin, account: `own:${picked.environmentId}`, machine: picked.origin, ready: true, moves: true, paid: false, name: picked.name,
       ended: !placeOf(picked) };
   };
+  async function unfreeze(options) {
+    const got = await local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined);
+    if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
+  }
   const home = createOneHome({
-    journal,
+    // A move's journal belongs to a chosen server. Once Use this computer instead let the server go, a run still in flight
+    // can't write one back.
+    journal: { read: () => journal.read(), write: (value) => { if (value === null || chosen()) journal.write(value); } },
     cloud: target,
     send: {
       move(options) {
@@ -157,10 +163,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     local: {
       ...local,
       freeze: async (origin) => freezeAnswer(await local.call("POST", "/api/move/freeze", { cloud: origin, place: chosen()?.name })),
-      async unfreeze(options) {
-        const got = await local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined);
-        if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
-      },
+      unfreeze,
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
     },
     session: () => openServerSession(chosen(), fetchImpl, t),
@@ -210,13 +213,26 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
   // Home in a profile (one-home-stayed.mjs) counts too: its frozen copy is no copy to move from.
   const cloudMoving = () => { const kept = parseJournal(cloudJournal()); return Boolean(kept) && (kept.phase !== "back" || typeof kept.profile === "string"); };
   let retry = null;
+  /** A move's journal with no server chosen, while this computer's own copy is open, is what Use this computer instead
+   * left behind when its journal write failed. It is let go of, so no move counts as under way. A frozen copy keeps its
+   * journal. */
+  async function letGoOfLeftover() {
+    if (chosen() || !moving() || home.busy()) return;
+    const open = await local.json("/api/move/freeze").then((said) => said?.frozen !== true, () => false);
+    if (!open || chosen() || !moving() || home.busy()) return;
+    journal.write(null);
+    log("own home: let go of a move's journal left without its server");
+    onChange();
+  }
   /** Goes on with the move; a choice whose server was forgotten here before anything ran there is let go of, and one whose
    * move could not begin yet begins once it can. */
   async function kick() {
     if (retry) { clearTimeout(retry); retry = null; }
+    await letGoOfLeftover();
     await home.kick();
     const picked = chosen();
-    if (!picked || moving()) return;
+    if (!picked) return void await letGoOfLeftover();
+    if (moving()) return;
     if (!placeOf(picked)) { choice.write(null); onChange(); return; }
     retry = setTimeout(() => { retry = null; void kick().catch((error) => log(`own home: ${error?.message ?? error}`)); }, START_RETRY_MS);
     retry.unref?.();
@@ -268,10 +284,27 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       if (!who?.signedIn) throw new Error(t("native.home.signedOut", { name: place.name }));
       if (!who.own) throw new Error(t("native.home.personalServerOnly", { name: place.name }));
       if (!who.takesMove || !who.environmentId) throw new Error(t("native.home.updateServer", { name: place.name }));
+      if (home.busy()) await home.kick();
+      if (moving() || chosen()) throw new Error(t("native.home.alreadyMoving"));
       choice.write({ v: 1, id: place.id, origin: place.origin, environmentId: who.environmentId, name: place.name, at: now() });
       onChange();
       void kick().catch((error) => log(`own home: ${error?.message ?? error}`));
       return { started: true };
+    },
+    /** The person chose, on this computer's screen while home is the chosen server, to use this computer instead: its own
+     * copy opens as it was at the move, with every automation off (they may still run on that server), and the choice is
+     * let go of, so "Make … my home" is offered again. What was done on that server since stays there. Refused while a
+     * move or send is under way, or home is not that server; nothing changes when the copy can't open. */
+    async useHere() {
+      if (!home.away() || home.busy()) return false;
+      await unfreeze({ automations: "off" });
+      if (retry) { clearTimeout(retry); retry = null; }
+      choice.write(null);
+      journal.write(null);
+      log("own home: this computer's own copy is open again, with every automation off");
+      onChange();
+      void kick().catch((error) => log(`own home: ${error?.message ?? error}`));
+      return true;
     },
     close() { if (retry) clearTimeout(retry); retry = null; home.close(); },
     journal: () => journal.read(),

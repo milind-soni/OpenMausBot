@@ -1,9 +1,11 @@
 // OpenCode over ACP; Zen, Go, OpenRouter and local providers are models it discovers, not separate drivers.
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 
 import { ATTACHMENTS_DIR } from "../../attachments.ts";
+import { instanceEnvNames } from "../../bot-box/env.ts";
 import { cloudHomeConfigured } from "../../cloud-home.ts";
 import { DATA_DIR, OPENCODE_PROVIDER_ENV } from "../../config.ts";
 import { hostedWorkspaceConfigured } from "../../enterprise.ts";
@@ -26,7 +28,7 @@ import {
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
-import { unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
+import { forgetStartupModelCache, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
@@ -54,14 +56,59 @@ export const OPENCODE_STEER: AcpRequestSteer = {
 
 const NO_MODELS: ModelCatalog = { default: "", options: [] };
 
-const lastSuccessfulCatalog = new Map<string, ModelCatalog>();
-const catalogRevisions = new Map<string, number>();
 const catalogPrices = new WeakMap<ModelCatalog, Pick<ParsedModels, "free" | "paid">>();
 
 const DISCOVERY_PROBE_TTL_MS = 30_000;
 /** How long a listing OpenCode 2 runs stays open for its own catalog refresh to land (2.2.5 fetched 11 MB in 4 s). */
 const SELF_REFRESH_SETTLE_MS = 10_000;
-const discoveryProbeCache = new Map<string, { expiresAt: number; result: Promise<boolean> }>();
+
+type OpenCodeEnv = Record<string, string | undefined>;
+interface DiscoveryContext {
+  key: string;
+  superseded: boolean;
+  cache: DiscoveryCache;
+}
+interface DiscoveryCache {
+  lastSuccessfulCatalog?: ModelCatalog;
+  catalogRevision: number;
+  probe?: { expiresAt: number; result: Promise<boolean> };
+}
+
+const discoveryContexts = new Map<string, DiscoveryContext>();
+const preparedContexts = new WeakMap<OpenCodeEnv, { context: DiscoveryContext; cache: DiscoveryCache; config?: string }>();
+
+function discoveryContext(env: OpenCodeEnv, cli: string, allowEnv: readonly string[], instanceId?: string, active?: DiscoveryContext): DiscoveryContext {
+  // OpenCode configs can reference arbitrary {env:NAME} values, including credentials.
+  const entries = Object.keys(env).filter((name) => {
+    // Claude Agent SDK 0.3.321 sets these process-wide on first use, even while other engines are starting.
+    if (instanceId !== undefined && (name === "CLAUDE_AGENT_SDK_VERSION" || name === "NoDefaultCurrentDirectoryInExePath") && !allowEnv.includes(name)) return false;
+    return env[name] !== undefined;
+  }).sort().map((name) => [name, env[name]]);
+  const identity = [instanceId, cli, opencodeConfigDir(env), storedAuthPaths(env), storedGoLogin(env), entries, [...new Set(allowEnv)].sort()];
+  const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  const owner = instanceId === undefined ? key : `instance:${instanceId}`;
+  const existing = discoveryContexts.get(owner);
+  if (existing?.key === key && (instanceId === undefined || existing === active)) return existing;
+  const cache: DiscoveryCache = { catalogRevision: 0 };
+  if (existing && instanceId !== undefined) {
+    existing.superseded = true;
+    if (existing.key !== key) forgetStartupModelCache(instanceId);
+    else {
+      cache.lastSuccessfulCatalog = existing.cache.lastSuccessfulCatalog;
+      cache.catalogRevision = existing.cache.catalogRevision;
+    }
+  }
+  const context = { key, superseded: false, cache };
+  discoveryContexts.set(owner, context);
+  return context;
+}
+
+function discoveryState(env: OpenCodeEnv, cli: string, allowEnv: readonly string[]) {
+  const prepared = preparedContexts.get(env);
+  if (prepared) return prepared;
+  const context = discoveryContext(env, cli, allowEnv);
+  return { context, cache: context.cache };
+}
 
 export type OpenCodeCatalogLoader = (
   environment: Record<string, string | undefined>,
@@ -239,8 +286,7 @@ function withEfforts(
   return efforts.length ? { ...rest, variants: efforts } : rest;
 }
 
-/** Whether a Go login is still on file: the `opencode-go` entry of `auth.json` (or `OPENCODE_AUTH_CONTENT`). */
-function storedGoLogin(env: Record<string, string | undefined>): boolean {
+function storedGoLogin(env: OpenCodeEnv) {
   const texts = [env.OPENCODE_AUTH_CONTENT?.trim()];
   for (const path of storedAuthPaths(env)) {
     try { texts.push(readFileSync(path, "utf8")); } catch {}
@@ -251,10 +297,10 @@ function storedGoLogin(env: Record<string, string | undefined>): boolean {
       const entry = (JSON.parse(raw) as Record<string, unknown>)["opencode-go"];
       const record = entry && typeof entry === "object" && !Array.isArray(entry)
         ? entry as { key?: unknown; access?: unknown; refresh?: unknown } : undefined;
-      if (record && (record.key || record.access || record.refresh)) return true;
+      if (record && (record.key || record.access || record.refresh)) return [record.key, record.access, record.refresh];
     } catch {}
   }
-  return false;
+  return null;
 }
 
 /** A partial listing (OpenCode 2's shared background service can answer before its catalog refetch has reached the
@@ -284,6 +330,8 @@ export async function discoverOpenCodeModels(
   options: { refresh?: boolean; settleMs?: number; allowEnv?: readonly string[] } = {},
 ): Promise<ModelCatalog> {
   const allowEnv = options.allowEnv ?? [];
+  const { context, cache } = discoveryState(environment, cli, allowEnv);
+  if (context.superseded || context.cache !== cache) return NO_MODELS;
   const settleMs = options.refresh && !await refreshOpenCodeModelCache(cli, environment, allowEnv)
     ? options.settleMs ?? SELF_REFRESH_SETTLE_MS
     : 0;
@@ -312,22 +360,19 @@ export async function discoverOpenCodeModels(
   } else if (metadata?.options.length) {
     catalog = pricedCatalog(metadata.options, metadata);
   }
-  if (!catalog) {
-    const previous = lastSuccessfulCatalog.get(cli);
-    return previous ? { ...previous } : NO_MODELS;
-  }
-  const previous = lastSuccessfulCatalog.get(cli);
+  if (context.superseded || context.cache !== cache) return NO_MODELS;
+  const previous = cache.lastSuccessfulCatalog;
+  if (!catalog) return previous ? { ...previous } : NO_MODELS;
   if (previous) catalog = withHeldGoModels(catalog, previous, environment);
-  if (options.refresh && !sameModelIds(previous, catalog)) {
-    catalogRevisions.set(cli, (catalogRevisions.get(cli) ?? 0) + 1);
-  }
-  lastSuccessfulCatalog.set(cli, catalog);
+  if (options.refresh && !sameModelIds(previous, catalog)) cache.catalogRevision++;
+  cache.lastSuccessfulCatalog = catalog;
   return catalog;
 }
 
 /** A running `opencode acp` keeps the catalog it started with, so a refresh that changed it needs a fresh process. */
-export function openCodeSpawnFingerprint(env: Record<string, string | undefined>, cli: string): string {
-  return `${openCodeLoginsFingerprint(env)}#${catalogRevisions.get(cli) ?? 0}`;
+export function openCodeSpawnFingerprint(env: OpenCodeEnv, cli: string, allowEnv: readonly string[] = []): string {
+  const { context, cache } = discoveryState(env, cli, allowEnv);
+  return `${openCodeLoginsFingerprint(env)}#${context.key}#${cache.catalogRevision}`;
 }
 
 /** Whether this OpenCode offers any model; Zen's free models need no login. */
@@ -337,25 +382,28 @@ export async function canRunOpenCode(
   discover: OpenCodeCatalogLoader = discoverOpenCodeModels,
   allowEnv: readonly string[] = [],
 ): Promise<boolean> {
-  if (lastSuccessfulCatalog.get(cli)?.options.length) return true;
-  const cached = discoveryProbeCache.get(cli);
+  const { context, cache } = discoveryState(environment, cli, allowEnv);
+  if (context.superseded || context.cache !== cache) return false;
+  if (cache.lastSuccessfulCatalog?.options.length) return true;
+  const cached = cache.probe;
   if (cached && cached.expiresAt > Date.now()) return cached.result;
   const entry = { expiresAt: Number.POSITIVE_INFINITY, result: Promise.resolve(false) };
   entry.result = discover(environment, cli, { allowEnv })
-    .then((catalog) => catalog.options.length > 0, () => false)
+    .then((catalog) => !context.superseded && context.cache === cache && catalog.options.length > 0, () => false)
     .finally(() => {
       entry.expiresAt = Date.now() + DISCOVERY_PROBE_TTL_MS;
     });
-  discoveryProbeCache.set(cli, entry);
+  cache.probe = entry;
   return entry.result;
 }
 
 export function resetOpenCodeModelCache() {
   forgetDiscoveryDirectory();
   resetLiveModelLists();
-  lastSuccessfulCatalog.clear();
-  catalogRevisions.clear();
-  discoveryProbeCache.clear();
+  for (const [owner, context] of discoveryContexts) {
+    context.cache = { catalogRevision: 0 };
+    if (context.superseded || !owner.startsWith("instance:")) discoveryContexts.delete(owner);
+  }
 }
 
 export const resetOpenCodeGoModelCache = resetOpenCodeModelCache;
@@ -707,16 +755,20 @@ const support = (
   loadCatalog: OpenCodeCatalogLoader,
   ownAccess = new Map<string, boolean>(),
   sources: OpenCodeModelSources = {},
-): AcpSupport => {
+): AcpSupport & { disposeCatalog(): void } => {
+  let activeContext: DiscoveryContext | undefined;
+  const currentCache = () => activeContext?.superseded ? undefined : activeContext?.cache;
   let priceCatalog: ModelCatalog | undefined;
   let generation = 0;
   const discover: OpenCodeCatalogLoader = async (...args) => {
     const started = generation;
+    const cache = currentCache();
     const catalog = await loadCatalog(...args);
-    if (started === generation) priceCatalog = catalog;
+    if (started === generation && cache === currentCache()) priceCatalog = catalog;
     return catalog;
   };
   return {
+    disposeCatalog() { if (activeContext) activeContext.superseded = true; },
     driverKind: "opencodeGo",
     displayName: "OpenCode",
     models: NO_MODELS,
@@ -756,13 +808,22 @@ const support = (
     resolveTurnModel: (model, env, catalog) => model ? declareTypedOpenCodeModel(env, model, catalog.options) ?? ensureOpenCodeInjectModel(model, env) : model,
     transformEnv: (env, config, instanceId, instanceEnvironment) => {
       withholdProviderKeysWhenManaged(env, config, instanceId, instanceEnvironment);
-      declareLiveOpenCodeModels(env, sources.liveLists);
       applyStandaloneSpawnEnv(OPENCODE_STANDALONE, env, config.cli);
+      const context = activeContext?.superseded ? activeContext
+        : discoveryContext(env, config.cli, instanceEnvNames(instanceEnvironment, env), instanceId, activeContext);
+      if (activeContext !== context) {
+        activeContext = context;
+        generation++;
+        priceCatalog = undefined;
+      }
+      preparedContexts.set(env, { context, cache: context.cache, config: env.OPENCODE_CONFIG_CONTENT });
+      declareLiveOpenCodeModels(env, sources.liveLists);
       // OpenCode 2.3.1+ reads CLAUDE.md, and ~/.claude/CLAUDE.md, where no AGENTS.md is found: the person's own Claude
       // Code instructions are not a bot's. Only those: OPENCODE_DISABLE_CLAUDE_CODE would also drop the .claude/skills
       // folders the app places bots' skills in.
       env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT = "1";
     },
+    modelCatalogContext: (env) => preparedContexts.get(env)!.context,
     spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),
     applyTurnEnv: (env, { fullAuto, botId, cwd }) => {
       if (openMausOwnsWorkingFolder(cwd)) env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
@@ -787,7 +848,7 @@ const support = (
     },
     classifyError: classifyOpenCodeError,
     promptUnreachedModel: openCodePromptUnreachedModel,
-    limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog),
+    limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog, currentCache()?.lastSuccessfulCatalog),
     describeAccountError: describeOpenCodeAccountError,
     modelConfigMtimeMs: (env) => {
       try {
@@ -798,17 +859,23 @@ const support = (
     },
     resolveModels: async (environment, config, instanceId, fresh, allowEnv) => {
       priceCatalog = undefined;
-      generation++;
+      const started = ++generation;
+      const cache = currentCache();
       let catalog: ModelCatalog | undefined;
       try {
         if (fresh) markOpenCodeCatalogRefreshed(instanceId, (sources.now ?? Date.now)());
-        await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now });
+        const owns = () => cache !== undefined && cache === currentCache() && started === generation;
+        await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now, owns });
+        if (!owns()) return NO_MODELS;
+        environment.OPENCODE_CONFIG_CONTENT = preparedContexts.get(environment)!.config;
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
         return mergeLocalInject(catalog, environment);
       } finally {
-        generation++;
-        priceCatalog = catalog;
+        if (started === generation && cache === currentCache()) {
+          generation++;
+          priceCatalog = catalog;
+        }
       }
     },
     buildPromptText: (turn) => turn.system ? `${turn.system}\n\n${turn.text}` : turn.text,
@@ -838,14 +905,16 @@ const GO_NAMED_LIMIT = /\bGoUsageLimitError\b|\bGo\b.{0,60}\b(?:[Uu]sage|[Ww]eek
  * the failing model names Go, else the failing model's provider's — or one provider's shared free allowance (with the
  * free models that allowance holds). A limit that names no provider, or names one this instance lists no models of,
  * reaches the whole account: there is nothing smaller known to hold. */
-export function openCodeLimitFacts(text: string, model?: string, catalog?: ModelCatalog): { limit: "engine" | "model"; limitModels?: string[] } {
+export function openCodeLimitFacts(
+  text: string, model?: string, catalog?: ModelCatalog, lastSuccessful?: ModelCatalog,
+): { limit: "engine" | "model"; limitModels?: string[] } {
   const failing = model ? (typedOpenCodeModel(model) ?? model) : undefined;
   if (!FREE_MODEL_LIMIT.test(text)) {
     const provider = GO_NAMED_LIMIT.test(text) || failing?.startsWith(OPENCODE_GO_MODEL_PREFIX) ? "opencode-go"
       : failing?.includes("/") ? failing.slice(0, failing.indexOf("/")) : "";
     if (!provider) return { limit: "engine" };
     const prefix = `${provider}/`;
-    const listed = [...lastSuccessfulCatalog.values(), ...(catalog ? [catalog] : [])].flatMap((known) => known.options.map((option) => option.id));
+    const listed = (catalog ?? lastSuccessful)?.options.map((option) => option.id) ?? [];
     const paid = provider === "opencode-go" ? ((catalog && catalogPrices.get(catalog)?.paid) ?? []) : [];
     const models = [...new Set([failing ?? "", ...paid, ...listed].filter((id) => id.startsWith(prefix)))];
     // No model of the named provider is known to hold: the account is held rather than a wrong model guessed.
@@ -892,16 +961,10 @@ export function createOpenCodeDriver(
     ...driver,
     async create(input) {
       const ownAccess = new Map<string, boolean>();
-      let disposed = false;
-      const discover: OpenCodeCatalogLoader = async (...args) => {
-        if (disposed) throw new Error("OpenCode instance is disposed");
-        const catalog = await loadCatalog(...args);
-        if (disposed) throw new Error("OpenCode instance is disposed");
-        return catalog;
-      };
-      const instance = await createAcpDriver(support(discover, ownAccess, schedule)).create(input);
+      const hooks = support(loadCatalog, ownAccess, schedule);
+      const instance = await createAcpDriver(hooks).create(input);
       const dispose = instance.dispose.bind(instance);
-      instance.dispose = async () => { disposed = true; await dispose(); };
+      instance.dispose = async () => { hooks.disposeCatalog(); await dispose(); };
       keepOpenCodeModelsFresh(instance, input.instanceId, schedule);
       const read = instance.snapshot.bind(instance);
       instance.snapshot = async () => {

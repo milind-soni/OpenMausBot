@@ -16,6 +16,9 @@ const SKIN_CHROME = Object.freeze({
   halloween: Object.freeze({ color: "#110d16", symbolColor: "#c2b3cc" }),
   diwali: Object.freeze({ color: "#100d1f", symbolColor: "#cdbfdc" }),
   aurora: Object.freeze({ color: "#0b0c0b", symbolColor: "#b4bab4" }),
+  // Daylight and Midnight in their colours from before the Simple mode pass.
+  "classic-daylight": Object.freeze({ color: "#fcfcfc", symbolColor: "#575757" }),
+  "classic-midnight": Object.freeze({ color: "#121212", symbolColor: "#b5b5b5" }),
 });
 
 const DEFAULT_SKIN = "midnight";

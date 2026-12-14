@@ -66,8 +66,9 @@ export type PointCardMessage =
   /** The input's own mic: the words so far (`partial`), or the last ones. */
   | { kind: "dictation"; value: { text?: string; partial?: boolean } }
   | { kind: "dictation-end"; value: { code?: number; reason?: string } }
-  /** The first use's speech model is downloading: how far, or null once it is in or gone. */
-  | { kind: "voice-ready"; value: { percent: number | null } }
+  /** The first use's speech model is downloading: how far and its size, or null once it is in or gone. */
+  | { kind: "voice-ready"; value: { percent: number | null; megabytes?: number } }
+  | { kind: "voice-error"; value: { reason: "permission" | "download" | "transcription" } }
   | { kind: "picture"; value: PointPictureView }
   | { kind: "access"; value: { screenRecording: boolean; asked: boolean } }
   /** The input closed: the next capture starts afresh. */
@@ -84,6 +85,8 @@ export type PointCapturesBridge = (callback: (message: PointMainMessage) => bool
 /** `window.pointCard`, the input page's own bridge (electron/point-preload.cjs). */
 export interface PointCardBridge {
   listen(callback: (message: PointCardMessage) => void): () => void;
+  /** Captures still needed by the draft or an unfinished send. Only releases IDs up to the last capture received. */
+  retain?(ids: number[], through: number): void;
   close(): void;
   /** The page's size, its shadow included. */
   size(width: number, height: number): void;
@@ -95,5 +98,7 @@ export interface PointCardBridge {
   allowScreen(): void;
   /** The input's mic on or off: it hears with the model in use, else the system's recognizer. */
   dictate(on: boolean): void;
+  /** Stops the default voice-model download while keeping any already downloaded bytes. */
+  cancelVoiceDownload?(): void;
   openInApp(botId: string, threadId: string): void;
 }
