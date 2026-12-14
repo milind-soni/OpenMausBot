@@ -331,9 +331,12 @@ one you run on a local model, unless you keep that bot off the helper (below).
 An engine your organisation does not allow is never used as the helper, and
 on a hosted workspace only a model assigned to it is.
 
-**Keeping one bot off the helper.** Any bot can be switched to never use the
-helper model: send `PATCH /api/bots/<bot id>` with `{ "helperModel": false }`
-(there is no Settings switch for it yet). From its next job on, the helper
+**Keeping one bot off the helper.** On the bot's own installation, owners and
+admins can open the bot's **Settings → Model** in Simple or Advanced mode and
+turn off **Allow a writing helper**. The switch is on by default. The API
+equivalent is `PATCH /api/bots/<bot id>` with `{ "helperModel": false }`.
+This affects future fallback choices, not jobs already running or models
+chosen explicitly. From the bot's next job on, the helper
 writes none of that bot's own jobs: not its compaction summary, not its memory
 upkeep, not its skill review. For those three the bot gets what it would get
 with no helper set.

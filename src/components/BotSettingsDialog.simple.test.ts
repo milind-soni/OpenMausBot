@@ -794,6 +794,21 @@ describe("the Details tab", () => {
     expect(fixture.holdPanel).toHaveBeenCalledOnce();
   });
 
+  it("offers a writing helper in Model only to confirmed admins or owners on this installation", () => {
+    const model = (bot = makeBot()) => opened(bot, "model").html;
+    const label = "Allow a writing helper";
+    for (const allowed of [null, false]) {
+      fixture.ownerOrAdmin = allowed;
+      expect(model()).not.toContain(label);
+    }
+    fixture.ownerOrAdmin = true;
+    expect(model()).toMatch(/aria-label="Allow a writing helper"[^>]*aria-checked="true"/);
+    expect(model(makeBot({ helperModel: false }))).toMatch(/aria-label="Allow a writing helper"[^>]*aria-checked="false"/);
+    expect(model(makeBot({ id: "cloud:scout" }))).not.toContain(label);
+    (window as unknown as { ogb: unknown }).ogb = { remoteClient: { active: true } };
+    expect(model()).not.toContain(label);
+  });
+
   describe("the Model and Reasoning rows, on Bot settings", () => {
     const opus = { instanceId: "claude", model: "claude-opus-5-5" };
     const thread = (modelSelection?: Bot["modelSelection"]) => makeBot({

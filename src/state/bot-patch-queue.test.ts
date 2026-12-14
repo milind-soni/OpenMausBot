@@ -271,6 +271,22 @@ describe("bot patch queue", () => {
     );
   });
 
+  it("keeps a newer writing helper choice while reconciling a rejected save", async () => {
+    const first = deferredBot();
+    const saved = bot({ helperModel: false });
+    const send = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(saved);
+    const onAuthoritative = vi.fn();
+    const queue = createBotPatchQueue({ send, reconcile: async () => bot(), onAuthoritative, onError: vi.fn() });
+    queue.enqueue(saved.id, { helperModel: true }, saved);
+    await vi.advanceTimersByTimeAsync(400);
+    queue.enqueue(saved.id, { helperModel: false }, saved);
+    first.reject(new Error("refused"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAuthoritative).toHaveBeenCalledWith(bot(), { helperModel: false });
+    await queue.flush(saved.id);
+    expect(send.mock.calls[1]?.[1]).toEqual({ helperModel: false });
+  });
+
   it("does not restore a bot whose queued mutation was cancelled for deletion", async () => {
     const request = deferredBot();
     const authoritative = vi.fn();

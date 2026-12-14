@@ -1679,6 +1679,25 @@ describe("VPS alias announcements", () => {
   });
 });
 
+describe("writing helper settings", () => {
+  const bot: Bot = { id: "scout", threadId: "old", name: "Scout", title: "", description: "", notifications: false,
+    color: "green", unread: false, modelSelection: { instanceId: "pi", model: "local" }, messages: [] };
+
+  it.each([false, true])("PATCHes only the writing helper choice (%s)", async helperModel => {
+    const request = vi.fn(async () => ({ bot }));
+    await persistBotUpdate(bot.id, { helperModel }, new AbortController().signal, request);
+    expect(request).toHaveBeenCalledWith("/api/bots/scout", expect.objectContaining({ method: "PATCH", body: JSON.stringify({ helperModel }) }));
+  });
+
+  it.each(["botPatched", "taskSwitched", "botPatchedSwitch"] as const)("restores an omitted writing helper after a refused opt-out via %s", kind => {
+    const edited = reducer({ ...initialState, bots: [bot] }, { type: "updateBot", botId: bot.id, patch: { helperModel: false } });
+    expect(edited.bots[0]?.helperModel).toBe(false);
+    const saved = reducer(edited, { type: kind === "taskSwitched" ? "taskSwitched" : "botPatched",
+      bot: { ...bot, threadId: kind === "botPatchedSwitch" ? "new" : bot.threadId } });
+    expect(saved.bots[0]?.helperModel).toBeUndefined();
+  });
+});
+
 describe("tool selection announcements", () => {
   it.each(["botPatched", "taskSwitched", "botPatchedSwitch"] as const)("clears the saved restriction when the server returns to all tools via %s", kind => {
     const bot: Bot = { id: "scoped", threadId: "old", name: "Scope fixture", title: "", description: "",

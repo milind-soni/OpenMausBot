@@ -6,6 +6,7 @@ import type { Bot, InstanceInfo } from "@/state/store";
 
 const instances = vi.hoisted(() => [] as InstanceInfo[]);
 const recovery = vi.hoisted(() => ({ enabled: true }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/state/store-select", async (importOriginal) => (await import("@/testing/plain-store-select")).plainStoreSelect(await importOriginal()));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -142,8 +143,14 @@ describe("a bot's image model", () => {
 
 describe("the bot's model in Bot settings", () => {
   const hint = "A new bot starts on this installation&#x27;s default model unless you pick another here. To switch automatically when this model is at its usage limit, add backup models below.";
-  const render = (draft: boolean) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
-    createElement(ModelSection, { bot: bot(undefined) })));
+  const render = (draft: boolean, shown = bot(undefined)) => renderToStaticMarkup(createElement(BotEditorContext.Provider, { value: { request: vi.fn() as never, draft } },
+    createElement(ModelSection, { bot: shown })));
+
+  it("shows the saved writing helper choice only for existing bots", () => {
+    expect(render(false)).toMatch(/aria-label="Allow a writing helper"[^>]*aria-checked="true"/);
+    expect(render(false, { ...bot(undefined), helperModel: false })).toMatch(/aria-label="Allow a writing helper"[^>]*aria-checked="false"/);
+    expect(render(true)).not.toContain("Allow a writing helper");
+  });
 
   it("says where a new bot's model comes from and points to backup models", () => {
     expect(render(false)).toContain(hint);
