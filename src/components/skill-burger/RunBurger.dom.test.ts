@@ -7,8 +7,9 @@ import { onCase, type Workflow } from "../../../shared/skill-burger/format";
 import { RUN_STEP_MARK, type RunMessage } from "../../../shared/skill-burger/layers";
 import { latestRun, runView } from "../../../shared/skill-burger/run-view";
 
-const fixture = vi.hoisted(() => ({ api: vi.fn() }));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), draft: vi.fn() }));
 vi.mock("@/state/api", () => ({ api: (...args: unknown[]) => fixture.api(...args) }));
+vi.mock("@/lib/drafts", async (original) => ({ ...(await original<typeof import("@/lib/drafts")>()), startComposerDraft: (...args: unknown[]) => fixture.draft(...args) }));
 
 const { SkillBurgerSlot } = await import("./SkillBurgerSlot");
 
@@ -34,8 +35,8 @@ const step = (id: string, state?: string, extra: Record<string, unknown> = {}): 
   tool: { name: id, input: JSON.stringify({ [RUN_STEP_MARK]: "run-1", name: "files-new-support-email", step: id }), ...(state ? { ok: state !== "failed", output: JSON.stringify({ state, ...extra }) } : {}) },
 });
 
-const render = async (messages: RunMessage[], busy = false) => {
-  await act(async () => root.render(createElement(SkillBurgerSlot, { botId: "scout", threadId: "t1", busy, canWrite: true, messages, liveTools: new Set<string>(), transcriptKey: "scout:t1" })));
+const render = async (messages: RunMessage[], busy = false, canWrite = true) => {
+  await act(async () => root.render(createElement(SkillBurgerSlot, { botId: "scout", threadId: "t1", busy, canWrite, messages, liveTools: new Set<string>(), transcriptKey: "scout:t1" })));
   await act(async () => { await Promise.resolve(); });
 };
 const card = () => host.querySelector<HTMLElement>("[data-skill-burger]");
@@ -44,6 +45,7 @@ const button = (text: string) => [...host.querySelectorAll("button")].find((node
 
 beforeEach(() => {
   fixture.api.mockReset();
+  fixture.draft.mockReset();
   fixture.api.mockImplementation(async (path: string) => (path.includes("?runner=") ? { workflow } : {}));
   host = document.createElement("div");
   document.body.append(host);
@@ -89,6 +91,19 @@ it("keeps the run a closed pill while it runs, after it ends and when it fails, 
   expect(host.querySelector("[data-burger-pill] .text-danger")?.textContent).toContain("Stopped");
   await act(async () => host.querySelector<HTMLButtonElement>("[data-burger-pill] button[aria-controls]")!.click());
   expect(folded()).toBe("false");
+});
+
+it("offers to go on from the failed step once the run has stopped, by putting the resume in the message box", async () => {
+  const stopped = [ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "failed", { error: "nope" })];
+  await render(stopped, true);
+  expect(button("Go on")).toBeUndefined();
+  await render(stopped, false, false);
+  expect(button("Go on")).toBeUndefined();
+  await render(stopped);
+  await act(async () => button("Go on from “Create issue”")!.click());
+  expect(fixture.draft).toHaveBeenCalledWith("bot:scout:t1", "Go on with the Skill Burger run from “Create issue”: resume run run-1.", []);
+  await render([ask, step("s1", "done"), step("d1", "done", { case: "support" }), step("c1", "done")]);
+  expect(button("Go on")).toBeUndefined();
 });
 
 it("offers to keep what the bot did for a case nobody saved, once it's done, with an Undo", async () => {
