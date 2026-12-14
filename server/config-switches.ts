@@ -26,7 +26,7 @@ export const configSwitchesPatchShape = {
   maxTurnToolCalls: z.number().int().min(MIN_MAX_TURN_TOOL_CALLS).max(MAX_MAX_TURN_TOOL_CALLS).nullable().optional(),
   unattendedWork: z.object({
     enabled: z.boolean(),
-    /** Minutes between reminders of the same blocker. Null or omitted: remind only when its words change. 0 is the same. */
+    /** Minutes between reminders of the same blocker. Null or omitted: the same blocker is not reminded. 0 is the same. */
     remindMinutes: z.number().int().min(0).max(UNATTENDED_REMIND_MINUTES_MAX).nullable().optional(),
   }).strict().nullable().optional(),
 };
@@ -60,7 +60,7 @@ export function maxTurnToolCalls(raw: unknown, warn: (line: string) => void = ()
   return limit;
 }
 
-/** `unattendedWork` in config.json. Off unless `enabled` is true. `remindMinutes` is how often the same blocker may ping again; 0 or omitted pings only when the words change. */
+/** `unattendedWork` in config.json. Off unless `enabled` is true. `remindMinutes` is how often the same blocker may ping again; 0 or omitted does not remind the same blocker. */
 export interface UnattendedWorkSetting { enabled: boolean; remindMinutes?: number }
 
 export function unattendedWorkSetting(raw: unknown, warn: (line: string) => void = () => {}): UnattendedWorkSetting {

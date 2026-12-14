@@ -325,6 +325,25 @@ describe("a conversation resting on the person", () => {
     expect(restingRoutineAsk([row({})], 0)?.label, "a report from before the line kept its question").toBe("Should I check last week too?");
   });
 
+  it("keeps a still-open blocker in Needs you by when it was last seen, after the first post ages out", () => {
+    const { store, bot } = fixture();
+    const first = Date.now() - NEEDS_YOU_WINDOW_MS - 60_000;
+    const asked = report(store, bot.threadId, true, first);
+    const seen = Date.now();
+    const watched = createPersonWaits({
+      store, notify: () => {}, threadsWithCards: () => [bot.threadId],
+      stillBlocked: () => true, blockerSeen: () => seen,
+    });
+    watched.boot();
+    expect(watched.waiting()).toEqual([expect.objectContaining({ messageId: asked.id, at: seen })]);
+    const stale = createPersonWaits({
+      store, notify: () => {}, threadsWithCards: () => [bot.threadId],
+      stillBlocked: () => true, blockerSeen: () => first,
+    });
+    stale.boot();
+    expect(stale.waiting()).toEqual([]);
+  });
+
   it("restores a routine's open question after a restart", () => {
     const { store, known, thread, task } = fixture();
     report(store, thread, true);

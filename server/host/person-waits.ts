@@ -26,6 +26,8 @@ export interface PersonWaitsDeps {
   heldElsewhere?(threadId: string): boolean;
   /** This routine's human blocker is still unresolved: a later report that asks nothing does not hide it. */
   stillBlocked?(routineId: string): boolean;
+  /** When that blocker is still open, when it was last seen. */
+  blockerSeen?(routineId: string): number | undefined;
 }
 
 const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question", "approval"]);
@@ -41,13 +43,19 @@ const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).at(
 
 /** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
  * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
- * that asks nothing settles it, unless `stillBlocked` says that routine's human blocker is still open. */
-export function restingRoutineAsk(path: readonly Message[], since: number, stillBlocked?: (routineId: string) => boolean): PersonWait | undefined {
+ * that asks nothing settles it, unless `stillBlocked` says that routine's human blocker is still open. An open blocker
+ * stays by `lastSeen`, not by the time of its first post. */
+export function restingRoutineAsk(path: readonly Message[], since: number, stillBlocked?: (routineId: string) => boolean, lastSeen?: (routineId: string) => number | undefined): PersonWait | undefined {
   const settled = new Set<string>();
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const row = path[index]!;
-    if (row.at < since || personWrote(row)) return undefined;
+    if (personWrote(row)) return undefined;
     const line = row.automation;
+    if (line && routineAsk(row) && stillBlocked?.(line.routineId) && !settled.has(line.routineId)) {
+      const seen = lastSeen?.(line.routineId);
+      if (seen === undefined || seen >= since) return { kind: "question", messageId: row.id, at: seen ?? Math.max(row.at, since + 1), label: line.question ?? lastParagraph(row.text ?? "") };
+    }
+    if (row.at < since) return undefined;
     if (!line || !routineReport(row)) continue;
     if (!routineAsk(row)) { if (!stillBlocked?.(line.routineId)) settled.add(line.routineId); }
     else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: line.question ?? lastParagraph(row.text ?? "") };
@@ -74,7 +82,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     if (group && store.groupTaskByThread(group.id, threadId)?.closedBy) return undefined;
     const path = store.activePath(threadId);
     const card = restingOnPerson(path, Boolean(group));
-    const ask = restingRoutineAsk(path, now() - NEEDS_YOU_WINDOW_MS, deps.stillBlocked);
+    const ask = restingRoutineAsk(path, now() - NEEDS_YOU_WINDOW_MS, deps.stillBlocked, deps.blockerSeen);
     const wait = card && !pastWindow(card) ? card : undefined;
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };
