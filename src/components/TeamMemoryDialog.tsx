@@ -46,6 +46,9 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState<{ kind: Kind; name: string; detail: string }>({ kind: "term", name: "", detail: "" });
   const query = `section=${encodeURIComponent(section)}`;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const close = useCallback(() => onCloseRef.current(), []);
 
   const load = useCallback(async () => {
     const requestGeneration = ++generation.current;
@@ -75,7 +78,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
       if (event.key === "Escape") {
         if (imeComposing(event)) return;
         event.preventDefault();
-        onClose();
+        close();
       }
       if (event.key === "Tab") {
         const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:enabled, input:enabled, select:enabled");
@@ -90,7 +93,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
       window.removeEventListener("keydown", onKey);
       previousFocus?.focus();
     };
-  }, [onClose]);
+  }, [close]);
 
   const run = async (id: string | null, request: () => Promise<{ entries: Entry[]; loadedIds?: string[] }>) => {
     if (busy.current) return false;
@@ -139,7 +142,12 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 sm:p-6"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        const field = document.activeElement;
+        if (field instanceof HTMLInputElement && field.value.trim()) field.blur();
+        close();
+      }}
     >
       <div
         ref={dialogRef}
@@ -162,7 +170,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
             </p>
           </div>
           <button
-            onClick={onClose}
+            onClick={close}
             aria-label={t("teamMemory.close")}
             className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
           >
@@ -236,7 +244,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
                         <input
                           key={entry.revision}
                           defaultValue={entry.detail}
-                          disabled={busyId !== null}
+                          readOnly={busyId !== null}
                           onBlur={(event) => editDetail(entry, event.target.value)}
                           onKeyDown={(event) => {
                             if (imeComposing(event.nativeEvent)) return;
