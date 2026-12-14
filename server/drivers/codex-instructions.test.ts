@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "../config.ts";
-import { CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexSandboxNote, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
+import { CODEX_INJECTED_CHAR_LIMIT, CODEX_LINUX_SANDBOX_NOTE, codexDeveloperInstructions, codexSandboxNote, codexStableLayout, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { customApprovalParams, namedApprovalParams } from "./codex-approval-config.ts";
 
 const receiptPath = (key: string, nativeThreadId: string) =>
@@ -339,3 +339,155 @@ describe("Codex instruction receipts", () => {
     expect(persisted.volatile).toBeUndefined();
   });
 });
+
+describe("Codex instruction update records", () => {
+  type Layout = Array<[string, number]>;
+  const block = (parts: Array<[string, string]>) => ({
+    text: parts.map(([, text]) => text).join(""),
+    layout: parts.map(([id, text]): [string, number] => [id, text.length]),
+  });
+  const sync = (key: string, resumed: boolean, next: { text: string; layout?: Layout }, log: (record: unknown) => void, extra: { roster?: string; configUpdated?: boolean } = {}, canReset = true) =>
+    syncCodexInstructions(key, "native", next.text, "", resumed, vi.fn().mockResolvedValue({}), false, canReset, { ...extra, layout: next.layout, log });
+
+  it("names the stable sections whose text changed, appeared or disappeared, with the budget it was checked against", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    const first = block([["persona", "You are Kiwi."], ["soul", " Be brief."], ["skills", " Skills: a."]]);
+    await sync(key, false, first, log);
+    expect(log).not.toHaveBeenCalled();
+
+    const edited = block([["persona", "You are Kiwi."], ["soul", " Be brief."], ["skills", " Skills: a, b."]]);
+    await sync(key, true, edited, log);
+    const replacement = await replacementLength(edited.text);
+    expect(log).toHaveBeenLastCalledWith({ instructions: "inject", changed: ["skills"], length: replacement, injected: first.text.length, limit: CODEX_INJECTED_CHAR_LIMIT });
+
+    await sync(key, true, block([["persona", "You are Fig."], ["soul", " Be brief."], ["skills", " Skills: a, b, c."]]), log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ changed: ["persona", "skills"] });
+    await sync(key, true, block([["persona", "You are Fig."], ["soul", " Be brief."], ["setup", " Setup."], ["skills", " Skills: a, b, c."]]), log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ changed: ["setup"] });
+    await sync(key, true, block([["persona", "You are Fig."], ["setup", " Setup."], ["skills", " Skills: a, b, c."]]), log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ changed: ["soul"] });
+    await sync(key, true, block([["persona", "You are Fig."], ["skills", " Skills: a, b, c."], ["setup", " Setup."]]), log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ changed: ["order"] });
+    expect(log).toHaveBeenCalledTimes(5);
+  });
+
+  it("leaves the roster out, names codex's native rules, and says unknown when it cannot tell", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    const rosterV1 = "\n[TEAM ROSTER]\nBot A [id: a]\n[/TEAM ROSTER]";
+    const rosterV2 = "\n[TEAM ROSTER]\nBot A [id: a]\nBot B [id: b]\n[/TEAM ROSTER]";
+    await sync(key, false, block([["persona", "You are Kiwi."], ["roster", rosterV1]]), log, { roster: rosterV1 });
+    await sync(key, true, block([["persona", "You are Kiwi."], ["roster", rosterV2]]), log, { roster: rosterV2 });
+    expect(log).not.toHaveBeenCalled();
+
+    const bot = block([["persona", "You are Kiwi."], ["roster", rosterV2]]);
+    await sync(key, true, { text: codexDeveloperInstructions({ developer_instructions: "Native rules." }, bot.text), layout: bot.layout }, log, { roster: rosterV2 });
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "inject", changed: ["native-rules"] });
+
+    await sync(key, true, { text: "You are Fig.", layout: [["persona", 40]] }, log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "inject", changed: ["unknown"] });
+    await sync(key, true, { text: "You are Ash." }, log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "inject", changed: ["unknown"] });
+  });
+
+  it.each<[string, Layout]>([
+    ["shorter than the bot's block", [["soul", 1]]],
+    ["empty", []],
+    ["negative", [["soul", -1], ["skills", 4]]],
+    ["fractional", [["soul", 1.5], ["skills", 1.5]]],
+  ])("says unknown, not native-rules, for a layout that is %s", async (_name, layout) => {
+    const key = randomUUID();
+    const log = vi.fn();
+    await sync(key, false, { text: "abc", layout: [["soul", 3]] }, log);
+    await sync(key, true, { text: "abd", layout }, log);
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ changed: ["unknown"] }));
+  });
+
+  it("keeps a turn's layout only when it covers that turn's stable text exactly", () => {
+    const layout: Layout = [["persona", 4], ["soul", 3]];
+    expect(codexStableLayout("Kiwi Be", layout)).toBe(layout);
+    expect(codexStableLayout("Kiwi Be brief.", layout)).toBeUndefined();
+    expect(codexStableLayout("Kiwi", layout)).toBeUndefined();
+    expect(codexStableLayout("Kiwi Be", undefined)).toBeUndefined();
+  });
+
+  it("records an inject only after codex accepted the block", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    const first = block([["soul", "Be brief."]]);
+    const next = block([["soul", "Be thorough."]]);
+    await sync(key, false, first, log);
+    const rejected = syncCodexInstructions(key, "native", next.text, "", true, vi.fn().mockRejectedValue(new Error("injection rejected")), false, true, { layout: next.layout, log });
+    await expect(rejected).rejects.toThrow("injection rejected");
+    expect(log).not.toHaveBeenCalled();
+    await sync(key, true, next, log);
+    expect(log).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "inject", changed: ["soul"] }));
+  });
+
+  it("says unknown for a receipt written before section digests existed", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    await syncCodexInstructions(key, "native", "You are Kiwi.", "", false, vi.fn().mockResolvedValue({}));
+    await sync(key, true, block([["persona", "You are Fig."]]), log);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "inject", changed: ["unknown"] });
+  });
+
+  it("names sections against the launch block after compaction, and stays quiet when compaction changed nothing", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    const a = block([["persona", "You are Kiwi."], ["soul", " Be brief."], ["skills", " Skills: a."]]);
+    const b = block([["persona", "You are Kiwi."], ["soul", " Be thorough."], ["skills", " Skills: a."]]);
+    await sync(key, false, a, log);
+    await sync(key, true, b, log, { configUpdated: false });
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "inject", changed: ["soul"] });
+    noteCodexCompaction(key, "native");
+    await sync(key, true, b, log, { configUpdated: false });
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "inject", changed: ["soul"], injected: a.text.length });
+
+    const quiet = randomUUID();
+    const none = vi.fn();
+    await sync(quiet, false, a, none);
+    noteCodexCompaction(quiet, "native");
+    await sync(quiet, true, a, none, { configUpdated: false });
+    expect(none).not.toHaveBeenCalled();
+  });
+
+  it.each([["ASCII", "x"], ["accented", "\u1ec7"], ["emoji", "\u{1F600}"]])("measures the 85,000 budget in UTF-16 units for %s text", async (_name, unit) => {
+    const prefix = (await replacementLength("")) - "No OpenMausBot bot-specific instructions remain.".length;
+    const fill = (length: number) => unit.repeat(Math.floor(length / unit.length)) + "x".repeat(length % unit.length);
+    const start = fill(30_000);
+    for (const [total, action] of [[84_999, "inject"], [85_000, "inject"], [85_001, "reset"]] as const) {
+      const key = randomUUID();
+      const log = vi.fn();
+      await sync(key, false, block([["soul", start]]), log);
+      const edit = fill(total - start.length - prefix);
+      const result = await sync(key, true, block([["soul", edit]]), log);
+      expect(start.length + prefix + edit.length).toBe(total);
+      expect(result.resetSession).toBe(action === "reset");
+      expect(log).toHaveBeenCalledWith({ instructions: action, changed: ["soul"], length: total - start.length, injected: start.length, limit: CODEX_INJECTED_CHAR_LIMIT });
+    }
+  });
+
+  it("logs the reset that replaces an injection near the cap", async () => {
+    const key = randomUUID();
+    const log = vi.fn();
+    const rules = "x".repeat(40_000);
+    await sync(key, false, block([["soul", rules]]), log);
+    await sync(key, true, block([["soul", `${rules}!`]]), log);
+    const result = await sync(key, true, block([["soul", `${rules}!!`]]), log);
+    expect(result.resetSession).toBe(true);
+    expect(log.mock.lastCall?.[0]).toMatchObject({ instructions: "reset", changed: ["soul"] });
+    expect(log.mock.lastCall?.[0].injected + log.mock.lastCall?.[0].length).toBeGreaterThan(CODEX_INJECTED_CHAR_LIMIT);
+  });
+});
+
+async function replacementLength(instructions: string): Promise<number> {
+  const request = vi.fn().mockResolvedValue({});
+  const key = randomUUID();
+  await syncCodexInstructions(key, "native", "seed", "", false, request);
+  await syncCodexInstructions(key, "native", instructions, "", true, request);
+  return (request.mock.calls[0][1].items[0].content[0].text as string).length;
+}

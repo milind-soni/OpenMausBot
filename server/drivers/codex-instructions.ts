@@ -38,6 +38,10 @@ export interface CodexInstructionReceipt {
   launchedLength?: number;
   /** Characters of OpenMausBot developer blocks this native thread's history carries. */
   injected?: number;
+  /** Short digest per stable section of the block last carried, by section id, so an update can say which ones changed. */
+  sections?: Record<string, string>;
+  /** `sections` of the block the thread was launched with, when it differs; compaction returns the thread to it. */
+  launchedSections?: Record<string, string>;
 }
 
 export interface SyncCodexInstructionsOptions {
@@ -45,6 +49,20 @@ export interface SyncCodexInstructionsOptions {
   roster?: string;
   /** True when this turn passed `developerInstructions` to `thread/start` or `thread/resume` (updating what survives compaction). */
   configUpdated?: boolean;
+  /** Id and length of each section of the stable prompt, in order, as `instructions` starts with them. */
+  layout?: ReadonlyArray<readonly [string, number]>;
+  /** Told about every block sent again or reset, and why. */
+  log?: (record: CodexInstructionUpdate) => void;
+}
+
+export interface CodexInstructionUpdate {
+  instructions: "inject" | "reset";
+  /** Stable section ids whose text changed, appeared or disappeared; `order` when only their order moved; `unknown` when
+   * the receipt or layout cannot tell. Codex's own configured rules and the sandbox note count as `native-rules`. */
+  changed: string[];
+  length: number;
+  injected: number;
+  limit: number;
 }
 
 export interface SyncCodexInstructionsResult {
@@ -61,6 +79,38 @@ export const CODEX_INJECTED_CHAR_LIMIT = 85_000;
 
 const isFingerprint = (value: string) => /^[0-9a-f]{64}$/.test(value);
 const isNonNegativeInt = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const sectionDigest = (value: string) => digest(value).slice(0, 16);
+const isSectionDigests = (value: unknown): value is Record<string, string> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value) && Object.values(value as object).every((entry) => typeof entry === "string" && /^[0-9a-f]{16}$/.test(entry));
+
+const NATIVE_RULES_SEPARATOR = "\n\n";
+
+export function codexStableLayout(stable: string, layout: SyncCodexInstructionsOptions["layout"]): SyncCodexInstructionsOptions["layout"] {
+  return layout && layout.reduce((total, [, length]) => total + length, 0) === stable.length ? layout : undefined;
+}
+
+function sectionDigestsWithoutRoster(instructions: string, layout: SyncCodexInstructionsOptions["layout"], roster: string): Record<string, string> | undefined {
+  if (!layout || layout.length === 0 || !layout.every(([, length]) => isNonNegativeInt(length))) return undefined;
+  const sections: Record<string, string> = {};
+  let offset = 0;
+  for (const [id, length] of layout) {
+    const text = instructions.slice(offset, offset + length);
+    offset += length;
+    if (roster === "" || text !== roster) sections[id] = sectionDigest(text);
+  }
+  const nativeRules = instructions.slice(offset);
+  if (offset > instructions.length || (nativeRules !== "" && !nativeRules.startsWith(NATIVE_RULES_SEPARATOR))) return undefined;
+  if (nativeRules !== "") sections["native-rules"] = sectionDigest(nativeRules);
+  return sections;
+}
+
+function changedSections(before: Record<string, string> | undefined, after: Record<string, string> | undefined): string[] {
+  if (!before || !after) return ["unknown"];
+  const ids = [...new Set([...Object.keys(after), ...Object.keys(before)])];
+  const changed = ids.filter((id) => before[id] !== after[id]);
+  if (changed.length > 0) return changed;
+  return Object.keys(before).join("\n") !== Object.keys(after).join("\n") ? ["order"] : ["unknown"];
+}
 
 const receiptPath = (key: string, nativeThreadId: string) =>
   join(DATA_DIR, "codex-instructions", `${digest(JSON.stringify([key, nativeThreadId]))}.sha256`);
@@ -94,6 +144,8 @@ function parseReceipt(raw: string | undefined): CodexInstructionReceipt | null {
           ...(typeof record.launchedRoster === "string" && isFingerprint(record.launchedRoster) ? { launchedRoster: record.launchedRoster } : {}),
           ...(isNonNegativeInt(record.launchedLength) ? { launchedLength: record.launchedLength } : {}),
           ...(isNonNegativeInt(record.injected) ? { injected: record.injected } : {}),
+          ...(isSectionDigests(record.sections) ? { sections: record.sections } : {}),
+          ...(isSectionDigests(record.launchedSections) ? { launchedSections: record.launchedSections } : {}),
         };
       }
     }
@@ -122,7 +174,7 @@ export function codexDeveloperInstructions(config: unknown, botInstructions: str
   // Native rules go last, keeping their precedence over the bot's.
   const trailing = [sandboxNote, configured].filter((part): part is string => Boolean(part)).join("\n\n");
   return trailing
-    ? `${botInstructions || "No OpenMausBot bot-specific instructions remain."}\n\n${trailing}`
+    ? `${botInstructions || "No OpenMausBot bot-specific instructions remain."}${NATIVE_RULES_SEPARATOR}${trailing}`
     : botInstructions;
 }
 
@@ -134,12 +186,15 @@ export function noteCodexCompaction(key: string, nativeThreadId: string): void {
   try {
     const previous = readReceipt(path);
     if (!previous) return;
+    const launchedSections = previous.launchedInstructions !== undefined ? previous.launchedSections : previous.sections;
     const compacted: CodexInstructionReceipt = {
       instructions: previous.launchedInstructions ?? previous.instructions,
       injected: previous.launchedLength ?? 0,
       ...(previous.launchedRoster !== undefined ? { roster: previous.launchedRoster, launchedRoster: previous.launchedRoster } : {}),
       ...(previous.launchedInstructions !== undefined ? { launchedInstructions: previous.launchedInstructions } : {}),
       ...(previous.launchedLength !== undefined ? { launchedLength: previous.launchedLength } : {}),
+      ...(launchedSections ? { sections: launchedSections } : {}),
+      ...(previous.launchedInstructions !== undefined && launchedSections ? { launchedSections } : {}),
     };
     mkdirSync(join(DATA_DIR, "codex-instructions"), { recursive: true });
     writeFileAtomic(path, JSON.stringify(compacted), { mode: 0o600 });
@@ -170,13 +225,23 @@ export async function syncCodexInstructions(
   const volatileFingerprint = digest(volatile);
   const previous = readReceipt(path);
   const injected = previous?.injected ?? 0;
+  const sections = sectionDigestsWithoutRoster(instructions, options?.layout, roster);
   const hadVolatile = typeof previous?.volatile === "string" && previous.volatile !== EMPTY_DIGEST;
   const hadRoster = typeof previous?.roster === "string" && previous.roster !== EMPTY_DIGEST;
   const legacyUnchanged = previous !== null && previous.roster === undefined && roster !== "" && previous.instructions === fullFingerprint;
   const instructionsChanged = resumed && previous?.instructions !== fingerprint && !legacyUnchanged;
   const replacement = "The following replaces the previous developer instruction block supplied by OpenMausBot, including its native configured rules and bot-specific instructions. Other Codex instructions and permissions still apply.\n\n"
     + (instructions || "No OpenMausBot bot-specific instructions remain.");
-  if (canReset && instructionsChanged && injected + replacement.length > CODEX_INJECTED_CHAR_LIMIT) {
+  const resetSession = canReset && instructionsChanged && injected + replacement.length > CODEX_INJECTED_CHAR_LIMIT;
+  const logUpdate = (instructions: CodexInstructionUpdate["instructions"]) => options?.log?.({
+    instructions,
+    changed: changedSections(previous?.sections, sections),
+    length: replacement.length,
+    injected,
+    limit: CODEX_INJECTED_CHAR_LIMIT,
+  });
+  if (resetSession) {
+    logUpdate("reset");
     // Superseded blocks stay in the thread until codex compacts, so another injection would only push the
     // provider's system prompt past its cap; the driver's fresh-session recovery is the only cleanup. Only a changed
     // block is injected, so a thread whose first block alone is that long is not reset on every turn.
@@ -200,6 +265,7 @@ export async function syncCodexInstructions(
       }
       throw error;
     }
+    logUpdate("inject");
   }
   const trackingRoster = roster !== "" || previous?.roster !== undefined || previous?.launchedRoster !== undefined;
   const rosterDeliveredInDeveloper = !resumed || instructionsChanged || legacyUnchanged;
@@ -214,6 +280,7 @@ export async function syncCodexInstructions(
     ? (configUpdated ? rosterFingerprint : previous?.launchedRoster ?? (legacyUnchanged ? rosterFingerprint : previous?.roster ?? EMPTY_DIGEST))
     : undefined;
   const launchedLength = configUpdated ? instructions.length : previous?.launchedLength;
+  const launchedSections = configUpdated ? sections : previous?.launchedInstructions !== undefined ? previous.launchedSections : previous?.sections;
   const nextInjected = !resumed ? instructions.length : instructionsChanged ? injected + replacement.length : injected;
   const acknowledgedRoster = rosterDeliveredInDeveloper ? (trackingRoster ? rosterFingerprint : undefined) : previous?.roster;
   // A fresh thread carries its block through thread/start instead of inject_items, so it counts toward the same total.
@@ -224,6 +291,8 @@ export async function syncCodexInstructions(
     ...(launchedInstructions !== undefined && launchedInstructions !== fingerprint ? { launchedInstructions } : {}),
     ...(launchedRoster !== undefined ? { launchedRoster } : {}),
     ...(launchedLength !== undefined ? { launchedLength } : {}),
+    ...(sections ? { sections } : {}),
+    ...(launchedSections && launchedInstructions !== undefined && launchedInstructions !== fingerprint ? { launchedSections } : {}),
   };
   const launchedChanged =
     (launchedInstructions !== undefined && launchedInstructions !== fingerprint ? launchedInstructions : undefined) !== previous?.launchedInstructions ||
