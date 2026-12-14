@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { TRIAL_CREDIT_REFUSED } from "../../shared/trial-credit.ts";
 import { TurnAuthenticationRefusedError } from "../contracts.ts";
-import type { Message } from "../store.ts";
+import type { Message, TaskRecord } from "../store.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
-import { createCloudSignInRows } from "./cloud-sign-in-rows.ts";
+import { createCloudSignInRows, type CloudSignInRowsDeps } from "./cloud-sign-in-rows.ts";
 
 function world(cloud = true) {
   const rows: Message[] = [];
@@ -15,7 +15,8 @@ function world(cloud = true) {
     rows.push(row);
     return row;
   };
-  const store = {
+  const store: CloudSignInRowsDeps["store"] = {
+    taskByThread: (_botId: string, threadId: string) => (threadId === "t" ? { threadId } as TaskRecord : undefined),
     messagesFor: () => rows,
     patchMessage: (_threadId: string, messageId: string, patch: Partial<Message>) => {
       const at = rows.findIndex((row) => row.id === messageId);
@@ -71,7 +72,7 @@ describe("a Cloud's failed turn that wants its AI signed in there", () => {
     const w = world();
     const asked = w.add({ role: "user", kind: "text", text: "Draft the plan" });
     const failed = w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
-    const wait = { threadId: "t", messageId: asked.id };
+    const wait = { botId: "kai", threadId: "t", messageId: asked.id };
     w.signIn.waitRecorded(wait);
     expect(w.tool(failed.id)).toMatchObject({
       name: "error: Claude isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.",
@@ -85,7 +86,32 @@ describe("a Cloud's failed turn that wants its AI signed in there", () => {
     const w = world();
     const asked = w.add({ role: "user", kind: "text", text: "Draft the plan" });
     const failed = w.add({ tool: failedTurnTool("Not logged in", { setup: true }) });
-    w.signIn.waitRecorded({ threadId: "t", messageId: asked.id });
+    w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: asked.id });
     expect(w.tool(failed.id).name).toBe("error: Not logged in");
+  });
+
+  it("goes back to the plain words on its own row when a later message's wait replaces it, never touching the later row", () => {
+    const w = world();
+    const refused = () => w.add({ tool: w.signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true }), signedOut(), "claude") });
+    const first = w.add({ role: "user", kind: "text", text: "Draft the plan" });
+    const firstRow = refused();
+    w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: first.id });
+    const second = w.add({ role: "user", kind: "text", text: "And the budget" });
+    const secondRow = refused();
+    w.signIn.waitDropped({ botId: "kai", threadId: "t", messageId: first.id });
+    w.signIn.waitRecorded({ botId: "kai", threadId: "t", messageId: second.id });
+    expect(w.tool(firstRow.id).name).toBe("error: Claude isn't signed in on My Cloud yet.");
+    expect(w.tool(secondRow.id).name).toBe("error: Claude isn't signed in on My Cloud yet. Once you sign in, your message is sent again by itself.");
+  });
+
+  it("reads nothing of a conversation that is gone", () => {
+    const w = world();
+    let read = 0;
+    const signIn = createCloudSignInRows({ cloud: true, engineName: () => "Claude", store: {
+      taskByThread: () => undefined, messagesFor: () => { read += 1; return []; }, patchMessage: () => null,
+    } as CloudSignInRowsDeps["store"] });
+    signIn.waitDropped({ botId: "kai", threadId: "gone", messageId: "m" });
+    expect(read).toBe(0);
+    expect(w.rows).toEqual([]);
   });
 });

@@ -324,3 +324,22 @@ it("keeps Connect your AI to do while a bot's AI is signed out on the Cloud, nam
   expect(statuses().engine, "signed in").toBe("done");
   expect(render().html).not.toContain("needs a sign-in");
 });
+
+it("does not say the Cloud is ready again when a Cloud set up before only had an AI signed in again", async () => {
+  const claude = { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", snapshot: { state: "available", authenticated: false }, install: { signInCommand: "claude /login" } };
+  setUpBeforeWelcome();
+  f.state.config.onboarding = { ...EMPTY_ONBOARDING, hintsSeen: [CLOUD_INTENT_ASKED], firstTurnAt: "2026-09-30T08:00:00.000Z" };
+  const trial = { instanceId: "trial-credit", driverKind: "openai-compat", displayName: "Trial credit · Claude", snapshot: { state: "available", authenticated: true } };
+  f.state.instances = [trial, claude];
+  f.state.bots = [{ id: "b1", threadId: "t1", name: "Maus", modelSelection: { instanceId: "claude", model: "sonnet" } }];
+  // An earlier test here gave the first job, so its routine is made too: the rest of setup is done.
+  f.state.routines = [{ id: "r1", botId: "b1", name: "Morning", createdAt: Date.now() + 86_400_000, nextRunAt: null }];
+  await mount();
+  expect(render().html).toContain("Claude needs a sign-in on My Cloud.");
+  f.state.instances = [trial, { ...claude, snapshot: { state: "available", authenticated: true } }];
+  render(); for (const effect of f.effects) effect();
+  f.values.splice(f.ownHooks);
+  const { html } = render();
+  expect(html).not.toContain("The Cloud is ready");
+  expect(html).toBe("");
+});

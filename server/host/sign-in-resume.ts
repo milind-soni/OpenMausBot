@@ -201,10 +201,12 @@ export function createSignInResume(deps: SignInResumeDeps) {
         parked = true;
         continue;
       }
+      let sent = false;
       if (message) {
         sending.add(wait);
         try {
           await deps.retry(wait, message);
+          sent = true;
         } catch (error) {
           log(`sign-in resume: could not send ${wait.threadId}'s message again: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -212,7 +214,8 @@ export function createSignInResume(deps: SignInResumeDeps) {
         }
       }
       waiting = waiting.filter((other) => other !== wait);
-      if (!message) { deps.released?.(wait); releaseWaitActivity(wait); }
+      if (!sent) deps.released?.(wait);
+      if (!message) releaseWaitActivity(wait);
       save();
     }
     if (!stands()) {

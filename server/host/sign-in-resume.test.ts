@@ -127,6 +127,13 @@ describe("createSignInResume", () => {
     expect(w.sent).toHaveLength(1);
     expect(sent, "a message sent again was never let go").not.toHaveBeenCalled();
 
+    const broken = w.stuck("t-broken");
+    const failing = createSignInResume({ ...w.deps, held, released, retry: async () => { throw new Error("no room"); } });
+    failing.waiting(broken.wait);
+    w.tick(10);
+    await failing.signedIn("claude");
+    expect(released, "a message that could not be sent again is let go").toHaveBeenLastCalledWith(broken.wait);
+
     const late = w.stuck("t-late");
     const expiring = createSignInResume({ ...w.deps, held, released });
     expiring.waiting(late.wait);

@@ -27,10 +27,13 @@ export function claudeUpdateTarget(engine: InstanceInfo | undefined): InstanceIn
 }
 
 const USAGE_LIMIT_NOTICE = /^chat\.notice\.(?:usageLimit\w*|claudeLimit\w*|acpQuietUsageLimit)$/;
+/** The server's own limit sentences that carry no code: Cline's ClinePass wording, and a turn held at its start. */
+const USAGE_LIMIT_WORDS = /\busage limit is used up\b|^Your ClinePass allowance has run out\b|\bis at its usage limit\.$/;
 
 /** A turn an AI's usage limit stopped: waiting or another AI gets past it, so it is no alarm. */
 export function usageLimitRow(tool: ActivityTool): boolean {
-  return typeof tool.limitResetsAt === "number" || USAGE_LIMIT_NOTICE.test(tool.nameCode ?? "") || codexUsageLimitReached(failedTurnCause(tool.name) ?? "");
+  const cause = failedTurnCause(tool.name) ?? "";
+  return typeof tool.limitResetsAt === "number" || USAGE_LIMIT_NOTICE.test(tool.nameCode ?? "") || codexUsageLimitReached(cause) || USAGE_LIMIT_WORDS.test(cause);
 }
 
 export function botEngine(bot: Bot | undefined, instances: InstanceInfo[]): InstanceInfo | undefined {

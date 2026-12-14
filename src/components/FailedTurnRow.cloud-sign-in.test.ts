@@ -89,6 +89,15 @@ describe("a Cloud's failed turn whose AI isn't signed in there", () => {
   });
 });
 
+describe("a Cloud sign-in row a later message came after", () => {
+  it("no longer promises its message goes again by itself", () => {
+    const html = renderToStaticMarkup(createElement(FailedTurnRow, { tool: refused(true), engine: signedOut, botId: "scout", threadId: "thread-scout", quiet: true }));
+    expect(html).toContain(">Claude isn&#x27;t signed in on My Cloud yet.</span>");
+    expect(html).not.toContain("sent again by itself</span>");
+    expect(html).toContain('data-error-row="past"');
+  });
+});
+
 describe("a My Cloud bot's failed turn opened in place on the computer's page", () => {
   it("points at My Cloud and never at this computer's own sign-in", () => {
     for (const tool of [refused(), refused(true)]) {
@@ -136,6 +145,9 @@ describe("a usage limit's row", () => {
     expect(calm.html).toContain("border-hairline/40 bg-panel text-ink-secondary");
     expect(calm.html).not.toContain("bg-danger/10");
     expect(show(failedTurnTool("Something broke", { limitResetsAt: Date.now() + 60_000 }), signedIn).html).toContain("data-limit-row");
+    for (const words of ["Your ClinePass allowance has run out. This is Cline's limit, not your MausBot plan. Wait for it to reset, or pick a free Cline model or another AI.", "Claude is at its usage limit."]) {
+      expect(show(failedTurnTool(words), signedIn).html, words).toContain("data-limit-row");
+    }
     const red = show(failedTurnTool("no activity for 10 minutes — the turn was stopped"), signedIn);
     expect(red.html).toContain("bg-danger/10");
     expect(red.html).not.toContain("data-limit-row");

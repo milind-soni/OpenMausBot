@@ -129,8 +129,9 @@ function CloudSignInRow({ tool, kind, engine, text, onRetry, quiet }: { tool: No
   const name = typeof tool.nameParams?.name === "string" ? tool.nameParams.name : engine?.displayName ?? "";
   const state = cloudSignInState(engine);
   const signIn = { label: t("chat.notice.signIn"), onClick: () => dispatch(engine ? openEngineSettings(engine.instanceId) : { type: "toggleAppSettings", open: true, section: "engines" }) };
-  const headline = kind === "plain" && state !== "signed-in" ? t("chat.error.cloudSignInBelow", { name }) : text;
-  return <ErrorRow message={text} headline={headline} quiet={quiet}
+  // A row a later message came after is history: whatever it once said about sending again may no longer hold.
+  const headline = quiet ? t("chat.notice.cloudNotSignedIn", { name }) : kind === "plain" && state !== "signed-in" ? t("chat.error.cloudSignInBelow", { name }) : text;
+  return <ErrorRow message={headline} quiet={quiet}
     onRetry={kind === "plain" && state === "signed-in" ? onRetry : undefined}
     action={state === "signed-out" ? undefined : state === "unknown" ? signIn : kind === "resends" ? null : undefined}
     setupInstance={state === "signed-out" ? engine : undefined} />;
@@ -141,7 +142,7 @@ function PlacedSignInRow({ tool, botId, text, quiet }: { tool: NonNullable<Messa
   const myCloud = placeKeyOf(botId) === CLOUD_PLACE;
   const label = myCloud ? t("chat.error.openOnMyCloud") : placedWords(botId, "openThere");
   const name = tool.nameParams?.name;
-  const headline = myCloud && cloudSignInRow(tool) && typeof name === "string" ? t("chat.notice.cloudNotSignedIn", { name }) : undefined;
+  const headline = myCloud && cloudSignInRow(tool) && typeof name === "string" ? t("chat.notice.cloudNotSignedIn", { name }) : plainErrorLine(text);
   return <ErrorRow message={text} headline={headline} quiet={quiet} action={{ label, onClick: () => openPlacedBotThere(botId) }} calm={usageLimitRow(tool)} />;
 }
 

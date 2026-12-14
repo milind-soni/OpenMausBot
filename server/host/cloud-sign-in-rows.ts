@@ -8,11 +8,12 @@ import type { Message, Store } from "../store.ts";
 import { signedOutStop } from "./limit-takeover.ts";
 
 type Tool = NonNullable<Message["tool"]>;
+type Wait = { botId: string; threadId: string; messageId: string };
 
 export interface CloudSignInRowsDeps {
   /** A Cloud: its AIs were signed in there or nowhere, whatever the person's own computer has. Elsewhere nothing is reworded. */
   cloud: boolean;
-  store: Pick<Store, "messagesFor" | "patchMessage">;
+  store: Pick<Store, "messagesFor" | "patchMessage" | "taskByThread">;
   engineName(instanceId: string): string;
 }
 
@@ -34,11 +35,14 @@ export function createCloudSignInRows(deps: CloudSignInRowsDeps) {
     if (!row?.tool || !kind || typeof name !== "string" || (kind === "resends") === resends) return;
     deps.store.patchMessage(threadId, row.id, { tool: cloudSignInTool(row.tool, name, resends) });
   };
-  /** The newest failed row after the person's message `messageId`. */
-  const failedAfter = (threadId: string, messageId: string): Message | undefined => {
-    const rows = deps.store.messagesFor(threadId);
-    const from = rows.findIndex((row) => row.id === messageId);
-    return from < 0 ? undefined : rows.slice(from + 1).findLast(failedRow);
+  /** The newest failed row of the turn the person's message `messageId` started: after it, before their next message. */
+  const failedAfter = (wait: Wait): Message | undefined => {
+    if (!deps.store.taskByThread(wait.botId, wait.threadId)) return undefined;
+    const rows = deps.store.messagesFor(wait.threadId);
+    const from = rows.findIndex((row) => row.id === wait.messageId);
+    if (from < 0) return undefined;
+    const next = rows.findIndex((row, at) => at > from && row.role === "user");
+    return rows.slice(from + 1, next < 0 ? undefined : next).findLast(failedRow);
   };
   return {
     /** The row of a turn refused before it started, as it is stored. */
@@ -61,12 +65,12 @@ export function createCloudSignInRows(deps: CloudSignInRowsDeps) {
       }
     },
     /** The Cloud now holds the person's message until its AI is signed in. */
-    waitRecorded: (wait: { threadId: string; messageId: string }): void => {
-      if (deps.cloud) reword(wait.threadId, failedAfter(wait.threadId, wait.messageId), true);
+    waitRecorded: (wait: Wait): void => {
+      if (deps.cloud) reword(wait.threadId, failedAfter(wait), true);
     },
     /** That message will not be sent again by itself after all. */
-    waitDropped: (wait: { threadId: string; messageId: string }): void => {
-      if (deps.cloud) reword(wait.threadId, failedAfter(wait.threadId, wait.messageId), false);
+    waitDropped: (wait: Wait): void => {
+      if (deps.cloud) reword(wait.threadId, failedAfter(wait), false);
     },
   };
 }
