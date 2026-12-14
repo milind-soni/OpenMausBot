@@ -3,9 +3,12 @@ import { ArrowRight, Laptop, Loader2, Zap } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { routineDateTime } from "@/lib/routine-display";
 import { t } from "@/lib/i18n";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { formatTokens, formatUsd } from "@/lib/usage";
 import type { LocaleKey } from "@/locales";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { liveCardKind } from "../../shared/live-approval";
+import type { RoutineRunUsage } from "../../shared/routine-cost";
 import type { AutomationLine, RoutineRunCardData } from "../../shared/routine-run";
 import { formatTime, openThread, type Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -57,11 +60,19 @@ export function hasRoutineExecutionTask(
   );
 }
 
+export function runUsageText(usage: RoutineRunUsage): string {
+  const tokens = t("routines.run.tokens", { tokens: formatTokens(usage.tokens) });
+  return usage.costUsd === null ? tokens : `${tokens} · ${formatUsd(usage.costUsd)}`;
+}
+
 export function RoutineRunCard({
   message,
+  usage,
   onOpen,
 }: {
   message: Message;
+  /** The run's tokens and cost from the usage ledger; shown in Advanced mode. */
+  usage?: RoutineRunUsage;
   onOpen?: () => void;
 }) {
   const run = message.routineRun;
@@ -103,6 +114,7 @@ export function RoutineRunCard({
           <time dateTime={new Date(run.scheduledFor ?? message.at).toISOString()} className="mt-0.5 block text-[12px] text-ink-secondary">
             {routineDateTime(run.scheduledFor ?? message.at)}
           </time>
+          {usage && <p className="mt-0.5 text-[12px] tabular-nums text-ink-secondary" data-routine-run-usage="">{runUsageText(usage)}</p>}
           {run.useLentComputer && <p className="mt-1 flex items-center gap-1.5 text-[12px] text-ink-secondary"><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.run")}</p>}
           {detail && <p className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary">{detail}</p>}
           {run.status === "completed" && run.summary && run.summary.length > DETAIL_LIMIT && <details className="mt-2 text-[12px] text-ink-secondary">
@@ -135,12 +147,15 @@ export function RoutineRunRow({ message, botId }: { message: Message; botId: str
   const store = useStoreRef();
   const showThreads = useShowThreads();
   const executionThreadId = message.routineRun?.executionThreadId;
+  const advanced = useAdvancedMode();
+  const usage = useStoreSelector((state) => advanced && message.routineRun ? state.routineCosts?.runs[message.routineRun.runId] : undefined);
   const canOpen = useStoreSelector((state) => Boolean(executionThreadId && state.bots.some((candidate) =>
     candidate.threadId === executionThreadId || hasRoutineExecutionTask(candidate.tasks, executionThreadId)
   )));
   return (
     <RoutineRunCard
       message={message}
+      usage={usage}
       onOpen={canOpen && executionThreadId
         ? () => openThread(store.dispatch, { botId, threadId: executionThreadId }, store.state(), showThreads)
         : undefined}

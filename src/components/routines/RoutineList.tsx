@@ -5,10 +5,17 @@ import { t } from "@/lib/i18n";
 import type { Routine, RoutineRun } from "@/lib/routines";
 import { scheduleLabel } from "@/lib/schedule-label";
 import { latestRoutineRun, routineDateTime, routineFinished, routineHeldNote, routineNextLabel, routineRunLabel, routineRunText, routineRunTone, routineScheduleState } from "@/lib/routine-display";
+import { formatUsd } from "@/lib/usage";
 import type { Bot } from "@/state/store";
+import type { RoutineCostSummary } from "../../../shared/routine-cost";
 import { Switch } from "../SettingsPrimitives";
 
-export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loading, error, unreadable, onOpen, onLogs, onToggle }: {
+export function routineCostLine(cost: RoutineCostSummary, routine: Pick<Routine, "schedule">): string {
+  const run = t("routines.cost.perRun", { cost: formatUsd(cost.perRunUsd) });
+  return cost.monthlyUsd === undefined ? run : `${run} · ${t("routines.cost.monthly", { cost: formatUsd(cost.monthlyUsd), schedule: scheduleLabel(routine.schedule) })}`;
+}
+
+export function RoutineList({ routines, runs, bots, pausedBots, heldBots, costs, loading, error, unreadable, onOpen, onLogs, onToggle }: {
   routines: Routine[];
   runs: RoutineRun[];
   bots?: Bot[];
@@ -16,6 +23,8 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
   pausedBots?: readonly string[];
   /** Bots the person paused, by themselves or with their department. */
   heldBots?: readonly string[];
+  /** What each routine has cost lately, by routine id; shown in Advanced mode. */
+  costs?: Readonly<Record<string, RoutineCostSummary>>;
   loading?: boolean;
   error?: boolean;
   /** The server cannot read its saved routines. */
@@ -35,6 +44,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
       const said = latest && (latest.attention ? "attention" : latest.error ? "error" : latest.output ? "output" : null);
       const bot = bots?.find((candidate) => candidate.id === routine.botId);
       const switched = onToggle !== undefined && !routineFinished(routine);
+      const cost = costs?.[routine.id];
       return <article key={routine.id} className="rounded-xl border border-hairline/40 bg-card p-3.5" aria-label={routine.name}>
         <div className="flex items-start gap-2">
           <button type="button" onClick={() => onOpen(routine)} className="min-w-0 flex-1 text-left hover:text-accent">
@@ -56,6 +66,10 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
         {!!routine.failureStreak && <p className="mt-2 text-[12px] text-danger">{t("routines.failureStreak", { count: routine.failureStreak })}</p>}
         {!!routine.noStartStreak && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-no-start="">{t("routines.noStartStreak", { count: routine.noStartStreak })}</p>}
         {routine.weekRuns && <p className="mt-2 text-[12px] text-ink-secondary">{t(routine.weekRuns.total === 1 ? "routines.weekRunsOne" : "routines.weekRuns", routine.weekRuns)}</p>}
+        {cost && <p className="mt-2 text-[12px] leading-relaxed tabular-nums text-ink-secondary" data-routine-cost="">
+          {routineCostLine(cost, routine)}
+          {cost.overCap && <span className="block text-warning" data-routine-cost-over-cap="">{t("routines.cost.overCap")}</span>}
+        </p>}
         {routine.useLentComputer && <p className="mt-2 flex items-center gap-1.5 text-[12px] text-ink-secondary" data-routine-lent=""><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.card")}</p>}
         {routine.warning && <p className="mt-2 text-[12px] leading-relaxed text-warning">{routine.warning}</p>}
         {routine.enabled && pausedBots?.includes(routine.botId) && !heldBots?.includes(routine.botId) && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-bot-paused="">
