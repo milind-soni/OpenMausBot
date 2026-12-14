@@ -32,6 +32,9 @@ describe("after an app restart", () => {
       vi.advanceTimersByTime(4_000);
       expect(kicks).toHaveLength(2);
       expect(kicks).not.toContain(-1);
+      armBackground([{ id: "restart-a", createdAt: 20_000 }], 21_000, 10_000, () => kicks.push(99));
+      vi.advanceTimersByTime(10_050);
+      expect(kicks).toContain(99);
     } finally { vi.useRealTimers(); }
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(new URL("./link.ts", import.meta.url), "utf8")).toMatch(/tidy\(\): void \{ prune\(\); expire\(\); sweep\(\); if \(state\?\.role === "dialer"\) armBackground\(/u);

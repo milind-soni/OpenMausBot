@@ -29,7 +29,7 @@ export function armBackground(nodes: readonly Pick<HandoffView, "id" | "createdA
   for (const node of nodes) {
     if (armed.has(node.id)) continue;
     armed.add(node.id);
-    const timer = setTimeout(kick, Math.max(0, node.createdAt + waitMs - now) + 50);
+    const timer = setTimeout(() => { armed.delete(node.id); kick(); }, Math.max(0, node.createdAt + waitMs - now) + 50);
     timer.unref?.();
   }
 }
