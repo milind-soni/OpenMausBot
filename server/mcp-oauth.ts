@@ -60,6 +60,31 @@ export const MCP_OAUTH_CALLBACK_PATH = "/mcp-oauth/callback";
 const CALLBACK_PATH = MCP_OAUTH_CALLBACK_PATH;
 const DISCARDED = "discarded";
 
+/** A registration response is a small JSON document: read it through a cap, so a hostile or broken
+ * authorization server cannot make the harness buffer an unbounded body before the size is known. */
+const MAX_JSON_RESPONSE_BYTES = 1_000_000;
+async function readJsonBounded(response: Response): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > MAX_JSON_RESPONSE_BYTES) throw new Error("OAuth server response exceeded 1 MB");
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_RESPONSE_BYTES) throw new Error("OAuth server response exceeded 1 MB");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(text + decoder.decode());
+}
+
 /** The address a sign-in returns to. The connections to one server share it: every callback carries its own state. */
 interface Listener {
   server: Server;
@@ -547,6 +572,10 @@ export class McpOAuthManager {
       return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
     }
     if (!isDeepStrictEqual(this.store.get(name, record.url), record)) return { token: null, outcome: null };
+    if (answer.tooLarge && answer.status >= 200 && answer.status < 300) {
+      const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
+      return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
+    }
     const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
     if (!next) {
       // Through MausBot's sign-in relay only Google's own invalid_grant ends a grant, and the relay's wrong_cloud (a sign-in
@@ -607,7 +636,7 @@ export class McpOAuthManager {
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    const parsed: unknown = await response.json().catch(() => null);
+    const parsed: unknown = await readJsonBounded(response).catch(() => null);
     const body = (parsed && typeof parsed === "object" ? parsed : {}) as {
       client_id?: unknown;
       client_secret?: unknown;
