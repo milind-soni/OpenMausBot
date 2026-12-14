@@ -7026,6 +7026,7 @@
   "app.liveHeld.noIndex": "Bu sayfa artık güncellenmiyor: klasöründe index.html yok.",
   "app.liveHeld.missing": "Bu sayfa artık güncellenmiyor: klasörü taşındı veya silindi.",
   "app.liveHeld.told": "{bot} botundan bunu düzeltmesi istendi.",
+  "cloudCopy.settings.group": "My Cloud'a kopyala",
   "settings.page.voice": "Ses",
   "settings.voice.group": "Konuşmadan metne",
   "settings.voice.groupLine": "Bu Mac'te duyulur: sesiniz onu asla terk etmez ve her kayıt yazıya döküldüğü anda silinir.",

@@ -8278,6 +8278,7 @@
   "app.liveHeld.noIndex": "Эта страница перестала обновляться: в её папке нет index.html.",
   "app.liveHeld.missing": "Эта страница перестала обновляться: её папку переместили или удалили.",
   "app.liveHeld.told": "{bot} попросили это исправить.",
+  "cloudCopy.settings.group": "Копировать в My Cloud",
   "settings.page.voice": "Голос",
   "settings.voice.group": "Речь в текст",
   "settings.voice.groupLine": "Распознаётся на этом Mac: ваш голос никогда его не покидает, а каждая запись удаляется сразу после расшифровки.",

@@ -5226,6 +5226,7 @@
   "app.liveHeld.noIndex": "Ця сторінка перестала оновлюватися: у її папці немає index.html.",
   "app.liveHeld.missing": "Ця сторінка перестала оновлюватися: її папку перемістили або видалили.",
   "app.liveHeld.told": "{bot} попросили це виправити.",
+  "cloudCopy.settings.group": "Копіювати до My Cloud",
   "settings.page.voice": "Голос",
   "settings.voice.group": "Мовлення в текст",
   "settings.voice.groupLine": "Розпізнається на цьому Mac: ваш голос ніколи його не залишає, а кожен запис видаляється одразу після розшифрування.",

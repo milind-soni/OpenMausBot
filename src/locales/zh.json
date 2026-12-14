@@ -13040,6 +13040,7 @@
   "app.liveHeld.noIndex": "这个页面已停止更新：它的文件夹没有 index.html。",
   "app.liveHeld.missing": "这个页面已停止更新：它的文件夹已被移动或删除。",
   "app.liveHeld.told": "已请 {bot} 修复。",
+  "cloudCopy.settings.group": "复制到 My Cloud",
   "settings.page.voice": "语音",
   "settings.voice.group": "语音转文字",
   "settings.voice.groupLine": "在这台 Mac 上识别：你的声音从不离开它，每段录音写成文字后立即删除。",

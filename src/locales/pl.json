@@ -8227,6 +8227,7 @@
   "app.liveHeld.noIndex": "Ta strona przestała się aktualizować: w jej folderze nie ma index.html.",
   "app.liveHeld.missing": "Ta strona przestała się aktualizować: jej folder został przeniesiony lub usunięty.",
   "app.liveHeld.told": "Poproszono {bot} o naprawę.",
+  "cloudCopy.settings.group": "Kopiuj do My Cloud",
   "settings.page.voice": "Głos",
   "settings.voice.group": "Mowa na tekst",
   "settings.voice.groupLine": "Rozpoznawane na tym Macu: Twój głos nigdy go nie opuszcza, a każde nagranie jest usuwane, gdy tylko zostanie zapisane.",

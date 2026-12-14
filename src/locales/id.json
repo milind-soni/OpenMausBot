@@ -13836,6 +13836,7 @@
   "app.liveHeld.noIndex": "Halaman ini berhenti diperbarui: foldernya tidak punya index.html.",
   "app.liveHeld.missing": "Halaman ini berhenti diperbarui: foldernya dipindahkan atau dihapus.",
   "app.liveHeld.told": "{bot} sudah diminta memperbaikinya.",
+  "cloudCopy.settings.group": "Salin ke My Cloud",
   "settings.page.voice": "Suara",
   "settings.voice.group": "Suara ke teks",
   "settings.voice.groupLine": "Didengar di Mac ini: suara Anda tidak pernah keluar darinya, dan setiap rekaman dihapus begitu selesai ditulis.",

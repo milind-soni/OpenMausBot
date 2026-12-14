@@ -7206,6 +7206,7 @@
   "app.liveHeld.noIndex": "Trang này đã ngừng cập nhật: thư mục của trang không có index.html.",
   "app.liveHeld.missing": "Trang này đã ngừng cập nhật: thư mục của trang đã bị di chuyển hoặc xóa.",
   "app.liveHeld.told": "Đã nhờ {bot} sửa lỗi này.",
+  "cloudCopy.settings.group": "Sao chép sang My Cloud",
   "settings.page.voice": "Giọng nói",
   "settings.voice.group": "Giọng nói thành văn bản",
   "settings.voice.groupLine": "Nghe ngay trên máy Mac này: giọng nói của bạn không bao giờ rời khỏi máy, và mỗi bản ghi bị xóa ngay khi đã chép thành chữ.",

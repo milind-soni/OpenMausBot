@@ -13525,6 +13525,7 @@
   "app.liveHeld.noIndex": "このページは更新されなくなりました。フォルダに index.html がありません。",
   "app.liveHeld.missing": "このページは更新されなくなりました。フォルダが移動または削除されました。",
   "app.liveHeld.told": "{bot} に修正を頼みました。",
+  "cloudCopy.settings.group": "My Cloud にコピー",
   "settings.page.voice": "音声",
   "settings.voice.group": "音声のテキスト化",
   "settings.voice.groupLine": "このMacの中で聞き取ります。声がMacの外に出ることはなく、録音は文字にした時点で削除されます。",

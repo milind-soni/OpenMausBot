@@ -13058,6 +13058,7 @@
   "app.liveHeld.noIndex": "หน้านี้หยุดอัปเดตแล้ว เพราะโฟลเดอร์ไม่มี index.html",
   "app.liveHeld.missing": "หน้านี้หยุดอัปเดตแล้ว เพราะโฟลเดอร์ถูกย้ายหรือลบ",
   "app.liveHeld.told": "ขอให้ {bot} แก้ไขแล้ว",
+  "cloudCopy.settings.group": "คัดลอกไปยัง My Cloud",
   "settings.page.voice": "เสียง",
   "settings.voice.group": "เสียงเป็นข้อความ",
   "settings.voice.groupLine": "ฟังบน Mac เครื่องนี้: เสียงของคุณไม่ออกไปไหน และทุกการบันทึกจะถูกลบทันทีที่ถอดเป็นข้อความแล้ว",

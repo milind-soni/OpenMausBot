@@ -13703,6 +13703,7 @@
   "app.liveHeld.noIndex": "Questa pagina non si aggiorna più: la sua cartella non ha un index.html.",
   "app.liveHeld.missing": "Questa pagina non si aggiorna più: la sua cartella è stata spostata o eliminata.",
   "app.liveHeld.told": "È stato chiesto a {bot} di sistemarla.",
+  "cloudCopy.settings.group": "Copia su My Cloud",
   "settings.page.voice": "Voce",
   "settings.voice.group": "Da voce a testo",
   "settings.voice.groupLine": "Ascoltata su questo Mac: la tua voce non lo lascia mai e ogni registrazione viene eliminata appena trascritta.",
