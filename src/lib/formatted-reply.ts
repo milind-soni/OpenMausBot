@@ -43,9 +43,10 @@ function tableEnd(lines: readonly string[], index: number): number | null {
 }
 
 /** Where a top-level list of nothing but task items ends; null when the list also holds plain items or code. */
-function tasksEnd(lines: readonly string[], index: number, before: readonly string[]): number | null {
+function tasksEnd(lines: readonly string[], index: number, proseFrom: number): number | null {
   if (!TASK_ITEM.test(lines[index]!)) return null;
-  const previous = before.findLast((line) => line.trim());
+  let previous: string | undefined;
+  for (let at = index - 1; at >= proseFrom && previous === undefined; at--) if (lines[at]!.trim()) previous = lines[at];
   if (previous && (LIST_ITEM.test(previous) || INDENTED.test(previous))) return null;
   let end = index + 1;
   for (let at = end; at < lines.length; at++) {
@@ -97,7 +98,7 @@ export function splitReplyBlocks(text: string, arriving = false): ReplyBlock[] {
       }
     }
     const table = fence || marker ? null : tableEnd(lines, index);
-    const end = fence || marker ? null : table ?? tasksEnd(lines, index, lines.slice(proseFrom, index));
+    const end = fence || marker ? null : table ?? tasksEnd(lines, index, proseFrom);
     if (end === null || (arriving && lines.slice(end).every((rest) => !rest.trim()))) continue;
     push("prose", proseFrom, index);
     push(table === null ? "tasks" : "table", index, end);
