@@ -2851,6 +2851,35 @@ and `surface` (`local` or `server`) on every event, and count the card, its
 actions, the tip, the dialog's views and checkouts opened, with no content.
 [docs/analytics.md](analytics.md) lists every event and property.
 
+### Measuring free-to-Cloud conversion by entry point
+
+Use ordered PostHog funnels with unique users. Break down by the first step's
+`source` and hold `source` constant across steps. Start with a 24-hour window
+and restrict the cohort to app versions that send `cloud_funnel`. Each step
+below uses that event with the indicated `step` filter unless specified.
+
+| Question | Ordered steps | Filters |
+| --- | --- | --- |
+| Did people follow the offer? | `cloud_entry_shown` event → `entered` | Start with in-page offers. Exclude `app_menu`, which starts at entry. |
+| Where did desktop buyers stop? | `entered` → `screen` with `stage=offer` → `plan_selected` → `checkout_requested` → `activated` → `ready` | `via=desktop`, `intent=buy`. Split the offer step by `signed_in`. |
+| Did email verification work? | `screen` with `stage=email` → `code_requested` → `code_sent` → `screen` with `stage=code` → `code_submitted` → `signed_in` | `intent=buy`. Inspect `browser_requested` separately for people who switch to browser verification. |
+| Did checkout finish? | `checkout_requested` → `checkout_opened` → `activated` | Split by `plan` and `trial`. Browser sign-in may continue on the website without reporting a checkout page to the desktop. |
+| Did the Cloud open? | `ready` → `open_requested` → `opened` | Check `open_failed` and users who left setup before the Cloud was ready. |
+| Did a web-only route hand off? | `entered` → `web_handoff` | Separate `via=web` and `via=cloud_page`. Account links can lead to sign-in or management. |
+
+Inspect `screen` by `stage` and `reason`, plus `blocked`, `change_plan` and
+`retry` at the steepest drop. A close can follow a successful open, and a
+checkout can activate after dismissal. Use missing later steps to measure
+drop-off. Repeated attempts by one person from the same source can overlap
+within the chosen window.
+
+Only the running desktop page can attribute a matching active entitlement
+and ready machine to an observed checkout. Restarts, a purchase completed
+on another device, and opt-outs can leave gaps. Use the Cloud Admin's
+checkout source and settled payments for revenue and trial-to-paid reporting.
+The legacy `cloud_checkout_opened` event also counts browser sign-in launches
+and account links. Keep it separate from the new funnel.
+
 ## This computer's bots move to your Cloud
 
 Once the Cloud is ready (and the Admin's `moves` switch lets this account

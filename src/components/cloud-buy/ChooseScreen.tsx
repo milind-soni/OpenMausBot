@@ -66,14 +66,14 @@ function PlanCard({ card, shown, details, compare, busy, pending, onStart }: {
   </li>;
 }
 
-export function ChooseScreen({ offer, chosen, current = null, own = null, now, busy, signedOut, notice, botsHere = false, onStart, onSignIn }: {
+export function ChooseScreen({ offer, chosen, current = null, own = null, now, busy, signedOut, notice, botsHere = false, onCompare, onStart, onSignIn }: {
   offer: CloudOffer; chosen?: string | null;
   /** The person's own plan tier, and that plan when it is no longer on sale: its card says Your plan instead of a button. */
   current?: string | null; own?: CloudOfferPlan | null;
   now: number; busy: boolean; signedOut: boolean; notice: string | null;
   /** This computer has bots of its own: the offer says where a bot lives. */
   botsHere?: boolean;
-  onStart: (tier: string) => void; onSignIn: () => void;
+  onCompare?: () => void; onStart: (tier: string) => void; onSignIn: () => void;
 }) {
   const [compare, setCompare] = useState(false);
   const cards = planCards(offer, { current, own });
@@ -91,7 +91,7 @@ export function ChooseScreen({ offer, chosen, current = null, own = null, now, b
           {botsHere ? <span data-cloud-one-place="">{t("cloudBuy.onePlace")}</span>
             : <><span className="font-medium text-(--cloud-night-ink)">{t("cloudBuy.title")}</span> {t("cloudBuy.lede")}</>}
         </p>
-        {rows.some(row => row.details.length) && <button type="button" aria-expanded={compare} aria-controls={cards.map(card => detailsId(card.tier)).join(" ")} onClick={() => setCompare(!compare)}
+        {rows.some(row => row.details.length) && <button type="button" aria-expanded={compare} aria-controls={cards.map(card => detailsId(card.tier)).join(" ")} onClick={() => { if (!compare) onCompare?.(); setCompare(!compare); }}
           className="-ms-2 mt-2 inline-flex items-center gap-1 self-start rounded-full py-0.5 pe-1.5 ps-2 text-[13px] leading-[18px] text-(--cloud-night-ink-quiet) transition-colors hover:bg-white/10 hover:text-(--cloud-night-ink) motion-reduce:transition-none">
           {t("pro.seePlans")}<ChevronDown size={14} aria-hidden="true" className={cn("transition-transform motion-reduce:transition-none", compare && "rotate-180")} />
         </button>}

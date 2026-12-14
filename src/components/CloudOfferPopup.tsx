@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect } from "react";
 import { Check, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -64,7 +65,7 @@ export function CloudOfferPopup({ view, onBuy, onDismiss, onNever }: { view: Clo
           {view.price && <p className="font-medium text-ink">{view.price}</p>}
           {view.credit && <p className={cn(view.price && "mt-0.5")}>{t("cloudOffer.credit")}</p>}
         </div>}
-        <button type="button" onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("pro.seePlans")}</button>
+        <button type="button" ref={onNever ? cloudEntry.popup : cloudEntry.update} onClick={onBuy} className={cn(PRIMARY_BUTTON, "mt-5 w-full")}>{t("pro.seePlans")}</button>
         <div className="mt-1 flex flex-col items-center"><NotNowButton onClick={onDismiss} />{onNever && <NeverAgainButton onClick={onNever} />}</div>
         <button type="button" onClick={onDismiss} aria-label={t("common.close")} className="ui-icon-button absolute end-3 top-3"><X size={16} /></button>
       </div>

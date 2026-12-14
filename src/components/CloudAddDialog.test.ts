@@ -440,6 +440,33 @@ describe("the sheet", () => {
     expect(await settle()).toContain("Waiting for trial confirmation");
     expect(track).toHaveBeenCalledWith("cloud_signin", { step: "signed_in", source: "app_menu" });
     expect(track).toHaveBeenCalledWith("cloud_checkout_opened", { plan: "max", trial: true, source: "app_menu" });
+    const events = vi.mocked(track).mock.calls.filter(([name]) => name === "cloud_funnel").map(([, props]) => props!);
+    expect(events.filter(p => p.step !== "screen").map(p => p.step)).toEqual([
+      "entered", "plan_selected", "code_requested", "code_sent", "code_submitted", "signed_in", "checkout_requested", "checkout_opened",
+    ]);
+    expect(events.filter(p => p.step === "screen").map(p => p.stage)).toEqual(["checking", "offer", "email", "code", "waiting"]);
+    expect(JSON.stringify(events)).not.toMatch(/person@|48201937/);
+  });
+
+  it("attributes activation after dismissal to the original entry and deduplicates account updates", async () => {
+    f.state.cloudAdd = { source: "app_missed_runs" };
+    account = free;
+    await settle();
+    await buy("pro");
+    await press("Close");
+    f.state.cloudAdd = null;
+    await settle();
+    const checkout = { plan: "pro", startedAt: NOW, link: true as const };
+    push(paid({ checkout, trial: trial(), machine: { status: "provisioning" } }));
+    push(paid({ checkout, trial: trial(), machine: { status: "ready" } }));
+    push(paid({ checkout, trial: trial(), machine: { status: "ready" } }));
+    const events = vi.mocked(track).mock.calls.filter(([name]) => name === "cloud_funnel").map(([, props]) => props!);
+    expect(events.every(p => p.source === "app_missed_runs")).toBe(true);
+    expect(events.filter(p => p.step !== "screen").map(p => p.step)).toEqual([
+      "entered", "plan_selected", "checkout_requested", "checkout_opened", "closed", "activated", "ready",
+    ]);
+    expect(events.find(p => p.step === "closed")).toMatchObject({ stage: "waiting", plan: "pro" });
+    expect(events.at(-1)).toMatchObject({ plan: "pro", trial: true });
   });
 
   it("Compare plans shows every card's details and hides them again; a button names the cards it opens", async () => {

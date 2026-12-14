@@ -1,3 +1,4 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useEffect, useMemo, useState } from "react";
 
 import { brandStatus } from "@/lib/brand";
@@ -69,7 +70,7 @@ export function MissedRunsLine({ runs, routines, bots }: { runs: readonly Routin
   };
   return <p data-missed-runs-line="" className="mt-3 px-1 text-[11px] leading-relaxed text-ink-secondary">
     {count === 1 ? t("automations.missedRuns.one") : t("automations.missedRuns.many", { count })} {t("automations.missedRuns.cloud")}{" "}
-    <button type="button" data-missed-runs-add="" className={link} onClick={() => { reportMissedRuns("clicked"); dispatch({ type: "openCloudAdd", source: MISSED_RUNS_SOURCE }); }}>{t("automations.missedRuns.addCloud")}</button>
+    <button type="button" ref={cloudEntry.missedRuns} data-missed-runs-add="" className={link} onClick={() => { reportMissedRuns("clicked"); dispatch({ type: "openCloudAdd", source: MISSED_RUNS_SOURCE }); }}>{t("automations.missedRuns.addCloud")}</button>
     {" "}<button type="button" data-missed-runs-not-now="" className={`${link} ml-2`} onClick={notNow}>{t("automations.missedRuns.notNow")}</button>
   </p>;
 }
