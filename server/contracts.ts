@@ -126,6 +126,9 @@ export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavail
 /** Server-only acting-person proof. Never add this to shared wire, message, SSE or renderer state. */
 export interface PersonalRequestContext {
   person: string;
+  /** Present for turn-derived work so every credential resolution rechecks current acting-person provenance. */
+  threadId?: string;
+  generation?: string;
 }
 
 export interface SendTurnInput {

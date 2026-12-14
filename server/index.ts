@@ -821,7 +821,7 @@ const registry = new ProviderRegistry(BUILT_IN_DRIVERS, { statusFile: join(DATA_
 configurePersonalLiteLLM(sessions, (entry) => appendAdminAction(DATA_DIR, {
   category: "engine", action: "litellm.credential", target: { kind: "person", id: entry.person },
   after: { requestId: entry.requestId, keyId: entry.keyId, outcome: entry.outcome, status: entry.status }, actor: { kind: "cli" },
-}));
+}), (context) => actingPeople.requester(context.threadId!, context.generation!) === context.person);
 const supportsApprovalMode = createApprovalModeSupport(registry);
 registerEnginesBinDir(); const engineUpdates = engineUpdatesFor({ drivers: BUILT_IN_DRIVERS, turnRunning: () => store.bots.some((bot) => botHasActiveTurn(bot.id)) || store.groups.some(groupIsWorking) || Boolean(routines?.hasActiveRuns()), configuredClis: () => Object.values(providerConfigs()).flatMap((entry) => { const cli = (entry.config as { cli?: unknown } | undefined)?.cli; return typeof cli === "string" && cli ? [cli] : []; }), antigravityWanted: () => antigravityInUse(providerConfigs(), [cfg.defaultModelSelection, ...store.bots.flatMap((bot) => [bot.modelSelection, ...(bot.tasks ?? []).map((task) => task.modelSelection)])]), updated: () => { registry.forgetSnapshots(); broadcast({ kind: "config", ...configStatus() }); } });
 
@@ -7655,7 +7655,7 @@ async function beginTurn(
         ? previousRequest.gmailDrafts ?? new Set<string>() : new Set<string>(),
     generations: requestGenerations, turnId: null, ...(opts?.automationSource ? { automation: opts.automationSource } : {}), automationRunId: waitTurnRunId(opts, previousRequest, requestMessageId), origin: requestOrigin, ...(personLine || (continued && previousRequest?.personLine) ? { personLine: true as const } : {}),
     kind: directTurnKind({ ...opts, peerAsk: opts?.peerAsk ?? userMessage.peerAsk }) });
-  const personal = instance.personalBroker ? { person: actingPeople.requester(threadId, dispatchClaimId) ?? "" } : undefined;
+  const personal = instance.personalBroker ? { person: actingPeople.requester(threadId, dispatchClaimId) ?? "", threadId, generation: dispatchClaimId } : undefined;
   if (instance.personalBroker) {
     if (!personal?.person) throw Object.assign(new Error("Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed."), { status: 409 });
     liveEntraPrincipal(sessions, personal.person);
@@ -10187,7 +10187,7 @@ async function runClaimedGroupMemberTurn(
     turnPromptBytes.set(threadId, { stable: Buffer.byteLength(roomSystem.stable), volatile: Buffer.byteLength(roomSystem.volatile) });
     runningTurnEngines.set(threadId, instance);
     const roomSelection = roomTakeover ? turnSelection : readyBot.modelSelection; roomLimits.dispatched(threadId, roomSelection);
-    const personal = instance.personalBroker ? { person: actingPeople.requester(threadId, internalGeneration) ?? "" } : undefined;
+    const personal = instance.personalBroker ? { person: actingPeople.requester(threadId, internalGeneration) ?? "", threadId, generation: internalGeneration } : undefined;
     if (instance.personalBroker) {
       if (!personal?.person) throw Object.assign(new Error("Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed."), { status: 409 });
       liveEntraPrincipal(sessions, personal.person);

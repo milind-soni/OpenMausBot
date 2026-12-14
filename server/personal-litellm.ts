@@ -39,6 +39,7 @@ export class PersonalLiteLLMError extends Error {
 }
 
 const contextStorage = new AsyncLocalStorage<PersonalRequestContext>();
+let revalidateActingPerson: ((context: PersonalRequestContext) => boolean) | undefined;
 
 /** Helpers spawned by an attributed turn inherit this server-only context; unattributed background work has none. */
 export function withPersonalRequest<T>(context: PersonalRequestContext | undefined, work: () => T): T {
@@ -48,6 +49,9 @@ export function withPersonalRequest<T>(context: PersonalRequestContext | undefin
 export function currentPersonalRequest(explicit?: PersonalRequestContext): PersonalRequestContext {
   const context = explicit ?? contextStorage.getStore();
   if (!context?.person) throw new PersonalLiteLLMError(409, "Personal LiteLLM requires an interactive signed-in person; unattended work is not allowed.");
+  if ((context.threadId || context.generation) && (!context.threadId || !context.generation || revalidateActingPerson?.(context) !== true)) {
+    throw new PersonalLiteLLMError(409, "The acting person changed or is no longer proven; personal LiteLLM stopped this request.");
+  }
   return context;
 }
 
@@ -156,9 +160,10 @@ let configuredSessions: LiveSessions | null = null;
 let configuredAudit: ((entry: BrokerAudit) => void) | undefined;
 
 /** Process configuration only: no key, token, credential or HTTP client is retained here. */
-export function configurePersonalLiteLLM(sessions: LiveSessions, audit?: (entry: BrokerAudit) => void): void {
+export function configurePersonalLiteLLM(sessions: LiveSessions, audit?: (entry: BrokerAudit) => void, revalidate?: (context: PersonalRequestContext) => boolean): void {
   configuredSessions = sessions;
   configuredAudit = audit;
+  revalidateActingPerson = revalidate;
 }
 
 export function personalLiteLLMBroker(): WonderWorkLiteLLMBroker {
