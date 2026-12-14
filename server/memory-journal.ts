@@ -330,17 +330,22 @@ export function recordMemoryChange(botId: string, change: MemoryChangeInput): Me
   let revertUnavailableReason: string | undefined;
   if (before !== null) {
     const size = Buffer.byteLength(before, "utf8");
+    const isLog = change.path.startsWith("memory/log/");
+    const overLimit = "The earlier version is over the size limit for memory files, so this change cannot be reverted.";
     if (size > BEFORE_CAP) {
       canRevert = false;
       revertUnavailableReason = "The earlier version was too large to keep, so this change cannot be reverted.";
-    } else if (overSizeLimit(before) && (!change.path.startsWith("memory/log/") || size >= Buffer.byteLength(after ?? "", "utf8"))) {
+    } else if (!isLog && overSizeLimit(before)) {
       canRevert = false;
-      revertUnavailableReason = "The earlier version is over the size limit for memory files, so this change cannot be reverted.";
+      revertUnavailableReason = overLimit;
     } else {
       keptBefore = redactSecretsInText(before, botId);
       if (keptBefore !== before) {
         canRevert = false;
         revertUnavailableReason = "The earlier version contained sensitive text that was hidden, so it cannot be restored exactly.";
+      } else if (overSizeLimit(before) && size >= Buffer.byteLength(after ?? "", "utf8")) {
+        canRevert = false;
+        revertUnavailableReason = overLimit;
       }
     }
   }

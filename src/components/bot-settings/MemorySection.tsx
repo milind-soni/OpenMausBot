@@ -76,7 +76,8 @@ function keepAppended(edited: string, { base, unanswered }: Pick<Editing, "base"
     .filter((text) => addsLinesTo(current, text))
     .sort((a, b) => b.length - a.length)[0];
   if (known === undefined) return null;
-  const added = current.slice(known.length).replace(/^\n/, "");
+  const suffix = current.slice(known.length);
+  const added = known && !known.endsWith("\n") ? suffix.replace(/^\n/, "") : suffix;
   return edited && !edited.endsWith("\n") ? `${edited}\n${added}` : edited + added;
 }
 
@@ -183,6 +184,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   }, [active, bot.id]);
 
   const open = async (path: string) => {
+    if (saving) return;
     setError(null);
     setConflict(null);
     try {
@@ -250,6 +252,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
   };
 
   const createTopic = async () => {
+    if (saving) return;
     const name = topicFileName(newTopic);
     if (!name) {
       setError(t("memory.topicNameError"));
@@ -411,7 +414,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-mono text-[13px] text-ink">{editing.path}</span>
             {editing.path !== MEMORY_INDEX && (
-              <button type="button" className={quietButtonCls} onClick={() => void open(MEMORY_INDEX)}>
+              <button type="button" className={quietButtonCls} disabled={saving} onClick={() => void open(MEMORY_INDEX)}>
                 {t("memory.backToIndex")}
               </button>
             )}
@@ -467,6 +470,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
             hint={t("memory.topicFilesHint")}
             files={overview.topics}
             selected={editing?.path}
+            busy={saving}
             onOpen={(file) => void open(file.path)}
             onDelete={(file) => void remove(file)}
           />
@@ -482,7 +486,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
                 if (e.key === "Enter") void createTopic();
               }}
             />
-            <button type="button" className={buttonCls} disabled={!newTopic.trim()} onClick={() => void createTopic()}>
+            <button type="button" className={buttonCls} disabled={saving || !newTopic.trim()} onClick={() => void createTopic()}>
               {t("memory.newTopic")}
             </button>
           </div>
@@ -493,6 +497,7 @@ export function MemorySection({ bot, active = true, onToggle }: { bot: Bot; acti
                 hint={t("memory.dailyLogsHint")}
                 files={overview.logs}
                 selected={editing?.path}
+                busy={saving}
                 onOpen={(file) => void open(file.path)}
                 onDelete={(file) => void remove(file)}
               />
@@ -677,6 +682,7 @@ export function MemoryFileRows({
   hint,
   files,
   selected,
+  busy,
   onOpen,
   onDelete,
 }: {
@@ -684,6 +690,7 @@ export function MemoryFileRows({
   hint: string;
   files: MemoryFileInfo[];
   selected?: string;
+  busy?: boolean;
   onOpen: (file: MemoryFileInfo) => void;
   onDelete: (file: MemoryFileInfo) => void;
 }) {
@@ -703,7 +710,7 @@ export function MemoryFileRows({
                 selected === file.path ? "bg-control/60" : "hover:bg-control/40",
               )}
             >
-              <button type="button" onClick={() => onOpen(file)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+              <button type="button" disabled={busy} onClick={() => onOpen(file)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                 <FileText size={14} className="shrink-0 text-ink-secondary" />
                 <span className="truncate font-mono text-[13px] text-ink">{file.name}</span>
                 <span className="shrink-0 text-[12px] text-ink-secondary">

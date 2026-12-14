@@ -499,6 +499,19 @@ describe("a version larger than memory files may be", () => {
     expect(entry).toMatchObject({ canRevert: false, revertUnavailableReason: expect.stringContaining("size limit") });
   });
 
+  it("does not take Undo away from an earlier change", async () => {
+    const bot = seed();
+    const grown = `${over}- one more\n`;
+    writeFileSync(join(workspaceDir(bot), LOG), grown);
+    const earlier = recordMemoryChange(bot, { path: LOG, actor: "bot", via: "turn", before: over, after: grown })!;
+    const trimmed = grown.slice(grown.indexOf("\n") + 1);
+    journalMemoryWrite(bot, LOG, trimmed, { actor: "person", via: "ui" });
+    await flushMemoryJournal(bot);
+
+    expect(revertMemoryChange(bot, earlier.id)).toMatchObject({ ok: true });
+    expect(readMemoryDoc(bot, LOG).text).toBe(trimmed.replace("- one more\n", ""));
+  });
+
   it("is still offered for Undo after lines were only added", () => {
     const bot = seed();
     const entry = recordMemoryChange(bot, { path: LOG, actor: "bot", via: "turn", before: over, after: `${over}- one more\n` });
@@ -510,7 +523,7 @@ describe("a version larger than memory files may be", () => {
     const bot = freshBot();
     const entry = recordMemoryChange(bot, { path: MEMORY_INDEX, actor: "upkeep", via: "tidy", before: over, after: `${over}- one more\n` });
 
-    expect(entry).toMatchObject({ canRevert: false });
+    expect(entry).toMatchObject({ canRevert: false, before: null });
   });
 
   it("is not offered for Undo after a delete", () => {

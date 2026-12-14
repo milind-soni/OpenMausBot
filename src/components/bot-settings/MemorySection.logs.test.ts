@@ -179,27 +179,6 @@ describe("a slow or lost save", () => {
     expect(textarea().readOnly).toBe(false);
   });
 
-  it("leaves the file you switched to alone", async () => {
-    const reply = pending();
-    await type(RIGHT);
-    await click(t("memory.save"));
-    await click(t("memory.backToIndex"));
-    await reply(saved(RIGHT, "h2"));
-
-    expect(textarea().getAttribute("aria-label")).toBe(t("memory.botMemory"));
-    expect(textarea().value).toBe("");
-  });
-
-  it("does not show one file's conflict over another", async () => {
-    const reply = pending();
-    await type(RIGHT);
-    await click(t("memory.save"));
-    await click(t("memory.backToIndex"));
-    await reply(changed(ADDED, "h2"));
-
-    expect(host.textContent).not.toContain("changed this file");
-  });
-
   it("does not repeat your own lines when the first reply never arrived", async () => {
     const edited = `${WRONG}${RIGHT}- my own note\n`;
     fixture.saveMemoryDoc
@@ -445,5 +424,39 @@ describe("a late reply after you saved and then saved the old text again", () =>
     await reply({ report: {}, overview });
 
     expect(textarea().value).toBe(WRONG + RIGHT);
+  });
+});
+
+describe("switching files during a save", () => {
+  const fileRow = () => [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith("2026-12-08.md"))!;
+
+  it("waits for the reply, so it can only reach the file it was for", async () => {
+    let resolve!: (value: unknown) => void;
+    fixture.saveMemoryDoc.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    await type(RIGHT);
+    await click(t("memory.save"));
+
+    expect(fileRow().disabled).toBe(true);
+    expect(button(t("memory.backToIndex"))!.disabled).toBe(true);
+    await click(t("memory.backToIndex"));
+    expect(textarea().value).toBe(RIGHT);
+
+    await act(async () => resolve(saved(RIGHT, "h2")));
+    expect(fileRow().disabled).toBe(false);
+    await click(t("memory.backToIndex"));
+    expect(textarea().getAttribute("aria-label")).toBe(t("memory.botMemory"));
+  });
+});
+
+describe("a blank line the bot added", () => {
+  it("stays in the merged save", async () => {
+    fixture.saveMemoryDoc
+      .mockResolvedValueOnce(changed(`${WRONG}${RIGHT}\n${ADDED}`, "h2"))
+      .mockResolvedValueOnce(saved("merged", "h3"));
+
+    await type(RIGHT);
+    await click(t("memory.save"));
+
+    expect(fixture.saveMemoryDoc.mock.calls[1][2]).toBe(`${RIGHT}\n${ADDED}`);
   });
 });
