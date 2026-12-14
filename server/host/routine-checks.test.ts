@@ -31,7 +31,6 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
   const sessions: AppAccounts[] = [];
   /** The Gmail account each mail read named. */
   const mailAccounts: Array<string | undefined> = [];
-  /** Reads that wait for a test to let them answer, by "address:<account>" or "emails:<account>". */
   const held = new Map<string, Promise<void>>();
   const reads: ConnectedReads = {
     connected: async () => { if (lookup.fails) throw new Error("the connected-apps service did not answer"); return lookup.unset ? null : connected; },
@@ -416,9 +415,9 @@ describe("the account each app's checks read", () => {
     const here = { apps: { gmail: accounts(["first"]), googlecalendar: accounts(["cal"]) } };
     const s = setup({ here });
     await s.checks.check(s.routine(), { manual: true });
-    // One account: none named, as before, but it is the one remembered.
-    expect(s.sessions.at(-1)).toEqual({});
-    expect(saved(s)).toMatchObject({ accounts: { gmail: "first", googlecalendar: "cal" }, address: "me@x.test", addressAccount: "first" });
+    // One account: the read names it, but the routine's run is not held to it.
+    expect(s.sessions.at(-1)).toEqual({ gmail: "first" });
+    expect(saved(s)).toMatchObject({ accounts: { gmail: "first", googlecalendar: "cal" }, address: "first@x.test", addressAccount: "first" });
     expect(s.checks.inUse("watch")).toEqual({});
     here.apps.gmail = accounts(["newer", "newest-signed-in", "first"]);
     s.sessions.length = 0;
@@ -426,9 +425,9 @@ describe("the account each app's checks read", () => {
     expect(later.read).toEqual(["calendar", "mail", "runs"]);
     // Still the same account, now named since the app has others; its address is not read again.
     expect(s.checks.inUse("watch")).toEqual({ gmail: "first" });
-    expect(s.mailAccounts).toEqual([undefined, "first"]);
+    expect(s.mailAccounts).toEqual(["first", "first"]);
     expect(s.sessions).toEqual([]);
-    expect(saved(s)).toMatchObject({ accounts: { gmail: "first" }, address: "me@x.test", addressAccount: "first" });
+    expect(saved(s)).toMatchObject({ accounts: { gmail: "first" }, address: "first@x.test", addressAccount: "first" });
     here.apps.gmail = accounts(["newer", "newest-signed-in"]);
     await s.checks.check(s.routine(), { manual: true });
     expect(s.sessions).toEqual([{ gmail: "newer" }]);
@@ -458,6 +457,16 @@ describe("the account each app's checks read", () => {
     expect(saved(s)).toMatchObject({ address: "b@x.test", addressAccount: "b" });
     expect(s.checks.addressOf(first.run!.key)).toBe("a@x.test");
     expect(s.checks.addressOf("chk-unknown")).toBeUndefined();
+  });
+
+  it("names the only Gmail account in the read, so the run's address and mail are that account's", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["a"]), googlecalendar: accounts(["cal"]) } } });
+    s.mail("m1", 5);
+    const result = await s.checks.check(s.routine(), { manual: true });
+    expect(s.sessions).toEqual([{ gmail: "a" }]);
+    expect(s.mailAccounts).toEqual(["a"]);
+    expect(s.checks.addressOf(result.run!.key)).toBe("a@x.test");
+    expect(s.checks.accountsOf(result.run!.key)).toBeNull();
   });
 
   it("keeps the Gmail address its own check read when another check of the routine overlaps it", async () => {

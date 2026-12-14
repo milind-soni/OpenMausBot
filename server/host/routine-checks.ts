@@ -318,7 +318,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       const { [app]: _was, ...others } = entry.named ?? {};
       entry.named = named[app] !== undefined ? { ...others, [app]: named[app] } : others;
     };
-    const session = deps.reads.session(routine.botId, named);
+    // Named even when it is the only account, so one connected while the read waits can't take its place.
+    const session = deps.reads.session(routine.botId, picked.gmail === undefined ? named : { gmail: picked.gmail, ...named });
     report.session = session;
     const mayCheck = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && (context.manual || !readsBackOff(entry, app));
     for (const app of refused) {
@@ -326,14 +327,13 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     }
     const readable = (app: ReadApp): boolean => mayCheck(app) && !refused.has(app) && !trouble.some((one) => one.app === app);
     // The person's own address is the Gmail account's: another account in use reads it again.
-    // Another check of this routine can change entry.address meanwhile: this check keeps the one it read.
-    let address = entry.address;
-    if (readable("gmail") && (address === undefined || entry.addressAccount !== picked.gmail)) {
+    let checkAddress = entry.address;
+    if (readable("gmail") && (checkAddress === undefined || entry.addressAccount !== picked.gmail)) {
       delete entry.address;
-      address = undefined;
+      checkAddress = undefined;
       try {
-        address = await session.address();
-        entry.address = address;
+        checkAddress = await session.address();
+        entry.address = checkAddress;
         if (picked.gmail !== undefined) entry.addressAccount = picked.gmail;
         else delete entry.addressAccount;
       } catch (error) { trouble.push(failed(entry, "gmail", error)); }
@@ -341,7 +341,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
 
     if (checks.includes("calendar") && readable("googlecalendar")) {
       try {
-        const meetings = mergeMeetings(await session.events(at - 60 * MINUTE, at + LOOKAHEAD_MS), address);
+        const meetings = mergeMeetings(await session.events(at - 60 * MINUTE, at + LOOKAHEAD_MS), checkAddress);
         succeeded(entry, "googlecalendar");
         used("googlecalendar");
         read.push("calendar");
@@ -466,13 +466,13 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       } else if (!finished.length) entry.runsCursor = at;
     }
 
-    if (apps) report.gmail = { connected: apps.gmail === true, ...(address ? { address } : {}) };
+    if (apps) report.gmail = { connected: apps.gmail === true, ...(checkAddress ? { address: checkAddress } : {}) };
     if (trouble.length) report.trouble = trouble;
     let run: RoutineCheckResult["run"];
     const work = brief ? items.mail.length + items.prep.length : items.mail.length + items.prep.length + items.runs.length;
     if (work > 0) {
       const key = `chk-${randomUUID()}`;
-      entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(runAccounts).length ? { accounts: runAccounts } : {}), ...(Object.keys(runAliases).length ? { aliases: runAliases } : {}), ...(address ? { address } : {}) } };
+      entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(runAccounts).length ? { accounts: runAccounts } : {}), ...(Object.keys(runAliases).length ? { aliases: runAliases } : {}), ...(checkAddress ? { address: checkAddress } : {}) } };
       handed.set(key, { mail: items.mail, prep: items.prep.map(({ key: meeting, event }) => ({ key: meeting, event })) });
       run = {
         key,
