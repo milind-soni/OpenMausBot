@@ -1,20 +1,21 @@
-// The room thread a post_to_room message lands in: the room's current thread, unless the person archived it.
 import type { Store } from "../store.ts";
 
-/**
- * Archiving a thread hides it but leaves it current, so a post there would be hidden too.
- * An archived current thread gets a fresh current thread, titled from the post, as the person's "New thread" would.
- * A confined poster keeps posting into the current thread: a fresh thread would carry none of its confinement.
- */
+/** A confined poster keeps posting into the current thread: a fresh thread would carry none of its confinement. */
 export function roomPostThread(
-  store: Pick<Store, "activeGroupTask" | "createGroupTask" | "titleGroupTaskFromFirstMessage">,
-  room: { id: string; threadId: string },
-  message: string,
+  store: Pick<Store, "activeGroupTask" | "createGroupTask">,
+  room: { id: string },
   confined: boolean,
-): string {
-  if (confined || !store.activeGroupTask(room.id)?.archivedAt) return room.threadId;
-  const task = store.createGroupTask(room.id);
-  if (!task) return room.threadId;
-  store.titleGroupTaskFromFirstMessage(room.id, message, task.threadId);
-  return task.threadId;
+): string | undefined {
+  if (confined) return undefined;
+  return store.createGroupTask(room.id, undefined, Boolean(store.activeGroupTask(room.id)?.archivedAt))?.threadId;
+}
+
+/** OMB_TEST_POST_TITLE_FAILS names a post whose title save a real-server test makes fail; production never sets it. */
+export function titlePostThread(store: Pick<Store, "titleGroupTaskFromFirstMessage">, roomId: string, threadId: string, text: string): void {
+  try {
+    if (process.env.OMB_TEST_POST_TITLE_FAILS === text) throw new Error("OMB_TEST_POST_TITLE_FAILS");
+    store.titleGroupTaskFromFirstMessage(roomId, text, threadId);
+  } catch (error) {
+    console.warn(`[rooms] a post's thread kept no title: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }

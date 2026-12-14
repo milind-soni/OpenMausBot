@@ -2,9 +2,12 @@
 // My Cloud's DeviceLinks, and the computer's own link client with its own check on each connection.
 import { randomUUID } from "node:crypto";
 import { getEventListeners } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect as tcpConnect, createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { runDeviceLink } from "../electron/device-link.mjs";
 import { LINK_ENDED, linkPath } from "../electron/device-link-protocol.mjs";
@@ -24,12 +27,14 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 async function cloud(options: { sleeping?: () => boolean; sleep?: AbortController } = {}) {
   const live = new Set(["owner", "other"]);
   const links = new DeviceLinks({ pingMs: 100 });
-  const lent = new LentComputers(`/nonexistent-${randomUUID()}/lent-computers.json`);
+  const dir = mkdtempSync(join(tmpdir(), "omb-device-links-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const lent = new LentComputers(join(dir, "lent-computers.json"));
   const computers = new SharedComputers((id) => live.has(id), lent, links);
   const upgrades = createUpgrades();
   const sleep = options.sleep ?? new AbortController();
   const route = createSharedComputerRoutes({
-    enabled: () => true, computers, sessionLive: (id) => live.has(id), environmentId: "11111111-1111-4111-8111-111111111111",
+    enabled: () => true, computers, sessionLive: (id) => live.has(id), endSession: (id) => { live.delete(id); computers.sessionEnded(id); }, environmentId: "11111111-1111-4111-8111-111111111111",
     cloudHomeLender: PERSON, principal: () => PERSON, personKey: () => PERSON,
     power: () => ({ sleeping: options.sleeping ?? (() => false), sleepSignal: () => sleep.signal }),
     links, upgrades,
@@ -317,5 +322,25 @@ describe("the device link", () => {
 
     expect(siteB.seen.map((row) => row.host)).toEqual(["default.example"]);
     expect(siteA.seen.map((row) => row.host)).toEqual(["session.example", "id.example"]);
+  });
+});
+
+describe("Remove for a lent computer", () => {
+  it("refuses one online, and for one away ends the session it lent with so it can't connect again by itself", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    cleanups.push(() => vi.useRealTimers());
+    const home = await cloud();
+    const id = await home.register("other", false);
+    const forget = (computer: string) => fetch(`${home.base}/api/shared-computers/${computer}/forget`, { method: "POST", headers: { authorization: "Bearer session-owner", "content-type": "application/json" }, body: "{}" });
+    expect((await forget(id)).status).toBe(409);
+    vi.setSystemTime(Date.now() + 41_000);
+    expect((await forget(id)).status).toBe(200);
+    expect(home.live.has("other")).toBe(false);
+    expect(home.live.has("owner")).toBe(true);
+    expect(home.computers.known(PERSON)).toEqual([]);
+    expect((await forget(id)).status).toBe(404);
+    const again = await fetch(`${home.base}/api/shared-computers/connect`, { method: "POST", headers: { authorization: "Bearer session-other", "content-type": "application/json", "x-omb-computer-secret": secret },
+      body: JSON.stringify({ id, name: "Ash's MacBook", environmentId: "11111111-1111-4111-8111-111111111111", folders: [], terminal: false, computer: false }) });
+    expect(again.status).toBe(401);
   });
 });

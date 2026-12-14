@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import type { PointCapture } from "@/lib/point-chat";
 import { screenPickWords, type ScreenPick } from "../../../shared/screen-pick";
 
-const CHIP = "inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-1 pe-1 text-[13px] text-ink animate-[msg-in_160ms_ease-out] motion-reduce:animate-none";
+const CHIP = "inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_40%)] bg-[color-mix(in_srgb,var(--color-composer),var(--color-accent)_10%)] ps-1 pe-1 text-[13px] text-ink animate-[msg-in_160ms_ease-out] motion-reduce:animate-none";
 
 /** What a chip names a capture by: the element's words, else the kind of mark; then its app. */
 export function captureLabel(capture: Pick<PointCapture, "pick" | "app">): string {
@@ -33,7 +33,7 @@ export function thumbStyle(pick: Pick<ScreenPick, "point" | "path" | "display">,
 }
 
 /** The captures waiting to go with the next message, in the order they were made; each can be taken off. */
-export function PointChips({ captures, onRemove }: { captures: readonly PointCapture[]; onRemove: (id: number) => void }) {
+export function PointChips({ captures, onRemove, onPreview, locked = false }: { captures: readonly PointCapture[]; onRemove: (id: number) => void; onPreview?: (id: number) => void; locked?: boolean }) {
   if (!captures.length) return null;
   return (
     <div data-point-chips="" className="flex max-h-[76px] flex-wrap gap-1.5 overflow-y-auto">
@@ -44,16 +44,17 @@ export function PointChips({ captures, onRemove }: { captures: readonly PointCap
         return (
           <span key={capture.id} data-point-chip={capture.id} title={[label, capture.app, capture.pick.said?.text].filter(Boolean).join(" · ")} className={CHIP}>
             {capture.picture
-              ? <span data-point-thumb="" style={thumbStyle(capture.pick, capture.picture.url)} className="size-6 shrink-0 rounded-full bg-no-repeat ring-[0.5px] ring-ink/15" />
+              ? <button type="button" data-point-thumb="" aria-label={t("point.picture.preview")} onClick={() => onPreview?.(capture.id)} style={thumbStyle(capture.pick, capture.picture.url)} className="size-6 shrink-0 rounded-full bg-no-repeat ring-[0.5px] ring-ink/15" />
               : (
                 <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink/[0.06] text-ink-tertiary">
                   {capture.missing ? <ImageOff size={12} aria-hidden="true" /> : <Mark size={12} aria-hidden="true" />}
                 </span>
               )}
             <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
+            {capture.picture ? <span className="shrink-0 whitespace-nowrap text-[12px] text-ink-secondary">{t(capture.wholeScreen === false ? "point.picture.selection" : "point.picture.whole")}</span> : null}
             {quote ? <bdi dir="auto" data-point-said="" className="max-w-28 shrink-0 truncate text-[12px] italic text-ink-tertiary">{quote}</bdi>
-              : capture.app ? <bdi dir="auto" className="max-w-20 shrink-0 truncate text-[12px] text-ink-tertiary">{capture.app}</bdi> : null}
-            <button type="button" onClick={() => onRemove(capture.id)} aria-label={t("point.chip.remove", { label })}
+              : capture.app && !capture.picture ? <bdi dir="auto" className="max-w-20 shrink-0 truncate text-[12px] text-ink-tertiary">{capture.app}</bdi> : null}
+            <button type="button" disabled={locked} onClick={() => onRemove(capture.id)} aria-label={t("point.chip.remove", { label })}
               className="flex size-5 shrink-0 items-center justify-center rounded-full text-ink-secondary hover:bg-ink/[0.08] hover:text-ink">
               <X size={12} />
             </button>

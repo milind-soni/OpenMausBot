@@ -3,7 +3,7 @@ import type { ServerStatus } from "../../electron/server-status.mjs";
 import type { CompanionState, PhoneDevice } from "./companion-types";
 import { vpsServerId, type BotComputerRow } from "../../shared/bot-computers";
 import { withBots } from "./device-bots";
-import { buildDevices, groupByKind, kindFromLabel, nameKey, privateNetwork, type DeviceSources } from "./devices";
+import { buildDevices, groupByKind, kindFromLabel, nameKey, privateNetwork, removeSources, type Device, type DeviceSources } from "./devices";
 import { setLocale } from "./i18n";
 import { networkLine, networkShort } from "../components/devices/device-words";
 import type { PublicPhone } from "./phones";
@@ -191,6 +191,25 @@ describe("the device list", () => {
     expect(devices[1]).toMatchObject({ route: "cloud", canHostComputer: true, canRunBots: false, status: "online" });
     expect(devices[2]).toMatchObject({ kind: "server", route: "ssh", status: "unknown", canHostComputer: true, actions: [] });
     expect(devices[1]!.live).toBe(true);
+  });
+
+  it("offers Remove for a lent computer that is away, and none for one online, which still lends", () => {
+    const devices = buildDevices({
+      here: { name: "My Cloud", kind: "cloud", desktop: true }, now: NOW,
+      lent: [{ id: "on", name: "Ada's MacBook", platform: "darwin", online: true, lent: true, lastSeenAt: NOW }, { id: "away", name: "Ada's NUC", platform: "linux", online: false, lent: true, lastSeenAt: NOW - 60_000 }],
+    });
+    expect(devices.find((device) => device.id === "lent:on")!.actions).toEqual([]);
+    expect(devices.find((device) => device.id === "lent:away")!.actions).toEqual([{ type: "remove", source: { type: "lent", id: "away" } }]);
+  });
+
+  it("a lent computer's Remove also ends the sign-in its row shows, and any other Remove takes only its own source", () => {
+    const lentRemove = { type: "remove" as const, source: { type: "lent" as const, id: "away" } };
+    const sessionRemove = { type: "remove" as const, source: { type: "session" as const, id: "s1" } };
+    const laptop = { kind: "laptop", actions: [lentRemove, sessionRemove] } as unknown as Device;
+    expect(removeSources(laptop, lentRemove)).toEqual([lentRemove.source, sessionRemove.source]);
+    expect(removeSources(laptop, sessionRemove)).toEqual([sessionRemove.source]);
+    const alone = { kind: "laptop", actions: [lentRemove] } as unknown as Device;
+    expect(removeSources(alone, lentRemove)).toEqual([lentRemove.source]);
   });
 
   it("marks live only what is connected at this moment: a phone on its link, a place this app is connected to", () => {

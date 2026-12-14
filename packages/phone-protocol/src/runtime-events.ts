@@ -79,6 +79,10 @@ export type RuntimeEvent = RuntimeEventBase &
          * one figure the harness accumulates. thread.token-usage.updated means
          * something different per driver and must never be summed. */
         usage?: { input: number; output: number; cachedInput?: number };
+        /** The models this turn ran, each with its share of the turn's tokens and cost, when the
+         * engine reports a per-model breakdown that adds up to `usage` and `cost` (Claude's native
+         * subagents). Absent: the turn is one row under the turn's own model. */
+        modelUsage?: Record<string, { input: number; output: number; cachedInput: number; costUsd: number | null }>;
       }
     | {
         /** A resumable terminal: the turn exhausted its model/tool budget and

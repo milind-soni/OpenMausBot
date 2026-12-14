@@ -235,6 +235,19 @@ describe("what still waits on the person", () => {
     expect(f.team.inbox.wire("rep-shared"), "only the inbox says it is one").toEqual({});
   });
 
+  it("sends an answer to the conversation whose ask is still open when one request reached two", () => {
+    const f = fixture();
+    const settled = asked(f, "rep-shared", "req-1");
+    asked(f, "rep-weekly", "req-1");
+    asked(f, "rep-q4", "req-2");
+    const inbox = f.inboxOf(BEN).threadId;
+    expect(f.team.inbox.openAsks(inbox)).toBe(3);
+    f.store.patchMessage("rep-shared", settled.id, { card: { ...card("req-1"), answered: "unavailable", dismissed: true } });
+    expect(f.team.inbox.openAsks(inbox), "the settled copy waits no longer; the rest still do").toBe(2);
+    expect(f.team.inbox.answeredIn(inbox, "req-1"), "the answer goes where the ask is still open").toBe("rep-weekly");
+    expect(f.team.inbox.answeredIn(inbox, "req-2"), "a different pending ask still waits").toBe("rep-q4");
+  });
+
   it("never counts what is only news: a message, a routine's report or a failure", () => {
     const f = fixture();
     f.team.pass("scout", "cleo-private", "Ben", "Can you review the deck?");

@@ -70,6 +70,33 @@ describe("summarizeInsights", () => {
       planCostUsd: 0,
     });
   });
+
+  it("deduplicates turn-level counts across split model rows sharing a turnId while summing tokens and cost", () => {
+    const insights = summarizeInsights([
+      row("2026-11-03T10:00:00Z", {
+        threadId: "t1", turnId: "turn-1", model: "claude-sonnet-5-5",
+        input: 12, cachedInput: 2, output: 5, costUsd: 0.01, tools: 3,
+        startedAt: "2026-11-03T10:00:00.000Z", endedAt: "2026-11-03T10:00:05.000Z", outcome: { status: "error" },
+      }),
+      row("2026-11-03T10:00:00Z", {
+        threadId: "t1", turnId: "turn-1", model: "claude-haiku-5-5",
+        input: 120, cachedInput: 20, output: 20, costUsd: 0.02, tools: 3,
+        startedAt: "2026-11-03T10:00:00.000Z", endedAt: "2026-11-03T10:00:05.000Z", outcome: { status: "error" },
+      }),
+      row("2026-11-03T11:00:00Z", { threadId: "t1", input: 50, cachedInput: 0, output: 10, costUsd: 0.03 }),
+    ], { from: "2026-11-03", to: "2026-11-03" }, "UTC");
+    expect(insights.totals).toMatchObject({
+      turns: 2, errors: 1, tools: 3, durationMs: 5_000, timedTurns: 1,
+      input: 160, cachedInput: 22, output: 35,
+    });
+    expect(insights.totals.costUsd).toBeCloseTo(0.06, 12);
+    expect(insights.buckets[10]).toMatchObject({ turns: 1, errors: 1, durationMs: 5_000, timedTurns: 1 });
+    expect(insights.buckets[10]!.costUsd).toBeCloseTo(0.03, 12);
+    expect(insights.hours[2]![10]).toBe(1);
+    expect(insights.bots[0]).toMatchObject({ turns: 2, errors: 1, durationMs: 5_000, timedTurns: 1 });
+    expect(insights.models.find((entry) => entry.label === "claude-sonnet-5-5")).toMatchObject({ turns: 2, input: 60, output: 15, costUsd: expect.closeTo(0.04, 12) });
+    expect(insights.models.find((entry) => entry.label === "claude-haiku-5-5")).toMatchObject({ turns: 1, input: 100, output: 20, costUsd: 0.02 });
+  });
 });
 
 describe("insight helpers", () => {

@@ -202,7 +202,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
-  useTeamPresence({ activeView, selectedId, bots, groups });
+  useTeamPresence({ activeView, selectedId, bots, groups, newChat });
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.

@@ -727,7 +727,8 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
       const keptFolders = kept?.cloud?.accountId === current.accountId && Array.isArray(kept.folders) ? await lendable(kept.folders) : [];
       const wanted = automaticGrant({ kept: keptFolders, home: homeFolder, screen: screenLent, projects: env.id === (target ?? myCloud())?.id ? projectFolders : [],
         terminal: terminalAccount === current.accountId });
-      if (closed || paused || turn !== accountTurn || records[env.id] !== kept) continue;
+      // A server removed while this pass waited (Remove forgets its grant, then drops it from the list) is not lent again.
+      if (closed || paused || turn !== accountTurn || records[env.id] !== kept || !ownClouds().some(listed => listed.id === env.id)) continue;
       if (!lendsAsWanted(kept, wanted)) lendNow(env, current, kept, wanted);
       else if (!running.has(env.id) && validRecord(kept) && cloudLendingVerdict(kept.cloud, cloud(env), env).allow) run(env, kept);
     }
