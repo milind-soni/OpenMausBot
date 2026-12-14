@@ -49,6 +49,8 @@ export const WAIT_TOOL_DEFINITIONS = [
         path: { type: "string" },
         process: { type: "string" },
         bot: { type: "string" },
+        others: { type: "array", minItems: 1, maxItems: 9, description: "Additional exact requests for thread_settled.", items: { type: "object", properties: { thread: { type: "string" }, request: { type: "string" } }, required: ["thread"], additionalProperties: false } },
+        match: { type: "string", enum: ["all", "any"], description: "Require all requests (default), or any one, including the primary thread." },
         thread: { type: "string", description: "Exact target thread id for thread_settled." },
         request: { type: "string", description: "Target user message id; omitted pins its current request once." },
         outcome: { type: "string", enum: ["settled", "succeeded"], description: "settled includes failure and cancellation; succeeded stops without follow-up on either." },

@@ -111,7 +111,7 @@ function excluded(name: string): boolean {
 function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
   return !legacyMailboxCredentialPath(folded) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
-    (path !== folded && ["config.json", "webhooks.json"].includes(folded)));
+    (path !== folded && ["config.json", "webhooks.json", "webhooks-events.json"].includes(folded)));
 }
 function preserved(name: string): boolean {
   // An existing WAL/SHM belongs to the old database, and existing waits to the old chats: neither may accompany restored ones.
@@ -413,7 +413,7 @@ export async function createWorkspaceBackupSnapshot(dataDir: string, options: Cr
           if (DATA_TABLES.test(path) && bytes + stat.size > MAX_WORKSPACE_BACKUP_BYTES) throw tooLargeError(bytes + stat.size, dataBytes + stat.size);
           let copied: { size: number; mode: number; sha256: string };
           const part: RegistryPart | null = path === "bots.json" ? "bots" : path === "groups.json" ? "rooms" : null; const inline = part ? (options.inlineRegistry?.[part] ?? (privacy && part === "bots" ? readRegistryFolder(root, { read: privateText, at: { bots: source } }).records("bots") : materializedRegistryRecords(root, part, { read: privateText, at: { [part]: source } }))) : undefined;
-          if (inline !== undefined || path === "config.json" || path === "webhooks.json" || (privacy && (path === "routines.json" || path === "routines-events.json"))) {
+          if (inline !== undefined || path === "config.json" || path === "webhooks.json" || path === "webhooks-events.json" || (privacy && (path === "routines.json" || path === "routines-events.json"))) {
             if (inline !== undefined) writeJson(destination, privacy && part === "bots" ? withoutTeamPrivate(inline, privacy) : inline);
             else if (path === "config.json") writeJson(destination, portableWorkspaceConfig(privateJson(source)));
             else if (path === "routines.json" || path === "routines-events.json") writeJson(destination, routinesWithoutTeamPrivate(privateJson(source), options.inlineRegistry?.bots ?? readRegistryFolder(root, { read: privateText }).records("bots"), privacy!));
@@ -610,8 +610,8 @@ function validateStaged(directory: string, expected?: Map<string, { type: string
     const config = privateJson(join(data, "config.json"));
     if (JSON.stringify(config) !== JSON.stringify(portableWorkspaceConfig(config))) throw new Error("Workspace backup contains non-portable connection settings.");
   }
-  if (existsSync(join(data, "webhooks.json"))) {
-    const value = privateJson(join(data, "webhooks.json"));
+  for (const name of ["webhooks.json", "webhooks-events.json"]) if (existsSync(join(data, name))) {
+    const value = privateJson(join(data, name));
     const carries = (webhook: unknown, fields: string[]) => record(webhook) && fields.some((field) => Object.hasOwn(webhook, field));
     if (!record(value) || Array.isArray(value.webhooks) && value.webhooks.some((webhook) => carries(webhook, ["secretHash", "sealedSecret"]))
       || Array.isArray(value.deleted) && value.deleted.some((entry) => record(entry) && carries(entry.webhook, ["sealedSecret"]))) throw new Error("Workspace backup contains webhook credentials.");
@@ -798,9 +798,9 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
       }
     }
   });
-  changeJson("webhooks.json", (value) => {
+  for (const name of ["webhooks.json", "webhooks-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid webhook definitions in workspace backup.");
-    const destination = existsSync(join(dataDir, "webhooks.json")) ? privateJson(join(dataDir, "webhooks.json")) : {};
+    const destination = existsSync(join(dataDir, name)) ? privateJson(join(dataDir, name)) : {};
     const oldHooks = record(destination) && Array.isArray(destination.webhooks) ? destination.webhooks : [];
     if (Array.isArray(value.webhooks)) for (const webhook of value.webhooks) if (record(webhook)) {
       webhook.enabled = false;
@@ -816,7 +816,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
     if (!record(value)) throw new Error("Invalid calendar definitions in workspace backup.");
     if (Array.isArray(value.calls)) for (const call of value.calls) if (record(call)) call.nextRunAt = null;
   });
-  changeJson("app-triggers.json", (value) => {
+  for (const name of ["app-triggers.json", "app-triggers-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid app automations in workspace backup.");
     if (Array.isArray(value.triggers)) for (const trigger of value.triggers) if (record(trigger)) trigger.enabled = false;
   });

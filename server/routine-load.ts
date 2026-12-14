@@ -14,7 +14,7 @@ import { isRoutineHoldCause } from "./routine-holds.ts";
 import { routinePushLine } from "./routine-push-line.ts";
 import { MAX_DATE_MS } from "./routine-intervals.ts";
 import { loadSchedule } from "./routine-schedules.ts";
-import { SCRIPT_USES_MAX } from "./routine-script.ts";
+import { savedResume, SCRIPT_USES_MAX } from "./routine-script.ts";
 import { loadSkips } from "./routine-skips.ts";
 import { loadWakeRetries } from "./routine-wake-retry.ts";
 import type { Routine, RoutineGoalStatus, RoutinePackageStamp, RoutineRequestCommit, RoutineRequestReceipt, RoutineRun, RoutineTarget } from "./routines.ts";
@@ -176,7 +176,8 @@ function loadScriptRun(value: unknown): RoutineScriptRun | undefined {
   const run = value as Partial<RoutineScriptRun>;
   const at = instant(run.at);
   if (at === undefined || !SCRIPT_OUTCOMES.has(run.outcome as RoutineScriptRun["outcome"])) return undefined;
-  return { ...(run.state === undefined ? {} : { state: run.state }), runs: count(run.runs), failures: count(run.failures), outcome: run.outcome!, ...(typeof run.output === "string" ? { output: run.output } : {}), at };
+  if (run.resume !== undefined && !savedResume.safeParse(run.resume).success) throw new Error("Invalid automation checkpoint");
+  return { ...(run.resume ? { resume: run.resume } : {}), ...(run.state === undefined ? {} : { state: run.state }), runs: count(run.runs), failures: count(run.failures), outcome: run.outcome!, ...(typeof run.output === "string" ? { output: run.output } : {}), at };
 }
 
 export function loadRun(run: RoutineRun): RoutineRun {

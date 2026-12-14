@@ -1,5 +1,5 @@
 import { AutomationFile, readAutomationMain, withAutomationState } from "./automation-storage.ts";
-import type { ThreadWaitState, ThreadWaitTarget } from "./wait-thread.ts";
+import { threadVerdict, type ThreadWaitState, type ThreadWaitTarget } from "./wait-thread.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -97,7 +97,7 @@ export interface WaitManagerOptions {
 
 const stampSchema = z.object({ size: z.number(), mtimeMs: z.number() });
 const conditionSchema = z.union([
-  z.object({ kind: z.literal("thread_settled"), botId: z.string(), threadId: z.string(), messageId: z.string(), outcome: z.enum(["settled", "succeeded"]) }),
+  z.object({ kind: z.literal("thread_settled"), botId: z.string(), threadId: z.string(), messageId: z.string(), outcome: z.enum(["settled", "succeeded"]), match: z.enum(["any", "all"]).optional(), others: z.array(z.object({ botId: z.string(), threadId: z.string(), messageId: z.string() })).max(9).optional() }),
   z.object({ kind: z.literal("url_contains"), url: z.string(), text: z.string() }),
   z.object({ kind: z.literal("url_missing"), url: z.string(), text: z.string(), sawText: z.boolean() }),
   z.object({ kind: z.enum(["file_exists", "file_missing"]), path: z.string() }),
@@ -136,7 +136,7 @@ export function describeCondition(condition: NewWaitCondition | WaitCondition): 
     case "file_changed": return `${condition.path} changes`;
     case "process_running": return `${condition.process} is running`;
     case "process_gone": return `${condition.process} has stopped`;
-    case "thread_settled": return `request ${condition.messageId} in thread ${condition.threadId} ${condition.outcome === "succeeded" ? "succeeds" : "settles"}`;
+    case "thread_settled": return condition.others?.length ? [condition.match ?? "all", "of", condition.others.length + 1, "requests", condition.outcome].join(" ") : `request ${condition.messageId} in thread ${condition.threadId} ${condition.outcome === "succeeded" ? "succeeds" : "settles"}`;
     case "bot_idle": return `${condition.botName} finishes its work`;
   }
 }
@@ -186,7 +186,6 @@ export class WaitManager {
   private waits: WaitRecord[] = [];
   private timer: DueTimer | null = null;
   private running = false;
-  private threadRevision = 0;
   private stopped = false;
   private ticking = false;
   private pageTail: Promise<unknown> = Promise.resolve();
@@ -226,7 +225,7 @@ export class WaitManager {
     const full = this.limitRefusal(input);
     if (full) return full;
     const condition = await this.startingCondition(input.condition);
-    const verdict = await this.probe(condition, undefined, input.threadId);
+    const verdict = condition.kind === "thread_settled" ? this.threadResult(condition, input.threadId) : await this.probe(condition, undefined, input.threadId);
     if (verdict.stopped) return { state: "refused", status: 409, error: verdict.stopped };
     if (verdict.gone) return { state: "refused", status: 400, error: `${(condition as { botName: string }).botName} no longer exists. Use a name or id from list_bots.` };
     if (verdict.unlisted) return { state: "refused", status: 400, error: NO_PROCESS_LIST };
@@ -252,7 +251,7 @@ export class WaitManager {
       ...(lends ? { lends: true as const } : {}),
       createdAt: now,
       expiresAt: now + (input.hours ?? WAIT_HOURS.default) * 3_600_000,
-      nextCheckAt: condition.kind === "thread_settled" ? now : now + interval(condition.kind, 0),
+      nextCheckAt: condition.kind === "thread_settled" ? now + (input.hours ?? WAIT_HOURS.default) * 3_600_000 : now + interval(condition.kind, 0),
       errors: 0,
     };
     this.commit(() => this.waits.push(wait));
@@ -360,11 +359,15 @@ export class WaitManager {
   }
 
   noteThreadChanged(threadId: string): void {
-    this.threadRevision++;
+    let changed = false;
     for (const wait of this.waits) {
-      if (!wait.ending && wait.condition.kind === "thread_settled" && wait.condition.threadId === threadId) wait.nextCheckAt = this.now();
+      const target = wait.condition;
+      if (wait.ending || target.kind !== "thread_settled") continue;
+      if (target.threadId !== threadId && !target.others?.some(other => other.threadId === threadId)) continue;
+      wait.nextCheckAt = this.now();
+      changed = true;
     }
-    this.timer?.poke();
+    if (changed) this.timer?.poke();
   }
 
   /** True while a tick decides and posts; its checks, a slow page among them, run before that. */
@@ -398,7 +401,7 @@ export class WaitManager {
         this.waits = alive;
         this.save();
       }
-      const now = this.now(), revision = this.threadRevision;
+      const now = this.now();
       const due = this.waits.filter((w) => !w.ending && now >= w.nextCheckAt);
       const verdicts = new Map<WaitRecord, Verdict>();
       let processes: Promise<ProcessEntry[]> | undefined;
@@ -409,10 +412,15 @@ export class WaitManager {
       };
       await Promise.all([
         chain(),
-        ...due.filter((w) => !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses, w.threadId)); }),
+        ...due.filter((w) => w.condition.kind !== "thread_settled" && !isPage(w.condition)).map(async (w) => { verdicts.set(w, await this.probe(w.condition, readProcesses, w.threadId)); }),
       ]);
-      if (!this.stopped) this.settle(now, verdicts);
-      if (revision !== this.threadRevision) for (const wait of this.waits) if (!wait.ending && wait.condition.kind === "thread_settled") wait.nextCheckAt = this.now();
+      if (this.stopped) return;
+      const at = this.now();
+      for (const wait of this.waits) {
+        if (!wait.ending && wait.condition.kind === "thread_settled" && wait.nextCheckAt <= at)
+          verdicts.set(wait, this.threadResult(wait.condition, wait.threadId));
+      }
+      this.settle(at, verdicts);
     } finally {
       this.running = false;
     }
@@ -490,15 +498,13 @@ export class WaitManager {
     return run;
   }
 
+  private threadResult(condition: ThreadWaitTarget, source: string): Verdict {
+    return threadVerdict(condition, target => this.options.threadState?.(target, source) ?? "missing");
+  }
+
   private async probe(condition: WaitCondition, processes: (() => Promise<ProcessEntry[]>) | undefined, sourceThreadId: string): Promise<Verdict> {
     switch (condition.kind) {
-      case "thread_settled": {
-        const state = this.options.threadState?.(condition, sourceThreadId) ?? "missing";
-        if (state === "working" || state === "waiting") return { met: false };
-        const detail = `Request ${condition.messageId}: ${state}.`;
-        if (state === "missing" || state === "interrupted" || (condition.outcome === "succeeded" && state !== "succeeded")) return { met: false, stopped: detail };
-        return { met: true, detail };
-      }
+      case "thread_settled": return this.threadResult(condition, sourceThreadId);
       case "url_contains":
       case "url_missing": {
         const page = await this.runPage(condition.url);

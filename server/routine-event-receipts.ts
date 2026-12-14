@@ -4,6 +4,7 @@ import type { RoutineRun } from "./routines.ts";
 import { z } from "zod";
 
 const receiptSchema = z.object({
+  code: z.literal(true).optional(),
   webhookId: z.string().min(1).max(200),
   deliveryId: z.string().min(1).max(200),
   runId: z.string().min(1),

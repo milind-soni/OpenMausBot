@@ -1,4 +1,4 @@
-import { enqueueAutomationEvent, eventReady, type EventRunFields } from "./routine-events.ts";
+import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -37,14 +37,14 @@ import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRout
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, runLane, updatedRoutineBots } from "./routine-lanes.ts";
+import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts";
 import { routineRequestOwnerKey, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
-import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import { allocateRun, applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
 export { intervalHasRestrictions } from "./routine-intervals.ts";
@@ -592,7 +592,7 @@ export class RoutineManager {
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
     if ((clean.schedule.type === "event") !== (routine.schedule.type === "event")) throw new Error("Create a separate automation to switch between event and timed schedules");
     const scheduleChanged = JSON.stringify(clean.schedule) !== JSON.stringify(routine.schedule);
-    const scriptChanged = scriptIdentity({ ...routine, ...clean }) !== scriptIdentity(routine);
+    const previousScript = routine.scriptRun && scriptIdentity(routine);
     const enabledChanged = clean.enabled !== routine.enabled;
     if (enabledChanged && clean.enabled && clean.schedule.type === "once" && clean.schedule.at <= now) throw new RoutineScheduleError("Its time has passed. Edit it to pick a new time.");
     const nextRunAt = !clean.enabled ? null : scheduleChanged || enabledChanged
@@ -618,7 +618,7 @@ export class RoutineManager {
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (!clean.checks) delete routine.checks;
       if (!clean.script) delete routine.script;
-      if (scriptChanged) delete routine.scriptRun;
+      if (previousScript && previousScript !== scriptIdentity(routine)) delete routine.scriptRun;
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
         delete routine.timeoutMinutes;
       }
@@ -724,9 +724,9 @@ export class RoutineManager {
     return cloneRun(run);
   }
 
-  enqueueEvent(id: string, value: unknown): { id: string } {
+  enqueueEvent(id: string, value: unknown, origin?: EventOrigin): { id: string } {
     this.assertWritable();
-    return enqueueAutomationEvent(id, value, { now: this.now(), runs: this.runs, receipt: (key, delivery) => this.webhookRunReceipt(key, delivery), routine: key => this.routines.find(r => r.id === key), missing: r => this.targetMissing(r), commit: run => this.commitEvent(run, run.deliveryId!, () => { this.runs.push(run); }) });
+    return enqueueAutomationEvent(id, value, { origin, now: this.now(), runs: this.runs, receipt: (key, delivery) => this.webhookRunReceipt(key, delivery), routine: key => this.routines.find(r => r.id === key), missing: r => this.targetMissing(r), commit: run => this.commitEvent(run, run.deliveryId!, () => { this.runs.push(run); }) });
   }
 
   webhookRunReceipt(webhookId: string, deliveryId: string): { id: string } | null {
@@ -771,10 +771,10 @@ export class RoutineManager {
 
   private commitEvent(run: RoutineRun, deliveryId: string, apply: () => void, revert?: () => void): void {
     const previousReceipts = this.webhookRunReceipts;
-    const receipts = previousReceipts.filter((receipt) => receipt.acceptedAt >= this.now() - EVENT_RETRY_WINDOW_MS);
+    const acceptedAt = this.now(), receipts = previousReceipts.filter(receipt => receipt.acceptedAt >= acceptedAt - EVENT_RETRY_WINDOW_MS);
     // Never evict a promised retry identity to admit fresh work.
     if (receipts.length >= MAX_EVENT_RECEIPTS) throw Object.assign(new Error("Webhook retry history is full; try again later"), { status: 429 });
-    receipts.push({ webhookId: run.webhookId!, deliveryId, runId: run.id, acceptedAt: this.now() });
+    receipts.push({ webhookId: run.webhookId!, deliveryId, runId: run.id, acceptedAt, ...(run.event ? { code: true as const } : {}) });
     const previousRuns = this.runs.slice();
     apply();
     this.webhookRunReceipts = receipts;
@@ -995,7 +995,12 @@ export class RoutineManager {
         const over = runOverLimit(run, this.clock, now), ended = wakeRetryEnded(run, now, this.routines.find((routine) => routine.id === run.routineId)); if (ended !== null) { this.failRun(run, ended); continue; }
         if (over) await this.stopRun(Object.assign(run, over.codes), over.text, "limit-reached");
       }
-      const isDue = (routine: Routine) => !this.closing && routine.enabled && !this.targetMissing(routine) && (!codeFirst(routine)
+      const timers = dueTimeouts(this.routines, this.runs, now);
+      if (timers.due.length || timers.ended.length) this.commitMutation(() => {
+        for (const routine of timers.ended) delete routine.scriptRun?.resume;
+        this.runs.push(...timers.due);
+      });
+      const isDue = (routine: Routine) => routine.schedule.type !== "event" && !this.closing && routine.enabled && !this.targetMissing(routine) && (!codeFirst(routine)
         ? routine.nextRunAt != null && routine.nextRunAt <= now
         : now >= this.bootedAt + CHECK_BOOT_HOLD_MS && [routine.nextRunAt, routine.wakeAt].some((at) => at != null && at <= now));
       // An unanswered wait gives way to its routine's next occurrence, which would otherwise be skipped behind it.
@@ -1077,13 +1082,17 @@ export class RoutineManager {
             continue;
           }
         }
-        const checked = triggerSource === "webhook" || run.checkKey ? undefined : this.routines.find((routine) => routine.id === run.routineId && codeFirst(routine));
+        const owner = this.routines.find(routine => routine.id === run.routineId);
+        if (run.event && !run.checkKey && this.checking.has(run.routineId)) continue;
+        const invalid = run.event && validateEventRun(run, owner);
+        if (invalid) { this.failRun(run, invalid); continue; }
+        const checked = !run.checkKey && (run.event || triggerSource !== "webhook") && owner && codeFirst(owner) ? owner : undefined;
         if (checked) {
-          if (run.event && !eventReady(run, checked, this.runs, this.checking, now, message => this.failRun(run, message))) continue;
+          if (run.event && !eventReady(run, checked, this.runs, this.checking, now)) continue;
           this.runChecks(checked.id, run.event ? undefined : checkHold(this.runs, checked.id, now, run.id), run.id).catch((error) => console.error(`routines: the checks of ${checked.id} failed`, error));
           continue;
         }
-        const owner = this.routines.find((routine) => routine.id === run.routineId), mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
+        const mine = (other: RoutineRun) => owner ? onLane(other, owner, run.botId) : other.routineId === run.routineId, held = (triggerSource === "schedule" || run.sameConversation) && this.runs.some(other =>
           other.id !== run.id && mine(other) && (["running", "waiting"].includes(other.status) || this.options.turnLive?.(other) === true)) ||
           this.runs.some((other) => mine(other) && this.slowStops.holds(other.threadId));
         const state = held ? "busy" : this.targetState(run);
@@ -1168,11 +1177,11 @@ export class RoutineManager {
     const key = routine?.script ? routineId : manual ?? routineId;
     if (this.closing || !hook || !routine || this.checking.has(key)) return;
     // A paused bot takes no new work, and a script acts as the bot.
-    const paused = routine.script ? this.options.pausedText?.(routine.botId) : null;
-    if (paused) return this.settleUnrunScript(manual, { failed: paused }, routine);
     const eventRun = manual ? this.runs.find(run => run.id === manual && run.event) : undefined;
+    const paused = routine.script ? this.options.pausedText?.(routine.botId, eventRun) : null;
+    if (paused) return this.settleUnrunScript(manual, { failed: paused }, routine);
     if (eventRun?.eventStarted) return;
-    if (eventRun) this.commitMutation(() => { eventRun.eventStarted = true; });
+    if (eventRun) startEvent(eventRun, routine, () => this.save());
     const revision = routine.updatedAt, ran = scriptRanFor(routine);
     this.checking.add(key);
     let result: RoutineCheckResult;
@@ -1204,6 +1213,8 @@ export class RoutineManager {
     let run: RoutineRun | undefined, lostRun: RoutineRun | undefined;
     try {
       this.commitMutation(() => {
+        if (queued?.event) queued.event = { ...queued.event, data: null };
+        if (result.script?.resume && queued?.triggerSource === "webhook") result.script.resume.external = true;
         applyCheckResult(current, result, this.now());
         if (lost) lostRun = this.newRun(current, this.now(), false, allocations);
         if (result.run) {
@@ -1416,26 +1427,8 @@ export class RoutineManager {
   private missingTargetMessage(target: RoutineTarget): string { return target === "room-goal" ? "The assigned room or coordinator no longer exists" : target === "room-message" ? "The assigned room or responder no longer exists" : "The assigned bot no longer exists";
   }
 
-  private newRun(
-    routine: Routine,
-    scheduledFor: number,
-    manual: boolean,
-    allocations: ResultsThreadAllocation[],
-    sourceThreadId = routine.sourceThreadId, botId = routine.botId,
-  ): RoutineRun {
-    const own = botId === routine.botId, resultsThreadId = own ? resolveRoutineResultsThread(routine, this.options.resolveResultsThread, allocations, this.now(), sourceThreadId) : undefined; // another bot it runs for reports in its own chat, not the routine's results or source chat
-    const run: RoutineRun = {
-      id: randomUUID(),
-      routineId: routine.id,
-      ...routineRunDefinition(routine),
-      botId, ...runLane(routine, botId), scheduledFor,
-      status: "queued",
-      manual,
-      triggerSource: manual ? "manual" : "schedule",
-      sourceThreadId: own ? sourceThreadId : undefined,
-      resultsThreadId,
-      createdAt: this.now(),
-    };
+  private newRun(routine: Routine, scheduledFor: number, manual: boolean, allocations: ResultsThreadAllocation[], sourceThreadId = routine.sourceThreadId, botId = routine.botId): RoutineRun {
+    const run = allocateRun(routine, scheduledFor, manual, allocations, sourceThreadId, botId, this.options.resolveResultsThread, this.now());
     this.runs.push(run);
     return run;
   }

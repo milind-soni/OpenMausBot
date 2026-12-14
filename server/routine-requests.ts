@@ -377,11 +377,11 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
     ...(input.continuity === true ? { continuity: true } : {}), ...((input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { sameConversation: true } : {}),
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true ? { runOnStartup: true } : {}),
-    ...(input.script ? { script: requestScript(input.script) } : {}),
+    ...(input.script ? { script: requestScript(input.script, undefined, input.schedule.type === "event") } : {}),
   };
 }
 
-function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine?: string, kept?: RoutineScript): RoutineRequestChanges {
+function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine?: string, kept?: RoutineScript, eventOnly = false): RoutineRequestChanges {
   const changes: RoutineRequestChanges = {};
   if (input.name !== undefined) changes.name = text(input.name, "name", 80);
   if (input.instructions !== undefined) changes.instructions = text(input.instructions, "instructions", 20_000);
@@ -392,7 +392,7 @@ function normalizeChanges(input: RoutineToolChangesInput, now: number, ownEngine
   if (input.continuity !== undefined) changes.continuity = input.continuity === true; if (input.sameConversation !== undefined) changes.sameConversation = input.sameConversation === true;
   if (input.overlap !== undefined) changes.overlap = input.overlap;
   if (input.runOnStartup !== undefined) changes.runOnStartup = input.runOnStartup === true;
-  if (input.script !== undefined) changes.script = input.script === null ? null : requestScript(input.script, kept);
+  if (input.script !== undefined) changes.script = input.script === null ? null : requestScript(input.script, kept, eventOnly);
   return changes;
 }
 
@@ -427,7 +427,7 @@ function normalizedOperation(
   const current = ownedRoutine(manager, id, ownerBotId);
   if (!current) throw new RoutineRequestError("That routine does not exist", 404);
   if (validated.action === "update") {
-    const changes = withoutSavedScript(normalizeChanges(validated.changes, now, ownEngine, current.script), current.script);
+    const changes = withoutSavedScript(normalizeChanges(validated.changes, now, ownEngine, current.script, current.schedule.type === "event"), current.script);
     const refusal = instructionsUpdateRefusal(current.prompt, changes.instructions);
     if (refusal) throw new RoutineRequestError(refusal, 409);
     return {
@@ -530,7 +530,7 @@ function nextForOperation(operation: RoutineRequestOperation, manager: RoutineMa
 }
 
 export function scheduleText(schedule: RoutineRequestSchedule, timeZone: string, engines?: LimitResetEngines, language?: string): string {
-  if (schedule.type === "event") return "When an event is delivered";
+  if (schedule.type === "event") return serverLine(language, "server.routines.card.onEvent");
   if (schedule.type === "cron") return `${routineCronText(schedule, language)} · Cron: ${schedule.expression}`;
   if (schedule.type === "limit_reset") {
     const name = engines?.name(schedule.engine) ?? schedule.engine;
@@ -559,7 +559,7 @@ export function scheduleText(schedule: RoutineRequestSchedule, timeZone: string,
 
 export function consequenceLine(schedule: RoutineRequestSchedule, continuity = false, sameConversation = false, language?: string): string {
   const session = sameConversation ? serverLine(language, "server.routines.card.sessionContinues") : continuity ? "each run starts a fresh session with the previous run's report" : "each run starts a fresh session";
-  if (schedule.type === "event") return `Runs only on delivered events; ${session}.`;
+  if (schedule.type === "event") return serverLine(language, "server.routines.card.eventAction");
   if (schedule.type === "cron") return `Will run at matching calendar times, ${plainTimeZone(schedule.timeZone)}; ${session}.`;
   if (schedule.type === "once") return sameConversation ? serverLine(language, "server.routines.card.onceContinues") : "Will run once; that run starts a fresh session.";
   if (schedule.type === "limit_reset") {
@@ -657,7 +657,7 @@ function cardCopy(
           ? "None — this routine will be paused"
           : operation.action === "delete"
             ? "None — this routine will be deleted"
-            : definition.schedule.type === "limit_reset" ? "When that limit resets (the time is not known yet)" : "None";
+            : definition.schedule.type === "event" ? serverLine(language, "server.routines.card.onEvent") : definition.schedule.type === "limit_reset" ? "When that limit resets (the time is not known yet)" : "None";
   const status = remainsPaused ? " · Remains paused" : "";
   // Credential-shaped values never travel back through the bot's MCP response or into the transcript.
   const visibleInstructions = redactSecretsInText(definition.instructions);

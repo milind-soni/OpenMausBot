@@ -12,7 +12,7 @@ it("pins a real request, delivers its completion to code, and deduplicates later
   const api = async (method: string, path: string, body?: unknown, expected = 200, token?: string) => {
     const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json", origin: fixture.info.url, ...(token ? { authorization: `Bearer ${token}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const result = await response.json() as any;
-    evidence.push({ method, path, body, status: response.status, result });
+    evidence.push({ method, path, body, status: response.status, result: result.credential ? { webhook: result.webhook } : result });
     expect(response.status, JSON.stringify(result)).toBe(expected); return result;
   };
   const messages = async (thread: string) => (await api("GET", `/api/threads/${thread}/messages?limit=100`)).messages as any[];
@@ -45,6 +45,9 @@ it("pins a real request, delivers its completion to code, and deduplicates later
     expect(state.event).toMatchObject({ type: "wait.fired", data: { condition: { threadId: worker.threadId, messageId: request.id }, result: expect.stringContaining("succeeded") } });
     expect((await messages(owner.threadId)).filter(message => message.wait?.status === "fired")).toHaveLength(1);
     const event = { id: "delivery-42", type: "invoice.paid", data: { invoice: 42 } };
+    const preview = await api("POST", "/api/routines/" + routine.id + "/simulate", event);
+    expect(preview).toMatchObject({ action: "quiet", result: { state: { count: 2 } } });
+    expect((await current()).scriptRun.state.count).toBe(1);
     const accepted = await api("POST", `/api/routines/${routine.id}/events`, event, 202);
     expect(await api("POST", `/api/routines/${routine.id}/events`, event, 202)).toEqual(accepted);
     await expect.poll(async () => (await current()).scriptRun?.state?.count, { timeout: 15_000 }).toBe(2);
@@ -52,7 +55,23 @@ it("pins a real request, delivers its completion to code, and deduplicates later
     expect(runs).toHaveLength(2);
     expect(runs.every((run: any) => run.status === "completed" && !run.threadId && run.report?.state === "quiet")).toBe(true);
     await api("POST", `/api/routines/${routine.id}/events`, { ...event, id: "oversized", data: "x".repeat(40_000) }, 400);
+    const route = { name: "Builds", botId: owner.id, prompt: "", automationId: routine.id, payloadFilter: { branch: "main" } };
+    await api("POST", "/api/webhooks", { ...route, botId: worker.id }, 409);
+    const hook = await api("POST", "/api/webhooks", route, 201);
+    const deliver = async (id: string, branch: string, expected = 202) => {
+      const response = await fetch(hook.credential.url, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": id },
+        body: JSON.stringify({ branch }), signal: AbortSignal.timeout(5000) });
+      expect(response.status).toBe(expected);
+      return response.json() as Promise<{ runId: string; ignored?: boolean; duplicate?: boolean }>;
+    };
+    expect((await deliver("filtered", "dev")).ignored).toBe(true);
+    const pushed = await deliver("push-1", "main");
+    expect(await deliver("push-1", "main")).toMatchObject({ duplicate: true, runId: pushed.runId });
+    await expect.poll(async () => (await current()).scriptRun?.state?.count, { timeout: 15_000 }).toBe(3);
+    expect((await current()).scriptRun.state.event).toMatchObject({ type: "webhook.received", data: { triggerId: hook.webhook.id, payload: { branch: "main" } } });
+    expect((await api("GET", "/api/routines")).runs.find((run: any) => run.id === pushed.runId)).toMatchObject({ status: "completed", triggerSource: "webhook", report: { state: "quiet" } });
     await api("PATCH", `/api/routines/${routine.id}`, { enabled: false });
+    await deliver("paused", "main", 409);
     await api("POST", `/api/routines/${routine.id}/events`, { ...event, id: "paused" }, 409);
   } finally {
     writeFileSync(`${fixture.info.logPath}.deterministic-automations.json`, JSON.stringify({ fixture: fixture.info, evidence }, null, 2));

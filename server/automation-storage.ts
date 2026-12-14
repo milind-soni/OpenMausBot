@@ -60,7 +60,7 @@ export class AutomationFile {
       value.runs = value.runs.filter((run: Row) => !ids.has(run.id));
       for (const key of ["routineRequestReceipts", "webhookRunReceipts"]) {
         const rows = value[key] ?? [];
-        const belongs = (row: Row) => ids.has(row.resultId) || row.webhookId?.startsWith("automation:");
+        const belongs = (row: Row) => row.code || ids.has(row.runId) || ids.has(row.resultId) || row.webhookId?.startsWith("automation:");
         event[key] = rows.filter(belongs); value[key] = rows.filter((row: Row) => !belongs(row));
       }
     }

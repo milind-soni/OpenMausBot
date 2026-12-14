@@ -1,3 +1,4 @@
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { waitNoticeText } from "./wait-notice-text.ts";
 import { redactParams } from "../shared/redact.ts";
 import type { Notification } from "../shared/notification.ts";
@@ -171,19 +172,20 @@ export function createWaitHost(deps: WaitHostDeps): Pick<WaitManagerOptions, "so
     showCard(wait) {
       const bot = store.bot(wait.botId);
       if (!bot) return undefined;
+      const action = wait.followUp ?? serverLine(conversationLanguage(wait.threadId), "server.routines.card.savedAction");
       const message = store.appendMessage(wait.threadId, {
         role: "bot",
         kind: "options",
         card: {
           title: `Waiting: ${wait.label}`,
-          subtitle: `Then ${bot.name} will: ${wait.followUp ?? "run the saved automation"}`,
+          subtitle: `Then ${bot.name} will: ${action}`,
           options: [],
           answered: "allow",
           dismissed: true,
           autoApplied: true,
           requestId: wait.id,
           tool: "wait_until",
-          waitRequest: { waitId: wait.id, label: wait.label, followUp: wait.followUp ?? "Run the saved automation" },
+          waitRequest: { waitId: wait.id, label: wait.label, followUp: action },
         },
       });
       return message.id;

@@ -1,3 +1,4 @@
+import { simulateAutomation } from "../simulate-automation.ts";
 import { automationStatePath } from "../automation-storage.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -171,6 +172,68 @@ describe("a routine's script on the scheduler", () => {
     h.manager.close(); h.restart();
     expect(h.manager.enqueueEvent(routine.id, event)).toEqual(firstRun);
     expect(h.manager.routineById(routine.id)?.scriptRun?.state).toEqual({ count: 4, type: "invoice.paid" });
+  });
+
+  it("parks across restart, ignores unrelated events and resumes once with the matching key", async () => {
+    const h = harness();
+    const routine = h.create("if (!state) return {state: 'waiting', resume: {types:['approved'], key:'42', at:now + 60000}}; return {state:event.type};", { schedule: { type: "event" } });
+    const publish = async (id: string, type: string, key = "42") => {
+      h.manager.enqueueEvent(routine.id, { id, type, data: { key } }); await h.tick(); await h.drain();
+    };
+    await publish("start", "build");
+    expect(h.manager.nextDueAt()).toBe(h.now() + MINUTE);
+    h.manager.close(); h.restart();
+    await publish("other", "approved", "43");
+    await publish("unrelated", "pending");
+    expect(h.closed()).toBe(1);
+    await publish("wake", "approved"); await publish("wake", "approved");
+    h.advance(2 * MINUTE); await h.tick();
+    expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: "approved", runs: 2 });
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.started).toHaveLength(0);
+  });
+
+  it("previews decisions without invoking tools, starting AI or changing durable state", async () => {
+    const h = harness();
+    const routine = h.create("if (event.type === 'late') return {resume:{at:1}}; if (event.type === 'tool') await tools.app('github','GITHUB_X',{}); return {state:42,send:{prompt:'review'}};", { schedule: { type: "event" } });
+    const preview = (type: string) => simulateAutomation(routine, { id: "test", type });
+    expect(await preview("send")).toMatchObject({ action: "send", result: { state: 42 } });
+    expect(await preview("tool")).toMatchObject({ action: "failed" });
+    expect(await preview("late")).toMatchObject({ action: "failed" });
+    expect(h.manager.routineById(routine.id)?.scriptRun).toBeUndefined();
+    expect(h.calls).toEqual([]);
+    expect(h.started).toEqual([]);
+    expect(h.manager.listRuns()).toEqual([]);
+  });
+
+  it("consumes the checkpoint before a tool call, even if shutdown loses the result", async () => {
+    const h = harness();
+    const routine = h.create("if (!state) return {state:'waiting',resume:{types:['go'],at:now+10000}}; await tools.app('github','GITHUB_X',{}); return {state:'finished'};", { schedule: { type: "event" } });
+    h.manager.enqueueEvent(routine.id, { id: "start", type: "start" });
+    await h.tick(); await h.drain();
+    let release!: () => void;
+    h.hold.wait = new Promise(resolve => { release = resolve; });
+    const wake = h.manager.enqueueEvent(routine.id, { id: "wake", type: "go" });
+    await h.tick();
+    await expect.poll(() => h.calls.length).toBe(1);
+    h.manager.close(); release(); await h.drain();
+    h.advance(MINUTE); h.restart(); await h.tick(); await h.drain();
+    expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeUndefined();
+    expect(h.manager.listRuns().find(run => run.id === wake.id)?.status).toBe("failed");
+    expect(h.calls).toHaveLength(1);
+    expect(h.manager.listRuns()).toHaveLength(2);
+  });
+
+  it("resumes once on an overdue deadline and rejects spoofed timers", async () => {
+    const h = harness();
+    const routine = h.create("return state ? {state:event.type} : {state:'waiting', resume:{at:now+10000}};", { schedule: { type: "event" } });
+    h.manager.enqueueEvent(routine.id, { id: "start", type: "start" }); await h.tick(); await h.drain();
+    expect(() => h.manager.enqueueEvent(routine.id, { id: "fake", type: "workflow.timeout" })).toThrow("Reserved");
+    h.manager.close(); h.advance(MINUTE); h.restart();
+    await h.tick(); await h.drain(); await h.tick();
+    expect(h.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: "workflow.timeout", runs: 2 });
+    expect(h.manager.nextDueAt()).toBeNull();
+    expect(h.started).toHaveLength(0);
   });
 
   it("bounds the event backlog and processes accepted quiet events in order", async () => {

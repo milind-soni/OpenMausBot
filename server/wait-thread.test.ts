@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WireMessage } from "../shared/wire.ts";
-import { threadWaitState, type ThreadWaitState, type ThreadWaitTarget } from "./wait-thread.ts";
+import { threadVerdict, threadWaitState, type ThreadWaitState, type ThreadWaitTarget } from "./wait-thread.ts";
 import { WaitManager, type WaitRecord, type WaitNotice } from "./waits.ts";
 
 const target: ThreadWaitTarget = { kind: "thread_settled", botId: "worker", threadId: "target", messageId: "request-1", outcome: "settled" };
@@ -95,4 +95,25 @@ it("does not post or retain an unsaved completion after a disk failure", async (
   expect(f.post).not.toHaveBeenCalled(); expect(f.followUp).not.toHaveBeenCalled(); expect(f.manager.all()[0]?.ending).toBeUndefined();
   rmSync(file, { recursive: true }); f.state("working"); await f.manager.tick();
   expect(f.followUp).not.toHaveBeenCalled();
+});
+
+it("uses independent outcomes for any and all, including a failure before another success", () => {
+  const both: ThreadWaitTarget = { ...target, outcome: "succeeded", others: [{ botId: "worker", threadId: "other", messageId: "two" }] };
+  const any: ThreadWaitTarget = { ...both, match: "any" };
+  expect(threadVerdict(any, pin => pin.messageId === "two" ? "working" : "failed")).toEqual({ met: false });
+  expect(threadVerdict(any, pin => pin.messageId === "two" ? "succeeded" : "failed").met).toBe(true);
+  expect(threadVerdict(both, pin => pin.messageId === "two" ? "succeeded" : "failed").stopped).toBeTruthy();
+  expect(threadVerdict(any, pin => pin.messageId === "two" ? "succeeded" : "missing").met).toBe(false);
+});
+
+it("wakes on a secondary request during a pass without waking unrelated waits", async () => {
+  const f = fixture();
+  await f.create({ ...target, others: [{ botId: "worker", threadId: "other", messageId: "two" }] });
+  const initial = f.read.mock.calls.length;
+  const pass = f.manager.tick();
+  f.manager.noteThreadChanged("unrelated"); await pass;
+  expect(f.read).toHaveBeenCalledTimes(initial);
+  const next = f.manager.tick();
+  f.state("succeeded"); f.manager.noteThreadChanged("other"); await next;
+  expect(f.followUp).toHaveBeenCalledTimes(1);
 });

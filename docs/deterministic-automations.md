@@ -43,9 +43,15 @@ runs an approved event automation belonging to the same bot, with a
 It also works for file, URL, process and bot waits. Only thread waits are fully
 event-driven; external conditions retain their existing bounded probes.
 
+To wait for multiple requests, add `others` with one to nine more
+`{"thread":"...","request":"..."}` entries. Set `match` to `"all"` (default)
+or `"any"`. With `"any"` and `"succeeded"`, one failure leaves the wait
+open while another request could succeed. Lost visibility or an unprovable
+outcome stops the entire wait.
+
 ## Author an event automation
 
-The agent uses `create_trigger` with `when: "schedule"`,
+The agent uses `trigger` with `action: "create"`, `when: "schedule"`,
 `schedule: { "type": "event" }`, instructions and a script. The existing script
 review shows the code and capabilities before it runs. `trigger_info` with
 `action: "script"` describes the API. A person can also create the same routine
@@ -103,20 +109,64 @@ future condition should use `wait_until`, not repeated `automation_event` calls.
   files instead of treating event work as ordinary AI work. Workspace restore
   pauses event routines and fails active event runs; waits are not restored.
 
-Event schedules have no timer, no startup run, and no calendar occurrence.
+Event schedules have no recurring timer, startup run or calendar occurrence.
 Create a separate automation to change between timed and event-only execution.
 The Automations page shows **On event**, script output and run history.
 
-## Boundaries and next extensions
+## Connect an app or webhook
 
-This provides a reusable code/event foundation, not a claim that every
-integration is already wired to it. Existing connected-app triggers and public
-webhook triggers still use their existing actions; an integration can publish
-to the authenticated event endpoint. Useful next steps are first-class routing
-from those trigger types to approved code, durable workflow resume actions,
-composable multi-request waits, and a side-effect-free simulation interface.
+In a personal workspace, create a trigger with `when: "app_event"` or
+`when: "webhook"` and `automation_id` set to an enabled event script owned
+by the same bot. Use `automationId` in the authenticated HTTP creation body
+at `/api/app-triggers` or `/api/webhooks`. For example, a webhook body is
 
-Routine scripts retain the existing Team Cloud refusal until member-scoped
-script execution can preserve the original actor's authority. Sleeping clouds
-need ingress to wake them for external events; local thread waits are reconciled
-when the workspace resumes. No cloud-cost or throughput benchmark is implied.
+```json
+{"name":"Builds","botId":"release-bot","prompt":"","automationId":"<routine UUID>","payloadFilter":{"branch":"main"}}
+```
+
+The existing receiver authentication, filters, limits and retry identities
+apply. Each accepted app delivery has its own run. The script receives
+`app.event` or `webhook.received`. Its `event.data` contains `triggerId`,
+`deliveryId`, `name`, `payload`, `test` and, for apps, `app`. Treat the
+payload as untrusted. Test deliveries can run code. Use simulation to preview
+without side effects. A paused or missing destination prevents dispatch.
+Create a new trigger to change the destination. Routed definitions live in
+`app-triggers-events.json` and `webhooks-events.json`.
+
+## Pause a workflow and resume it
+
+An event script can save one checkpoint. For example, publish a start event
+with a release identifier in `data.key`. Then submit an approval event with
+that same key before the deadline.
+
+```js
+if (!event) return
+if (!state) {
+  if (event.type !== "start" || typeof event.data?.key !== "string") return
+  return {
+    state: { release: event.data.key },
+    resume: { types: ["approved"], key: event.data.key, at: now + 3600000 }
+  }
+}
+return { state: { ...state, result: event.type }, done: true }
+```
+
+The script starts at the top with the saved state when any listed type
+matches (up to 16), subject to the optional `event.data.key` check.
+An optional deadline is an epoch timestamp in milliseconds up to 30 days
+ahead. It produces `workflow.timeout` and also works alone. An event received
+at or after that deadline cannot beat the timer. Unrelated events finish
+quietly without starting a script worker. A checkpoint survives restart and
+is consumed before execution. Return another checkpoint to wait again.
+`resume` cannot accompany `send` or `done`.
+
+Send the same event body to `POST /api/routines/:id/simulate` to preview
+the saved script against current state. The response action is `wait`,
+`ignored`, `quiet`, `done`, `send` or `failed`. Tools and network calls
+are unavailable. Simulation does not start AI, change state, consume a
+checkpoint, enqueue a run or reserve the event ID.
+
+Team Cloud accepts state-only event scripts. Access to tools, the network,
+AI sends and external code routes requires a personal workspace. External
+events require ingress to wake a sleeping cloud. Local waits reconcile on
+workspace resume.

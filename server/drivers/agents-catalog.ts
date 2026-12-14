@@ -102,6 +102,7 @@ const TRIGGER_FIELDS_SCHEMA = {
     },
     description: "app_event: plain words, all must match.",
   },
+  automation_id: { type: "string", description: "Create a webhook or app_event that delivers structured data to this bot's approved event script. Its code and instructions govern the action." },
   event_config: { type: "object", description: "app_event: config_fields from trigger_info action=events." },
   run_on: {
     type: "string",
