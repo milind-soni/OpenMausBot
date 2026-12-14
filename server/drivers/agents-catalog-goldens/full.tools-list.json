@@ -2715,7 +2715,7 @@
           },
           "changes": {
             "type": "array",
-            "description": "teammates: all apply or none do.",
+            "description": "teammates: own or approved library skills; all apply or none do.",
             "items": {
               "type": "object",
               "additionalProperties": false,
