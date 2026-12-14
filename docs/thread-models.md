@@ -6,13 +6,17 @@ bot's threads on one model.
 ## Which model a thread uses
 
 Every thread runs on its bot's model. Change the bot's model in **Bot settings → Model** and its threads change with it,
-including old ones a routine, a delegation or a hand-off opens again. A thread keeps a model of its own only when you
-pick one in that thread, from the model menu in its chat header. Choosing the bot's own model in that menu (for a bot
-named Ada, **Use Ada's model**) puts the thread back on the bot's. A thread that follows the bot shows **(bot's model)**
-beside that model. A routine given a model of its own runs its threads on that model instead, also after the bot's model
-changes.
+including old ones a routine, a delegation or a hand-off opens again. A thread keeps a model of its own when you pick
+one in that thread, from the model menu in its chat header, or when the bot opens it from a thread that has a model of
+its own: the new thread starts on that model and keeps it after the bot's model changes. Choosing the bot's own model in
+that menu (for a bot named Ada, **Use Ada's model**) puts the thread back on the bot's. A thread that follows the bot
+shows **(bot's model)** beside that model. A routine given a model of its own runs its threads on that model instead,
+also after the bot's model changes.
 
 ## Switching all of a bot's threads to one model
+
+**Switch them too** is in Advanced mode: turn on **Settings → Advanced mode** (the switch at the bottom of the list of
+pages) first. In Simple mode, **Bot settings → Model** opens a smaller page without it.
 
 When some threads use their own model, **Bot settings → Model** says how many, under the bot's model, with **Switch them
 too** (**Switch it too** for one thread). That moves them all back onto the bot's model once; it is not a setting, so a
