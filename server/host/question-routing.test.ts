@@ -10,7 +10,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<ReturnType<QuestionRoutingDeps["steer"]>>; takesAnswers?: boolean; unattended?: string[]; confined?: string[] } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<ReturnType<QuestionRoutingDeps["steer"]>>; takesAnswers?: boolean; savesUpdates?: boolean; unattended?: string[]; confined?: string[] } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -48,6 +48,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
   const answeredLive: Array<{ threadId: string; requestId: string; text: string }> = [];
   const settled: string[] = [];
   const steered: Array<{ threadId: string; text: string }> = [];
+  const amendments: Array<{ id: string; text: string }> = [];
   const deps: QuestionRoutingDeps = {
     handedInUnproven: () => {}, store: store as unknown as QuestionRoutingDeps["store"],
     active: () => [...nodes.values()],
@@ -67,9 +68,10 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
     settleSignIns: (parked) => { settled.push(parked.id); },
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === "refused") return "refused"; steered.push({ threadId, text }); return options.steers ?? "steered"; },
+    amendQueued: (id, text) => { if (options.savesUpdates === false) return false; amendments.push({ id, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
-  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered };
+  return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered, amendments };
 }
 
 describe("at Full access a question asked with an ask tool", () => {
@@ -317,7 +319,7 @@ describe("a message to the thread where work the sender handed on is running", (
     ["running", "steered", "injected", "handed to the turn"],
     ["running", "refused", "failed", "Nothing was sent"],
     ["running", "indeterminate", "failed", "delivery was not confirmed"],
-    ["queued", "steered", "failed", "has not started"],
+    ["queued", "steered", "queued", "saved with the original assignment"],
   ] as const)("a named same-turn follow-up to %s with %s returns %s without falling through", async (status, steers, outcome, detail) => {
     const w = world({ steers });
     const node = w.node({ status });
@@ -326,6 +328,16 @@ describe("a message to the thread where work the sender handed on is running", (
     expect(receipt).toMatchObject({ outcome, requestId: node.id, threadId: "work", detail: expect.stringContaining(detail) });
     expect(w.steered).toHaveLength(status === "running" && steers !== "refused" ? 1 : 0);
     expect(w.rows("work")).toHaveLength(outcome === "injected" ? 1 : 0);
+    expect(w.amendments).toEqual(status === "queued" ? [{ id: node.id, text: "Add tax" }] : []);
+  });
+
+  it("does not start another job when a queued assignment cannot save an amendment", async () => {
+    const w = world({ savesUpdates: false });
+    const node = w.node({ status: "queued" });
+    expect(await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, message: "Add tax",
+      threadId: "work", explicitFollowup: true })).toMatchObject({ outcome: "failed", threadId: "work", requestId: node.id });
+    expect(w.amendments).toEqual([]);
+    expect(w.steered).toEqual([]);
   });
 
   it("is left to become new work when the engine cannot take it now, or the work there is someone else's or handed out this turn", async () => {

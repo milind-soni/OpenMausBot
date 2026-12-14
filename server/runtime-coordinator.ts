@@ -346,6 +346,18 @@ export class RuntimeCoordinator implements Coordinator {
     return { node: view(result.assignment, parent), duplicate: result.duplicate };
   }
 
+  amendQueued(id: string, text: string): boolean {
+    this.ready();
+    const a = this.store.get(id);
+    const amendment = text.trim();
+    if (!a || !a.parentId || a.status !== "queued" || a.executions !== 0 || !amendment || amendment.length > 2_000) return false;
+    const amendments = a.amendments ?? [];
+    if (amendments.includes(amendment)) return true;
+    if (amendments.length >= 8) return false;
+    this.store.update({ ...a, amendments: [...amendments, amendment], lastActivityAt: this.now() });
+    return true;
+  }
+
   status(id: string): StatusView | undefined {
     this.ready();
     return this.runtime.status(id);

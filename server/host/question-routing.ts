@@ -38,6 +38,7 @@ export interface QuestionRoutingDeps {
   keptPrivate(node: HandoffView, requester: HandoffView): boolean;
   /** Hands `text` to the turn running in `threadId`, with the driver's delivery outcome. */
   steer(threadId: string, text: string): Promise<SteerOutcome>;
+  amendQueued(id: string, text: string): boolean;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -123,7 +124,13 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       const running = active.find((node) => node.status === "running" && (input.explicitFollowup ? pointsToWork(node) : ownWork(node)));
       if (running) return handOn(input, running);
       const queued = input.explicitFollowup && active.find((node) => node.status === "queued" && pointsToWork(node));
-      return queued ? followupReceipt(target, queued, "The original assignment has not started. No update was sent and no new assignment was created. Try again when it is running.") : undefined;
+      if (!queued) return undefined;
+      if (!input.lends) deps.handedInUnproven(queued.threadId);
+      if (!deps.amendQueued(queued.id, message)) {
+        return followupReceipt(target, queued, "The original assignment could not save the update. No update was sent and no new assignment was created.");
+      }
+      return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "queued", threadId: queued.threadId, requestId: queued.id,
+        detail: "saved with the original assignment; the teammate will read it when that assignment starts. No new assignment was created." });
     }
     const by: Answerer = { kind: "bot", botId: sender.id };
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.

@@ -53,6 +53,21 @@ describe("runtime store", () => {
     expect(() => store.update(assignment("ghost"))).toThrow(/does not exist/);
   });
 
+  it("keeps the original assignment and its queued amendments across a reopen", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "runtime-amendments-"));
+    try {
+      const path = join(dir, "runtime.sqlite");
+      const root = assignment("root");
+      const original = child("a", root, { brief: "Build a report", amendments: ["Add tax", "Use HKD"] });
+      const first = openRuntimeStore(path);
+      try { first.insert(root, { kind: "enqueued" }); first.insert(original, { kind: "enqueued" }); }
+      finally { first.close(); }
+      const reopened = openRuntimeStore(path);
+      try { expect(reopened.children(root.id)).toEqual([original]); }
+      finally { reopened.close(); }
+    } finally { await removeTempDir(dir); }
+  });
+
   it("hands each reader its own copy of a row, and a changed row reads as its new text", () => {
     const store = open();
     const root = assignment("root", { status: "running" });

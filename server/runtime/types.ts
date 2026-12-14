@@ -106,6 +106,8 @@ export interface Assignment {
   reply: Reply;
   /** The request, harness-stored (at most 12 000 characters). */
   brief: string;
+  /** User-directed amendments accepted before an assignment first starts, in arrival order. */
+  amendments?: string[];
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in

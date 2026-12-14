@@ -197,6 +197,42 @@ describe("needsInputQuestion", () => {
 });
 
 describe("RuntimeCoordinator: the requesting turn and its tree", () => {
+  it("keeps a queued correction on A, delivers B first, and reviews A in the original chief chat", async () => {
+    const w = world(hold);
+    try {
+      begun(w, chief, "request-a", "Build report A");
+      const a = w.coordinator.enqueue(chief, "request-a", undefined, builder, "Build report A", { doneWhen: "Include totals" }).node;
+      expect(w.coordinator.amendQueued(a.id, "Also include the tax column")).toBe(true);
+      expect(w.coordinator.amendQueued(a.id, "Also include the tax column")).toBe(true);
+      ended(w, "request-a");
+      w.coordinator.tick();
+      expect(w.host.runs.find(run => run.node.id === a.id)?.text.match(/Also include the tax column/g)).toHaveLength(1);
+      expect(w.coordinator.amendQueued(a.id, "too late to save before start")).toBe(false);
+
+      const b = send(w, chief, "request-b", undefined, tester, "Check report B", { sourceText: "Check B separately" }).node;
+      ended(w, "request-b");
+      w.coordinator.tick();
+      await flush();
+      w.coordinator.tick();
+      await flush();
+      expect(w.host.runs.some(run => run.node.id === "request-b" && run.resumed && run.text.includes(b.id))).toBe(true);
+      expect(w.coordinator.node(a.id)?.status).toBe("running");
+
+      begun(w, chief, "question-c", "Which file format?");
+      ended(w, "question-c");
+      expect(w.coordinator.node("question-c")?.status).toBe("completed");
+      await w.host.release(a.id, { ok: true, text: "Report, including tax and totals" });
+      w.coordinator.tick();
+      await flush();
+      expect(w.coordinator.children("request-a").map(node => node.id)).toEqual([a.id]);
+      expect(w.host.runs.filter(run => run.node.id === "request-a" && run.resumed)).toEqual([
+        expect.objectContaining({ node: expect.objectContaining({ threadId: chief.threadId }),
+          text: expect.stringContaining('Acceptance criterion: "Include totals"') }),
+      ]);
+      expect(w.host.runs.find(run => run.node.id === "request-a" && run.resumed)?.text).toContain("Also include the tax column");
+    } finally { w.coordinator.close(); }
+  });
+
   it("creates the root under the generation, runs the child with the envelope, and resumes the root with the child's report", async () => {
     const w = world((node) => node.botId === "builder" ? { ok: true, text: "Built it on branch csv-export." } : undefined);
     w.host.levels.builder = { level: "edits", driverKind: "claudeAgent" };
