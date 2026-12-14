@@ -1,6 +1,6 @@
 import { userErrorThrown } from "./user-errors.ts";
 // Never writable by agents: a compromised or mistaken bot must not persist instructions into every teammate's turns.
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -105,8 +105,22 @@ export function sectionContextLabel(section?: string | null): string {
   return sectionContextKey(section) || "General";
 }
 
+let fileCache: { stamp: string; data: SectionContextFile } | null = null;
+
+/** The file's current identity, or null when it is absent; any part changing means it was rewritten. */
+function fileStamp(): string | null {
+  try {
+    const stat = statSync(SECTION_CONTEXTS_FILE);
+    return `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
+
 function loadFile(forWrite = false): SectionContextFile {
-  if (!existsSync(SECTION_CONTEXTS_FILE)) return emptyFile();
+  const stamp = fileStamp();
+  if (stamp === null) return emptyFile();
+  if (!forWrite && fileCache?.stamp === stamp) return fileCache.data;
   try {
     const input: unknown = JSON.parse(readFileSync(SECTION_CONTEXTS_FILE, "utf8"));
     const candidate = sectionContextFileSchema.safeParse(input);
@@ -148,7 +162,7 @@ function loadFile(forWrite = false): SectionContextFile {
     ].map(sectionContextKey).filter(Boolean))];
     const colors: Record<string, MausColor> = Object.create(null);
     for (const [name, color] of Object.entries(candidate.data.colors ?? {})) if (sections.includes(name) && isMausColor(color)) colors[name] = color;
-    return {
+    const data: SectionContextFile = {
       version: 1,
       memoryKeys,
       ...(candidate.data.ordered ? { ordered: true } : {}),
@@ -159,6 +173,8 @@ function loadFile(forWrite = false): SectionContextFile {
       sections,
       contexts,
     };
+    if (!forWrite) fileCache = { stamp, data };
+    return data;
   } catch {
     if (forWrite) throw userErrorThrown("serverError.department.readFailed");
     return emptyFile();
@@ -168,6 +184,7 @@ function loadFile(forWrite = false): SectionContextFile {
 function saveFile(data: SectionContextFile): void {
   mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   writeFileAtomic(SECTION_CONTEXTS_FILE, JSON.stringify(data, null, 2), { mode: 0o600 });
+  fileCache = null;
 }
 
 export function readSections(): string[] {

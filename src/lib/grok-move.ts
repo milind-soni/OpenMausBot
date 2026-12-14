@@ -9,14 +9,20 @@ import { GROK_HANDOVER_FILE, GROK_HISTORY_REASONS, GrokImportError, grokMovePlan
 /** What the desktop app found on this computer. */
 export interface GrokLook {
   files: Array<{ name: string; modifiedAt: number; text: string }>;
+  /** Export files the desktop found but did not read: too many, or too large together. */
+  skipped: string[];
   bots: string[];
 }
 
-export const NOTHING_FOUND: GrokLook = { files: [], bots: [] };
+export const NOTHING_FOUND: GrokLook = { files: [], skipped: [], bots: [] };
 
 export function lookForGrokBot(): Promise<GrokLook> {
   return api<Partial<GrokLook> | null>("/api/setup-import/grok", { timeoutMs: 10_000 }).then(
-    (look) => ({ files: Array.isArray(look?.files) ? look.files : [], bots: Array.isArray(look?.bots) ? look.bots : [] }),
+    (look) => ({
+      files: Array.isArray(look?.files) ? look.files : [],
+      skipped: Array.isArray(look?.skipped) ? look.skipped.filter((name): name is string => typeof name === "string") : [],
+      bots: Array.isArray(look?.bots) ? look.bots : [],
+    }),
     () => NOTHING_FOUND,
   );
 }
@@ -92,9 +98,10 @@ export interface FoundExports {
 }
 
 /** Every file found, joined by Bot: a split export comes together and a saved-twice one counts once. A refused file says
- * why and costs the others nothing. Oldest first, so the newest copy wins. */
-export function foundExports(files: GrokLook["files"]): FoundExports {
-  const refused: FoundExports["refused"] = [];
+ * why and costs the others nothing, and so does a skipped one, which may be the missing part of a Bot found. Oldest first,
+ * so the newest copy wins. */
+export function foundExports(files: GrokLook["files"], skipped: readonly string[] = []): FoundExports {
+  const refused: FoundExports["refused"] = skipped.map((file) => ({ file, error: t("grokMove.notRead") }));
   const reads = [...files].sort((a, b) => a.modifiedAt - b.modifiedAt).flatMap((file) => {
     try {
       return [parseGrokExportWithConflicts(file.text)];
