@@ -46,8 +46,8 @@ export async function redoStep(store: Pick<Store, "activePath">, putBackTurnFile
     const path = store.activePath(bot.threadId);
     const at = path.findLastIndex((msg) => msg.kind === "digest");
     const step = path[at];
-    const askedSince = path.slice(at + 1).some((msg) => msg.role === "user" && msg.kind === "text");
-    return step?.digest && !askedSince && step.turnId === turnId && step.requestMessageId === requestId && step.digest.botId === bot.id ? step.digest : null;
+    const lastAsk = path.findLast((msg) => msg.role === "user" && msg.kind === "text");
+    return step?.digest && lastAsk?.id === requestId && step.turnId === turnId && step.requestMessageId === requestId && step.digest.botId === bot.id ? step.digest : null;
   };
   const notLatest = { status: 409, body: userError("serverError.chat.notLatestStep") };
   const step = latestStep();

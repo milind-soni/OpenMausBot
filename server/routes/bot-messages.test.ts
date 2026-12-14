@@ -1374,4 +1374,14 @@ describe("putting a turn's files back", () => {
     expect(await edit(next.id, { threadId, text: next.text, redoTurnId: "turn-back" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
     expect(state.started).toEqual([]);
   });
+
+  it("refuses the redo when a steer came in after the request, before its step finished", async () => {
+    const { store, bot, threadId, state, edit } = await fixture({ putBackFiles: async () => ({ ok: true }) });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Tidy the report" });
+    store.appendMessage(threadId, { role: "user", kind: "text", text: "and keep the title" });
+    const step = digestOf(store, threadId, bot.id, "turn-latest", { kept: true });
+    store.patchMessage(threadId, step.id, { requestMessageId: request.id });
+    expect(await edit(request.id, { threadId, text: request.text, redoTurnId: "turn-latest" })).toMatchObject({ status: 409, body: { error: "only the latest step can be redone" } });
+    expect(state.started).toEqual([]);
+  });
 });
