@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import type { SendTurnInput, TurnVideoInput } from "../contracts.ts";
+import { LITELLM_BASE_URL } from "../personal-litellm.ts";
 
 export interface ChatImagePart { type: "image_url"; image_url: { url: string } }
 export interface ChatTextPart { type: "text"; text: string }
@@ -28,8 +29,10 @@ export function chatImageBudget() {
 export function assertImageTransport(url: string) {
   const endpoint = new URL(url);
   const loopback = endpoint.hostname === "localhost" || endpoint.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(endpoint.hostname);
-  if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && loopback)) {
-    throw new Error("Images and computer tools require HTTPS for remote API endpoints; HTTP is supported only on loopback.");
+  // The confirmed personal LiteLLM ClusterIP Service is HTTP-only; this exact label is not a general remote-HTTP allowance.
+  const personalService = endpoint.href.replace(/\/+$/, "") === LITELLM_BASE_URL;
+  if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && (loopback || personalService))) {
+    throw new Error("Images and computer tools require HTTPS for remote API endpoints; HTTP is supported only on loopback or the pinned personal LiteLLM Service.");
   }
 }
 

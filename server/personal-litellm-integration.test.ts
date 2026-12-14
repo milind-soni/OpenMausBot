@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { createActingPeople, HandedPeople, type ActingLine } from "./host/acting
 
 const dirs: string[] = [];
 const issuer = "https://login.microsoftonline.com/tenant/v2.0";
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBv0AAAAASUVORK5CYII=";
 const users = [
   { tenantId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", objectId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab", key: "fake-key-A", model: "model-A" },
   { tenantId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", objectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbc", key: "fake-key-B", model: "model-B" },
@@ -71,6 +72,49 @@ describe("personal LiteLLM", () => {
     for (const recorder of recorders) recorder.stop();
     await engine.dispose();
   });
+
+  it.each(["localComputer", "browser"] as const)("keeps attached images and %s screenshot continuations on the pinned Service with the acting person's key", async (source) => {
+    const { dir, people } = sessionsFixture();
+    const imagePath = join(dir, "input.png");
+    writeFileSync(imagePath, Buffer.from(PNG, "base64"));
+    const mcp = `
+      import { createInterface } from "node:readline";
+      const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        const request = JSON.parse(line);
+        if (request.id === undefined) return;
+        if (request.method === "initialize") reply(request.id, { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } });
+        else if (request.method === "tools/list") reply(request.id, { tools: [{ name: "screenshot", description: "Capture", inputSchema: { type: "object", properties: {}, additionalProperties: false } }] });
+        else if (request.method === "tools/call") reply(request.id, { content: [{ type: "text", text: "captured" }, { type: "image", mimeType: "image/png", data: ${JSON.stringify(PNG)} }] });
+      });`;
+    const requests: Array<{ url: string; key: string; redirect: RequestInit["redirect"]; body: any }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const address = String(url);
+      if (address.includes("wonderwork.test")) return Response.json({ secret: users[0]!.key, baseUrl: LITELLM_BASE_URL, keyId: "default", updatedAt: 1 }, { headers: { "cache-control": "no-store" } });
+      if (address.endsWith("/models")) return Response.json({ data: [{ id: "model-A" }] });
+      const body = JSON.parse(String(init?.body));
+      requests.push({ url: address, key: String((init!.headers as Record<string, string>).authorization), redirect: init?.redirect, body });
+      const tool = source === "browser" ? "browser_screenshot" : "computer_screenshot";
+      return Response.json(requests.length === 1
+        ? { choices: [{ message: { content: null, tool_calls: [{ id: "screen", type: "function", function: { name: tool, arguments: "{}" } }] }, finish_reason: "tool_calls" }] }
+        : { choices: [{ message: { content: "seen" }, finish_reason: "stop" }] });
+    }));
+    const engine = await instance();
+    const recorder = recordEvents(engine.adapter);
+    await engine.adapter.sendTurn({ threadId: `images-${source}`, text: "Inspect both images", model: "model-A", approvalMode: "full",
+      personal: { person: people[0]! }, images: [{ path: imagePath, mime: "image/png", bytes: Buffer.from(PNG, "base64").length }],
+      integrations: { [source]: { command: process.execPath, args: ["-e", mcp], env: {} } } });
+    expect(await recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(requests).toHaveLength(2);
+    expect(requests.map((request) => request.url)).toEqual(Array(2).fill(`${LITELLM_BASE_URL}/chat/completions`));
+    expect(requests.map((request) => request.key)).toEqual(Array(2).fill(`Bearer ${users[0]!.key}`));
+    expect(requests.map((request) => request.redirect)).toEqual(["error", "error"]);
+    expect(requests[0]!.body.messages.at(-1).content).toContainEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } });
+    expect(requests[1]!.body.messages.at(-1).content).toContainEqual({ type: "image_url", image_url: { url: `data:image/png;base64,${PNG}` } });
+    expect(JSON.stringify(requests)).not.toContain("forbidden-shared-key");
+    recorder.stop();
+    await engine.dispose();
+  }, 20_000);
 
   it("attributes room and helper calls and refuses unattended work", async () => {
     const { people } = sessionsFixture();
