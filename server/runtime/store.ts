@@ -16,6 +16,7 @@ const evidenceSchema = z.object({
   okToolCalls: z.number().int().nonnegative().optional(),
   errors: z.array(z.string()).optional(),
   outward: z.array(z.string()).optional(),
+  supervisorRelay: z.enum(["delivered", "rework"]).optional(),
 });
 
 const assignmentSchema = z.object({
@@ -82,7 +83,9 @@ const assignmentSchema = z.object({
   budgets: z.object({ since: z.number(), requests: z.number(), executions: z.number(), wakes: z.number(), total: z.number().optional(), failed: z.number().optional() }).optional(),
   // The schema strips any field it does not name: every optional Assignment field must be listed here.
   cards: z.array(z.string()).optional(),
-  continuation: z.object({ note: z.string(), handoffPath: z.string().optional(), count: z.number().int().nonnegative() }).optional(),
+  continuation: z.object({ note: z.string(), handoffPath: z.string().optional(), count: z.number().int().nonnegative(),
+    review: z.object({ reports: z.array(z.string().min(1)), sideEffects: z.boolean(), withholdResult: z.boolean() }).optional(),
+  }).optional(),
   guard: z.object({ stale: z.number().int().nonnegative(), errors: z.array(z.string()) }).optional(),
   carrying: z.array(z.string()).optional(),
   approved: z.boolean().optional(),

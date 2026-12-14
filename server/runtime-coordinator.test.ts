@@ -300,6 +300,60 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     } finally { w.coordinator.close(); }
   });
 
+  it.each(["no side effect", "one-way send", "existing rework"] as const)(
+    "keeps one bounded review attempt across a step cap with %s", async (action) => {
+      const w = world();
+      try {
+        w.host.chiefs.add(chief.threadId);
+        const root = "capped-review";
+        begun(w, chief, root, "Review the work", { supervisorMode: true });
+        const report = send(w, chief, root, undefined, tester, "Prepare a report").node;
+        const reviewRuns = () => w.host.runs.filter(run => run.node.id === root);
+        w.host.script = (node) => {
+          if (node.id !== root) return undefined;
+          const current = reviewRuns().at(-1)!;
+          if (current.composed.turn === "continued") return { ok: false, text: "provider failed after the cap" };
+          if (action === "one-way send") w.coordinator.enqueue(chief, root, root, builder, "Notify the builder", { mode: "notify", reply: "none" });
+          return { ok: false, text: "unverified draft before the cap", cap: { note: "Continue the review." },
+            ...(action === "existing rework" ? { evidence: { supervisorRelay: "rework" as const } } : {}) };
+        };
+        ended(w, root);
+        for (let i = 0; i < 8; i++) { w.coordinator.tick(); await flush(); }
+        expect(reviewRuns().map(run => run.composed.turn)).toEqual(action === "no side effect"
+          ? ["resume", "continued", "resume", "continued"] : ["resume", "continued"]);
+        for (const run of reviewRuns()) {
+          expect(run.composed.reviewingResults).toBe(true);
+          expect(run.text).toContain(`report on assignment ${report.id}`);
+          if (run.composed.turn === "continued") {
+            expect(run.text).toContain("Continue the review.");
+            expect(Boolean(run.composed.withholdReviewResult)).toBe(action === "existing rework");
+          }
+        }
+        expect(w.coordinator.node(root)).toMatchObject({ status: "failed", outcome: "provider_error" });
+      } finally { w.coordinator.close(); }
+    });
+
+  it("does not retry a failed review after a one-way delivery", async () => {
+    const w = world();
+    try {
+      w.host.chiefs.add(chief.threadId);
+      const root = "failed-notify";
+      begun(w, chief, root, "Review", { supervisorMode: true });
+      send(w, chief, root, undefined, tester, "Prepare a report");
+      let reviews = 0;
+      w.host.script = node => {
+        if (node.id !== root) return undefined;
+        reviews++;
+        w.coordinator.enqueue(chief, root, root, builder, "Notify the builder", { mode: "notify", reply: "none" });
+        return { ok: false, text: "review failed after notification" };
+      };
+      ended(w, root);
+      for (let i = 0; i < 6; i++) { w.coordinator.tick(); await flush(); }
+      expect(reviews).toBe(1);
+      expect(w.coordinator.node(root)?.status).toBe("failed");
+    } finally { w.coordinator.close(); }
+  });
+
   it("creates the root under the generation, runs the child with the envelope, and resumes the root with the child's report", async () => {
     const w = world((node) => node.botId === "builder" ? { ok: true, text: "Built it on branch csv-export." } : undefined);
     w.host.levels.builder = { level: "edits", driverKind: "claudeAgent" };

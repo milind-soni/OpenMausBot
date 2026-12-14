@@ -72,7 +72,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
     steer: async (threadId, text) => { if (options.steers === "refused") return "refused"; steered.push({ threadId, text }); return options.steers ?? "steered"; },
     amendQueued: (id, text, beforeSave) => { if (options.savesUpdates === false) return false; beforeSave?.(); amendments.push({ id, text }); return true; },
     canRecordAmendment: () => true,
-    recordLiveAmendment: (id, text) => { amendments.push({ id, text }); return true; },
+    recordLiveAmendment: (id, text) => { if (options.savesUpdates === false) return false; amendments.push({ id, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
   return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered, amendments, invalidated };
@@ -157,6 +157,17 @@ describe("an answer passed on by another bot", () => {
     const updated = "Use EU data\n\nUpdated acceptance criterion: Include VAT totals";
     expect(w.answeredNodes[0]?.text).toBe(updated);
     expect(w.amendments).toEqual([{ id: node.id, text: updated }]);
+  });
+
+  it("keeps the no-resend warning visible when a long question's criterion was delivered but not recorded", async () => {
+    const w = world({ savesUpdates: false });
+    const node = parked(w, { question: "Which data? ".repeat(25) });
+    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, threadId: "work",
+      message: "Use EU data", doneWhen: "Include VAT totals" });
+    expect(receipt).toMatchObject({ outcome: "injected", requestId: node.id });
+    expect(receipt?.detail).toContain("Do not resend the answer");
+    expect(w.answeredNodes).toHaveLength(1);
+    expect(w.amendments).toEqual([]);
   });
 
   it("takes nothing for an answer sent to another thread, by a bot that did not hand the work on, in the turn that handed it out, or once its requester ended", async () => {

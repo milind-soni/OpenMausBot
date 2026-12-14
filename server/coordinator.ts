@@ -140,6 +140,7 @@ export interface ComposedTurn {
   restartNote: string;
   turn: "first" | "resume" | "rerun" | "answered" | "continued";
   reviewingResults?: boolean;
+  withholdReviewResult?: boolean;
 }
 
 export interface LiveHandoffEdge {

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -268,6 +268,54 @@ it("keeps one supervisor chat open for A, B and C, steers A, and reports B only 
     await expect.poll(() => f.nodes().find((n: any) => n.id === a.rootId)?.result, { timeout: 15_000 }).toBe(aResult);
     expect((await said(verifiedB))).toHaveLength(1);
     expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).every((turn: any) => turn.threadId === chat)).toBe(true);
+  } finally {
+    writeFileSync(aGate, "release fixture");
+    writeFileSync(bGate, "release fixture");
+  }
+}), 90_000);
+
+it("does not publish a review draft when its rework is delivered to an already running assignment", () => fixture(async f => {
+  const aGate = join(f.session.info.dataDir, "existing-rework-a");
+  const bGate = join(f.session.info.dataDir, "existing-rework-b");
+  const chat = f.chief.activeTaskId;
+  const rework = "Use the corrected inputs from B";
+  const preliminary = "REVIEW-PRELIMINARY-EXISTING-A";
+  const final = "Verified result from corrected A";
+  const workspace = join(f.session.info.dataDir, "workspaces", f.chief.id);
+  mkdirSync(workspace, { recursive: true });
+  writeFileSync(join(workspace, "review-draft.txt"), "Unverified fixture content");
+  writeFileSync(join(workspace, "review-final.txt"), "Verified fixture content");
+  const chief = () => f.api("/api/bots?messages=0").then((r: any) => r.bots.find((bot: any) => bot.id === f.chief.id));
+  await f.api(`/api/bots/${f.chief.id}`, { supervisorMode: true }, "PATCH");
+  f.plan[f.chief.id] = { script: [
+    { key: "dispatch-pair", match: ["Start existing rework test"], steps: [
+      { arguments: { bot_ids: [f.lead.id], message: "Build existing A" } },
+      { arguments: { bot_ids: [f.specialist.id], message: "Check existing B" } },
+    ], reply: "Assignments started" },
+    { key: "finish-after-correction", match: ["A-FIXED-BY-CORRECTION"], expectContextIncludes: [rework], steps: [{ tool: "attach_file", arguments: { path: "review-final.txt" } }], reply: final },
+  ] };
+  f.plan[f.lead.id] = { script: [{ key: "existing-a", match: ["Build existing A"], gateFile: aGate, reply: "A-FIXED-BY-CORRECTION", echoSteered: true }] };
+  f.plan[f.specialist.id] = { script: [{ key: "existing-b", match: ["Check existing B"], gateFile: bGate, reply: "B-NEEDS-REWORK-IN-A" }] };
+  try {
+    f.save();
+    await f.api(`/api/bots/${f.chief.id}/messages`, { text: "Start existing rework test", threadId: chat });
+    await expect.poll(() => f.nodes().filter((n: any) => n.parentId && n.status === "running").length, { timeout: 20_000 }).toBe(2);
+    const a = f.nodes().find((n: any) => n.botId === f.lead.id);
+    f.plan[f.chief.id].script.push({ key: "rework-a-from-b", match: ["B-NEEDS-REWORK-IN-A"],
+      steps: [{ tool: "attach_file", arguments: { path: "review-draft.txt" } },
+        { arguments: { bot_ids: [f.lead.id], thread: a.threadId, message: rework, rework: true } }], reply: preliminary });
+    f.save();
+    writeFileSync(bGate, "return B");
+    await expect.poll(() => f.evidence().find((turn: any) => turn.planKey === "rework-a-from-b")?.evidence?.find((entry: any) => entry.step && !entry.step.tool)?.response
+      ?.result?.content?.[0]?.text, { timeout: 20_000 }).toContain("injected");
+    await expect.poll(async () => (await chief()).busy, { timeout: 20_000 }).toBe(false);
+    expect(f.nodes().filter((n: any) => n.botId === f.lead.id)).toHaveLength(1);
+    expect((await f.messages(chat)).some((line: any) => line.text === preliminary)).toBe(false);
+    writeFileSync(aGate, "return corrected A");
+    await expect.poll(async () => (await f.messages(chat)).filter((line: any) => line.text === final), { timeout: 20_000 }).toHaveLength(1);
+    const messages = await f.messages(chat);
+    expect(messages.some((line: any) => line.text === preliminary || line.attachments?.some((file: any) => file.name === "review-draft.txt"))).toBe(false);
+    expect(messages.find((line: any) => line.text === final)?.attachments).toMatchObject([{ name: "review-final.txt" }]);
   } finally {
     writeFileSync(aGate, "release fixture");
     writeFileSync(bGate, "release fixture");

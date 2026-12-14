@@ -158,7 +158,8 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       tool: { name: `Answered ${target.name}'s question`, ok: true, output: pick.question.slice(0, 400) },
       threadRef: { botId: target.id, threadId: pick.threadId, title: store.taskByThread(target.id, pick.threadId)?.title ?? target.name } });
     return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "injected", threadId: pick.threadId, ...(pick.node ? { requestId: pick.node.id } : {}),
-      detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` + (criterionRecorded ? "" : ". The new acceptance criterion was delivered but could not be saved for review; do not resend the answer.") });
+      detail: (criterionRecorded ? "" : "The acceptance criterion was delivered but not saved for review. Do not resend the answer. ") +
+        `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
   }
 
   function followupReceipt(target: BotRecord, assignment: HandoffView, detail: string): PeerDeliveryReceipt {

@@ -119,7 +119,10 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.answeredBy !== undefined) node.answeredBy = a.answeredBy;
   if (a.carrying !== undefined) node.carrying = a.carrying;
   if (a.cards !== undefined) node.cards = a.cards;
-  if (a.continuation !== undefined) node.continuation = { ...a.continuation };
+  if (a.continuation !== undefined) {
+    const { note, handoffPath, count } = a.continuation;
+    node.continuation = { note, count, ...(handoffPath ? { handoffPath } : {}) };
+  }
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
   if (a.supervisorMode) node.supervisorMode = true;
   if (a.parentId !== undefined) node.parentId = a.parentId;
@@ -765,20 +768,22 @@ export class RuntimeCoordinator implements Coordinator {
       ...(limit.resetsAt ? { resetsAt: resetClock(limit.resetsAt) } : {}),
       ...(await this.host.usageLimited?.(node, view(child, a), limit) ? { wakes: true } : {}),
     })));
-    const body = resumed
+    const reviewBody = resumed || input.reviewContinuation && settled.length
       ? composeResume(a, this.host.names(node, parent && this.project(parent)),
         settled.map(child => composeReport(this.readable(child, a, node), this.host.names(view(child, a), node))),
         asked.map(child => composeQuestion(this.readable(child, a, node), this.host.names(view(child, a), node))),
         settled.flatMap(child => child.status === "failed" && child.fault ? [{ fault: child.fault, who: this.host.names(view(child, a), node).assignee }] : []),
         limits, input.partialReview)
-      : root
+      : undefined;
+    const body = resumed ? (reviewBody ?? "") : root
         ? composeRootTurn(a, { turn: input.turn === "resume" ? "first" : input.turn, restartNote: "", ...(input.answer !== undefined ? { answer: input.answer } : {}),
-          ...(input.continuation ? { continuation: input.continuation } : {}) })
+          ...(input.continuation ? { continuation: input.continuation } : {}) }) + (reviewBody ? `\n\n${reviewBody}` : "")
         : input.continuation ? `${continuationLine(input.continuation)}\n${input.envelope}` : input.envelope;
     const note = resumed || root ? body : envelopeNote(body);
     const evidence = (result: HostTurnResult) => result.evidence ? { evidence: result.evidence } : {};
     const result = await this.host.run(node, resumed, signal,
-      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn, ...(resumed && settled.length ? { reviewingResults: true } : {}) });
+      { text: `${input.restartNote}${body}`, note: `${input.restartNote}${note}`, restartNote: input.restartNote, turn: input.turn, ...((resumed && settled.length) || input.reviewContinuation ? { reviewingResults: true } : {}),
+        ...(input.reviewContinuation?.withholdResult || (input.reviewContinuation && settled.length === 0) ? { withholdReviewResult: true } : {}) });
     if (signal.aborted) return { kind: "failed", outcome: "stopped", text: result.text };
     if (result.cap) return { kind: "continue", text: result.text, note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}), ...evidence(result) };
     if (result.cards) return { kind: "needs_input", question: result.cards.question, cards: result.cards.ids, ...evidence(result) };

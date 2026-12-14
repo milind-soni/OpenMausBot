@@ -204,7 +204,7 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
       return { status: 201, body: { text: `Saved ${saved}, made by ${by}. It is a working file: the person sees a small picture of it in the chat. Show it at full size with attach_file when it is the result they asked for.` } };
     }
     card.done(details, stored);
-    return { status: 201, body: { text: `Image made by ${by}. The person sees it in the chat now, so do not attach, link or describe it again.` } };
+    return { status: 201, body: { text: `Image made by ${by}. ${card.heldForReview ? "It is held for the reviewed reply; do not attach it again." : "The person sees it in the chat now, so do not attach, link or describe it again."}` } };
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
     const known = typeof status === "number" && error instanceof Error;

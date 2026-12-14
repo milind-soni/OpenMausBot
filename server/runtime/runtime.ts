@@ -9,7 +9,7 @@ import type { RuntimeStore } from "./store.ts";
 import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
-  type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
+  type Reply, type Requester, type ReviewAttempt, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
 
 export interface RuntimeOptions {
   /** Default: Date.now and performance.now. */
@@ -65,7 +65,7 @@ const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performanc
 
 /** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume.
  * `carried`: the settled children whose results the turn's input carried; one that settles later owes the node another resume. */
-interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
+interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean; carried: ReadonlySet<string>; review?: ReviewAttempt }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
@@ -454,11 +454,18 @@ export class Runtime {
     let carrying: string[];
     let carried: Set<string>;
     let interruption: boolean;
+    let review: ReviewAttempt | undefined;
     try {
       const children = this.store.children(n.id);
       const work = awaited(children);
-      const settled = this.progressiveReview(n) ? (resumed ? this.reportsToReview(n, work) : []) : work.filter(isTerminal);
-      const partialReview = resumed && this.progressiveReview(n)
+      const continuedReview = this.progressiveReview(n) ? n.continuation?.review : undefined;
+      const settled = this.progressiveReview(n)
+        ? continuedReview ? work.filter(c => continuedReview.reports.includes(c.id) && isTerminal(c)) : resumed ? this.reportsToReview(n, work) : []
+        : work.filter(isTerminal);
+      review = continuedReview ?? (this.progressiveReview(n) && resumed && settled.length
+        ? { reports: settled.map(child => child.id), sideEffects: false, withholdResult: false }
+        : undefined);
+      const partialReview = (resumed && this.progressiveReview(n) || continuedReview !== undefined)
         && work.some(c => !n.reviewedReports?.includes(c.id) && !settled.some(report => report.id === c.id));
       const ids = new Set(children.map(c => c.id));
       const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
@@ -478,6 +485,7 @@ export class Runtime {
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
         ...(settled.length ? { settled } : {}),
         ...(partialReview ? { partialReview: true } : {}),
+        ...(continuedReview ? { reviewContinuation: { withholdResult: continuedReview.withholdResult } } : {}),
         ...(asked.length ? { asked } : {}),
         level: n.level, mode: n.mode,
       };
@@ -507,7 +515,7 @@ export class Runtime {
     this.heldFor.delete(n.id);
     this.touch(n, root);
     const controller = new AbortController();
-    const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption, carried };
+    const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption, carried, review };
     this.turns.set(n.id, live);
     this.rootActivity.set(root.id, now);
     let turn: Promise<RunResult>;
@@ -588,9 +596,13 @@ export class Runtime {
     if (!this.lastThrew && problem) { this.settle(n, "failed", "refused", problem); return; }
     if (result.evidence) n.evidence = result.evidence;
     const root = n.parentId ? this.store.get(n.rootId) : n;
+    const review = live?.review;
+    const handoffs = review ? childrenSince(this.store, n) : [];
+    const sideEffects = review !== undefined && (review.sideEffects || handoffs.length > 0
+      || result.evidence?.supervisorRelay !== undefined || (result.evidence?.outward?.length ?? 0) > 0 || this.outwardOf(n).length > 0);
     if (result.kind === "continue") {
       // The count comes from events because dispatch deletes n.continuation.
-      n.result = clip(result.text, RESULT_MAX);
+      n.result = review ? "" : clip(result.text, RESULT_MAX);
       n.guard = nextGuard(n.guard, result.evidence);
       const stop = loopStop(n.guard, result.text);
       if (stop) {
@@ -599,7 +611,10 @@ export class Runtime {
         return;
       }
       n.status = "queued"; n.lastActivityAt = now;
-      n.continuation = { note: result.note, ...(result.handoffPath ? { handoffPath: result.handoffPath } : {}), count: continuations(this.store, n.id) + 1 };
+      n.continuation = { note: result.note, ...(result.handoffPath ? { handoffPath: result.handoffPath } : {}), count: continuations(this.store, n.id) + 1,
+        ...(review ? { review: { ...review, sideEffects, withholdResult: review.withholdResult
+          || handoffs.some(child => child.reply !== "none") || result.evidence?.supervisorRelay === "rework" } } : {}),
+      };
       if (root && root.id !== n.id) root.lastActivityAt = now;
       this.store.transaction(() => {
         this.store.update(n, { kind: "continued", at: now, detail: `queued: ${clip(result.note, DETAIL_MAX)}` });
@@ -627,13 +642,12 @@ export class Runtime {
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
     const progressive = this.progressiveReview(n);
-    if (progressive && live?.carried.size) {
-      if (result.kind === "completed") {
+    if (progressive && review && live) {
+      if (result.kind === "completed" && live.carried.size) {
         n.reviewedReports = [...new Set([...(n.reviewedReports ?? []), ...live.carried])];
       } else if (result.kind === "failed") {
-        const sideEffects = awaited(childrenSince(this.store, n)).length > 0 || this.outwardOf(n).length > 0;
         const failed = { ...n.reviewFailures };
-        for (const id of live.carried) failed[id] = sideEffects ? MAX_REVIEW_ATTEMPTS : Math.min(MAX_REVIEW_ATTEMPTS, (failed[id] ?? 0) + 1);
+        for (const id of review.reports) failed[id] = sideEffects ? MAX_REVIEW_ATTEMPTS : Math.min(MAX_REVIEW_ATTEMPTS, (failed[id] ?? 0) + 1);
         n.reviewFailures = failed;
       }
     }

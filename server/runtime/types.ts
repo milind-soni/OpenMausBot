@@ -174,7 +174,7 @@ export interface Assignment {
   cards?: string[];
   /** The next execution continues the last one in place: after a step cap,
    * or a wait the host could not hold (a computer seat). Cleared at dispatch. */
-  continuation?: { note: string; handoffPath?: string; count: number };
+  continuation?: { note: string; handoffPath?: string; count: number; review?: ReviewAttempt };
   /** While a node continues in place, for the loop guard: `stale` counts consecutive continuations
    * with no successful tool call; `errors` holds the last three tool error texts. */
   guard?: { stale: number; errors: string[] };
@@ -192,7 +192,14 @@ export interface Assignment {
 
 export type Answerer = { kind: "bot"; botId: string } | { kind: "default" };
 
+export interface ReviewAttempt {
+  reports: string[];
+  sideEffects: boolean;
+  withholdResult: boolean;
+}
+
 export interface TurnEvidence {
+  supervisorRelay?: "delivered" | "rework";
   commands?: number;
   filesChanged?: string[];
   toolCalls?: number;
@@ -277,6 +284,7 @@ export interface RunInput {
   settled?: Assignment[];
   /** This review leaves one or more other assignments running or queued. */
   partialReview?: boolean;
+  reviewContinuation?: Pick<ReviewAttempt, "withholdResult">;
   /** The awaited children parked on a question this turn passes on: a question not yet delivered, or, in the rerun
    * of a turn a restart cut, the questions that turn carried. */
   asked?: Assignment[];

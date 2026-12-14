@@ -5,6 +5,7 @@ export type MediaCardSpeaker = Message["from"];
 
 /** The card of one media call that is running. Only the first of `done` and `failed` changes it. */
 export interface OpenMediaCard {
+  heldForReview?: true;
   /** `file`: the stored copy the chat draws, when there is one. */
   done(made: Omit<MediaCardMade, "attachments">, file?: MediaCardFile): void;
   failed(reason: string): void;

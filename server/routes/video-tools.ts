@@ -196,7 +196,7 @@ export async function generateVideoForTurn(raw: unknown, deps: VideoToolDeps): P
       }
       const file = await deps.show(saved).catch(() => null);
       card.done(made, file ?? undefined);
-      return { status: 201, body: { text: `${by} ${file ? "The person sees the clip in the chat now, so do not attach it again." : "Show it with attach_file when the person should see it."}` } };
+      return { status: 201, body: { text: `${by} ${file ? card.heldForReview ? "The clip is held for the reviewed reply; do not attach it again." : "The person sees the clip in the chat now, so do not attach it again." : "Show it with attach_file when the person should see it."}` } };
     } finally {
       card.failed("The clip was not made.");
       deps.daily.settle(held, spent);
