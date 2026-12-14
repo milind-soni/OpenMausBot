@@ -206,6 +206,17 @@ describe("live routes", () => {
     expect((await request(d, "PATCH", "/api/live/settings", { customEndpoint: "http://127.0.0.1:4555/v1", customModel: "" })).status).toBe(200);
     expect(d.saved).toEqual([custom, { customEndpoint: "http://127.0.0.1:4555/v1", customModel: "" }]);
   });
+  it("saves a built-in OpenAI Live model and refuses any other id", async () => {
+    const d = deps();
+    expect(await request(d, "PATCH", "/api/live/settings", { openaiModel: "gpt-live-1.1", voice: "cedar" })).toMatchObject({
+      status: 200, body: { live: { openaiModel: "gpt-live-1.1", voice: "cedar" } },
+    });
+    expect(await request(d, "PATCH", "/api/live/settings", { openaiModel: "gpt-live-1" })).toMatchObject({ status: 200, body: { live: { openaiModel: "gpt-live-1" } } });
+    expect((await request(d, "PATCH", "/api/live/settings", { openaiModel: "" })).status).toBe(200);
+    expect(await request(d, "PATCH", "/api/live/settings", { openaiModel: "gpt-5" })).toMatchObject({ status: 400, body: { error: expect.stringContaining("gpt-live-1") } });
+    expect(d.saved).toEqual([{ openaiModel: "gpt-live-1.1", voice: "cedar" }, { openaiModel: "gpt-live-1" }, { openaiModel: "" }]);
+  });
+
   it("saves Fish Audio as the provider, and takes no agent from a request", async () => {
     const d = deps();
     expect(await request(d, "PATCH", "/api/live/settings", { provider: "fish" })).toMatchObject({ status: 200, body: { live: { provider: "fish" } } });

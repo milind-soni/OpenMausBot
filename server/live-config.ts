@@ -1,6 +1,6 @@
 // Live calls' settings in config.json: schema, type and environment overrides, kept out of server/config.ts.
 import { z } from "zod";
-import { liveHistoryLimitError, parseGeminiLiveModel } from "../shared/live-call.ts";
+import { isOpenAiLiveModel, liveHistoryLimitError, parseGeminiLiveModel } from "../shared/live-call.ts";
 import type { LiveProvider } from "../shared/wire.ts";
 
 export const LIVE_KEY_NEEDS_ENDPOINT = "Save the Azure endpoint first: a Live key works only with the endpoint it was saved for.";
@@ -9,7 +9,7 @@ const NOWHERE = "nowhere";
 export const LIVE_STANDBY_IDLE_SECONDS_MIN = 5;
 export const LIVE_STANDBY_IDLE_SECONDS_MAX = 60;
 
-/** Live calls: `key` is a key for Live calls only; with `provider` "openai" (the default) a call without one uses `openai.key`, with "azure" it is the Azure resource's key and is required, with "fish", "gemini" or "elevenlabs" it is not used: Fish Audio calls use the Fish Audio key (`tts.fishKey`), Gemini calls the Gemini key (`tts.geminiKey`) and ElevenLabs calls the ElevenLabs key (`tts.key`). `keyFor` says where `key` may go (`liveKeyTarget`): the server sets it when the key is saved and never takes it from a request; absent, the key is from before Azure was offered, so OpenAI's. `azureEndpoint` is the resource URL and `azureDeployment` the gpt-live-1 deployment name; with "custom", `key` is the key of the OpenAI-compatible server at `customEndpoint` and is required, and `customModel` its model. `fishAgentId` is the Fish Audio agent a "fish" call starts, which the harness sets up on the account of the key whose `fishKeyPrint` is `fishAgentFor`; without `fishAgentFor` (an operator's OMB_FISH_LIVE_AGENT_ID) it is used with any key, and `fishAgentLanguage` is the language the harness last set it to speak (absent: English, as agents were first set up). `elevenlabsAgentId` and `elevenlabsAgentFor` are the same for an "elevenlabs" call's ElevenLabs agent. `voice` is a GPT-Live voice, `geminiVoice` a Gemini Live voice, `freeTalk` lets a Gemini call's voice answer by itself instead of only hearing the person and reading the bot's replies aloud word for word, `standby` opts direct OpenAI GPT-Live WebRTC calls into speech wake, and `standbyIdleSeconds` sets the 5–60 second pause timeout. */
+/** Live calls: `key` is a key for Live calls only; with `provider` "openai" (the default) a call without one uses `openai.key`, with "azure" it is the Azure resource's key and is required, with "fish", "gemini" or "elevenlabs" it is not used: Fish Audio calls use the Fish Audio key (`tts.fishKey`), Gemini calls the Gemini key (`tts.geminiKey`) and ElevenLabs calls the ElevenLabs key (`tts.key`). `keyFor` says where `key` may go (`liveKeyTarget`): the server sets it when the key is saved and never takes it from a request; absent, the key is from before Azure was offered, so OpenAI's. `azureEndpoint` is the resource URL and `azureDeployment` the gpt-live-1 deployment name; with "custom", `key` is the key of the OpenAI-compatible server at `customEndpoint` and is required, and `customModel` its model. `fishAgentId` is the Fish Audio agent a "fish" call starts, which the harness sets up on the account of the key whose `fishKeyPrint` is `fishAgentFor`; without `fishAgentFor` (an operator's OMB_FISH_LIVE_AGENT_ID) it is used with any key, and `fishAgentLanguage` is the language the harness last set it to speak (absent: English, as agents were first set up). `elevenlabsAgentId` and `elevenlabsAgentFor` are the same for an "elevenlabs" call's ElevenLabs agent. `openaiModel` is the built-in OpenAI GPT-Live model, `gpt-live-1` or `gpt-live-1.1` (absent or empty means `gpt-live-1`); another service ignores it. `voice` is a GPT-Live voice, `geminiVoice` a Gemini Live voice, `freeTalk` lets a Gemini call's voice answer by itself instead of only hearing the person and reading the bot's replies aloud word for word, `standby` opts direct OpenAI GPT-Live WebRTC calls into speech wake, and `standbyIdleSeconds` sets the 5–60 second pause timeout. */
 export const liveConfigSchema = z.object({
   key: z.string().optional(),
   keyFor: z.string().max(300).optional(),
@@ -19,6 +19,7 @@ export const liveConfigSchema = z.object({
   azureDeployment: z.string().trim().max(64).optional(),
   customEndpoint: z.string().trim().max(300).optional(),
   customModel: z.string().trim().max(64).optional(),
+  openaiModel: z.string().trim().max(40).refine((name): boolean => name === "" || isOpenAiLiveModel(name), "a built-in Live model is gpt-live-1 or gpt-live-1.1").optional(),
   fishAgentId: z.string().trim().max(128).optional(),
   fishAgentFor: z.string().max(64).optional(),
   fishAgentLanguage: z.string().max(8).optional(),
@@ -47,6 +48,7 @@ export interface LiveConfig {
   azureDeployment?: string;
   customEndpoint?: string;
   customModel?: string;
+  openaiModel?: string;
   fishAgentId?: string;
   fishAgentFor?: string;
   fishAgentLanguage?: string;

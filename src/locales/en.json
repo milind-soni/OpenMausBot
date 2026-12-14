@@ -7705,6 +7705,8 @@
   "call.live.openInBrowser": "Open in browser",
   "call.live.close": "Close",
   "call.live.voice": "Voice",
+  "call.live.model": "Model",
+  "call.live.modelNext": "A new model starts with the next call.",
   "call.live.voiceNext": "A new voice starts with the next call.",
   "call.live.botVoice": "Voice for {name}",
   "call.live.botVoiceDefault": "Same as the default",

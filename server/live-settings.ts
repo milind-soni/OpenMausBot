@@ -2,7 +2,7 @@ import type { LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, Wire
 import { saveConfig, syncCredentialEnv, type AppConfig } from "./config.ts";
 import { azureLiveEndpoint, customLiveEndpoint, LIVE_NEEDS_AZURE, LIVE_NEEDS_CUSTOM, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY, openAiLiveEndpoint, type LiveEndpoint } from "./live-call.ts";
 import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN, liveProvider, liveSavePatch, usableLiveKey, type LiveConfig as LiveConfigSection } from "./live-config.ts";
-import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
+import { isOpenAiLiveModel, LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
 import { fishLiveEndpoint, usableFishAgent } from "./live-fish.ts";
 import { voiceCredential } from "./included-services.ts";
 import { elevenLabsLiveEndpoint, usableElevenLabsAgent } from "./live-elevenlabs.ts";
@@ -47,7 +47,7 @@ export function liveCallEndpoint(cfg: LiveConfig, env: NodeJS.ProcessEnv = proce
   if (cfg.live?.provider === "fish") return fishLiveEndpoint(usableFishAgent(cfg.live, cfg.tts?.fishKey ?? ""), env);
   if (cfg.live?.provider === "gemini") return geminiLiveEndpoint(env, cfg.live.geminiModel);
   if (cfg.live?.provider === "elevenlabs") return elevenLabsLiveEndpoint(usableElevenLabsAgent(cfg.live, cfg.tts?.key ?? ""), env);
-  return openAiLiveEndpoint(env);
+  return openAiLiveEndpoint(env, cfg.live?.openaiModel);
 }
 
 export function liveSetupProblem(cfg: LiveConfig): string | null {
@@ -98,6 +98,7 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
   const minutes = cfg.live?.idleMinutes;
   const key = liveCallKey(cfg);
   const provider = liveProvider(cfg.live);
+  const openaiModel = cfg.live?.openaiModel;
   return {
     configured: liveSetupProblem(cfg) === null,
     ...(key ? { keySource: key.source } : {}),
@@ -106,6 +107,7 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
     ...(cfg.live?.azureDeployment ? { azureDeployment: cfg.live.azureDeployment } : {}),
     ...(cfg.live?.customEndpoint ? { customEndpoint: cfg.live.customEndpoint } : {}),
     ...(cfg.live?.customModel ? { customModel: cfg.live.customModel } : {}),
+    ...(isOpenAiLiveModel(openaiModel) ? { openaiModel: openaiModel.trim() } : {}),
     voice: cfg.live?.voice ?? "",
     ...(cfg.live?.geminiVoice ? { geminiVoice: cfg.live.geminiVoice } : {}),
     ...(cfg.live?.geminiModel ? { geminiModel: cfg.live.geminiModel } : {}),

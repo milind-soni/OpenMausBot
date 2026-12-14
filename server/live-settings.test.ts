@@ -119,6 +119,29 @@ describe("Live calls through Azure OpenAI", () => {
   });
 });
 
+describe("a built-in OpenAI Live model", () => {
+  it("uses gpt-live-1.1 with the OpenAI key when that model is chosen, for every bot that inherits the setting", () => {
+    const cfg = { openai: { key: "sk-openai" }, live: { voice: "cedar", openaiModel: "gpt-live-1.1" } } as AppConfig;
+    expect(liveConfigSchema.parse({ voice: "cedar", openaiModel: "gpt-live-1.1" })).toEqual({ voice: "cedar", openaiModel: "gpt-live-1.1" });
+    expect(liveConfigSchema.safeParse({ openaiModel: "gpt-5" }).success).toBe(false);
+    expect(liveCallKey(cfg)).toEqual({ key: "sk-openai", source: "openai" });
+    expect(liveCallEndpoint(cfg, {})).toEqual({ provider: "openai", apiBase: "https://api.openai.com/v1", model: "gpt-live-1.1" });
+    expect(liveSettingsFor(cfg)).toMatchObject({ configured: true, keySource: "openai", voice: "cedar", openaiModel: "gpt-live-1.1" });
+    expect(liveSettingsFor(cfg).provider).toBeUndefined();
+    expect(JSON.stringify(liveSettingsFor(cfg))).not.toContain("sk-openai");
+    expect(liveCallSettings(cfg).endpoint).toEqual({ provider: "openai", apiBase: "https://api.openai.com/v1", model: "gpt-live-1.1" });
+    expect(liveCallSettings(cfg, {}).endpoint?.model).toBe("gpt-live-1.1");
+    expect(liveCallSettings(cfg, { liveOverride: { provider: "openai" } }).endpoint).toMatchObject({ provider: "openai", model: "gpt-live-1.1" });
+    expect(liveCallSettings(cfg, { liveOverride: { provider: "openai" } }).key).toBe("sk-openai");
+    expect(liveCallSettings(cfg, { liveOverride: { provider: "fish", fishAgentId: "agent_9" } }).endpoint).toMatchObject({ provider: "fish", model: "agent_9", fixedAgent: true });
+    expect(liveCallEndpoint({ openai: { key: "sk-openai" }, live: { voice: "cedar", openaiModel: "gpt-live-1" } } as AppConfig, {})?.model).toBe("gpt-live-1");
+    expect(liveCallEndpoint({ openai: { key: "sk-openai" }, live: { voice: "cedar" } } as AppConfig, {})?.model).toBe("gpt-live-1");
+    const custom = { provider: "custom" as const, customEndpoint: "https://gateway.example.com/v1", customModel: "other", openaiModel: "gpt-live-1.1", key: "gw", keyFor: "custom:gateway.example.com" };
+    expect(liveCallEndpoint({ openai: { key: "sk-openai" }, live: custom } as AppConfig, {})?.model).toBe("other");
+    expect(liveCallSettings({ openai: { key: "sk-openai" }, live: custom } as AppConfig, { liveOverride: { provider: "openai" } }).endpoint).toMatchObject({ provider: "openai", model: "gpt-live-1.1" });
+  });
+});
+
 describe("Live calls through Fish Audio", () => {
   const fish = { provider: "fish" as const };
 

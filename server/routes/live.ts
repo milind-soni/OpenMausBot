@@ -2,7 +2,7 @@
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveProvider, LiveSettings } from "../../shared/wire.ts";
-import { GEMINI_LIVE_VOICE_OPTIONS, liveHistoryLimitError, parseGeminiLiveModel } from "../../shared/live-call.ts";
+import { GEMINI_LIVE_VOICE_OPTIONS, isOpenAiLiveModel, liveHistoryLimitError, parseGeminiLiveModel } from "../../shared/live-call.ts";
 import { azureLiveDeployment, azureOpenAiRoot, customLiveApiBase, customLiveModel, LiveSessionError, MAX_SDP_BYTES } from "../live-call.ts";
 import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN } from "../live-config.ts";
 import { LiveCallBusyError, type LiveCallController } from "../live-call-controller.ts";
@@ -16,7 +16,7 @@ export interface LiveRouteDeps {
   deviceRevoked?: (device: string) => void;
   resolveTarget(botId: string, threadId: string | undefined): { botId: string; botName: string; threadId: string } | null;
   settings(): LiveSettings;
-  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; customEndpoint?: string; customModel?: string; voice?: string; geminiVoice?: string; geminiModel?: string; readTypedReplies?: boolean; freeTalk?: boolean; idleMinutes?: number; standby?: boolean; standbyIdleSeconds?: number; historyMessages?: number; historyMessageChars?: number; historyTotalChars?: number }): Promise<LiveSettings>;
+  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; customEndpoint?: string; customModel?: string; openaiModel?: string; voice?: string; geminiVoice?: string; geminiModel?: string; readTypedReplies?: boolean; freeTalk?: boolean; idleMinutes?: number; standby?: boolean; standbyIdleSeconds?: number; historyMessages?: number; historyMessageChars?: number; historyTotalChars?: number }): Promise<LiveSettings>;
   /** A running relayed (Fish Audio, Gemini or ElevenLabs) call's relay, only for the token its start answered with. */
   fishRelay(sessionId: string, token: string): { receive(events: LiveFishRelayEvent[], from?: number): void; poll(waitMs: number): Promise<{ commands: LiveFishRelayCommand[]; closed: boolean }> } | null;
 }
@@ -59,6 +59,7 @@ const settingsBody = z.object({
   // The same for a custom endpoint: https, or http only on this computer's loopback.
   customEndpoint: z.string().trim().max(300).refine((url) => url === "" || customLiveApiBase(url) !== null).optional(),
   customModel: z.string().trim().max(64).refine((name) => name === "" || customLiveModel(name) === name).optional(),
+  openaiModel: z.string().trim().max(40).refine((name): boolean => name === "" || isOpenAiLiveModel(name)).optional(),
   voice: z.string().trim().max(40).regex(/^[a-z]*$/).optional(),
   // "" goes back to the default voice.
   geminiVoice: z.string().trim().refine((name) => name === "" || GEMINI_LIVE_VOICE_OPTIONS.some((option) => option.id === name)).optional(),
@@ -148,6 +149,7 @@ export function createLiveRoutes(deps: LiveRouteDeps): RouteHandler {
         if (field === "azureDeployment") return json(res, 400, { error: "The Azure deployment name may use letters, digits, '-', '_' and '.', up to 64 characters." });
         if (field === "customEndpoint") return json(res, 400, { error: "The custom endpoint must be an https address, like https://gateway.example.com/v1, or http only on this computer (127.0.0.1 or localhost)." });
         if (field === "customModel") return json(res, 400, { error: "The model may use letters, digits, '-', '_', '.', ':' and '/', up to 64 characters." });
+        if (field === "openaiModel") return json(res, 400, { error: "The OpenAI Live model is gpt-live-1 or gpt-live-1.1." });
         return json(res, 400, { error: "Those Live settings are not valid." });
       }
       if (parsed.data.provider === "codex") {

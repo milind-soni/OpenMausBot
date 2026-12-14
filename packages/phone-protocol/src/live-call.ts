@@ -180,6 +180,20 @@ export const LIVE_VOICE_OPTIONS: ReadonlyArray<{ id: string; label: string }> = 
   { id: "noeul", label: "Noeul — Korean, feminine" },
 ];
 
+/** Built-in OpenAI GPT-Live models a call can use with the OpenAI key. The first is the default when none is saved. */
+export const OPENAI_LIVE_MODELS = ["gpt-live-1", "gpt-live-1.1"] as const;
+export type OpenAiLiveModel = (typeof OPENAI_LIVE_MODELS)[number];
+
+export function isOpenAiLiveModel(model: string | undefined): model is OpenAiLiveModel {
+  return (OPENAI_LIVE_MODELS as readonly string[]).includes(model?.trim() ?? "");
+}
+
+/** A saved built-in model when it is one of `OPENAI_LIVE_MODELS`, else `gpt-live-1`. */
+export function openAiLiveModel(model: string | undefined): OpenAiLiveModel {
+  const name = model?.trim() ?? "";
+  return isOpenAiLiveModel(name) ? name : OPENAI_LIVE_MODELS[0];
+}
+
 /** Gemini Live's prebuilt voices (Gemini API docs, "Live API capabilities", voices), with the docs' one-word character.
  * Gemini names them with a capital letter. */
 export const GEMINI_LIVE_VOICE_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [

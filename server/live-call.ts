@@ -2,7 +2,7 @@
 import { CLOUD_HOME_PLACE } from "./system-prompt.ts";
 import type { LiveHistoryLimits, LiveProvider } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
-import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, resolveLiveHistoryLimits } from "../shared/live-call.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_DEFAULT, openAiLiveModel, resolveLiveHistoryLimits } from "../shared/live-call.ts";
 
 export const LIVE_MODEL = "gpt-live-1";
 const OPENAI_BASE = "https://api.openai.com";
@@ -68,8 +68,8 @@ export function liveBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(override) ? override : OPENAI_BASE;
 }
 
-export function openAiLiveEndpoint(env: NodeJS.ProcessEnv = process.env): LiveEndpoint {
-  return { provider: "openai", apiBase: `${liveBaseUrl(env)}/v1`, model: LIVE_MODEL };
+export function openAiLiveEndpoint(env: NodeJS.ProcessEnv = process.env, model?: string): LiveEndpoint {
+  return { provider: "openai", apiBase: `${liveBaseUrl(env)}/v1`, model: openAiLiveModel(model) };
 }
 
 /** The `…/openai` root of an Azure resource URL as people paste it (bare, with `/openai/v1`, or a full request URL); null for anything that is not https on an Azure host. */

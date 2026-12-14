@@ -2,7 +2,7 @@ import { useCallback, useId, useState } from "react";
 
 import {
   GEMINI_LIVE_VOICE_OPTIONS, geminiLiveVoice, LIVE_HISTORY_MIN, LIVE_VOICE_OPTIONS,
-  liveHistoryCaps, resolveLiveHistoryLimits,
+  liveHistoryCaps, OPENAI_LIVE_MODELS, openAiLiveModel, resolveLiveHistoryLimits,
 } from "../../shared/live-call";
 import { intlLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -51,6 +51,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
   const gemini = live.provider === "gemini";
   const elevenlabs = live.provider === "elevenlabs";
   const botProvider = bot?.liveOverride?.provider ?? live.provider;
+  const openai = !live.provider || live.provider === "openai";
   const copy = liveKeyCopy(live.provider);
   const hasKey = live.keySource === (fish ? "fishAudio" : gemini ? "gemini" : elevenlabs ? "elevenlabs" : "live");
   // Gemini has its own voices, kept apart from the GPT-Live one.
@@ -58,7 +59,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
   const voice = gemini ? geminiLiveVoice(live.geminiVoice) : live.voice || "marin";
   const known = voiceOptions.some((option) => option.id === voice);
 
-  const save = async (patch: Partial<Pick<LiveSettings, "voice" | "geminiVoice" | "readTypedReplies" | "freeTalk" | "idleMinutes" | keyof LiveHistoryLimits>>) => {
+  const save = async (patch: Partial<Pick<LiveSettings, "voice" | "geminiVoice" | "openaiModel" | "readTypedReplies" | "freeTalk" | "idleMinutes" | keyof LiveHistoryLimits>>) => {
     setSaving(true);
     setError(null);
     try {
@@ -134,6 +135,20 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
         <BotLiveVoiceSelect bot={bot} gemini={botProvider === "gemini"} onChange={(liveVoice) => dispatch({ type: "updateBot", botId: bot.id, patch: { liveVoice } })} />
       )}
       {!codex && !fish && !elevenlabs && <>
+      {openai && <>
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-ink-secondary">{t("call.live.model")}</span>
+        <Select
+          size="sm"
+          value={openAiLiveModel(live.openaiModel)}
+          disabled={saving}
+          onChange={(event) => void save({ openaiModel: event.target.value })}
+        >
+          {OPENAI_LIVE_MODELS.map((id) => <option key={id} value={id}>{id}</option>)}
+        </Select>
+      </label>
+      <div className="-mt-2 text-[12px] text-ink-tertiary">{t("call.live.modelNext")}</div>
+      </>}
       <label className="flex items-center justify-between gap-2">
         <span className="text-ink-secondary">{t(bot ? "call.live.defaultVoice" : "call.live.voice")}</span>
         <Select

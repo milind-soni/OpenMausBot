@@ -98,6 +98,8 @@ export interface LiveSettings {
   customEndpoint?: string;
   /** The model a custom endpoint's calls use; empty means "gpt-live-1". */
   customModel?: string;
+  /** The built-in OpenAI GPT-Live model (`gpt-live-1` or `gpt-live-1.1`). Absent means `gpt-live-1`. Azure, a custom endpoint and other services ignore it. */
+  openaiModel?: string;
   voice: string;
   /** The Gemini Live voice for "gemini" calls; absent means Gemini's default. */
   geminiVoice?: string;
