@@ -350,11 +350,34 @@ export class RuntimeCoordinator implements Coordinator {
   amendQueued(id: string, text: string, beforeSave?: () => void): boolean {
     this.ready();
     const a = this.store.get(id);
+    if (!a || a.status !== "queued" || a.executions !== 0) return false;
+    return this.appendAmendment(a, text, beforeSave);
+  }
+
+  canRecordAmendment(id: string, text: string): boolean {
+    this.ready();
+    const a = this.store.get(id);
+    return a?.status === "running" && this.amendmentFits(a, text);
+  }
+
+  recordLiveAmendment(id: string, text: string): boolean {
+    this.ready();
+    const a = this.store.get(id);
+    if (!a || (a.status !== "running" && a.status !== "completed" && a.status !== "waiting" && a.status !== "needs_input" && !(a.status === "queued" && a.executions > 0))) return false;
+    return this.appendAmendment(a, text);
+  }
+
+  private amendmentFits(a: Assignment, text: string): boolean {
     const amendment = text.trim();
-    if (!a || !a.parentId || a.status !== "queued" || a.executions !== 0 || !amendment || amendment.length > 2_000) return false;
+    return Boolean(a.parentId && amendment && amendment.length <= 2_000
+      && ((a.amendments?.length ?? 0) < 8 || a.amendments?.at(-1) === amendment));
+  }
+
+  private appendAmendment(a: Assignment, text: string, beforeSave?: () => void): boolean {
+    if (!this.amendmentFits(a, text)) return false;
+    const amendment = text.trim();
     const amendments = a.amendments ?? [];
     if (amendments.at(-1) === amendment) return true;
-    if (amendments.length >= 8) return false;
     beforeSave?.();
     this.store.update({ ...a, amendments: [...amendments, amendment], lastActivityAt: this.now() });
     return true;
@@ -802,6 +825,7 @@ export class RuntimeCoordinator implements Coordinator {
     for (;;) {
       if (signal.aborted) return { kind: "failed", outcome: "stopped", text: "" };
       const first = this.store.get(firstId);
+      if (first?.amendments?.length) return undefined;
       if (first?.status === "completed") return { kind: "completed", text: `${JOINED_NOTE}\n${first.result.replace(`${JOINED_NOTE}\n`, "")}` };
       if (!first || isTerminal(first)) return undefined;
       this.runtime.progress(a.id);

@@ -270,6 +270,36 @@ describe("RuntimeCoordinator: the requesting turn and its tree", () => {
     } finally { w.coordinator.close(); }
   });
 
+  it("tries a failed supervisor review again without consuming the report or interrupting a sibling", async () => {
+    const w = world((node) => node.botId === "builder" ? "hold" : undefined);
+    try {
+      w.host.chiefs.add(chief.threadId);
+      begun(w, chief, "retry-review", "Do both", { supervisorMode: true });
+      const a = send(w, chief, "retry-review", undefined, builder, "Slow A").node;
+      const b = send(w, chief, "retry-review", undefined, tester, "Fast B").node;
+      let reviews = 0;
+      w.host.script = (node, text) => node.botId === "builder" ? "hold" :
+        node.id === "retry-review" && text.includes(`report on assignment ${b.id}`)
+          ? ++reviews === 1 ? { ok: false, text: "provider failed before review" } : { ok: true, text: "B verified" }
+          : undefined;
+      ended(w, "retry-review");
+      w.coordinator.tick();
+      await flush();
+      w.coordinator.tick();
+      await flush();
+      w.coordinator.tick();
+      await flush();
+      expect(reviews).toBe(2);
+      expect(w.coordinator.node(a.id)?.status).toBe("running");
+      expect(w.coordinator.node("retry-review")).toMatchObject({ status: "waiting", result: "B verified" });
+      await w.host.release(a.id, { ok: true, text: "A verified" });
+      w.coordinator.tick();
+      await flush();
+      expect(reviews).toBe(2);
+      expect(w.coordinator.node("retry-review")?.status).toBe("completed");
+    } finally { w.coordinator.close(); }
+  });
+
   it("creates the root under the generation, runs the child with the envelope, and resumes the root with the child's report", async () => {
     const w = world((node) => node.botId === "builder" ? { ok: true, text: "Built it on branch csv-export." } : undefined);
     w.host.levels.builder = { level: "edits", driverKind: "claudeAgent" };

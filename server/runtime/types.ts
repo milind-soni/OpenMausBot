@@ -110,6 +110,8 @@ export interface Assignment {
   amendments?: string[];
   /** Child results already carried by a finished review in this direct supervisor conversation. */
   reviewedReports?: string[];
+  /** Failed review attempts per child report; separate from successfully reviewed reports. */
+  reviewFailures?: Record<string, number>;
   supervisorMode?: true;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;

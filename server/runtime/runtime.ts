@@ -55,6 +55,7 @@ export interface BeginRequest {
 const BRIEF_MAX = 12_000;
 const RESULT_MAX = 12_000;
 const DETAIL_MAX = 400;
+const MAX_REVIEW_ATTEMPTS = 2;
 /** Ticks a settlement the store refused is retried on; past them it is dropped, so the tree's own expiry ends it. */
 const SETTLE_RETRIES = 5;
 /** progress() runs once per runtime event; lastActivityAt catches up at this cadence, not per event. */
@@ -377,7 +378,11 @@ export class Runtime {
       if (!n || n.status !== "waiting") continue;
       const due = this.resumeReason(n);
       if (!due) continue;
-      if (due === "settled" && !n.parentId && (n.reply === "poll" || this.nothingToAnswer(n))) {
+      if (due === "settled" && this.progressiveReview(n)
+        && this.reportsToReview(n, awaited(this.store.children(n.id))).length === 0
+        && Object.keys(n.reviewFailures ?? {}).some(id => !n.reviewedReports?.includes(id))) {
+        this.settle(n, "failed", "provider_error", "A teammate finished, but its result could not be reviewed.");
+      } else if (due === "settled" && !n.parentId && (n.reply === "poll" || this.nothingToAnswer(n))) {
         this.settle(n, "completed", "done");
       } else {
         n.status = "resume";
@@ -452,7 +457,7 @@ export class Runtime {
     try {
       const children = this.store.children(n.id);
       const work = awaited(children);
-      const settled = this.progressiveReview(n) ? this.reportsToReview(n, work) : work.filter(isTerminal);
+      const settled = this.progressiveReview(n) ? (resumed ? this.reportsToReview(n, work) : []) : work.filter(isTerminal);
       const partialReview = resumed && this.progressiveReview(n)
         && work.some(c => !n.reviewedReports?.includes(c.id) && !settled.some(report => report.id === c.id));
       const ids = new Set(children.map(c => c.id));
@@ -621,10 +626,20 @@ export class Runtime {
     n.result = clip(result.text, RESULT_MAX);
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
     const kids = awaited(this.store.children(n.id));
-    if (this.progressiveReview(n) && live?.carried.size && (result.kind === "completed" || result.kind === "failed")) {
-      n.reviewedReports = [...new Set([...(n.reviewedReports ?? []), ...live.carried])];
+    const progressive = this.progressiveReview(n);
+    if (progressive && live?.carried.size) {
+      if (result.kind === "completed") {
+        n.reviewedReports = [...new Set([...(n.reviewedReports ?? []), ...live.carried])];
+      } else if (result.kind === "failed") {
+        const sideEffects = awaited(childrenSince(this.store, n)).length > 0 || this.outwardOf(n).length > 0;
+        const failed = { ...n.reviewFailures };
+        for (const id of live.carried) failed[id] = sideEffects ? MAX_REVIEW_ATTEMPTS : Math.min(MAX_REVIEW_ATTEMPTS, (failed[id] ?? 0) + 1);
+        n.reviewFailures = failed;
+      }
     }
-    const unseen = live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id) && !n.reviewedReports?.includes(c.id));
+    const unseen = progressive ? this.reportsToReview(n, kids).length > 0
+      : live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
+    const unreviewedFailure = progressive && Object.keys(n.reviewFailures ?? {}).some(id => !n.reviewedReports?.includes(id));
     const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
     if (outstanding) {
       n.status = "waiting"; n.lastActivityAt = now;
@@ -642,7 +657,8 @@ export class Runtime {
     if (fault && retryCannotFix(fault)) n.fault = fault;
     if (result.kind === "failed" && result.failure?.usageLimit) n.usageLimit = result.failure.usageLimit;
     else delete n.usageLimit;
-    if (result.kind === "completed") this.settle(n, "completed", "done", undefined, ownTurn);
+    if (unreviewedFailure) this.settle(n, "failed", "provider_error", "A teammate finished, but its result could not be reviewed.", ownTurn);
+    else if (result.kind === "completed") this.settle(n, "completed", "done", undefined, ownTurn);
     else this.settle(n, "failed", result.outcome, undefined, ownTurn);
   }
 
@@ -917,6 +933,7 @@ export class Runtime {
     const reviewed = new Set(n.reviewedReports);
     const unfinishedBatches = new Set(kids.filter(c => c.fanOut && (!isTerminal(c) || c.reportedAt === undefined)).map(c => c.fanOut));
     const ready = kids.filter(c => isTerminal(c) && c.reportedAt !== undefined && !reviewed.has(c.id)
+      && (n.reviewFailures?.[c.id] ?? 0) < MAX_REVIEW_ATTEMPTS
       && (!c.fanOut || !unfinishedBatches.has(c.fanOut)));
     const first = ready[0];
     if (!first) return [];

@@ -71,6 +71,8 @@ function world(options: { live?: string[]; privateTo?: string; steers?: Awaited<
     keptPrivate: (child, requester) => child.threadId === options.privateTo && requester.threadId !== options.privateTo,
     steer: async (threadId, text) => { if (options.steers === "refused") return "refused"; steered.push({ threadId, text }); return options.steers ?? "steered"; },
     amendQueued: (id, text, beforeSave) => { if (options.savesUpdates === false) return false; beforeSave?.(); amendments.push({ id, text }); return true; },
+    canRecordAmendment: () => true,
+    recordLiveAmendment: (id, text) => { amendments.push({ id, text }); return true; },
     mayReach: (fromThreadId, toThreadId) => !(options.confined ?? []).includes(fromThreadId) || (options.confined ?? []).includes(toThreadId),
   };
   return { routing: createQuestionRouting(deps), store, rows, node, nodes, answeredNodes, answeredLive, settled, steered, amendments, invalidated };
@@ -144,6 +146,17 @@ describe("an answer passed on by another bot", () => {
     expect(receipt).toMatchObject({ outcome: "injected", threadId: "work", requestId: node.id });
     expect(w.answeredNodes).toEqual([{ id: node.id, text: "Kurz und freundlich", by: { kind: "bot", botId: "fuchs" } }]);
     expect(w.rows("work")[0]!.card).toMatchObject({ answered: "answer", answeredText: "Kurz und freundlich", answeredBy: { kind: "bot", name: "Fuchs" } });
+  });
+
+  it("delivers and records the new criterion when a follow-up answers a parked question", async () => {
+    const w = world();
+    const node = parked(w);
+    const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS, threadId: "work",
+      message: "Use EU data", doneWhen: "Include VAT totals" });
+    expect(receipt).toMatchObject({ outcome: "injected", requestId: node.id });
+    const updated = "Use EU data\n\nUpdated acceptance criterion: Include VAT totals";
+    expect(w.answeredNodes[0]?.text).toBe(updated);
+    expect(w.amendments).toEqual([{ id: node.id, text: updated }]);
   });
 
   it("takes nothing for an answer sent to another thread, by a bot that did not hand the work on, in the turn that handed it out, or once its requester ended", async () => {
@@ -330,7 +343,7 @@ describe("a message to the thread where work the sender handed on is running", (
     expect(receipt).toMatchObject({ outcome, requestId: node.id, threadId: "work", detail: expect.stringContaining(detail) });
     expect(w.steered).toHaveLength(status === "running" && steers !== "refused" ? 1 : 0);
     expect(w.rows("work")).toHaveLength(outcome === "injected" ? 1 : 0);
-    expect(w.amendments).toEqual(status === "queued" ? [{ id: node.id, text: "Add tax" }] : []);
+    expect(w.amendments).toEqual(status === "queued" || outcome === "injected" ? [{ id: node.id, text: "Add tax" }] : []);
   });
 
   it("does not start another job when a queued assignment cannot save an amendment", async () => {

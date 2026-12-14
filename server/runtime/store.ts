@@ -50,6 +50,7 @@ const assignmentSchema = z.object({
   brief: z.string(),
   amendments: z.array(z.string().min(1).max(2_000)).max(8).optional(),
   reviewedReports: z.array(z.string().min(1)).optional(),
+  reviewFailures: z.record(z.string().min(1), z.number().int().min(1).max(2)).optional(),
   supervisorMode: z.literal(true).optional(),
   doneWhen: z.string().optional(),
   goalRunId: z.string().optional(),

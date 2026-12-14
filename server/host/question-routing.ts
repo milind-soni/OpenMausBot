@@ -39,6 +39,8 @@ export interface QuestionRoutingDeps {
   /** Hands `text` to the turn running in `threadId`, with the driver's delivery outcome. */
   steer(threadId: string, text: string): Promise<SteerOutcome>;
   amendQueued(id: string, text: string, beforeSave?: () => void): boolean;
+  canRecordAmendment(id: string, text: string): boolean;
+  recordLiveAmendment(id: string, text: string): boolean;
   /** Work the sender's conversation carries may reach this thread: confined work reaches only what is confined already. */
   mayReach(fromThreadId: string, toThreadId: string): boolean;
   /** Words from a turn that could not use the lent computer are about to reach work in this thread: it stops keeping it. */
@@ -133,25 +135,30 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
         detail: "saved with the original assignment; the teammate will read it when that assignment starts. No new assignment was created." });
     }
     const by: Answerer = { kind: "bot", botId: sender.id };
+    const answer = amendmentText(message, input.doneWhen);
     // Security invariant: first, so what this sender says can never reach a turn still holding the lent computer.
     if (!input.lends) deps.handedInUnproven(pick.threadId);
     if (pick.card) {
-      if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${message}`))) return refused();
+      if (!(await deps.answerLive(pick.threadId, pick.card.card!.requestId!, `@${sender.name} answered: ${answer}`))) return refused();
       const card = store.messagesFor(pick.threadId).find((row) => row.id === pick.card!.id)?.card;
-      if (card) store.patchMessage(pick.threadId, pick.card.id, { card: { ...card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
+      if (card) store.patchMessage(pick.threadId, pick.card.id, { card: { ...card, answered: "answer", answeredText: answer, answeredBy: { kind: "bot", name: sender.name } } });
     } else {
       const node = pick.node!;
-      if (!deps.answerNode(node.id, message, by)) return refused();
+      if (!deps.answerNode(node.id, answer, by)) return refused();
       if (node.cards?.length) deps.settleSignIns(node);
       const asked = store.messagesFor(node.threadId).find((row) => row.card?.requestId?.startsWith(`needs-input-${node.id}-`) && !row.inbox
         && (!row.card.answered || (row.card.answeredBy?.kind === "bot" && row.card.answeredText === undefined)));
-      if (asked?.card) store.patchMessage(node.threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: message, answeredBy: { kind: "bot", name: sender.name } } });
+      if (asked?.card) store.patchMessage(node.threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: answer, answeredBy: { kind: "bot", name: sender.name } } });
+    }
+    let criterionRecorded = true;
+    if (input.doneWhen && pick.node) {
+      try { criterionRecorded = deps.recordLiveAmendment(pick.node.id, answer); } catch { criterionRecorded = false; }
     }
     store.appendMessage(input.senderThreadId, { role: "bot", kind: "activity", from: { botId: sender.id, name: sender.name, color: sender.color },
       tool: { name: `Answered ${target.name}'s question`, ok: true, output: pick.question.slice(0, 400) },
       threadRef: { botId: target.id, threadId: pick.threadId, title: store.taskByThread(target.id, pick.threadId)?.title ?? target.name } });
     return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "injected", threadId: pick.threadId, ...(pick.node ? { requestId: pick.node.id } : {}),
-      detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` });
+      detail: `answered its question "${pick.question}"; it carries on with your answer, and its result returns to whoever handed it that work` + (criterionRecorded ? "" : ". The new acceptance criterion was delivered but could not be saved for review; do not resend the answer.") });
   }
 
   function followupReceipt(target: BotRecord, assignment: HandoffView, detail: string): PeerDeliveryReceipt {
@@ -163,14 +170,18 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   /** True live delivery returns with the existing assignment. An ambiguous attempt must not be replayed as new work. */
   async function handOn(input: { sender: BotRecord; senderThreadId: string; target: BotRecord; message: string; lends?: boolean; explicitFollowup?: boolean; doneWhen?: string }, running: HandoffView): Promise<PeerDeliveryReceipt | undefined> {
     const { sender, target, message } = input;
-    if (!input.lends) deps.handedInUnproven(running.threadId);
     const update = amendmentText(message, input.doneWhen);
+    if (!deps.canRecordAmendment(running.id, update)) {
+      return followupReceipt(target, running, "The original assignment could not record this update. Nothing was sent and no new assignment was created.");
+    }
+    if (!input.lends) deps.handedInUnproven(running.threadId);
     const outcome = await deps.steer(running.threadId, composeAddition(running.id, sender.name, update, running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
     if (outcome === "indeterminate") return followupReceipt(target, running, "The engine may have received the update, but delivery was not confirmed. No new assignment was created. Do not send it again automatically.");
     if (outcome === "refused") return input.explicitFollowup
       ? followupReceipt(target, running, "The original assignment could not take the live update. Nothing was sent and no new assignment was created.")
       : undefined;
     let transcriptRecorded = true;
+    try { transcriptRecorded = deps.recordLiveAmendment(running.id, update); } catch { transcriptRecorded = false; }
     try {
       store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(update), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });
       const title = store.taskByThread(target.id, running.threadId)?.title;

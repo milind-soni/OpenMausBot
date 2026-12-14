@@ -3861,7 +3861,9 @@ const questionRouting = createQuestionRouting({ store, handedInUnproven, active:
   answerLive: async (threadId, requestId, text) => await answerRequest(threadId, botForThread(store.botByThread(threadId)?.id ?? "", threadId)?.modelSelection.instanceId ?? "", requestId, "answer", text) === "answered", settleSignIns: (node) => signInSettle.answeredElsewhere(node),
   keptPrivate: (node, requester) => keptPrivate({ child: teamHost.privateTo(node.threadId), parent: teamHost.privateTo(requester.threadId) }),
   steer: async (threadId, text) => canSteerThread(threadId) ? steerThread(threadId, text) : "refused",
-  amendQueued: (id, text, beforeSave) => coordinator.amendQueued(id, text, beforeSave), mayReach: outsideLineage.mayReach });
+  amendQueued: (id, text, beforeSave) => coordinator.amendQueued(id, text, beforeSave),
+  canRecordAmendment: (id, text) => coordinator.canRecordAmendment(id, text),
+  recordLiveAmendment: (id, text) => coordinator.recordLiveAmendment(id, text), mayReach: outsideLineage.mayReach });
 const remoteTeammates = new RemoteTeammates(); const remoteHandoff = createRemoteHandoff({ teammates: remoteTeammates, coordinator: () => coordinator, localBots: () => store.bots, botName: (id) => store.bot(id)?.name, outside: (threadId) => (outsideLineage.handsNoLevel(threadId) ? OUTSIDE_STAYS_HERE : undefined), file: join(DATA_DIR, "remote-teammate-work.json"), log: (line) => console.error(line) }); const handoffFiles = createHandoffFiles({ dataDir: DATA_DIR, attachmentsDir: ATTACHMENTS_DIR, botName: (id) => store.bot(id)?.name, node: (id) => coordinator.node(id), children: (id) => coordinator.children(id), discard: deleteAttachment, threadsReferencing, changes: (listener) => store.onChange(listener), log: (line) => console.error(line),
   worksInOwnFolder: (botId, threadId) => turnsRunInOwnFolder(botId, threadId, store.taskByThread(botId, threadId)?.cwd, store.bot(botId)?.cwd, Boolean(store.groupByThread(threadId))), vmHome: (botId) => localVmMode(cfg) === "per-bot" ? perBotLocalVmTarget(botId).workspaceDir : null, withheld: (child, parent) => Boolean(roomHandoffProblem(child, parent)) || keptPrivate({ child: teamHost.privateTo(child.threadId), parent: teamHost.privateTo(parent.threadId) }) });
 const validateModelProposal = (selection: ModelSelection, current?: BotRecord): string | null => {
@@ -3942,12 +3944,12 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
       if (store.messagesFor(parent.threadId).some(m => m.roomRequest?.id === child.id && m.roomRequest.phase === "result")) return;
       const problem = roomHandoffProblem(child, parent);
       const source = store.bot(parent.botId), owner = directRequestOwners.get(parent.threadId);
-      const answer = problem || !source ? null
+      const answer = problem || !source || parent.supervisorMode ? null
         : taggedAnswerRow(child, parent, bot, (botId) => taggedTeammates(parent.text, personalReach.peers(store.bots, source, parent.threadId)).some((one) => one.id === botId),
           owner && !owner.stopped && owner.generations.has(parent.id) ? owner.messageId : undefined);
       store.appendMessage(parent.threadId, answer ? { ...answer, ...handoffFiles.returnedWith(child, parent) } : {
         role: "bot", kind: "activity",
-        roomRequest: { id: child.id, phase: "result" }, ...handoffFiles.returnedWith(child, parent),
+        roomRequest: { id: child.id, phase: "result" }, ...(!parent.supervisorMode ? handoffFiles.returnedWith(child, parent) : {}),
         from: bot ? { botId: bot.id, name: bot.name, color: bot.color } : undefined,
         tool: {
           name: teammateResultRow(threadLanguage(parent.threadId), child, ownThreads.name(parent, child) ?? bot?.name, problem, child.groupId ? store.group(child.groupId)?.name : undefined),
@@ -4000,12 +4002,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
         if (!node.supervisorMode && node.restart !== "rerun" && !quiet && !routineRoot && !node.parentId && asking.length === 0 && !doneNotice.owes(node.threadId) && !unaskedBotThread(store.taskByThread(bot.id, node.threadId), store.activePath(node.threadId))) {
           notify(buildNotification("delegation-settled", bot, node.threadId, serverLine(language, "server.notify.resultsFrom", { who }), { avatarUrl: bot.avatarUrl }), { summary: true });
         }
-      if (!node.parentId && !quiet) {
-        reviewAnswerThreads.add(node.threadId);
-        if (node.supervisorMode) supervisorReviews.set(node.threadId, {
-          root: node.id, reviewingResults: composed.reviewingResults === true, before: new Set(coordinator.children(node.id).map(child => child.id)), text: undefined,
-        });
-      }
+      if (!node.parentId && !quiet) reviewAnswerThreads.add(node.threadId);
       } else if (node.restart === "rerun" && !group) {
         store.appendMessage(node.threadId, { role: "bot", kind: "activity", tool: noticeTool("chat.notice.resumingAfterRestart", undefined, { ok: true }) });
       }
@@ -4036,8 +4033,9 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
           origin: actingPeople.handedOrigin(coordinator.node(node.rootId)?.origin ?? OUTSIDE, node.id),
           unattended: isUnattended(bot.id, node.threadId),
           coordination: { id: node.id, resumed, settle: finish },
-          onDispatchError: error => finish({ ok: false, text: error }),
-        }).catch(error => finish({ ok: false, text: String(error) }));
+          ...(resumed && !node.parentId && node.supervisorMode ? { supervisorReviewingResults: composed.reviewingResults === true } : {}),
+          onDispatchError: error => { forgetDispatchReview(node.threadId, node.id); finish({ ok: false, text: error }); },
+        }).catch(error => { forgetDispatchReview(node.threadId, node.id); finish({ ok: false, text: String(error) }); });
       });
       return runRoomNode(node, group, bot, signal, parent, (operation, result, coordination) =>
         runGroupMemberTurn(group.id, node.threadId, bot.id, MAX_COMMS_DEPTH, new Set(),
@@ -5034,8 +5032,11 @@ bus.subscribe((event: RuntimeEvent) => {
     watchdog.settle(event.threadId);
     revokeInternalCapabilityForProviderEvent(event);
     if (event.turnId && store.botByThread(event.threadId)) {
-      const reply = event.ok ? store.messagesFor(event.threadId).findLast(message =>
-        message.role === "bot" && message.kind === "text" && message.turnId === event.turnId)?.text : undefined;
+      const review = activeSupervisorReview(event.threadId);
+      const reply = event.ok ? (review?.reviewingResults
+        ? acceptedSupervisorReview(event) ? review.text : undefined
+        : store.messagesFor(event.threadId).findLast(message =>
+          message.role === "bot" && message.kind === "text" && message.turnId === event.turnId)?.text) : undefined;
       const text = event.ok ? reply || event.stopReason || "The bot finished without a text reply"
         : stoppedTurnText(event.threadId, event.turnId, undefined, event.stopReason);
       const summary = handoffReply(text), stop = event.ok ? undefined : turnStops.read(event.threadId, event.turnId), handoffPath = stop?.handoffPath, failure = stop?.cause ?? stop?.error;
@@ -5552,7 +5553,24 @@ function isUnattended(botId?: string | null, threadId?: string): boolean {
 }
 
 const reviewAnswerThreads = new Set<string>();
-const supervisorReviews = new Map<string, { root: string; reviewingResults: boolean; before: ReadonlySet<string>; text?: string }>(); const firstHourHooks = createFirstHourHooks({ dataDir: DATA_DIR, personal: Boolean(CLOUD_PERSONAL) });
+const supervisorReviews = new Map<string, { root: string; generation: string; reviewingResults: boolean; before: ReadonlySet<string>; text?: string }>();
+function activeSupervisorReview(threadId: string) {
+  const review = supervisorReviews.get(threadId);
+  return review?.generation === directTurnGenerationByThread.get(threadId) ? review : undefined;
+}
+function forgetDispatchReview(threadId: string, rootId: string) {
+  const review = supervisorReviews.get(threadId);
+  if (!review || review.root === rootId) {
+    supervisorReviews.delete(threadId);
+    reviewAnswerThreads.delete(threadId);
+  }
+}
+function acceptedSupervisorReview(event: Extract<RuntimeEvent, { type: "turn.completed" }>): boolean {
+  const review = activeSupervisorReview(event.threadId);
+  return Boolean(review?.reviewingResults && event.ok && event.stopReason !== "interrupted"
+    && !personStops.stopped(event.threadId, event.turnId)
+    && !coordinator.children(review.root).some(child => !review.before.has(child.id) && child.reply !== "none"));
+} const firstHourHooks = createFirstHourHooks({ dataDir: DATA_DIR, personal: Boolean(CLOUD_PERSONAL) });
 const activityNotice = (threadId: string, text: string) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: `notice: ${text}`, ok: true } }); }; const noTerminal = createNoTerminal({ cloudHome: CLOUD_PERSONAL, lines: (threadId) => store.messagesFor(threadId), run: (runId) => routines?.runById(runId), language: threadLanguage, notice: activityNotice,
   cloudDesktop: (bot: BotRecord) => bot.computer !== "off" && bot.cloudBackend !== "vps" && boat.boatConfigured(cfg) && canWorkOnCloud(cloudEngine(registry.get(bot.modelSelection.instanceId))) && !computerPlaceRefusal("box") && !cloudPlaceRefusal(cloudEngine(registry.get(bot.modelSelection.instanceId), bot.modelSelection.model), "works-on", bot.name) && !computerToolsRefusal(toolScopeForTurn(bot.id), "works-on", bot.name),
   lentTerminal: () => sharedComputers.known(CLOUD_HOME_LENDER).some((lent) => lent.lent && lent.scopes.terminal), noComputer: (botId, threadId) => { const bot = store.bot(botId), place = bot && turnSurfacePlan(bot, undefined, threadId).computer; return Boolean(bot) && place !== "cloud" && !(place === undefined && bot!.cloudBackend === "vps") && !inheritedTeamComputer(bot!); },
@@ -6261,7 +6279,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (event.type === "turn.completed" && !store.botByThread(event.threadId)) {
     releaseLocalVmThread(event.threadId);
   }
-  const supervisorReview = supervisorReviews.get(event.threadId);
+  const supervisorReview = activeSupervisorReview(event.threadId);
   if (supervisorReview?.reviewingResults) {
     if (event.type === "item.completed" && event.itemType === "assistant_text") {
       if (event.text.trim()) supervisorReview.text = event.text;
@@ -6269,9 +6287,7 @@ bus.subscribe((event: RuntimeEvent) => {
     }
     if (event.type === "content.delta" && event.streamKind === "assistant_text") return;
   }
-  const supervisorAccepted = Boolean(event.type === "turn.completed" && supervisorReview?.reviewingResults && event.ok
-    && event.stopReason !== "interrupted" && !personStops.stopped(event.threadId, event.turnId)
-    && !coordinator.children(supervisorReview.root).some(child => !supervisorReview.before.has(child.id) && child.reply !== "none"));
+  const supervisorAccepted = event.type === "turn.completed" && acceptedSupervisorReview(event);
   const supervisorVisibleText = supervisorAccepted ? supervisorReview?.text : undefined;
   const ambiguousCoordinatorText = !event.turnId && goalTurns.count(event.threadId) > 1;
   const goalCoordinatorTurn = goalTurns.forEvent(event);
@@ -6365,7 +6381,9 @@ bus.subscribe((event: RuntimeEvent) => {
   const landParkedFiles = () => {
     const { files, strays } = takeParkedFiles(turnAttachmentsByTurn, event.threadId, event.turnId);
     if (strays.length) console.warn(`[turn-files] thread=${event.threadId} turn=${event.turnId ?? "none"} took files parked under ${strays.join(", ")}`);
-    const { land, discard } = settleParkedFiles(files, (text) => redactSecretsInText(text, eventBotId), Boolean(goalCoordinatorTurn || ambiguousCoordinatorText || (supervisorReview?.reviewingResults && !supervisorAccepted)));
+    const { land, discard } = supervisorReview?.reviewingResults && !supervisorAccepted
+      ? { land: [], discard: files }
+      : settleParkedFiles(files, (text) => redactSecretsInText(text, eventBotId), Boolean(goalCoordinatorTurn || ambiguousCoordinatorText));
     for (const file of discard) deleteAttachment(file.path);
     landTurnFiles(store, { threadId: event.threadId, turnId: completedTurnId, ...(speaker ? { from: speaker } : {}) }, land, pushMessage);
   };
@@ -7458,6 +7476,7 @@ async function beginTurn(
     onSettled?: (outcome: HostTurnResult) => void;
     /** A one-on-one goal step (goalRunId) or a bot's own check-back (ownRoot): a card continuation that is still its own turn, as a room goal step is. */
     goalRunId?: string; ownRoot?: boolean;
+    supervisorReviewingResults?: boolean;
     coordination?: { id: string; resumed: boolean; settle: (outcome: HostTurnResult) => void };
     /** Carries on a run already started (a hand-off's result, an answered card, a restart): usage caps never refuse it (usage-caps.ts). */ continuesRun?: boolean;
     /** A person's own send: it may run beside a room turn on another thread. */ allowRoomTurnElsewhere?: boolean;
@@ -7611,6 +7630,11 @@ async function beginTurn(
   const resourceOwner: TurnOwner = { threadId, generation: dispatchClaimId }; noteTurnTypingSession(threadId, dispatchClaimId, typingSession);
   turnResourceOwners.set(threadId, resourceOwner);
   directTurnGenerationByThread.set(threadId, dispatchClaimId);
+  if (opts?.supervisorReviewingResults !== undefined && opts.coordination) {
+    const root = opts.coordination.id;
+    supervisorReviews.set(threadId, { root, generation: dispatchClaimId, reviewingResults: opts.supervisorReviewingResults,
+      before: new Set(coordinator.children(root).map(child => child.id)) });
+  }
   let requestMessageId = opts?.cardContinuation ? opts.requestMessageId : userMessage.id;
   const previousRequest = directRequestOwners.get(threadId);
   // Close the previous request first, or it reads unsettled forever.

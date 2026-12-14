@@ -265,6 +265,7 @@ it("keeps one supervisor chat open for A, B and C, steers A, and reports B only 
     expect((await f.messages(chat)).some((line: any) => line.text?.includes(draftB) || line.text?.includes("SUPERVISOR-PRELIMINARY-B") || line.tool?.output?.includes(draftB))).toBe(false);
     writeFileSync(aGate, "allow A to report the correction");
     await expect.poll(() => said(aResult), { timeout: 30_000 }).toHaveLength(1);
+    await expect.poll(() => f.nodes().find((n: any) => n.id === a.rootId)?.result, { timeout: 15_000 }).toBe(aResult);
     expect((await said(verifiedB))).toHaveLength(1);
     expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id).every((turn: any) => turn.threadId === chat)).toBe(true);
   } finally {

@@ -142,9 +142,9 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
       const room = parent.groupId ? store.group(parent.groupId) : undefined;
       if (parent.groupId ? !room || !store.groupTaskByThread(room.id, parent.threadId) : !store.taskByThread(parent.botId, parent.threadId)) return;
       const done = child.status === "completed";
-      store.appendMessage(parent.threadId, { role: "bot", kind: "activity", roomRequest: { id: child.id, phase: "result" }, ...deps.files.returnedWith(child, parent),
+      store.appendMessage(parent.threadId, { role: "bot", kind: "activity", roomRequest: { id: child.id, phase: "result" }, ...(!parent.supervisorMode ? deps.files.returnedWith(child, parent) : {}),
         tool: { name: teammateResultRow(deps.language(parent.threadId), child, name, undefined, undefined), ok: done,
-          ...(done && child.result.trim() ? { output: redactSecretsInText(child.result.trim()).slice(0, 2_000) } : {}) } });
+          ...(done && !parent.supervisorMode && child.result.trim() ? { output: redactSecretsInText(child.result.trim()).slice(0, 2_000) } : {}) } });
       if (room) store.markGroupThreadUnread(room.id, parent.threadId, true);
       else if (!parent.parentId && parent.reply !== "poll") store.patchTask(parent.botId, parent.threadId, { unread: true });
     },
