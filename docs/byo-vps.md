@@ -187,8 +187,10 @@ internet, so firewall the machine: its SSH and Docker ports should accept connec
   and members of a shared workspace receive — they get configured-or-not, never the name. An SSH or Docker
   error that a bot reports in its conversation can still quote a server's name.
 - The container itself runs hardened: capabilities dropped, private network/IPC/cgroup namespaces, no host
-  mounts or devices, and no automatic removal. Ownership, pinned-image and isolation checks still apply
-  when reusing a container; a container that fails them is refused, not repaired.
+  mounts or devices, and no automatic removal. Ownership and isolation checks still apply when reusing a
+  container; a container that fails them is refused, not repaired. When a managed container passes every
+  isolation check and fails only the pinned-image check, **Provision** prepares the new pinned image if
+  needed and replaces the outdated container.
 
 ## Container lifecycle
 
@@ -213,16 +215,18 @@ limit, OpenMausBot asks the VPS's Docker engine for its CPU count and memory ove
 machine does not have. A host that does not answer does not hold the save up.
 
 - **Provision** (choosing **Cloud** for the bot, or the panel's button): builds the pinned Cua image on the
-  VPS if needed, creates the container if missing, starts it if stopped, and waits until the desktop answers.
-- **Start** only wakes an existing stopped container; it never creates one.
+  VPS if needed, creates the container if missing, upgrades an outdated managed container that passes all
+  isolation checks, starts it if stopped, and waits until the desktop answers.
+- **Start** only wakes an existing stopped container; it never creates or recreates one.
 - **Sleep** stops the container. The VPS stops spending CPU on it; the filesystem stays put.
 - **Remove** is yours, done by hand when a bot no longer needs the server:
-  `docker -H ssh://my-vps rm -f <container>`. OpenMausBot never deletes a container on its own.
+  `docker -H ssh://my-vps rm -f <container>`. Aside from upgrading an outdated managed container during
+  **Provision**, OpenMausBot never deletes a container on its own.
 
-What survives what: sleep/start preserves the container's filesystem; removal — including the recreate that
-follows a Cua image upgrade, since a container pinned to an old image is refused rather than reused — wipes
-it. Treat the container filesystem as **disposable**: anything a bot must keep should leave the VPS (pushed,
-uploaded, or pasted back into chat) before the container is removed.
+What survives what: sleep/start preserves the container's filesystem; removal — including recreating an
+outdated managed container during a Cua image upgrade — wipes it. Treat the container filesystem as
+**disposable**: anything a bot must keep should leave the VPS (pushed, uploaded, or pasted back into chat)
+before the container is removed or upgraded.
 
 A bot set to **Auto** is lifecycle-read-only by default. It attaches only when the container is already
 running and verified. If no local fallback exists, the turn still runs, so work that needs no screen (a

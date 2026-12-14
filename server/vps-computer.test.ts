@@ -1082,9 +1082,9 @@ describe("VPS computer", () => {
   );
 
   it("removes a managed container even when its image is incompatible, then provisions fresh", async () => {
-    const stale = fixture({ containerImageId: `sha256:${"c".repeat(64)}` });
+    const stale = fixture({ containerImageId: `sha256:${"c".repeat(64)}`, running: false });
     expect((await vpsComputerStatus(CONFIG, BOT_ID, stale.runner)).imageMatches).toBe(false);
-    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, stale.runner)).rejects.toThrow(/incompatible|unsafe/);
+    await expect(vpsComputerAction("start", CONFIG, BOT_ID, stale.runner)).rejects.toThrow(/incompatible|unsafe/);
 
     const removed = await vpsComputerAction("remove", CONFIG, BOT_ID, stale.runner);
     expect(removed.container).toBe("missing");
@@ -1092,6 +1092,68 @@ describe("VPS computer", () => {
 
     const rebuilt = await vpsComputerAction("provision", CONFIG, BOT_ID, stale.runner);
     expect(rebuilt.ready).toBe(true);
+  });
+
+  it("upgrades an outdated managed container during provision when the pinned image is already present", async () => {
+    const stale = fixture({ containerImageId: `sha256:${"c".repeat(64)}` });
+    const customConfig: AppConfig = { vps: { sshAlias: "production-vps", memoryGb: 8, cpus: 4 } };
+
+    const upgraded = await vpsComputerAction("provision", customConfig, BOT_ID, stale.runner);
+    expect(upgraded.ready).toBe(true);
+    expect(stale.calls.some(({ args }) => args[2] === "pull" || args[2] === "build")).toBe(false);
+    const commands = stale.calls.map(({ args }) => args[2]);
+    const rmIndex = commands.indexOf("rm");
+    const runIndex = commands.indexOf("run");
+    expect(rmIndex).toBeGreaterThan(-1);
+    expect(runIndex).toBeGreaterThan(rmIndex);
+    expect(stale.calls[rmIndex]?.args.slice(2)).toEqual(["rm", "-f", CONTAINER_ID]);
+    const runArgs = stale.calls[runIndex]?.args ?? [];
+    expect(runArgs.at(-1)).toBe(IMAGE_ID);
+    expect(runArgs[runArgs.indexOf("--memory") + 1]).toBe("8g");
+    expect(runArgs[runArgs.indexOf("--cpus") + 1]).toBe("4");
+  });
+
+  it("prepares the pinned image before replacing an outdated managed container", async () => {
+    const stale = fixture({ image: false, container: true, running: true });
+
+    const upgraded = await vpsComputerAction("provision", CONFIG, BOT_ID, stale.runner);
+    expect(upgraded.ready).toBe(true);
+    const commands = stale.calls.map(({ args }) => args[2]);
+    const pullIndex = commands.indexOf("pull");
+    const buildIndex = commands.indexOf("build");
+    const rmIndex = commands.indexOf("rm");
+    const runIndex = commands.indexOf("run");
+    expect(pullIndex).toBeGreaterThan(-1);
+    expect(buildIndex).toBeGreaterThan(pullIndex);
+    expect(rmIndex).toBeGreaterThan(buildIndex);
+    expect(runIndex).toBeGreaterThan(rmIndex);
+    expect(stale.calls[rmIndex]?.args.slice(2)).toEqual(["rm", "-f", CONTAINER_ID]);
+    expect(stale.calls[runIndex]?.args.at(-1)).toBe(IMAGE_ID);
+  });
+
+  it("keeps the existing managed container intact when preparing the new pinned image fails", async () => {
+    const stale = fixture({ image: false, container: true, running: true });
+    const failingRunner: VpsCommandRunner = async (args, options) => {
+      if (args[2] === "build") throw new Error("build failed");
+      return stale.runner(args, options);
+    };
+
+    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, failingRunner)).rejects.toThrow(/build failed/);
+    expect(stale.calls.some(({ args }) => args[2] === "rm" || args[2] === "run")).toBe(false);
+    expect(stale.state.container).toBe(true);
+  });
+
+  it.each([
+    { label: "unmanaged container", options: { managed: false } },
+    { label: "foreign installation container", options: { environmentId: "11111111-2222-4333-8444-555555555555" } },
+    { label: "host mounts", options: { mounts: true } },
+    { label: "published ports", options: { publicPorts: true } },
+    { label: "unsafe security", options: { privileged: true } },
+    { label: "malformed container id", options: { containerId: "--help" } },
+  ])("refuses to auto-upgrade an outdated container with $label", async ({ options }) => {
+    const unsafe = fixture({ containerImageId: `sha256:${"c".repeat(64)}`, ...options });
+    await expect(vpsComputerAction("provision", CONFIG, BOT_ID, unsafe.runner)).rejects.toMatchObject({ status: 409 });
+    expect(unsafe.calls.some(({ args }) => ["pull", "build", "rm", "run"].includes(args[2]!))).toBe(false);
   });
 
   it("never removes a container OpenMausBot did not create", async () => {

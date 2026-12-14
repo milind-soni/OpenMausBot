@@ -776,6 +776,35 @@ function assertUsableContainer(status: VpsComputerStatus) {
   }
 }
 
+function canAutoUpgradeContainer(status: VpsComputerStatus): status is VpsComputerStatus & { container_id: string } {
+  return (
+    status.container !== "missing" &&
+    Boolean(status.container_id) &&
+    status.managed &&
+    (!status.image || !status.imageMatches) &&
+    status.network === "private" &&
+    status.mounts === "none" &&
+    status.security === "hardened"
+  );
+}
+
+async function ensureVpsImageRef(
+  cfg: AppConfig,
+  botId: string,
+  alias: string,
+  before: VpsComputerStatus,
+  runner: VpsCommandRunner,
+): Promise<string> {
+  let imageRef = before.image ? before.image_id : null;
+  if (!before.image) {
+    await prepareVpsImage(alias, runner);
+    const prepared = await computeVpsComputerStatus(cfg, botId, runner);
+    imageRef = prepared.image ? prepared.image_id : null;
+  }
+  if (!imageRef) throw Object.assign(new Error("The prepared VPS image could not be identified"), { status: 409 });
+  return imageRef;
+}
+
 async function prepareVpsImage(alias: string, runner: VpsCommandRunner) {
   await runner(vpsDockerArgs(alias, ["pull", BASE_IMAGE]), { timeoutMs: 10 * 60_000 });
   await runner(vpsDockerArgs(alias, ["build", "--force-rm", "-t", VPS_IMAGE, "-"]), {
@@ -969,12 +998,13 @@ export async function vpsComputerAction(
       const containerRef = before.container_id ?? before.container_name;
       if (action === "provision") {
         if (before.container === "missing") {
-          let imageRef = before.image ? before.image_id : null;
-          if (!before.image) {
-            await prepareVpsImage(alias, runner);
-            imageRef = (await computeVpsComputerStatus(cfg, botId, runner)).image_id;
-          }
-          if (!imageRef) throw Object.assign(new Error("The prepared VPS image could not be identified"), { status: 409 });
+          const imageRef = await ensureVpsImageRef(cfg, botId, alias, before, runner);
+          await run(vpsContainerRunArgs(before.container_name, imageRef, undefined, vpsResources(cfg)));
+        } else if (canAutoUpgradeContainer(before)) {
+          const imageRef = await ensureVpsImageRef(cfg, botId, alias, before, runner);
+          stopDesktopTunnel(botId);
+          // The immutable ID, not the name: a same-name replacement must not receive this removal.
+          await run(["rm", "-f", before.container_id]);
           await run(vpsContainerRunArgs(before.container_name, imageRef, undefined, vpsResources(cfg)));
         } else {
           assertUsableContainer(before);
