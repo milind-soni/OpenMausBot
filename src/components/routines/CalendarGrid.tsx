@@ -12,7 +12,7 @@ import type { BotApartFromTurns, GroupApartFromTurns } from "@/state/apart-from-
 import type { CalendarEventItem, EventKind, EventSeed } from "../RoutineCalendarPage";
 import { CalendarEventCard, HOUR_HEIGHT } from "./CalendarEventCard";
 import { BOT_DRAG_TYPE, EVENT_DRAG_TYPE, LimitResetMarker, type ResetDrop } from "./LimitResetMarkers";
-import { PendingMarker, pendingTops, STACK_PX } from "./PendingMarker";
+import { PendingMarker, pendingSpans, pendingTops } from "./PendingMarker";
 
 const ONE_COLUMN = { column: 0, columns: 1 };
 
@@ -54,8 +54,7 @@ export function CalendarGrid({
     const start = addDays(anchor, index), dayItems = items.filter((item) => startOfDay(item.at) === start);
     const dayPending = showsPending ? pending.filter((item) => startOfDay(item.at) === start) : [];
     const tops = pendingTops(dayPending, HOUR_HEIGHT);
-    const pills = [...tops.values()].map((top) => ({ start: start + (top / HOUR_HEIGHT) * 3_600_000, end: start + ((top + STACK_PX) / HOUR_HEIGHT) * 3_600_000 }));
-    return [start, { dayItems, layouts: packCalendarCollisions(dayItems, pills), dayPending, tops }];
+    return [start, { dayItems, layouts: packCalendarCollisions(dayItems, pendingSpans(tops.values(), start, HOUR_HEIGHT)), dayPending, tops }];
   })), [anchor, days, items, pending, showsPending]);
   const [selection, setSelection] = useState<{ day: number; start: number; end: number } | null>(null);
   const [dragPreview, setDragPreview] = useState<{ day: number; at: number } | null>(null);

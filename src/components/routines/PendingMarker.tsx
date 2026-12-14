@@ -19,7 +19,7 @@ export function PendingMarker({ item, bot, top, onOpen }: {
   return (
     <button type="button" data-calendar-pending={item.kind} aria-label={label} title={label}
       onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onOpen(item); }}
-      className="absolute right-1 z-[22] flex max-w-[calc(50%-4px)] items-center gap-1 rounded-full border border-dashed bg-panel px-1.5 py-0.5 text-[10px] font-medium text-ink shadow-sm hover:z-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="absolute end-1 z-[22] flex max-w-[calc(50%-4px)] items-center gap-1 rounded-full border border-dashed bg-panel px-1.5 py-0.5 text-[10px] font-medium text-ink shadow-sm hover:z-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       style={{ top, borderColor: color }}>
       <Icon size={10} className="shrink-0" style={{ color }} aria-hidden="true" />
       <span className="truncate">{item.text}</span>
@@ -42,4 +42,11 @@ export function pendingTops(items: readonly PendingOnCalendar[], hourHeight: num
     lowest = top - STACK_PX;
   }
   return tops;
+}
+
+/** The time each pill covers on its day, read as the same clock times the event cards are drawn at, so a pill and a
+ * card that share a row also share a span on the days the clocks change. */
+export function pendingSpans(tops: Iterable<number>, dayStart: number, hourHeight: number): Array<{ start: number; end: number }> {
+  const at = (px: number) => new Date(dayStart).setHours(0, 0, 0, Math.round((px / hourHeight) * 3_600_000));
+  return [...tops].map((top) => ({ start: at(top), end: at(top + STACK_PX) }));
 }

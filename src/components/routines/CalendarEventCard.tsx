@@ -130,7 +130,7 @@ export const CalendarEventCard = memo(function CalendarEventCard({
         selected && "z-20 ring-2 ring-accent ring-offset-1 ring-offset-app",
       )}
       style={{
-        left: `calc(${(layout.column / layout.columns) * (layout.share ?? 1) * 100}% + 2px)`,
+        insetInlineStart: `calc(${(layout.column / layout.columns) * (layout.share ?? 1) * 100}% + 2px)`,
         width: `calc(${((layout.share ?? 1) * 100) / layout.columns}% - 4px)`,
         top: `${((new Date(item.at).getHours() * 60 + new Date(item.at).getMinutes()) / 60) * HOUR_HEIGHT}px`,
         height: `${height}px`,
