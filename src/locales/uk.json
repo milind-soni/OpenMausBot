@@ -2882,7 +2882,7 @@
   "helperIntro.step.bots": "Додати перших ботів",
   "helperIntro.step.apps": "Підключити застосунки, як-от Gmail чи Slack",
   "helperIntro.step.phone": "Підключити телефон",
-  "helperIntro.step.cloud": "Спробувати MausBot Cloud",
+  "helperIntro.step.cloud": "Запускати ботів цілодобово в MausBot Cloud",
   "helperIntro.asks": "Що можна запитати",
   "helperIntro.dismiss": "Сховати ці підказки",
   "helperIntro.ask.overview": "Чим зайняті мої боти?",

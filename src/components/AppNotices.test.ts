@@ -240,6 +240,18 @@ describe("the card after the update", () => {
     expect(html).not.toContain("money-back"); expect(html).not.toContain("Claude credit");
   });
 
+  it("a trial only Team has is not this card's: a free signed-in account sees no card and no Free for days until a plan of one's own has one", async () => {
+    returning(); account = free;
+    const team = { tier: "team", label: "Team", amount: 4000, trialDays: 3 };
+    offer = { ...PLAIN_OFFER, creditUsd: 5, plans: [...PLAIN_OFFER.plans, team] };
+    const html = await launch();
+    expect(html).not.toContain(INTRO); expect(html).not.toMatch(/Free for|Start free trial|\$40/);
+    expect(storage.get(`${CLOUD_INTRO}:days`)).toBeUndefined();
+    offer = { ...TRIAL_OFFER, plans: [...TRIAL_OFFER.plans, team] };
+    const own = await relaunch();
+    expect(own).toContain(INTRO); expect(own).toContain("Free for 7 days"); expect(own).toContain("Then from $15/month + tax. Cancel any time.");
+  });
+
   it("never to someone new this launch, who pays or may pay, on a branded build, or a desktop signed in with an organization", async () => {
     expect(await launch()).toBe("");
     returning();

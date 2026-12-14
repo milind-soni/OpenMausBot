@@ -9,7 +9,8 @@ import type { AddCloudView } from "../../../electron/cloud-rail.mjs";
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { addCloudScreen, addCloudStop, CLOUD_LIST_NAME_LIMIT, DEFAULT_SWATCH, swatchFill, type AddCloudScreen, type AddCloudStop } from "@/lib/cloud-extra";
-import { offerPlanLabel, usd, type CloudSource } from "@/lib/cloud-plan";
+import { teamSource } from "@/lib/cloud-add-web";
+import { offerPlanLabel, trialTerms, usd, type CloudSource } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { placeInitials } from "@/lib/places";
 import { SwatchRadios } from "../SwatchRadios";
@@ -44,7 +45,7 @@ function NameScreen({ plan, name, color, busy, suggested, onName, onColor, onBac
         <span className="block text-[13px] text-ink-secondary">{t("cloudBuy.pay.planPaid", { plan: offerPlanLabel(plan), price: usd(plan.amount / 100) })}</span>
       </span>
     </div>
-    <p className="text-[13px] leading-relaxed text-ink-secondary">{t("cloudBuy.card.paid", { price: usd(plan.amount / 100) })}</p>
+    <p className="text-[13px] leading-relaxed text-ink-secondary">{plan.trialDays ? trialTerms(plan.trialDays, usd(plan.amount / 100)) : t("cloudBuy.card.paid", { price: usd(plan.amount / 100) })}</p>
     <button type="submit" className={PRIMARY_WIDE} disabled={busy}>
       {busy && <Loader2 size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}{t("cloudBuy.extra.continue")}
     </button>
@@ -71,13 +72,13 @@ function Stop({ reason, home, busy, interest, onInterest, onClose }: {
 
 /** `onFirstCloud`: there is no Cloud of the person's own yet, so this computer's own sheet buys the first (with its sign-in
  * and trial). `onWide`: the plan cards want the wide sheet. `onBack`: back to ＋'s two choices. `source`: where the person
- * started, sent with the checkout. */
+ * started, sent with the checkout; one that starts a team opens at the Team plan while it is sold, else at the plans. */
 export function AddCloudFlow({ onClose, onFirstCloud, onWide = () => {}, onBack = null, now = Date.now, source }: {
   onClose: () => void; onFirstCloud: () => void; onWide?: (wide: boolean) => void; onBack?: (() => void) | null; now?: () => number; source?: CloudSource;
 }) {
   const bridge = window.ogb?.cloudAdd;
   const [view, setView] = useState<AddCloudView | null | undefined>(undefined);
-  const [tier, setTier] = useState<string | null>(null);
+  const [tier, setTier] = useState<string | null>(teamSource(source) ? "team" : null);
   const [name, setName] = useState("");
   const [color, setColor] = useState<CloudSwatch>(DEFAULT_SWATCH);
   const [busy, setBusy] = useState(false);
