@@ -24,6 +24,8 @@ export interface PersonWaitsDeps {
   waitResumed?(threadId: string, cardMessageId: string): void;
   /** A person's message here still waits on its AI's sign-in: that waiting-on-you is not a card's to clear. */
   heldElsewhere?(threadId: string): boolean;
+  /** This routine's human blocker is still unresolved: a later report that asks nothing does not hide it. */
+  stillBlocked?(routineId: string): boolean;
 }
 
 const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question", "approval"]);
@@ -39,15 +41,15 @@ const lastParagraph = (text: string): string => text.trim().split(/\n\s*\n/).at(
 
 /** The newest routine question on this branch the person has not written past since `since`: it rests on them as a card
  * would, so its chat shows under Needs you instead of among the chats to review. A later report from the same routine
- * that asks nothing settles it: that routine is no longer stuck. */
-export function restingRoutineAsk(path: readonly Message[], since: number): PersonWait | undefined {
+ * that asks nothing settles it, unless `stillBlocked` says that routine's human blocker is still open. */
+export function restingRoutineAsk(path: readonly Message[], since: number, stillBlocked?: (routineId: string) => boolean): PersonWait | undefined {
   const settled = new Set<string>();
   for (let index = path.length - 1; index >= 0; index -= 1) {
     const row = path[index]!;
     if (row.at < since || personWrote(row)) return undefined;
     const line = row.automation;
     if (!line || !routineReport(row)) continue;
-    if (!routineAsk(row)) settled.add(line.routineId);
+    if (!routineAsk(row)) { if (!stillBlocked?.(line.routineId)) settled.add(line.routineId); }
     else if (!settled.has(line.routineId)) return { kind: "question", messageId: row.id, at: row.at, label: line.question ?? lastParagraph(row.text ?? "") };
   }
   return undefined;
@@ -72,7 +74,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     if (group && store.groupTaskByThread(group.id, threadId)?.closedBy) return undefined;
     const path = store.activePath(threadId);
     const card = restingOnPerson(path, Boolean(group));
-    const ask = restingRoutineAsk(path, now() - NEEDS_YOU_WINDOW_MS);
+    const ask = restingRoutineAsk(path, now() - NEEDS_YOU_WINDOW_MS, deps.stillBlocked);
     const wait = card && !pastWindow(card) ? card : undefined;
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };

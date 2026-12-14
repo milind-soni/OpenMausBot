@@ -2002,6 +2002,20 @@ teammates' skills" under Settings → You and your bots → Limits, and can ask 
 bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
 rules apply as for every other server setting.
 
+## Unattended routines
+
+A routine asks again each time it runs. Set `unattendedWork` in `config.json` when it should decide ordinary questions itself and keep one human blocker instead of a new question every run:
+
+```json
+{ "unattendedWork": { "enabled": true, "remindMinutes": 1440 } }
+```
+
+`enabled` defaults to false, and anything that is not `{ "enabled": true }` leaves it off, with one line in the log. While it is on, a routine that ends on an ordinary question (which folder, which format) posts what it did and continues, and does not ask. A question only a person can answer — a sign-in, a password, a payment, which of their accounts, or access they have to grant such as a host panel — stays one item in the chat. Later runs of the same blocker update that item with how many times it has been seen and when it was last seen, and they still post any other work from that run. A different blocker is a new item.
+
+`remindMinutes` is how often that same item may notify again. Leave it out, or set 0, and it notifies again only when the words change. The maximum is 43200 (30 days). The setting is read when the run reports, so a change applies from the next run without a restart.
+
+Approvals, sign-in cards, credentials and payments are unchanged: nothing here grants them, and another bot cannot answer one or start the retry. When the person answers the item, or marks it done, the routine runs once more. The same resolution does not start a second run, and after three retries it stops starting new ones. The retry uses the routine's own bot and approval level.
+
 ## A turn that goes silent
 
 The server stops a turn that has sent it nothing for 20 minutes

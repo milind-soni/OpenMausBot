@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, loadConfig, parseConfigPatch, parseStoredConfig, saveConfig } from "./config.ts";
-import { maxTurnToolCalls, teammateSkillsMode } from "./config-switches.ts";
-import { liveMaxTurnToolCalls, liveTeammateSkillsMode } from "./config-switches-live.ts";
+import { maxTurnToolCalls, teammateSkillsMode, unattendedWorkSetting } from "./config-switches.ts";
+import { liveMaxTurnToolCalls, liveTeammateSkillsMode, liveUnattendedWork } from "./config-switches-live.ts";
 
 const path = join(DATA_DIR, "config.json");
 afterEach(() => {
@@ -88,5 +88,30 @@ describe("in config.json", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ everyBotRules: "be brief" });
     expect(liveTeammateSkillsMode()).toBe("apply");
     expect(liveMaxTurnToolCalls()).toBe(200);
+  });
+});
+
+describe("unattendedWork", () => {
+  it("stays off until enabled, and reads a reminder cadence", () => {
+    const warn = vi.fn();
+    expect(unattendedWorkSetting(undefined)).toEqual({ enabled: false });
+    expect(unattendedWorkSetting({ enabled: true }, warn)).toEqual({ enabled: true });
+    expect(unattendedWorkSetting({ enabled: true, remindMinutes: 60 })).toEqual({ enabled: true, remindMinutes: 60 });
+    expect(unattendedWorkSetting({ enabled: true, remindMinutes: 0 })).toEqual({ enabled: true });
+    expect(unattendedWorkSetting("yes", warn)).toEqual({ enabled: false });
+    expect(unattendedWorkSetting({ enabled: "yes", remindMinutes: 12.2 }, warn)).toEqual({ enabled: false, remindMinutes: 12 });
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("is checked strictly when saved, and read back live", () => {
+    expect(parseConfigPatch({ unattendedWork: { enabled: true, remindMinutes: 60 } })).toEqual({ unattendedWork: { enabled: true, remindMinutes: 60 } });
+    expect(parseConfigPatch({ unattendedWork: null })).toEqual({ unattendedWork: null });
+    expect(() => parseConfigPatch({ unattendedWork: { enabled: "yes" } })).toThrow("unattendedWork");
+    write({});
+    expect(liveUnattendedWork()).toEqual({ enabled: false });
+    saveConfig({ unattendedWork: { enabled: true, remindMinutes: 60 } });
+    expect(liveUnattendedWork()).toEqual({ enabled: true, remindMinutes: 60 });
+    saveConfig({ unattendedWork: null } as never);
+    expect(liveUnattendedWork()).toEqual({ enabled: false });
   });
 });

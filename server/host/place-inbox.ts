@@ -87,6 +87,8 @@ export interface PlaceInboxDeps {
    * connect, or an ask left open after its turn ended. */
   waiting?(): Array<PersonWait & { threadId: string }>;
   now?: () => number;
+  /** The person marked a routine question done. */
+  askSettled?(messageId: string): void;
 }
 
 
@@ -317,6 +319,7 @@ export function createPlaceInbox(deps: PlaceInboxDeps) {
       if (!threadId || said?.kind !== "text" || !said.automation?.needsYou || said.automation.copyOf) return "an ask";
       const { needsYou: _settled, ...automation } = said.automation;
       store.patchMessage(threadId, said.id, { automation });
+      deps.askSettled?.(said.id);
       return "done";
     },
     /** The person opened this conversation: what waited there for them is read. */
