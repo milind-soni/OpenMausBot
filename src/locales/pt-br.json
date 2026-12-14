@@ -11281,6 +11281,8 @@
   "chat.notice.waitDone.processGone": "Espera concluída: {label}. {process} parou.",
   "chat.notice.waitDone.botIdle": "Espera concluída: {label}. {botName} terminou.",
   "chat.notice.waitBotGone": "A espera por {label} foi encerrada: {botName} não existe mais.",
+  "chat.notice.waitDone.threadIdle": "Espera concluída: {label}. #{title} terminou.",
+  "chat.notice.waitThreadGone": "A espera por {label} foi encerrada: #{title} foi arquivada ou excluída, ou não está mais ao alcance.",
   "chat.notice.waitFollowUpLost": "{label}: não foi possível iniciar a continuação, então o trabalho não foi feito.",
   "chat.notice.waitExpiredOne": "A espera por {label} foi encerrada após {hours} h.",
   "chat.notice.waitExpiredMany": "A espera por {label} foi encerrada após {hours} h.",

@@ -11048,6 +11048,8 @@
   "chat.notice.waitDone.processGone": "{label}：完了。{process} が停止しました。",
   "chat.notice.waitDone.botIdle": "{label}：完了。{botName} の作業が終わりました。",
   "chat.notice.waitBotGone": "{label} の待機を停止しました：{botName} はもう存在しません。",
+  "chat.notice.waitDone.threadIdle": "{label}：完了。#{title} の作業が終わりました。",
+  "chat.notice.waitThreadGone": "{label} の待機を停止しました：#{title} はアーカイブまたは削除されたか、もう見られません。",
   "chat.notice.waitFollowUpLost": "{label}：後続の処理を開始できなかったため、作業は実行されませんでした。",
   "chat.notice.waitExpiredOne": "{hours} 時間たったため、{label} の待機を停止しました。",
   "chat.notice.waitExpiredMany": "{hours} 時間たったため、{label} の待機を停止しました。",

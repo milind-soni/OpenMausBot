@@ -9519,6 +9519,8 @@
   "chat.notice.waitDone.processGone": "{label}：完成。{process} 已停止。",
   "chat.notice.waitDone.botIdle": "{label}：完成。{botName} 已完成。",
   "chat.notice.waitBotGone": "已停止等待 {label}：{botName} 已不存在。",
+  "chat.notice.waitDone.threadIdle": "{label}：完成。#{title} 已完成。",
+  "chat.notice.waitThreadGone": "已停止等待 {label}：#{title} 已封存或刪除，或已無法存取。",
   "chat.notice.waitExpiredOne": "等待 {label} {hours} 小時後已停止。",
   "chat.notice.waitExpiredMany": "等待 {label} {hours} 小時後已停止。",
   "mcp.personal.oneHeader": "個人 MCP 連線只支援一個標頭。請在儲存前移除多餘的標頭。",
