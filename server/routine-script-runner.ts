@@ -73,19 +73,31 @@ function workerFile(): URL {
 type AppInput = { app: string; tool: string; args: Record<string, unknown>; account?: string; timeoutMs?: number };
 type FetchInput = { url: string; method: string; headers: Record<string, string>; body?: string; timeoutMs?: number };
 
-const callTimeoutMs = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+/** The largest delay AbortSignal.timeout schedules; bigger values wrap and fire at once. */
+const MAX_CALL_TIMEOUT_MS = 2_147_483_647;
+
+const callTimeoutMs = (value: unknown): number | undefined => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.min(Math.max(1, Math.floor(value)), MAX_CALL_TIMEOUT_MS);
+};
+
+type CallDeadline = { own: AbortSignal; limit: AbortSignal; timedOut: Error };
 
 /** A call's own deadline, on top of the run's stop: at it the call's signal aborts and the program is told the call
- * timed out, while the run goes on; the run's remaining time still bounds the call. */
-function callDeadline(label: string, timeoutMs: number | undefined, signal: AbortSignal, run: (signal: AbortSignal) => Promise<unknown>): Promise<unknown> {
-  if (timeoutMs === undefined) return run(signal);
+ * timed out, while the run goes on; the run's remaining time still bounds the call. Made when the queue takes the
+ * call, so the wait behind other calls counts against it. */
+function callDeadline(label: string, timeoutMs: number | undefined, signal: AbortSignal): CallDeadline | undefined {
+  if (timeoutMs === undefined) return undefined;
   const own = AbortSignal.timeout(timeoutMs);
-  const limit = AbortSignal.any([signal, own]);
+  return { own, limit: AbortSignal.any([signal, own]), timedOut: new Error(`${label} timed out after ${timeoutMs} ms`) };
+}
+
+function deadlineRun(deadline: CallDeadline, run: (signal: AbortSignal) => Promise<unknown>): Promise<unknown> {
+  if (deadline.own.aborted) return Promise.reject(deadline.timedOut);
   return new Promise((resolve, reject) => {
-    const timedOut = () => reject(new Error(`${label} timed out after ${timeoutMs} ms`));
-    own.addEventListener("abort", timedOut, { once: true });
-    run(limit).then(resolve, reject).finally(() => own.removeEventListener("abort", timedOut));
+    const timedOut = () => reject(deadline.timedOut);
+    deadline.own.addEventListener("abort", timedOut, { once: true });
+    run(deadline.limit).then(resolve, reject).finally(() => deadline.own.removeEventListener("abort", timedOut));
   });
 }
 
@@ -111,7 +123,7 @@ export function callRefusal(uses: ReadonlySet<string>, call: Pick<WorkerCall, "t
 
 /** One tool call the program made, run here on the server's thread through the bot's own doors. An app call is checked
  * first against the connected apps' toolkits (`toolkits`), so approving zoho never lets ZOHO_MAIL_* run. */
-async function runCall(tools: ScriptTools, call: WorkerCall, signal: AbortSignal, uses: ReadonlySet<string>, toolkits: () => Promise<readonly string[]>): Promise<unknown> {
+async function runCall(tools: ScriptTools, call: WorkerCall, signal: AbortSignal, deadline: CallDeadline | undefined, uses: ReadonlySet<string>, toolkits: () => Promise<readonly string[]>): Promise<unknown> {
   const input = (call.input ?? {}) as Record<string, unknown>;
   if (call.tool === "app") {
     const known = await toolkits().catch((error: unknown) => {
@@ -119,10 +131,14 @@ async function runCall(tools: ScriptTools, call: WorkerCall, signal: AbortSignal
     });
     const refused = callRefusal(uses, call, known);
     if (refused) throw new Error(refused);
-    return callDeadline("tools.app", callTimeoutMs(input.timeoutMs), signal, (limit) => tools.app({ ...(input as AppInput), signal: limit }));
+    const run = (limit: AbortSignal) => tools.app({ ...(input as AppInput), signal: limit });
+    return deadline ? deadlineRun(deadline, run) : run(signal);
   }
   if (call.tool === "shell") return tools.shell({ ...(input as { command: string; cwd?: string; where?: "vm" }), signal });
-  if (call.tool === "fetch") return callDeadline("fetch", callTimeoutMs(input.timeoutMs), signal, (limit) => tools.fetch({ ...(input as FetchInput), signal: limit }));
+  if (call.tool === "fetch") {
+    const run = (limit: AbortSignal) => tools.fetch({ ...(input as FetchInput), signal: limit });
+    return deadline ? deadlineRun(deadline, run) : run(signal);
+  }
   return tools.browser(call.name ?? "", Array.isArray(call.input) ? call.input : [], signal);
 }
 
@@ -148,7 +164,7 @@ function callQueue(input: ScriptInput, worker: Worker, signal: AbortSignal) {
   const uses = new Set(input.uses);
   let known: Promise<readonly string[]> | undefined;
   const toolkits = () => (known ??= input.tools.toolkits ? input.tools.toolkits() : Promise.resolve([]));
-  const queued: WorkerCall[] = [];
+  const queued: { call: WorkerCall; deadline?: CallDeadline; expire?: () => void }[] = [];
   /** Calls the program made and is still waiting on, by id; nothing the call carries is kept, so the hard-timeout
    * diagnostic names the tool family and the wait only — never a URL, arguments or a result. */
   const pending = new Map<number, { tool: WorkerCall["tool"]; at: number }>();
@@ -169,9 +185,11 @@ function callQueue(input: ScriptInput, worker: Worker, signal: AbortSignal) {
   };
   const next = () => {
     while (going < SCRIPT_CALLS_AT_ONCE && queued.length && !signal.aborted) {
-      const call = queued.shift()!;
+      const entry = queued.shift()!;
+      const { call, deadline } = entry;
+      if (deadline && entry.expire) deadline.own.removeEventListener("abort", entry.expire);
       going++;
-      runCall(input.tools, call, signal, uses, toolkits).then(
+      runCall(input.tools, call, signal, deadline, uses, toolkits).then(
         (value) => ({ reply: call.call, ok: true as const, value }),
         (error: unknown) => ({ reply: call.call, ok: false as const, error: error instanceof Error ? error.message : String(error) }),
       ).then(answer).catch(() => {}).finally(() => {
@@ -190,7 +208,24 @@ function callQueue(input: ScriptInput, worker: Worker, signal: AbortSignal) {
         return answer({ reply: call.call, ok: false, error: refused });
       }
       pending.set(call.call, { tool: call.tool, at: Date.now() });
-      queued.push(call);
+      const input = (call.input ?? {}) as Record<string, unknown>;
+      const ms = call.tool === "app" || call.tool === "fetch" ? callTimeoutMs(input.timeoutMs) : undefined;
+      const deadline = callDeadline(call.tool === "app" ? "tools.app" : "fetch", ms, signal);
+      const entry: (typeof queued)[number] = { call };
+      if (deadline) {
+        entry.deadline = deadline;
+        entry.expire = () => {
+          const at = queued.indexOf(entry);
+          if (at === -1) return;
+          queued.splice(at, 1);
+          pending.delete(call.call);
+          finished++;
+          answer({ reply: call.call, ok: false, error: deadline.timedOut.message });
+          next();
+        };
+        deadline.own.addEventListener("abort", entry.expire, { once: true });
+      }
+      queued.push(entry);
       next();
     },
     /** What the program's calls were doing when the run's own limit hit, bounded to a few lines. */

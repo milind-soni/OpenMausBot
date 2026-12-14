@@ -169,6 +169,42 @@ describe("runScript", () => {
     expect(outcome).toEqual({ ok: true, state: "tools.app timed out after 100 ms" });
   });
 
+  it("floors a fractional timeoutMs and caps a huge one instead of letting the scheduler throw or wrap", async () => {
+    const stalled = tools({
+      fetch: ({ url, signal }) => url.endsWith("/slow")
+        ? new Promise<{ status: number; headers: Record<string, string>; body: string }>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }))
+        : Promise.resolve({ status: 200, headers: {}, body: "{}" }),
+    });
+    const outcome = await run(`
+      let stalled = "";
+      try { await fetch("https://api.example.com/slow", { timeoutMs: 100.9 }); }
+      catch (error) { stalled = error.message; }
+      const huge = await fetch("https://api.example.com/ok", { timeoutMs: 1e15 });
+      return { state: { stalled, status: huge.status } };
+    `, { tools: stalled, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: { stalled: "fetch timed out after 100 ms", status: 200 } });
+  });
+
+  it("counts a call's timeoutMs from when the queue takes it, so a call stuck behind others still times out", async () => {
+    const stalled = tools({
+      app: ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true })),
+      fetch: ({ url, signal }) => url.endsWith("/slow")
+        ? new Promise<{ status: number; headers: Record<string, string>; body: string }>((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")), { once: true }))
+        : Promise.resolve({ status: 200, headers: {}, body: "{}" }),
+    });
+    const started = Date.now();
+    const outcome = await run(`
+      const held = [];
+      for (let i = 0; i < ${SCRIPT_CALLS_AT_ONCE}; i++) held.push(tools.app("github", "GITHUB_X", {}));
+      let stalled = "";
+      try { await fetch("https://api.example.com/slow", { timeoutMs: 150 }); }
+      catch (error) { stalled = error.message; }
+      return { state: stalled };
+    `, { tools: stalled, timeoutMs: 10_000 });
+    expect(outcome).toEqual({ ok: true, state: "fetch timed out after 150 ms" });
+    expect(Date.now() - started).toBeLessThan(9_000);
+  });
+
   it("keeps bounded, redacted tool-call diagnostics on a hard timeout, and the run's limit still bounds a call's timeoutMs", async () => {
     const never = tools({
       fetch: ({ url }) => url.endsWith("/slow")

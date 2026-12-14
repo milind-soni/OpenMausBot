@@ -14282,6 +14282,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           dispatchRefusal = text;
           throw new Error(text);
         };
+        const disconnect = new AbortController();
+        res.once("close", () => { if (!res.writableEnded) disconnect.abort(); });
         let upstream: Awaited<ReturnType<typeof composio.relayMcp>>;
         try { upstream = await draftGuard.run(draftIdsIn(connectorCalls), async () => { const answer = await composio.relayMcp(
           teamConnections.via(actor.access)[0],
@@ -14314,7 +14316,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               }
             }
             const sent = files.upload ? await files.upload().catch((error: unknown) => refuseDispatch(error instanceof Error ? error.message : String(error))) : undefined; requireActiveInternalCapability(); for (const key of nextDrafts) reservedDrafts.add(key); return sent as typeof body | undefined;
-          }, undefined, teamConnections.via(actor.access)[1], outboundApproved,
+          }, disconnect.signal, teamConnections.via(actor.access)[1], outboundApproved,
         ); if (answer.status === 404 && req.headers["mcp-session-id"]) releaseGmailDrafts(connectorCalls, internalCapability.gmailDrafts); if (answer.status === 200 && connectorCalls.length) showDraftAnswer(store, internalCapability.threadId, internalCapability.botId, connectorCalls, answer.bytes, rpc?.id, conversationLanguage(internalCapability.threadId)); return answer; }); } catch (error) {
           if (dispatchRefusal) return refuseOutbound(dispatchRefusal);
           throw error;
