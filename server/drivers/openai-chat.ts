@@ -33,7 +33,7 @@ import { requestTooLargeMessage } from "../../shared/request-too-large.ts";
 import { toolSchemaProfileFor } from "../tool-schema-profile.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
-import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
+import { ERROR_BODY_LIMIT_BYTES, FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel, readBoundedText } from "./openai-chat-fetch.ts";
 import { createContextRoom, createTextTrimTracker, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { dispatchToolBatch } from "./chat-parallel-tools.ts"; import { localServerTurn } from "./local-server-queue.ts";
 import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
@@ -111,7 +111,7 @@ interface RuntimeOptions<Config> {
   /** Cerebras rejects `reasoning_content` and takes `reasoning`. */ reasoningReplayField?: "reasoning_content" | "reasoning";
   /** Sent on reasoning-off by a provider with no `reasoning_effort: "none"`: its own switch, or `{}`. Unset sends "none". */ reasoningOffBody?: (model: string) => Record<string, unknown>;
   contentText?: (content: unknown) => string;
-  billing?: "metered";
+  billing?: "metered" | "local";
   includeUsageInCompleted?: boolean;
   noBodyError?: string;
   retryScale?: number;
@@ -273,7 +273,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         }
         return new ChatHttpError(status, message);
       };
-      if (!response.ok) throw failure(response.status, await response.text().catch(() => ""));
+      if (!response.ok) throw failure(response.status, await readBoundedText(response, ERROR_BODY_LIMIT_BYTES));
       noteKeyAccepted(options.apiUrl, options.apiKey);
       if (route === "responses") {
         const reply = await readResponsesStream(response.body, { reasoning: Boolean(options.reasoning), onBytes: resetIdleTimer, onDelta: (text, kind) => onDelta?.(text, kind), fail: failure });
@@ -931,8 +931,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       const down = await options.serverUnavailable?.();
       if (down) return { state: "unavailable", ...down };
       if (!options.apiKey) return { state: "unavailable", reason: options.unavailableReason };
-      if (keyRejected(options.apiUrl, options.apiKey)) return { state: "available", authenticated: false, reason: KEY_REJECTED_REASON, version: null };
-      return { state: "available", authenticated: true, version: null, ...(options.billing ? { billing: options.billing } : {}) };
+      const endpointBilling = options.billing ? { billing: options.billing } : {};
+      if (keyRejected(options.apiUrl, options.apiKey)) return { state: "available", authenticated: false, reason: KEY_REJECTED_REASON, version: null, ...endpointBilling };
+      return { state: "available", authenticated: true, version: null, ...endpointBilling };
     },
     adapter: {
       provider: options.driverKind,

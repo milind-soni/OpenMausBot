@@ -54,6 +54,12 @@ describe("a @devs report's redaction", () => {
     expect(redactReportText(`upstream said ${HELD}!`, secrets)).toBe(`upstream said «redacted ${HELD.length} chars»!`);
   });
 
+  it("masks URL parameters before replacing environment values that appear in the path", () => {
+    const out = redactReportText("fetch https://example.com/workspace?sig=abc failed", ["/workspace"]);
+    expect(out).not.toContain("sig=abc");
+    expect(out).toContain("https://example.com«redacted 10 chars»?«redacted URL parameters»");
+  });
+
   it("is stable: redacting a redacted text changes nothing", () => {
     const once = redactReportText(`see https://u:p@h.example/x?y=1 and Cookie: a=b and Authorization: Basic Zm9vOmJhcg== and ${ANTHROPIC}`, []);
     expect(redactReportText(once, [])).toBe(once);

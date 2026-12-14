@@ -4956,6 +4956,7 @@
   "app.liveHeld.noIndex": "Cette page ne se met plus à jour : son dossier n’a pas d’index.html.",
   "app.liveHeld.missing": "Cette page ne se met plus à jour : son dossier a été déplacé ou supprimé.",
   "app.liveHeld.told": "On a demandé à {bot} de corriger le problème.",
+  "cloudCopy.settings.group": "Copier vers My Cloud",
   "settings.page.voice": "Voix",
   "settings.voice.group": "Voix en texte",
   "settings.voice.groupLine": "Entendu sur ce Mac : votre voix ne le quitte jamais, et chaque enregistrement est supprimé dès qu'il est transcrit.",
@@ -4978,5 +4979,10 @@
   "settings.voice.languagesMany": "environ 100 langues",
   "settings.voice.languagesEuropean": "25 langues européennes",
   "settings.voice.parakeetCredit": "par NVIDIA, CC BY 4.0",
-  "settings.voice.retry": "Réessayer"
+  "settings.voice.retry": "Réessayer",
+  "automations.missedRuns.one": "1 exécution planifiée a été manquée ces 7 derniers jours, car cet ordinateur était en veille ou {app} n'était pas lancé.",
+  "automations.missedRuns.many": "{count} exécutions planifiées ont été manquées ces 7 derniers jours, car cet ordinateur était en veille ou {app} n'était pas lancé.",
+  "automations.missedRuns.cloud": "Un Cloud exécute vos automatisations pendant que cet ordinateur est éteint.",
+  "automations.missedRuns.addCloud": "Ajouter un Cloud",
+  "automations.missedRuns.notNow": "Pas maintenant"
 }

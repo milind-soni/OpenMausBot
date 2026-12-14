@@ -52,6 +52,37 @@ async function runTurn(body: string | (() => Response), driver: "openai-compat" 
   return events;
 }
 
+it("bounds how much of an endless error body it reads", async () => {
+  let pulls = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      return new Promise<void>((resolve) => setTimeout(() => {
+        pulls++;
+        if (pulls < 400) controller.enqueue(new Uint8Array(8192).fill(120));
+        else controller.close();
+        resolve();
+      }, 5));
+    },
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => String(url).endsWith("/chat/completions")
+    ? new Response(endless, { status: 500, headers: { "content-type": "application/json" } })
+    : new Response("", { status: 404 })));
+  const instance = await OpenAICompatDriver.create({
+    instanceId: "minimax", displayName: "MiniMax", enabled: true,
+    config: OpenAICompatDriver.decodeConfig({ url: "https://api.minimax.io/v1", apiKeyEnv: "MINIMAX_API_KEY", model: "MiniMax-M3" }),
+    environment: { MINIMAX_API_KEY: "secret" },
+  });
+  const events: RuntimeEvent[] = [];
+  instance.adapter.onEvent((event) => events.push(event));
+  await instance.adapter.sendTurn({ threadId: "thread", text: "hi" });
+  await vi.waitFor(() => {
+    if (!events.some((event) => event.type === "turn.completed")) throw new Error("turn still running");
+  }, { timeout: 20_000 });
+  await instance.dispose();
+  expect(events.find(event => event.type === "turn.completed")).toMatchObject({ ok: false });
+  expect(pulls).toBeLessThan(50);
+}, 30_000);
+
 it.each(["\n", "\r\n", "\r"])("reads a multiline chat-completion SSE event with %j line endings", async (newline) => {
   const frame = { choices: [{ index: 0, delta: { content: "Hello 世界🐭." }, finish_reason: "stop" }] };
   const body = "\ufeff: keepalive" + newline + "event: message" + newline
@@ -1072,7 +1103,7 @@ describe("createOpenAIChatRuntime rejected keys", () => {
     const failed = await turn(instance);
     expect(failed.find((event) => event.type === "runtime.error")).toMatchObject({ message: expect.stringContaining("HTTP 401") });
     const snapshot = await instance.snapshot();
-    expect(snapshot).toEqual({ state: "available", authenticated: false, reason: expect.stringContaining("rejected this key"), version: null });
+    expect(snapshot).toEqual({ state: "available", authenticated: false, reason: expect.stringContaining("rejected this key"), version: null, billing: "metered" });
     expect(JSON.stringify(snapshot)).not.toContain("fixture-revoked-key");
 
     const replacement = await create("fixture-replacement-key");

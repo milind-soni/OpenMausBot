@@ -10,7 +10,7 @@ import type { CostSource } from "./model-prices.ts";
 import { billableFor, type PriceList } from "./prices.ts";
 import type { RequestAuth } from "./request-auth.ts";
 
-export type UsageBilling = "subscription" | "metered";
+export type UsageBilling = "subscription" | "metered" | "local";
 
 /** `helper`: a job the helper model wrote for `botId`, kept apart from `bot` so its cost reads on its own. */
 /** `email` on an owner, routine, bot or helper row: the person it was spent for (`usage-attribution.ts`), such as the
@@ -36,7 +36,7 @@ export interface UsageRow {
   promptBytes?: { stable: number; volatile: number };
   costUsd: number | null;
   costSource?: CostSource;
-  /** Whether this turn ran under a flat subscription or metered billing when booked. */
+  /** Whether this turn ran under a flat subscription, metered billing or a local model when booked. */
   billing?: UsageBilling;
   trigger: UsageTrigger;
   /** The bot's department when the row was booked. */
@@ -131,7 +131,7 @@ export function appendUsage(dataDir: string, row: Omit<UsageRow, "at"> & { at?: 
   };
   if (record.costUsd === null) delete record.costSource;
   else record.costSource = row.costSource === "estimated" ? "estimated" : "reported";
-  if (row.billing === "subscription" || row.billing === "metered") record.billing = row.billing;
+  if (row.billing === "subscription" || row.billing === "metered" || row.billing === "local") record.billing = row.billing;
   else delete record.billing;
   const previous = writeQueues.get(dataDir) ?? Promise.resolve();
   const attempt = previous.then(() => write(dataDir, record));
@@ -370,14 +370,14 @@ export function costSourceOf(row: Pick<UsageRow, "costUsd" | "costSource">): Cos
   return row.costSource === "estimated" ? "estimated" : "reported";
 }
 
-/** Whether a row ran under a subscription rather than metered billing; recorded row billing wins over live engine state. */
+/** Whether a row ran under a subscription rather than metered or local billing; recorded row billing wins over live state. */
 export function isOnPlanRow(
   row: Pick<UsageRow, "instanceId" | "billing">,
   onPlan: (instanceId: string) => boolean,
   cache?: Map<string, boolean>,
 ): boolean {
   if (row.billing === "subscription") return true;
-  if (row.billing === "metered") return false;
+  if (row.billing === "metered" || row.billing === "local") return false;
   if (!cache) return onPlan(row.instanceId);
   if (!cache.has(row.instanceId)) cache.set(row.instanceId, onPlan(row.instanceId));
   return cache.get(row.instanceId)!;
@@ -405,7 +405,8 @@ export function openCodeTurnBilling(
   return openCodeBilling({ driverKind: chosen.driverKind, model });
 }
 
-const firstInTurn = (seen: Set<string>, row: UsageRow): boolean => {
+/** A turn split into a row per model counts once: true for its first row seen, and for any row without a turnId. */
+export const firstInTurn = (seen: Set<string>, row: Pick<UsageRow, "threadId" | "turnId">): boolean => {
   if (!row.turnId) return true;
   const id = `${row.threadId}\0${row.turnId}`;
   if (seen.has(id)) return false;
