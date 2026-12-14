@@ -1576,6 +1576,11 @@ describe("OpenCode session variants", () => {
       expect((await f.run({ variant })).done).toMatchObject({ ok: true });
       expect(JSON.parse(readFileSync(`${f.dump}.selection.json`, "utf8"))).toMatchObject({ sessionId: "fake-acp-session", variant });
     }
+    const unchanged = await f.run({ variant: "default" });
+    expect(unchanged.done).toMatchObject({ ok: true });
+    expect(unchanged.events.filter((event) => event.type === "session.model-variants")).toMatchObject([
+      { model, variants: { currentValue: "default" } },
+    ]);
     expect(f.calls().map((entry) => entry.params)).toEqual(["high", "low", "default"].map((value) => (
       { sessionId: "fake-acp-session", configId: "effort", value }
     )));
@@ -1583,7 +1588,9 @@ describe("OpenCode session variants", () => {
 
   it.each(["FAKE_ACP_VARIANT_STICKS", "FAKE_ACP_EMPTY_VARIANT_ACK"])("requires confirmation when %s", async (flag) => {
     const f = await fixture({ [model]: variantConfig(["low", "high"]) }, { [flag]: "1" });
-    expect((await f.run({ variant: "high" })).done).toMatchObject({ ok: false });
+    const { done, events } = await f.run({ variant: "high" });
+    expect(done).toMatchObject({ ok: false });
+    expect(events.some((event) => event.type === "session.model-variants" && event.variants.currentValue === "high")).toBe(false);
     expect(f.prompted()).toBe(false);
   });
 
