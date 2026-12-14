@@ -488,7 +488,7 @@ describe("Codex instruction update records", () => {
     expect(codexStableLayout("Kiwi Be", undefined)).toBeUndefined();
   });
 
-  it("records an inject only after codex accepted the block", async () => {
+  it("records an inject only after codex accepted the block, and names no sections after a send of unknown outcome", async () => {
     const key = randomUUID();
     const log = vi.fn();
     const first = block([["soul", "Be brief."]]);
@@ -499,7 +499,7 @@ describe("Codex instruction update records", () => {
     expect(log).not.toHaveBeenCalled();
     await sync(key, true, next, log);
     expect(log).toHaveBeenCalledOnce();
-    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "inject", changed: ["soul"] }));
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ instructions: "inject", changed: ["unknown"] }));
   });
 
   it("says unknown for a receipt written before section digests existed", async () => {
@@ -598,6 +598,26 @@ describe("Codex section updates", () => {
     expect(on.sent).toContain('## "Full access" section, new:\nFull access is on: carry on without asking.');
     const same = await run(key, true, bot(hint, " Skills: a."));
     expect(same.request).not.toHaveBeenCalled();
+  });
+
+  it("sends the whole current block after an update whose delivery is unknown, so a Full access line it may have added is replaced", async () => {
+    const small = (access: string): Array<[string, string, string]> => [["persona", "Identity", "You are Kiwi. ".repeat(200)], ["just-do-it", "Full access", access], ["skills", "Skills index", " Skills: a."]];
+    const lost = () => vi.fn().mockRejectedValue(new Error("codex thread/inject_items timed out after 30000ms"));
+    const key = randomUUID();
+    await run(key, false, small(""));
+    await expect(run(key, true, small(hint), lost())).rejects.toThrow("timed out");
+    const back = await run(key, true, small(""));
+    expect(back.result.resetSession).toBe(false);
+    expect(back.sent).toMatch(/^The following replaces the previous developer instruction block/);
+    expect(back.sent).not.toContain(hint.trim());
+    const settled = await run(key, true, small(""));
+    expect(settled.request).not.toHaveBeenCalled();
+
+    const near = randomUUID();
+    await run(near, false, bot("", " Skills: a."));
+    await expect(run(near, true, bot(hint, " Skills: a."), lost())).rejects.toThrow("timed out");
+    const fresh = await run(near, true, bot("", " Skills: a."));
+    expect(fresh.result.resetSession).toBe(true);
   });
 
   it("quotes a section that left the prompt by the label and opening it had, and quotes only the opening of a long one", async () => {

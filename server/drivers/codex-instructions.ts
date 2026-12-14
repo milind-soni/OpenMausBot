@@ -349,10 +349,19 @@ export async function syncCodexInstructions(
   }
   if (instructionsChanged) {
     // Codex 0.153.4 keeps the old initial developer message until compaction, so an update is appended
-    // only on change. Its length is counted before sending: a crash or lost reply after Codex took it must not leave
-    // the block uncounted. The rules are acknowledged only once Codex accepts, and a refusal takes the count back.
+    // only on change. Its length is counted before sending, and the rules the thread carries are unknown until Codex
+    // accepts: after a crash or lost reply the next turn sends the whole current block. Only a refusal restores both.
     mkdirSync(directory, { recursive: true });
-    writeFileAtomic(path, JSON.stringify({ ...previous, instructions: previous?.instructions ?? UNCONFIRMED_DIGEST, injected: injected + replacement.length }), { mode: 0o600 });
+    const { sections: _carried, ...rest } = previous ?? {};
+    const pending: CodexInstructionReceipt = {
+      ...rest,
+      instructions: UNCONFIRMED_DIGEST,
+      injected: injected + replacement.length,
+      ...(previous ? { launchedInstructions: previous.launchedInstructions ?? previous.instructions } : {}),
+      ...(previous && (previous.launchedInstructions !== undefined ? previous.launchedSections : previous.sections)
+        ? { launchedSections: previous.launchedInstructions !== undefined ? previous.launchedSections : previous.sections } : {}),
+    };
+    writeFileAtomic(path, JSON.stringify(pending), { mode: 0o600 });
     try {
       await request("thread/inject_items", {
         threadId: nativeThreadId,
