@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Brain, Check, Loader2, Pin, Plus, Trash2, X } from "lucide-react";
+import { Brain, Check, Loader2, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
 
 
 import { api } from "@/state/store";
@@ -34,27 +34,123 @@ const KINDS: Array<{ kind: Kind; titleKey: LocaleKey; hintKey: LocaleKey }> = [
   { kind: "term", titleKey: "teamMemory.kind.terms", hintKey: "teamMemory.kind.termsHint" },
 ];
 
+type Draft = { kind: Kind; name: string; detail: string };
+type Edit = { id: string; from: Draft; value: Draft };
+
+const sameDraft = (a: Draft, b: Draft) => a.kind === b.kind && a.name === b.name && a.detail === b.detail;
+
+function NoteForm({ value, onChange, onSubmit, onCancel, submitLabel, disabled, saving, focusText, notice }: {
+  value: Draft;
+  onChange: (value: Draft) => void;
+  onSubmit: () => void;
+  onCancel: () => void;
+  submitLabel: string;
+  disabled: boolean;
+  saving?: boolean;
+  focusText?: boolean;
+  notice?: string | null;
+}) {
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const text = textRef.current;
+    if (!focusText || !text) return;
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
+  }, [focusText]);
+  return (
+    <div
+      className="rounded-xl border border-hairline/40 bg-card p-3"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || imeComposing(event.nativeEvent)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Select size="sm"
+          disabled={saving}
+          value={value.kind}
+          onChange={(event) => onChange({ ...value, kind: event.target.value as Kind })}
+          aria-label={t("teamMemory.kindLabel")}
+        >
+          {KINDS.map(({ kind }) => (
+            <option key={kind} value={kind}>
+              {t(`teamMemory.kind.${kind}`)}
+            </option>
+          ))}
+        </Select>
+        <input
+          value={value.name}
+          readOnly={saving}
+          maxLength={120}
+          onChange={(event) => onChange({ ...value, name: event.target.value })}
+          placeholder={t("teamMemory.namePlaceholder")}
+          aria-label={t("teamMemory.nameLabel")}
+          className="min-w-[140px] flex-1 rounded-lg border border-hairline/40 bg-inset px-2 py-1 text-[13px] text-ink outline-none focus:border-accent"
+        />
+      </div>
+      <textarea
+        ref={textRef}
+        value={value.detail}
+        readOnly={saving}
+        rows={3}
+        maxLength={600}
+        onChange={(event) => onChange({ ...value, detail: event.target.value })}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || imeComposing(event.nativeEvent)) return;
+          event.preventDefault();
+          onSubmit();
+        }}
+        placeholder={t("teamMemory.detailPlaceholder")}
+        aria-label={t("teamMemory.detailLabel")}
+        className="mt-2 block w-full resize-y rounded-lg border border-hairline/40 bg-inset px-2 py-1 text-[13px] text-ink outline-none focus:border-accent"
+      />
+      {notice && <p role="alert" className="mt-2 whitespace-pre-wrap text-[12px] text-danger">{notice}</p>}
+      <div className="mt-2 flex items-center gap-2">
+        <button
+          onClick={onSubmit}
+          disabled={disabled || !value.name.trim() || !value.detail.trim()}
+          className="rounded-lg bg-accent px-3 py-1 text-[13px] font-medium text-white disabled:opacity-50"
+        >
+          {submitLabel}
+        </button>
+        <button onClick={onCancel} className="text-[13px] text-ink-secondary hover:text-ink">
+          {t("common.cancel")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function TeamMemoryDialog({ section, label, onClose }: { section: string; label: string; onClose: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadedIds, setLoadedIds] = useState<string[]>([]);
-  const [unsaved, setUnsaved] = useState<Record<string, { name: string; text: string }>>({});
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const dirtyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const busy = useRef(false);
   const generation = useRef(0);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState<{ kind: Kind; name: string; detail: string }>({ kind: "term", name: "", detail: "" });
+  const [draft, setDraft] = useState<Draft>({ kind: "term", name: "", detail: "" });
   const query = `section=${encodeURIComponent(section)}`;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const close = useCallback(() => {
+    if (dirtyRef.current && !window.confirm(t("teamMemory.discard"))) return;
+    onCloseRef.current();
+  }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepError = false) => {
     const requestGeneration = ++generation.current;
     try {
       const result: { entries: Entry[]; loadedIds: string[] } = await api(`/api/team-memory?${query}`);
       if (generation.current !== requestGeneration) return;
       setEntries(result.entries);
       setLoadedIds(result.loadedIds);
-      setError(null);
+      if (!keepError) setError(null);
     } catch (cause) {
       if (generation.current !== requestGeneration) return;
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -75,10 +171,10 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
       if (event.key === "Escape") {
         if (imeComposing(event)) return;
         event.preventDefault();
-        onClose();
+        close();
       }
       if (event.key === "Tab") {
-        const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:enabled, input:enabled, select:enabled");
+        const controls = dialogRef.current?.querySelectorAll<HTMLElement>("button:enabled, input:enabled, select:enabled, textarea:enabled");
         if (!controls?.length) return;
         const first = controls[0], last = controls[controls.length - 1];
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -90,7 +186,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
       window.removeEventListener("keydown", onKey);
       previousFocus?.focus();
     };
-  }, [onClose]);
+  }, [close]);
 
   const run = async (id: string | null, request: () => Promise<{ entries: Entry[]; loadedIds?: string[] }>) => {
     if (busy.current) return false;
@@ -117,13 +213,30 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   const accept = (entry: Entry) =>
     run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ accept: true, expectedRevision: entry.revision }) }));
   const remove = (entry: Entry) => run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}&revision=${entry.revision}`, { method: "DELETE" }));
-  const editDetail = (entry: Entry, detail: string, name?: string) => {
-    if (detail.trim() === entry.detail && (name === undefined || name === entry.name)) return;
-    void run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ detail, ...(name === undefined ? {} : { name }), expectedRevision: entry.revision }) })).then(saved => setUnsaved(current => {
-      const next = { ...current };
-      if (saved) delete next[entry.id]; else next[entry.id] = { name: name ?? entry.name, text: detail };
-      return next;
-    }));
+  const restore = (entry: Entry, { name, detail }: { name: string; detail: string }) => {
+    if (name === entry.name && detail === entry.detail) return;
+    void run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ detail, name, expectedRevision: entry.revision }) }));
+  };
+  const current = edit ? entries?.find((entry) => entry.id === edit.id && entry.status === "accepted") : undefined;
+  const gone = Boolean(edit && entries && !current);
+  const changed = Boolean(edit && current && !sameDraft(current, edit.from));
+  dirtyRef.current = Boolean(edit && !sameDraft(edit.value, edit.from));
+
+  const startEdit = ({ id, kind, name, detail }: Entry) => {
+    if (dirtyRef.current && !window.confirm(t("teamMemory.discard"))) return;
+    setError(null);
+    setEdit({ id, from: { kind, name, detail }, value: { kind, name, detail } });
+  };
+  const endEdit = () => {
+    setEdit(null);
+    setError(null);
+    dialogRef.current?.focus();
+  };
+  const saveEdit = async () => {
+    if (busy.current || !edit || !current || !edit.value.name.trim() || !edit.value.detail.trim()) return;
+    if (!dirtyRef.current) return endEdit();
+    const saved = await run(current.id, () => api(`/api/team-memory/${current.id}?${query}`, { method: "PATCH", body: JSON.stringify({ ...edit.value, expectedRevision: current.revision }) }));
+    if (saved) endEdit(); else await load(true);
   };
   const add = () => {
     if (!draft.name.trim() || !draft.detail.trim()) return;
@@ -135,11 +248,29 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
   };
 
   const proposed = (entries ?? []).filter((entry) => entry.status === "proposed");
+  const editForm = edit && (
+    <NoteForm
+      value={edit.value}
+      onChange={(value) => setEdit({ ...edit, value })}
+      onSubmit={() => void saveEdit()}
+      onCancel={endEdit}
+      submitLabel={t("common.save")}
+      disabled={busyId !== null || gone}
+      saving={busyId === edit.id}
+      focusText
+      notice={gone ? t("teamMemory.editGone") : [
+        changed && current && t("teamMemory.editChanged", {
+          text: `${current.kind === edit.from.kind ? "" : `${t(`teamMemory.kind.${current.kind}`)}: `}${current.name} — ${current.detail}`,
+        }),
+        error,
+      ].filter(Boolean).join("\n")}
+    />
+  );
 
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 sm:p-6"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onMouseDown={(event) => event.target === event.currentTarget && close()}
     >
       <div
         ref={dialogRef}
@@ -162,7 +293,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
             </p>
           </div>
           <button
-            onClick={onClose}
+            onClick={close}
             aria-label={t("teamMemory.close")}
             className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-secondary hover:bg-raised hover:text-ink"
           >
@@ -177,8 +308,8 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
             </div>
           )}
           {entries && <p className="mb-3 text-[12px] text-ink-secondary">{t("teamMemory.loadedSummary", { loaded: loadedIds.length, total: entries.filter(entry => entry.status === "accepted").length })}</p>}
-          {error && <div role="alert" className="mb-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error} <button onClick={() => void load()} className="underline">{t("teamMemory.reload")}</button></div>}
-          {Object.entries(unsaved).map(([id, draft]) => <p key={id} className="mb-3 text-[12px] text-ink-secondary"><strong>{draft.name}</strong> · {t("teamMemory.unsaved", { text: draft.text })}</p>)}
+          {error && !edit && <div role="alert" className="mb-3 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error} <button onClick={() => void load()} className="underline">{t("teamMemory.reload")}</button></div>}
+
 
           {proposed.length > 0 && (
             <section className="mb-5 rounded-xl border border-accent/30 bg-accent/5 p-3">
@@ -228,28 +359,20 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
                   {t(titleKey)}
                 </h3>
                 <ul className="mt-2 divide-y divide-hairline/20 rounded-xl bg-inset">
-                  {rows.map((entry) => (
+                  {rows.map((entry) => edit?.id === entry.id ? (
+                    <li key={entry.id} className="px-3 py-2 text-[13px]">{editForm}</li>
+                  ) : (
                     <li key={entry.id} className="flex items-start gap-3 px-3 py-2 text-[13px]">
                       <span className="min-w-0 flex-1">
                         <span className="font-medium text-ink">{entry.name}</span>
                         {entry.aliases.length > 0 && <span className="text-ink-secondary"> ({t("teamMemory.also")} {entry.aliases.join(", ")})</span>}
-                        <input
-                          key={entry.revision}
-                          defaultValue={entry.detail}
-                          disabled={busyId !== null}
-                          onBlur={(event) => editDetail(entry, event.target.value)}
-                          onKeyDown={(event) => {
-                            if (imeComposing(event.nativeEvent)) return;
-                            if (event.key === "Enter") (event.target as HTMLInputElement).blur();
-                          }}
-                          aria-label={t("teamMemory.entryDetailLabel", { name: entry.name })}
-                          className="mt-0.5 block w-full rounded bg-transparent px-1 py-0.5 text-[13px] text-ink outline-none hover:bg-card focus:bg-card"
-                        />
+                        <span className="mt-0.5 block whitespace-pre-wrap break-words px-1 py-0.5 text-ink">{entry.detail}</span>
                         <span className="block px-1 text-[11px] text-ink-secondary">
                           {entry.source.botName || t("teamMemory.you")} · {new Date(entry.updatedAt).toLocaleDateString(intlLocale())} · {loadedIds.includes(entry.id) ? t("teamMemory.loaded") : t("teamMemory.searchable")}
                         </span>
-                        {!!entry.history?.length && <details className="mt-1 text-[11px] text-ink-secondary"><summary>{t("teamMemory.history")}</summary>{entry.history.map((version, index) => <div key={index} className="mt-1">{new Date(version.at).toLocaleDateString(intlLocale())}: {version.name} — {version.detail} <button disabled={busyId !== null} onClick={() => editDetail(entry, version.detail, version.name)} className="underline">{t("teamMemory.restore")}</button></div>)}</details>}
+                        {!!entry.history?.length && <details className="mt-1 text-[11px] text-ink-secondary"><summary>{t("teamMemory.history")}</summary>{entry.history.map((version, index) => <div key={index} className="mt-1">{new Date(version.at).toLocaleDateString(intlLocale())}: {version.name} — {version.detail} <button disabled={busyId !== null} onClick={() => restore(entry, version)} className="underline">{t("teamMemory.restore")}</button></div>)}</details>}
                       </span>
+                      <button aria-label={t("teamMemory.edit", { name: entry.name })} disabled={busyId !== null} className="p-1 text-ink-secondary hover:text-accent" onClick={() => startEdit(entry)}><Pencil size={13} /></button>
                       <button aria-label={t(entry.pinned ? "teamMemory.unpin" : "teamMemory.pin", { name: entry.name })} aria-pressed={entry.pinned ?? false} disabled={busyId !== null} className="p-1 text-ink-secondary hover:text-accent" onClick={() => void run(entry.id, () => api(`/api/team-memory/${entry.id}?${query}`, { method: "PATCH", body: JSON.stringify({ pinned: !entry.pinned, expectedRevision: entry.revision }) }))}><Pin size={13} /></button>
                       <button
                         onClick={() => void remove(entry)}
@@ -266,52 +389,17 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
             );
           })}
 
+          {gone && editForm}
+
           {adding ? (
-            <div className="rounded-xl border border-hairline/40 bg-card p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Select size="sm"
-                  value={draft.kind}
-                  onChange={(event) => setDraft({ ...draft, kind: event.target.value as Kind })}
-                  aria-label={t("teamMemory.kindLabel")}
-                >
-                  {KINDS.map(({ kind }) => (
-                    <option key={kind} value={kind}>
-                      {t(`teamMemory.kind.${kind}`)}
-                    </option>
-                  ))}
-                </Select>
-                <input
-                  value={draft.name}
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                  placeholder={t("teamMemory.namePlaceholder")}
-                  aria-label={t("teamMemory.nameLabel")}
-                  className="min-w-[140px] flex-1 rounded-lg border border-hairline/40 bg-inset px-2 py-1 text-[13px] text-ink outline-none focus:border-accent"
-                />
-              </div>
-              <input
-                value={draft.detail}
-                onChange={(event) => setDraft({ ...draft, detail: event.target.value })}
-                onKeyDown={(event) => {
-                  if (imeComposing(event.nativeEvent)) return;
-                  if (event.key === "Enter") add();
-                }}
-                placeholder={t("teamMemory.detailPlaceholder")}
-                aria-label={t("teamMemory.detailLabel")}
-                className="mt-2 w-full rounded-lg border border-hairline/40 bg-inset px-2 py-1 text-[13px] text-ink outline-none focus:border-accent"
-              />
-              <div className="mt-2 flex items-center gap-2">
-                <button
-                  onClick={add}
-                  disabled={busyId !== null || !draft.name.trim() || !draft.detail.trim()}
-                  className="rounded-lg bg-accent px-3 py-1 text-[13px] font-medium text-white disabled:opacity-50"
-                >
-                  {busyId === "new" ? t("teamMemory.adding") : t("teamMemory.add")}
-                </button>
-                <button onClick={() => setAdding(false)} className="text-[13px] text-ink-secondary hover:text-ink">
-                  {t("common.cancel")}
-                </button>
-              </div>
-            </div>
+            <NoteForm
+              value={draft}
+              onChange={setDraft}
+              onSubmit={add}
+              onCancel={() => setAdding(false)}
+              submitLabel={busyId === "new" ? t("teamMemory.adding") : t("teamMemory.add")}
+              disabled={busyId !== null}
+            />
           ) : (
             <button
               onClick={() => setAdding(true)}

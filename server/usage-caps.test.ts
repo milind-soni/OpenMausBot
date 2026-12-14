@@ -74,6 +74,20 @@ describe("what has been used", () => {
     expect(usageTotals(dataDir, at(64)).server).toEqual({ day: { usd: 0.25, tokens: 1_500 }, month: { usd: 0.25, tokens: 1_500 } });
   });
 
+  it("keeps same-millisecond multi-model rows for one turn distinct in memory and after landing", async () => {
+    const at = "2026-09-15T11:59:00.000Z";
+    const first = { ...row(at, "a", 0.01, 12, 5, 2), model: "claude-sonnet-5-5" };
+    const second = { ...row(at, "a", 0.02, 120, 20, 20), model: "claude-haiku-5-5" };
+    expect(usageTotals(dataDir, now).server.day).toEqual({ usd: 0, tokens: 0 });
+    noteUsage(dataDir, first, appendUsage(dataDir, first));
+    noteUsage(dataDir, second, appendUsage(dataDir, second));
+    expect(usageTotals(dataDir, now).server.day).toEqual({ usd: 0.03, tokens: 135 });
+    await flushUsageLedger(dataDir);
+    await Promise.resolve();
+    expect(usageTotals(dataDir, now).server.day).toEqual({ usd: 0.03, tokens: 135 });
+    expect(usageTotals(dataDir, new Date(now.getTime() + 20_000)).server.day).toEqual({ usd: 0.03, tokens: 135 });
+  });
+
   it("sets no cap at all until one is asked for, and reads 0 as no cap", () => {
     expect(capStates(undefined, dataDir, now, NO_ENV)).toEqual([]);
     expect(capStates({ server: { dailyUsd: 0 }, bots: { a: {} } }, dataDir, now, NO_ENV)).toEqual([]);

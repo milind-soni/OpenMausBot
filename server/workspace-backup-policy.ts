@@ -85,6 +85,8 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
   if (legacyMailboxCredentialPath(path)) return true;
+  // The iCloud Calendar sign-in's sealed store and the key beside it, for the same reason: its app-specific password.
+  if (/^(?:icloud-calendar\.json\.enc|icloud-calendar-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase())) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.

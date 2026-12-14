@@ -637,6 +637,11 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       if (proc !== server) return true;
       const message = paneMessageToMain(raw);
       if (!message) {
+        // A refused tab creation still owes its requester an answer: without one the server waits out its
+        // request timeout for a reply that was never going to come.
+        if (raw.op === "create" && Number.isSafeInteger(raw.req) && raw.req > 0 && typeof raw.browser === "string") {
+          post({ op: "answer", browser: raw.browser, req: raw.req, error: { message: "The browser pane refused that tab URL." } });
+        }
         log("browser pane: refused a malformed message from the server");
         return true;
       }

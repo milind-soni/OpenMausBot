@@ -176,6 +176,7 @@ export function createProactive(deps: ProactiveDeps) {
       return reads.session(owner()?.id, routine ? checks.inUse(routine.id) : {});
     },
     address: () => checks.address(),
+    addressOf: (key) => checks.addressOf(key),
     failRun: (runId, why) => deps.routines()?.rejectResult(runId, why),
     keep: (key) => checks.commit(key),
     items: (key) => checks.items(key),

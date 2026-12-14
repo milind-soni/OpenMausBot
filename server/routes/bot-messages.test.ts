@@ -184,7 +184,11 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/skill-review`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, ...body }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, respond, edit, cancelQueued, context, reviewSkills, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  const putBackFiles = async (turnId: string, body: unknown) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/turns/${turnId}/put-back-files`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, context, reviewSkills, putBackFiles, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
 
 
@@ -1230,5 +1234,57 @@ describe("POST /api/bots/:id/messages with tagged apps", () => {
     expect(refused.status).toBe(400);
     expect(refused.body.error).toBe("apps must be a list of up to 5 app slugs");
     expect(state.accepted).toEqual([]);
+  });
+});
+
+describe("putting a turn's files back", () => {
+  const digestOf = (store: Store, threadId: string, botId: string, turnId: string, files: Record<string, unknown>) => store.appendMessage(threadId, {
+    role: "bot", kind: "digest", turnId, text: "digest",
+    digest: { turnId, botId, threadId, at: 1, durationMs: 1, tools: [], memory: [], hookCoverage: "full", reply: "", files: { changed: ["a.txt"], added: ["b.txt"], deleted: ["c.txt"], ...files } } as Message["digest"],
+  });
+  const filesOf = (store: Store, threadId: string, id: string) => store.messagesFor(threadId).find((msg) => msg.id === id)?.digest?.files;
+
+  it("puts back only the turn's own files of a fully listed kept turn, marks the digest, and undoes it", async () => {
+    const calls: unknown[][] = [];
+    const { store, bot, threadId, putBackFiles } = await fixture({ putBackFiles: async (...args: unknown[]) => { calls.push(args); return { ok: true }; } });
+    const kept = digestOf(store, threadId, bot.id, "turn-kept", { kept: true });
+    store.patchMessage(threadId, kept.id, { digest: kept.digest }, { kind: "digest.files", key: `${threadId}:turn-kept` });
+    digestOf(store, threadId, bot.id, "turn-not-kept", {});
+    digestOf(store, threadId, bot.id, "turn-cut", { kept: true, truncated: 3 });
+    expect((await putBackFiles("turn-not-kept", { threadId })).status).toBe(404);
+    expect((await putBackFiles("turn-unknown", { threadId })).status).toBe(404);
+    expect((await putBackFiles("turn-cut", { threadId })).status).toBe(404);
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(calls).toEqual([[bot.id, "turn-kept", "turn-kept-undo", ["a.txt", "b.txt", "c.txt"], { idle: expect.any(Function) }]]);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true, putBack: true });
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "these files are already put back" } });
+    expect((await putBackFiles("turn-kept", { threadId, undo: true })).status).toBe(200);
+    expect(calls[1]).toEqual([bot.id, "turn-kept-undo", "turn-kept-redo", ["a.txt", "b.txt", "c.txt"], { idle: expect.any(Function), replaceUndo: true, dropSource: true }]);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true, putBack: false });
+    expect(await putBackFiles("turn-kept", { threadId, undo: true })).toMatchObject({ status: 409, body: { error: "these files are not put back" } });
+    digestOf(store, threadId, "another-bot", "turn-other-bot", { kept: true });
+    expect((await putBackFiles("turn-other-bot", { threadId })).status).toBe(404);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("refuses while any bot works, says when the files are gone, and refuses who may not see the thread", async () => {
+    let busy = true;
+    let reason: "gone" | "failed" | "busy" = "busy";
+    const { store, bot, threadId, putBackFiles } = await fixture({ threadBusy: () => busy, putBackFiles: async () => ({ ok: false, reason }) });
+    const kept = digestOf(store, threadId, bot.id, "turn-kept", { kept: true });
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "a bot is working — wait for it to finish before putting files back" } });
+    busy = false;
+    expect(await putBackFiles("turn-kept", { threadId })).toMatchObject({ status: 409, body: { error: "a bot is working — wait for it to finish before putting files back" } });
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true });
+    reason = "failed";
+    expect((await putBackFiles("turn-kept", { threadId })).status).toBe(500);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: true });
+    reason = "gone";
+    expect((await putBackFiles("turn-kept", { threadId })).status).toBe(410);
+    expect(filesOf(store, threadId, kept.id)).toMatchObject({ kept: false });
+    expect((await putBackFiles("turn-kept", { threadId })).status).toBe(404);
+    const refused = await fixture({ cloudThreadRefusal: () => "not yours", putBackFiles: async () => { throw new Error("must not run"); } });
+    digestOf(refused.store, refused.threadId, refused.bot.id, "turn-kept", { kept: true });
+    expect(await refused.putBackFiles("turn-kept", { threadId: refused.threadId })).toMatchObject({ status: 403, body: { error: "not yours" } });
   });
 });
