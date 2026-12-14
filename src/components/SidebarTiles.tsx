@@ -84,7 +84,7 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
         pinnedCircleDragClass({ drag, dragging, drop }),
       )}
     >
-      <span className="relative flex" data-face-rest={selected || waiting || failed ? undefined : ""}>
+      <span className="relative flex">
         <BotAvatar
           bot={bot}
           state={stateForBot({ ...bot, messages: visible })}

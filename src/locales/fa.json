@@ -2735,5 +2735,18 @@
   "automations.missedRuns.many": "در ۷ روز گذشته {count} اجرای زمان‌بندی‌شده از دست رفت، چون این کامپیوتر در حالت خواب بود یا {app} اجرا نمی‌شد.",
   "automations.missedRuns.cloud": "یک Cloud وقتی این کامپیوتر خاموش است، خودکارسازی‌های شما را اجرا می‌کند.",
   "automations.missedRuns.addCloud": "افزودن Cloud",
-  "automations.missedRuns.notNow": "الان نه"
+  "automations.missedRuns.notNow": "الان نه",
+  "point.recording.chip": "ضبط {time}",
+  "point.recording.steps": "مراحل: {count}",
+  "point.recording.removeStep": "حذف مرحلهٔ {label} در {time}",
+  "point.recording.noSteps": "هیچ مرحله‌ای ضبط نشد",
+  "point.recording.step.click": "روی {what} کلیک شد",
+  "point.recording.step.clickHere": "اینجا کلیک شد",
+  "point.recording.step.type": "{what} تایپ شد",
+  "point.recording.step.key": "{what} فشرده شد",
+  "point.recording.step.scroll": "پیمایش شد",
+  "point.recording.step.app": "به {what} رفت",
+  "point.recording.step.point": "به {what} اشاره شد",
+  "point.recording.step.pointHere": "به اینجا اشاره شد",
+  "native.point.stopRecording": "توقف"
 }

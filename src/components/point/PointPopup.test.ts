@@ -184,3 +184,41 @@ describe("the Show and tell input", () => {
     expect(host.querySelector("[data-point-no-bot]")?.textContent).toBe("There is no bot here to ask yet.");
   });
 });
+
+describe("a recording in the Show and tell input", () => {
+  it("shows as one chip, opens to its steps, and sends with no words: its frames attached and the timeline naming only those", async () => {
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:x");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(BOTS);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: "t-rec" } });
+      if (path.startsWith("/api/attachments")) return Promise.resolve({ path: "/uploads/frame.jpg", mime: "image/jpeg", bytes: 1 });
+      return Promise.resolve({});
+    };
+    await settle();
+    await say({ kind: "recording", value: {
+      id: 4, app: "Mail", video: new Uint8Array([1]),
+      frames: [{ name: "recording-4-a-1.jpg", bytes: new Uint8Array([1]) }, { name: "recording-4-a-2.jpg", bytes: new Uint8Array([2]) }],
+      pick: { kind: "demonstration", duration: 5_000, display: { width: 1440, height: 900 }, steps: [
+        { kind: "click", at: 100, text: "Inbox", picture: "recording-4-a-1.jpg" },
+        { kind: "type", at: 900, text: "hello" },
+        { kind: "point", at: 2_000, text: "Archive", picture: "recording-4-a-2.jpg" },
+      ] },
+    } });
+    expect(host.querySelector("[data-point-recording]")?.textContent).toContain("Recording 0:05");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-point-recording] button[aria-expanded]")!.click(); });
+    expect(host.querySelectorAll("[data-recording-step]")).toHaveLength(3);
+    expect(host.querySelector("video")?.getAttribute("src")).toBe("blob:x");
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-recording-step="point"] button')!.click(); });
+    expect(host.querySelectorAll("[data-recording-step]")).toHaveLength(2);
+    await send();
+    expect(posts("/api/attachments")).toHaveLength(1);
+    const message = JSON.parse(String(posts("/messages")[0]!.init!.body));
+    expect(message.pointed).toEqual([{ kind: "demonstration", duration: 5_000, display: { width: 1440, height: 900 }, steps: [
+      { kind: "click", at: 100, text: "Inbox", picture: "recording-4-a-1.jpg" },
+      { kind: "type", at: 900, text: "hello" },
+    ] }]);
+    expect(message.text).toContain('name="recording-4-a-1.jpg"');
+    expect(host.querySelector("[data-point-recording]")).toBeNull();
+  });
+});
