@@ -202,6 +202,25 @@ describe("personal LiteLLM interactive onboarding fixture", () => {
     expect((await api(0, "GET", "/api/webhooks")).body.webhooks.find((row: any) => row.id === hookId).enabled).toBe(true);
     expect(savedGrants().map((grant) => grant.grantId).sort()).toEqual([`routine:${routineId}`, `webhook:${hookId}`].sort());
 
+    const pausedGrants = savedGrants();
+    expect((await api(1, "PATCH", `/api/routines/${routineId}`, { enabled: false })).status).toBe(200);
+    expect((await api(1, "PATCH", `/api/webhooks/${hookId}`, { enabled: false })).status).toBe(200);
+    writeFileSync(grantsPath, JSON.stringify({ version: 1, grants: pausedGrants }));
+    await fixture.restart();
+    expect((await api(0, "PATCH", `/api/routines/${routineId}`, { enabled: true })).status).toBe(403);
+    expect((await api(0, "PATCH", `/api/webhooks/${hookId}`, { enabled: true })).status).toBe(403);
+    const pausedChiefTask = await api(0, "POST", `/api/bots/${chiefId}/tasks`, { title: "Paused grant review" });
+    const pausedChiefThread = pausedChiefTask.body.task.threadId as string;
+    expect((await api(0, "POST", `/api/bots/${chiefId}/messages`, { threadId: pausedChiefThread, text: "Review paused grants", sendId: "00000000-0000-4000-8000-00000000000e" })).status).toBe(202);
+    const pausedCapability = await api(0, "POST", "/api/testing/internal-capability", { botId: chiefId, threadId: pausedChiefThread }, { "x-openmausbot-test-capability": capabilityKey });
+    const pausedInternal = { authorization: `Bearer ${pausedCapability.body.token}` };
+    const pausedRoutineRefusal = await api(0, "POST", "/api/internal/trigger-requests", { fromBotId: chiefId, fromThreadId: pausedChiefThread, forBotId: createdB.body.bot.id, action: "resume", triggerId: routineId }, pausedInternal);
+    const pausedHookRefusal = await api(0, "POST", "/api/internal/trigger-requests", { fromBotId: chiefId, fromThreadId: pausedChiefThread, forBotId: createdB.body.bot.id, action: "resume", triggerId: hookId }, pausedInternal);
+    expect([pausedRoutineRefusal.status, pausedHookRefusal.status], JSON.stringify({ pausedRoutineRefusal, pausedHookRefusal })).toEqual([403, 403]);
+    expect((await api(0, "GET", "/api/routines")).body.routines.find((row: any) => row.id === routineId).enabled).toBe(false);
+    expect((await api(0, "GET", "/api/webhooks")).body.webhooks.find((row: any) => row.id === hookId).enabled).toBe(false);
+    expect(savedGrants()).toEqual(pausedGrants);
+
     for (const user of [0, 1]) {
       expect((await api(user, "PATCH", "/api/config", { newBotDefaults: { profile: { modelSelection: { instanceId: "litellm", model: user === 0 ? MXM_PREFERRED_MODEL : "model-b" } }, memory: {}, skills: [], routines: [] } })).status).toBe(409);
       expect((await api(user, "PATCH", "/api/config", { defaultModelSelection: { instanceId: "litellm", model: user === 0 ? MXM_PREFERRED_MODEL : "model-b" } })).status).toBe(409);

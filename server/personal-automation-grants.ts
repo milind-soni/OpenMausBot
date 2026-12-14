@@ -7,6 +7,7 @@ import { DATA_DIR } from "./config.ts";
 import { personKey } from "./person-key.ts";
 
 export const PERSONAL_AUTOMATION_GRANTS_FILE = "personal-automation-grants.json";
+export const PERSONAL_AUTOMATION_IDENTITIES_FILE = "personal-automation-identities.json";
 
 const principalSchema = z.object({
   issuer: z.string().url().max(2_048),
@@ -24,6 +25,13 @@ const grantSchema = principalSchema.extend({
 }).strict();
 
 const fileSchema = z.object({ version: z.literal(1), grants: z.array(grantSchema) }).strict();
+const identitySchema = principalSchema.extend({
+  email: z.string().email().max(254),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+}).strict();
+const identityFileSchema = z.object({ version: z.literal(1), identities: z.array(identitySchema) }).strict();
+type VerifiedAutomationIdentity = z.output<typeof identitySchema>;
 
 export type AutomationGrantPurpose = "routine" | "webhook";
 export type AutomationGrantPrincipal = z.input<typeof principalSchema>;
@@ -39,7 +47,7 @@ export function revokePersonalAutomationGrantsForEmail(
   email: string,
 ): number {
   const address = email.trim().toLowerCase();
-  const people = new Set<string>([personKey({ id: "", email: address })]);
+  const people = new Set<string>([personKey({ id: "", email: address }), ...grants.stablePeopleForEmail(address)]);
   for (const session of sessions.list()) {
     if (session.email?.trim().toLowerCase() === address && session.personId) people.add(session.personId);
   }
@@ -50,12 +58,16 @@ export function revokePersonalAutomationGrantsForEmail(
 
 export class PersonalAutomationGrantStore {
   readonly #file: string;
+  readonly #identityFile: string;
   readonly #now: () => number;
   #grants = new Map<string, PersonalAutomationGrant>();
+  #identities = new Map<string, VerifiedAutomationIdentity>();
   #unreadable = false;
+  #identitiesUnreadable = false;
 
-  constructor(options: { file?: string; now?: () => number } = {}) {
+  constructor(options: { file?: string; identityFile?: string; now?: () => number } = {}) {
     this.#file = options.file ?? join(DATA_DIR, PERSONAL_AUTOMATION_GRANTS_FILE);
+    this.#identityFile = options.identityFile ?? join(dirname(this.#file), PERSONAL_AUTOMATION_IDENTITIES_FILE);
     this.#now = options.now ?? Date.now;
     try {
       const parsed = fileSchema.safeParse(JSON.parse(readFileSync(this.#file, "utf8")));
@@ -67,9 +79,28 @@ export class PersonalAutomationGrantStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.#unreadable = true;
     }
+    try {
+      const parsed = identityFileSchema.safeParse(JSON.parse(readFileSync(this.#identityFile, "utf8")));
+      if (!parsed.success) throw new Error("invalid identity document");
+      for (const identity of parsed.data.identities) {
+        const key = `${identity.email}\0${identity.person}`;
+        const previous = this.#identities.get(key);
+        if (previous && JSON.stringify(previous) !== JSON.stringify(identity)) throw new Error("conflicting identity binding");
+        this.#identities.set(key, identity);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.#identitiesUnreadable = true;
+    }
   }
 
   get file(): string { return this.#file; }
+  get identityFile(): string { return this.#identityFile; }
+
+  stablePeopleForEmail(email: string): string[] {
+    if (this.#identitiesUnreadable) throw Object.assign(new Error("Verified personal automation identities could not be read; repair the identity store before offboarding."), { status: 503 });
+    const address = email.trim().toLowerCase();
+    return [...new Set([...this.#identities.values()].filter((identity) => identity.email === address).map((identity) => identity.person))];
+  }
 
   list(): PersonalAutomationGrant[] {
     return [...this.#grants.values()].map((grant) => ({ ...grant }));
@@ -97,9 +128,10 @@ export class PersonalAutomationGrantStore {
     }
   }
 
-  issue(purpose: AutomationGrantPurpose, automationId: string, principal: AutomationGrantPrincipal): PersonalAutomationGrant {
+  issue(purpose: AutomationGrantPurpose, automationId: string, principal: AutomationGrantPrincipal, verifiedEmails: readonly string[] = []): PersonalAutomationGrant {
     this.assertCanIssue(purpose, automationId, principal);
     const parsed = principalSchema.parse(principal);
+    for (const email of new Set(verifiedEmails)) this.rememberIdentity(email, parsed);
     const grantId = automationGrantId(purpose, automationId);
     const previous = this.#grants.get(grantId);
     const now = this.#now();
@@ -113,6 +145,24 @@ export class PersonalAutomationGrantStore {
       throw error;
     }
     return { ...grant };
+  }
+
+  rememberIdentity(email: string, principal: AutomationGrantPrincipal): void {
+    if (this.#identitiesUnreadable) throw Object.assign(new Error("Verified personal automation identities could not be read; repair the identity store before granting automation."), { status: 503 });
+    const address = z.string().email().max(254).parse(email.trim().toLowerCase());
+    const parsed = principalSchema.parse(principal);
+    const key = `${address}\0${parsed.person}`;
+    const previous = this.#identities.get(key);
+    if (previous && JSON.stringify({ ...previous, createdAt: 0, updatedAt: 0 }) !== JSON.stringify({ ...parsed, email: address, createdAt: 0, updatedAt: 0 })) {
+      throw Object.assign(new Error("A conflicting verified identity is already bound to this email address."), { status: 409 });
+    }
+    const now = this.#now();
+    const identity: VerifiedAutomationIdentity = { ...parsed, email: address, createdAt: previous?.createdAt ?? now, updatedAt: now };
+    this.#identities.set(key, identity);
+    try { this.#saveIdentities(); } catch (error) {
+      if (previous) this.#identities.set(key, previous); else this.#identities.delete(key);
+      throw error;
+    }
   }
 
   revoke(grantId: string): boolean {
@@ -140,5 +190,11 @@ export class PersonalAutomationGrantStore {
   #save(): void {
     mkdirSync(dirname(this.#file), { recursive: true });
     writeFileAtomic(this.#file, `${JSON.stringify({ version: 1, grants: this.list() }, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  #saveIdentities(): void {
+    mkdirSync(dirname(this.#identityFile), { recursive: true });
+    const identities = [...this.#identities.values()].map((identity) => ({ ...identity }));
+    writeFileAtomic(this.#identityFile, `${JSON.stringify({ version: 1, identities }, null, 2)}\n`, { mode: 0o600 });
   }
 }

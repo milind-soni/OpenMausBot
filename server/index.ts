@@ -848,7 +848,8 @@ function messageSender(auth: RequestAuth): ResolvedSender | undefined {
 function grantAutomationForPerson(person: string, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
   if (!explicitlyEnabled) return;
   const { sessionId: _sessionId, ...principal } = liveEntraPrincipal(sessions, person);
-  personalAutomationGrants.issue(purpose, automationId, principal);
+  const verifiedEmails = sessions.list().filter((session) => session.personId === person && session.email).map((session) => session.email!);
+  personalAutomationGrants.issue(purpose, automationId, principal, verifiedEmails);
 }
 
 function grantAutomationForSession(auth: RequestAuth, purpose: AutomationGrantPurpose, automationId: string, explicitlyEnabled: boolean): void {
@@ -13278,7 +13279,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             : request.operation.action === "resume" ? true
               : request.operation.action === "pause" ? false
                 : (request.operation.changes as { enabled?: unknown } | undefined)?.enabled;
-          validateAutomationGrantForInternal(fromThreadId, internalCapability.generation, "webhook", request.operation.action === "update" ? request.operation.webhookId ?? "pending" : "pending", operationEnabled === true);
+          validateAutomationGrantForInternal(fromThreadId, internalCapability.generation, "webhook", request.operation.action === "create" ? "pending" : request.operation.webhookId ?? "pending", operationEnabled === true);
           let applied: Awaited<ReturnType<WebhookRequestService["submit"]>>;
           try {
             applied = await webhookRequests.submit({ botId: from.id, threadId: fromThreadId, operation: { ...request.operation, forBot }, from: sender, canCommit: () => internalCapabilityIsActive(internalCapability) });
@@ -13307,7 +13308,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           : proposedInput.action === "resume" ? true
             : proposedInput.action === "pause" ? false
               : (proposedInput.changes as { enabled?: unknown } | undefined)?.enabled;
-        validateAutomationGrantForInternal(fromThreadId, internalCapability.generation, "routine", proposedInput.action === "update" ? proposedInput.routineId ?? "pending" : "pending", routineEnabled === true);
+        validateAutomationGrantForInternal(fromThreadId, internalCapability.generation, "routine", proposedInput.action === "create" ? "pending" : proposedInput.routineId ?? "pending", routineEnabled === true);
         const proposed = await routineRequests.submit({
           botId: from.id,
           threadId: fromThreadId,
