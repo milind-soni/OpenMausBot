@@ -2069,12 +2069,13 @@ function directRootPending(threadId: string): boolean {
 
 function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }): void {
   if (!generation) return;
-  settleDirectCoordination(generation, outcome);
   const pending = directFollowupSettlers.get(generation);
+  const review = pending && chiefReviews.get(pending.threadId)?.generation === generation;
+  settleDirectCoordination(generation, outcome);
   if (!pending) return;
   directFollowupSettlers.delete(generation);
   // Failure or Stop can precede the adapter's terminal event: quarantine only this generation's bound ids.
-  for (const turnId of directFollowupTurns.deleteGeneration(pending.threadId, generation)) retireProviderTurn(turnId);
+  for (const turnId of directFollowupTurns.deleteGeneration(pending.threadId, generation)) retireProviderTurn(turnId, review);
   pending.settle?.();
 }
 // A running conversation keeps its exact bot settings: another thread or a changed default must not retarget its tools.
@@ -2344,14 +2345,13 @@ function clearCancelledProviderHandshake(threadId: string, ownerId: string): voi
   pendingCancelledProviderHandshakes.clear(threadId, ownerId);
 }
 
-function retireProviderTurn(turnId: string): void {
+function retireProviderTurn(turnId: string, unpublishedReview = false): void {
   retiredProviderTurns.retire(turnId);
+  const discard = unpublishedReview ? discardUnpublishedAttachment : deleteAttachment;
   for (const [key, attachments] of turnAttachmentsByTurn) {
     if (!key.endsWith(`:${turnId}`)) continue;
     turnAttachmentsByTurn.delete(key);
-    for (const attachment of attachments) {
-      deleteAttachment(attachment.path);
-    }
+    for (const attachment of attachments) discard(attachment.path);
   }
 }
 

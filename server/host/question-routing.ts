@@ -225,9 +225,10 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
         detail: "The assignment is no longer running. No update or new assignment was sent." });
     }
     // Once an update is queued, later updates must follow it instead of overtaking it in the live turn.
-    const delivery = input.chiefFollowup && deps.node(running.id)?.hasPendingAmendments ? "refused"
+    const waitingForEarlierAmendment = input.chiefFollowup && deps.node(running.id)?.hasPendingAmendments;
+    const delivery = waitingForEarlierAmendment ? "refused"
       : await deps.steer(running.threadId, composeAddition(running.id, sender.name, message,
-      running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
+        running.origin?.kind === "outside" ? AUTHORITY.info : AUTHORITY.behalf));
     if (delivery !== "steered") {
       if (delivery === "refused" && !input.chiefFollowup) return undefined;
       if (delivery === "refused" && deps.amendAssignment(running.id, message)) {
@@ -236,6 +237,7 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
       }
       return peerDeliveryReceipt({ botId: target.id, botName: target.name, outcome: "failed", threadId: running.threadId, requestId: running.id,
         detail: delivery === "indeterminate" ? "The update may have reached the engine; delivery was not confirmed. Do not resend it automatically."
+          : waitingForEarlierAmendment ? "The update could not be saved behind earlier amendments. No live update was attempted and no new assignment was created."
           : "The engine refused the live update. No new assignment was created." });
     }
     store.appendMessage(running.threadId, { role: "user", kind: "text", text: escapeNotes(message), peerAsk: { botId: sender.id, name: sender.name }, aside: true, steered: true });

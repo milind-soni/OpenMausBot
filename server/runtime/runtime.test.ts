@@ -1263,13 +1263,14 @@ describe("Runtime: a cut turn that already acted outward (contract §5)", () => 
     first.runtime.tick();
     expect(first.runner.runs).toHaveLength(2);
     first.runtime.end(root.id, { ok: true, text: "handed out" });
+    store.update({ ...store.get(sender.id)!, pendingAmendments: ["Use the updated source"] });
     first.runtime.close();
 
     const asked: string[] = [];
     const second = world(undefined, {}, store, { outward: a => { asked.push(a.assignee.botId); return a.assignee.botId === "sender" ? ["GMAIL_SEND_EMAIL"] : []; } });
     expect(asked.sort()).toEqual(["quiet", "sender"]);
     expect(store.get(sender.id)).toMatchObject({ status: "failed", outcome: "interrupted", restarts: 0, executions: 1,
-      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice.` });
+      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice. The assignment ended before it applied a saved amendment.` });
     expect(store.get(sender.id)?.restart).toBeUndefined();
     expect(store.events(sender.id).map(e => e.kind)).toEqual(["enqueued", "admitted", "started", "restart_reconciled", "settled", "reported", "woken"]);
     expect(store.events(sender.id).find(e => e.kind === "restart_reconciled")?.detail).toBe("failed: outward action done");

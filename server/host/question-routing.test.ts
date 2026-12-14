@@ -11,7 +11,7 @@ const FUCHS = bot("fuchs", "Fuchs", { chiefOfStaff: true });
 const DACHS = bot("dachs", "Dachs");
 const OTTER = bot("otter", "Otter");
 
-function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; farSide?: string[]; patchesFail?: boolean } = {}) {
+function world(options: { live?: string[]; privateTo?: string; steers?: boolean; takesAnswers?: boolean; unattended?: string[]; confined?: string[]; levels?: Record<string, ApprovalMode>; answeredByBot?: string[]; farSide?: string[]; patchesFail?: boolean; refuseAmendments?: boolean } = {}) {
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
@@ -73,7 +73,7 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
     steer: async (threadId, text) => { if (options.steers === false) return "refused"; steered.push({ threadId, text }); return "steered"; },
     amendAssignment: (id, text) => {
       const work = nodes.get(id);
-      if (!work) return false;
+      if (!work || options.refuseAmendments) return false;
       amendments.push(text);
       nodes.set(id, { ...work, hasPendingAmendments: true });
       return true;
@@ -607,5 +607,14 @@ it("queues later Chief updates instead of steering ahead of an already saved upd
     expect(await w.routing.relay({ ...input, message })).toMatchObject({ outcome: "queued", requestId: work.id });
   }
   expect(w.amendments).toEqual(["Use red", "Actually use green"]);
+  expect(w.steered).toEqual([]);
+});
+
+it("does not blame the engine when a pending Chief update cannot be saved", async () => {
+  const w = world({ refuseAmendments: true });
+  const work = w.node({ status: "running", hasPendingAmendments: true });
+  const receipt = await w.routing.relay({ sender: FUCHS, senderThreadId: "inbox", target: DACHS,
+    threadId: work.threadId, chiefFollowup: true, selected: true, message: "Use the updated source" });
+  expect(receipt).toMatchObject({ outcome: "failed", detail: expect.stringContaining("No live update was attempted") });
   expect(w.steered).toEqual([]);
 });

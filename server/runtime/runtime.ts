@@ -875,7 +875,8 @@ export class Runtime {
     if (status !== "completed" && n.pendingAmendments?.length) {
       const warning = "The assignment ended before it applied a saved amendment.";
       n.result = clip(n.result ? `${warning} ${n.result}` : warning, RESULT_MAX);
-      n.outcomeDetail = clip(detail ? `${warning} ${detail}` : warning, DETAIL_MAX);
+      // The restart classifier reads the prefix of the original interruption detail.
+      n.outcomeDetail = detail ? `${clip(detail, DETAIL_MAX - warning.length - 1)} ${warning}` : warning;
     }
     delete n.pendingAmendments;
     delete n.question; delete n.decide; delete n.answer; delete n.answeredBy; delete n.restart; delete n.carrying; delete n.reviewingReports; delete n.reviewDeferred;
