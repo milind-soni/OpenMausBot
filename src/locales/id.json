@@ -6974,7 +6974,7 @@
   "engineSetup.minimaxCode.start": "Masuk ke MiniMax",
   "engineSetup.minimaxCode.enterCode": "Masukkan kode sekali pakai ini di halaman masuk MiniMax:",
   "engineSetup.minimaxCode.open": "Buka halaman masuk MiniMax",
-  "engineSetup.minimaxCode.security": "Hanya masukkan kode yang Anda minta di sini. Ini memasukkan MiniMax Code untuk bot Anda dengan akun MiniMax Anda beserta batasnya. Kata sandi Anda tetap di MiniMax, dan info masuknya tetap di tempat bot Anda berjalan.",
+  "engineSetup.minimaxCode.security": "Hanya masukkan kode yang Anda minta di sini. Dengan ini, MiniMax Code masuk untuk bot Anda menggunakan akun MiniMax Anda beserta batasnya. Kata sandi Anda tetap di MiniMax, dan info masuknya tetap di tempat bot Anda berjalan.",
   "engineSetup.minimaxCode.connected": "MiniMax Code terhubung. Model Anda sedang diperbarui.",
   "engineSetup.minimaxCode.connectedAccount": "MiniMax Code terhubung",
   "engineSetup.minimaxCode.failed": "Proses masuk tidak dapat diselesaikan. Coba lagi, atau periksa instalasi MiniMax Code.",
